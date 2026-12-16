@@ -7,10 +7,10 @@ use axum::{
     Json, Router,
 };
 use controlled_instance_protocol::{
-    ApiEnvelope, EmbeddedBrowserDefaultContextClaimRequest, EmbeddedBrowserSourceDelta,
-    EmbeddedBrowserSourceRegistrationRequest, EmbeddedBrowserSourceRegistrationView,
-    EmbeddedBrowserSourceSnapshot, EmbeddedBrowserSourceSnapshotCommit,
-    EmbeddedBrowserTargetDetachParams,
+    ApiEnvelope, EmbeddedBrowserDefaultContextClaimRequest, EmbeddedBrowserLease,
+    EmbeddedBrowserSourceDelta, EmbeddedBrowserSourceRegistrationRequest,
+    EmbeddedBrowserSourceRegistrationView, EmbeddedBrowserSourceSnapshot,
+    EmbeddedBrowserSourceSnapshotCommit, EmbeddedBrowserTargetDetachParams,
 };
 use serde::Deserialize;
 use std::time::Duration;
@@ -421,8 +421,9 @@ async fn apply_browser_policy(
         return response;
     }
     match state.browser_control.apply_automation_policy(policy) {
-        Ok(()) => {
+        Ok(leases) => {
             publish_browser_events(&state);
+            detach_revoked_leases(&state, leases).await;
             Json(ApiEnvelope {
                 data: serde_json::json!({ "revision": policy.revision }),
             })
@@ -489,33 +490,33 @@ async fn revoke_instance_access(State(state): State<AppState>, headers: HeaderMa
     if let Err(response) = require_browser_proxy(&state, &headers) {
         return response;
     }
-    for (session_ref, lease_ref) in state.browser_control.lease_targets_all() {
-        let Ok(target) = state
-            .browser_control
-            .lease_command_target(&session_ref, &lease_ref)
-        else {
-            continue;
-        };
-        let _ = tokio::time::timeout(
-            Duration::from_secs(3),
-            state
-                .browser_control_relay
-                .target_detach(EmbeddedBrowserTargetDetachParams {
-                    lease_ref: target.lease.lease_ref,
-                    tab_ref: target.lease.tab_ref,
-                    source_ref: target.lease.source_ref,
-                    generation: target.lease.generation,
-                    reason: "instance-access-revoked".to_string(),
-                }),
-        )
-        .await;
-    }
-    let revoked_leases = state.browser_control.revoke_instance_access();
+    let leases = state.browser_control.revoke_instance_access();
+    let revoked_leases = leases.len();
     publish_browser_events(&state);
+    detach_revoked_leases(&state, leases).await;
     Json(ApiEnvelope {
         data: serde_json::json!({ "revokedLeases": revoked_leases }),
     })
     .into_response()
+}
+
+async fn detach_revoked_leases(state: &AppState, leases: Vec<EmbeddedBrowserLease>) {
+    let requests = leases.into_iter().map(|lease| {
+        state
+            .browser_control_relay
+            .target_detach(EmbeddedBrowserTargetDetachParams {
+                lease_ref: lease.lease_ref,
+                tab_ref: lease.tab_ref,
+                source_ref: lease.source_ref,
+                generation: lease.generation,
+                reason: "instance-access-revoked".to_string(),
+            })
+    });
+    let _ = tokio::time::timeout(
+        Duration::from_secs(3),
+        futures_util::future::join_all(requests),
+    )
+    .await;
 }
 
 fn require_browser_proxy(state: &AppState, headers: &HeaderMap) -> Result<(), Response> {

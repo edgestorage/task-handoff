@@ -1,42 +1,38 @@
 <template>
-  <section class="control-settings-page" :aria-label="t('settings.title')">
-      <div ref="settingsNavigationElement" class="control-settings-page-actions">
-        <div ref="settingsBackElement" class="control-settings-back">
-          <Button variant="outline" size="sm" @click="emit('back')">
-            <ArrowLeft :size="14" />
-            <span>{{ t("common.actions.back") }}</span>
-          </Button>
-        </div>
-        <Tabs v-show="!compactSettingsNavigation" :model-value="currentSettingsSection?.id" @update:model-value="(value) => setSettingsSection(value as SettingsSection)">
-          <TabsList class="control-settings-tabs" :aria-label="t('settings.sections')">
-            <TabsTrigger v-for="item in settingsSections" :key="item.id" :value="item.id">{{ item.label }}</TabsTrigger>
-          </TabsList>
-        </Tabs>
-        <DropdownMenu v-if="compactSettingsNavigation">
-          <DropdownMenuTrigger as-child>
-            <Button variant="outline" size="sm" class="control-settings-section-trigger">
-              <span>{{ currentSettingsSection?.label }}</span>
-              <ChevronDown :size="14" aria-hidden="true" />
+  <section class="control-settings-page" :data-navigation="navigationMode" :aria-label="t('settings.title')">
+    <SettingsNavigation
+      v-if="navigationMode !== 'drawer'"
+      class="settings-sidebar"
+      :mode="navigationMode"
+      :groups="settingsSections"
+      :active="settingsSection"
+      @select="setSettingsSection"
+      @toggle="toggleNavigation"
+      @search="openNavigation($event, 'search')"
+    />
+    <div class="settings-main">
+      <header class="settings-heading">
+        <Sheet v-if="navigationMode !== 'full'" v-model:open="navigationOpen">
+          <SheetTrigger v-if="navigationMode === 'drawer'" as-child>
+            <Button variant="outline" size="sm" class="settings-menu-trigger">
+              <Menu aria-hidden="true" />{{ t("settings.directory.menu") }}
             </Button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent class="control-settings-section-menu p-0" align="start" :collision-padding="12" :side-offset="6">
-            <ScrollArea
-              class="control-settings-section-menu-scroll"
-              :horizontal="false"
-              :style="{ '--settings-section-count': settingsSections.length }"
-            >
-              <DropdownMenuRadioGroup class="control-settings-section-menu-list" :model-value="currentSettingsSection?.id" @update:model-value="(value) => setSettingsSection(value as SettingsSection)">
-                <DropdownMenuRadioItem v-for="item in settingsSections" :key="item.id" :value="item.id">
-                  {{ item.label }}
-                </DropdownMenuRadioItem>
-              </DropdownMenuRadioGroup>
-            </ScrollArea>
-          </DropdownMenuContent>
-        </DropdownMenu>
-        <div ref="settingsTabsMeasureElement" class="control-settings-tabs control-settings-tabs-measure" aria-hidden="true">
-          <span v-for="item in settingsSections" :key="item.id" class="control-settings-tab-measure">{{ item.label }}</span>
-        </div>
-      </div>
+          </SheetTrigger>
+          <SheetContent
+            side="left" class="settings-drawer" :aria-describedby="undefined"
+            @open-auto-focus="focusNavigation"
+            @close-auto-focus="restoreNavigationFocus"
+          >
+            <SheetTitle class="settings-drawer-title">{{ t('settings.directory.menu') }}</SheetTitle>
+            <SettingsNavigation ref="drawer" mode="drawer" :groups="settingsSections" :active="settingsSection" @select="setSettingsSection" />
+          </SheetContent>
+        </Sheet>
+        <component :is="currentSettingsSection.icon" v-if="navigationMode !== 'drawer'" :size="18" aria-hidden="true" />
+        <h1>
+          <span v-if="navigationMode === 'drawer'" class="settings-group-name">{{ currentGroup.label }} <span aria-hidden="true">/</span> </span>
+          {{ currentSettingsSection.label }}
+        </h1>
+      </header>
 
       <ScrollArea v-if="settingsSection === 'triggers'" class="settings-section-scroll settings-page-scroll" :horizontal="false">
         <div class="settings-section-scroll-content settings-content-page">
@@ -45,7 +41,9 @@
       </ScrollArea>
 
       <BasicSettingsSection
-        v-else-if="settingsSection === 'basic'"
+        v-else-if="settingsSection === 'basic' || settingsSection === 'input' || settingsSection === 'public-access' || settingsSection === 'maintenance'"
+        :key="settingsSection"
+        :section="settingsSection"
         :applying-server-update="applyingServerUpdate"
         :checking-server-update="checkingServerUpdate"
         :desktop-update-state="desktopUpdates.state.value"
@@ -127,24 +125,10 @@
         @open-instance-settings="(instanceId) => emit('openInstanceSettings', instanceId)"
       />
 
-      <Tabs
-        v-else-if="currentSettingsSection?.children"
-        class="control-settings-group"
-        :model-value="settingsSection"
-        @update:model-value="(value) => setSettingsSection(value as SettingsSection)"
-      >
-        <div class="control-settings-group-navigation">
-          <TabsList class="control-settings-group-tabs" :aria-label="currentSettingsSection.label">
-            <TabsTrigger v-for="item in currentSettingsSection.children" :key="item.id" :value="item.id">{{ item.label }}</TabsTrigger>
-          </TabsList>
-        </div>
-        <TabsContent v-for="item in currentSettingsSection.children" :key="item.id" :value="item.id" class="control-settings-group-content">
-          <ImageSettingsSection v-if="item.id === 'images'" />
-          <EnvironmentTemplatesSettings v-else-if="item.id === 'environment-templates'" :nodes="nodes.data.value || []" />
-          <ProjectSettingsSection v-else-if="item.id === 'projects'" :can-manage-secrets="canManageSecrets" />
-          <GitCredentialsSettingsSection v-else-if="item.id === 'git-credentials'" />
-        </TabsContent>
-      </Tabs>
+      <ImageSettingsSection v-else-if="settingsSection === 'images'" />
+      <EnvironmentTemplatesSettings v-else-if="settingsSection === 'environment-templates'" :nodes="nodes.data.value || []" />
+      <ProjectSettingsSection v-else-if="settingsSection === 'projects'" :can-manage-secrets="canManageSecrets" />
+      <GitCredentialsSettingsSection v-else-if="settingsSection === 'git-credentials'" />
 
       <div v-else class="node-management-grid">
         <TooltipProvider :delay-duration="120">
@@ -272,7 +256,7 @@
                       <small>{{ nodeLocationLabel(target) }} · {{ nodeEndpointDisplay(target.endpoint) || target.connectionMode }}</small>
                     </span>
                     <span class="node-list-meta">
-                      <Tooltip @update:open="(open) => refreshNodeConnectionDiagnostics(open, target.id)">
+                      <Tooltip>
                         <TooltipTrigger as-child>
                           <span class="node-diagnostic-badge" :aria-label="nodeBuildTitle(target.id)">
                             <Badge :variant="nodeStatusVariant(target.id)">{{ nodeStatusLabel(target.id) }}</Badge>
@@ -517,14 +501,16 @@
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+    </div>
   </section>
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, nextTick, ref, watch } from "vue";
+import { useWindowSize } from "@vueuse/core";
 import { useI18n } from "vue-i18n";
 import { useQueryClient } from "@tanstack/vue-query";
-import { AlertTriangle, ArrowLeft, ChevronDown, Cloud, Download, Eye, EyeOff, KeyRound, MonitorCog, Plus, RefreshCw, Server, ShieldAlert, Sparkles, Trash2 } from "@lucide/vue";
+import { AlertTriangle, ChevronDown, Cloud, Download, Eye, EyeOff, KeyRound, Menu, MonitorCog, Plus, RefreshCw, Server, ShieldAlert, Sparkles, Trash2 } from "@lucide/vue";
 import { cancelControlPlaneProxyClaim, claimControlPlaneProxyNode, controlPlaneQueryKeys, downloadControlPlaneDiagnosticLogs, getNodeExternalListener, getNodeModelRelay, resumeControlPlaneProxyClaim, updateControlPlaneSettings, updateNodeExternalListener, updateNodeModelRelay, useAuthSessionQuery, useChatBridgesQuery, useChatGatewayStatusQuery, useControlPlaneSettingsQuery, useCurrentAccessQuery, useInstanceBoardPayloadQuery, useModelsQuery, useCloudNodeRelayQuery, useNodeRuntimesPayloadQuery, useNodesQuery, usePendingControlPlaneProxyClaimsQuery, useServerUpdateCheckQuery } from "../../../api/queries";
 import { invalidateControlPlaneDomains } from "../../../api/queryInvalidation";
 import type { BuildInfo, ControlPlaneSettings, InstanceBoardItem, Node, NodeAgentEventTransportHealth, NodeAgentExternalListener, NodeAgentModelRelay, NodeAgentModelRelayImagePruning, NodeAgentModelRelayUnknownModelPolicy, UpdateChannel } from "../../../api/types";
@@ -534,7 +520,8 @@ import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, 
 import { Button } from "../../../components/ui/button";
 import { Checkbox } from "../../../components/ui/checkbox";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "../../../components/ui/dialog";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from "../../../components/ui/dropdown-menu";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "../../../components/ui/dropdown-menu";
+import { Sheet, SheetContent, SheetTitle, SheetTrigger } from "../../../components/ui/sheet";
 import { ScrollArea } from "../../../components/ui/scroll-area";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "../../../components/ui/tabs";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "../../../components/ui/tooltip";
@@ -578,7 +565,8 @@ import { connectionStatusKeys, translateStatus } from "../../../i18n/status";
 import { translateApiError } from "../../../i18n/apiError";
 import { normalizeProxyOrigin, proxyClaimForceDeleteAllowed, proxyClaimValidation } from "./controlPlaneProxyUi";
 import type { NodeJoinedEvent } from "@task-handoff/protocol/control-plane";
-import { buildSettingsSections, findSettingsSectionGroup, type SettingsSection } from "./settingsSections";
+import { buildSettingsSections, settingsNavigationMode, type SettingsSection } from "./settingsSections";
+import SettingsNavigation from "./SettingsNavigation.vue";
 import { isFeatureEnabled } from "../../../lib/featureFlags";
 
 type NodeDiagnosticLog = {
@@ -604,7 +592,6 @@ const props = defineProps<{
 }>();
 
 const emit = defineEmits<{
-  back: [];
   "open-update-center": [event: Event, targetId?: string];
   openInstanceSettings: [instanceId: string, section?: "general" | "ai" | "browser" | "codex" | "models" | "git-credentials" | "remote-desktop" | "apps" | "th-mini-apps"];
   "section-change": [section: SettingsSection];
@@ -629,43 +616,51 @@ function openCloudSettingsFromOnboarding() {
   setSettingsSection("cloud-connectivity");
 }
 
-const settingsSection = ref<SettingsSection>(props.initialSection === "cloud-connectivity" && !isFeatureEnabled("officialAccount") ? "nodes" : props.initialSection || "nodes");
-const currentSettingsSection = computed(() => findSettingsSectionGroup(settingsSections.value, settingsSection.value));
-const settingsNavigationElement = ref<HTMLElement>();
-const settingsBackElement = ref<HTMLElement>();
-const settingsTabsMeasureElement = ref<HTMLElement>();
-const compactSettingsNavigation = ref(false);
-let settingsNavigationResizeObserver: ResizeObserver | undefined;
+const collapsed = defineModel<boolean>("collapsed", { default: false });
+const { width } = useWindowSize();
+const navigationMode = computed(() => settingsNavigationMode(width.value, collapsed.value));
+const navigationOpen = ref(false);
+const drawer = ref<InstanceType<typeof SettingsNavigation>>();
+let navigationTrigger: HTMLElement | undefined;
+let navigationFocus: "active" | "search" = "active";
+watch(navigationMode, () => { navigationOpen.value = false; });
 
-function syncSettingsNavigationLayout() {
-  const navigation = settingsNavigationElement.value;
-  const back = settingsBackElement.value;
-  const tabs = settingsTabsMeasureElement.value;
-  if (!navigation || !back || !tabs) return;
-
-  const gap = Number.parseFloat(getComputedStyle(navigation).columnGap) || 0;
-  const availableWidth = navigation.clientWidth - back.offsetWidth - gap;
-  compactSettingsNavigation.value = tabs.offsetWidth > availableWidth;
+function toggleNavigation(event: MouseEvent) {
+  if (settingsNavigationMode(width.value, false) === "full") collapsed.value = !collapsed.value;
+  else openNavigation(event, "active");
 }
 
-onMounted(() => {
-  syncSettingsNavigationLayout();
-  if (typeof ResizeObserver === "undefined") return;
-  settingsNavigationResizeObserver = new ResizeObserver(syncSettingsNavigationLayout);
-  if (settingsNavigationElement.value) settingsNavigationResizeObserver.observe(settingsNavigationElement.value);
-  if (settingsBackElement.value) settingsNavigationResizeObserver.observe(settingsBackElement.value);
-  if (settingsTabsMeasureElement.value) settingsNavigationResizeObserver.observe(settingsTabsMeasureElement.value);
-});
+function openNavigation(event: MouseEvent, focus: "active" | "search") {
+  navigationTrigger = event.currentTarget instanceof HTMLElement ? event.currentTarget : undefined;
+  navigationFocus = focus;
+  navigationOpen.value = true;
+}
 
-onBeforeUnmount(() => {
-  settingsNavigationResizeObserver?.disconnect();
-  settingsNavigationResizeObserver = undefined;
-});
+function focusNavigation(event: Event) {
+  if (!drawer.value) return;
+  event.preventDefault();
+  if (navigationFocus === "search") drawer.value.focusSearch();
+  else drawer.value.focusActive();
+}
 
-watch(settingsSections, async () => {
-  await nextTick();
-  syncSettingsNavigationLayout();
+function restoreNavigationFocus(event: Event) {
+  if (navigationTrigger?.isConnected) {
+    event.preventDefault();
+    navigationTrigger.focus();
+  }
+  navigationTrigger = undefined;
+  navigationFocus = "active";
+}
+
+const currentGroup = computed(() => {
+  const groups = settingsSections.value;
+  return groups.find((group) => group.items.some((item) => item.id === props.initialSection)) ?? groups[0]!;
 });
+const currentSettingsSection = computed(() => currentGroup.value.items.find((item) => item.id === props.initialSection) ?? currentGroup.value.items[0]!);
+const settingsSection = computed(() => currentSettingsSection.value.id);
+watch(settingsSection, (section) => {
+  if (section !== props.initialSection) emit("section-change", section);
+}, { immediate: true });
 
 const queryClient = useQueryClient();
 const models = useModelsQuery();
@@ -679,11 +674,6 @@ const desktopUpdates = props.desktopUpdates;
 const updateChannel = computed<UpdateChannel>(() => controlPlaneSettings.data.value?.updateChannel || "stable");
 const diagnosticLogs = computed(() => controlPlaneSettings.data.value?.diagnosticLogs === true);
 
-watch([canManageUsers, canManageSettings, canManageSecrets], ([manageUsers, manageSettings, manageSecrets]) => {
-  if ((!manageSettings || !isFeatureEnabled("officialAccount")) && settingsSection.value === "cloud-connectivity") setSettingsSection("nodes");
-  if (!manageUsers && settingsSection.value === "users") setSettingsSection("nodes");
-  if (!manageSecrets && settingsSection.value === "git-credentials") setSettingsSection("nodes");
-}, { immediate: true });
 const themePreference = ref<ThemePreference>(getThemePreference());
 const colorTheme = useColorTheme();
 const publicBaseUrl = ref("");
@@ -793,15 +783,6 @@ const nodeDiagnosticsByNodeId = computed(() => {
   return diagnostics;
 });
 
-watch(
-  () => props.initialSection,
-  (section) => {
-    if (section) {
-      if (section !== "nodes") closeNodeStorageFolderPicker();
-      settingsSection.value = section === "cloud-connectivity" && !isFeatureEnabled("officialAccount") ? "nodes" : section;
-    }
-  },
-);
 
 watch(
   () => controlPlaneSettings.data.value?.publicBaseUrl,
@@ -1406,7 +1387,7 @@ const applyingServerUpdate = computed(() => applyingUpdateNodeId.value === serve
 
 watch(() => props.nodeUpdateSignal, (signal) => {
   if (!signal) return;
-  const visible = settingsSection.value === "basic" ? serverUpdateNodeId.value : selectedNode.value?.id;
+  const visible = settingsSection.value === "maintenance" ? serverUpdateNodeId.value : selectedNode.value?.id;
   refreshManagedUpdateJobsFromEvent(signal.nodeId, visible);
 });
 
@@ -1567,19 +1548,21 @@ watch(
   { immediate: true },
 );
 
-async function setSettingsSection(section: SettingsSection) {
-  if (section !== "nodes") closeNodeStorageFolderPicker();
-  settingsSection.value = section;
+function setSettingsSection(section: SettingsSection) {
+  navigationOpen.value = false;
   emit("section-change", section);
+}
+
+watch(settingsSection, (section) => {
+  if (section !== "nodes") closeNodeStorageFolderPicker();
   clearNodeFeedback();
   publicBaseUrlMessage.value = "";
-  if (section === "chat") {
-    await refreshChat();
-  }
-  if (section === "basic" && serverUpdateNodeId.value) {
-    await loadManagedUpdateJobs(serverUpdateNodeId.value);
-  }
-}
+  if (section === "chat") void refreshChat();
+});
+
+watch(() => settingsSection.value === "maintenance" ? serverUpdateNodeId.value : "", (nodeId) => {
+  if (nodeId) void loadManagedUpdateJobs(nodeId);
+}, { immediate: true });
 
 function setThemePreference(theme: ThemePreference) {
   themePreference.value = theme;
@@ -1736,12 +1719,6 @@ function nodeStatusClass(nodeId: string) {
   return `status-${nodeStatusValue(nodeId)}`;
 }
 
-function refreshNodeConnectionDiagnostics(open: boolean, nodeId?: string) {
-  if (!open) return;
-  if (nodeId) void checkSettingsNode(nodeId);
-  else void nodes.refetch();
-}
-
 function updateRemoteConnect(field: "controlPlaneUrl" | "joinToken" | "controlPlaneName", value: string) {
   remoteConnect[field] = value;
 }
@@ -1757,17 +1734,89 @@ function errorText(error: unknown) {
   --settings-content-max-width: 1080px;
   --settings-top-fade-height: 18px;
   display: grid;
-  grid-template-rows: auto minmax(0, 1fr);
-  align-items: start;
+  grid-template-columns: 216px minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
   min-width: 0;
   height: 100%;
   overflow: hidden;
-  gap: 0;
-  background: var(--control-plane-settings-background,
-    radial-gradient(circle at 62% -10%, var(--brand-accent-soft), transparent 28rem),
-    var(--surface-inset));
+  background: var(--control-plane-settings-background, var(--surface-inset));
   color: var(--text);
+}
+
+.settings-sidebar {
+  border-right: 1px solid var(--line);
+}
+
+.control-settings-page[data-navigation="rail"] {
+  grid-template-columns: 56px minmax(0, 1fr);
+}
+
+.control-settings-page[data-navigation="drawer"] {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.settings-main {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
   padding: 18px 18px 0;
+}
+
+.settings-heading {
+  display: flex;
+  align-items: center;
+  width: min(100%, var(--settings-content-max-width));
+  margin-inline: auto;
+  gap: 9px;
+  color: var(--brand-accent-muted);
+}
+
+.settings-heading h1 {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 600;
+  line-height: 30px;
+  color: var(--text-strong);
+}
+
+:global(.settings-drawer[role="dialog"]) {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  width: min(296px, 92%);
+  padding: 0;
+  gap: 0;
+  background: var(--surface-raised);
+}
+
+.settings-drawer-title {
+  padding: 14px 48px 0 16px;
+  font-size: 16px;
+}
+
+.settings-menu-trigger {
+  flex: none;
+  color: var(--text-strong);
+  min-height: 36px;
+}
+
+[data-navigation="drawer"] .settings-heading h1 {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-size: 15px;
+  line-height: 21px;
+}
+
+.settings-group-name {
+  font-size: 13px;
+  font-weight: 400;
+  color: var(--text-muted);
+}
+
+@media (max-width: 480px) {
+  .settings-group-name { display: block; line-height: 18px; }
+  .settings-group-name span { display: none; }
 }
 
 .modal-head {
@@ -1791,166 +1840,6 @@ function errorText(error: unknown) {
 
 .settings-section-scroll-content {
   min-width: 0;
-}
-
-.control-settings-page-actions {
-  display: flex;
-  align-items: center;
-  justify-content: flex-start;
-  position: relative;
-  min-width: 0;
-  gap: 10px;
-}
-
-.control-settings-back {
-  flex: none;
-}
-
-.control-settings-group {
-  display: grid;
-  grid-template-rows: auto minmax(0, 1fr);
-  align-self: stretch;
-  min-width: 0;
-  min-height: 0;
-}
-
-.control-settings-group-navigation {
-  width: min(100%, var(--settings-content-max-width));
-  min-width: 0;
-  margin-inline: auto;
-  padding-top: var(--settings-top-fade-height);
-}
-
-.control-settings-group-tabs {
-  width: fit-content;
-  max-width: 100%;
-  height: 32px;
-  min-height: 32px;
-  gap: 1px;
-  overflow-x: auto;
-  scrollbar-width: none;
-  border: 1px solid var(--line);
-  border-radius: 7px;
-  background: var(--surface-inset);
-  padding: 2px;
-}
-
-.control-settings-group-tabs::-webkit-scrollbar {
-  display: none;
-}
-
-.control-settings-group-tabs :deep(button) {
-  flex: 0 0 auto;
-  height: 26px;
-  min-height: 26px;
-  border-radius: 5px;
-  color: var(--text-muted);
-  font-size: 12px;
-  font-weight: 500;
-  padding: 0 10px;
-}
-
-.control-settings-group-tabs :deep(button:not([data-state="active"]):hover) {
-  background: var(--surface-hover);
-  color: var(--text-strong);
-}
-
-.control-settings-group-tabs :deep(button[data-state="active"]) {
-  background: var(--surface-active);
-  color: var(--text-strong);
-  box-shadow: none;
-}
-
-.control-settings-group-content {
-  min-width: 0;
-  min-height: 0;
-  height: 100%;
-  margin: 0;
-}
-
-.control-settings-tabs,
-.source-toggle {
-  display: inline-flex;
-  align-items: center;
-  width: fit-content;
-  height: 32px;
-  min-height: 32px;
-  border: 1px solid var(--line);
-  border-radius: 7px;
-  background: var(--surface-inset);
-  padding: 2px;
-}
-
-.control-settings-tabs {
-  align-self: start;
-  gap: 1px;
-}
-
-.control-settings-tabs button,
-.control-settings-tab-measure,
-.source-toggle button {
-  display: inline-flex;
-  align-items: center;
-  height: 26px;
-  min-height: 26px;
-  border: 0;
-  border-radius: 5px;
-  background: transparent;
-  color: var(--text-muted);
-  cursor: pointer;
-  font-size: 12px;
-  font-weight: 750;
-  padding: 0 10px;
-  white-space: nowrap;
-}
-
-.control-settings-tabs-measure {
-  position: absolute;
-  visibility: hidden;
-  pointer-events: none;
-}
-
-.control-settings-section-trigger {
-  display: flex;
-  flex: 0 1 320px;
-  justify-content: space-between;
-  min-width: 0;
-}
-
-.control-settings-section-trigger span {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-:global(.control-settings-section-menu) {
-  width: min(320px, var(--reka-dropdown-menu-content-available-width));
-  max-height: min(440px, var(--reka-dropdown-menu-content-available-height));
-  overflow: hidden;
-}
-
-:global(.control-settings-section-menu-scroll) {
-  height: min(calc(var(--settings-section-count) * 32px + 8px), calc(var(--reka-dropdown-menu-content-available-height) - 8px));
-}
-
-:global(.control-settings-section-menu-list) {
-  padding: 4px;
-}
-
-.source-toggle button {
-  min-height: 26px;
-  padding: 0 9px;
-}
-
-.control-settings-tabs button:hover,
-.control-settings-tabs button:focus-visible,
-.control-settings-tabs button[data-state="active"],
-.source-toggle button:hover,
-.source-toggle button:focus-visible,
-.source-toggle button.active {
-  background: var(--surface-active);
-  color: var(--text-strong);
-  outline: none;
 }
 
 .node-management-grid {
@@ -2629,6 +2518,9 @@ function errorText(error: unknown) {
 
   .control-settings-page {
     --settings-top-fade-height: 12px;
+  }
+
+  .settings-main {
     padding: 12px 12px 0;
   }
 

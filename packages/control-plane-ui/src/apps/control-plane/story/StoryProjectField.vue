@@ -2,8 +2,9 @@
 import { computed, ref } from "vue";
 import { useI18n } from "vue-i18n";
 import { useMediaQuery } from "@vueuse/core";
-import { ArrowDown, ArrowUp, Check, ChevronRight, X } from "@lucide/vue";
+import { ArrowDown, ArrowUp, Check, ChevronRight, Plus, X } from "@lucide/vue";
 import { STORY_CONTEXT_MAX_PROJECTS } from "@task-handoff/protocol/story-context";
+import { useNodeLocalFoldersQuery } from "../../../api/queries";
 import type { NodeLocalFolder } from "../../../api/types";
 import { Button } from "@/components/ui/button";
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from "@/components/ui/command";
@@ -11,16 +12,19 @@ import { ScrollArea } from "@/components/ui/scroll-area";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Sheet, SheetContent, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import ProjectFolderPicker from "../shared/ProjectFolderPicker.vue";
 import { moveLinkedProject, projectChoices, setProjectLinked } from "./storyProjectSelection";
 
-const props = defineProps<{ folders: NodeLocalFolder[]; disabled: boolean }>();
+const props = defineProps<{ nodeId: string; nodeName: string; disabled: boolean }>();
 const ids = defineModel<string[]>({ required: true });
 const { t } = useI18n();
+const { data: folders, refetch: refreshFolders } = useNodeLocalFoldersQuery(() => props.nodeId);
 const compact = useMediaQuery("(max-width: 600px)");
 const open = ref(false);
+const pickerOpen = ref(false);
 const search = ref("");
 const linkedOnly = ref(false);
-const choices = computed(() => projectChoices(props.folders, ids.value, t("stories.editor.storyContextProjectUnavailable")));
+const choices = computed(() => projectChoices(folders.value || [], ids.value, t("stories.editor.storyContextProjectUnavailable")));
 const projects = computed(() => linkedOnly.value ? choices.value.linked : choices.value.all);
 const atLimit = computed(() => ids.value.length >= STORY_CONTEXT_MAX_PROJECTS);
 const showOrderControls = computed(() => linkedOnly.value && !search.value.trim() && ids.value.length > 1);
@@ -57,6 +61,17 @@ function toggleProject(id: string) {
   const linked = choices.value.selectedIds.has(id);
   if (!linked && atLimit.value) return;
   ids.value = setProjectLinked(ids.value, id, !linked);
+}
+
+function addProject() {
+  setOpen(false);
+  pickerOpen.value = true;
+}
+
+function linkProject(folder: NodeLocalFolder) {
+  if (folder.nodeId !== props.nodeId || props.disabled) return;
+  ids.value = setProjectLinked(ids.value, folder.id, true);
+  if (!folders.value?.some((item) => item.id === folder.id)) void refreshFolders({ cancelRefetch: false });
 }
 
 function reorderProject(id: string, offset: -1 | 1) {
@@ -109,8 +124,22 @@ function reorderProject(id: string, offset: -1 | 1) {
             <p v-if="!projects.length && !search.trim()" class="project-empty" role="status">{{ emptyLabel }}</p>
           </ScrollArea>
         </Command>
+        <div class="project-footer">
+          <Button type="button" class="project-add" variant="ghost" size="sm" :disabled="disabled || atLimit" @click="addProject">
+            <Plus :size="15" aria-hidden="true" />
+            {{ t('stories.editor.storyContextAddProject') }}
+          </Button>
+        </div>
       </component>
     </component>
+    <ProjectFolderPicker
+      v-if="pickerOpen"
+      v-model:open="pickerOpen"
+      :node-id="nodeId"
+      :node-name="nodeName"
+      :folders="folders"
+      @created="linkProject"
+    />
   </div>
 </template>
 
@@ -139,6 +168,8 @@ function reorderProject(id: string, offset: -1 | 1) {
 .project-command :deep([cmdk-input-wrapper] input) { height:30px; padding:0; font-size:13px; }
 .project-command :deep([role="group"]) { display:grid; grid-template-columns:minmax(0,1fr); gap:2px; padding:0; }
 .project-scroll { min-height:0; }
+.project-footer { flex:none; padding-top:3px; border-top:1px solid var(--line-subtle); }
+.project-add { width:100%; justify-content:flex-start; gap:7px; padding-inline:8px; font-size:13px; font-weight:400; }
 .project-scroll :deep([data-task-handoff-scroll-viewport]) { padding-right:7px; }
 .project-option-row { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; border-radius:5px; }
 .project-option-row:not(:has([role="option"])) { display:none; }

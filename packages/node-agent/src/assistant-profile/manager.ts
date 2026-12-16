@@ -17,6 +17,7 @@ import {
   assistantProfilePaths,
   installAssistantProfile,
   loadInstalledAssistantProfile,
+  readAssistantProfilePrompt,
   readVerifiedAssistantProfileDirectory,
   verifyAssistantProfileBundle,
   type LoadedAssistantProfile,
@@ -36,6 +37,7 @@ export type AssistantProfileManagerOptions = {
   fetchImpl?: typeof fetch;
   refreshIntervalMs?: number;
   initialDelayMs?: number;
+  localSourceRuntime?: boolean;
   now?: () => Date;
   log?: (message: string, details?: Record<string, unknown>) => void;
 };
@@ -63,6 +65,7 @@ function errorMessage(error: unknown) {
 export class AssistantProfileManager {
   private readonly options: AssistantProfileManagerOptions;
   private readonly url?: string;
+  private readonly localSourceRuntime: boolean;
   private current?: LoadedAssistantProfile;
   private initialization?: Promise<LoadedAssistantProfile>;
   private refresh?: Promise<AssistantProfileRefreshResult>;
@@ -73,6 +76,7 @@ export class AssistantProfileManager {
   constructor(options: AssistantProfileManagerOptions) {
     this.options = options;
     this.url = options.url?.trim() || process.env.TASK_HANDOFF_ASSISTANT_PROFILE_URL?.trim() || DEFAULT_ASSISTANT_PROFILE_URL;
+    this.localSourceRuntime = options.localSourceRuntime ?? process.env.TASK_HANDOFF_DESKTOP_BUNDLED_RUNTIME === "0";
   }
 
   async initialize() {
@@ -86,7 +90,9 @@ export class AssistantProfileManager {
 
   private async doInitialize() {
     prepareAssistantWorkspace(this.options.workspacePath);
-    const installed = loadInstalledAssistantProfile(this.options.workspacePath);
+    const installed = loadInstalledAssistantProfile(this.options.workspacePath, {
+      allowPromptDrift: this.localSourceRuntime,
+    });
     if (installed) {
       this.current = installed;
       this.state = {
@@ -118,6 +124,10 @@ export class AssistantProfileManager {
   }
 
   currentPrompt() {
+    if (this.localSourceRuntime) {
+      const prompt = readAssistantProfilePrompt(this.options.workspacePath);
+      if (prompt !== undefined) return prompt;
+    }
     if (!this.current) {
       throw Object.assign(new Error(this.state.lastError
         ? `The TH Assistant profile is unavailable: ${this.state.lastError}`
@@ -133,7 +143,7 @@ export class AssistantProfileManager {
     const record = this.current?.record;
     return {
       ...this.state,
-      updateConfigured: Boolean(this.url),
+      updateConfigured: !this.localSourceRuntime && Boolean(this.url),
       ...(record ? {
         source: record.source,
         profileVersion: record.profileVersion,
@@ -144,7 +154,7 @@ export class AssistantProfileManager {
   }
 
   start() {
-    if (!this.url || this.started) return;
+    if (this.localSourceRuntime || !this.url || this.started) return;
     this.started = true;
     this.schedule(this.options.initialDelayMs ?? DEFAULT_INITIAL_DELAY_MS);
   }
@@ -157,6 +167,9 @@ export class AssistantProfileManager {
   }
 
   async refreshNow() {
+    if (this.localSourceRuntime) {
+      return { status: "disabled", reason: "Remote assistant-profile updates are disabled for local source runs." };
+    }
     if (this.refresh) return this.refresh;
     this.refresh = this.doRefresh()
       .catch((error) => this.recordRefreshFailure(error))

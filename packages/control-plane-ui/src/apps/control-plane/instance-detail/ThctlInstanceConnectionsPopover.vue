@@ -3,13 +3,13 @@
     <PopoverTrigger as-child>
       <Button
         type="button"
-        variant="outline"
-        size="sm"
-        class="thctl-connections-trigger"
+        variant="ghost"
+        size="icon-sm"
+        class="thctl-connections-trigger focus-visible:ring-0"
         :aria-label="triggerLabel"
         :title="triggerLabel"
       >
-        <Bot :size="16" />
+        <Bot :size="16" aria-hidden="true" />
         <span v-if="connectionCount >= 2" class="thctl-connections-count" aria-hidden="true">{{ connectionCount }}</span>
       </Button>
     </PopoverTrigger>

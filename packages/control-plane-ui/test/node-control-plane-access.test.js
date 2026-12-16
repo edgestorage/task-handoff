@@ -25,12 +25,14 @@ test("node settings separates paired control planes from active connections", ()
   assert.match(diagnostics, /common\.status\.unavailable/);
   assert.match(panel, /@update:open="refreshConnectionDiagnostics"/);
   assert.match(panel, /:diagnostics="selectedNode\.connectionDiagnostics"/);
-  assert.match(panel, /@update:open="refreshNodeConnectionDiagnostics"/);
+  assert.doesNotMatch(panel, /@update:open="refreshNodeConnectionDiagnostics"/);
+  assert.doesNotMatch(panel, /refreshNodeConnectionDiagnostics\(/);
+  assert.match(panel, /@click="actions\.checkSettingsNode\(selectedNode\.id\)"/);
   assert.match(modal, /:diagnostics="target\.connectionDiagnostics"/);
-  assert.match(modal, /refreshNodeConnectionDiagnostics\(open, target\.id\)/);
+  assert.doesNotMatch(modal, /refreshNodeConnectionDiagnostics\(/);
   assert.match(panel, /:event-transport="status\.eventTransport\(selectedNode\.id\)"/);
   assert.match(modal, /:event-transport="nodeEventTransport\(target\.id\)"/);
-  assert.match(modal, /void checkSettingsNode\(nodeId\)/);
+  assert.doesNotMatch(modal, /void checkSettingsNode\(nodeId\)/);
   assert.match(diagnostics, /eventTransport\.status !== 'healthy'/);
   assert.match(diagnostics, /eventTransport\.peakBufferedBytes/);
   assert.match(diagnostics, /eventTransport\.coalescedEvents/);

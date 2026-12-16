@@ -56,6 +56,48 @@ test("instance model controls live only in the settings dialog", () => {
   assert.doesNotMatch(dialog, /keyPreview|\.key\b|API key/);
 });
 
+test("unsaved section changes are guarded when switching sections or closing the dialog", () => {
+  const dialog = read("src/apps/control-plane/instance-settings/InstanceSettingsDialog.vue");
+  const zh = read("src/i18n/locales/zh-CN/instances.ts");
+  const en = read("src/i18n/locales/en-US/instances.ts");
+
+  assert.match(dialog, /<Tabs[\s\S]*?:model-value="section"[\s\S]*?@update:model-value="handleSectionChange"/);
+  assert.match(dialog, /const modelSelectionDirty = computed\(\(\) => JSON\.stringify\(normalizedSelection\(modelSelection\.value\)\) !== JSON\.stringify\(normalizedSelection\(props\.instance\?\.modelSelection \|\| \{\}\)\)\)/);
+  for (const draft of ["generalChanged", "aiChanged", "codexChanged", "modelSelectionDirty", "browserProfilesDirty", "installEnvironmentDirty", "thMiniAppsDirty"]) {
+    assert.match(dialog, new RegExp(`currentSectionDirty[\\s\\S]*?${draft}`));
+  }
+  assert.match(dialog, /v-model:dirty="browserProfilesDirty"/);
+  assert.match(dialog, /v-model:dirty="installEnvironmentDirty"/);
+  assert.match(dialog, /v-model:dirty="thMiniAppsDirty"/);
+  assert.match(dialog, /function requestSectionChange\(nextSection: InstanceSettingsSection\) \{[\s\S]*?if \(currentSectionDirty\.value\) \{[\s\S]*?pendingLeave\.value = \{ type: "section", section: nextSection \};[\s\S]*?\n\}/);
+  assert.match(dialog, /function handleSectionChange\(value: string \| number\) \{[\s\S]*?requestSectionChange\(value as InstanceSettingsSection\);[\s\S]*?\n\}/);
+  assert.match(dialog, /function handleOpenChange\(open: boolean\) \{[\s\S]*?if \(currentSectionDirty\.value\) \{[\s\S]*?pendingLeave\.value = \{ type: "close" \};[\s\S]*?\n\}/);
+  assert.match(dialog, /function discardChangesAndLeave\(\) \{[\s\S]*?pendingLeave\.value = undefined;[\s\S]*?hydrateDrafts\(\);[\s\S]*?case "section":[\s\S]*?section\.value = leave\.section;[\s\S]*?case "close":[\s\S]*?closeDialog\(\);[\s\S]*?\n\}/);
+  assert.match(dialog, /<AlertDialog :open="Boolean\(pendingLeave\)"[\s\S]*?instances\.settings\.unsavedChangesTitle[\s\S]*?instances\.settings\.unsavedChangesDescription[\s\S]*?instances\.settings\.continueEditing[\s\S]*?instances\.settings\.discardChanges/);
+  for (const locale of [zh, en]) {
+    assert.match(locale, /unsavedChangesTitle:/);
+    assert.match(locale, /unsavedChangesDescription:/);
+    assert.match(locale, /continueEditing:/);
+    assert.match(locale, /discardChanges:/);
+  }
+});
+
+test("every settings section exit and dialog-closing action uses the unsaved guard", () => {
+  const dialog = read("src/apps/control-plane/instance-settings/InstanceSettingsDialog.vue");
+
+  assert.match(dialog, /@click="requestSectionChange\('apps'\)"/);
+  assert.match(dialog, /@open-apps="requestSectionChange\('apps'\)"/);
+  assert.match(dialog, /function openRemoteDesktopAppManagement\(\) \{[\s\S]*?requestSectionChange\("apps"\);[\s\S]*?\n\}/);
+  assert.match(dialog, /@open-app="requestOpenThMiniApp\(\$event\)"/);
+  assert.match(dialog, /@open-model-settings="requestOpenModelSettings"/);
+  assert.match(dialog, /function requestOpenThMiniApp\(appId: string\) \{[\s\S]*?pendingLeave\.value = \{ type: "open-th-mini-app", instanceId: props\.instance\.id, appId \};[\s\S]*?emit\("open-th-mini-app", props\.instance\.id, appId\);[\s\S]*?\n\}/);
+  assert.match(dialog, /function requestOpenModelSettings\(\) \{[\s\S]*?pendingLeave\.value = \{ type: "open-model-settings" \};[\s\S]*?emit\("open-model-settings"\);[\s\S]*?\n\}/);
+  assert.match(dialog, /case "open-th-mini-app":[\s\S]*?closeDialog\(\);[\s\S]*?emit\("open-th-mini-app", leave\.instanceId, leave\.appId\);[\s\S]*?case "open-model-settings":[\s\S]*?closeDialog\(\);[\s\S]*?emit\("open-model-settings"\);/);
+  assert.doesNotMatch(dialog, /section = 'apps'/);
+  assert.doesNotMatch(dialog, /@open-th-mini-app="emit\(/);
+  assert.doesNotMatch(dialog, /@open-model-settings="emit\(/);
+});
+
 test("instance settings exposes general, models, remote desktop, and apps without the inventory panel", () => {
   const dialog = read("src/apps/control-plane/instance-settings/InstanceSettingsDialog.vue");
   for (const section of ["general", "models", "remote-desktop", "apps"]) assert.match(dialog, new RegExp(`value=\\"${section}\\"`));
@@ -78,7 +120,7 @@ test("remote desktop settings own component enablement and macOS permission requ
 
   assert.match(dialog, /<TabsContent value="remote-desktop"/);
   assert.match(dialog, /t\("instances\.settings\.remoteDesktopPage\.openApps"\)/);
-  assert.match(dialog, /section\.value = "apps"/);
+  assert.match(dialog, /requestSectionChange\("apps"\)/);
   assert.match(dialog, /remoteDesktopMac = computed\(\(\) => props\.appManagement\?\.capabilities\.platform === "darwin"\)/);
   assert.match(dialog, /requestRemoteDesktopPermission\('screen-capture'\)/);
   assert.match(dialog, /requestRemoteDesktopPermission\('input'\)/);
@@ -113,12 +155,13 @@ test("instance settings sections use a grouped vertical navigation", () => {
   const zh = read("src/i18n/locales/zh-CN/instances.ts");
   const en = read("src/i18n/locales/en-US/instances.ts");
 
-  assert.match(dialog, /<Tabs\s+v-model="section"\s+orientation="vertical"/);
-  assert.match(dialog, /<TabsList class="instance-settings-nav" :aria-label="t\('instances\.settings\.sections'\)">/);
-  assert.match(dialog, /class="instance-settings-nav-group-title"/);
-  assert.match(dialog, /\.instance-settings-nav \{[\s\S]*?flex-direction: column[\s\S]*?\}/);
+  assert.match(dialog, /<Tabs\s+:model-value="section"\s+orientation="vertical"[\s\S]*?@update:model-value="handleSectionChange"/);
+  assert.match(dialog, /<TabsList class="settings-nav" :aria-label="t\('instances\.settings\.sections'\)">/);
+  assert.match(dialog, /class="settings-nav-label"/);
+  assert.match(dialog, /<style scoped src="\.\.\/settings\/SettingsNavigation\.css">/);
+  assert.match(dialog, /class="instance-settings-symbol"><Box /);
   assert.doesNotMatch(dialog, /instance-settings-tabs-list/);
-  assert.match(dialog, /\.instance-settings-tabs \{[\s\S]*?grid-template-areas: "nav content"/);
+  assert.match(dialog, /\.instance-settings-tabs \{[\s\S]*?grid-template-areas: "nav heading" "nav content"/);
   assert.match(dialog, /<div v-if="instance" class="instance-settings-sidebar">/);
   assert.match(dialog, /class="instance-settings-identity-name">\{\{ instance\.name \}\}/);
   assert.doesNotMatch(dialog.match(/<div class="instance-settings-identity">[\s\S]*?<\/div>/)?.[0] || "", /<Badge/);

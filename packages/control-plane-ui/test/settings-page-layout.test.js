@@ -3,6 +3,8 @@ import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
+import { buildSettingsSections, filterSettingsSections, settingsNavigationMode } from "../src/apps/control-plane/settings/settingsSections.ts";
+import { settings } from "../src/i18n/locales/zh-CN/settings.ts";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const read = (relative) => fs.readFileSync(path.join(root, relative), "utf8");
@@ -11,6 +13,7 @@ const settingsPages = [
   ["AppearanceSettingsSection.vue", "basic-settings-page"],
   ["ChatBridgeSettingsSection.vue", "chat-settings-page"],
   ["CloudConnectivitySettingsSection.vue", "cloud-connectivity-page"],
+  ["EmbeddedBrowserSettingsSection.vue", "basic-settings-page"],
   ["EnvironmentTemplatesSettings.vue", "environment-template-page"],
   ["GitCredentialsSettingsSection.vue", "git-credentials-page"],
   ["ImageSettingsSection.vue", "image-settings-page"],
@@ -18,8 +21,20 @@ const settingsPages = [
   ["MobileSessionsSettingsSection.vue", "mobile-sessions-page"],
   ["ModelSettingsSection.vue", "model-settings-page"],
   ["ProjectSettingsSection.vue", "project-settings-page"],
+  ["RemoteDesktopSettingsSection.vue", "basic-settings-page"],
   ["UserAccessSettingsSection.vue", "user-access-settings"],
 ];
+
+test("preference pages share the same responsive settings groups and row layout", () => {
+  for (const [file, pageClass] of settingsPages) {
+    if (pageClass !== "basic-settings-page") continue;
+    const component = read(`src/apps/control-plane/settings/${file}`);
+    assert.match(component, /<style scoped src="\.\/SettingsFormLayout\.css">/);
+    assert.match(component, /class="group-heading"/);
+    assert.match(component, /class="group-surface"/);
+    assert.match(component, /class="setting-row compact-row"/);
+  }
+});
 
 test("settings sections use one full-width content contract without a right-only gutter", () => {
   const layout = read("src/apps/control-plane/settings/SettingsPageLayout.css");
@@ -29,7 +44,7 @@ test("settings sections use one full-width content contract without a right-only
   assert.match(layout, /margin-inline: auto/);
   assert.match(layout, /width: min\(100%, var\(--settings-content-max-width, 1080px\)\)/);
   assert.doesNotMatch(layout, /padding-(?:left|right|inline)|inline-gutter/);
-  assert.match(layout, /\.control-settings-page > \.settings-page-scroll,\s*\.control-settings-group-content > \.settings-page-scroll \{[^}]*width: calc\(100% \+ var\(--settings-scrollbar-outset, 16px\)\);[^}]*margin-right: calc\(-1 \* var\(--settings-scrollbar-outset, 16px\)\);/);
+  assert.match(layout, /\.settings-main > \.settings-page-scroll \{[^}]*width: calc\(100% \+ var\(--settings-scrollbar-outset, 16px\)\);[^}]*margin-right: calc\(-1 \* var\(--settings-scrollbar-outset, 16px\)\);/);
   assert.match(layout, /\.settings-page-scroll > \[data-task-handoff-scroll-viewport\] \{[^}]*width: calc\(100% - var\(--settings-scrollbar-outset, 16px\)\);/);
   assert.match(modal, /class="settings-section-scroll settings-page-scroll"/);
   assert.match(modal, /settings-section-scroll-content settings-content-page/);
@@ -44,7 +59,7 @@ test("settings sections use one full-width content contract without a right-only
   }
 });
 
-test("settings content reaches the bottom edge and fades beneath the section tabs", () => {
+test("settings content reaches the bottom edge and fades beneath the page heading", () => {
   const layout = read("src/apps/control-plane/settings/SettingsPageLayout.css");
   const modal = read("src/apps/control-plane/settings/SettingsModal.vue");
 
@@ -67,19 +82,50 @@ test("node detail scroll area reuses the settings scrollbar gutter and top fade"
   assert.match(panel, /\.node-detail-content-inner \{[^}]*padding: var\(--settings-top-fade-height, 18px\) 0 20px;/);
 });
 
-test("settings navigation replaces overflowing tabs with the current-section menu", () => {
-  const modal = read("src/apps/control-plane/settings/SettingsModal.vue");
-  const radioItem = read("src/components/ui/dropdown-menu/DropdownMenuRadioItem.vue");
+test("narrowing the window preserves a rail until 800px and never overrides manual collapse", () => {
+  const widths = [1200, 1199, 800, 799, 800, 1200];
+  assert.deepEqual(widths.map((width) => settingsNavigationMode(width, false)), ["full", "rail", "rail", "drawer", "rail", "full"]);
+  assert.deepEqual(widths.map((width) => settingsNavigationMode(width, true)), ["rail", "rail", "rail", "drawer", "rail", "rail"]);
+});
 
-  assert.match(modal, /tabs\.offsetWidth > availableWidth/);
-  assert.match(modal, /new ResizeObserver\(syncSettingsNavigationLayout\)/);
-  assert.match(modal, /v-show="!compactSettingsNavigation"/);
-  assert.match(modal, /<DropdownMenu v-if="compactSettingsNavigation">/);
-  assert.match(modal, /\{\{ currentSettingsSection\?\.label \}\}/);
-  assert.match(modal, /<DropdownMenuRadioItem v-for="item in settingsSections"/);
-  assert.match(modal, /class="control-settings-section-menu-scroll"/);
-  assert.match(modal, /var\(--reka-dropdown-menu-content-available-height\)/);
-  assert.match(radioItem, /<Circle class="h-2 w-2 fill-current" \/>/);
+test("settings navigation uses the same searchable icon groups in the sidebar, rail and drawer", () => {
+  const modal = read("src/apps/control-plane/settings/SettingsModal.vue");
+  const directory = read("src/apps/control-plane/settings/SettingsNavigation.vue");
+  const workbench = read("src/apps/control-plane/ControlPlaneWorkbench.vue");
+  assert.match(workbench, /v-model:collapsed="settingsNavigationCollapsed"/);
+  assert.match(workbench, /const settingsSection = ref<SettingsSection>\("nodes"\)/);
+  assert.match(modal, /<SettingsNavigation\s+v-if="navigationMode !== 'drawer'"/);
+  assert.match(modal, /<SheetTrigger v-if="navigationMode === 'drawer'"[\s\S]*?settings\.directory\.menu[\s\S]*?<SheetContent\s+side="left"[\s\S]*?<SettingsNavigation ref="drawer"/);
+  assert.match(modal, /currentGroup\.label/);
+  assert.match(modal, /drawer\.value\.focusSearch\(\)/);
+  assert.match(directory, /<TooltipContent v-if="rail"[^>]*>\{\{ group.label \}\} · \{\{ item.label \}\}/);
+  assert.match(directory, /:is="item.icon"/);
+  assert.match(directory, /filterSettingsSections\(props.groups, query.value\)/);
+  assert.doesNotMatch(workbench, /control-plane-settings-menu/);
+});
+
+test("the directory has unique destinations and search never exposes hidden entries", (context) => {
+  const previous = globalThis.__TASK_HANDOFF_FEATURE_FLAGS__;
+  context.after(() => { globalThis.__TASK_HANDOFF_FEATURE_FLAGS__ = previous; });
+  globalThis.__TASK_HANDOFF_FEATURE_FLAGS__ = { officialAccount: true };
+  const translate = (key) => key.split(".").reduce((value, part) => value?.[part], { settings }) ?? key;
+  const groups = (allowed) => buildSettingsSections(translate, { manageSecrets: allowed, manageSettings: allowed, manageUsers: allowed });
+  const ids = (sections, query = "") => filterSettingsSections(sections, query).flatMap((group) => group.items.map((item) => item.id));
+  const full = groups(true);
+  assert.deepEqual(full.map((group) => group.label), ["计算资源", "常规", "开发与 AI", "连接与集成", "云平台", "系统管理"]);
+  assert.equal(ids(full)[0], "nodes");
+  assert.deepEqual(ids([full[4]]), ["cloud-connectivity"]);
+  assert.equal(new Set(ids(full)).size, 18);
+  assert.equal(ids(full).length, 18);
+  for (const [query, target] of [["微信", "chat"], ["ssh", "git-credentials"], ["API KEY", "models"], ["深色", "basic"], ["定时任务", "triggers"], ["CLI", "mobile-sessions"], ["turn", "remote-desktop"], ["日志", "maintenance"]]) {
+    assert.deepEqual(ids(full, query), [target]);
+  }
+  const limited = groups(false);
+  assert.ok(!limited.some((group) => group.label === "云平台"));
+  for (const query of ["SSH", "TURN", "用户与权限", "Thandoff"]) assert.deepEqual(ids(limited, query), []);
+  globalThis.__TASK_HANDOFF_FEATURE_FLAGS__.officialAccount = false;
+  assert.ok(!ids(groups(true)).includes("cloud-connectivity"));
+  assert.ok(!groups(true).some((group) => group.label === "云平台"));
 });
 
 test("settings tab page heads vertically center the description row against their actions", () => {

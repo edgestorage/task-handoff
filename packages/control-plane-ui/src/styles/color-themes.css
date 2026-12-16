@@ -127,7 +127,7 @@
   --terminal-surface: #17181c;
   --terminal-text: #f2f2f7;
   --terminal-selection: #23252a;
-  --scrollbar-thumb: rgb(174 174 178 / 42%);
+  --scrollbar-thumb: rgb(174 174 178 / 26%);
   --scrollbar-thumb-hover: rgb(242 242 247 / 54%);
 
   --theme-accent: #484d51;

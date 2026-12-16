@@ -491,6 +491,7 @@ export function AiSessionDetailScreen({
     remoteDesktopTarget={remoteDesktopLink?.target}
     remoteDesktopSourceEnded={remoteDesktopSourceEnded}
     session={session}
+    sessionTriggers={sessionTriggers.triggers}
     syncPhase={sessionView.syncPhase}
     timelines={sessionView.timelines}
     workspaceName={workspaceName}

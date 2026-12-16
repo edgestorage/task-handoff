@@ -777,6 +777,10 @@ export const instances = {
     noEnabledGlobalModel: "No enabled global model",
     saveModels: "Save model settings",
     modelsSaved: "Model settings saved. They will apply on the next start or restart.",
+    unsavedChangesTitle: "Unsaved changes",
+    unsavedChangesDescription: "Your settings have not been saved. If you switch sections or close this dialog, your unsaved changes will not be kept.",
+    continueEditing: "Continue editing",
+    discardChanges: "Discard changes",
     managedAppsDescription: "Install, update, and remove trusted built-in apps on this controlled computer.", remoteDesktopEnable: "Enable desktop", remoteDesktopDisable: "Disable desktop", remoteDesktopSettingsFailed: "The desktop setting could not be updated.",
     remoteDesktopPage: {
       title: "Remote desktop", componentTitle: "Remote desktop component", componentDescription: "Manage this instance's desktop streaming component and enablement.",

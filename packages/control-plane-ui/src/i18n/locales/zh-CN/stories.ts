@@ -143,6 +143,7 @@ export const stories = {
     storyContextUnavailable: "Story 上下文设置当前不可用。",
     storyContextSaved: "Story 上下文已保存。",
     storyContextProjects: "相关项目",
+    storyContextAddProject: "添加项目",
     storyContextProjectUnavailable: "项目不可用",
     storyContextMoveUp: "上移 {name}",
     storyContextMoveDown: "下移 {name}",

@@ -1,6 +1,8 @@
-import { isFeatureEnabled } from "../../../lib/featureFlags";
+import { Box, Cloud, Container, Cpu, GitBranch, Globe, KeyRound, Keyboard, Layers, Link2, MessagesSquare, Monitor, MonitorSmartphone, Palette, RefreshCw, Server, Users, Zap } from "@lucide/vue";
+import { isFeatureEnabled } from "../../../lib/featureFlags.ts";
 
-export type SettingsSection = "basic" | "chat" | "images" | "environment-templates" | "projects" | "nodes" | "instances" | "models" | "git-credentials" | "triggers" | "mobile-sessions" | "users" | "cloud-connectivity" | "remote-desktop" | "embedded-browser";
+export type PreferenceSection = "basic" | "input" | "public-access" | "maintenance";
+export type SettingsSection = PreferenceSection | "chat" | "images" | "environment-templates" | "projects" | "nodes" | "instances" | "models" | "git-credentials" | "triggers" | "mobile-sessions" | "users" | "cloud-connectivity" | "remote-desktop" | "embedded-browser";
 
 type SettingsSectionAccess = {
   manageSecrets: boolean;
@@ -8,44 +10,77 @@ type SettingsSectionAccess = {
   manageUsers: boolean;
 };
 
-type Translate = (key: string) => string;
-
-type SettingsSectionItem = {
-  id: SettingsSection;
+export type SettingsGroup = {
   label: string;
-  children?: Array<{ id: SettingsSection; label: string }>;
+  items: { id: SettingsSection; label: string; icon: typeof Box; keywords: string }[];
 };
 
-export function findSettingsSectionGroup(sections: SettingsSectionItem[], section: SettingsSection): SettingsSectionItem | undefined {
-  return sections.find((item) => item.id === section || item.children?.some((child) => child.id === section));
+export type SettingsNavigationMode = "full" | "rail" | "drawer";
+
+export function settingsNavigationMode(width: number, collapsed: boolean): SettingsNavigationMode {
+  if (width < 800) return "drawer";
+  return width < 1200 || collapsed ? "rail" : "full";
 }
 
-export function buildSettingsSections(t: Translate, access: SettingsSectionAccess): SettingsSectionItem[] {
+export function buildSettingsSections(t: (key: string) => string, access: SettingsSectionAccess): SettingsGroup[] {
   return [
-    { id: "nodes", label: t("settings.nodes") },
-    { id: "instances", label: t("settings.instances") },
     {
-      id: "images", label: t("settings.environment"),
-      children: [
-        { id: "images", label: t("settings.images") },
-        { id: "environment-templates", label: t("settings.environmentTemplates") },
+      label: t("settings.directory.compute"),
+      items: [
+        { id: "nodes", label: t("settings.nodes"), icon: Server, keywords: "Node Agent" },
+        { id: "instances", label: t("settings.instances"), icon: Box, keywords: "Instance" },
+        { id: "images", label: t("settings.images"), icon: Container, keywords: "Docker" },
+        { id: "environment-templates", label: t("settings.environmentTemplates"), icon: Layers, keywords: "Docker" },
       ],
     },
-    { id: "models", label: t("settings.models") },
     {
-      id: "projects", label: t("settings.git.navigation"),
-      children: [
-        { id: "projects", label: t("settings.git.projects") },
-        ...(access.manageSecrets ? [{ id: "git-credentials" as const, label: t("settings.git.credentials") }] : []),
+      label: t("settings.directory.general"),
+      items: [
+        { id: "basic", label: t("settings.basic"), icon: Palette, keywords: t("settings.directory.appearanceTerms") },
+        { id: "input", label: t("settings.directory.input"), icon: Keyboard, keywords: t("settings.directory.inputTerms") },
+        { id: "mobile-sessions", label: t("settings.mobileSessions.navigation"), icon: MonitorSmartphone, keywords: t("settings.mobileSessions.description") + " CLI" },
       ],
     },
-    { id: "triggers", label: t("triggers.title") },
-    { id: "chat", label: t("settings.chat") },
-    { id: "mobile-sessions", label: t("settings.mobileSessions.navigation") },
-    ...(access.manageUsers ? [{ id: "users" as const, label: t("settings.userAccess.navigation") }] : []),
-    ...(access.manageSettings && isFeatureEnabled("officialAccount") ? [{ id: "cloud-connectivity" as const, label: t("settings.cloud.navigation") }] : []),
-    { id: "embedded-browser", label: t("sessions.tabs.embeddedBrowser") },
-    ...(access.manageSettings ? [{ id: "remote-desktop" as const, label: t("settings.desktopTurn.navigation") }] : []),
-    { id: "basic", label: t("settings.basic") },
+    {
+      label: t("settings.directory.development"),
+      items: [
+        { id: "models", label: t("settings.models"), icon: Cpu, keywords: "API Key Codex Claude" },
+        { id: "projects", label: t("settings.projects"), icon: GitBranch, keywords: t("settings.directory.projectTerms") },
+        ...(access.manageSecrets ? [{ id: "git-credentials" as const, label: t("settings.gitCredentials.navigation"), icon: KeyRound, keywords: t("settings.gitCredentials.description") }] : []),
+        { id: "triggers", label: t("settings.directory.triggers"), icon: Zap, keywords: t("settings.directory.triggerTerms") },
+      ],
+    },
+    {
+      label: t("settings.directory.integrations"),
+      items: [
+        { id: "chat", label: t("settings.chat"), icon: MessagesSquare, keywords: t("settings.chatBridge.pageDescription") },
+        { id: "embedded-browser", label: t("sessions.tabs.embeddedBrowser"), icon: Globe, keywords: t("settings.directory.browserTerms") },
+        ...(access.manageSettings ? [{ id: "remote-desktop" as const, label: t("settings.desktopTurn.navigation"), icon: Monitor, keywords: "TURN WebRTC" }] : []),
+      ],
+    },
+    ...(access.manageSettings && isFeatureEnabled("officialAccount") ? [{
+      label: t("settings.directory.cloud"),
+      items: [{ id: "cloud-connectivity" as const, label: t("settings.cloud.navigation"), icon: Cloud, keywords: t("settings.cloud.description") }],
+    }] : []),
+    {
+      label: t("settings.directory.system"),
+      items: [
+        ...(access.manageUsers ? [{ id: "users" as const, label: t("settings.userAccess.navigation"), icon: Users, keywords: t("settings.directory.userTerms") }] : []),
+        { id: "public-access", label: t("settings.publicAccess.title"), icon: Link2, keywords: t("settings.publicAccess.field") + " URL" },
+        { id: "maintenance", label: t("settings.directory.maintenance"), icon: RefreshCw, keywords: t("settings.diagnosticLogs.title") + " " + t("settings.appearance.maintenance") },
+      ],
+    },
   ];
+}
+
+export function filterSettingsSections(groups: SettingsGroup[], query: string): SettingsGroup[] {
+  const terms = query.trim().toLowerCase().split(/\s+/);
+  if (!terms[0]) return groups;
+  return groups.map((group) => ({
+    ...group,
+    items: group.items.filter((item) => {
+      const text = `${group.label} ${item.label} ${item.keywords}`.toLowerCase();
+      return terms.every((term) => text.includes(term));
+    }),
+  })).filter((group) => group.items.length > 0);
 }

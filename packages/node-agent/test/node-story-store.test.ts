@@ -189,6 +189,116 @@ test("Story writes roll back receiving, fsync, rename, and database failures", a
   }
 });
 
+test("Story writes fsync the writable temporary descriptor before closing it", async () => {
+  const { store, paths, close } = await createStore();
+  const originalOpenSync = fs.openSync;
+  const originalFsyncSync = fs.fsyncSync;
+  const originalCloseSync = fs.closeSync;
+  let temporaryFd: number | undefined;
+  let temporaryClosed = false;
+  const events: string[] = [];
+  try {
+    fs.openSync = ((file: fs.PathLike, flags: fs.OpenMode, mode?: fs.Mode) => {
+      const fd = originalOpenSync(file, flags, mode);
+      if (String(file).endsWith(".tmp") && flags === "wx") {
+        temporaryFd = fd;
+        events.push("open");
+      }
+      return fd;
+    }) as typeof fs.openSync;
+    fs.fsyncSync = ((fd: number) => {
+      if (!temporaryClosed && fd === temporaryFd) events.push("fsync");
+      return originalFsyncSync(fd);
+    }) as typeof fs.fsyncSync;
+    fs.closeSync = ((fd: number) => {
+      if (!temporaryClosed && fd === temporaryFd) {
+        temporaryClosed = true;
+        events.push("close");
+      }
+      return originalCloseSync(fd);
+    }) as typeof fs.closeSync;
+
+    const story = await store.create({ title: "Writable descriptor", actions: [] });
+    await store.writeContent(story.id, { storyPath: "content.txt", title: "Content", stream: Readable.from(["content"]) });
+
+    assert.notEqual(temporaryFd, undefined);
+    assert.deepEqual(events, ["open", "fsync", "close"]);
+    assert.equal(fs.readFileSync(path.join(paths.storyContentDir, story.id, "content.txt"), "utf8"), "content");
+  } finally {
+    fs.openSync = originalOpenSync;
+    fs.fsyncSync = originalFsyncSync;
+    fs.closeSync = originalCloseSync;
+    await close();
+  }
+});
+
+test("Windows Story reads validate the opened handle against the path", async () => {
+  const { store, paths, dataDir, close } = await createStore();
+  const platformDescriptor = Object.getOwnPropertyDescriptor(process, "platform")!;
+  const originalOpenSync = fs.openSync;
+  try {
+    Object.defineProperty(process, "platform", { ...platformDescriptor, value: "win32" });
+    const story = await store.create({ title: "Windows", actions: [] });
+    const first = await store.writeContent(story.id, { storyPath: "content.txt", title: "Content", stream: Readable.from(["original"]) });
+    const target = path.join(paths.storyContentDir, story.id, "content.txt");
+
+    const initialRead = await store.readContent(story.id, "content.txt");
+    assert.equal(await consumeStream(initialRead.stream), "original");
+    assert.equal(first.revision, initialRead.revision);
+
+    const overwritten = await store.writeContent(story.id, {
+      storyPath: "content.txt",
+      expectedRevision: first.revision,
+      stream: Readable.from(["replacement"]),
+    });
+    const overwrittenRead = await store.readContent(story.id, "content.txt");
+    assert.equal(await consumeStream(overwrittenRead.stream), "replacement");
+    assert.equal(overwritten.revision, overwrittenRead.revision);
+
+    const replacement = `${target}.replacement`;
+    fs.writeFileSync(replacement, "swapped");
+    let swapped = false;
+    fs.openSync = ((file: fs.PathLike, flags: fs.OpenMode, mode?: fs.Mode) => {
+      const fd = originalOpenSync(file, flags, mode);
+      if (!swapped && path.resolve(String(file)) === target) {
+        swapped = true;
+        fs.rmSync(target);
+        fs.renameSync(replacement, target);
+      }
+      return fd;
+    }) as typeof fs.openSync;
+    await assert.rejects(
+      () => store.readContent(story.id, "content.txt"),
+      (error: any) => error.code === "STORY_PATH_UNSAFE" && error.statusCode === 409,
+    );
+    fs.openSync = originalOpenSync;
+    assert.equal(swapped, true);
+    const swappedRead = await store.readContent(story.id, "content.txt");
+    assert.equal(await consumeStream(swappedRead.stream), "swapped");
+
+    const outside = path.join(dataDir, "outside.txt");
+    fs.writeFileSync(outside, "outside");
+    fs.rmSync(target);
+    let symlinkCreated = false;
+    try {
+      fs.symlinkSync(outside, target);
+      symlinkCreated = true;
+    } catch (error) {
+      if (process.platform !== "win32") throw error;
+    }
+    if (symlinkCreated) {
+      await assert.rejects(
+        () => store.readContent(story.id, "content.txt"),
+        (error: any) => error.code === "STORY_PATH_UNSAFE" && error.statusCode === 409,
+      );
+    }
+  } finally {
+    fs.openSync = originalOpenSync;
+    Object.defineProperty(process, "platform", platformDescriptor);
+    await close();
+  }
+});
+
 test("overwrite, path rename, and Document delete restore files when their database transaction fails", async () => {
   const { store, repository, paths, close } = await createStore();
   const originalUpdate = repository.documents.update;
@@ -230,4 +340,10 @@ async function waitFor(predicate: () => boolean | Promise<boolean>) {
     await new Promise((resolve) => setTimeout(resolve, 2));
   }
   assert.fail("condition was not reached");
+}
+
+async function consumeStream(stream: NodeJS.ReadableStream) {
+  let content = "";
+  for await (const chunk of stream as AsyncIterable<Buffer>) content += chunk.toString();
+  return content;
 }

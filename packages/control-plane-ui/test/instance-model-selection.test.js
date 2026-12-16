@@ -40,7 +40,7 @@ test("empty model selection guides to control plane settings and notes later edi
   assert.match(modelEntitySelection, /@click="emit\('open-model-settings'\)"/);
   assert.match(runtimeStep, /context="create"[\s\S]*@open-model-settings="\$emit\('open-model-settings'\)"/);
   assert.match(newInstanceModal, /@open-model-settings="\$emit\('open-model-settings'\)"/);
-  assert.match(instanceSettings, /@open-model-settings="emit\('open-model-settings'\)"/);
+  assert.match(instanceSettings, /@open-model-settings="requestOpenModelSettings"/);
 });
 
 test("the workbench routes empty model selection to the control plane model settings", () => {

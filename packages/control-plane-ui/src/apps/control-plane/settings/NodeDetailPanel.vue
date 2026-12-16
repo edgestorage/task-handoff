@@ -6,7 +6,7 @@
               <div class="node-detail-identity">
             <div class="node-detail-title-row">
               <strong>{{ selectedNode.name }}</strong>
-              <Tooltip @update:open="refreshNodeConnectionDiagnostics">
+              <Tooltip>
                 <RekaTooltipTrigger
                   as="button"
                   type="button"
@@ -930,11 +930,6 @@ function setRemoteConnectionDialogOpen(open: boolean) {
 function refreshConnectionDiagnostics(open: boolean) {
   const nodeId = props.selectedNode?.id;
   if (open && nodeId) void props.actions.loadControlPlaneAccess(nodeId);
-}
-
-function refreshNodeConnectionDiagnostics(open: boolean) {
-  const nodeId = props.selectedNode?.id;
-  if (open && nodeId) void props.actions.checkSettingsNode(nodeId);
 }
 
 async function submitRemoteConnection() {

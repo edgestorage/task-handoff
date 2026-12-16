@@ -1,7 +1,7 @@
 <template>
   <ScrollArea class="basic-settings-scroll settings-page-scroll">
     <div class="basic-settings-page settings-content-page">
-      <section class="settings-group" aria-labelledby="preferences-heading">
+      <section v-if="section === 'basic'" class="settings-group" aria-labelledby="preferences-heading">
         <header class="group-heading">
           <h3 id="preferences-heading">{{ t("settings.appearance.preferences") }}</h3>
           <p>{{ t("settings.appearance.preferencesDescription") }}</p>
@@ -58,13 +58,9 @@
         </div>
       </section>
 
-      <section class="settings-group" aria-labelledby="access-heading">
-        <header class="group-heading">
-          <h3 id="access-heading">{{ t("settings.appearance.accessAndInput") }}</h3>
-          <p>{{ t("settings.appearance.accessAndInputDescription") }}</p>
-        </header>
+      <section v-else-if="section === 'public-access' || section === 'input'" class="settings-group">
         <div class="group-surface">
-          <div class="setting-row">
+          <div v-if="section === 'public-access'" class="setting-row">
             <div class="setting-copy"><strong>{{ t("settings.publicAccess.title") }}</strong><p>{{ t("settings.publicAccess.description") }}</p></div>
             <div class="setting-form">
               <label>
@@ -76,7 +72,7 @@
               <p v-if="publicBaseUrlMessage" class="settings-success" role="status">{{ publicBaseUrlMessage }}</p>
             </div>
           </div>
-          <div class="setting-row">
+          <div v-else class="setting-row">
             <div class="setting-copy"><strong>{{ t("settings.composer.title") }}</strong><p>{{ t("settings.composer.description") }}</p></div>
             <div class="setting-form">
               <div class="composer-fields">
@@ -90,7 +86,7 @@
         </div>
       </section>
 
-      <section class="settings-group" aria-labelledby="maintenance-heading">
+      <section v-else-if="section === 'maintenance'" class="settings-group" aria-labelledby="maintenance-heading">
         <header class="group-heading group-heading-with-action">
           <div class="group-heading-copy">
             <h3 id="maintenance-heading">{{ t("settings.appearance.maintenance") }}</h3>
@@ -160,10 +156,11 @@ import ControlPlaneInput from "../shared/ControlPlaneInput.vue";
 import ControlPlaneSelect from "../shared/ControlPlaneSelect.vue";
 import ControlPlaneSelectItem from "../shared/ControlPlaneSelectItem.vue";
 import type { DesktopUpdateState } from "./useDesktopUpdates";
+import type { PreferenceSection } from "./settingsSections";
 import { useControlPlaneZoom } from "./useControlPlaneZoom";
 import { translateStatus, updateJobStatusKeys } from "../../../i18n/status.ts";
 
-const props = defineProps<{ updateCenterSupported?: boolean; updateCenterDisabled?: boolean; publicBaseUrl: string; publicBaseUrlMessage?: string; mentionTrigger: string; commandTrigger: string; commandTriggerError?: string; mentionTriggerError?: string; savingTriggerSettings?: boolean; triggerSettingsAtDefaults: boolean; triggerSettingsDirty: boolean; triggerSettingsMessage?: string; triggerSettingsMessageError?: boolean; savingPublicBaseUrl?: boolean; serverUpdatesAvailable: boolean; serverUnavailableReason: string; serverCurrentVersion?: string; serverUpdateChannel: UpdateChannel; serverUpdateCheck?: UpdateCheckResult; serverUpdateJob?: UpdateJob; checkingServerUpdate: boolean; applyingServerUpdate: boolean; desktopUpdatesAvailable: boolean; desktopUpdateState?: DesktopUpdateState; themePreference: ThemePreference; colorTheme: ColorTheme; diagnosticLogs: boolean; savingDiagnosticLogs: boolean; exportingDiagnosticLogs: boolean }>();
+const props = defineProps<{ section: PreferenceSection; updateCenterSupported?: boolean; updateCenterDisabled?: boolean; publicBaseUrl: string; publicBaseUrlMessage?: string; mentionTrigger: string; commandTrigger: string; commandTriggerError?: string; mentionTriggerError?: string; savingTriggerSettings?: boolean; triggerSettingsAtDefaults: boolean; triggerSettingsDirty: boolean; triggerSettingsMessage?: string; triggerSettingsMessageError?: boolean; savingPublicBaseUrl?: boolean; serverUpdatesAvailable: boolean; serverUnavailableReason: string; serverCurrentVersion?: string; serverUpdateChannel: UpdateChannel; serverUpdateCheck?: UpdateCheckResult; serverUpdateJob?: UpdateJob; checkingServerUpdate: boolean; applyingServerUpdate: boolean; desktopUpdatesAvailable: boolean; desktopUpdateState?: DesktopUpdateState; themePreference: ThemePreference; colorTheme: ColorTheme; diagnosticLogs: boolean; savingDiagnosticLogs: boolean; exportingDiagnosticLogs: boolean }>();
 const { t } = useI18n();
 const { preference, setPreference } = useControlPlaneLocale();
 const { queuePlacement, setQueuePlacement } = useAiSessionQueuePlacement();
@@ -190,32 +187,13 @@ const showDesktopReleaseButton = computed(() => Boolean(props.desktopUpdateState
 const desktopUpdateSummary = computed(() => { const state = props.desktopUpdateState; if (!state) return t("settings.appearance.loadingUpdateState"); if (state.phase === "available") return `${state.currentVersion} → ${state.availableVersion || t("settings.appearance.unknown")} · ${t("settings.appearance.updateAvailable")}`; if (state.phase === "downloaded") return t("settings.appearance.downloadedRestart", { version: state.availableVersion || t("settings.appearance.update") }); if (state.phase === "downloading") return t("settings.appearance.versionDownloading", { current: state.currentVersion, available: state.availableVersion || t("settings.appearance.update") }); if (state.phase === "checking") return t("settings.appearance.currentChecking", { version: state.currentVersion }); if (state.phase === "up-to-date") return `${state.currentVersion} · ${t("settings.appearance.upToDate")}`; if (state.phase === "installing") return t("settings.appearance.preparingRestart", { version: state.availableVersion || t("settings.appearance.update") }); return state.phase === "unsupported" ? t("settings.appearance.currentManual", { version: state.currentVersion }) : t("settings.appearance.currentNotChecked", { version: state.currentVersion }); });
 </script>
 
+<style scoped src="./SettingsFormLayout.css"></style>
 <style scoped>
-.basic-settings-scroll { height: 100%; min-height: 0; width: 100%; }
-.basic-settings-scroll :deep([data-reka-scroll-area-viewport] > div) { min-height: 100%; }
-.basic-settings-page { display: grid; gap: 18px; }
-.group-heading, .setting-copy, .setting-form, .maintenance-control { display: grid; }
-.group-heading h3, .group-heading p, .setting-copy p, .setting-note { margin: 0; }
-.group-heading p, .setting-copy p, .setting-note { color: var(--text-muted); font-size: 13px; line-height: 1.5; }
-.settings-group { display: grid; gap: 7px; }
-.group-heading { gap: 2px; padding: 0 2px; }
-.group-heading-with-action { grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 12px; }
-.group-heading-copy { display: grid; gap: 2px; min-width: 0; }
-.group-heading-with-action > button { justify-self: start; }
-.group-heading h3 { color: var(--text-strong); font-size: 14px; font-weight: 600; }
-.group-surface { background: var(--surface-raised); border: 1px solid var(--line); border-radius: 9px; overflow: hidden; }
-.setting-row { align-items: start; display: grid; gap: 20px; grid-template-columns: minmax(220px,.8fr) minmax(320px,1.2fr); padding: 14px 16px; }
-.setting-row + .setting-row { border-top: 1px solid var(--line); }
-.compact-row { align-items: center; }
-.setting-copy { gap: 3px; min-width: 0; }
-.setting-copy strong { color: var(--text-strong); font-size: 13px; font-weight: 500; }
-.setting-copy small, .setting-note { color: var(--text-muted); font-size: 12px; line-height: 1.5; }
-.row-control { justify-self: end; }
 .language-select, .update-channel-select { width: 180px; }
 .zoom-control { display: grid; width: min(100%, 320px); grid-template-columns: minmax(120px, 1fr) auto; align-items: center; gap: 10px; }
 .zoom-slider { min-width: 0; }
 .zoom-value { min-width: 62px; font-variant-numeric: tabular-nums; }
-.theme-choice-group, .row-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.theme-choice-group { display: flex; flex-wrap: wrap; gap: 6px; }
 .theme-choice-group :deep(button.active) { background: var(--surface-active); border-color: var(--accent); color: var(--text-strong); }
 .theme-color-choice-group { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
 .theme-color-choice-group :deep(button.active) { background: var(--surface-active); border-color: var(--brand-accent); color: var(--text-strong); }
@@ -226,11 +204,10 @@ const desktopUpdateSummary = computed(() => { const state = props.desktopUpdateS
 .queue-placement-choice, .remote-desktop-preview-choice { display: inline-flex; width: fit-content; height: 32px; min-height: 32px; align-items: center; gap: 1px; border: 1px solid var(--line); border-radius: 7px; background: var(--surface-active); padding: 2px; }
 .queue-placement-choice :deep(button), .remote-desktop-preview-choice :deep(button) { min-width: 82px; height: 26px; min-height: 26px; border-radius: 5px; color: var(--text-muted); font-size: 12px; font-weight: 500; padding: 0 10px; }
 .queue-placement-choice :deep(button[data-state="on"]), .remote-desktop-preview-choice :deep(button[data-state="on"]) { background: var(--surface-raised); color: var(--text-strong); box-shadow: 0 1px 2px rgb(0 0 0 / 18%); }
-.setting-form, .maintenance-control { gap: 8px; min-width: 0; }
+.maintenance-control { display: grid; gap: 8px; min-width: 0; }
 .setting-form label, .composer-fields label { display: grid; gap: 5px; }
 .setting-form label > span { color: var(--text-muted); font-size: 12px; }
 .composer-fields { display: grid; gap: 8px; grid-template-columns: repeat(2,minmax(120px,1fr)); }
-.row-actions { align-items: center; justify-content: flex-end; }
 .update-toolbar { align-items: center; display: grid; gap: 10px; grid-template-columns: minmax(0,1fr) 180px; }
 .update-toolbar > code, .server-update-job code { color: var(--text-muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .inline-notice, .privacy-note { align-items: flex-start; background: var(--surface-inset); border: 1px solid var(--line); border-radius: 7px; color: var(--text-muted); display: flex; font-size: 12px; gap: 7px; line-height: 1.4; padding: 7px 9px; }
@@ -242,7 +219,6 @@ const desktopUpdateSummary = computed(() => { const state = props.desktopUpdateS
 .desktop-update-progress > code { color: var(--text-strong); display: grid; font-size: 12px; inset: 0; place-items: center; position: absolute; }
 .diagnostic-control { display: grid; gap: 8px; min-width: 0; }
 .diagnostic-toggle { align-items: center; color: var(--text-strong); cursor: pointer; display: flex; font-size: 13px; font-weight: 500; gap: 10px; min-height: 28px; }
-.settings-success, .settings-error { font-size: 12px; margin: 0; }
-@media (max-width: 760px) { .basic-settings-page { gap: 16px; } .setting-row { gap: 10px; grid-template-columns: 1fr; padding: 13px 14px; } .row-control { justify-self: stretch; } .language-select, .update-channel-select { width: 100%; } .queue-placement-choice, .remote-desktop-preview-choice { display: grid; width: 100%; grid-template-columns: repeat(2,minmax(0,1fr)); } .queue-placement-choice :deep(button), .remote-desktop-preview-choice :deep(button) { min-width: 0; } .theme-color-choice-group { display: grid; width: 100%; grid-template-columns: repeat(3,minmax(0,1fr)); } .theme-color-choice { min-width: 0; } .update-toolbar { grid-template-columns: 1fr; } .row-actions { justify-content: flex-start; } }
-@media (max-width: 520px) { .composer-fields, .server-update-job, .group-heading-with-action { grid-template-columns: 1fr; } .group-heading-with-action { gap: 8px; } }
+@media (max-width: 760px) { .language-select, .update-channel-select { width: 100%; } .queue-placement-choice, .remote-desktop-preview-choice { display: grid; width: 100%; grid-template-columns: repeat(2,minmax(0,1fr)); } .queue-placement-choice :deep(button), .remote-desktop-preview-choice :deep(button) { min-width: 0; } .theme-color-choice-group { display: grid; width: 100%; grid-template-columns: repeat(3,minmax(0,1fr)); } .theme-color-choice { min-width: 0; } .update-toolbar { grid-template-columns: 1fr; } }
+@media (max-width: 520px) { .composer-fields, .server-update-job { grid-template-columns: 1fr; } }
 </style>

@@ -90,10 +90,10 @@ test("browser and Codex tabs stay visible and guide missing installs to Apps", (
   assert.match(dialog, /<TabsTrigger value="browser"><Globe2 :size="14" \/>\{\{ t\("instances\.settings\.browser"\) \}\}<\/TabsTrigger>/);
   assert.match(dialog, /<TabsTrigger value="codex"><AiAgentIcon agent="codex" :size="14" \/>/);
   assert.match(dialog, /import BrowserProfilesSection from "\.\/BrowserProfilesSection\.vue"/);
-  assert.match(dialog, /<BrowserProfilesSection[\s\S]*@open-apps="section = 'apps'"/);
+  assert.match(dialog, /<BrowserProfilesSection[\s\S]*@open-apps="requestSectionChange\('apps'\)"/);
   assert.match(dialog, /const codexInstalled = computed/);
   assert.match(dialog, /!codexInstalled"[\s\S]*t\("instances\.settings\.codexNotInstalled"\)/);
-  assert.match(dialog, /@click="section = 'apps'">{{ t\("instances\.settings\.browserGoToApps"\) }}/);
+  assert.match(dialog, /@click="requestSectionChange\('apps'\)">{{ t\("instances\.settings\.browserGoToApps"\) }}/);
   assert.match(dialog, /<div v-else class="instance-settings-control-surface instance-settings-surface">[\s\S]*codexSettingsSupported/);
   for (const section of ["browser", "codex"]) assert.match(dialog, new RegExp(`activeSection === "${section}"`));
 });
@@ -181,4 +181,12 @@ test("browser profile copy exists in both locales", () => {
     assert.notEqual(localeValue(zhCN, keyPath), localeValue(enUS, keyPath), `zh-CN should localize ${keyPath}`);
   }
   assert.equal(localeValue(enUS, "instances.settings.browserProfilesUnsupported") !== "", true);
+});
+
+test("browser profile drafts report unsaved changes to the settings dialog", () => {
+  assert.match(browserSection, /const dirty = defineModel<boolean>\("dirty", \{ default: false \}\);/);
+  assert.match(browserSection, /const draftDirty = computed\(\(\) => Boolean\(newProfileName\.value\.trim\(\)\)[\s\S]*?renameDraft\.value !== renameOriginalName\.value/);
+  assert.match(browserSection, /watch\(draftDirty, \(value\) => \{ dirty\.value = value; \}, \{ immediate: true \}\);/);
+  assert.match(browserSection, /renameOriginalName\.value = renameDraft\.value/);
+  assert.match(dialog, /v-model:dirty="browserProfilesDirty"/);
 });

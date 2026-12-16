@@ -131,6 +131,7 @@ const props = defineProps<{
   nodeToolchainSupported: boolean;
 }>();
 const emit = defineEmits<{ refresh: [] }>();
+const dirty = defineModel<boolean>("dirty", { default: false });
 const { t } = useI18n();
 const profile = ref<AppInstallSourceProfile>("environment");
 const custom = reactive({
@@ -194,6 +195,7 @@ const changed = computed(() => {
   });
   return JSON.stringify(draftSettings.value) !== JSON.stringify(saved);
 });
+watch(changed, (value) => { dirty.value = value; }, { immediate: true });
 const invalidFields = computed(() => new Set(profile.value === "custom"
   ? customFields.value.filter(({ key }) => custom[key].trim() && !AppInstallSourceUrlSchema.safeParse(custom[key].trim()).success).map(({ key }) => key)
   : []));

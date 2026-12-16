@@ -4,6 +4,7 @@ import { z } from "zod";
 import {
   EmbeddedBrowserDefaultContextClaimRequestSchema,
   BrowserAutomationPolicySchema,
+  type EmbeddedBrowserLease,
   EmbeddedBrowserSourceDeltaSchema,
   EmbeddedBrowserSourceRegistrationRequestSchema,
   EmbeddedBrowserSourceRegistrationViewSchema,
@@ -114,6 +115,15 @@ async function detachWithTimeout(promise: Promise<unknown>) {
 
 export function registerBrowserControlRoutes(options: RegisterBrowserControlRoutesOptions) {
   const { app, service, relay, registrationToken } = options;
+  const detachRevokedLeases = (leases: EmbeddedBrowserLease[]) => Promise.all(leases.map(lease =>
+    detachWithTimeout(relay.targetDetach({
+      leaseRef: lease.leaseRef,
+      tabRef: lease.tabRef,
+      sourceRef: lease.sourceRef,
+      generation: lease.generation,
+      reason: "instance-access-revoked",
+    })),
+  ));
   service.setCreationDispatcher(async (creation, target) => {
     await relay.tabsOpen({
       creationRef: creation.creationRef,
@@ -268,7 +278,7 @@ export function registerBrowserControlRoutes(options: RegisterBrowserControlRout
     try {
       browserProxyContext(request, registrationToken);
       const policy = BrowserAutomationPolicySchema.parse(request.body);
-      service.applyAutomationPolicy(policy);
+      await detachRevokedLeases(service.applyAutomationPolicy(policy));
       return { data: { revision: policy.revision } };
     } catch (error) {
       return sendBrowserError(reply, error);
@@ -308,22 +318,9 @@ export function registerBrowserControlRoutes(options: RegisterBrowserControlRout
   app.delete("/api/browser-control/access", PUBLIC_ROUTE, async (request, reply) => {
     try {
       browserProxyContext(request, registrationToken);
-      const targets = service.leaseTargetsAll();
-      await Promise.all(targets.map(({ sessionRef, leaseRef }) => {
-        try {
-          const target = service.leaseCommandTarget(sessionRef, leaseRef);
-          return detachWithTimeout(relay.targetDetach({
-            leaseRef: target.lease.leaseRef,
-            tabRef: target.lease.tabRef,
-            sourceRef: target.lease.sourceRef,
-            generation: target.lease.generation,
-            reason: "instance-access-revoked",
-          }));
-        } catch {
-          return Promise.resolve();
-        }
-      }));
-      return { data: { revokedLeases: service.revokeInstanceAccess() } };
+      const leases = service.revokeInstanceAccess();
+      await detachRevokedLeases(leases);
+      return { data: { revokedLeases: leases.length } };
     } catch (error) {
       return sendBrowserError(reply, error);
     }

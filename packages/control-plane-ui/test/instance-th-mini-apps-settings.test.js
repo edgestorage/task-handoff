@@ -17,7 +17,7 @@ test("instance settings exposes th-mini-app management only for the enabled capa
   assert.match(dialog, /:snapshot="thMiniAppSnapshot"/);
   assert.match(dialog, /:refresh="refreshThMiniApps"/);
   assert.match(dialog, /:update-settings="updateThMiniAppSettings"/);
-  assert.match(dialog, /@open-app="emit\('open-th-mini-app', instance\.id, \$event\)"/);
+  assert.match(dialog, /@open-app="requestOpenThMiniApp\(\$event\)"/);
 });
 
 test("th-mini-app management covers the authoritative lifecycle and refreshes snapshots after mutations", () => {
@@ -40,6 +40,15 @@ test("instance settings does not expose a manual th-mini-app creation flow", () 
   assert.match(section, /thMiniAppsProjectPath/);
   assert.doesNotMatch(section, /thMiniAppsFrontendPath|thMiniAppsBackendPath/);
   assert.doesNotMatch(section, /type="file"|FormData|FileReader/);
+});
+
+test("th-mini-app policy and update path drafts report unsaved changes", () => {
+  const section = read("src/apps/control-plane/instance-settings/InstanceThMiniAppsSettingsSection.vue");
+  const dialog = read("src/apps/control-plane/instance-settings/InstanceSettingsDialog.vue");
+  assert.match(section, /const dirty = defineModel<boolean>\("dirty", \{ default: false \}\);/);
+  assert.match(section, /const draftDirty = computed\(\(\) => settingsDirty\.value \|\| Boolean\(updateDraft\.projectPath\.trim\(\)\)\)/);
+  assert.match(section, /watch\(draftDirty, \(value\) => \{ dirty\.value = value; \}, \{ immediate: true \}\);/);
+  assert.match(dialog, /v-model:dirty="thMiniAppsDirty"/);
 });
 
 test("the workbench forwards th-mini-app opening from settings into the instance workspace", () => {

@@ -480,6 +480,7 @@ final class TaskHandoffMarkdownView: ExpoView, UITextViewDelegate {
   private func accept(_ rendered: NativeMarkdownRenderedDocument) {
     let streamChanged = renderedStreamKey != streamKey
     let styleChanged = appliedConfiguration != rendered.configuration
+    let needsVisibleTailReconcile = visibleTailNeedsReconcile(with: rendered.attributed)
     renderedStreamKey = streamKey
     target = rendered.attributed
     targetStableLength = rendered.stableLength
@@ -501,9 +502,21 @@ final class TaskHandoffMarkdownView: ExpoView, UITextViewDelegate {
     }
 
     visibleLength = min(visibleLength, target.length)
-    reconcileVisibleTail()
+    if needsVisibleTailReconcile {
+      reconcileVisibleTail()
+    }
     appliedStableLength = min(targetStableLength, visibleLength)
     startRevealTimerIfNeeded()
+  }
+
+  private func visibleTailNeedsReconcile(with rendered: NSAttributedString) -> Bool {
+    let start = min(appliedStableLength, visibleLength)
+    let length = min(visibleLength, target.length, rendered.length)
+    guard start < length else { return false }
+    let range = NSRange(location: start, length: length - start)
+    return !target.attributedSubstring(from: range).isEqual(
+      to: rendered.attributedSubstring(from: range)
+    )
   }
 
   private func startRevealTimerIfNeeded() {
@@ -549,7 +562,7 @@ final class TaskHandoffMarkdownView: ExpoView, UITextViewDelegate {
     let tailStart = min(appliedStableLength, visibleLength)
     guard tailStart < visibleLength, tailStart < target.length else { return }
     replaceVisibleRange(NSRange(location: tailStart, length: visibleLength - tailStart))
-    fadeSpans.removeAll()
+    updateFadeSpans(at: CACurrentMediaTime())
   }
 
   private func replaceVisibleStorage() {

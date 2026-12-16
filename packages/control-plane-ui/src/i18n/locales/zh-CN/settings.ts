@@ -3,6 +3,9 @@ import type { settings as englishSettings } from "../en-US/settings.ts";
 
 export const settings = {
   browser: {
+    automationScope: "策略适用于此控制面板下的所有实例，不影响手动浏览。",
+    accessScope: "同一实例中的所有 AI 会话共享浏览器授权。",
+    privacyScope: "清理数据只影响本机所选实例，不影响其他实例。",
     automation: "自动化控制", enabled: "允许 AI 自动化操作（CDP）", mode: "访问授权方式", create: "允许 AI 通过 CDP 新建页面",
     automatic: "匹配控制面时自动授权", approval: "需要审批", manual: "仅手动授权", unavailable: "浏览器策略不可用",
     access: "实例授权管理", refresh: "刷新授权状态", empty: "暂无支持自动化的实例", loading: "读取中", unknown: "未确认", offline: "离线",
@@ -67,8 +70,6 @@ export const settings = {
     description: "自定义 TaskHandoff 在此浏览器中的外观和行为。",
     preferences: "界面偏好",
     preferencesDescription: "仅影响当前浏览器，修改后立即生效。",
-    accessAndInput: "访问与输入",
-    accessAndInputDescription: "管理打开会话的地址和所有 AI 编辑器共用的输入行为。",
     maintenance: "系统维护",
     maintenanceDescription: "管理此 Control Plane 安装的更新与诊断能力。",
     languageDescription: "选择此浏览器中控制面板使用的语言。",
@@ -110,7 +111,15 @@ export const settings = {
     },
   },
   sections: "设置分区",
-  basic: "基础",
+  basic: "外观与偏好",
+  directory: {
+    compute: "计算资源", general: "常规", development: "开发与 AI", integrations: "连接与集成", cloud: "云平台", system: "系统管理",
+    menu: "设置菜单", collapse: "收起设置导航", expand: "展开设置导航",
+    input: "会话与输入", triggers: "自动化触发器", maintenance: "更新与诊断", search: "搜索设置", empty: "没有匹配的设置",
+    appearanceTerms: "基础 语言 明暗 深色 浅色 主题 缩放 颜色 排队消息 远程桌面卡片",
+    inputTerms: "命令 提及 触发字符 快捷键 编辑器", projectTerms: "代码仓库 版本库", triggerTerms: "定时任务 计划 文件变更 会话事件",
+    browserTerms: "CDP 授权 搜索引擎 自动化 缓存 历史记录 隐私", userTerms: "角色 登录源 身份 权限 密码",
+  },
   deviceTrust: {
     navigation: "已信任设备",
     title: "已信任设备",
@@ -146,9 +155,9 @@ export const settings = {
     revokedToast: "已撤销对“{name}”的信任。",
     status: { active: "有效", revoked: "已撤销" },
   },
-  chat: "聊天",
-  nodes: "节点",
-  instances: "实例",
+  chat: "聊天平台",
+  nodes: "节点管理",
+  instances: "实例管理",
   instanceRegistry: {
     description: "查看所有节点上的实例，并管理实例设置。",
     search: "搜索实例", searchPlaceholder: "搜索名称、ID、节点、项目或镜像",
@@ -158,10 +167,8 @@ export const settings = {
     unavailableNodes: "暂时无法获取以下节点的最新实例信息：{nodes}。列表可能不完整。",
   },
   projects: "Git 项目",
-  models: "模型",
-  images: "镜像",
-  environment: "环境",
-  git: { navigation: "Git", projects: "项目", credentials: "凭据" },
+  models: "AI 模型",
+  images: "容器镜像",
   environmentTemplates: "环境模板",
   chatBridges: "聊天桥接",
   gitCredentials: {
@@ -266,7 +273,7 @@ export const settings = {
     saveFailed: "无法修改密码。",
   },
   userAccess: {
-    navigation: "用户",
+    navigation: "用户与权限",
     context: "管理员功能",
     readOnlyContext: "本地身份",
     title: "用户与权限",
@@ -341,7 +348,7 @@ export const settings = {
     failed: "无法更新用户权限。",
   },
   mobileSessions: {
-    navigation: "设备",
+    navigation: "登录设备",
     title: "移动设备会话",
     description: "当前账号已登录的设备与命令行客户端。撤销会话会让该客户端退出登录，不影响其他客户端。",
     authenticationRequired: "需要先启用账号登录，才能管理移动设备会话。",

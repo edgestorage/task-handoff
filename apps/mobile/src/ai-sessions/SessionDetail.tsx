@@ -5,6 +5,7 @@ import { LegendList, type LegendListRef } from '@legendapp/list/react-native';
 import { Check, ChevronRight, Copy, ListTree, Split, Timer } from 'lucide-react-native';
 import { aiSessionElapsedSeconds, aiSessionStatusGroup, isAiSessionApprovalPending, localizedAiSessionToolName, type ControlPlaneAiSessionSummary, type ControlPlaneClient } from '@task-handoff/control-plane-client';
 import { isAiSessionRetryActivity, type AiSessionTimelineActivity, type AiSessionTimelineItem, type AiSessionTurn, type AiSessionConversationAttachment, type AiSessionMentionSpan, type AiSessionUserMessageDetail } from '@task-handoff/protocol/ai-sessions';
+import type { SessionTrigger } from '@task-handoff/protocol/triggers';
 
 import { MarkdownContent } from '../components/MarkdownContent';
 import { Icon } from '../components/Icon';
@@ -27,6 +28,8 @@ import { ToolActivityText } from './ToolActivityText';
 import { RetryWarning } from './RetryWarning';
 import { SessionStatusIndicator } from './SessionStatusIndicator';
 import { SessionContextRow } from './SessionContextRow';
+import { SessionSubAgents } from './SessionSubAgents';
+import { SessionTriggerList } from './SessionTriggerList';
 import { translate, useI18n, type Translate } from '../i18n';
 import { TimelineActivityGroup } from './TimelineActivityGroup';
 import type { MobileToolActivityWindow } from './use-tool-activity-window';
@@ -148,6 +151,7 @@ export function SessionDetail({
   client,
   instanceId,
   session,
+  sessionTriggers = [],
   messages,
   timelines = {},
   toolActivityWindows = {},
@@ -194,6 +198,7 @@ export function SessionDetail({
   client?: ControlPlaneClient;
   instanceId?: string;
   session?: ControlPlaneAiSessionSummary;
+  sessionTriggers?: readonly SessionTrigger[];
   messages: readonly MobileStreamingMessage[];
   timelines?: Readonly<Record<string, MobileTurnTimelineState>>;
   toolActivityWindows?: Readonly<Record<string, MobileToolActivityWindow>>;
@@ -508,9 +513,11 @@ export function SessionDetail({
     </View>
   </View>;
   const hasRemoteDesktopEntry = Boolean(remoteDesktopTarget && onOpenRemoteDesktopPreview);
-  const listFooter = (!timelineVisible && showsLatest && activityText) || session.subAgents.length || hasRemoteDesktopEntry ? <View style={styles.footer}>
+  const endedSessionTriggers = session.status === 'idle' && showsLatest ? sessionTriggers : [];
+  const listFooter = (!timelineVisible && showsLatest && activityText) || session.subAgents.length || endedSessionTriggers.length || hasRemoteDesktopEntry ? <View style={styles.footer}>
     {!timelineVisible && showsLatest && activityText ? <View style={styles.tool}><ToolActivityText containerStyle={styles.toolText} numberOfLines={1} running={session.status === 'running'} textStyle={styles.currentActivityText}>{activityText}</ToolActivityText></View> : null}
-    <SubAgents agents={session.subAgents} locale={locale} />
+    <SessionSubAgents agents={session.subAgents} instanceId={instanceId || ''} locale={locale} sessionId={session.id} />
+    {endedSessionTriggers.length ? <SessionTriggerList locale={locale} triggers={endedSessionTriggers} /> : null}
     {remoteDesktopTarget && onOpenRemoteDesktopPreview ? <SessionRemoteDesktopEntry
       expanded={remoteDesktopExpanded}
       onChangeSource={onChangeRemoteDesktopSource}
@@ -1326,33 +1333,6 @@ export function mobileAiSessionStatusLabel(session: ControlPlaneAiSessionSummary
   return t('sessions.statusRunning');
 }
 
-function SubAgents({ agents, locale }: { agents: ControlPlaneAiSessionSummary['subAgents']; locale: string }) {
-  const { colors } = useMobileTheme();
-  const { t } = useI18n();
-  const active = agents.filter((agent) => ['pending-init', 'running', 'interrupted', 'errored', 'not-found'].includes(agent.status));
-  const [userExpanded, setUserExpanded] = useState<boolean>();
-  const expanded = userExpanded ?? active.length > 0;
-  if (!agents.length) return null;
-  return (
-    <View style={[styles.subAgents, { borderTopColor: colors.border }]}> 
-      <Pressable accessibilityRole="button" accessibilityState={{ expanded }} onPress={() => setUserExpanded(!expanded)} style={styles.subAgentHeader}>
-        <Text style={[styles.subAgentTitle, { color: colors.text }]}>{t('sessions.subAgents', { count: agents.length, action: expanded ? t('common.hide') : t('common.show') })}</Text>
-        <DisclosureChevron color={colors.textMuted} expanded={expanded} size={mobileWebMetric(14)} />
-      </Pressable>
-      <AnimatedDisclosure expanded={expanded} spacing={12}><View style={styles.subAgentList}>{agents.slice(0, 50).map((agent) => (
-        <View key={agent.threadId} style={[styles.subAgent, { backgroundColor: colors.surface, borderColor: colors.border }]}> 
-          <View style={styles.subAgentNameRow}>
-            <View style={[styles.statusDot, { backgroundColor: ['running', 'pending-init'].includes(agent.status) ? colors.primary : colors.textMuted }]} />
-            <Text numberOfLines={1} style={[styles.subAgentName, { color: colors.text }]}>{agent.path || agent.threadId}</Text>
-          </View>
-          <Text style={[styles.subAgentMeta, { color: colors.textMuted }]}>{agent.status} · {agent.activity || t('sessions.activityUnknown')} · {new Date(agent.updatedAt).toLocaleString(locale)}</Text>
-          <Text style={[styles.subAgentMessage, { color: colors.textMuted }]}>{agent.message || t('sessions.noAgentMessage')}</Text>
-        </View>
-      ))}</View></AnimatedDisclosure>
-    </View>
-  );
-}
-
 function SessionRemoteDesktopEntry({ expanded, onChangeSource, onOpenDetail, onPress, onRemove, onPreviewMeasured, onPreviewSettled, presentation, preview, sourceEnded, target }: {
   expanded: boolean;
   onChangeSource?(): void;
@@ -1501,7 +1481,6 @@ const styles = StyleSheet.create({
   turnIndex: { fontSize: mobileWebType.meta, fontVariant: ['tabular-nums'], fontWeight: '600', lineHeight: mobileWebType.metaLine, textAlign: 'center' },
   turnLoadingOverlay: { alignItems: 'center', left: 0, pointerEvents: 'none', position: 'absolute', right: 0, top: 104, zIndex: 2 },
   turnLoadingIndicator: { alignItems: 'center', borderRadius: 18, borderWidth: StyleSheet.hairlineWidth, height: 36, justifyContent: 'center', width: 36 },
-  statusDot: { borderRadius: 4, height: 8, width: 8 },
   meta: { fontSize: mobileWebType.meta, lineHeight: mobileWebType.metaLine, textTransform: 'capitalize' },
   muted: { fontSize: mobileWebType.small, lineHeight: mobileWebType.smallLine },
   toolText: { flex: 1 },
@@ -1547,13 +1526,4 @@ const styles = StyleSheet.create({
     marginLeft: mobileWebMetric(7),
     paddingLeft: mobileWebMetric(12),
   },
-  subAgents: { borderTopWidth: StyleSheet.hairlineWidth, marginTop: 8, paddingTop: 16 },
-  subAgentHeader: { alignItems: 'center', flexDirection: 'row', gap: 10, minHeight: 44 },
-  subAgentList: { gap: 12 },
-  subAgentTitle: { flex: 1, fontSize: mobileWebType.meta, fontWeight: '700', lineHeight: mobileWebType.metaLine },
-  subAgent: { borderRadius: 12, borderWidth: StyleSheet.hairlineWidth, gap: 8, padding: 12 },
-  subAgentNameRow: { alignItems: 'center', flexDirection: 'row', gap: 8 },
-  subAgentName: { flex: 1, fontSize: mobileWebType.small, fontWeight: '600', lineHeight: mobileWebType.smallLine },
-  subAgentMeta: { fontSize: mobileWebType.tiny, lineHeight: mobileWebMetric(15) },
-  subAgentMessage: { fontSize: mobileWebType.small, lineHeight: mobileWebMetric(12 * 1.4) },
 });

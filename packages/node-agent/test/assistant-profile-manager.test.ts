@@ -96,13 +96,18 @@ async function setup() {
   return { root, baselineDir, workspace };
 }
 
-function managerFor(context: Awaited<ReturnType<typeof setup>>, fetchImpl?: typeof fetch) {
+function managerFor(
+  context: Awaited<ReturnType<typeof setup>>,
+  fetchImpl?: typeof fetch,
+  overrides: Partial<ConstructorParameters<typeof AssistantProfileManager>[0]> = {},
+) {
   return new AssistantProfileManager({
     workspacePath: context.workspace,
     baselineDir: context.baselineDir,
     nodeAgentVersion: "0.0.25-local.20261130.10",
     url: "https://docs.example.test/assistant-skills/v1/manifest.json",
     fetchImpl,
+    ...overrides,
   });
 }
 
@@ -257,6 +262,111 @@ test("profile update refuses downgrade and Node Agent versions below the manifes
     assert.equal(incompatibleResult.status, "incompatible");
     assert.match(manager.currentPrompt(), /Baseline TH Assistant prompt/);
   } finally {
+    fs.rmSync(context.root, { recursive: true, force: true });
+  }
+});
+
+test("local source runs read the latest prompt.md for every new session", async () => {
+  const context = await setup();
+  try {
+    const manager = managerFor(context, undefined, { localSourceRuntime: true });
+    await manager.initialize();
+    const promptPath = path.join(context.workspace, ".th-assistant", "prompt.md");
+
+    fs.writeFileSync(promptPath, "First live prompt.\n");
+    assert.equal(manager.currentPrompt(), "First live prompt.\n");
+
+    fs.writeFileSync(promptPath, "Second live prompt.\n");
+    assert.equal(manager.currentPrompt(), "Second live prompt.\n");
+  } finally {
+    fs.rmSync(context.root, { recursive: true, force: true });
+  }
+});
+
+test("local source runs preserve edited prompt.md across restarts and disable remote updates", async () => {
+  const context = await setup();
+  try {
+    const manager = managerFor(context, undefined, { localSourceRuntime: true });
+    await manager.initialize();
+    const promptPath = path.join(context.workspace, ".th-assistant", "prompt.md");
+    fs.writeFileSync(promptPath, "Locally edited prompt.\n");
+
+    assert.equal(loadInstalledAssistantProfile(context.workspace), undefined);
+    assert.equal(loadInstalledAssistantProfile(context.workspace, { allowPromptDrift: true })?.prompt, "Locally edited prompt.\n");
+
+    let fetched = false;
+    const restarted = managerFor(context, async () => {
+      fetched = true;
+      return new Response("unexpected", { status: 500 });
+    }, { localSourceRuntime: true });
+    const initialized = await restarted.initialize();
+
+    assert.equal(initialized.prompt, "Locally edited prompt.\n");
+    assert.equal(restarted.currentPrompt(), "Locally edited prompt.\n");
+    assert.deepEqual(await restarted.refreshNow(), {
+      status: "disabled",
+      reason: "Remote assistant-profile updates are disabled for local source runs.",
+    });
+    restarted.start();
+    assert.equal(fetched, false);
+    assert.equal(restarted.status().updateConfigured, false);
+    assert.equal(restarted.status().nextCheckAt, undefined);
+  } finally {
+    fs.rmSync(context.root, { recursive: true, force: true });
+  }
+});
+
+test("the local source runtime environment enables live prompt reads", async () => {
+  const context = await setup();
+  const previous = process.env.TASK_HANDOFF_DESKTOP_BUNDLED_RUNTIME;
+  process.env.TASK_HANDOFF_DESKTOP_BUNDLED_RUNTIME = "0";
+  try {
+    const manager = managerFor(context);
+    await manager.initialize();
+    const promptPath = path.join(context.workspace, ".th-assistant", "prompt.md");
+    fs.writeFileSync(promptPath, "Environment live prompt.\n");
+
+    assert.equal(manager.currentPrompt(), "Environment live prompt.\n");
+    assert.equal(manager.status().updateConfigured, false);
+  } finally {
+    if (previous === undefined) delete process.env.TASK_HANDOFF_DESKTOP_BUNDLED_RUNTIME;
+    else process.env.TASK_HANDOFF_DESKTOP_BUNDLED_RUNTIME = previous;
+    fs.rmSync(context.root, { recursive: true, force: true });
+  }
+});
+
+test("packaged desktop runs keep using the verified prompt snapshot", async () => {
+  const context = await setup();
+  const previous = process.env.TASK_HANDOFF_DESKTOP_BUNDLED_RUNTIME;
+  process.env.TASK_HANDOFF_DESKTOP_BUNDLED_RUNTIME = "1";
+  try {
+    const manager = managerFor(context);
+    await manager.initialize();
+    fs.writeFileSync(path.join(context.workspace, ".th-assistant", "prompt.md"), "Unverified live edit.\n");
+
+    assert.match(manager.currentPrompt(), /Baseline TH Assistant prompt/);
+    assert.equal(loadInstalledAssistantProfile(context.workspace), undefined);
+  } finally {
+    if (previous === undefined) delete process.env.TASK_HANDOFF_DESKTOP_BUNDLED_RUNTIME;
+    else process.env.TASK_HANDOFF_DESKTOP_BUNDLED_RUNTIME = previous;
+    fs.rmSync(context.root, { recursive: true, force: true });
+  }
+});
+
+test("independent node-agent runs keep using the verified prompt snapshot", async () => {
+  const context = await setup();
+  const previous = process.env.TASK_HANDOFF_DESKTOP_BUNDLED_RUNTIME;
+  delete process.env.TASK_HANDOFF_DESKTOP_BUNDLED_RUNTIME;
+  try {
+    const manager = managerFor(context);
+    await manager.initialize();
+    fs.writeFileSync(path.join(context.workspace, ".th-assistant", "prompt.md"), "Unverified live edit.\n");
+
+    assert.match(manager.currentPrompt(), /Baseline TH Assistant prompt/);
+    assert.equal(manager.status().updateConfigured, true);
+  } finally {
+    if (previous === undefined) delete process.env.TASK_HANDOFF_DESKTOP_BUNDLED_RUNTIME;
+    else process.env.TASK_HANDOFF_DESKTOP_BUNDLED_RUNTIME = previous;
     fs.rmSync(context.root, { recursive: true, force: true });
   }
 });

@@ -186,8 +186,6 @@ defineExpose({ element: () => editor.value?.view.dom, focus: () => editor.value?
   font-size: var(--ai-composer-input-font-size, 14px);
   line-height: var(--ai-composer-input-line-height, 1.45);
   padding: var(--ai-session-composer-input-padding, 12px var(--ai-composer-input-padding-right, 18px) 8px 18px);
-  scrollbar-color: var(--ai-composer-scrollbar-thumb) transparent;
-  scrollbar-width: thin;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }

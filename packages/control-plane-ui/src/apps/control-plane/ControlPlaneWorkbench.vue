@@ -28,39 +28,11 @@
           class="desktop-window-controls native-window-control-space macos-native-window-control-space"
           aria-hidden="true"
         />
-        <div v-if="settingsMode" class="control-plane-title control-plane-settings-switcher-shell">
-          <span class="control-plane-kicker">{{ topbarKicker }}</span>
-          <DropdownMenu>
-            <DropdownMenuTrigger as-child>
-              <button type="button" class="control-plane-instance-switcher control-plane-settings-switcher" :aria-label="t('settings.sections')" @dblclick.stop>
-                <span class="control-plane-instance-switcher-title">
-                  <strong>{{ topbarTitle }}</strong>
-                  <ChevronDown class="control-plane-instance-switcher-chevron" :size="16" aria-hidden="true" />
-                </span>
-              </button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent class="control-plane-settings-menu" align="start" :collision-padding="12" :side-offset="8">
-              <ScrollArea
-                class="control-plane-settings-menu-scroll"
-                :horizontal="false"
-                :style="{ '--settings-menu-items': String(settingsSections.length) }"
-              >
-                <div class="control-plane-settings-menu-list">
-                  <DropdownMenuItem
-                    v-for="item in settingsSections"
-                    :key="item.id"
-                    class="control-plane-settings-menu-item"
-                    :class="{ selected: item.id === currentSettingsSection?.id }"
-                    :aria-current="item.id === currentSettingsSection?.id ? 'true' : undefined"
-                    @select="settingsSection = item.id"
-                  >
-                    <span>{{ item.label }}</span>
-                    <Check v-if="item.id === currentSettingsSection?.id" aria-hidden="true" />
-                  </DropdownMenuItem>
-                </div>
-              </ScrollArea>
-            </DropdownMenuContent>
-          </DropdownMenu>
+        <div v-if="settingsMode" class="control-plane-title settings-topbar-title">
+          <Button variant="ghost" size="sm" @click="closeSettings" @dblclick.stop>
+            <ArrowLeft :size="15" aria-hidden="true" />{{ t("common.actions.back") }}
+          </Button>
+          <strong>{{ t("navigation.settings") }}</strong>
         </div>
         <div v-else-if="(storyMode || agentMode) && !standaloneMode" class="control-plane-title control-plane-instance-switcher-shell">
           <span class="control-plane-kicker">{{ topbarKicker }}</span>
@@ -601,6 +573,7 @@
 
       <SettingsModal
         v-if="!standaloneMode && settingsMode"
+        v-model:collapsed="settingsNavigationCollapsed"
         :choose-project-folder="desktopBridge?.chooseProjectFolder"
         :desktop-updates="desktopUpdates"
         :update-center-supported="updateCenter.supported.value === true"
@@ -611,7 +584,6 @@
         :initial-node-id="settingsNodeId"
         :instances="sortedInstances"
         :node-joined-event="lastNodeJoinedEvent"
-        @back="closeSettings"
         @open-instance-settings="openInstanceSettings"
         @open-update-center="openUpdateCenter"
         @section-change="settingsSection = $event"
@@ -844,7 +816,7 @@ import type { SupportedLocale } from "../../i18n/locale";
 import { translateApiError } from "../../i18n/apiError";
 import { useQueries, useQueryClient } from "@tanstack/vue-query";
 import { useEventListener } from "@vueuse/core";
-import { BookOpen, Bot, Boxes, Check, ChevronDown, CircleAlert, ClipboardCheck, Container, Download, House, Laptop, LayoutGrid, LoaderCircle, LogOut, Maximize2, Minus, PanelRight, Pause, RefreshCw, Search, Settings, UserRound, X } from "@lucide/vue";
+import { ArrowLeft, BookOpen, Bot, Boxes, Check, ChevronDown, CircleAlert, ClipboardCheck, Container, Download, House, Laptop, LayoutGrid, LoaderCircle, LogOut, Maximize2, Minus, PanelRight, Pause, RefreshCw, Search, Settings, UserRound, X } from "@lucide/vue";
 import "@xterm/xterm/css/xterm.css";
 import { cancelStoryDecision, checkInstanceAppUpdate, controlPlaneQueryKeys, createAiSessionSideChat, decideNodeControlPlaneTrust, decideStoryDecision, deleteAiSessionSideChat, fetchInstanceBoardPayload, getInstanceAppManagement, getInstanceResourceMetrics, installInstanceApp, instanceBoardQueryOptions, launchAppSession, listAiSessionSideChats, listNodeControlPlaneTrust, logoutControlPlane, nodeLocalFoldersQueryOptions, renameAppSession, resolveAiSessionApproval, saveEnvironmentTemplate, sendAiSessionMessage, stopAppSession, uninstallInstanceApp, updateControlledInstance, updateInstanceApp, useAuthSessionQuery, useCloudAccountNodesQuery, useControlPlaneAiSessionsQuery, useControlPlaneAppSessionsQuery, useControlPlaneSettingsQuery, useControlPlaneStatusQuery, useCurrentAccessQuery, useInstanceBoardQuery, useInstanceDirectoryQuery, useModelsQuery, useNodesQuery } from "../../api/queries";
 import { clearThMiniAppFrontendCache } from "./instance-detail/thMiniAppFrontendRuntime.ts";
@@ -925,7 +897,7 @@ import { useUpdateCenter } from "./updates/useUpdateCenter";
 import { useUpdateReadState } from "./updates/useUpdateReadState";
 import { updateIndicator, updateStatusLabel } from "./updates/updateCenterPresentation";
 import { updateCenterAppKey } from "@task-handoff/protocol/update-center";
-import { buildSettingsSections, findSettingsSectionGroup, type SettingsSection } from "./settings/settingsSections";
+import type { SettingsSection } from "./settings/settingsSections";
 import { ControlPlaneSecurityWarningCode, supportsControlledInstanceThMiniApps, type NodeJoinedEvent } from "@task-handoff/protocol/control-plane";
 import { ThMiniAppDebugSessionChangedEventSchema } from "@task-handoff/protocol/th-mini-app-debug";
 import type { RepositorySessionKind } from "@task-handoff/protocol/repository";
@@ -1055,16 +1027,9 @@ const authSession = useAuthSessionQuery();
 const currentAccess = useCurrentAccessQuery(computed(() => Boolean(authSession.data.value?.authenticated)));
 provide(canManageAiSessionsKey, computed(() => authSession.data.value?.enabled === false
   || currentAccess.data.value?.permissionIds.includes("ai-sessions:manage") === true));
-const canManageUsers = computed(() => currentAccess.data.value?.permissionIds.includes("users:manage") === true);
 const canManageSettings = computed(() => currentAccess.data.value?.permissionIds.includes("settings:manage") === true);
-const canManageSecrets = computed(() => authSession.data.value?.enabled !== true || currentAccess.data.value?.permissionIds.includes("secrets:manage") === true);
 const canManageRemoteDesktop = computed(() => currentAccess.data.value?.permissionIds.includes("instances:manage") === true);
 const canInteractRemoteDesktop = computed(() => currentAccess.data.value?.permissionIds.includes("instances:interactive") === true);
-const settingsSections = computed(() => buildSettingsSections(t, {
-  manageSecrets: canManageSecrets.value,
-  manageSettings: canManageSettings.value,
-  manageUsers: canManageUsers.value,
-}));
 const controlPlane = useControlPlaneStatusQuery();
 const CLOUD_DEVICE_TRUST_AUTO_APPROVE_ENV = "TASK_HANDOFF_CLOUD_DEVICE_TRUST_AUTO_APPROVE";
 const cloudDeviceTrustAutoApproveWarning = computed(() => controlPlane.data.value?.securityWarnings?.some(
@@ -1221,7 +1186,7 @@ watch(() => nodeFilterOptions.value.map((node) => node.id).join("\0"), () => {
 watch(nodeFilter, (filter) => persistNodeVisibilityFilter(filter));
 const settingsMode = ref(false);
 const settingsSection = ref<SettingsSection>("nodes");
-const currentSettingsSection = computed(() => findSettingsSectionGroup(settingsSections.value, settingsSection.value));
+const settingsNavigationCollapsed = ref(false);
 const settingsNodeId = ref("");
 const settingsNodeAction = ref<"rename">();
 const accountSecurityOpen = ref(false);
@@ -2152,7 +2117,7 @@ const topbarTitle = computed(() => {
       : undefined;
     return selectedDetail?.name || standaloneDirectoryInstance.value?.name || t("navigation.controlPlane");
   }
-  return currentSettingsSection.value?.label || t("navigation.settings");
+  return t("navigation.settings");
 });
 const topbarRuntimeType = computed(() => {
   if (!standaloneMode.value) return activeInstance.value?.runtime?.type;
@@ -3218,7 +3183,7 @@ function openConfigSync(direction: ConfigSyncDirection, instance: InstanceBoardI
   openInstanceMenuId.value = "";
 }
 
-function openSettings(section: typeof settingsSection.value = "nodes", nodeIntent?: { action?: "rename"; nodeId: string }) {
+function openSettings(section: SettingsSection = settingsSection.value, nodeIntent?: { action?: "rename"; nodeId: string }) {
   settingsSection.value = section;
   settingsNodeId.value = nodeIntent?.nodeId || "";
   settingsNodeAction.value = nodeIntent?.action;

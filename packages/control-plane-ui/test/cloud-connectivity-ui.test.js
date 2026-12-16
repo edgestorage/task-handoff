@@ -11,8 +11,8 @@ test("cloud connectivity settings are visible only with settings management perm
   const settings = read("src/apps/control-plane/settings/SettingsModal.vue");
   const sections = read("src/apps/control-plane/settings/settingsSections.ts");
   assert.match(settings, /permissionIds\.includes\("settings:manage"\)/);
-  assert.match(settings, /!manageSettings.*settingsSection\.value === "cloud-connectivity"/);
-  assert.match(settings, /setSettingsSection\("nodes"\)/);
+  assert.match(settings, /groups\.find\(\(group\) => group\.items\.some\(\(item\) => item\.id === props\.initialSection\)\)/);
+  assert.match(settings, /const settingsSection = computed\(\(\) => currentSettingsSection\.value\.id\)/);
   assert.match(sections, /access\.manageSettings && isFeatureEnabled\("officialAccount"\)/);
 });
 

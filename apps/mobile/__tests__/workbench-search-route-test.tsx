@@ -1,5 +1,6 @@
 import { fireEvent, render, waitFor } from '@testing-library/react-native';
 import { router } from 'expo-router';
+import { StyleSheet } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
 import WorkbenchSearchRoute from '../app/workbench-search';
@@ -51,6 +52,19 @@ beforeEach(() => {
   jest.clearAllMocks();
   mockSearchHistory.mockReset();
   Object.assign(mockRuntime, { api: {}, aiSessionsCapability: true, storyCapability: true });
+});
+
+test('keeps the search header and results inside the safe area', async () => {
+  const screen = await render(<SearchScreen />);
+  const safeArea = StyleSheet.flatten(screen.getByTestId('workbench-search-safe-area').props.style);
+
+  expect(safeArea).toEqual(expect.objectContaining({
+    paddingBottom: 10,
+    paddingLeft: 0,
+    paddingRight: 0,
+    paddingTop: 20,
+  }));
+  expect(screen.getByLabelText('Global search')).toBeTruthy();
 });
 
 test('searches all four groups by title and opens the exact same-title result', async () => {

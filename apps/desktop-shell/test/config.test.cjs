@@ -201,6 +201,20 @@ test("Windows desktop child processes receive the packaged application version",
   assert.equal(env.TASK_HANDOFF_CLOUD_DEVICE_TRUST_AUTO_APPROVE, "1");
 });
 
+test("desktop child processes identify development and packaged runtimes", () => {
+  const local = buildDesktopChildProcessEnv({ PATH: "/usr/bin", TASK_HANDOFF_DESKTOP_BUNDLED_RUNTIME: "1" }, {
+    cloudEnvironmentModulePath: null,
+    packaged: false,
+  });
+  assert.equal(local.TASK_HANDOFF_DESKTOP_BUNDLED_RUNTIME, "0");
+
+  const packaged = buildDesktopChildProcessEnv({ PATH: "/usr/bin", TASK_HANDOFF_DESKTOP_BUNDLED_RUNTIME: "0" }, {
+    cloudEnvironmentModulePath: null,
+    packaged: true,
+  });
+  assert.equal(packaged.TASK_HANDOFF_DESKTOP_BUNDLED_RUNTIME, "1");
+});
+
 test("desktop child process environment materializes packaged runtime identity and structured overrides", () => {
   const env = buildDesktopChildProcessEnv({ PATH: "/custom/bin", KEEP: "yes" }, {
     cloudEnvironmentModulePath: null,

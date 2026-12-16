@@ -1,88 +1,142 @@
 <template>
-  <ScrollArea class="settings-page-scroll browser-scroll" :horizontal="false">
-    <div class="settings-content-page browser-settings">
-      <section>
-        <h3>{{ label('automation') }}</h3>
-        <p v-if="settings.isPending.value" role="status">{{ t('common.states.loading') }}</p>
-        <div v-else-if="!policy" class="row">
-          <span>{{ label('unavailable') }}</span>
-          <Button size="sm" variant="outline" @click="settings.refetch()">{{ t('common.actions.retry') }}</Button>
+  <ScrollArea class="basic-settings-scroll settings-page-scroll" :horizontal="false">
+    <div class="basic-settings-page settings-content-page">
+      <section class="settings-group" aria-labelledby="browser-automation-heading">
+        <header class="group-heading">
+          <h3 id="browser-automation-heading">{{ label('automation') }}</h3>
+          <p>{{ label('automationScope') }}</p>
+        </header>
+        <p v-if="settings.isPending.value" class="group-surface setting-message" role="status">{{ t('common.states.loading') }}</p>
+        <div v-else-if="!policy" class="group-surface setting-row compact-row">
+          <p class="setting-note" role="alert">{{ label('unavailable') }}</p>
+          <div class="row-actions"><Button size="sm" variant="outline" @click="settings.refetch()">{{ t('common.actions.retry') }}</Button></div>
         </div>
-        <template v-else>
-          <label class="row"><span>{{ label('enabled') }}</span>
+        <div v-else class="group-surface">
+          <label class="setting-row toggle-row">
+            <span class="setting-copy"><strong>{{ label('enabled') }}</strong></span>
             <Checkbox :model-value="policy.automationEnabled" :disabled="!manage || busy" @update:model-value="changePolicy({ automationEnabled: $event === true })" />
           </label>
-          <div class="row"><span>{{ label('mode') }}</span>
-            <ControlPlaneSelect :model-value="policy.authorizationMode" :aria-label="label('mode')" :disabled="!manage || busy || !policy.automationEnabled" @update:model-value="selectMode">
-              <ControlPlaneSelectItem v-for="mode in modes" :key="mode" :value="mode">{{ label(mode) }}</ControlPlaneSelectItem>
-            </ControlPlaneSelect>
+          <div class="setting-row compact-row">
+            <div class="setting-copy"><strong>{{ label('mode') }}</strong></div>
+            <div class="row-control browser-select">
+              <ControlPlaneSelect :model-value="policy.authorizationMode" :aria-label="label('mode')" :disabled="!manage || busy || !policy.automationEnabled" @update:model-value="selectMode">
+                <ControlPlaneSelectItem v-for="mode in modes" :key="mode" :value="mode">{{ label(mode) }}</ControlPlaneSelectItem>
+              </ControlPlaneSelect>
+            </div>
           </div>
-          <label class="row"><span>{{ label('create') }}</span>
+          <label class="setting-row toggle-row">
+            <span class="setting-copy"><strong>{{ label('create') }}</strong></span>
             <Checkbox :model-value="policy.allowPageCreation" :disabled="!manage || busy || !policy.automationEnabled" @update:model-value="changePolicy({ allowPageCreation: $event === true })" />
           </label>
-        </template>
+        </div>
       </section>
 
-      <section v-if="access">
-        <header><h3>{{ label('access') }}</h3>
-          <Button size="icon" variant="ghost" :aria-label="label('refresh')" :title="label('refresh')" :disabled="busy" @click="run(() => access!.recover())"><RefreshCw :size="14" /></Button>
+      <section v-if="access" class="settings-group" aria-labelledby="browser-access-heading">
+        <header class="group-heading group-heading-with-action">
+          <div class="group-heading-copy">
+            <h3 id="browser-access-heading">{{ label('access') }}</h3>
+            <p>{{ label('accessScope') }}</p>
+          </div>
+          <div class="row-actions">
+            <Button v-if="rows.length" size="sm" variant="outline" :disabled="busy || !granted.length" @click="confirmAction('revokeAll', revokeAll)">{{ label('revokeAll') }}</Button>
+            <Button size="icon" variant="ghost" :aria-label="label('refresh')" :title="label('refresh')" :disabled="busy" @click="run(() => access!.recover())"><RefreshCw :size="14" /></Button>
+          </div>
         </header>
-        <p v-if="!rows.length">{{ label('empty') }}</p>
-        <div v-for="row in rows" :key="row.instance.id" class="row">
-          <span class="instance">{{ row.instance.name }}</span>
-          <span class="status">{{ label(row.state) }}</span>
-          <div v-if="row.item && policy?.automationEnabled" class="actions">
-            <Button size="sm" variant="outline" :disabled="busy" @click="run(() => access!.approve(row.item!))">{{ label('approve') }}</Button>
-            <Button size="sm" variant="ghost" :disabled="busy" @click="run(() => access!.deny(row.item!))">{{ label('deny') }}</Button>
+        <div class="group-surface">
+          <p v-if="!rows.length" class="setting-message">{{ label('empty') }}</p>
+          <div v-for="row in rows" :key="row.instance.id" class="setting-row compact-row">
+            <div class="setting-copy">
+              <strong>{{ row.instance.name }}</strong>
+              <small class="access-state" :data-state="row.state">{{ label(row.state) }}</small>
+            </div>
+            <div v-if="row.item && policy?.automationEnabled" class="row-actions">
+              <Button size="sm" variant="outline" :disabled="busy" @click="run(() => access!.approve(row.item!))">{{ label('approve') }}</Button>
+              <Button size="sm" variant="ghost" :disabled="busy" @click="run(() => access!.deny(row.item!))">{{ label('deny') }}</Button>
+            </div>
+            <div v-else-if="row.snapshot" class="row-actions">
+              <Button size="sm" variant="outline" :disabled="busy || (!row.snapshot.active && !policy?.automationEnabled)" @click="setAccess(row.instance, !row.snapshot.active)">
+                {{ label(row.snapshot.active ? 'revoke' : 'grant') }}
+              </Button>
+            </div>
           </div>
-          <Button v-else-if="row.snapshot" size="sm" variant="outline" :disabled="busy || (!row.snapshot.active && !policy?.automationEnabled)" @click="setAccess(row.instance, !row.snapshot.active)">
-            {{ label(row.snapshot.active ? 'revoke' : 'grant') }}
-          </Button>
         </div>
-        <footer v-if="rows.length"><Button size="sm" variant="outline" :disabled="busy || !granted.length" @click="confirmAction('revokeAll', revokeAll)">{{ label('revokeAll') }}</Button></footer>
       </section>
 
-      <section>
-        <h3>{{ label('preferences') }}</h3>
-        <div class="row"><span>{{ label('engine') }}</span>
-          <ControlPlaneSelect v-model="preferences.engine" :aria-label="label('engine')">
-            <ControlPlaneSelectItem v-for="engine in Object.keys(browserSearchEngines)" :key="engine" :value="engine">{{ engine === 'Baidu' ? label('baidu') : engine }}</ControlPlaneSelectItem>
-            <ControlPlaneSelectItem value="custom">{{ label('custom') }}</ControlPlaneSelectItem>
-          </ControlPlaneSelect>
+      <section class="settings-group" aria-labelledby="browser-preferences-heading">
+        <header class="group-heading">
+          <h3 id="browser-preferences-heading">{{ label('preferences') }}</h3>
+          <p>{{ t('settings.appearance.preferencesDescription') }}</p>
+        </header>
+        <div class="group-surface">
+          <div class="setting-row compact-row">
+            <div class="setting-copy"><strong>{{ label('engine') }}</strong></div>
+            <div class="setting-form row-control browser-select">
+              <ControlPlaneSelect v-model="preferences.engine" :aria-label="label('engine')">
+                <ControlPlaneSelectItem v-for="engine in Object.keys(browserSearchEngines)" :key="engine" :value="engine">{{ engine === 'Baidu' ? label('baidu') : engine }}</ControlPlaneSelectItem>
+                <ControlPlaneSelectItem value="custom">{{ label('custom') }}</ControlPlaneSelectItem>
+              </ControlPlaneSelect>
+              <template v-if="preferences.engine === 'custom'">
+                <ControlPlaneInput v-model="preferences.searchUrl" :aria-label="label('searchUrl')" :placeholder="label('searchUrl')" />
+                <p v-if="!validBrowserPreferenceUrl(preferences.searchUrl, true)" class="settings-error" role="alert">{{ label('invalidSearch') }}</p>
+              </template>
+            </div>
+          </div>
+          <div class="setting-row compact-row">
+            <div class="setting-copy"><strong>{{ label('newTab') }}</strong></div>
+            <div class="setting-form row-control browser-select">
+              <ControlPlaneSelect v-model="preferences.newTab" :aria-label="label('newTab')">
+                <ControlPlaneSelectItem v-for="choice in ['home', 'blank', 'custom']" :key="choice" :value="choice">{{ label(choice) }}</ControlPlaneSelectItem>
+              </ControlPlaneSelect>
+              <template v-if="preferences.newTab === 'custom'">
+                <ControlPlaneInput v-model="preferences.homeUrl" :aria-label="label('homeUrl')" :placeholder="label('homeUrl')" />
+                <p v-if="!validBrowserPreferenceUrl(preferences.homeUrl)" class="settings-error" role="alert">{{ t('sessions.browser.invalidUrl') }}</p>
+              </template>
+            </div>
+          </div>
+          <div class="setting-row compact-row">
+            <div class="setting-copy"><strong>{{ label('zoom') }}</strong></div>
+            <div class="row-control browser-select">
+              <ControlPlaneSelect :model-value="String(preferences.zoom)" :aria-label="label('zoom')" @update:model-value="preferences.zoom = Number($event)">
+                <ControlPlaneSelectItem v-for="level in browserZoomLevels" :key="level" :value="String(level)">{{ level }}%</ControlPlaneSelectItem>
+              </ControlPlaneSelect>
+            </div>
+          </div>
+          <label class="setting-row toggle-row">
+            <span class="setting-copy"><strong>{{ label('restore') }}</strong></span>
+            <Checkbox v-model="preferences.restore" />
+          </label>
         </div>
-        <template v-if="preferences.engine === 'custom'">
-          <ControlPlaneInput v-model="preferences.searchUrl" :aria-label="label('searchUrl')" :placeholder="label('searchUrl')" />
-          <p v-if="!validBrowserPreferenceUrl(preferences.searchUrl, true)" role="alert">{{ label('invalidSearch') }}</p>
-        </template>
-        <div class="row"><span>{{ label('newTab') }}</span>
-          <ControlPlaneSelect v-model="preferences.newTab" :aria-label="label('newTab')">
-            <ControlPlaneSelectItem v-for="choice in ['home', 'blank', 'custom']" :key="choice" :value="choice">{{ label(choice) }}</ControlPlaneSelectItem>
-          </ControlPlaneSelect>
-        </div>
-        <template v-if="preferences.newTab === 'custom'">
-          <ControlPlaneInput v-model="preferences.homeUrl" :aria-label="label('homeUrl')" :placeholder="label('homeUrl')" />
-          <p v-if="!validBrowserPreferenceUrl(preferences.homeUrl)" role="alert">{{ t('sessions.browser.invalidUrl') }}</p>
-        </template>
-        <div class="row"><span>{{ label('zoom') }}</span>
-          <ControlPlaneSelect :model-value="String(preferences.zoom)" :aria-label="label('zoom')" @update:model-value="preferences.zoom = Number($event)">
-            <ControlPlaneSelectItem v-for="level in browserZoomLevels" :key="level" :value="String(level)">{{ level }}%</ControlPlaneSelectItem>
-          </ControlPlaneSelect>
-        </div>
-        <label class="row"><span>{{ label('restore') }}</span><Checkbox v-model="preferences.restore" /></label>
       </section>
 
-      <section>
-        <h3>{{ label('privacy') }}</h3>
-        <label v-for="key in privacyKeys" :key="key" class="row"><span>{{ label(key) }}</span><Checkbox v-model="preferences[key]" /></label>
-        <template v-if="selected">
-          <div class="row"><span>{{ label('scope') }}</span>
-            <ControlPlaneSelect v-model="selectedId" :aria-label="label('scope')" :disabled="busy">
-              <ControlPlaneSelectItem v-for="instance in instances" :key="instance.id" :value="instance.id">{{ instance.name }}</ControlPlaneSelectItem>
-            </ControlPlaneSelect>
-          </div>
-          <div class="row"><span>{{ label('history') }}</span><Button size="sm" variant="outline" :disabled="busy || !recent.length" @click="confirmAction('clearHistory', clearHistory)">{{ label('clearHistory') }}</Button></div>
-          <div v-if="canClearBrowserSiteData()" class="row"><span>{{ label('siteData') }}</span><Button size="sm" variant="outline" :disabled="busy" @click="confirmAction('clearData', clearData)">{{ label('clearData') }}</Button></div>
-        </template>
+      <section class="settings-group" aria-labelledby="browser-privacy-heading">
+        <header class="group-heading">
+          <h3 id="browser-privacy-heading">{{ label('privacy') }}</h3>
+          <p>{{ label('privacyScope') }}</p>
+        </header>
+        <div class="group-surface">
+          <label v-for="key in privacyKeys" :key="key" class="setting-row toggle-row">
+            <span class="setting-copy"><strong>{{ label(key) }}</strong></span>
+            <Checkbox v-model="preferences[key]" />
+          </label>
+          <template v-if="selected">
+            <div class="setting-row compact-row">
+              <div class="setting-copy"><strong>{{ label('scope') }}</strong></div>
+              <div class="row-control browser-select">
+                <ControlPlaneSelect v-model="selectedId" :aria-label="label('scope')" :disabled="busy">
+                  <ControlPlaneSelectItem v-for="instance in instances" :key="instance.id" :value="instance.id">{{ instance.name }}</ControlPlaneSelectItem>
+                </ControlPlaneSelect>
+              </div>
+            </div>
+            <div class="setting-row compact-row">
+              <div class="setting-copy"><strong>{{ label('history') }}</strong></div>
+              <div class="row-actions"><Button size="sm" variant="outline" :disabled="busy || !recent.length" @click="confirmAction('clearHistory', clearHistory)">{{ label('clearHistory') }}</Button></div>
+            </div>
+            <div v-if="canClearBrowserSiteData()" class="setting-row compact-row">
+              <div class="setting-copy"><strong>{{ label('siteData') }}</strong></div>
+              <div class="row-actions"><Button size="sm" variant="outline" :disabled="busy" @click="confirmAction('clearData', clearData)">{{ label('clearData') }}</Button></div>
+            </div>
+          </template>
+        </div>
       </section>
       <AlertDialog :open="!!confirmation" @update:open="open => { if (!open) confirmation = undefined }">
         <AlertDialogContent>
@@ -219,18 +273,11 @@ async function clearData() {
 }
 </script>
 
+<style scoped src="./SettingsFormLayout.css"></style>
 <style scoped>
-.browser-scroll { min-height: 0; height: 100%; width: 100%; }
-.browser-settings { display: grid; gap: 22px; font-size: 13px; }
-section { min-width: 0; }
-h3 { margin: 0; font-size: 14px; font-weight: 500; }
-header, .row, footer, .actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
-header, .row { justify-content: space-between; }
-.row { min-height: 42px; border-bottom: 1px solid var(--line); padding: 6px 0; }
-.row :deep([role="combobox"]) { width: min(220px, 100%); }
-.row span { overflow-wrap: anywhere; min-width: 0; }
-.instance { flex: 1 1 160px; }
-.status, p { color: var(--text-muted); }
-footer { justify-content: flex-end; margin-top: 10px; }
-p[role="alert"] { color: var(--status-danger); }
+.browser-select { width: min(100%, 300px); grid-template-columns: minmax(0, 1fr); }
+.access-state[data-state="granted"] { color: var(--status-success); }
+.access-state[data-state="pending"] { color: var(--status-warning); }
+.settings-error { color: var(--status-danger); }
+@media (max-width: 760px) { .browser-select { width: 100%; } }
 </style>

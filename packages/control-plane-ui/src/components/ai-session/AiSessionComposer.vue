@@ -1704,8 +1704,6 @@ watch(() => props.busy, (busy) => {
   border-radius: var(--ai-composer-radius, 20px);
   background: var(--ai-composer-bg, var(--background));
   box-shadow: var(--ai-composer-shadow, none);
-  --ai-composer-scrollbar-thumb: color-mix(in srgb, var(--ai-composer-text, currentColor) 22%, transparent);
-  --ai-composer-scrollbar-thumb-hover: color-mix(in srgb, var(--ai-composer-text, currentColor) 34%, transparent);
   --ai-composer-stop-bg: color-mix(in srgb, var(--ai-composer-text, currentColor) 10%, transparent);
   --ai-composer-stop-text: var(--ai-composer-text, currentColor);
   --ai-composer-input-chrome: 20px;
@@ -2121,25 +2119,8 @@ watch(() => props.busy, (busy) => {
   user-select: none;
 }
 
-:deep(.ai-session-composer__input)::-webkit-scrollbar {
-  width: 10px;
-}
-
-:deep(.ai-session-composer__input)::-webkit-scrollbar-track {
-  background: transparent;
-}
-
 :deep(.ai-session-composer__input)::-webkit-scrollbar-thumb {
   min-height: 32px;
-  border: 1px solid transparent;
-  border-radius: 999px;
-  background-clip: content-box;
-  background-color: var(--ai-composer-scrollbar-thumb);
-  transition: background-color 0.16s ease;
-}
-
-:deep(.ai-session-composer__input)::-webkit-scrollbar-thumb:hover {
-  background-color: var(--ai-composer-scrollbar-thumb-hover);
 }
 
 :deep(.ai-session-composer__input):focus-visible {

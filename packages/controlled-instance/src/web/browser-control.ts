@@ -714,9 +714,15 @@ export class BrowserControlService {
 
   applyAutomationPolicy(policy: BrowserAutomationPolicy) {
     if (policy.revision < this.policy.revision) throw new BrowserControlError("BROWSER_REQUEST_CONFLICT", "Browser policy is stale.", 409);
-    if (policy.revision === this.policy.revision) return;
-    this.policy = policy;
-    this.revokeInstanceAccess();
+    if (policy.revision === this.policy.revision) {
+      if (policy.automationEnabled !== this.policy.automationEnabled || policy.authorizationMode !== this.policy.authorizationMode
+        || policy.allowPageCreation !== this.policy.allowPageCreation) {
+        throw new BrowserControlError("BROWSER_REQUEST_CONFLICT", "Browser policy revision has conflicting settings.", 409);
+      }
+      return [];
+    }
+    this.policy = { ...policy };
+    return this.revokeInstanceAccess();
   }
 
   access(): EmbeddedBrowserAccessView {
@@ -912,8 +918,8 @@ export class BrowserControlService {
       this.pendingAccessRequestRef = undefined;
     }
     this.cdpTokens.clear();
-    const leases = [...this.leases.keys()];
-    for (const leaseRef of leases) this.removeLease(leaseRef);
+    const leases = [...this.leases.values()].map(record => record.lease);
+    for (const lease of leases) this.removeLease(lease.leaseRef);
     if (this.creationContext) {
       const previous = this.creationContext.sourceRef;
       this.creationContext = undefined;
@@ -923,7 +929,7 @@ export class BrowserControlService {
     this.failAllActiveCreations();
     this.pushEvent("browser.access.changed", { active: false, revision: this.accessState.revision });
     this.notifyAccessWaiters();
-    return leases.length;
+    return leases;
   }
 
   cleanupSession(sessionRef: string) {
@@ -1236,11 +1242,6 @@ export class BrowserControlService {
       if (record.sessionRef === sessionRef && record.lease.tabRef === tabRef) return record.lease;
     }
     return undefined;
-  }
-
-  leaseTargetsAll() {
-    this.removeExpiredLeases(nowMs());
-    return [...this.leases.entries()].map(([leaseRef, record]) => ({ sessionRef: record.sessionRef, leaseRef }));
   }
 
   leaseSession(leaseRef: string, tabRef: string, sourceRef: string, generation: number) {

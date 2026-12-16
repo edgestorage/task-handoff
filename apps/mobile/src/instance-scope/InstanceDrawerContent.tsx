@@ -37,6 +37,10 @@ export function InstanceDrawerContent(props: DrawerContentComponentProps) {
     setScope(instanceId ? { kind: 'instance', instanceId } : { kind: 'all' });
     props.navigation.closeDrawer();
   };
+  const openSearch = () => {
+    props.navigation.closeDrawer();
+    router.navigate('/workbench-search');
+  };
   return <View style={[styles.container, { backgroundColor: colors.surface }]}>
     <DrawerContentScrollView {...props} contentContainerStyle={styles.scrollContent}>
       <View style={styles.header}>
@@ -45,6 +49,15 @@ export function InstanceDrawerContent(props: DrawerContentComponentProps) {
           <Text style={[styles.product, { color: colors.text }]}>TaskHandoff</Text>
           <Text numberOfLines={1} style={[styles.controlPlane, { color: colors.textMuted }]}>{controlPlaneLabel}</Text>
         </View>
+        <Pressable
+          accessibilityLabel={t('workbenchSearch.title')}
+          accessibilityRole="button"
+          onPress={openSearch}
+          style={({ pressed }) => [styles.searchButton, { backgroundColor: colors.workbenchSelectionBackground }, pressed && styles.pressed]}
+          testID="drawer-search-button"
+        >
+          <Icon color={colors.text} name="search-outline" size={21} />
+        </Pressable>
       </View>
       {storyMode ? <>
         <DrawerRow active={storyNodeFilter.kind === 'all'} count={state.nodes.length} icon="nodes" label={t('directories.allNodes')} onPress={() => setStoryNodeFilter(allNodesVisible())} testID="drawer-all-nodes" />
@@ -184,6 +197,7 @@ const styles = StyleSheet.create({
   brandCopy: { flex: 1, gap: 3, minWidth: 0 },
   product: { fontSize: 22, fontWeight: '700' },
   controlPlane: { fontSize: 12 },
+  searchButton: { alignItems: 'center', borderRadius: 22, height: 44, justifyContent: 'center', width: 44 },
   sectionLabel: { fontSize: 14, fontWeight: '600', paddingBottom: 12, paddingHorizontal: 8, paddingTop: 34 },
   storyNodeList: { gap: 2 },
   nodeGroups: { gap: 20 },

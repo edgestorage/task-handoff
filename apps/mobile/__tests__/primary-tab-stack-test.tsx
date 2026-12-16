@@ -2,7 +2,7 @@ import { render } from '@testing-library/react-native';
 import type { ReactElement } from 'react';
 import { Platform, Text } from 'react-native';
 
-import { iosSessionHeaderOptions, iosTransparentHeaderOptions } from '../src/components/navigation-header';
+import { iosSessionHeaderOptions, iosSplitListHeaderOptions, iosTransparentHeaderOptions } from '../src/components/navigation-header';
 import { PrimaryTabStack } from '../src/components/PrimaryTabStack';
 
 const mockHeaderOptions: { current?: Record<string, unknown> } = {};
@@ -47,6 +47,26 @@ test('leaves the iOS header left untouched', async () => {
 
     expect((element.props as { style?: unknown }).style).toBeUndefined();
     expect((await render(element)).getByTestId('scope-control')).toBeTruthy();
+  } finally {
+    setPlatform(originalPlatform as 'android' | 'ios');
+  }
+});
+
+test('keeps the iOS primary list header on the native large-title layout', async () => {
+  const originalPlatform = Platform.OS;
+  try {
+    setPlatform('ios');
+    await render(<PrimaryTabStack scopeControl={<Text testID="scope-control">All Instances</Text>} title="AI Sessions" />);
+
+    expect(mockHeaderOptions.current?.headerLargeTitle).toBe(true);
+    expect(mockHeaderOptions.current?.headerLargeTitleShadowVisible).toBe(true);
+    expect(mockHeaderOptions.current).not.toHaveProperty('headerTitle');
+    expect(iosSplitListHeaderOptions(false, 'Stories')).toEqual(expect.objectContaining({
+      headerLargeTitle: true,
+      headerLargeTitleShadowVisible: true,
+      title: 'Stories',
+    }));
+    expect(iosSplitListHeaderOptions(false, 'Stories')).not.toHaveProperty('headerTitle');
   } finally {
     setPlatform(originalPlatform as 'android' | 'ios');
   }

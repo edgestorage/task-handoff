@@ -58,3 +58,11 @@ test("related projects use the shared command selector pattern", () => {
   assert.match(projectField, /\.project-copy \{[^}]*display:grid/);
   assert.match(projectField, /:global\(\.story-project-popover\.story-project-popover\) \{[^}]*padding:4px/);
 });
+
+test("adding a project uses the Story node and links the result without toggling existing links", () => {
+  assert.match(storyView, /<StoryProjectField[^>]*:key="draftNodeId"[^>]*v-model="draftProjectFolderIds"[^>]*:node-id="draftNodeId"/);
+  assert.match(projectField, /useNodeLocalFoldersQuery\(\(\) => props\.nodeId\)/);
+  assert.match(projectField, /<\/ScrollArea>\s*<\/Command>\s*<div class="project-footer">\s*<Button[^>]*:disabled="disabled \|\| atLimit"[^>]*@click="addProject"/);
+  assert.match(projectField, /<ProjectFolderPicker[^>]*:node-id="nodeId"[^>]*@created="linkProject"/);
+  assert.match(projectField, /ids\.value = setProjectLinked\(ids\.value, folder\.id, true\)/);
+});

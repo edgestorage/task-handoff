@@ -51,7 +51,6 @@ test("instance, settings and file menus leave icon spacing to the shared menu it
   for (const [path, selector] of [
     ["apps/control-plane/shared/InstanceActionMenu.css", ".instance-action-menu .instance-action-item {"],
     ["apps/control-plane/ControlPlaneWorkbench.css", ".control-plane-instance-menu .control-plane-instance-menu-item)"],
-    ["apps/control-plane/ControlPlaneWorkbench.css", ".control-plane-settings-menu .control-plane-settings-menu-item)"],
     ["apps/control-plane/settings/SettingsModal.vue", ".node-add-menu-item)"],
     ["apps/control-plane/settings/NodeDetailPanel.vue", ".node-detail-action-item)"],
     ["apps/control-plane/instance-detail/RepositoryWorkspace.vue", '.repository-row-menu-scroll :deep([role="menuitem"])'],

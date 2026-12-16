@@ -36,6 +36,10 @@ test("browser policy revokes existing access and blocks requests, stale policy a
   service.grantInstanceAccess();
   service.applyAutomationPolicy(manual);
   assert.equal(service.access().active, true);
+  for (const change of [{ automationEnabled: false }, { authorizationMode: "approval" as const }, { allowPageCreation: true }]) {
+    assert.throws(() => service.applyAutomationPolicy({ ...manual, ...change }), { code: "BROWSER_REQUEST_CONFLICT", statusCode: 409 });
+  }
+  assert.equal(service.access().active, true);
   assert.throws(() => service.applyAutomationPolicy(disabled));
   assert.throws(() => service.requestCreation("session_1", "about:blank"), { code: "BROWSER_OPERATION_UNSUPPORTED" });
 });
@@ -261,7 +265,7 @@ test("revoking instance access cancels a pending access request", async () => {
   const service = new BrowserControlService();
   const request = service.requestInstanceAccess("session_one");
   assert.ok(request);
-  assert.equal(service.revokeInstanceAccess(), 0);
+  assert.deepEqual(service.revokeInstanceAccess(), []);
   assert.equal(service.access().pendingRequest, undefined);
   assert.equal((await service.waitForAccessDecision(request.requestRef, 0)).status, "expired");
 });
@@ -298,7 +302,7 @@ test("instance revocation removes every CDP token and writer lease", () => {
   const issued = service.issueCdpToken("session_one");
   const lease = service.attachTab("session_one", "browser_tab_one");
 
-  assert.equal(service.revokeInstanceAccess(), 1);
+  assert.deepEqual(service.revokeInstanceAccess(), [lease]);
   assert.equal(service.validateCdpToken(issued.token), undefined);
   assert.equal(errorCode(() => service.leaseCommandTarget("session_one", lease.leaseRef)), "BROWSER_LEASE_STALE");
   assert.equal(service.access().active, false);

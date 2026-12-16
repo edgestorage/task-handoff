@@ -182,6 +182,7 @@ const props = defineProps<{
 const emit = defineEmits<{
   "open-app": [appId: string];
 }>();
+const dirty = defineModel<boolean>("dirty", { default: false });
 
 const { t } = useI18n();
 const { locale } = useControlPlaneLocale();
@@ -194,6 +195,8 @@ const operationError = ref("");
 const maxActiveApps = ref("");
 const idleArchive = ref("never");
 const settingsDirty = ref(false);
+const draftDirty = computed(() => settingsDirty.value || Boolean(updateDraft.projectPath.trim()));
+watch(draftDirty, (value) => { dirty.value = value; }, { immediate: true });
 const busy = computed(() => Boolean(operation.value));
 const archivedCount = computed(() => props.snapshot?.apps.filter((app) => app.status === "archived").length || 0);
 const orderedApps = computed(() => [...(props.snapshot?.apps || [])].sort((left, right) => {

@@ -626,7 +626,7 @@ export const instances = {
     saving: "正在保存", saveChanges: "保存更改", generalSaved: "常规设置已保存。", modelSelection: "模型选择", modelEntities: "模型实体", activeModel: "当前模型：{name}",
     modelSelectionDescription: "分配前会将控制面板模型部署到此实例的节点；节点本地模型仅在所属节点可用。更改会在下次启动或重启时生效。",
     noModel: "不使用模型", globalDefault: "全局默认", invalidModel: "保存的选择已删除、已禁用或属于其他应用。请选择模型或全局默认。", unavailableModel: "不可用 · {id}", effectiveModel: "当前生效：{name}",
-    noEnabledGlobalModel: "没有已启用的全局模型", saveModels: "保存模型设置", modelsSaved: "模型设置已保存，将在下次启动或重启时生效。",
+    noEnabledGlobalModel: "没有已启用的全局模型", saveModels: "保存模型设置", modelsSaved: "模型设置已保存，将在下次启动或重启时生效。", unsavedChangesTitle: "有未保存的更改", unsavedChangesDescription: "当前设置尚未保存。切换页面或关闭弹窗后，未保存的更改将不会保留。", continueEditing: "继续编辑", discardChanges: "放弃更改",
     managedAppsDescription: "在此受控计算机上安装、更新和移除可信的内置应用。", remoteDesktopEnable: "启用桌面", remoteDesktopDisable: "停用桌面", remoteDesktopSettingsFailed: "无法更新桌面设置。", refreshApps: "刷新托管应用",
     remoteDesktopPage: {
       title: "远程桌面", componentTitle: "远程桌面组件", componentDescription: "管理此实例的桌面串流组件和启用状态。",

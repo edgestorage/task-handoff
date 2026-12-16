@@ -9,6 +9,7 @@ import { SafeAreaInsetsContext, SafeAreaProvider } from 'react-native-safe-area-
 import { ControlPlaneAiSessionSummarySchema, type ControlPlaneClient } from '@task-handoff/control-plane-client';
 import { AiSessionDetailSchema, AiSessionTurnIndexSchema, AiSessionTurnSchema, type AiSessionTimelineActivity } from '@task-handoff/protocol/ai-sessions';
 import { ControlPlaneInstanceDirectoryCapabilitiesSchema } from '@task-handoff/protocol/control-plane-directory';
+import { SessionTriggerSchema } from '@task-handoff/protocol/triggers';
 
 import { conversationDetailItems, conversationListOptions, detailItems, isSessionScrollNearBottom, latestAiSessionMessage, processedDurationLabel, sameDetailItem, sessionTurnPickerPage, SessionDetail } from '../src/ai-sessions/SessionDetail';
 import { appendConversationText, COMPOSER_BACKDROP_OPACITIES, composerBottomBackdropGeometry, moveQueueId, OFFLINE_NOTICE_DELAY_MS, queueActionIcon, queueDragPreview, queueItemsWithQueuedOrder, queueListScrollEnabled, sessionKeyboardAvoidingBehavior, SessionWorkspace } from '../src/ai-sessions/SessionWorkspace';
@@ -3154,20 +3155,95 @@ test('streaming markdown commits whole graphemes and resets rewrites atomically'
 test('detail renders active tool and expands active sub-agents within the protocol bound', async () => {
   const screen = await render(<SessionDetail messages={[]} session={session} />);
   screen.getByText('shell · pnpm test');
-  screen.getByText('Sub-agents (50) · Hide');
+  screen.getByText('Sub-agents');
+  screen.getByText('50 running');
   screen.getByText('root/worker-0');
   screen.getByText('root/worker-49');
+  screen.getByTestId('session-sub-agents-toggle');
 });
 
-test('interrupted sub-agents expand and render explicit missing-field semantics', async () => {
+test('interrupted sub-agents use the localized inline status without an empty message row', async () => {
   const interrupted = ControlPlaneAiSessionSummarySchema.parse({
     ...session,
     subAgents: [{ threadId: 'thread-interrupted', status: 'interrupted', updatedAt: '2026-08-05T00:01:00.000Z' }],
   });
   const screen = await render(<SessionDetail messages={[]} session={interrupted} />);
-  screen.getByText('Sub-agents (1) · Hide');
-  screen.getByText(/interrupted · activity unknown/);
-  screen.getByText('No message available');
+  screen.getByText('Sub-agents');
+  screen.getByText('1 interrupted');
+  screen.getByText('Interrupted');
+  expect(screen.queryByText('No message available')).toBeNull();
+});
+
+test('sub-agent disclosure persists the instance and session scope across remounts', async () => {
+  const scoped = ControlPlaneAiSessionSummarySchema.parse({
+    ...session,
+    id: 'session-sub-agent-disclosure',
+    subAgents: [{ threadId: 'thread-persisted', path: 'root/persisted', status: 'running', updatedAt: '2026-12-08T00:00:00.000Z' }],
+  });
+  const first = await render(<SessionDetail instanceId="instance-disclosure" messages={[]} session={scoped} />);
+  expect(first.getByTestId('session-sub-agents-toggle').props.accessibilityState.expanded).toBe(true);
+  await fireEvent.press(first.getByTestId('session-sub-agents-toggle'));
+  expect(first.getByTestId('session-sub-agents-toggle').props.accessibilityState.expanded).toBe(false);
+  await first.unmount();
+
+  const second = await render(<SessionDetail instanceId="instance-disclosure" messages={[]} session={scoped} />);
+  expect(second.getByTestId('session-sub-agents-toggle').props.accessibilityState.expanded).toBe(false);
+});
+
+test('idle detail renders session triggers after the sub-agent footer', async () => {
+  const timestamp = '2026-12-08T00:00:00.000Z';
+  const idle = ControlPlaneAiSessionSummarySchema.parse({
+    ...session,
+    currentTool: undefined,
+    phase: 'thinking',
+    status: 'idle',
+    subAgents: [{ threadId: 'thread-interrupted', path: 'root/worker', status: 'interrupted', updatedAt: timestamp }],
+  });
+  const trigger = SessionTriggerSchema.parse({
+    sessionTriggerId: 'stg_reminder',
+    definitionHash: 'trg_0123456789abcdef',
+    name: 'Reminder',
+    source: { type: 'schedule', scheduleKind: 'once', at: '2026-12-08T01:00:00.000Z' },
+    action: { promptTemplate: 'Remind me' },
+    policy: { maxConcurrentRuns: 1, whenBusy: 'skip' },
+    target: { type: 'ai-session', aiSessionId: session.id },
+    lifecycle: 'temporary',
+    state: 'active',
+    nextRunAt: '2026-12-08T01:00:00.000Z',
+    runsAccepted: 0,
+    runsSkipped: 0,
+    activeRunIds: [],
+    createdAt: timestamp,
+    updatedAt: timestamp,
+  });
+  const screen = await render(<SessionDetail instanceId="instance-1" messages={[]} session={idle} sessionTriggers={[trigger]} />);
+  screen.getByText('Session triggers');
+  screen.getByText('Triggers attached to this session. Active ones keep running while it is idle.');
+  screen.getByText('Reminder');
+  screen.getByText(/Active · Next run/);
+  screen.getByTestId('session-trigger-stg_reminder');
+});
+
+test('session triggers stay out of the footer while the session is active', async () => {
+  const timestamp = '2026-12-08T00:00:00.000Z';
+  const trigger = SessionTriggerSchema.parse({
+    sessionTriggerId: 'stg_reminder',
+    definitionHash: 'trg_0123456789abcdef',
+    name: 'Reminder',
+    source: { type: 'schedule', scheduleKind: 'once', at: '2026-12-08T01:00:00.000Z' },
+    action: { promptTemplate: 'Remind me' },
+    policy: { maxConcurrentRuns: 1, whenBusy: 'skip' },
+    target: { type: 'ai-session', aiSessionId: session.id },
+    lifecycle: 'temporary',
+    state: 'active',
+    runsAccepted: 0,
+    runsSkipped: 0,
+    activeRunIds: [],
+    createdAt: timestamp,
+    updatedAt: timestamp,
+  });
+  const screen = await render(<SessionDetail messages={[]} session={ControlPlaneAiSessionSummarySchema.parse({ ...session, subAgents: [] })} sessionTriggers={[trigger]} />);
+  expect(screen.queryByText('Session triggers')).toBeNull();
 });
 
 test('offline detail keeps cached content visible but disables authoritative actions', async () => {

@@ -11,6 +11,7 @@ import { AI_SESSION_DEFAULT_REASONING_EFFORT, AiSessionCommandInputSchema, aiSes
 import { directoryAiSessionComposerMentionCapabilities, directoryAiSessionProviderCapability, supportsDirectoryAiSessionAttachmentOnlyMessages, supportsDirectoryAiSessionMessageMentions, supportsDirectoryAiSessionQueuePause, supportsDirectoryAiSessionSendIdempotency, supportsDirectoryAiSessionTimelineCapability, type ControlPlaneInstanceDirectoryEntry } from '@task-handoff/protocol/control-plane-directory';
 import { hasAiSessionMentions, normalizeAiSessionReasoningEffortCapabilities } from '@task-handoff/protocol/ai-session-provider-capabilities';
 import { StoryDecisionChangedEventType, type StoryDecision } from '@task-handoff/protocol/stories';
+import type { SessionTrigger } from '@task-handoff/protocol/triggers';
 
 import { mobileAiSessionBusyKey, MobileAiSessionActionCoordinator, MobileAiSessionDraftStore, type MobileActionResult, type MobileAiSessionDraft, type MobileAiSessionGoalCommand } from './actions';
 import { rememberAiSessionCreationPreferences } from './creation-preferences';
@@ -78,6 +79,7 @@ export function SessionWorkspace({
   initialTurnId,
   nodeId,
   session,
+  sessionTriggers,
   messages,
   appSessions,
   aiSessions,
@@ -118,6 +120,7 @@ export function SessionWorkspace({
   initialTurnId?: string;
   nodeId?: string;
   session?: ControlPlaneAiSessionSummary;
+  sessionTriggers?: readonly SessionTrigger[];
   messages: readonly MobileStreamingMessage[];
   appSessions?: readonly Record<string, unknown>[];
   aiSessions?: readonly Record<string, unknown>[];
@@ -1192,6 +1195,7 @@ export function SessionWorkspace({
           remoteDesktopSourceEnded={remoteDesktopSourceEnded}
           renderRemoteDesktopInlinePreview={renderRemoteDesktopInlinePreview}
           session={session}
+          sessionTriggers={sessionTriggers}
           showModePicker={controlledDetailMode === undefined}
           timelineEnabled={supportsTurnTimeline || supportsSessionTimeline || supportsLiveTimeline}
           timelineHistoryEnabled={supportsTurnTimeline || supportsSessionTimeline}

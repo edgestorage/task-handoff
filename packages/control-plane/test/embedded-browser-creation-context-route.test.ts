@@ -74,7 +74,7 @@ async function harness(capabilities = targetCdpInstance(), downstream?: (route: 
       return downstream ? downstream(route, init) : jsonResponse({});
     },
   };
-  const { reconcile } = registerEmbeddedBrowserControlRoutes({
+  const { reconcile, access } = registerEmbeddedBrowserControlRoutes({
     app,
     service: service as never,
     auth: { enabled: () => false } as never,
@@ -82,8 +82,36 @@ async function harness(capabilities = targetCdpInstance(), downstream?: (route: 
     events: { on: () => undefined } as never,
   });
   await app.ready();
-  return { app, calls, reconcile };
+  return { app, calls, reconcile, access, setPolicy: (next: typeof policy) => { policy = next; } };
 }
+
+test("late policy acknowledgements do not close newer browser channels, current failures do", async context => {
+  const previous = Promise.withResolvers<ReturnType<typeof jsonResponse>>();
+  const policy = { ...defaultBrowserAutomationPolicy, revision: 1 };
+  const { app, reconcile, access, setPolicy } = await harness(targetCdpInstance(true, true), (_route, init) => {
+    const { revision } = JSON.parse(String(init.body));
+    if (revision === 1) return previous.promise;
+    return jsonResponse({ revision: 2 });
+  }, policy);
+  context.after(() => app.close());
+  reconcile("node_1");
+  setPolicy({ ...policy, allowPageCreation: false, revision: 2 });
+  reconcile("node_1");
+  await new Promise(resolve => setImmediate(resolve));
+  const ticket = access.create({
+    instanceId: "inst_1", sourceRef: "source_1", generation: 1,
+    authorization: { userId: actor.userId, authorizationRevision: 1 },
+  });
+  let closed = false;
+  access.track(access.consume(ticket.token), () => { closed = true; });
+  previous.resolve(jsonResponse({ revision: 1 }));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(closed, false);
+  setPolicy({ ...policy, revision: 3 });
+  reconcile("node_1");
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(closed, true);
+});
 
 test("a disabled policy is applied before access and forbids grants even from an old panel", async context => {
   const policy = { ...defaultBrowserAutomationPolicy, automationEnabled: false, revision: 3 };

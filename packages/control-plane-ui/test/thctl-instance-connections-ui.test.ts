@@ -141,7 +141,9 @@ test("the session toolbar owns the bot entry, default selection, and internal re
   assert.match(popover, /var\(--reka-popover-content-available-height/);
   assert.match(popover, /font-size: 12px/);
   assert.match(popover, /<Popover v-if="supported && connectionCount > 0"/);
-  assert.match(popover, /<Button[\s\S]*?variant="outline"[\s\S]*?size="sm"[\s\S]*?class="thctl-connections-trigger"/);
+  const styles = fs.readFileSync(new URL("../src/apps/control-plane/instance-detail/AiSessionPanel.css", import.meta.url), "utf8");
+  assert.match(popover, /<PopoverTrigger as-child>\s*<Button[^>]*variant="ghost"[^>]*size="icon-sm"[^>]*class="thctl-connections-trigger\b/);
+  assert.match(styles, /\.session-ai-detail-head-actions :deep\(\.thctl-connections-trigger\),\s*\.session-ai-detail-head-actions button\s*\{/);
   assert.match(popover, /<span v-if="connectionCount >= 2" class="thctl-connections-count"/);
   assert.doesNotMatch(popover, /\{\{\s*connection\.controlPlaneId\s*\}\}/);
   assert.doesNotMatch(popover, /authorizationScopes/);

@@ -1,5 +1,4 @@
 import { Platform } from 'react-native';
-import { workbenchSearchHeaderOptions } from './WorkbenchSearchTitle';
 
 export function iosTransparentHeaderOptions(dark: boolean) {
   if (Platform.OS !== 'ios') return undefined;
@@ -53,11 +52,13 @@ export function iosSessionHeaderOptions(dark: boolean) {
   } as const;
 }
 
-/** Shared native-split list pane header. */
+/** Shared native-split list pane header: large title plus the iOS 26/27 edge treatment. */
 export function iosSplitListHeaderOptions(dark: boolean, title: string) {
   return {
+    headerLargeStyle: { backgroundColor: 'transparent' },
+    headerLargeTitle: true,
+    headerLargeTitleShadowVisible: true,
     title,
-    ...workbenchSearchHeaderOptions(title),
     ...iosTransparentHeaderOptions(dark),
   } as const;
 }

@@ -155,15 +155,19 @@ function readRecord(recordPath: string): InstalledAssistantProfile | undefined {
   }
 }
 
-export function loadInstalledAssistantProfile(workspacePath: string): LoadedAssistantProfile | undefined {
+export function loadInstalledAssistantProfile(
+  workspacePath: string,
+  options: { allowPromptDrift?: boolean } = {},
+): LoadedAssistantProfile | undefined {
   const paths = assistantProfilePaths(workspacePath);
   const record = readRecord(paths.record);
   if (!record) return undefined;
   try {
     const prompt = fs.readFileSync(paths.prompt, "utf8");
-    if (sha256(prompt) !== record.promptSha256) return undefined;
+    if (!options.allowPromptDrift && sha256(prompt) !== record.promptSha256) return undefined;
+    const promptRelativePath = `${ASSISTANT_PROFILE_META_DIR}/${ASSISTANT_PROFILE_PROMPT_FILE}`;
     const expected = new Map<string, string>();
-    expected.set(`${ASSISTANT_PROFILE_META_DIR}/${ASSISTANT_PROFILE_PROMPT_FILE}`, record.promptSha256);
+    expected.set(promptRelativePath, record.promptSha256);
     for (const skill of record.skills) {
       const skillRoot = path.join(paths.skills, skill.name);
       assertRealDirectory(skillRoot);
@@ -179,9 +183,21 @@ export function loadInstalledAssistantProfile(workspacePath: string): LoadedAssi
       let stat: fs.Stats;
       try { stat = fs.lstatSync(absolutePath); } catch { return undefined; }
       if (!stat.isFile() || fs.realpathSync(absolutePath) !== path.join(fs.realpathSync(paths.workspace), ...file.path.split("/"))) return undefined;
-      if (sha256File(absolutePath) !== file.sha256) return undefined;
+      if (!(options.allowPromptDrift && file.path === promptRelativePath) && sha256File(absolutePath) !== file.sha256) return undefined;
     }
     return { record, prompt };
+  } catch {
+    return undefined;
+  }
+}
+
+export function readAssistantProfilePrompt(workspacePath: string): string | undefined {
+  const paths = assistantProfilePaths(workspacePath);
+  try {
+    const stat = fs.lstatSync(paths.prompt);
+    if (stat.isSymbolicLink() || !stat.isFile()) return undefined;
+    if (fs.realpathSync(paths.prompt) !== path.join(fs.realpathSync(paths.workspace), ASSISTANT_PROFILE_META_DIR, ASSISTANT_PROFILE_PROMPT_FILE)) return undefined;
+    return fs.readFileSync(paths.prompt, "utf8");
   } catch {
     return undefined;
   }

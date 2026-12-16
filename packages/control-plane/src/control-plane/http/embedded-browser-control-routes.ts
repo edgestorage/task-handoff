@@ -97,20 +97,22 @@ export function registerEmbeddedBrowserControlRoutes(options: RegisterEmbeddedBr
         method: "PUT", headers: { ...headers, "content-type": "application/json" }, body: JSON.stringify(policy),
       });
       const ack = z.object({ revision: z.number() }).parse(await readProxyData(result));
-      if (ack.revision !== service.browserPolicy.get().revision) throw policyBlocked();
+      if (ack.revision !== policy.revision || policy.revision !== service.browserPolicy.get().revision) throw policyBlocked();
     })();
     syncing.set(key, task);
     try { await task; } finally { syncing.delete(key); }
   };
   const reconcile = (nodeId?: string, instanceId?: string) => {
-    if (!service.browserPolicy.get().revision) return;
+    const { revision } = service.browserPolicy.get();
+    if (!revision) return;
     const nodes = nodeId ? [nodeId] : service.nodes.list().map((node) => node.id);
     for (const id of nodes) {
       for (const instance of service.observedInstancesForUpdates(id)) {
         if ((instanceId && instanceId !== instance.id) || instance.connectionStatus === "offline") continue;
         void synchronize(instance, true).catch((error) => {
+          if (revision !== service.browserPolicy.get().revision) return;
           access.closeInstance(instance.id);
-          app.log.warn({ err: error, instanceId: instance.id }, "Browser policy not acknowledged");
+          app.log.warn({ err: error, instanceId: instance.id, revision }, "Browser policy not acknowledged");
         });
       }
     }

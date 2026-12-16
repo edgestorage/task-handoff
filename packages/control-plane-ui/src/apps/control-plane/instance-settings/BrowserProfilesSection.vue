@@ -70,7 +70,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref } from "vue";
+import { computed, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { RefreshCw } from "@lucide/vue";
 import type { AppProfile } from "@task-handoff/protocol/app-profiles";
@@ -95,6 +95,7 @@ const emit = defineEmits<{
   "open-apps": [];
   "open-session": [sessionId: string];
 }>();
+const dirty = defineModel<boolean>("dirty", { default: false });
 
 const { t } = useI18n();
 const { locale } = useControlPlaneLocale();
@@ -120,10 +121,14 @@ const { query, profiles, refresh, createProfile: createProfileRequest, renamePro
 
 const newProfileName = ref("");
 const renameDraft = ref("");
+const renameOriginalName = ref("");
 const renamingProfileId = ref("");
 const busyProfileId = ref("");
 const creating = ref(false);
 const deleteTarget = ref<AppProfile>();
+const draftDirty = computed(() => Boolean(newProfileName.value.trim())
+  || (Boolean(renamingProfileId.value) && renameDraft.value !== renameOriginalName.value));
+watch(draftDirty, (value) => { dirty.value = value; }, { immediate: true });
 
 function errorText(error: unknown) {
   return translateApiError(error, t, t("instances.settings.browserProfilesFailed"));
@@ -160,11 +165,13 @@ function startRename(profile: AppProfile) {
   // Seed with what the row shows, so renaming the untouched default starts
   // from the localized label instead of the placeholder value.
   renameDraft.value = profileLabel(profile);
+  renameOriginalName.value = renameDraft.value;
 }
 
 function cancelRename() {
   renamingProfileId.value = "";
   renameDraft.value = "";
+  renameOriginalName.value = "";
 }
 
 async function rename(profile: AppProfile) {

@@ -1,0 +1,37 @@
+.basic-settings-scroll { height: 100%; min-height: 0; width: 100%; }
+.basic-settings-scroll :deep([data-reka-scroll-area-viewport] > div) { min-height: 100%; }
+.basic-settings-page { display: grid; gap: 18px; grid-template-columns: minmax(0, 1fr); }
+.settings-group { display: grid; gap: 7px; min-width: 0; }
+.group-heading, .setting-copy, .setting-form { display: grid; min-width: 0; }
+.group-heading h3, .group-heading p, .setting-copy p, .setting-note { margin: 0; }
+.group-heading p, .setting-copy p, .setting-note { color: var(--text-muted); font-size: 13px; line-height: 1.5; }
+.group-heading { gap: 2px; padding: 0 2px; }
+.group-heading-with-action { grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 12px; }
+.group-heading-copy { display: grid; gap: 2px; min-width: 0; }
+.group-heading-with-action > button { justify-self: start; }
+.group-heading h3 { color: var(--text-strong); font-size: 14px; font-weight: 600; }
+.group-surface { min-width: 0; background: var(--surface-raised); border: 1px solid var(--line); border-radius: 9px; overflow: hidden; }
+.setting-row { align-items: start; display: grid; gap: 20px; grid-template-columns: minmax(220px,.8fr) minmax(320px,1.2fr); padding: 14px 16px; }
+.setting-row + .setting-row { border-top: 1px solid var(--line); }
+.compact-row { align-items: center; }
+.setting-copy { gap: 3px; overflow-wrap: anywhere; }
+.setting-copy strong { color: var(--text-strong); font-size: 13px; font-weight: 500; }
+.setting-copy small, .setting-note { color: var(--text-muted); font-size: 12px; line-height: 1.5; }
+.setting-form { gap: 8px; }
+.row-control { justify-self: end; min-width: 0; }
+.row-actions { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 6px; }
+.settings-success, .settings-error { font-size: 12px; margin: 0; }
+.setting-message { margin: 0; padding: 14px 16px; color: var(--text-muted); font-size: 13px; }
+
+@media (max-width: 760px) {
+  .basic-settings-page { gap: 16px; }
+  .setting-row { gap: 10px; grid-template-columns: minmax(0, 1fr); padding: 13px 14px; }
+  .row-control { justify-self: stretch; }
+  .row-actions { justify-content: flex-start; }
+}
+
+@media (max-width: 520px) {
+  .group-heading-with-action { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+}
+
+.toggle-row { align-items: center; grid-template-columns: minmax(0, 1fr) auto; }

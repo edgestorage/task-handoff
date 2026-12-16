@@ -9,31 +9,33 @@
       </button>
 
       <Tabs
-        v-model="section"
+        :model-value="section"
         orientation="vertical"
         class="instance-settings-tabs"
         :class="{ 'instance-settings-tabs-unavailable': !instance }"
+        @update:model-value="handleSectionChange"
       >
         <div v-if="instance" class="instance-settings-sidebar">
           <div class="instance-settings-identity">
+            <span class="instance-settings-symbol"><Box :size="19" aria-hidden="true" /></span>
             <span class="instance-settings-identity-eyebrow">{{ t("instances.settings.eyebrow") }}</span>
             <DialogTitle class="instance-settings-identity-name">{{ instance.name }}</DialogTitle>
           </div>
           <ScrollArea class="instance-settings-nav-scroll">
-            <TabsList class="instance-settings-nav" :aria-label="t('instances.settings.sections')">
-              <div class="instance-settings-nav-group">
-                <span class="instance-settings-nav-group-title">{{ t("instances.settings.sectionGroups.instance") }}</span>
+            <TabsList class="settings-nav" :aria-label="t('instances.settings.sections')">
+              <div class="settings-nav-group">
+                <span class="settings-nav-label">{{ t("instances.settings.sectionGroups.instance") }}</span>
                 <TabsTrigger value="general"><SlidersHorizontal :size="14" />{{ t("instances.settings.general") }}</TabsTrigger>
               </div>
-              <div class="instance-settings-nav-group">
-                <span class="instance-settings-nav-group-title">{{ t("instances.settings.sectionGroups.agent") }}</span>
+              <div class="settings-nav-group">
+                <span class="settings-nav-label">{{ t("instances.settings.sectionGroups.agent") }}</span>
                 <TabsTrigger value="ai"><Bot :size="14" />{{ t("instances.settings.ai") }}</TabsTrigger>
                 <TabsTrigger value="browser"><Globe2 :size="14" />{{ t("instances.settings.browser") }}</TabsTrigger>
                 <TabsTrigger value="codex"><AiAgentIcon agent="codex" :size="14" />{{ t("instances.settings.codex") }}</TabsTrigger>
                 <TabsTrigger value="models"><Cpu :size="14" />{{ t("instances.settings.models") }}</TabsTrigger>
               </div>
-              <div class="instance-settings-nav-group">
-                <span class="instance-settings-nav-group-title">{{ t("instances.settings.sectionGroups.provisioning") }}</span>
+              <div class="settings-nav-group">
+                <span class="settings-nav-label">{{ t("instances.settings.sectionGroups.provisioning") }}</span>
                 <TabsTrigger v-if="remoteDesktopVisible" value="remote-desktop"><Monitor :size="14" />{{ t("instances.settings.remoteDesktopPage.title") }}</TabsTrigger>
                 <TabsTrigger value="apps"><Boxes :size="14" />{{ t("instances.settings.apps") }}</TabsTrigger>
                 <TabsTrigger v-if="thMiniAppsVisible" value="th-mini-apps"><AppWindow :size="14" />{{ t("instances.settings.thMiniApps") }}</TabsTrigger>
@@ -47,8 +49,10 @@
           <DialogTitle class="instance-settings-empty-title">{{ t("instances.settings.unavailableTitle") }}</DialogTitle>
           <p>{{ t("instances.settings.unavailable") }}</p>
         </div>
-        <ScrollArea v-else class="instance-settings-scroll">
+        <header v-if="instance" class="instance-settings-heading">
           <h2 class="instance-settings-content-title">{{ activeSectionLabel }}</h2>
+        </header>
+        <ScrollArea v-if="instance" :key="section" class="instance-settings-scroll" :horizontal="false" fade-top>
           <p v-if="section === 'apps'" class="instance-settings-content-description">{{ t("instances.settings.managedAppsDescription") }}</p>
           <TabsContent value="general" class="instance-settings-section">
             <section class="instance-settings-card instance-settings-group">
@@ -160,7 +164,7 @@
               <div v-if="!codexInstalled" class="instance-settings-control-surface instance-settings-surface">
                 <div class="instance-settings-state instance-settings-app-missing">
                   <p>{{ t("instances.settings.codexNotInstalled") }}</p>
-                  <Button size="sm" variant="outline" @click="section = 'apps'">{{ t("instances.settings.browserGoToApps") }}</Button>
+                  <Button size="sm" variant="outline" @click="requestSectionChange('apps')">{{ t("instances.settings.browserGoToApps") }}</Button>
                 </div>
               </div>
               <div v-else class="instance-settings-control-surface instance-settings-surface">
@@ -185,9 +189,10 @@
             <section class="instance-settings-card instance-settings-group">
               <BrowserProfilesSection
                 v-if="instance"
+                v-model:dirty="browserProfilesDirty"
                 :instance="instance"
                 :app-management="appManagement"
-                @open-apps="section = 'apps'"
+                @open-apps="requestSectionChange('apps')"
                 @open-session="(sessionId) => emit('open-app-session', instance!.id, sessionId)"
               />
             </section>
@@ -200,7 +205,7 @@
                 <p>{{ t("instances.settings.modelSelectionDescription") }}</p>
               </div>
               <div class="instance-model-surface instance-settings-surface">
-                <ModelEntitySelection v-model="modelEntityIds" :models="models" :node-id="instance?.nodeId || ''" :disabled="savingModels || !codexConfigEnabled" @open-model-settings="emit('open-model-settings')" />
+                <ModelEntitySelection v-model="modelEntityIds" :models="models" :node-id="instance?.nodeId || ''" :disabled="savingModels || !codexConfigEnabled" @open-model-settings="requestOpenModelSettings" />
                 <div class="instance-settings-general-actions">
                   <Button size="sm" :disabled="savingModels || !modelsChanged" @click="saveModels">
                     {{ savingModels ? t("instances.settings.saving") : t("instances.settings.saveModels") }}
@@ -464,6 +469,7 @@
                   <TabsContent v-if="installEnvironmentSupported" value="environment" force-mount :hidden="appView !== 'environment'" class="instance-app-view-content">
                     <div class="instance-app-environment-content">
                       <AppInstallEnvironmentCard
+                        v-model:dirty="installEnvironmentDirty"
                         :instance-id="instance.id"
                         :environment="appManagement.installEnvironment"
                         :apt-supported="installEnvironmentCapabilities.aptSources"
@@ -480,13 +486,14 @@
 
           <TabsContent v-if="thMiniAppsVisible" value="th-mini-apps" class="instance-settings-section">
             <InstanceThMiniAppsSettingsSection
+              v-model:dirty="thMiniAppsDirty"
               :instance="instance"
               :snapshot="thMiniAppSnapshot"
               :loading="thMiniAppLoading"
               :error="thMiniAppError"
               :refresh="refreshThMiniApps"
               :update-settings="updateThMiniAppSettings"
-              @open-app="emit('open-th-mini-app', instance.id, $event)"
+              @open-app="requestOpenThMiniApp($event)"
             />
           </TabsContent>
         </ScrollArea>
@@ -517,6 +524,19 @@
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+
+      <AlertDialog :open="Boolean(pendingLeave)" @update:open="(value) => { if (!value) pendingLeave = undefined; }">
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>{{ t("instances.settings.unsavedChangesTitle") }}</AlertDialogTitle>
+            <AlertDialogDescription>{{ t("instances.settings.unsavedChangesDescription") }}</AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>{{ t("instances.settings.continueEditing") }}</AlertDialogCancel>
+            <Button type="button" size="sm" @click="discardChangesAndLeave">{{ t("instances.settings.discardChanges") }}</Button>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </DialogContent>
   </Dialog>
 </template>
@@ -524,7 +544,7 @@
 <script setup lang="ts">
 import { computed, nextTick, reactive, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
-import { Accessibility, AppWindow, Bot, Boxes, ChevronDown, ChevronRight, Clock3, Cpu, Globe2, KeyRound, LoaderCircle, Monitor, MoreHorizontal, RefreshCw, SlidersHorizontal, TerminalSquare, X } from "@lucide/vue";
+import { Accessibility, AppWindow, Bot, Box, Boxes, ChevronDown, ChevronRight, Clock3, Cpu, Globe2, KeyRound, LoaderCircle, Monitor, MoreHorizontal, RefreshCw, SlidersHorizontal, TerminalSquare, X } from "@lucide/vue";
 import { AI_SESSION_ATTACHMENT_RETENTION_MAX_DAYS, AI_SESSION_HISTORY_MAX_LIMIT, AI_SESSION_MAX_CONFIGURABLE_FILE_ATTACHMENT_BYTES, AI_SESSION_NEXT_INPUT_SUGGESTION_DEFAULT_REASONING_EFFORT, type AiSessionModelSelection, type AiSessionNextInputSuggestionReasoningEffort, type AiSessionPermissionMode, type AiSessionReasoningEffort } from "@task-handoff/protocol/ai-sessions";
 import { controlledInstanceAppInstallEnvironmentCapabilities, supportsAiSessionFileSizeLimitSettings, supportsAiSessionNextInputSuggestion, supportsAiSessionNextInputSuggestionModelSelection, supportsAiSessionNextInputSuggestionReasoningEffort, supportsControlledInstanceAppInstallEnvironment, supportsControlledInstanceCodexManagedSettings, supportsControlledInstanceThMiniApps, supportsGitCredentialProxy, supportsNodeAiSessionFileAttachmentLimit, supportsNodeAiSessionNextInputSuggestion, supportsNodeAiSessionNextInputSuggestionModelSelection, supportsNodeAiSessionNextInputSuggestionReasoningEffort, supportsNodeCodexManagedSettings } from "@task-handoff/protocol/control-plane";
 import type { ThMiniAppSettings, ThMiniAppSettingsUpdateInput, ThMiniAppSnapshot } from "@task-handoff/protocol/th-mini-apps";
@@ -569,6 +589,11 @@ const connectionStatusLabel = (status: string) => translateStatus(connectionStat
 
 type InstanceSettingsSection = "general" | "ai" | "browser" | "codex" | "models" | "git-credentials" | "remote-desktop" | "apps" | "th-mini-apps";
 type AppFilter = "all" | "available" | "installed";
+type PendingLeave =
+  | { type: "section"; section: InstanceSettingsSection }
+  | { type: "close" }
+  | { type: "open-th-mini-app"; instanceId: string; appId: string }
+  | { type: "open-model-settings" };
 
 const props = defineProps<{
   open: boolean;
@@ -631,6 +656,10 @@ const aiSessionNextInputSuggestionReasoningEffort = ref<AiSessionNextInputSugges
 const aiSessionNextInputSuggestionModelValue = ref("session");
 const aiSessionNextInputSuggestionModelSelection = ref<AiSessionModelSelection>();
 const modelSelection = ref<ModelSelection>({});
+const pendingLeave = ref<PendingLeave>();
+const browserProfilesDirty = ref(false);
+const installEnvironmentDirty = ref(false);
+const thMiniAppsDirty = ref(false);
 const savingGeneral = ref(false);
 const savingCodex = ref(false);
 const savingModels = ref(false);
@@ -738,7 +767,7 @@ function openRemoteDesktopAppManagement() {
   }
   appFilter.value = "all";
   appView.value = "catalog";
-  section.value = "apps";
+  requestSectionChange("apps");
 }
 function remoteDesktopPermissionStatusLabel(status: DesktopNativePermissionStatus) {
   return t(`instances.settings.remoteDesktopPage.permissionStatus.${status}`);
@@ -1101,8 +1130,21 @@ const legacyModelSelectionNeedsUpgrade = computed(() => {
   const selection = props.instance?.modelSelection;
   return Boolean(selection && !selection.modelEntityIds?.length && legacyModelEntityIds(selection).length);
 });
-const modelsChanged = computed(() => legacyModelSelectionNeedsUpgrade.value
-  || JSON.stringify(normalizedSelection(modelSelection.value)) !== JSON.stringify(normalizedSelection(props.instance?.modelSelection || {})));
+const modelSelectionDirty = computed(() => JSON.stringify(normalizedSelection(modelSelection.value)) !== JSON.stringify(normalizedSelection(props.instance?.modelSelection || {})));
+const modelsChanged = computed(() => legacyModelSelectionNeedsUpgrade.value || modelSelectionDirty.value);
+const currentSectionDirty = computed(() => {
+  if (!props.instance) return false;
+  switch (section.value) {
+    case "general": return generalChanged.value;
+    case "ai": return aiChanged.value;
+    case "codex": return codexChanged.value;
+    case "models": return modelSelectionDirty.value;
+    case "browser": return browserProfilesDirty.value;
+    case "apps": return installEnvironmentDirty.value;
+    case "th-mini-apps": return thMiniAppsDirty.value;
+    default: return false;
+  }
+});
 const remoteDesktopPlatform = computed(() => props.appManagement?.capabilities.platform
   ?? (props.instance ? remoteDesktopCapabilities(props.instance).platform : undefined));
 const remoteDesktopVisible = computed(() => remoteDesktopVisibleForPlatform(remoteDesktopPlatform.value));
@@ -1130,36 +1172,49 @@ const remoteDesktopMac = computed(() => props.appManagement?.capabilities.platfo
 const remoteDesktopPermissionsVisible = computed(() => remoteDesktopInstalled.value && remoteDesktopMac.value && !remoteDesktopActiveJob.value);
 const thMiniAppsVisible = computed(() => isFeatureEnabled("thMiniApps") && supportsControlledInstanceThMiniApps(props.instance?.capabilities));
 
+function hydrateDrafts() {
+  if (!props.instance) return;
+  instanceName.value = props.instance.name;
+  fileAccessScopeMode.value = props.instance.config.fileAccessScope?.mode ?? "unrestricted";
+  autoImportAgentConfigs.value = props.instance.config.autoImportAgentConfigs;
+  codexConfigEnabled.value = props.instance.config.codexConfigEnabled;
+  codexHomeMode.value = props.instance.config.codexHomeMode;
+  defaultCodexPermissionMode.value = props.instance.config.defaultCodexPermissionMode;
+  const codexSettings = props.instance.config.codexSettings;
+  codexVerbosity.value = codexSettings?.modelVerbosity || "default";
+  codexPersonality.value = codexSettings?.personality || "default";
+  codexMultiAgentEnabled.value = codexSettings?.multiAgent.enabled ?? true;
+  codexMultiAgentMaxThreads.value = codexSettings?.multiAgent.maxConcurrentThreads ? String(codexSettings.multiAgent.maxConcurrentThreads) : "";
+  const storedSubagentModel = codexSettings?.multiAgent.defaultModel;
+  codexSubagentModel.value = storedSubagentModel ? storedCodexSubagentModelValue(storedSubagentModel) : "default";
+  codexSubagentReasoning.value = codexSettings?.multiAgent.defaultReasoningEffort || "default";
+  aiSessionHistoryLimit.value = String(props.instance.config.aiSessionHistoryLimit);
+  aiSessionAttachmentRetentionDays.value = String(props.instance.config.aiSessionAttachmentRetentionDays);
+  aiSessionMaxFileAttachmentKiB.value = String(props.instance.config.aiSessionMaxFileAttachmentBytes / 1024);
+  aiSessionNextInputSuggestionEnabled.value = props.instance.config.aiSessionNextInputSuggestionEnabled === true;
+  aiSessionNextInputSuggestionReasoningEffort.value = props.instance.config.aiSessionNextInputSuggestionReasoningEffort;
+  aiSessionNextInputSuggestionModelSelection.value = props.instance.config.aiSessionNextInputSuggestionModelSelection;
+  aiSessionNextInputSuggestionModelValue.value = nextInputSuggestionModelValue(props.instance.config.aiSessionNextInputSuggestionModelSelection);
+  modelSelection.value = normalizedSelection(props.instance.modelSelection);
+  appFilter.value = "all";
+  appView.value = "catalog";
+  selectedAppTaskId.value = "";
+  browserProfilesDirty.value = false;
+  installEnvironmentDirty.value = false;
+  thMiniAppsDirty.value = false;
+}
+
 watch(
   [() => props.open, () => props.instance?.id, () => props.initialSection],
   ([open]) => {
-    if (!open || !props.instance) return;
+    if (!open) {
+      pendingLeave.value = undefined;
+      return;
+    }
+    if (!props.instance) return;
+    pendingLeave.value = undefined;
+    hydrateDrafts();
     section.value = props.initialSection || "general";
-    instanceName.value = props.instance.name;
-    fileAccessScopeMode.value = props.instance.config.fileAccessScope?.mode ?? "unrestricted";
-    autoImportAgentConfigs.value = props.instance.config.autoImportAgentConfigs;
-    codexConfigEnabled.value = props.instance.config.codexConfigEnabled;
-    codexHomeMode.value = props.instance.config.codexHomeMode;
-    defaultCodexPermissionMode.value = props.instance.config.defaultCodexPermissionMode;
-    const codexSettings = props.instance.config.codexSettings;
-    codexVerbosity.value = codexSettings?.modelVerbosity || "default";
-    codexPersonality.value = codexSettings?.personality || "default";
-    codexMultiAgentEnabled.value = codexSettings?.multiAgent.enabled ?? true;
-    codexMultiAgentMaxThreads.value = codexSettings?.multiAgent.maxConcurrentThreads ? String(codexSettings.multiAgent.maxConcurrentThreads) : "";
-    const storedSubagentModel = codexSettings?.multiAgent.defaultModel;
-    codexSubagentModel.value = storedSubagentModel ? storedCodexSubagentModelValue(storedSubagentModel) : "default";
-    codexSubagentReasoning.value = codexSettings?.multiAgent.defaultReasoningEffort || "default";
-    aiSessionHistoryLimit.value = String(props.instance.config.aiSessionHistoryLimit);
-    aiSessionAttachmentRetentionDays.value = String(props.instance.config.aiSessionAttachmentRetentionDays);
-    aiSessionMaxFileAttachmentKiB.value = String(props.instance.config.aiSessionMaxFileAttachmentBytes / 1024);
-    aiSessionNextInputSuggestionEnabled.value = props.instance.config.aiSessionNextInputSuggestionEnabled === true;
-    aiSessionNextInputSuggestionReasoningEffort.value = props.instance.config.aiSessionNextInputSuggestionReasoningEffort;
-    aiSessionNextInputSuggestionModelSelection.value = props.instance.config.aiSessionNextInputSuggestionModelSelection;
-    aiSessionNextInputSuggestionModelValue.value = nextInputSuggestionModelValue(props.instance.config.aiSessionNextInputSuggestionModelSelection);
-    modelSelection.value = normalizedSelection(props.instance.modelSelection);
-    appFilter.value = "all";
-    appView.value = "catalog";
-    selectedAppTaskId.value = "";
   },
   { immediate: true },
 );
@@ -1209,11 +1264,75 @@ watch(
   { immediate: true },
 );
 
-function handleOpenChange(open: boolean) {
-  if (!open) {
-    section.value = "general";
+function requestSectionChange(nextSection: InstanceSettingsSection) {
+  if (nextSection === section.value) return;
+  if (currentSectionDirty.value) {
+    pendingLeave.value = { type: "section", section: nextSection };
+    return;
   }
-  emit("update:open", open);
+  section.value = nextSection;
+}
+
+function handleSectionChange(value: string | number) {
+  requestSectionChange(value as InstanceSettingsSection);
+}
+
+function requestOpenThMiniApp(appId: string) {
+  if (!props.instance) return;
+  if (currentSectionDirty.value) {
+    pendingLeave.value = { type: "open-th-mini-app", instanceId: props.instance.id, appId };
+    return;
+  }
+  emit("open-th-mini-app", props.instance.id, appId);
+}
+
+function requestOpenModelSettings() {
+  if (currentSectionDirty.value) {
+    pendingLeave.value = { type: "open-model-settings" };
+    return;
+  }
+  emit("open-model-settings");
+}
+
+function handleOpenChange(open: boolean) {
+  if (open) {
+    emit("update:open", true);
+    return;
+  }
+  if (currentSectionDirty.value) {
+    pendingLeave.value = { type: "close" };
+    return;
+  }
+  closeDialog();
+}
+
+function closeDialog() {
+  pendingLeave.value = undefined;
+  section.value = "general";
+  emit("update:open", false);
+}
+
+function discardChangesAndLeave() {
+  const leave = pendingLeave.value;
+  pendingLeave.value = undefined;
+  hydrateDrafts();
+  if (!leave) return;
+  switch (leave.type) {
+    case "section":
+      section.value = leave.section;
+      break;
+    case "close":
+      closeDialog();
+      break;
+    case "open-th-mini-app":
+      closeDialog();
+      emit("open-th-mini-app", leave.instanceId, leave.appId);
+      break;
+    case "open-model-settings":
+      closeDialog();
+      emit("open-model-settings");
+      break;
+  }
 }
 
 const modelEntityIds = computed<string[]>({
@@ -1441,17 +1560,18 @@ async function confirmAppOperation() {
 }
 </script>
 
+<style scoped src="../settings/SettingsNavigation.css"></style>
 <style scoped>
 :global(.instance-settings-dialog[role="dialog"]) {
-  width: min(920px, calc(100vw - 36px));
-  max-width: 920px;
+  width: min(980px, calc(100vw - 36px));
+  max-width: 980px;
   height: 680px;
   max-height: calc(100vh - 36px);
   grid-template-rows: minmax(0, 1fr);
   overflow: hidden;
   gap: 0;
   border: 1px solid var(--line);
-  border-radius: 8px;
+  border-radius: 14px;
   background: var(--surface-inset);
   box-shadow: var(--shadow-popover);
   padding: 0;
@@ -1461,23 +1581,38 @@ async function confirmAppOperation() {
   display: grid;
   grid-area: nav;
   grid-template-rows: auto minmax(0, 1fr);
+  min-width: 0;
   min-height: 0;
+  background: var(--surface-raised);
   border-right: 1px solid var(--line);
 }
 
 .instance-settings-identity {
   display: grid;
-  justify-items: start;
-  gap: 6px;
-  padding: 14px 16px 12px;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 2px 10px;
+  align-content: center;
+  min-height: 68px;
+  padding: 12px 16px;
   border-bottom: 1px solid var(--line-subtle);
+}
+
+.instance-settings-symbol {
+  grid-row: span 2;
+  display: grid;
+  place-items: center;
+  align-self: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 8px;
+  color: var(--text-strong);
+  background: var(--brand-accent-soft);
 }
 
 .instance-settings-identity-eyebrow {
   color: var(--text-muted);
-  font-size: 11px;
-  font-weight: 600;
-  letter-spacing: 0.02em;
+  font-size: 12px;
+  font-weight: 400;
 }
 
 .instance-settings-identity-name {
@@ -1495,15 +1630,15 @@ async function confirmAppOperation() {
 .instance-settings-close {
   display: grid;
   position: absolute;
-  top: 12px;
-  right: 12px;
+  top: 18px;
+  right: 18px;
   z-index: 1;
   width: 30px;
   height: 30px;
   place-items: center;
   border: 0;
   border-radius: 6px;
-  background: var(--surface-hover);
+  background: transparent;
   color: var(--text-muted);
   cursor: pointer;
 }
@@ -1517,15 +1652,18 @@ async function confirmAppOperation() {
 
 .instance-settings-tabs {
   display: grid;
-  grid-template-columns: 184px minmax(0, 1fr);
-  grid-template-rows: minmax(0, 1fr);
-  grid-template-areas: "nav content";
+  grid-template-columns: 212px minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr);
+  grid-template-areas: "nav heading" "nav content";
+  min-width: 0;
   gap: 0;
   min-height: 0;
 }
 
 .instance-settings-tabs-unavailable {
   grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  grid-template-areas: "content";
 }
 
 .instance-settings-nav-scroll {
@@ -1533,84 +1671,31 @@ async function confirmAppOperation() {
   min-height: 0;
 }
 
-.instance-settings-nav {
-  display: flex;
-  flex-direction: column;
-  align-items: stretch;
-  justify-content: flex-start;
-  width: 100%;
-  padding: 12px 8px 14px 6px;
-  border: 0;
-  border-radius: 0;
-  background: transparent;
-  gap: 16px;
-}
-
-.instance-settings-nav-group {
-  display: grid;
-  gap: 2px;
-}
-
-.instance-settings-nav-group-title {
-  padding: 0 10px 6px;
-  color: var(--text-muted);
-  font-size: 11px;
-  font-weight: 600;
-  letter-spacing: 0.02em;
-}
-
-.instance-settings-nav :deep(button) {
+.instance-settings-heading {
+  grid-area: heading;
   display: flex;
   align-items: center;
-  justify-content: flex-start;
-  width: 100%;
-  height: 32px;
-  border-radius: 7px;
-  color: var(--text);
-  font-size: 13px;
-  font-weight: 500;
-  padding: 0 10px;
-  text-align: left;
-}
-
-.instance-settings-nav :deep(.truncate) {
-  display: inline-flex;
-  align-items: center;
-  max-width: 100%;
-  min-width: 0;
-  gap: 8px;
-}
-
-.instance-settings-nav :deep(.truncate svg) {
-  flex: 0 0 auto;
-}
-
-.instance-settings-nav :deep(button:not([data-state="active"]):hover) {
-  background: var(--surface-hover);
-  color: var(--text-strong);
-}
-
-.instance-settings-nav :deep(button[data-state="active"]) {
-  background: var(--surface-active);
-  color: var(--text-strong);
-  box-shadow: none;
+  min-height: 68px;
+  padding: 12px 60px 12px 24px;
+  border-bottom: 1px solid var(--line-subtle);
 }
 
 .instance-settings-scroll {
   grid-area: content;
+  min-width: 0;
   height: 100%;
   min-height: 0;
 }
 
 .instance-settings-content-title {
-  margin: 16px 16px 14px;
+  margin: 0;
   color: var(--text-strong);
   font-size: 19px;
   font-weight: 600;
 }
 
 .instance-settings-content-description {
-  margin: -5px 16px 14px;
+  margin: 18px 24px 0;
   color: var(--text-muted);
   font-size: 13px;
   line-height: 1.5;
@@ -1618,9 +1703,9 @@ async function confirmAppOperation() {
 
 .instance-settings-section {
   display: grid;
-  gap: 18px;
+  gap: 22px;
   margin: 0;
-  padding: 0 16px 20px;
+  padding: 20px 24px 24px;
 }
 
 .instance-settings-section[hidden] {
@@ -1701,7 +1786,7 @@ async function confirmAppOperation() {
 
 .instance-settings-grid code {
   color: inherit;
-  font-size: 11px;
+  font-size: 12px;
 }
 
 .instance-settings-control-surface {
@@ -2169,7 +2254,7 @@ async function confirmAppOperation() {
 .instance-app-issues code {
   overflow-wrap: anywhere;
   color: var(--text-muted);
-  font-size: 11px;
+  font-size: 12px;
 }
 
 .instance-app-issues {
@@ -2326,16 +2411,13 @@ async function confirmAppOperation() {
     grid-template-columns: 1fr;
   }
 
-  .instance-settings-tabs {
+  .instance-settings-tabs:not(.instance-settings-tabs-unavailable) {
     grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: auto minmax(0, 1fr);
+    grid-template-rows: auto auto minmax(0, 1fr);
     grid-template-areas:
       "nav"
+      "heading"
       "content";
-  }
-
-  .instance-settings-tabs-unavailable {
-    grid-template-rows: minmax(0, 1fr);
   }
 
   .instance-settings-sidebar {
@@ -2345,7 +2427,7 @@ async function confirmAppOperation() {
   }
 
   .instance-settings-identity {
-    gap: 4px;
+    gap: 2px 10px;
     padding: 12px 48px 10px 14px;
     border-bottom: 0;
   }
@@ -2354,7 +2436,7 @@ async function confirmAppOperation() {
     height: auto;
   }
 
-  .instance-settings-nav {
+  .settings-nav {
     flex-direction: row;
     align-items: center;
     gap: 4px;
@@ -2363,37 +2445,39 @@ async function confirmAppOperation() {
     padding: 2px 14px 12px;
   }
 
-  .instance-settings-nav-group {
+  .settings-nav-group {
     display: flex;
     align-items: center;
     gap: 4px;
   }
 
-  .instance-settings-nav-group + .instance-settings-nav-group {
+  .settings-nav-group + .settings-nav-group {
     margin-left: 6px;
     padding-left: 6px;
     border-left: 1px solid var(--line);
   }
 
-  .instance-settings-nav-group-title {
+  .settings-nav-label {
     display: none;
   }
 
-  .instance-settings-nav :deep(button) {
+  .settings-nav-group :deep(button) {
     width: auto;
     white-space: nowrap;
   }
 
-  .instance-settings-content-title {
-    margin: 14px 14px 12px;
+  .instance-settings-heading {
+    min-height: 44px;
+    padding: 10px 14px 0;
+    border-bottom: 0;
   }
 
   .instance-settings-content-description {
-    margin: -4px 14px 12px;
+    margin: 8px 14px 0;
   }
 
   .instance-settings-section {
-    padding: 0 14px 18px;
+    padding: 12px 14px 18px;
   }
 
   .instance-settings-name-control,

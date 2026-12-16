@@ -518,7 +518,14 @@
         <div v-if="storyContextState === 'loading'" class="story-agent-tool-state" role="status">{{ t("stories.editor.storyContextLoading") }}</div>
         <div v-else-if="storyContextState === 'unsupported'" class="story-agent-tool-state">{{ t("stories.editor.storyContextUnsupported") }}</div>
         <div v-else-if="storyContextState === 'unavailable'" class="story-agent-tool-state" role="alert">{{ storyContextError || t("stories.editor.storyContextUnavailable") }}</div>
-        <StoryProjectField v-else-if="storyContextState === 'ready'" :key="draftNodeId" v-model="draftProjectFolderIds" :folders="nodeLocalFoldersByNodeId[draftNodeId] || []" :disabled="saving" />
+        <StoryProjectField
+          v-else-if="storyContextState === 'ready'"
+          :key="draftNodeId"
+          v-model="draftProjectFolderIds"
+          :node-id="draftNodeId"
+          :node-name="nodeById(draftNodeId)?.name || draftNodeId"
+          :disabled="saving"
+        />
       </fieldset>
       <Collapsible v-model:open="editorAdvancedOpen">
       <CollapsibleTrigger as-child><button type="button" class="story-editor-advanced-toggle"><ChevronRight :size="15" aria-hidden="true" /><span>{{ t("stories.editor.advancedSettings") }}</span></button></CollapsibleTrigger>

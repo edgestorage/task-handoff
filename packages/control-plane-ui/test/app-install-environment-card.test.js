@@ -22,6 +22,8 @@ test("connection tests only target saved sources and discard stale results", () 
   const card = read("src/apps/control-plane/instance-settings/AppInstallEnvironmentCard.vue");
 
   assert.match(card, /watch\(\[profile, custom\][\s\S]*?checks\.value = undefined/);
+  assert.match(card, /const dirty = defineModel<boolean>\("dirty", \{ default: false \}\);/);
+  assert.match(card, /watch\(changed, \(value\) => \{ dirty\.value = value; \}, \{ immediate: true \}\);/);
   assert.match(card, /:disabled="busy \|\| !environment \|\| changed"/);
   assert.match(card, /installSourcesTestNeedsSave/);
   assert.match(card, /checkLabel\(check\.id\)/);

@@ -1,0 +1,88 @@
+.settings-nav {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: flex-start;
+  width: 100%;
+  padding: 12px 12px 18px;
+  gap: 16px;
+  background: transparent;
+}
+
+.settings-nav-group {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 2px;
+}
+
+.settings-nav-label {
+  margin: 0;
+  padding: 0 10px 4px;
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 18px;
+}
+
+.settings-nav-group :deep(button) {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 10px;
+  width: 100%;
+  height: auto;
+  min-height: 34px;
+  border-radius: 7px;
+  padding: 7px 10px;
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 20px;
+  text-align: left;
+  white-space: normal;
+}
+
+.settings-nav-group :deep(.truncate) {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  white-space: inherit;
+}
+
+.settings-nav-group :deep(svg) {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  color: var(--text-muted);
+}
+
+.settings-nav-group :deep(button:hover) {
+  background: var(--surface-hover);
+  color: var(--text-strong);
+}
+
+.settings-nav-group :deep(button:is([data-state="active"], [aria-current="page"])) {
+  background: var(--brand-accent-soft);
+  color: var(--text-strong);
+  box-shadow: none;
+}
+
+.settings-nav-group :deep(button:is([data-state="active"], [aria-current="page"]) svg) {
+  color: var(--text-strong);
+}
+
+.settings-nav-group :deep(button:is([data-state="active"], [aria-current="page"]))::before {
+  position: absolute;
+  inset-inline-start: 0;
+  width: 3px;
+  height: 16px;
+  border-radius: 3px;
+  background: var(--brand-accent-muted);
+  content: "";
+}
+
+.settings-nav-group :deep(button:focus-visible) {
+  outline: 2px solid var(--focus-ring-color);
+  outline-offset: -2px;
+}

@@ -372,6 +372,16 @@
   min-width: 0;
 }
 
+.settings-topbar-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.settings-topbar-title button {
+  -webkit-app-region: no-drag;
+}
+
 .control-plane-kicker {
   color: var(--text-muted);
   font-size: 11px;
@@ -445,9 +455,6 @@
   padding: 0 6px;
 }
 
-.control-plane-settings-switcher-shell > .control-plane-kicker {
-  padding: 0 6px;
-}
 
 .control-plane-instance-switcher:hover,
 .control-plane-instance-switcher[data-state="open"] {
@@ -529,13 +536,7 @@
   );
 }
 
-/*
- * The shared ScrollBar insets its thumb by 1px inside the 10px track. These menus
- * align the scrollbar with the menu's own 4px content inset instead, so the thumb
- * keeps the same inset on its outer edge as the rows do.
- */
 :global(.control-plane-instance-menu-scroll > [data-orientation="vertical"][data-state="visible"]),
-:global(.control-plane-settings-menu-scroll > [data-orientation="vertical"][data-state="visible"]),
 :global(.control-plane-node-filter-menu-scroll > [data-orientation="vertical"][data-state="visible"]) {
   margin-right: -1px;
 }
@@ -547,8 +548,7 @@
 }
 
 :global(.control-plane-instance-menu-scroll:has([data-orientation="vertical"][data-state="visible"]) .control-plane-instance-menu-list) {
-  /* 8px thumb + 2px clearance */
-  padding-right: 10px;
+  padding-right: var(--scrollbar-track-size);
 }
 
 :global(.control-plane-instance-menu .control-plane-instance-menu-group) {
@@ -632,54 +632,6 @@
   line-height: 1.3;
 }
 
-:global(.control-plane-settings-menu.control-plane-settings-menu) {
-  --settings-menu-inset: 4px;
-  --settings-menu-chrome: calc(var(--settings-menu-inset) * 2 + 2px);
-  --settings-menu-row-height: 32px;
-  --settings-menu-row-gap: 1px;
-  width: max(var(--reka-dropdown-menu-trigger-width), 220px);
-  max-width: min(320px, var(--reka-dropdown-menu-content-available-width));
-  max-height: var(--reka-dropdown-menu-content-available-height);
-  display: flex;
-  flex-direction: column;
-  border-radius: 12px;
-  padding: var(--settings-menu-inset);
-}
-
-:global(.control-plane-settings-menu-scroll) {
-  flex: 0 1 auto;
-  min-height: 0;
-  height: min(
-    calc(var(--settings-menu-items, 1) * var(--settings-menu-row-height) + (var(--settings-menu-items, 1) - 1) * var(--settings-menu-row-gap)),
-    352px,
-    calc(var(--reka-dropdown-menu-content-available-height) - var(--settings-menu-chrome))
-  );
-}
-
-:global(.control-plane-settings-menu-list) {
-  display: grid;
-  gap: var(--settings-menu-row-gap);
-}
-
-:global(.control-plane-settings-menu-scroll:has([data-orientation="vertical"][data-state="visible"]) .control-plane-settings-menu-list) {
-  /* 8px thumb + 2px clearance */
-  padding-right: 10px;
-}
-
-:global(.control-plane-settings-menu .control-plane-settings-menu-item) {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) var(--control-plane-menu-icon-size);
-  min-height: var(--settings-menu-row-height);
-  align-items: center;
-  border-radius: 7px;
-  padding: 4px 9px;
-  cursor: pointer;
-}
-
-:global(.control-plane-settings-menu-item.selected) {
-  background: var(--surface-active);
-  color: var(--text-strong);
-}
 
 :global(.control-plane-node-filter-menu.control-plane-node-filter-menu) {
   --node-filter-menu-inset: 4px;
@@ -711,8 +663,7 @@
 }
 
 :global(.control-plane-node-filter-menu-scroll:has([data-orientation="vertical"][data-state="visible"]) .control-plane-node-filter-menu-list) {
-  /* 8px thumb + 2px clearance */
-  padding-right: 10px;
+  padding-right: var(--scrollbar-track-size);
 }
 
 :global(.control-plane-node-filter-menu .control-plane-node-filter-menu-item) {
@@ -863,7 +814,7 @@
   left: 0;
   width: 1px;
   height: 18px;
-  background: color-mix(in srgb, var(--line) 72%, transparent);
+  background: var(--topbar-divider-color);
   content: "";
   transform: translateY(-50%);
 }

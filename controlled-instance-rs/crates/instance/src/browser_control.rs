@@ -265,7 +265,7 @@ pub enum AuthorizationMode {
     Manual,
 }
 
-#[derive(Debug, Clone, Copy, serde::Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BrowserAutomationPolicy {
     automation_enabled: bool,
@@ -793,7 +793,7 @@ impl BrowserControlService {
     pub fn apply_automation_policy(
         &self,
         policy: BrowserAutomationPolicy,
-    ) -> Result<(), BrowserControlError> {
+    ) -> Result<Vec<EmbeddedBrowserLease>, BrowserControlError> {
         let mut inner = self.lock();
         if policy.revision < inner.policy.revision {
             return Err(BrowserControlError::conflict(
@@ -801,11 +801,17 @@ impl BrowserControlService {
                 "Browser policy is stale.",
             ));
         }
-        if policy.revision != inner.policy.revision {
-            inner.policy = policy;
-            Self::revoke_locked(&mut inner);
+        if policy.revision == inner.policy.revision {
+            if policy != inner.policy {
+                return Err(BrowserControlError::conflict(
+                    "BROWSER_REQUEST_CONFLICT",
+                    "Browser policy revision has conflicting settings.",
+                ));
+            }
+            return Ok(Vec::new());
         }
-        Ok(())
+        inner.policy = policy;
+        Ok(Self::revoke_locked(&mut inner))
     }
 
     pub fn access_changes(&self) -> watch::Receiver<u64> {
@@ -1133,11 +1139,11 @@ impl BrowserControlService {
             .map(|record| record.session_ref.clone())
     }
 
-    pub fn revoke_instance_access(&self) -> usize {
+    pub fn revoke_instance_access(&self) -> Vec<EmbeddedBrowserLease> {
         Self::revoke_locked(&mut self.lock())
     }
 
-    fn revoke_locked(mut inner: &mut BrowserControlInner) -> usize {
+    fn revoke_locked(mut inner: &mut BrowserControlInner) -> Vec<EmbeddedBrowserLease> {
         let now = Utc::now();
         let cancelled = inner
             .pending_access_request_ref
@@ -1186,9 +1192,13 @@ impl BrowserControlService {
         inner.access.active = false;
         inner.access.revision = inner.access.revision.saturating_add(1);
         inner.cdp_tokens.clear();
-        let leases = inner.leases.keys().cloned().collect::<Vec<_>>();
-        for lease_ref in &leases {
-            remove_lease(&mut inner, lease_ref, now);
+        let leases = inner
+            .leases
+            .values()
+            .map(|record| record.lease.clone())
+            .collect::<Vec<_>>();
+        for lease in &leases {
+            remove_lease(&mut inner, &lease.lease_ref, now);
         }
         let active = inner.access.active;
         let revision = inner.access.revision;
@@ -1200,7 +1210,7 @@ impl BrowserControlService {
         inner
             .access_changed
             .send_modify(|revision| *revision = revision.wrapping_add(1));
-        leases.len()
+        leases
     }
 
     pub fn cleanup_session(&self, session_ref: &str) -> usize {
@@ -2133,17 +2143,6 @@ impl BrowserControlService {
             .get(lease_ref)
             .filter(|record| record.session_ref == session_ref)
             .map(|record| record.lease.clone())
-    }
-
-    pub fn lease_targets_all(&self) -> Vec<(String, String)> {
-        let now = Utc::now();
-        let mut inner = self.lock();
-        remove_expired_leases(&mut inner, now);
-        inner
-            .leases
-            .iter()
-            .map(|(lease_ref, lease)| (lease.session_ref.clone(), lease_ref.clone()))
-            .collect()
     }
 
     pub fn lease_session(
@@ -3084,7 +3083,10 @@ mod tests {
     #[test]
     fn browser_policy_revokes_and_restricts_automation() {
         let service = BrowserControlService::new();
+        let source = service.register_source(main_pool_source()).unwrap();
+        sync_source(&service, &source, vec![page(&source, "browser_tab_1")]);
         service.grant_instance_access();
+        let lease = service.attach_tab("session_1", "browser_tab_1").unwrap();
         let token = service.issue_cdp_token("session_1").unwrap().0;
         let disabled = super::BrowserAutomationPolicy {
             automation_enabled: false,
@@ -3092,7 +3094,13 @@ mod tests {
             allow_page_creation: false,
             revision: 1,
         };
-        service.apply_automation_policy(disabled).unwrap();
+        let revoked = service.apply_automation_policy(disabled).unwrap();
+        assert_eq!(revoked.len(), 1);
+        assert_eq!(revoked[0].lease_ref, lease.lease_ref);
+        assert!(service
+            .apply_automation_policy(disabled)
+            .unwrap()
+            .is_empty());
         assert!(service.validate_cdp_token(&token).is_none());
         assert!(service.grant_instance_access_with(None, None).is_err());
         assert!(service.request_instance_access("session_1").is_none());
@@ -3119,6 +3127,15 @@ mod tests {
         assert!(service.request_instance_access("session_1").is_none());
         service.grant_instance_access();
         service.apply_automation_policy(manual).unwrap();
+        assert!(service.access().active);
+        let conflict = super::BrowserAutomationPolicy {
+            automation_enabled: false,
+            ..manual
+        };
+        assert_eq!(
+            service.apply_automation_policy(conflict).unwrap_err().code,
+            "BROWSER_REQUEST_CONFLICT"
+        );
         assert!(service.access().active);
         assert!(service.apply_automation_policy(disabled).is_err());
         assert_eq!(
@@ -3972,7 +3989,9 @@ mod tests {
             vec![lease.lease_ref.clone()]
         );
         assert!(service.lease_refs_for_session("session_2").is_empty());
-        assert_eq!(service.revoke_instance_access(), 1);
+        let revoked = service.revoke_instance_access();
+        assert_eq!(revoked.len(), 1);
+        assert_eq!(revoked[0].lease_ref, lease.lease_ref);
         assert!(service.validate_cdp_token(&token).is_none());
         assert_eq!(
             service

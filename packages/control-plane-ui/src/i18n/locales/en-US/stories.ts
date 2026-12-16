@@ -140,6 +140,7 @@ export const stories = {
     storyContextUnavailable: "Story context settings are currently unavailable.",
     storyContextSaved: "Story context saved.",
     storyContextProjects: "Related projects",
+    storyContextAddProject: "Add project",
     storyContextProjectUnavailable: "Project unavailable",
     storyContextMoveUp: "Move {name} up",
     storyContextMoveDown: "Move {name} down",

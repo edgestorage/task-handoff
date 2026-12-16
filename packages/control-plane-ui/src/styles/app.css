@@ -8,6 +8,9 @@
   --th-assistant-accent: #849bcf;
   --control-plane-menu-icon-size: 14px;
   --control-plane-menu-icon-gap: 6px;
+  --scrollbar-track-size: 10px;
+  --scrollbar-thumb-size: 4px;
+  --scrollbar-thumb-hover-size: 5px;
   --focus-ring-width: 0px;
   --focus-ring-offset: -2px;
   --focus-ring-color: var(--theme-accent-muted, var(--focus-ring));
@@ -19,6 +22,47 @@
     0px,
     calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw))
   );
+}
+
+::-webkit-scrollbar {
+  width: var(--scrollbar-track-size);
+  height: var(--scrollbar-track-size);
+}
+
+::-webkit-scrollbar-track,
+::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  --thumb-size: var(--scrollbar-thumb-size);
+  --thumb-inset: calc((var(--scrollbar-track-size) - var(--thumb-size) - 1px) / 2);
+  border: 1px solid transparent;
+  border-radius: 999px;
+  background: var(--scrollbar-thumb) content-box;
+}
+
+::-webkit-scrollbar-thumb:vertical {
+  border-left-width: calc(var(--thumb-inset) + 1px);
+  border-right-width: var(--thumb-inset);
+}
+
+::-webkit-scrollbar-thumb:horizontal {
+  border-top-width: calc(var(--thumb-inset) + 1px);
+  border-bottom-width: var(--thumb-inset);
+}
+
+::-webkit-scrollbar-thumb:hover,
+::-webkit-scrollbar-thumb:active {
+  --thumb-size: var(--scrollbar-thumb-hover-size);
+  background-color: var(--scrollbar-thumb-hover);
+}
+
+@supports not selector(::-webkit-scrollbar) {
+  :where(*) {
+    scrollbar-width: thin;
+    scrollbar-color: var(--scrollbar-thumb) transparent;
+  }
 }
 
 .control-plane-menu-item {
@@ -81,7 +125,7 @@
   --shadow-panel: 0 18px 44px rgb(0 0 0 / 12%);
   --shadow-popover: 0 14px 34px rgb(0 0 0 / 14%);
   --shadow-soft: 0 1px 3px rgb(0 0 0 / 9%);
-  --scrollbar-thumb: rgb(99 99 102 / 34%);
+  --scrollbar-thumb: rgb(99 99 102 / 20%);
   --scrollbar-thumb-hover: rgb(99 99 102 / 52%);
 
   --control-plane-cockpit-background: var(--workspace-bg);
@@ -190,7 +234,7 @@
   --shadow-color: rgb(0 0 0 / 42%);
   --overlay-backdrop: rgb(0 0 0 / 72%);
   --focus-ring: var(--theme-focus-ring);
-  --scrollbar-thumb: rgb(178 179 186 / 42%);
+  --scrollbar-thumb: rgb(178 179 186 / 26%);
   --scrollbar-thumb-hover: rgb(243 243 246 / 54%);
 
   --control-plane-cockpit-background: var(--workspace-bg);

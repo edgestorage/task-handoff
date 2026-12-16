@@ -205,6 +205,38 @@ async function startBridge(
   return { app, port: address.port };
 }
 
+test("policy and manual revocation invalidate tokens before detaching each browser lease once", async context => {
+  const app = Fastify({ logger: false });
+  const service = new BrowserControlService();
+  const relay = fakeRelay();
+  const source = service.registerSource(registration());
+  syncSource(service, source, [page(source, "tab_one")]);
+  const headers = creationHeaders("control_plane_one", "user_one");
+  const payload = { automationEnabled: true, authorizationMode: "manual", allowPageCreation: false, revision: 1 };
+  const detached: unknown[] = [];
+  let token: string;
+  relay.targetDetach = async params => {
+    detached.push([params.leaseRef, service.validateCdpToken(token), service.access().active]);
+    return {};
+  };
+  registerBrowserControlRoutes({ app, service, relay, registrationToken: "managed-token" });
+  context.after(() => app.close());
+  service.grantInstanceAccess();
+  token = service.issueCdpToken("session_one").token;
+  const first = service.attachTab("session_one", "tab_one");
+  const apply = () => app.inject({ method: "PUT", url: "/api/browser-control/policy", headers, payload });
+  assert.equal((await apply()).statusCode, 200);
+  assert.deepEqual(detached, [[first.leaseRef, undefined, false]]);
+  service.grantInstanceAccess();
+  token = service.issueCdpToken("session_one").token;
+  const second = service.attachTab("session_one", "tab_one");
+  assert.equal((await apply()).statusCode, 200);
+  assert.equal(service.validateCdpToken(token), "session_one");
+  const result = await app.inject({ method: "DELETE", url: "/api/browser-control/access", headers });
+  assert.deepEqual(result.json(), { data: { revokedLeases: 1 } });
+  assert.deepEqual(detached, [[first.leaseRef, undefined, false], [second.leaseRef, undefined, false]]);
+});
+
 test("disabling automation closes browser and page sockets and invalidates the token", { timeout: 5000 }, async context => {
   const app = Fastify({ logger: false });
   await app.register(websocket);

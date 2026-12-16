@@ -374,14 +374,8 @@ async function deleteBranch() {
   overflow-y: auto;
   overscroll-behavior: contain;
   padding: 1px 4px 2px 2px;
-  scrollbar-color: color-mix(in srgb, var(--text-muted) 48%, transparent) transparent;
   scrollbar-gutter: stable;
-  scrollbar-width: thin;
 }
-.repository-branch-groups::-webkit-scrollbar { width: 7px; }
-.repository-branch-groups::-webkit-scrollbar-track { background: transparent; }
-.repository-branch-groups::-webkit-scrollbar-thumb { border-radius: 999px; background: color-mix(in srgb, var(--text-muted) 48%, transparent); }
-.repository-branch-groups::-webkit-scrollbar-thumb:hover { background: color-mix(in srgb, var(--text-muted) 72%, transparent); }
 .repository-branch-groups section { display: grid; align-content: start; gap: 1px; }
 .repository-branch-groups h3 { display: flex; justify-content: space-between; margin: 0 0 3px; color: var(--text-muted); padding: 3px 5px; font-size: 10px; font-weight: 700; text-transform: uppercase; }
 .repository-branch-folder { display: flex; box-sizing: border-box; min-width: 0; min-height: 30px; align-items: center; gap: 6px; border: 0; border-radius: 6px; background: transparent; color: var(--text-muted); cursor: pointer; padding: 3px 7px; text-align: left; }

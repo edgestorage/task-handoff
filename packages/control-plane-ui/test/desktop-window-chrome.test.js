@@ -37,7 +37,7 @@ test("Windows overlay mirrors the macOS flex spacer inside the titlebar", () => 
   assert.match(styles, /width: var\(--windows-native-window-control-width\);\s*flex: 0 0 var\(--windows-native-window-control-width\);/);
   assert.match(
     styles,
-    /\.windows-native-window-control-space::before \{[\s\S]*?width: 1px;[\s\S]*?height: 18px;[\s\S]*?background: color-mix\(in srgb, var\(--line\) 72%, transparent\);/,
+    /\.windows-native-window-control-space::before \{[\s\S]*?width: 1px;[\s\S]*?height: 18px;[\s\S]*?background: var\(--topbar-divider-color\);/,
   );
   assert.doesNotMatch(styles, /native-windows-titlebar/);
   assert.doesNotMatch(styles, /\.control-plane-actions\s*\{[^}]*position:\s*absolute/s);

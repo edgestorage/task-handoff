@@ -2,7 +2,7 @@ import { router } from 'expo-router';
 import { Search } from 'lucide-react-native';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Keyboard, Pressable, SectionList, StyleSheet, Text, TextInput, View } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { useActiveAiSessions, useActiveAiSessionsRuntime } from '../src/ai-sessions/use-active-sessions';
 import { useActiveAppSessions } from '../src/app-sessions/use-active-app-sessions';
@@ -25,6 +25,7 @@ function closeSearch() {
 }
 
 export default function WorkbenchSearchRoute() {
+  const insets = useSafeAreaInsets();
   const runtime = useMobileControlPlaneRuntime();
   const { colors } = useMobileTheme();
   const [origin] = useState(runtime.api);
@@ -32,9 +33,18 @@ export default function WorkbenchSearchRoute() {
   useEffect(() => {
     if (!valid) closeSearch();
   }, [valid]);
-  return <SafeAreaView style={[styles.screen, { backgroundColor: colors.background }]}>
+  return <View
+    style={[styles.screen, {
+      backgroundColor: colors.background,
+      paddingBottom: insets.bottom,
+      paddingLeft: insets.left,
+      paddingRight: insets.right,
+      paddingTop: insets.top,
+    }]}
+    testID="workbench-search-safe-area"
+  >
     {valid ? <WorkbenchSearch /> : null}
-  </SafeAreaView>;
+  </View>;
 }
 
 function WorkbenchSearch() {

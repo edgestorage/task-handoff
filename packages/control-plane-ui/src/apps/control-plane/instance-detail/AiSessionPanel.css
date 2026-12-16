@@ -1578,6 +1578,7 @@
   gap: 10px;
 }
 
+.session-ai-detail-head-actions :deep(.thctl-connections-trigger:focus-visible),
 .session-ai-select:focus-visible,
 .session-ai-detail-head-actions button:focus-visible {
   outline: var(--focus-ring-width) solid var(--focus-ring-color);
@@ -2171,6 +2172,7 @@
   grid-row: 1;
 }
 
+.session-ai-detail-head-actions :deep(.thctl-connections-trigger),
 .session-ai-detail-head-actions button {
   display: inline-flex;
   align-items: center;
@@ -2184,6 +2186,7 @@
   cursor: pointer;
 }
 
+.session-ai-detail-head-actions :deep(.thctl-connections-trigger:is(:hover, :focus-visible)),
 .session-ai-detail-head-actions button:hover,
 .session-ai-detail-head-actions button:focus-visible {
   border-color: var(--focus-ring);

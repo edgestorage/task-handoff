@@ -1,4 +1,5 @@
 import { fireEvent, render } from '@testing-library/react-native';
+import { router } from 'expo-router';
 import { StyleSheet } from 'react-native';
 
 import { InstanceDrawerContent } from '../src/instance-scope/InstanceDrawerContent';
@@ -19,7 +20,7 @@ jest.mock('../src/components/theme', () => {
     useMobileTheme: () => ({ colors: mockDarkTheme ? actual.mobileDarkColors : actual.mobileLightColors, dark: mockDarkTheme, preference: 'system', setPreference: async () => undefined }),
   };
 });
-jest.mock('expo-router', () => ({ router: { push: jest.fn() }, usePathname: () => mockPathname }));
+jest.mock('expo-router', () => ({ router: { navigate: jest.fn(), push: jest.fn() }, usePathname: () => mockPathname }));
 jest.mock('expo-router/drawer', () => {
   const React = jest.requireActual<typeof import('react')>('react');
   const { View } = jest.requireActual<typeof import('react-native')>('react-native');
@@ -84,6 +85,17 @@ test('drawer shows the Control Plane name for a cloud Relay profile', async () =
   const screen = await render(<InstanceDrawerContent {...drawerProps} />);
   expect(screen.getByText('Relay Studio')).toBeTruthy();
   expect(screen.queryByText('https://control.example')).toBeNull();
+  await screen.unmount();
+});
+
+test('drawer top-right search icon closes the drawer and opens global search', async () => {
+  const screen = await render(<InstanceDrawerContent {...drawerProps} />);
+  const button = screen.getByRole('button', { name: 'Global search' });
+
+  expect(button.props.testID).toBe('drawer-search-button');
+  await fireEvent.press(button);
+  expect(closeDrawer).toHaveBeenCalledTimes(1);
+  expect(router.navigate).toHaveBeenCalledWith('/workbench-search');
   await screen.unmount();
 });
 

@@ -373,6 +373,18 @@ test('native Markdown coalesces render work and appends revealed ranges', () => 
   expect(swiftSource).not.toContain('contexts[..<index].last');
 });
 
+test('native Markdown preserves the character fade while reconciling streamed text', () => {
+  expect(swiftSource).toContain('private func visibleTailNeedsReconcile(with rendered: NSAttributedString)');
+  expect(swiftSource).toContain('let needsVisibleTailReconcile = visibleTailNeedsReconcile(with: rendered.attributed)');
+  expect(swiftSource).toContain('if needsVisibleTailReconcile {');
+  const reconcile = swiftSource.slice(
+    swiftSource.indexOf('private func reconcileVisibleTail()'),
+    swiftSource.indexOf('private func replaceVisibleStorage()'),
+  );
+  expect(reconcile).toContain('updateFadeSpans(at: CACurrentMediaTime())');
+  expect(reconcile).not.toContain('fadeSpans.removeAll()');
+});
+
 test('native block quotes draw one continuous bar with SafeMarkdown indentation', () => {
   expect(swiftSource).not.toContain('▏');
   expect(swiftSource).toContain('NativeMarkdownBlockQuoteView');

@@ -292,8 +292,13 @@ export class NodeStoryStore {
             callback(bytes > this.maxFileBytes ? storyError("STORY_FILE_TOO_LARGE", "Story content exceeds the node limit.", 413) : null, chunk);
           },
         });
-        await pipeline(input.stream as NodeJS.ReadableStream & AsyncIterable<Uint8Array>, limiter, fs.createWriteStream(temporary, { flags: "wx", mode: 0o600 }));
-        this.fsyncFile(temporary);
+        const temporaryFd = fs.openSync(temporary, "wx", 0o600);
+        try {
+          await pipeline(input.stream as NodeJS.ReadableStream & AsyncIterable<Uint8Array>, limiter, fs.createWriteStream(temporary, { fd: temporaryFd, autoClose: false }));
+          fs.fsyncSync(temporaryFd);
+        } finally {
+          fs.closeSync(temporaryFd);
+        }
         await this.repository.fileMutations.update(mutationId, { phase: "prepared", updatedAt: new Date().toISOString() });
         if (existing) fs.renameSync(target, backup);
         fs.renameSync(temporary, target);
@@ -510,28 +515,52 @@ export class NodeStoryStore {
 
   private openRegularFileWithinRoot(id: string, storyPath: string) {
     const target = this.filePath(id, storyPath);
-    this.assertExistingParentsSafe(this.storyRoot(id), path.dirname(target));
-    const noFollow = typeof fs.constants.O_NOFOLLOW === "number" ? fs.constants.O_NOFOLLOW : 0;
-    if (!noFollow) throw storyError("STORY_NOFOLLOW_UNAVAILABLE", "Safe no-follow file access is unavailable on this platform.", 500);
-    const fd = fs.openSync(target, fs.constants.O_RDONLY | noFollow);
+    const root = this.storyRoot(id);
+    const parent = path.dirname(target);
+    this.assertExistingParentsSafe(root, parent);
+    const fd = this.openReadOnlyDescriptor(target);
     try {
-      const stat = fs.fstatSync(fd);
-      if (!stat.isFile()) throw storyError("STORY_CONTENT_NOT_FILE", "Story content must be a regular file.", 409);
-      if (stat.size > this.maxFileBytes) throw storyError("STORY_FILE_TOO_LARGE", "Story content exceeds the node limit.", 413);
-      const hash = crypto.createHash("sha256");
-      const buffer = Buffer.allocUnsafe(64 * 1024);
-      let position = 0;
-      while (position < stat.size) {
-        const bytes = fs.readSync(fd, buffer, 0, Math.min(buffer.length, stat.size - position), position);
-        if (!bytes) break;
-        hash.update(buffer.subarray(0, bytes));
-        position += bytes;
-      }
-      return { fd, size: stat.size, revision: hash.digest("hex") };
+      if (process.platform === "win32") return this.inspectWindowsOpenedFile(fd, target, root, parent);
+      return this.inspectOpenedRegularFile(fd, fs.fstatSync(fd));
     } catch (error) {
       fs.closeSync(fd);
       throw error;
     }
+  }
+
+  private openReadOnlyDescriptor(target: string) {
+    if (process.platform === "win32") return fs.openSync(target, fs.constants.O_RDONLY);
+    const noFollow = typeof fs.constants.O_NOFOLLOW === "number" ? fs.constants.O_NOFOLLOW : 0;
+    if (!noFollow) throw storyError("STORY_NOFOLLOW_UNAVAILABLE", "Safe no-follow file access is unavailable on this platform.", 500);
+    return fs.openSync(target, fs.constants.O_RDONLY | noFollow);
+  }
+
+  private inspectWindowsOpenedFile(fd: number, target: string, root: string, parent: string) {
+    const opened = fs.fstatSync(fd, { bigint: true });
+    const pathEntry = fs.lstatSync(target, { bigint: true });
+    if (pathEntry.isSymbolicLink()) throw storyError("STORY_PATH_UNSAFE", "Story content must not be a symbolic link or directory junction.", 409);
+    if (!opened.isFile()) throw storyError("STORY_CONTENT_NOT_FILE", "Story content must be a regular file.", 409);
+    if (!pathEntry.isFile() || opened.dev !== pathEntry.dev || opened.ino !== pathEntry.ino) {
+      throw storyError("STORY_PATH_UNSAFE", "Story content path changed while it was being opened.", 409);
+    }
+    this.assertExistingParentsSafe(root, parent);
+    return this.inspectOpenedRegularFile(fd, opened);
+  }
+
+  private inspectOpenedRegularFile(fd: number, stat: fs.Stats | fs.BigIntStats) {
+    if (!stat.isFile()) throw storyError("STORY_CONTENT_NOT_FILE", "Story content must be a regular file.", 409);
+    const size = Number(stat.size);
+    if (size > this.maxFileBytes) throw storyError("STORY_FILE_TOO_LARGE", "Story content exceeds the node limit.", 413);
+    const hash = crypto.createHash("sha256");
+    const buffer = Buffer.allocUnsafe(64 * 1024);
+    let position = 0;
+    while (position < size) {
+      const bytes = fs.readSync(fd, buffer, 0, Math.min(buffer.length, size - position), position);
+      if (!bytes) break;
+      hash.update(buffer.subarray(0, bytes));
+      position += bytes;
+    }
+    return { fd, size, revision: hash.digest("hex") };
   }
 
   private assertExistingParentsSafe(root: string, parent: string) {
@@ -546,7 +575,6 @@ export class NodeStoryStore {
   }
 
   private openAndClose(id: string, storyPath: string) { const opened = this.openRegularFileWithinRoot(id, storyPath); fs.closeSync(opened.fd); }
-  private fsyncFile(filePath: string) { const fd = fs.openSync(filePath, "r"); try { fs.fsyncSync(fd); } finally { fs.closeSync(fd); } }
   private fsyncDirectory(directory: string) { if (process.platform === "win32") return; const fd = fs.openSync(directory, "r"); try { fs.fsyncSync(fd); } finally { fs.closeSync(fd); } }
 
   private async removeMissingDocument(id: string, storyPath: string) {

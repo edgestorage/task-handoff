@@ -1,5 +1,8 @@
 export const settings = {
   browser: {
+    automationScope: "This policy applies to all instances on this Control Plane. Manual browsing is unaffected.",
+    accessScope: "All AI sessions on an instance share its browser access.",
+    privacyScope: "Clearing data affects only the selected instance on this device.",
     automation: "Automation", enabled: "Allow AI browser automation (CDP)", mode: "Access approval", create: "Allow AI to create pages via CDP",
     automatic: "Automatic on a matching Control Plane", approval: "Require approval", manual: "Manual grants only", unavailable: "Browser policy unavailable",
     access: "Instance access", refresh: "Refresh access", empty: "No instances support automation", loading: "Loading", unknown: "Unconfirmed", offline: "Offline",
@@ -64,8 +67,6 @@ export const settings = {
     description: "Customize how TaskHandoff looks and behaves in this browser.",
     preferences: "Preferences",
     preferencesDescription: "Personal to this browser and applied immediately.",
-    accessAndInput: "Access & input",
-    accessAndInputDescription: "Shared behavior for opening sessions and writing prompts.",
     maintenance: "System maintenance",
     maintenanceDescription: "Updates and diagnostics for this Control Plane installation.",
     languageDescription: "Choose the language used by the control panel in this browser.",
@@ -107,7 +108,15 @@ export const settings = {
     },
   },
   sections: "Settings sections",
-  basic: "Basic",
+  basic: "Appearance & preferences",
+  directory: {
+    compute: "Compute", general: "General", development: "Development & AI", integrations: "Connections & integrations", cloud: "Cloud", system: "Administration",
+    menu: "Settings menu", collapse: "Collapse settings navigation", expand: "Expand settings navigation",
+    input: "Sessions & input", triggers: "Automation triggers", maintenance: "Updates & diagnostics", search: "Search settings", empty: "No matching settings",
+    appearanceTerms: "Basic language dark light theme zoom color queued messages remote desktop preview",
+    inputTerms: "commands mentions trigger characters shortcuts editor", projectTerms: "repository repositories", triggerTerms: "schedule timer tasks file changes session events",
+    browserTerms: "CDP authorization search engine automation cache history privacy", userTerms: "roles login identity providers password",
+  },
   deviceTrust: {
     navigation: "Trusted devices",
     title: "Trusted devices",
@@ -143,7 +152,7 @@ export const settings = {
     revokedToast: "Trust for {name} was revoked.",
     status: { active: "Active", revoked: "Revoked" },
   },
-  chat: "Chat",
+  chat: "Chat platforms",
   nodes: "Nodes",
   instances: "Instances",
   instanceRegistry: {
@@ -155,10 +164,8 @@ export const settings = {
     unavailableNodes: "The latest instance information is unavailable for these nodes: {nodes}. The list may be incomplete.",
   },
   projects: "Git Projects",
-  models: "Models",
-  images: "Images",
-  environment: "Environment",
-  git: { navigation: "Git", projects: "Projects", credentials: "Credentials" },
+  models: "AI models",
+  images: "Container images",
   environmentTemplates: "Environment templates",
   chatBridges: "Chat bridges",
   gitCredentials: {
@@ -263,7 +270,7 @@ export const settings = {
     saveFailed: "Could not change the password.",
   },
   userAccess: {
-    navigation: "Users",
+    navigation: "Users & permissions",
     context: "Administrator tools",
     readOnlyContext: "Local identity",
     title: "Users & access",
@@ -338,7 +345,7 @@ export const settings = {
     failed: "Could not update user access.",
   },
   mobileSessions: {
-    navigation: "Devices",
+    navigation: "Signed-in devices",
     title: "Mobile device sessions",
     description: "Devices and command line clients signed in to your account. Revoking a session signs that client out without affecting the others.",
     authenticationRequired: "Account sign-in must be enabled before mobile device sessions can be managed.",

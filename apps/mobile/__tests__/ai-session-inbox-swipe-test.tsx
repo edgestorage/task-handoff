@@ -44,7 +44,7 @@ beforeEach(() => {
 
 test('exposes mark-unread and close on left swipe for a read session', async () => {
   const actions = { markUnread: jest.fn().mockResolvedValue({ disposition: 'accepted', result: {} }) } as unknown as MobileAiSessionActionCoordinator;
-  const screen = await render(<AiSessionInbox actions={actions} state={{ controlPlaneId: 'cp-1', messages: {}, snapshot, sync: { phase: 'ready' } }} />);
+  await render(<AiSessionInbox actions={actions} state={{ controlPlaneId: 'cp-1', messages: {}, snapshot, sync: { phase: 'ready' } }} />);
   const readActions = mockRenderedSwipeActions.find((actions) => actions.some((action) => action.label === 'Mark as unread'))!;
   const unreadActions = mockRenderedSwipeActions.find((actions) => actions.every((action) => action.label !== 'Mark as unread'))!;
 

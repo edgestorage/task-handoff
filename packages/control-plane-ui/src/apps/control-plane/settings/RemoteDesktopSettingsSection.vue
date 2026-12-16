@@ -1,35 +1,60 @@
 <template>
-  <ScrollArea class="desktop-turn-scroll settings-page-scroll" :horizontal="false">
-    <div class="settings-content-page">
+  <ScrollArea class="basic-settings-scroll settings-page-scroll" :horizontal="false">
+    <div class="basic-settings-page settings-content-page">
       <section class="settings-group" aria-labelledby="desktop-turn-heading">
         <header class="group-heading">
           <h3 id="desktop-turn-heading">{{ t("settings.desktopTurn.title") }}</h3>
           <p>{{ t("settings.desktopTurn.description") }}</p>
         </header>
-        <p v-if="query.isPending.value" role="status">{{ t("common.states.loading") }}</p>
-        <div v-else-if="query.error.value" class="load-error" role="alert"><p class="settings-error">{{ t("settings.desktopTurn.loadFailed") }}</p><Button variant="outline" size="sm" @click="query.refetch()">{{ t("common.actions.retry") }}</Button></div>
+        <p v-if="query.isPending.value" class="group-surface setting-message" role="status">{{ t("common.states.loading") }}</p>
+        <div v-else-if="query.error.value" class="group-surface setting-row compact-row">
+          <p class="settings-error" role="alert">{{ t("settings.desktopTurn.loadFailed") }}</p>
+          <div class="row-actions"><Button variant="outline" size="sm" @click="query.refetch()">{{ t("common.actions.retry") }}</Button></div>
+        </div>
         <form v-else class="group-surface" @submit.prevent="save">
           <fieldset :disabled="saving" class="turn-fields">
-            <label class="enable-row"><Checkbox v-model="enabled" /><span>{{ t("settings.desktopTurn.enabled") }}</span></label>
-            <label class="field"><span>{{ t("settings.desktopTurn.urls") }}</span>
+            <label class="setting-row toggle-row">
+              <span class="setting-copy"><strong>{{ t("settings.desktopTurn.enabled") }}</strong></span>
+              <Checkbox v-model="enabled" />
+            </label>
+            <div class="setting-row">
+              <div class="setting-copy">
+                <label for="desktop-turn-urls"><strong>{{ t("settings.desktopTurn.urls") }}</strong></label>
+                <p id="desktop-turn-urls-hint">{{ t("settings.desktopTurn.urlsHint") }}</p>
+              </div>
               <!-- i18n-audit-allow-next-line code-token: example TURN URLs -->
-              <Textarea v-model="urls" rows="3" placeholder="turn:turn.example.com:3478?transport=udp" spellcheck="false" />
-              <small>{{ t("settings.desktopTurn.urlsHint") }}</small>
-            </label>
-            <div class="field"><label id="turn-auth-label">{{ t("settings.desktopTurn.authentication") }}</label>
-              <ControlPlaneSelect v-model="authentication" :aria-label="t('settings.desktopTurn.authentication')" :disabled="saving">
-                <ControlPlaneSelectItem value="password">{{ t("settings.desktopTurn.passwordAuth") }}</ControlPlaneSelectItem>
-                <ControlPlaneSelectItem value="shared-secret">{{ t("settings.desktopTurn.sharedSecretAuth") }}</ControlPlaneSelectItem>
-              </ControlPlaneSelect>
+              <Textarea id="desktop-turn-urls" v-model="urls" class="turn-urls" rows="3" aria-describedby="desktop-turn-urls-hint" placeholder="turn:turn.example.com:3478?transport=udp" spellcheck="false" />
             </div>
-            <label v-if="authentication === 'password'" class="field"><span>{{ t("settings.desktopTurn.username") }}</span><ControlPlaneInput v-model="username" autocomplete="off" /></label>
-            <label class="field"><span>{{ authentication === 'password' ? t("settings.desktopTurn.password") : t("settings.desktopTurn.sharedSecret") }}</span>
-              <ControlPlaneInput v-model="secret" type="password" autocomplete="new-password" :placeholder="canKeepSecret ? t('settings.desktopTurn.keepSecret') : ''" />
-              <small>{{ authentication === 'shared-secret' ? t("settings.desktopTurn.sharedSecretHint") : t("settings.desktopTurn.secretHint") }}</small>
+            <div class="setting-row compact-row">
+              <div class="setting-copy"><strong>{{ t("settings.desktopTurn.authentication") }}</strong></div>
+              <div class="setting-form">
+                <ControlPlaneSelect v-model="authentication" :aria-label="t('settings.desktopTurn.authentication')" :disabled="saving">
+                  <ControlPlaneSelectItem value="password">{{ t("settings.desktopTurn.passwordAuth") }}</ControlPlaneSelectItem>
+                  <ControlPlaneSelectItem value="shared-secret">{{ t("settings.desktopTurn.sharedSecretAuth") }}</ControlPlaneSelectItem>
+                </ControlPlaneSelect>
+              </div>
+            </div>
+            <label v-if="authentication === 'password'" class="setting-row compact-row">
+              <span class="setting-copy"><strong>{{ t("settings.desktopTurn.username") }}</strong></span>
+              <ControlPlaneInput v-model="username" autocomplete="off" />
             </label>
-            <div class="row-actions"><Button type="submit" size="sm" :disabled="!dirty">{{ t("common.actions.save") }}</Button><Button type="button" variant="outline" size="sm" :disabled="!dirty" @click="reset">{{ t("common.actions.cancel") }}</Button></div>
+            <div class="setting-row">
+              <div class="setting-copy">
+                <label for="desktop-turn-secret"><strong>{{ authentication === 'password' ? t("settings.desktopTurn.password") : t("settings.desktopTurn.sharedSecret") }}</strong></label>
+                <p id="desktop-turn-secret-hint">{{ authentication === 'shared-secret' ? t("settings.desktopTurn.sharedSecretHint") : t("settings.desktopTurn.secretHint") }}</p>
+              </div>
+              <ControlPlaneInput id="desktop-turn-secret" v-model="secret" type="password" autocomplete="new-password" aria-describedby="desktop-turn-secret-hint" :placeholder="canKeepSecret ? t('settings.desktopTurn.keepSecret') : ''" />
+            </div>
+            <div class="setting-row compact-row">
+              <div class="setting-copy">
+                <p v-if="message" :class="failed ? 'settings-error' : 'settings-success'" :role="failed ? 'alert' : 'status'">{{ message }}</p>
+              </div>
+              <div class="row-actions">
+                <Button type="button" variant="outline" size="sm" :disabled="!dirty" @click="reset">{{ t("common.actions.cancel") }}</Button>
+                <Button type="submit" size="sm" :disabled="!dirty">{{ t("common.actions.save") }}</Button>
+              </div>
+            </div>
           </fieldset>
-          <p v-if="message" :class="failed ? 'settings-error' : 'settings-success'" :role="failed ? 'alert' : 'status'">{{ message }}</p>
         </form>
       </section>
     </div>
@@ -89,18 +114,10 @@ async function save() {
 }
 </script>
 
+<style scoped src="./SettingsFormLayout.css"></style>
 <style scoped>
-.desktop-turn-scroll { height: 100%; min-height: 0; width: 100%; }
-.settings-group, .group-heading, .turn-fields, .field { display: grid; gap: 8px; }
-.group-heading { gap: 3px; padding: 0 2px; }
-.group-heading h3 { margin: 0; font-size: 14px; font-weight: 500; }
-.group-heading p, .field small { margin: 0; color: var(--text-muted); font-size: 13px; line-height: 1.5; }
-.group-surface { padding: 16px; background: var(--surface-raised); border: 1px solid var(--line); border-radius: 9px; }
-.turn-fields { border: 0; margin: 0; padding: 0; gap: 16px; max-width: 640px; min-width: 0; font-size: 13px; }
-.field { gap: 6px; min-width: 0; }
-.load-error { display: grid; justify-items: start; gap: 8px; }
-.enable-row, .row-actions { display: flex; align-items: center; gap: 8px; }
-.settings-error, .settings-success { margin: 12px 0 0; font-size: 13px; line-height: 1.5; }
-.settings-error { color: var(--status-danger); }
-.settings-success { color: var(--text-muted); }
+.turn-fields { border: 0; margin: 0; padding: 0; min-width: 0; }
+.turn-urls { resize: vertical; border-color: var(--line); background: var(--surface-inset); color: var(--text); font-size: 13px; padding: 8px 9px; }
+.turn-fields .settings-success { color: var(--status-success); }
+.settings-group .settings-error { color: var(--status-danger); }
 </style>
