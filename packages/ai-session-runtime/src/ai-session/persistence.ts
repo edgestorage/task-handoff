@@ -13,6 +13,7 @@ import {
   AiSessionReasoningEffortSchema,
   AiSessionQueuedMessageSchema,
   readAiSessionMentionSpans,
+  readAiSessionMessageTrigger,
   AiSessionReferenceSchema,
   AiSessionStatusSchema,
   AiSessionSubAgentSchema,
@@ -48,7 +49,9 @@ export type PersistedAiSession = Pick<AiSessionStatus, typeof PERSISTED_AI_SESSI
 const PERSISTED_TOOL_FIELDS = new Set(Object.keys(AiSessionToolSchema.shape));
 const PERSISTED_GOAL_FIELDS = new Set(Object.keys(AiSessionGoalSchema.shape));
 const PERSISTED_SUB_AGENT_FIELDS = new Set(Object.keys(AiSessionSubAgentSchema.shape));
-const PERSISTED_QUEUE_ITEM_FIELDS = new Set(Object.keys(AiSessionQueuedMessageSchema.shape));
+const PERSISTED_QUEUE_ITEM_FIELDS = new Set([
+  "id", "messageId", "message", "attachments", "references", "mentions", "trigger", "permissionMode", "status", "createdAt", "updatedAt", "error", "senderControlPlaneId",
+]);
 const PERSISTED_ATTACHMENT_META_FIELDS = new Set(Object.keys(AiSessionMessageAttachmentMetaSchema.shape));
 const PERSISTED_NEXT_INPUT_SUGGESTION_FIELDS = new Set(Object.keys(AiSessionNextInputSuggestionSchema.shape));
 const PERSISTED_NEXT_INPUT_SUGGESTION_ERROR_FIELDS = new Set(Object.keys(AiSessionNextInputSuggestionErrorSchema.shape));
@@ -249,6 +252,7 @@ function normalizeQueuedMessage(value: unknown): AiSessionQueuedMessage | undefi
   }
   const message = messageText(record.message);
   const mentions = readAiSessionMentionSpans(message, record.mentions);
+  const trigger = readAiSessionMessageTrigger(record.trigger);
   const candidate = {
     id: compact(record.id, 120),
     ...(typeof record.messageId === "string" && record.messageId.trim() ? { messageId: compact(record.messageId, 240) } : {}),
@@ -256,6 +260,7 @@ function normalizeQueuedMessage(value: unknown): AiSessionQueuedMessage | undefi
     attachments: normalizeAiSessionMessageAttachmentMetas(record.attachments),
     references: normalizeAiSessionReferences(record.references),
     ...(mentions ? { mentions } : {}),
+    ...(trigger ? { trigger } : {}),
     ...(typeof record.senderControlPlaneId === "string" && record.senderControlPlaneId.trim()
       ? { senderControlPlaneId: compact(record.senderControlPlaneId, 160) }
       : {}),

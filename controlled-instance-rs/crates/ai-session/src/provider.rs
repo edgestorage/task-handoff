@@ -14,8 +14,9 @@ use controlled_instance_protocol::{
     is_ai_session_side_chat_lineage, mint_entity_id, AiSessionAttachmentKind,
     AiSessionAttachmentScopeType, AiSessionCommandInput, AiSessionCommandResult,
     AiSessionConversationAttachment, AiSessionGoal, AiSessionHistoryItem, AiSessionMentionCatalog,
-    AiSessionMentionFileSearch, AiSessionMessageAttachmentMeta, AiSessionProviderCapability,
-    AiSessionProviderTimelineCapabilities, AiSessionQueue, AiSessionTimeline,
+    AiSessionMentionFileSearch, AiSessionMessageAttachmentMeta, AiSessionMessageTrigger,
+    AiSessionProviderCapability, AiSessionProviderTimelineCapabilities, AiSessionQueue,
+    AiSessionTimeline,
     AiSessionTimelineItem, AiSessionTurnTimeline, AppSession, EmbeddedBrowserPage,
     BROWSER_AGENT_TOOL_NAMES,
 };
@@ -1799,7 +1800,7 @@ impl AiSessionController {
             tokio::spawn(operation.clone());
             return operation.await;
         };
-        let fingerprint = send_fingerprint(session_id, &input.message, steer_when_busy);
+        let fingerprint = send_fingerprint(session_id, &input, steer_when_busy);
         let mut pending_sends = self.pending_sends.lock().await;
         if let Some((known_fingerprint, result)) = self
             .completed_sends
@@ -2747,6 +2748,7 @@ impl AiSessionController {
                     .map(AiSessionPermissionMode::as_str),
                 Some(&staged.message_id),
                 &input.message.mentions,
+                input.trigger.as_ref(),
                 input.sender_control_plane_id.as_deref(),
             )?
             .ok_or_else(|| {
@@ -2811,6 +2813,7 @@ impl AiSessionController {
                 &staged.message_id,
                 &staged.attachments,
                 &input.message.mentions,
+                input.trigger.as_ref(),
                 input.sender_control_plane_id.as_deref(),
             );
             provider.message_acknowledged(session, &action, updated.is_ok());
@@ -2863,6 +2866,7 @@ impl AiSessionController {
                 &staged.message_id,
                 &staged.attachments,
                 &input.message.mentions,
+                input.trigger.as_ref(),
                 input.sender_control_plane_id.as_deref(),
             )?;
             // The provider has accepted this message. Preserve its authoritative
@@ -3431,6 +3435,7 @@ impl AiSessionController {
         message_id: &str,
         user_attachments: &[AiSessionConversationAttachment],
         mentions: &[crate::AiSessionMentionSpan],
+        trigger: Option<&AiSessionMessageTrigger>,
         sender_control_plane_id: Option<&str>,
     ) -> Result<AiSession, ProviderError> {
         let source = self.provider(&session.agent)?.acknowledgement_source();
@@ -3510,6 +3515,9 @@ impl AiSessionController {
                         });
                         if !mentions.is_empty() {
                             user_message["mentions"] = json!(mentions);
+                        }
+                        if let Some(trigger) = trigger {
+                            user_message["trigger"] = json!(trigger);
                         }
                         values.push(user_message);
                         if values.len() > 100 {
@@ -4367,6 +4375,8 @@ pub struct ProviderMessageInput {
     pub message: AiSessionMessageInput,
     pub attachments: Vec<ProviderAttachment>,
     pub message_id: Option<String>,
+    /// Sending-time trigger snapshot; never part of the public wire input.
+    pub trigger: Option<AiSessionMessageTrigger>,
     /// Internal Control Plane provenance; never part of the public wire input.
     pub sender_control_plane_id: Option<String>,
 }
@@ -4377,6 +4387,7 @@ impl ProviderMessageInput {
             message: message.clone(),
             attachments: Vec::new(),
             message_id: None,
+            trigger: None,
             sender_control_plane_id: None,
         }
     }
@@ -4428,6 +4439,7 @@ impl ProviderMessageInput {
             .get("mentions")
             .and_then(|value| crate::read_ai_session_mention_spans(&message, value))
             .unwrap_or_default();
+        let trigger = crate::read_ai_session_message_trigger(item.get("trigger"));
         Ok(Self {
             message: AiSessionMessageInput {
                 message,
@@ -4443,6 +4455,7 @@ impl ProviderMessageInput {
                 .get("messageId")
                 .and_then(Value::as_str)
                 .map(ToString::to_string),
+            trigger,
             sender_control_plane_id: item
                 .get("senderControlPlaneId")
                 .and_then(Value::as_str)
@@ -4887,23 +4900,31 @@ fn is_create_fingerprint(value: &str) -> bool {
 
 fn send_fingerprint(
     session_id: &str,
-    input: &AiSessionMessageInput,
+    input: &ProviderMessageInput,
     steer_when_busy: bool,
 ) -> String {
+    let message = &input.message;
     let mut value = json!({
         "sessionId": session_id,
-        "message": input.message,
-        "mode": input.mode.unwrap_or(AiSessionSendMode::Auto),
-        "permissionMode": input.permission_mode,
-        "references": input.references,
-        "attachments": input
+        "message": message.message,
+        "mode": message.mode.unwrap_or(AiSessionSendMode::Auto),
+        "permissionMode": message.permission_mode,
+        "references": message.references,
+        "attachments": message
             .attachments
             .iter()
             .map(|attachment| attachment.id.as_str())
             .collect::<Vec<_>>(),
     });
-    if !input.mentions.is_empty() {
-        value["mentions"] = json!(input.mentions);
+    if !message.mentions.is_empty() {
+        value["mentions"] = json!(message.mentions);
+    }
+    if let Some(trigger) = &input.trigger {
+        value["trigger"] = json!([
+            trigger.name.as_str(),
+            trigger.source_type,
+            trigger.event_summary.as_deref(),
+        ]);
     }
     if steer_when_busy {
         value["steerWhenBusy"] = json!(true);
@@ -5183,6 +5204,7 @@ mod tests {
                 ProviderMessageInput {
                     message_id: None,
                     sender_control_plane_id: None,
+                    trigger: None,
                     message: AiSessionMessageInput {
                         message: String::new(),
                         references: vec![terminal_resource_reference(
@@ -5245,6 +5267,7 @@ mod tests {
                 ProviderMessageInput {
                     message_id: None,
                     sender_control_plane_id: None,
+                    trigger: None,
                     message: AiSessionMessageInput {
                         message: "Inspect this".to_string(),
                         mode: Some(AiSessionSendMode::Steer),
@@ -5302,6 +5325,7 @@ mod tests {
                 ProviderMessageInput {
                     message_id: None,
                     sender_control_plane_id: None,
+                    trigger: None,
                     message: AiSessionMessageInput {
                         message: String::new(),
                         mode: Some(AiSessionSendMode::Queue),
@@ -6107,6 +6131,7 @@ mod tests {
                 &session.id,
                 ProviderMessageInput {
                     message_id: None,
+                    trigger: None,
                     message: AiSessionMessageInput {
                         message: message.to_string(),
                         references: vec![reference],
@@ -6181,6 +6206,7 @@ mod tests {
                 &session.id,
                 ProviderMessageInput {
                     message_id: None,
+                    trigger: None,
                     message: AiSessionMessageInput {
                         message: "accepted".to_string(),
                         ..Default::default()
@@ -6224,6 +6250,7 @@ mod tests {
                 &session.id,
                 ProviderMessageInput {
                     message_id: None,
+                    trigger: None,
                     message: AiSessionMessageInput {
                         message: "rejected".to_string(),
                         ..Default::default()
@@ -6259,6 +6286,7 @@ mod tests {
                 &session.id,
                 ProviderMessageInput {
                     message_id: None,
+                    trigger: None,
                     message: AiSessionMessageInput {
                         message: "queued".to_string(),
                         ..Default::default()
@@ -7236,6 +7264,7 @@ mod tests {
         controller.register_provider(provider.clone());
         let input = ProviderMessageInput {
             message_id: None,
+            trigger: None,
             message: AiSessionMessageInput {
                 message: "hello".to_string(),
                 client_request_id: Some("request-1".to_string()),

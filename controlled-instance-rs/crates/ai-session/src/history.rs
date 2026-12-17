@@ -1007,10 +1007,12 @@ fn sanitize_turn(value: &Value) -> Option<Value> {
 
 fn sanitize_user_message(value: &Value) -> Option<Value> {
     let record = value.as_object()?;
-    if record
-        .keys()
-        .any(|key| !matches!(key.as_str(), "id" | "text" | "attachments" | "mentions"))
-    {
+    if record.keys().any(|key| {
+        !matches!(
+            key.as_str(),
+            "id" | "text" | "attachments" | "mentions" | "trigger"
+        )
+    }) {
         return None;
     }
     let id = required_trimmed(record.get("id"), 240)?;
@@ -1033,6 +1035,12 @@ fn sanitize_user_message(value: &Value) -> Option<Value> {
         crate::mention_spans::retain_mention_spans(&text, record.get("mentions"))
     {
         message.insert("mentions".to_string(), mentions);
+    }
+    if let Some(trigger) = crate::read_ai_session_message_trigger(record.get("trigger")) {
+        message.insert(
+            "trigger".to_string(),
+            serde_json::to_value(trigger).unwrap_or(Value::Null),
+        );
     }
     message.insert("id".to_string(), Value::String(id));
     message.insert("text".to_string(), Value::String(text));

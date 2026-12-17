@@ -21,9 +21,10 @@
       :class="{ 'is-collapsible': collapsible, expanded, 'has-overflow': hasOverflow }"
     >
       <AiSessionUserMessageContent
-        v-if="message.text.trim()"
+        v-if="message.text.trim() || message.trigger"
         :content="message.text"
         :mentions="message.mentions"
+        :trigger="message.trigger"
         :code-tools="codeTools"
         :open-path="openPath"
         :reference-action="referenceAction"
@@ -92,7 +93,7 @@ const props = withDefaults(defineProps<{
   compactAttachments?: boolean;
   codeTools?: { copiedLabel: string; copyLabel: string; plainTextLabel: string };
   instanceId?: string;
-  message: Pick<AiSessionUserMessageDetail, "id" | "text" | "attachments" | "mentions">;
+  message: Pick<AiSessionUserMessageDetail, "id" | "text" | "attachments" | "mentions" | "trigger">;
   openPath?: (path: string) => void;
   referenceAction?: (reference: AiSessionReference) => AiSessionMentionReferenceAction | undefined;
   resolveImageSrc?: (href: string) => string | undefined;

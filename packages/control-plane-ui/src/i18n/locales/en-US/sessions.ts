@@ -204,6 +204,16 @@ export const sessions = {
       loadSkill: "Load skill", exitPlanMode: "Exit plan mode", tool: "Tool",
     },
   },
+  triggerMessage: {
+    source: "Triggered by",
+    sourceTypes: {
+      manual: "Manual",
+      schedule: "Schedule",
+      "file-change": "File change",
+      "ai-session": "AI session",
+      script: "Script",
+    },
+  },
   subAgents: {
     label: "Sub-agents", pending: "Pending", running: "Running", interrupted: "Interrupted", completed: "Completed",
     errored: "Errored", shutdown: "Shutdown", notFound: "Not found", started: "Started", interacted: "Interacted",

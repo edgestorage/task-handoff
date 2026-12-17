@@ -1,5 +1,8 @@
 <template>
-  <MarkdownContent :content="content" :code-tools="codeTools" :inline-slots="mentions" :resolve-image-src="resolveImageSrc" @image-click="imagePreview = $event" @inline-targets="targets = $event" />
+  <div v-if="trigger" class="ai-session-user-message-trigger">
+    <AiSessionTriggerBadge :trigger="trigger" />
+  </div>
+  <MarkdownContent v-if="content" :content="content" :code-tools="codeTools" :inline-slots="mentions" :resolve-image-src="resolveImageSrc" @image-click="imagePreview = $event" @inline-targets="targets = $event" />
   <Teleport v-for="target in targets" :key="target.index" :to="target.element">
     <AiSessionMentionLabel
       v-if="mentions[target.index]"
@@ -19,9 +22,10 @@
 <script setup lang="ts">
 import MarkdownContent from "@task-handoff/web-theme/MarkdownContent.vue";
 import type { MarkdownCodeTools } from "@task-handoff/web-theme/markdown";
-import type { AiSessionMentionSpan, AiSessionReference } from "@task-handoff/protocol/ai-sessions";
+import type { AiSessionMentionSpan, AiSessionMessageTrigger, AiSessionReference } from "@task-handoff/protocol/ai-sessions";
 import { computed, ref, shallowRef } from "vue";
 import AiSessionMentionLabel from "./AiSessionMentionLabel.vue";
+import AiSessionTriggerBadge from "./AiSessionTriggerBadge.vue";
 import AiSessionImagePreview from "./AiSessionImagePreview.vue";
 import type { AiSessionMentionReferenceAction } from "./resourceMentionNavigation";
 
@@ -29,6 +33,7 @@ const props = withDefaults(defineProps<{
   content: string;
   codeTools?: MarkdownCodeTools;
   mentions?: AiSessionMentionSpan[];
+  trigger?: AiSessionMessageTrigger;
   openPath?: (path: string) => void;
   referenceAction?: (reference: AiSessionReference) => AiSessionMentionReferenceAction | undefined;
   resolveImageSrc?: (href: string) => string | undefined;
@@ -41,5 +46,6 @@ const openMentionPath = computed(() => props.openPath
 </script>
 
 <style scoped>
+.ai-session-user-message-trigger { display: flex; min-width: 0; margin-bottom: 6px; }
 :deep(.markdown-content img) { cursor: zoom-in; }
 </style>

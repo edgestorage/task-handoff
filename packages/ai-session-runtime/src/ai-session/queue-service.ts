@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type {
   AiSessionMessageAttachment,
+  AiSessionMessageTrigger,
   AiSessionPermissionMode,
   AiSessionReference,
   AiSessionQueuedMessage,
@@ -69,6 +70,7 @@ export class AiSessionQueueService {
     permissionMode?: AiSessionPermissionMode,
     messageId?: string,
     mentions?: AiSessionQueuedMessage["mentions"],
+    trigger?: AiSessionMessageTrigger,
     senderControlPlaneId?: string,
   ): AiSessionEnqueueResult | undefined {
     if (!aiSessionMessageHasContent({ message, attachments, references })) return undefined;
@@ -80,6 +82,7 @@ export class AiSessionQueueService {
       attachments: aiSessionAttachmentMetas(attachments),
       references,
       ...(mentions?.length ? { mentions } : {}),
+      ...(trigger ? { trigger } : {}),
       ...(senderControlPlaneId ? { senderControlPlaneId } : {}),
       ...(permissionMode ? { permissionMode } : {}),
       status: "queued",

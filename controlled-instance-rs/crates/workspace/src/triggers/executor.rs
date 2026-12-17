@@ -10,14 +10,14 @@ use super::{
     store::{TriggerStore, TriggerStoreError},
 };
 use controlled_instance_ai_session::{
-    AiSessionController, AiSessionMessageDeliveryState, AiSessionMessageInput, ProviderError,
-    ProviderMessageInput,
+    normalize_ai_session_message_trigger, AiSessionController, AiSessionMessageDeliveryState,
+    AiSessionMessageInput, ProviderError, ProviderMessageInput,
 };
 use controlled_instance_protocol::{
-    ScriptTriggerRuntime, ScriptTriggerRuntimeStatus, ScriptTriggerSource, SessionTrigger,
-    SessionTriggerEventType, SessionTriggerRun, SessionTriggerRunStatus, TriggerConfig,
-    TriggerDelivery, TriggerDeliveryState, TriggerDeployment, TriggerEventType,
-    TriggerExecutionResult, TriggerSourceV2, TriggerWhenBusy,
+    AiSessionMessageTriggerSourceType, ScriptTriggerRuntime, ScriptTriggerRuntimeStatus,
+    ScriptTriggerSource, SessionTrigger, SessionTriggerEventType, SessionTriggerRun,
+    SessionTriggerRunStatus, TriggerConfig, TriggerDelivery, TriggerDeliveryState,
+    TriggerDeployment, TriggerEventType, TriggerExecutionResult, TriggerSourceV2, TriggerWhenBusy,
 };
 use serde_json::{Map, Value};
 use std::sync::{
@@ -224,11 +224,22 @@ impl TriggerExecutor {
             message: text,
             ..AiSessionMessageInput::default()
         };
+        let mut provider_input = ProviderMessageInput::from_wire(&message);
+        provider_input.trigger = normalize_ai_session_message_trigger(
+            &input.config.name,
+            match input.event_type {
+                TriggerEventType::Manual => AiSessionMessageTriggerSourceType::Manual,
+                TriggerEventType::Schedule => AiSessionMessageTriggerSourceType::Schedule,
+                TriggerEventType::FileChange => AiSessionMessageTriggerSourceType::FileChange,
+                TriggerEventType::AiSession => AiSessionMessageTriggerSourceType::AiSession,
+            },
+            input.event_summary.as_deref(),
+        );
         let result = match self
             .ai_sessions
             .send_message_with_steering(
                 &input.deployment.target.ai_session_id,
-                ProviderMessageInput::from_wire(&message),
+                provider_input,
                 input.config.policy.when_busy == TriggerWhenBusy::Steer,
             )
             .await
@@ -483,6 +494,17 @@ impl TriggerExecutor {
             });
         let mut provider_input = ProviderMessageInput::from_wire(&message);
         provider_input.message_id = message_id.clone();
+        provider_input.trigger = normalize_ai_session_message_trigger(
+            &trigger.name,
+            match event_type {
+                SessionTriggerEventType::Manual => AiSessionMessageTriggerSourceType::Manual,
+                SessionTriggerEventType::Schedule => AiSessionMessageTriggerSourceType::Schedule,
+                SessionTriggerEventType::FileChange => AiSessionMessageTriggerSourceType::FileChange,
+                SessionTriggerEventType::AiSession => AiSessionMessageTriggerSourceType::AiSession,
+                SessionTriggerEventType::Script => AiSessionMessageTriggerSourceType::Script,
+            },
+            event_summary.as_deref(),
+        );
         let result = match self
             .ai_sessions
             .send_message_with_steering(

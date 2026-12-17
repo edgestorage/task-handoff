@@ -333,6 +333,12 @@ fn normalize_queue_item(value: &Value) -> Option<Value> {
     {
         item.insert("mentions".to_string(), mentions);
     }
+    if let Some(trigger) = crate::read_ai_session_message_trigger(record.get("trigger")) {
+        item.insert(
+            "trigger".to_string(),
+            serde_json::to_value(trigger).unwrap_or(Value::Null),
+        );
+    }
     if let Some(sender) = record
         .get("senderControlPlaneId")
         .and_then(Value::as_str)
@@ -741,8 +747,17 @@ fn normalize_user_messages(value: Option<&Value>) -> Result<Option<Vec<Value>>, 
         {
             message["mentions"] = mentions;
         }
+        if let Some(trigger) = crate::read_ai_session_message_trigger(record.get("trigger")) {
+            message["trigger"] =
+                serde_json::to_value(trigger).unwrap_or(Value::Null);
+        }
         if let Some((_, existing)) = by_id.iter_mut().find(|(known, _)| known == &id) {
             let replace = existing.as_ref().is_none_or(|existing| {
+                let existing_trigger = existing.get("trigger").is_some();
+                let incoming_trigger = message.get("trigger").is_some();
+                if existing_trigger != incoming_trigger {
+                    return incoming_trigger;
+                }
                 if existing.get("mentions").is_some() != message.get("mentions").is_some() {
                     return message.get("mentions").is_some();
                 }

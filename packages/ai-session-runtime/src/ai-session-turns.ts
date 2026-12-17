@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
-import { AiSessionConversationAttachmentSchema, readAiSessionMentionSpans } from "@task-handoff/protocol/ai-sessions";
+import { AiSessionConversationAttachmentSchema, readAiSessionMentionSpans, readAiSessionMessageTrigger } from "@task-handoff/protocol/ai-sessions";
 import type {
   AiSessionPhase,
   AiSessionSnapshotInput,
@@ -111,13 +111,17 @@ function normalizeUserMessages(value: unknown) {
       : [];
     const text = messageText(record.text);
     const mentions = readAiSessionMentionSpans(text, record.mentions);
-    const message = { id: compact(record.id, 240), text, attachments, ...(mentions ? { mentions } : {}) };
+    const trigger = readAiSessionMessageTrigger(record.trigger);
+    const message = { id: compact(record.id, 240), text, attachments, ...(mentions ? { mentions } : {}), ...(trigger ? { trigger } : {}) };
     const existing = messages.get(message.id);
     // Attachment-bearing controlled events are higher fidelity than transcript
-    // events that only know the message text.
-    const preferExisting = existing && (Boolean(existing.mentions) !== Boolean(mentions)
-      ? Boolean(existing.mentions)
-      : existing.attachments.length > message.attachments.length);
+    // events that only know the message text. Sending-time trigger snapshots are
+    // the highest-fidelity provenance and must survive later transcript merges.
+    const preferExisting = existing && (Boolean(existing.trigger) !== Boolean(message.trigger)
+      ? Boolean(existing.trigger)
+      : Boolean(existing.mentions) !== Boolean(mentions)
+        ? Boolean(existing.mentions)
+        : existing.attachments.length > message.attachments.length);
     messages.set(message.id, preferExisting ? existing : message);
   }
   const normalized = [...messages.values()].slice(-100);

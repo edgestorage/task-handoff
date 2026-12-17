@@ -6,6 +6,7 @@ import type {
   TriggerDeployment,
   TriggerRun,
 } from "@task-handoff/protocol/triggers";
+import { readAiSessionMessageTrigger } from "@task-handoff/protocol/ai-sessions";
 import type { TriggerStore } from "./store.ts";
 import type { SessionTriggerStore } from "./session-trigger-store.ts";
 import {
@@ -62,11 +63,17 @@ export class TriggerExecutor {
       trigger: input.config,
       event: { type: input.eventType, summary: input.eventSummary || "" },
     });
+    const trigger = readAiSessionMessageTrigger({
+      name: input.config.name,
+      sourceType: input.eventType,
+      eventSummary: input.eventSummary,
+    });
     try {
       let result: unknown;
       try {
         result = await this.aiSessionController.sendMessage(input.deployment.target.aiSessionId, {
           message: text,
+          ...(trigger ? { trigger } : {}),
           ...(input.config.policy.whenBusy === "steer" ? { steerWhenBusy: true } : {}),
         });
       } catch (error) {
@@ -185,6 +192,11 @@ export class SessionTriggerExecutor {
         trigger,
         event: { type: input.eventType, summary: eventSummary },
       });
+      const messageTrigger = readAiSessionMessageTrigger({
+        name: trigger.name,
+        sourceType: input.eventType,
+        eventSummary,
+      });
       let result: Awaited<ReturnType<AiSessionController["sendMessage"]>>;
       try {
         messageAttempted = true;
@@ -192,6 +204,7 @@ export class SessionTriggerExecutor {
           message: text,
           clientRequestId: started.delivery?.requestId,
           messageId: started.delivery?.messageId,
+          ...(messageTrigger ? { trigger: messageTrigger } : {}),
           ...(trigger.policy.whenBusy === "steer" ? { steerWhenBusy: true } : {}),
         });
       } catch (error) {

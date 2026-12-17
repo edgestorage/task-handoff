@@ -7,6 +7,8 @@ import { EmbeddedBrowserPageHostSchema } from "./embedded-browser-control.ts";
 export const AI_SESSION_MAX_MESSAGE_ATTACHMENTS = 6;
 export const AI_SESSION_MAX_REFERENCES = 20;
 export const AI_SESSION_MAX_MENTION_SPANS = 100;
+export const AI_SESSION_MESSAGE_TRIGGER_NAME_MAX_LENGTH = 160;
+export const AI_SESSION_MESSAGE_TRIGGER_EVENT_SUMMARY_MAX_LENGTH = 1000;
 // Compatibility for v0.0.65 and mobile-v0.0.24: their strict user message readers only accept the legacy shape.
 export const AI_SESSION_MENTIONS_HEADER = "x-task-handoff-ai-session-mentions";
 export const AI_SESSION_RESOURCE_MENTIONS_HEADER = "x-task-handoff-ai-session-resource-mentions";
@@ -699,6 +701,13 @@ function splitsSurrogatePair(text: string, offset: number) {
   return before >= 0xd800 && before <= 0xdbff && after >= 0xdc00 && after <= 0xdfff;
 }
 
+function truncateUtf16(value: string, maxLength: number) {
+  if (value.length <= maxLength) return value;
+  let end = maxLength;
+  if (end > 0 && splitsSurrogatePair(value, end)) end -= 1;
+  return value.slice(0, end);
+}
+
 export function aiSessionMentionSpansFitText(text: string, spans: readonly AiSessionMentionSpan[]) {
   if (spans.length > AI_SESSION_MAX_MENTION_SPANS) return false;
   let previousEnd = 0;
@@ -738,14 +747,45 @@ export function aiSessionMessageForMentionSpans(text: string, spans: readonly Ai
   return { message, mentions, references: aiSessionReferencesForMentions(mentions) };
 }
 
+export const AiSessionMessageTriggerSourceTypeSchema = z.enum([
+  "manual",
+  "schedule",
+  "file-change",
+  "ai-session",
+  "script",
+]);
+
+export const AiSessionMessageTriggerSchema = z.object({
+  name: z.string().trim().min(1).max(AI_SESSION_MESSAGE_TRIGGER_NAME_MAX_LENGTH),
+  sourceType: AiSessionMessageTriggerSourceTypeSchema,
+  eventSummary: z.string().optional(),
+}).transform(({ name, sourceType, eventSummary }) => {
+  const summary = eventSummary?.trim();
+  return {
+    name,
+    sourceType,
+    ...(summary ? { eventSummary: truncateUtf16(summary, AI_SESSION_MESSAGE_TRIGGER_EVENT_SUMMARY_MAX_LENGTH) } : {}),
+  };
+});
+
+export type AiSessionMessageTriggerSourceType = z.infer<typeof AiSessionMessageTriggerSourceTypeSchema>;
+export type AiSessionMessageTrigger = z.infer<typeof AiSessionMessageTriggerSchema>;
+
+export function readAiSessionMessageTrigger(value: unknown): AiSessionMessageTrigger | undefined {
+  const parsed = AiSessionMessageTriggerSchema.safeParse(value);
+  return parsed.success ? parsed.data : undefined;
+}
+
 export const AiSessionUserMessageDetailSchema = z.object({
   id: NonEmptyTrimmedTextSchema.max(240),
   text: z.string(),
   attachments: z.array(AiSessionConversationAttachmentSchema).max(AI_SESSION_MAX_MESSAGE_ATTACHMENTS).default([]),
   mentions: z.unknown().optional(),
-}).transform(({ mentions, ...message }) => {
+  trigger: z.unknown().optional(),
+}).transform(({ mentions, trigger, ...message }) => {
   const spans = readAiSessionMentionSpans(message.text, mentions);
-  return { ...message, ...(spans ? { mentions: spans } : {}) };
+  const parsedTrigger = readAiSessionMessageTrigger(trigger);
+  return { ...message, ...(spans ? { mentions: spans } : {}), ...(parsedTrigger ? { trigger: parsedTrigger } : {}) };
 });
 
 export function projectAiSessionTurnMentions<Turn extends { userMessages?: AiSessionUserMessageDetail[] }>(
@@ -1339,7 +1379,7 @@ export const AiSessionControlErrorSchema = z.object({
   route: NonEmptyTrimmedTextSchema.max(4096).optional(),
 });
 
-export const AiSessionQueuedMessageSchema = z
+const AiSessionQueuedMessageBaseSchema = z
   .object({
     id: NonEmptyTrimmedTextSchema.max(120),
     messageId: NonEmptyTrimmedTextSchema.max(240).optional(),
@@ -1347,6 +1387,7 @@ export const AiSessionQueuedMessageSchema = z
     attachments: z.array(AiSessionMessageAttachmentMetaSchema).max(AI_SESSION_MAX_MESSAGE_ATTACHMENTS).default([]),
     references: AiSessionReferencesSchema,
     mentions: AiSessionMentionSpansSchema.optional(),
+    trigger: z.unknown().optional(),
     permissionMode: AiSessionPermissionModeSchema.optional(),
     status: z.enum(["queued", "sending", "failed"]).default("queued"),
     createdAt: DateTimeStringSchema,
@@ -1364,6 +1405,11 @@ export const AiSessionQueuedMessageSchema = z
       });
     }
   });
+
+export const AiSessionQueuedMessageSchema = AiSessionQueuedMessageBaseSchema.transform(({ trigger, ...message }) => {
+  const parsedTrigger = readAiSessionMessageTrigger(trigger);
+  return parsedTrigger ? { ...message, trigger: parsedTrigger } : message;
+});
 
 /** Internal trusted hop header. Node-agent replaces it from the HMAC pairing. */
 export const AI_SESSION_SENDER_CONTROL_PLANE_HEADER = "x-task-handoff-ai-session-sender-control-plane-id";

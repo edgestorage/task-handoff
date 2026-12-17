@@ -7,6 +7,7 @@ mod claude_control_sock;
 mod codex_app_server;
 mod codex_thread_history;
 mod history;
+mod message_trigger;
 mod mention_spans;
 mod next_input;
 mod opencode;
@@ -30,6 +31,7 @@ use controlled_instance_protocol::{
     ai_session_side_chat_parent_provider_session_id, deserialize_ai_session_color_tags,
     is_ai_session_root_lineage, is_ai_session_side_chat_lineage, AiSessionColorTagDisposition,
     AiSessionCounters, AiSessionGoal, AiSessionHistoryItem, AiSessionLatestTurnRef,
+    AiSessionMessageTrigger,
     AiSessionNextInputSuggestion, AiSessionNextInputSuggestionError, AiSessionPinDisposition,
     AiSessionQueue, AiSessionSetColorTagResult, AiSessionSetPinnedResult, AiSessionSummary,
     AiSessionTagColor, AiSessionsSnapshot, AI_SESSION_SNAPSHOT_LIMIT,
@@ -65,6 +67,9 @@ pub use codex_app_server::{
 };
 pub use codex_thread_history::CodexThreadHistory;
 pub use history::{AiSessionHistoryError, AiSessionHistoryRetentionResult, AiSessionHistoryStore};
+pub use message_trigger::{
+    normalize_ai_session_message_trigger, read_ai_session_message_trigger,
+};
 pub use mention_spans::{
     ai_session_mention_targets_match, read_ai_session_mention_spans, AiSessionMentionSpan,
     AI_SESSION_BROWSER_TARGET_MENTIONS_HEADER, AI_SESSION_MENTIONS_HEADER,
@@ -1180,6 +1185,7 @@ impl AiSessionRuntime {
             message_id,
             &[],
             None,
+            None,
         )
     }
 
@@ -1192,6 +1198,7 @@ impl AiSessionRuntime {
         permission_mode: Option<&str>,
         message_id: Option<&str>,
         mentions: &[AiSessionMentionSpan],
+        trigger: Option<&AiSessionMessageTrigger>,
         sender_control_plane_id: Option<&str>,
     ) -> Result<Option<EnqueuedAiSessionMessage>, AiSessionStoreError> {
         let message = message.trim_matches(controlled_instance_core::text::is_js_whitespace);
@@ -1222,6 +1229,12 @@ impl AiSessionRuntime {
             item.insert("references".to_string(), Value::Array(references));
             if !mentions.is_empty() {
                 item.insert("mentions".to_string(), serde_json::json!(mentions));
+            }
+            if let Some(trigger) = trigger {
+                item.insert(
+                    "trigger".to_string(),
+                    serde_json::to_value(trigger).unwrap_or(Value::Null),
+                );
             }
             if let Some(sender_control_plane_id) = sender_control_plane_id
                 .map(str::trim)

@@ -807,10 +807,10 @@ export class AiSessionRegistry {
     }));
   }
 
-  enqueueMessage(id: string, message: string, attachments: AiSessionMessageAttachment[] = [], references: AiSessionReference[] = [], permissionMode?: AiSessionPermissionMode, messageId?: string, mentions?: AiSessionQueuedMessage["mentions"], senderControlPlaneId?: string) {
+  enqueueMessage(id: string, message: string, attachments: AiSessionMessageAttachment[] = [], references: AiSessionReference[] = [], permissionMode?: AiSessionPermissionMode, messageId?: string, mentions?: AiSessionQueuedMessage["mentions"], trigger?: AiSessionQueuedMessage["trigger"], senderControlPlaneId?: string) {
     const current = this.get(id);
     if (!current) return undefined;
-    const result = this.queueService.enqueueMessage(current, message, attachments, references, permissionMode, messageId, mentions, senderControlPlaneId);
+    const result = this.queueService.enqueueMessage(current, message, attachments, references, permissionMode, messageId, mentions, trigger, senderControlPlaneId);
     return result ? { ...result, session: this.put(result.session) } : undefined;
   }
 

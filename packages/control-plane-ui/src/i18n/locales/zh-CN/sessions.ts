@@ -207,6 +207,16 @@ export const sessions = {
       loadSkill: "加载技能", exitPlanMode: "退出计划模式", tool: "工具",
     },
   },
+  triggerMessage: {
+    source: "触发方式",
+    sourceTypes: {
+      manual: "手动运行",
+      schedule: "计划任务",
+      "file-change": "文件变更",
+      "ai-session": "AI 会话",
+      script: "脚本",
+    },
+  },
   subAgents: {
     label: "子 Agent", pending: "等待中", running: "运行中", interrupted: "已中断", completed: "已完成",
     errored: "出错", shutdown: "已关闭", notFound: "未找到", started: "已启动", interacted: "已交互",

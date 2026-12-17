@@ -24,6 +24,27 @@ pub const AI_SESSION_TERMINAL_SNAPSHOT_DEFAULT_TAIL_LINES: usize = 200;
 pub const AI_SESSION_TERMINAL_SNAPSHOT_MAX_TAIL_LINES: usize = 2000;
 pub const AI_SESSION_TERMINAL_SNAPSHOT_MAX_BYTES: usize = 256 * 1024;
 pub const AI_SESSION_SIDE_CHAT_MAX_ITEMS: usize = 50;
+pub const AI_SESSION_MESSAGE_TRIGGER_NAME_MAX_LENGTH: usize = 160;
+pub const AI_SESSION_MESSAGE_TRIGGER_EVENT_SUMMARY_MAX_LENGTH: usize = 1000;
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+pub enum AiSessionMessageTriggerSourceType {
+    Manual,
+    Schedule,
+    FileChange,
+    AiSession,
+    Script,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct AiSessionMessageTrigger {
+    pub name: String,
+    pub source_type: AiSessionMessageTriggerSourceType,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub event_summary: Option<String>,
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]

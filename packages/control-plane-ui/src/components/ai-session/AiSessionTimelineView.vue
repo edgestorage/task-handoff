@@ -31,9 +31,10 @@
                 :attachments="promptTurns[virtualTurn.index].firstMessage?.attachments || []"
               />
               <AiSessionUserMessageContent
-                v-if="promptTurns[virtualTurn.index].firstMessage?.text.trim()"
+                v-if="promptTurns[virtualTurn.index].firstMessage?.text.trim() || promptTurns[virtualTurn.index].firstMessage?.trigger"
                 :content="promptTurns[virtualTurn.index].firstMessage?.text || ''"
                 :mentions="promptTurns[virtualTurn.index].firstMessage?.mentions"
+                :trigger="promptTurns[virtualTurn.index].firstMessage?.trigger"
                 :code-tools="markdownCodeTools"
                 :open-path="fileLinks ? (path) => emit('openFile', path) : undefined"
                 :reference-action="referenceAction"
@@ -81,9 +82,10 @@
                         :attachments="message.attachments"
                       />
                       <AiSessionUserMessageContent
-                        v-if="message.text.trim()"
+                        v-if="message.text.trim() || message.trigger"
                         :content="message.text"
                         :mentions="message.mentions"
+                        :trigger="message.trigger"
                         :code-tools="markdownCodeTools"
                         :open-path="fileLinks ? (path) => emit('openFile', path) : undefined"
                         :reference-action="referenceAction"
@@ -105,9 +107,10 @@
                   :attachments="promptTurns[virtualTurn.index].lastAdjustment?.attachments || []"
                 />
                 <AiSessionUserMessageContent
-                  v-if="promptTurns[virtualTurn.index].lastAdjustment?.text.trim()"
+                  v-if="promptTurns[virtualTurn.index].lastAdjustment?.text.trim() || promptTurns[virtualTurn.index].lastAdjustment?.trigger"
                   :content="promptTurns[virtualTurn.index].lastAdjustment?.text || ''"
                   :mentions="promptTurns[virtualTurn.index].lastAdjustment?.mentions"
+                  :trigger="promptTurns[virtualTurn.index].lastAdjustment?.trigger"
                   :code-tools="markdownCodeTools"
                   :open-path="fileLinks ? (path) => emit('openFile', path) : undefined"
                   :reference-action="referenceAction"
@@ -215,7 +218,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue"
 import { useI18n } from "vue-i18n";
 import { Check, ChevronDown, Copy } from "@lucide/vue";
 import MarkdownContent from "@task-handoff/web-theme/MarkdownContent.vue";
-import type { AiSessionHistoryTurn, AiSessionReference, AiSessionTurn, AiSessionMentionSpan } from "@task-handoff/protocol/ai-sessions";
+import type { AiSessionHistoryTurn, AiSessionMessageTrigger, AiSessionReference, AiSessionTurn, AiSessionMentionSpan } from "@task-handoff/protocol/ai-sessions";
 import type { AiSessionSummary } from "../../api/types";
 import type { AiSessionTurnTimelineState } from "../../apps/control-plane/useAiSessionTimelineStore";
 import type { AiSessionToolActivityWindowState } from "../../apps/control-plane/useAiSessionToolActivityWindow";
@@ -303,7 +306,7 @@ type DisplayConversationTurn = {
   id: string;
   startedAt?: string;
   endedAt?: string;
-  userMessages: (Extract<TimelineMessage, { type: "user-message" }> & { mentions?: AiSessionMentionSpan[] })[];
+  userMessages: (Extract<TimelineMessage, { type: "user-message" }> & { mentions?: AiSessionMentionSpan[]; trigger?: AiSessionMessageTrigger })[];
   history: TimelineTurnNode[];
   latestResponse?: TimelineMessage;
   toolActivityWindow: AiSessionToolActivityWindowState;
