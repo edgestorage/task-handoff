@@ -1,11 +1,10 @@
 export type WizardStep = "source" | "runtime";
-export type SourceMode = "project" | "local-folder";
+export type SourceMode = "managed" | "project" | "local-folder";
 export type ProjectFolderSelection = string | { path: string; ownerNodeId?: string };
 
 export type SourceDraft = {
   mode: SourceMode;
   projectId: string;
-  nodeId: string;
   localFolderId: string;
   localPath: string;
 };
@@ -21,7 +20,6 @@ export type RuntimeDraft = {
 
 export type InstanceDraft = {
   name: string;
-  autoImportAgentConfigs: boolean;
   modelEntityIds: string[];
   retainGitCredential: boolean;
 };

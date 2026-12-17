@@ -290,6 +290,7 @@
 </template>
 
 <script setup lang="ts">
+import { isManagedWorkspace } from "@task-handoff/protocol/control-plane";
 import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
 import { Box, ExternalLink, Folder, FolderOpen, Package, Play, Plus, RotateCw, Server, Settings, Square, Trash2 } from "@lucide/vue";
 import { useI18n } from "vue-i18n";
@@ -312,6 +313,7 @@ import type { NativeNodeFolderPicker } from "../nodePath";
 import { desktopRuntimePathAccess } from "../../../components/ai-session/useAiSessionMentions";
 import { canOpenDesktopLocalPath, openDesktopLocalPath } from "../../../lib/desktopBridge";
 import type { InstanceContextMenuCommandEvent } from "../shared/instanceContextMenu";
+import { runtimeDisplayName } from "../shared/runtimeDisplay";
 
 const { t } = useI18n();
 const connectionStatusLabel = (status: string) => translateStatus(connectionStatusKeys, status, t);
@@ -578,11 +580,13 @@ function packageLabel(instance: InstanceBoardItem) {
 }
 
 function instanceSourceLocation(instance: InstanceBoardItem) {
+  if (isManagedWorkspace(instance)) return t("instances.create.managedWorkspace");
   return instance.source.type === "local-folder" ? instance.source.path : instance.source.url;
 }
 
 const canOpenInstanceSourceFolder = computed(() => Boolean(
   props.instance?.source.type === "local-folder"
+  && !isManagedWorkspace(props.instance)
   && instanceSourceLocation(props.instance)
   && desktopRuntimePathAccess(props.instance) === "desktop-local"
   && canOpenDesktopLocalPath()
@@ -611,7 +615,7 @@ function instanceNodeLabel(instance: InstanceBoardItem) {
 }
 
 function instanceRuntimeLabel(instance: InstanceBoardItem) {
-  return instance.runtime?.name || instance.runtimeId;
+  return instance.runtime ? runtimeDisplayName(instance.runtime, t) : instance.runtimeId;
 }
 
 function instanceRuntimeTooltip(instance: InstanceBoardItem) {

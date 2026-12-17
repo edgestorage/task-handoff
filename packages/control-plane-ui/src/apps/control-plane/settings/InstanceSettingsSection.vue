@@ -57,7 +57,7 @@
             </div>
             <div class="instance-directory-location">
               <span :title="nodeName(instance)"><Server :size="14" aria-hidden="true" /><span>{{ nodeName(instance) }}</span></span>
-              <span v-if="instance.runtime" :title="instance.runtime.name"><Box :size="14" aria-hidden="true" /><span>{{ translateStatus(runtimeTypeKeys, instance.runtime.type, t) }} · {{ instance.runtime.name }}</span></span>
+              <span v-if="instance.runtime" :title="runtimeDisplayName(instance.runtime, t)"><Box :size="14" aria-hidden="true" /><span>{{ translateStatus(runtimeTypeKeys, instance.runtime.type, t) }} · {{ runtimeDisplayName(instance.runtime, t) }}</span></span>
             </div>
             <div class="instance-directory-actions">
               <Badge :variant="instance.connectionStatus === 'online' && instance.node?.connectionEnabled !== false ? 'default' : 'secondary'">{{ instanceStatusBadgeLabel(instance, t) }}</Badge>
@@ -85,6 +85,7 @@ import { instanceStatusBadgeLabel } from "../useInstanceStatus";
 import ControlPlaneInput from "../shared/ControlPlaneInput.vue";
 import ControlPlaneSelect from "../shared/ControlPlaneSelect.vue";
 import ControlPlaneSelectItem from "../shared/ControlPlaneSelectItem.vue";
+import { runtimeDisplayName } from "../shared/runtimeDisplay";
 import { useInstanceSettingsDirectory } from "./useInstanceSettingsDirectory";
 
 const props = defineProps<{
@@ -96,7 +97,7 @@ const props = defineProps<{
 }>();
 const emit = defineEmits<{ openInstanceSettings: [instanceId: string]; retry: [] }>();
 const { t } = useI18n();
-const { search, nodeId, status, runtimeType, nodeName, nodeOptions, statusOptions, runtimeOptions, hasActiveFilters, filteredInstances, clearFilters } = useInstanceSettingsDirectory(() => props.instances, () => props.nodes);
+const { search, nodeId, status, runtimeType, nodeName, nodeOptions, statusOptions, runtimeOptions, hasActiveFilters, filteredInstances, clearFilters } = useInstanceSettingsDirectory(() => props.instances, () => props.nodes, t);
 </script>
 
 <style scoped>

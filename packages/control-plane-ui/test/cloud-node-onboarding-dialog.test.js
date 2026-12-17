@@ -32,7 +32,9 @@ test("cloud node approval is displayed as the step after connecting", () => {
   assert.match(dialog, /<section v-else-if="step === 'approval' && attempt" class="cloud-node-onboarding-section">/);
   assert.match(dialog, /settings\.nodeRelay\.onboardingSteps\.approval/);
   assert.match(dialog, /<template v-else-if="step === 'approval'">\n\s*<Button v-if="attemptCanGoBack" type="button" variant="outline" @click="goBackFromApproval">\n\s*<ArrowLeft :size="14" \/><span>\{\{ t\("common\.actions\.back"\) \}\}<\/span>\n\s*<\/Button>\n\s*<Button type="button" variant="outline" @click="closeDialog">\{\{ t\("common\.actions\.close"\) \}\}<\/Button>/);
-  assert.match(dialog, /\.cloud-node-onboarding-progress \{[\s\S]*?grid-template-columns: repeat\(4, minmax\(0, 1fr\)\);/);
+  assert.match(dialog, /<NodeSetupContent[\s\S]*:steps="steps"[\s\S]*:step="step"/);
+  const steps = dialog.match(/const steps = computed\(\(\) => \[([\s\S]*?)\]\)/)?.[1] || "";
+  assert.deepEqual(Array.from(steps.matchAll(/id: "(\w+)"/g), (match) => match[1]), ["source", "connect", "approval", "complete"]);
   assert.match(dialog, /if \(step\.value === "connect" && attempt\.value\.phase !== "submitting" && attemptHasJoinIdentity\.value\) \{\n    step\.value = "approval";/);
   assert.match(dialog, /attempt\.value\.phase === "complete" \? "complete" : hasJoinIdentity \? "approval" : "connect"/);
   assert.match(dialog, /const hasJoinIdentity = Boolean\(attempt\.value\.nodeHandle \|\| attempt\.value\.trust\)/);

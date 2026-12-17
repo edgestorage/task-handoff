@@ -1418,6 +1418,15 @@ export function deleteNodeRuntime(nodeId: string, runtimeId: string) {
   return deleteApiData<{ deleted: boolean }>(`nodes/${nodeId}/runtimes/${runtimeId}`);
 }
 
+export function listNodeRetainedStorage(nodeId: string) {
+  return getApiData<import('@task-handoff/protocol/control-plane').RetainedStorageSummary[]>(`nodes/${encodeURIComponent(nodeId)}/retained-storage`);
+}
+
+export function manageNodeRetainedStorage(nodeId: string, storageId: string, action: 'restore' | 'cleanup') {
+  return postApiData<{ instanceId: string } | { deleted: true }>(
+    `nodes/${encodeURIComponent(nodeId)}/retained-storage/${encodeURIComponent(storageId)}/${action}`, { confirm: true });
+}
+
 export function listNodeDockerImages(id: string) {
   return getApiData<LocalDockerImage[]>(`nodes/${id}/docker/images`);
 }

@@ -4,7 +4,7 @@ import { ControlledInstanceCreator } from "../src/control-plane/instances/creato
 
 const timestamp = "2026-08-23T00:00:00.000Z";
 
-function fixture(retention, deployedStatus = "deferred") {
+function fixture(retention, deployedStatus = "deferred", workspaceProvisioning) {
   const calls = [];
   const createdInputs = [];
   const payload = {
@@ -101,7 +101,7 @@ function fixture(retention, deployedStatus = "deferred") {
         },
       },
     }),
-    requireRuntime: async () => ({ id: "runtime_one", name: "Docker", type: "docker", capabilities: { requiresImage: false } }),
+    requireRuntime: async () => ({ id: "runtime_one", name: "Docker", type: "docker", capabilities: { requiresImage: false, workspaceProvisioning } }),
     requireLocalFolder: async () => ({
       id: "folder_one",
       nodeId: "node_one",
@@ -128,20 +128,34 @@ function fixture(retention, deployedStatus = "deferred") {
   return { calls, createdInputs, repository, instance, gateway, run };
 }
 
+test("managed creation needs no repository, folder registration or Git credentials; v0.0.74 nodes reject it", async () => {
+  const request = { source: { type: "managed" }, projectId: undefined };
+  const legacy = fixture();
+  await assert.rejects(legacy.run(request), { code: "CAPABILITY_UNAVAILABLE" });
+  assert.deepEqual(legacy.calls, []);
+  const current = fixture(undefined, undefined, { managed: true });
+  await assert.rejects(current.run({ ...request, gitCredentialRetention: "instance-retained" }));
+  await assert.rejects(current.run({ source: request.source }));
+  await current.run(request);
+  assert.deepEqual(current.calls, ["create", "models"]);
+  assert.deepEqual(current.createdInputs[0].source, request.source);
+  assert.equal(current.createdInputs[0].gitWorkspaceProvisioning, undefined);
+});
+
 test("Repository credential defaults to one operation-only provisioning grant without an assignment", async () => {
   const state = fixture(undefined);
   await state.run();
   assert.equal(state.createdInputs[0].gitWorkspaceProvisioning.credentials[0].retention, "operation-only");
   assert.deepEqual(state.createdInputs[0].source.auth, { type: "none" });
   assert.deepEqual(state.createdInputs[0].sourceSnapshot.source.auth, { type: "none" });
-  assert.deepEqual(state.calls, ["remember-provisioning", "create", "models"]);
+  assert.deepEqual(state.calls, ["create", "remember-provisioning", "models"]);
 });
 
 test("operation-only provisioning is reissued on immediate start", async () => {
   const state = fixture("operation-only");
   await state.run({ start: true });
   assert.equal(state.createdInputs[1].gitWorkspaceProvisioning.credentials[0].payload.secret.token, "creation-secret");
-  assert.deepEqual(state.calls, ["remember-provisioning", "create", "models", "start", "forget-provisioning"]);
+  assert.deepEqual(state.calls, ["create", "remember-provisioning", "models", "start", "forget-provisioning"]);
 });
 
 test("invalid historical Repository credential reference fails without a client override", async () => {
@@ -165,25 +179,30 @@ test("retained immediate start resolves from the authorization set instead of re
   assert.equal(state.calls.includes("forget-provisioning"), false);
 });
 
-test("an ambiguous create response reconciles the caller-assigned instance id", async () => {
+test("an ambiguous create response cannot adopt a caller-assigned id or change Git grants", async () => {
   const state = fixture("operation-only");
   state.gateway.createInstance = async () => { state.calls.push("create:response-lost"); throw new Error("response lost"); };
   state.gateway.listInstances = async () => { state.calls.push("list"); return [state.instance]; };
-  const result = await state.run();
-  assert.equal(result.id, state.instance.id);
-  assert.deepEqual(state.calls, ["remember-provisioning", "create:response-lost", "list", "models"]);
+  state.gateway.deleteInstance = async () => state.calls.push("delete");
+  await assert.rejects(state.run(), { code: "INSTANCE_CREATE_UNCONFIRMED" });
+  assert.deepEqual(state.calls, ["create:response-lost"]);
 });
 
-test("uncertain create compensation is reported and preserves the operation intent", async () => {
+test("a rejected create never compensates or assigns an existing instance", async () => {
   const state = fixture("operation-only");
-  state.gateway.createInstance = async () => { throw new Error("response lost"); };
-  state.gateway.listInstances = async () => { throw new Error("node unavailable"); };
-  state.gateway.deleteInstance = async () => ({ completed: false });
-  await assert.rejects(
-    () => state.run(),
-    (error) => error.code === "INSTANCE_CREATE_COMPENSATION_REQUIRED",
-  );
-  assert.equal(state.calls.includes("forget-provisioning"), false);
+  state.gateway.createInstance = async () => { throw Object.assign(new Error("duplicate"), { statusCode: 409 }); };
+  state.gateway.listInstances = async () => [state.instance];
+  state.gateway.deleteInstance = async () => state.calls.push("delete");
+  await assert.rejects(state.run(), { statusCode: 409 });
+  assert.deepEqual(state.calls, []);
+});
+
+test("configuration failure after creation never authorizes volume deletion", async () => {
+  const state = fixture("operation-only");
+  state.gateway.assignInstanceModels = async () => { throw new Error("model unavailable"); };
+  state.gateway.deleteInstance = async () => state.calls.push("delete");
+  await assert.rejects(state.run(), /model unavailable/);
+  assert.deepEqual(state.calls, ["create", "remember-provisioning"]);
 });
 
 test("a lost retained payload response still triggers payload cleanup", async () => {

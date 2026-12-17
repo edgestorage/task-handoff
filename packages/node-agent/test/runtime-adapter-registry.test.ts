@@ -92,6 +92,26 @@ test("registering a new member makes it dispatchable without touching the regist
   assert.deepEqual(registry.types(), ["wsl"]);
 });
 
+test("sandbox profiles isolate routing and workspace authority without adding a public provider type", async () => {
+  const registry = new RuntimeAdapterRegistry();
+  const first = { ...RUNTIME, id: "runtime_first", type: "kubernetes" as const };
+  const second = { ...first, id: "runtime_second" };
+  const durable = fakeAdapter({ workspaceProvisioning: () => ({ managed: true, git: false, localFolder: false }) });
+  const ephemeral = fakeAdapter();
+  registry.bind(first, durable).bind(second, ephemeral);
+  assert.equal(registry.forRuntime(first), durable);
+  assert.equal(registry.forRuntime(second), ephemeral);
+  assert.deepEqual(registry.projectRuntime(first).capabilities.workspaceProvisioning, { managed: true, git: false, localFolder: false });
+  assert.deepEqual(registry.projectRuntime(second).capabilities.workspaceProvisioning, { managed: false, git: false, localFolder: false });
+  assert.throws(() => registry.bind(first, ephemeral));
+  assert.throws(() => registry.register(first.type, ephemeral));
+  registry.register("docker", fakeAdapter());
+  for (const other of [{ ...first, nodeId: "another_node" }, { ...first, id: "not_bound" }, { ...first, type: "docker" as const }]) {
+    assert.throws(() => registry.forRuntime(other), { code: "NODE_RUNTIME_TYPE_UNSUPPORTED" });
+    assert.deepEqual(registry.projectRuntime(other).capabilities.workspaceProvisioning, { managed: false, git: false, localFolder: false });
+  }
+});
+
 test("shared adapter contracts are re-exported, not redefined, in implementation files", () => {
   const runtimesDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../src/runtimes");
   const sharedNames = ["ExecutorContext", "ExecutorStartResult", "RuntimeLiveness", "RuntimeAdapter", "ManagedRuntimeAdapter"];

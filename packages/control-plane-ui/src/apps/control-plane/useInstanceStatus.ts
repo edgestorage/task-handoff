@@ -1,3 +1,4 @@
+import { isManagedWorkspace } from "@task-handoff/protocol/control-plane";
 import type { InstanceBoardItem } from "../../api/types";
 import { controlledInstanceAcceptsTraffic } from "@task-handoff/protocol/control-plane";
 import type { InstanceAction } from "./useInstanceActions";
@@ -293,6 +294,7 @@ export function projectSourceLabel(project: { source: { type: string; path?: str
 }
 
 export function instanceSourceLabel(instance: InstanceBoardItem, t: Translate) {
+  if (isManagedWorkspace(instance)) return t("instances.create.managedWorkspace");
   if (instance.project?.name || instance.projectId) {
     return instance.project?.name || instance.projectId || t("instances.lifecycle.source");
   }

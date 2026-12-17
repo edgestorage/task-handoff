@@ -4,6 +4,9 @@ import type { errors as englishErrors } from "../en-US/errors.ts";
 export const errors = {
   unknown: "发生了未知错误。",
   HTTP_ERROR: "请求失败。",
+  DOCKER_LOCAL_DAEMON_REQUIRED: "请将节点代理的 Docker 连接切换到同一台设备上的 Docker 服务。",
+  DOCKER_MOUNT_PROBE_UNAVAILABLE: "验证目录共享需要本地镜像。请先在该节点拉取一个 Docker 镜像，再重试。",
+  DOCKER_MOUNTS_UNAVAILABLE: "无法验证 Docker 挂载。请检查节点代理的配置、启动文件和通信目录是否已共享给 Docker。",
   VALIDATION_ERROR: "提交的数据不符合要求。",
   NOT_FOUND: "未找到请求的资源。",
   UNAUTHORIZED: "需要先登录。",

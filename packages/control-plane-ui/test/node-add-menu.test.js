@@ -36,7 +36,8 @@ test("node creation actions live in the Add node menu", () => {
   assert.ok(addMenu.indexOf("settings.nodeOnboarding.title") < addMenu.indexOf("settings.nodeRegistry.addLocal"));
   assert.ok(addMenu.indexOf("settings.nodeOnboarding.title") < addMenu.indexOf("settings.nodeRelay.onboardingTitle"));
   assert.ok(addMenu.indexOf("settings.nodeRelay.onboardingTitle") < addMenu.indexOf("settings.nodeRegistry.addLocal"));
-  assert.match(addMenu, /settings\.nodeRegistry\.installScript[\s\S]*<\/DropdownMenuItem>\s*<\/DropdownMenuContent>$/);
+  assert.match(addMenu, /<ScrollArea class="node-add-menu-scroll" :horizontal="false">[\s\S]*settings\.nodeRegistry\.installScript[\s\S]*<\/DropdownMenuItem>\s*<\/ScrollArea>\s*<\/DropdownMenuContent>$/);
+  assert.match(settings, /\.node-add-menu-item small\) \{[^}]*white-space: normal;/);
   assert.match(settings, /<CloudNodeOnboardingDialog[\s\S]*@open-cloud-settings="openCloudSettingsFromOnboarding"/);
   assert.match(settings, /@open-cloud-node-wizard="openCloudNodeWizardFromOnboarding"/);
   assert.match(settings, /:cloud-node-enabled="isFeatureEnabled\('officialAccount'\) && canManageSettings"/);

@@ -90,7 +90,7 @@ function gitContext(overrides: {
     project: {
       id: "proj_1",
       source: overrides.source ?? { type: "git", url: "https://example.com/x.git", ref: { type: "branch", name: "main" }, clone: { depth: 1 } },
-      workspacePolicy: { path: "/workspace", mode: "git-clone", readOnly: false },
+      workspacePolicy: { path: "/workspace", mode: overrides.source?.type === "local-folder" ? "local-bind" : "git-clone", readOnly: false },
     },
     image: { id: "img_localhost", tag: "local" },
     node: { id: "node_1" },
@@ -143,6 +143,12 @@ test("stop stops the unit, releases the session and terminates the distro", asyn
   const order = executor.calls.map((call) => call.kind);
   assert.ok(executor.calls.some((call) => call.kind === "systemctl" && call.args?.[0] === "stop"));
   assert.ok(order.indexOf("releaseSession") < order.indexOf("terminate"));
+});
+
+test("retention never stops or unregisters an existing distribution", async () => {
+  const executor = fakeExecutor({ distroExists: true });
+  await assert.rejects(makeLifecycle(executor).delete(gitContext(), { deleteVolumes: false }), { code: "WSL_STORAGE_RETENTION_UNSUPPORTED" });
+  assert.deepEqual(executor.calls, []);
 });
 
 test("delete unregisters an owned distro and reports deleted volumes", async () => {
@@ -259,6 +265,16 @@ test("probe failures are retried before a candidate is written off", async () =>
   });
   assert.equal(await lifecycle.nodeAgentUrl(gitContext(), "th-wsl-inst_a"), "http://127.0.0.1:8091");
   assert.equal(attempts, 2);
+});
+
+test("independent workspaces stay inside the WSL distro", async () => {
+  const executor = fakeExecutor();
+  const context = gitContext({ source: { type: "local-folder", path: "/workspace" } });
+  context.project.workspacePolicy.mode = "persistent-volume";
+  const result = await makeLifecycle(executor).start(context);
+  assert.equal(result.workspace?.mode, "persistent-volume");
+  assert.equal(result.workspace?.path, "/workspace");
+  assert.ok(!executor.calls.some((call) => call.args?.join(" ").includes("ln -sfn")));
 });
 
 test("local-folder workspaces map to drvfs symlinks and reject unmappable paths", async () => {

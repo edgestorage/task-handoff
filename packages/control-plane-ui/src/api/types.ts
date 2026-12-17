@@ -1199,7 +1199,7 @@ export type InstanceBoardPayload = {
 export type CreateControlledInstanceInput = {
   name?: string;
   projectId?: string;
-  source?: ProjectSource;
+  source?: ProjectSource | { type: "managed" };
   sourceSnapshot?: Record<string, unknown>;
   imageSelection?: ImageSelection;
   environmentSource?: EnvironmentSource;

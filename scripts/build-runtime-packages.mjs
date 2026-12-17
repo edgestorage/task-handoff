@@ -9,7 +9,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { Command, Option } from "commander";
 import { list } from "tar";
 import { gitHelperAssets } from "./runtime-git-helper.mjs";
-import { runtimePackages, resolveControlledInstanceImplementation } from "../runtime-packages.config.mjs";
+import { runtimePackages, resolveControlledInstanceImplementation, selectRuntimePackages } from "../runtime-packages.config.mjs";
 import { resolveManagedAppVersions } from "./managed-app-versions.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -27,7 +27,7 @@ const options = new Command()
   .opts();
 const target = options.target;
 const shouldPack = options.pack;
-const selected = target ? Object.keys(runtimePackages).filter((name) => name === target) : Object.keys(runtimePackages);
+const selected = selectRuntimePackages(target);
 const controlledInstanceImplementation = resolveControlledInstanceImplementation();
 const buildEnvironment = {
   ...process.env,
@@ -80,6 +80,7 @@ function requiredAssetPaths(name) {
   const definition = runtimePackages[name];
   const assets = (definition.assets || []).filter((asset) => !asset.executable).map((asset) => asset.target);
   if (name === "node-agent") assets.push("assistant-profile/profile.json");
+  if (definition.bundledKubernetesInstallation && fs.existsSync(path.join(root, "release", "npm", name, "installation.json"))) assets.push("installation.json");
   if (name !== "node-agent" || !resolveFeatureFlags().builtinProjects) return assets;
   const source = path.join(root, "builtin-projects");
   const manifests = fs.existsSync(source)

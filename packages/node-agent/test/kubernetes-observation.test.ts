@@ -19,10 +19,14 @@ test('init, image and scheduling failures expose actionable fixed diagnostics wi
 test('orphan diagnostics distinguish known records, retained claims and other Agent identities', () => {
   const owner = { nodeId: 'node_test', runtimeId: 'runtime_test' };
   const object = (instanceId: string, nodeId = owner.nodeId) => ({ kind: 'PersistentVolumeClaim',
-    metadata: { name: instanceId, labels: resourceLabels({ ...owner, nodeId, instanceId }, 'storage') } });
+    metadata: { name: instanceId, uid: `uid-${instanceId}`, labels: resourceLabels({ ...owner, nodeId, instanceId }, 'storage') } });
   const known = object('inst_legacy.UPPER+opaque'), retained = object('inst_retained'), foreign = object('inst_foreign', 'node_other');
   const objects = [known, retained, foreign];
   const before = structuredClone(objects);
   assert.deepEqual(orphanedResources(objects, { ...owner, instanceIds: ['inst_legacy.UPPER+opaque'] }), [retained]);
+  const ledger = { ...owner, instanceIds: [known.metadata.name], trackedClaimUids: new Set([retained.metadata.uid]) };
+  assert.deepEqual(orphanedResources(objects, ledger), []);
+  const replacement = { ...retained, metadata: { ...retained.metadata, uid: 'replacement' } };
+  assert.deepEqual(orphanedResources([replacement], ledger), [replacement]);
   assert.deepEqual(objects, before, 'diagnosis must not adopt or mutate resources');
 });

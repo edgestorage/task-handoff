@@ -116,7 +116,7 @@ async function main() {
     { env: { ...process.env, TASK_HANDOFF_INSTANCE_RUNTIME_ROOT: runtime }, encoding: "utf8", maxBuffer: 32768 });
   if (install.status !== 0) throw new Error("Bundled runtime could not be installed or verified.");
   reportStage("workspace");
-  await initializeWorkspace(uid, gid);
+  if (process.env.TASK_HANDOFF_WORKSPACE_MODE !== "persistent-volume") await initializeWorkspace(uid, gid);
   reportStage("ready");
 }
 

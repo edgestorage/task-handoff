@@ -14,7 +14,8 @@ const WebSocket = require("ws");
 const { z } = require("zod");
 
 const { createControlPlaneApp, initializeControlPlaneCredentials, replaceControlPlaneCredentials, routeAuthorization } = require("../packages/control-plane/src/server.ts");
-const { connectReverseTunnel, createNodeAgentApp, createReverseTunnelManager, listenNodeAgentContainerIpcServer, listenNodeAgentIpcServer, mergeRuntimeLifecycleResult, nodeAgentContainerIpcPath, NodeAgentExternalListenerManager, requestRuntimeAppSessionDrain, resolvedDockerImageUpdatePatch, runtimeVersionStateForActual, syncControlledInstanceNodeAgentConnection } = require("../packages/node-agent/src/index.ts");
+const { connectReverseTunnel, createNodeAgentApp: createAgent, createReverseTunnelManager, listenNodeAgentContainerIpcServer, listenNodeAgentIpcServer, mergeRuntimeLifecycleResult, nodeAgentContainerIpcPath, NodeAgentExternalListenerManager, requestRuntimeAppSessionDrain, resolvedDockerImageUpdatePatch, runtimeVersionStateForActual, syncControlledInstanceNodeAgentConnection } = require("../packages/node-agent/src/index.ts");
+const createNodeAgentApp = require('./docker-mount-fixture.js').withDockerMountFixture(createAgent);
 const { ControlPlaneChatGatewayRuntime, aiSessionDeliveryText, createDingdingStreamClient } = require("../packages/control-plane/src/chat-gateway.ts");
 const { ControlledInstanceGateway } = require("../packages/control-plane/src/control-plane/instances/gateway.ts");
 const { parseDingdingCardEvent, sendDingdingActionsCard } = require("../packages/control-plane/src/control-plane/chat/adapters/dingding.ts");

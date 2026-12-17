@@ -1,16 +1,13 @@
 <template>
   <Dialog :open="true" @update:open="requestClose">
-    <DialogContent class="new-instance-modal" style="width: min(900px, calc(100vw - 36px)); max-width: calc(100vw - 36px)" :aria-busy="creating">
-      <DialogDescription class="sr-only">{{ t("instances.create.description") }}</DialogDescription>
+    <DialogContent class="new-instance-modal" :aria-busy="creating">
       <div class="modal-head">
-        <div>
-          <span>{{ t("instances.create.eyebrow") }}</span>
-          <DialogTitle>{{ t("instances.create.title") }}</DialogTitle>
-        </div>
+        <DialogTitle class="text-base tracking-normal">{{ t("instances.create.title") }}</DialogTitle>
+        <DialogDescription class="sr-only">{{ t("instances.create.description") }}</DialogDescription>
         <DialogClose as-child>
-          <button type="button" class="panel-close" :aria-label="t('instances.create.close')" :disabled="creating">
-            <X :size="16" />
-          </button>
+          <Button type="button" variant="ghost" size="icon-sm" class="panel-close" :aria-label="t('instances.create.close')" :disabled="creating">
+            <X :size="16" aria-hidden="true" />
+          </Button>
         </DialogClose>
       </div>
 
@@ -18,50 +15,28 @@
         <fieldset class="new-instance-fields" :disabled="creating">
           <div class="wizard-layout">
             <nav class="wizard-steps" :aria-label="t('instances.create.stepsLabel')">
-              <button v-for="item in wizardSteps" :key="item.id" type="button" :class="{ active: step === item.id, complete: stepIndex(item.id) < activeStepIndex }" @click="goToStep(item.id)">
-                <span>{{ stepIndex(item.id) + 1 }}</span>
-                <strong>{{ item.label }}</strong>
+              <button
+                v-for="(item, index) in wizardSteps"
+                :key="item.id"
+                type="button"
+                :class="{ complete: index < activeStepIndex }"
+                :aria-current="step === item.id ? 'step' : undefined"
+                :disabled="index > activeStepIndex && !canContinue"
+                @click="goToStep(item.id)"
+              >
+                <span class="step-marker" aria-hidden="true">
+                  <Check v-if="index < activeStepIndex" :size="13" />
+                  <template v-else>{{ index + 1 }}</template>
+                </span>
+                {{ item.label }}
               </button>
             </nav>
 
             <ScrollArea class="wizard-panel-scroll" :horizontal="false">
               <div class="wizard-panel">
-                <SourceStep
-                  v-if="step === 'source'"
-                  v-model:new-project-open="newProjectOpen"
-                  :can-browse-project-folder="canBrowseProjectFolder"
-                  :can-create-project="canCreateProject"
-                  :can-manage-secrets="canManageSecrets"
-                  :can-select-local-folder="canSelectLocalFolder"
-                  :choose-folder-value="chooseFolderValue"
-                  :creating-local-folder="creatingLocalFolder"
-                  :creating-project="creatingProject"
-                  :loading-node-folder-tree="loadingNodeFolderTree"
-                  :local-folder-select-value="localFolderSelectValue"
-                  :local-folders="localFolders.data.value || []"
-                  :local-path-open="localPathOpen"
-                  :local-path-placeholder="localPathPlaceholder"
-                  :git-credentials="gitCredentials.data.value || []"
-                  :new-project="newProject"
-                  :node-folder-tree-error="nodeFolderTreeError"
-                  :node-folder-tree-rows="nodeFolderTreeRows"
-                  :nodes="nodes.data.value || []"
-                  :project-create-error="projectCreateError"
-                  :projects="workspaceProjects"
-                  :show-node-folder-tree="showNodeFolderTree"
-                  :source-draft="sourceDraft"
-                  :workspace-ready="workspaceRuntimes.length > 0"
-                  @choose-project-folder-path="chooseProjectFolderPath"
-                  @create-project="createQuickProject"
-                  @load-node-folder-roots="loadNodeFolderRoots"
-                  @select-local-folder="selectLocalFolder"
-                  @select-node-folder-path="selectNodeFolderPath"
-                  @select-source-mode="selectSourceMode"
-                  @set-local-folder-path="setLocalFolderPath"
-                />
-
                 <RuntimeStep
-                  v-else
+                  :step="step"
+                  :nodes="nodes.data.value || []"
                   v-model:new-image-open="newImageOpen"
                   :can-create-image="canCreateImage"
                   :can-retain-git-credential="canManageSecrets"
@@ -84,11 +59,43 @@
                   :selected-runtime="selectedRuntime"
                   :selected-runtime-requires-image="selectedRuntimeRequiresImage"
                   :selected-node-platform="dockerRuntimeCheck.platform || selectedNodePlatform"
-                  :source-summary="sourceSummary"
                   @check-docker-runtime="checkSelectedDockerRuntime"
                   @create-image="createQuickImage"
                   @open-model-settings="$emit('open-model-settings')"
-                />
+                >
+                  <SourceStep
+                    v-model:new-project-open="newProjectOpen"
+                    :can-browse-project-folder="canBrowseProjectFolder"
+                    :can-create-project="canCreateProject"
+                    :can-manage-secrets="canManageSecrets"
+                    :can-select-local-folder="canSelectLocalFolder"
+                    :choose-folder-value="chooseFolderValue"
+                    :creating-local-folder="creatingLocalFolder"
+                    :creating-project="creatingProject"
+                    :loading-node-folder-tree="loadingNodeFolderTree"
+                    :local-folder-select-value="localFolderSelectValue"
+                    :local-folders="localFolders.data.value || []"
+                    :local-path-open="localPathOpen"
+                    :local-path-placeholder="localPathPlaceholder"
+                    :git-credentials="gitCredentials.data.value || []"
+                    :new-project="newProject"
+                    :node-folder-tree-error="nodeFolderTreeError"
+                    :node-folder-tree-rows="nodeFolderTreeRows"
+                    :project-create-error="projectCreateError"
+                    :projects="workspaceProjects"
+                    :show-node-folder-tree="showNodeFolderTree"
+                    :source-draft="sourceDraft"
+                    :can-select-managed="workspaceOptions.managed"
+                    :can-select-git="workspaceOptions.git"
+                    @choose-project-folder-path="chooseProjectFolderPath"
+                    @create-project="createQuickProject"
+                    @load-node-folder-roots="loadNodeFolderRoots"
+                    @select-local-folder="selectLocalFolder"
+                    @select-node-folder-path="selectNodeFolderPath"
+                    @select-source-mode="selectSourceMode"
+                    @set-local-folder-path="setLocalFolderPath"
+                  />
+                </RuntimeStep>
               </div>
             </ScrollArea>
           </div>
@@ -96,11 +103,11 @@
       </div>
 
       <div class="modal-actions">
-        <span v-if="currentBlockedReason" class="create-blocked-reason">{{ currentBlockedReason }}</span>
-        <Button variant="outline" size="sm" :disabled="creating" @click="step === 'source' ? $emit('close') : previousStep()">{{ step === "source" ? t("instances.create.cancel") : t("instances.create.back") }}</Button>
-        <Button v-if="step === 'source'" size="sm" :disabled="!canContinue || creating" @click="nextStep">
-          <ArrowRight :size="15" />
+        <span v-if="currentBlockedReason" class="create-blocked-reason" role="status">{{ currentBlockedReason }}</span>
+        <Button variant="outline" size="sm" :disabled="creating" @click="step === 'runtime' ? $emit('close') : previousStep()">{{ step === "runtime" ? t("instances.create.cancel") : t("instances.create.back") }}</Button>
+        <Button v-if="step === 'runtime'" size="sm" :disabled="!canContinue || creating" @click="nextStep">
           <span>{{ t("instances.create.continue") }}</span>
+          <ArrowRight :size="15" aria-hidden="true" />
         </Button>
         <Button v-else size="sm" :disabled="!canCreateInstance || creating" :aria-label="t(creating ? 'instances.create.creating' : 'instances.create.create')" @click="createInstance">
           <LoaderCircle v-if="creating" class="animate-spin motion-reduce:animate-none" :size="15" />
@@ -113,17 +120,16 @@
 </template>
 
 <script setup lang="ts">
-import { supportsNodeRuntimeOperation } from "@task-handoff/protocol/control-plane";
-import { computed, nextTick, reactive, ref, watch } from "vue";
+import { runtimeWorkspaceCapabilities, supportsNodeRuntimeOperation } from "@task-handoff/protocol/control-plane";
+import { computed, reactive, ref, watch } from "vue";
 import { useQueryClient } from "@tanstack/vue-query";
-import { ArrowRight, LoaderCircle, Plus, X } from "@lucide/vue";
+import { ArrowRight, Check, LoaderCircle, Plus, X } from "@lucide/vue";
 import { useI18n } from "vue-i18n";
 import { supportsNodeGitWorkspaceProvisioning, supportsNodeManagedGitCredentialRegistry } from "@task-handoff/protocol/control-plane";
 import { translateApiError } from "../../i18n/apiError";
-import { checkNodeRuntime, createControlledInstance, createImage, createProject, listNodeFolderTree, startControlledInstance, useAuthSessionQuery, useCurrentAccessQuery, useEnvironmentTemplatesQuery, useGitCredentialsQuery, useImageOptionsQuery, useModelsQuery, useNodeImageAvailabilityQuery, useNodeLocalFoldersQuery, useNodeRuntimesPayloadQuery, useNodesQuery, useProjectsQuery } from "../../api/queries";
-import { nodeLocalFolderDisplayName } from "./nodePath";
+import { checkNodeRuntime, createControlledInstance, createImage, createProject, listNodeFolderTree, useAuthSessionQuery, useCurrentAccessQuery, useEnvironmentTemplatesQuery, useGitCredentialsQuery, useImageOptionsQuery, useModelsQuery, useNodeImageAvailabilityQuery, useNodeLocalFoldersQuery, useNodeRuntimesPayloadQuery, useNodesQuery, useProjectsQuery } from "../../api/queries";
 import { controlPlaneQueryKeys } from "../../api/queryKeys.ts";
-import type { CreateControlledInstanceResult, InstanceBoardItem, NodeRuntime, ProjectSource } from "../../api/types";
+import type { CreateControlledInstanceResult, InstanceBoardItem } from "../../api/types";
 import { Button } from "../../components/ui/button";
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle } from "../../components/ui/dialog";
 import { ScrollArea } from "../../components/ui/scroll-area";
@@ -137,7 +143,7 @@ import { nodeFolderSelectionMode, nodePathName } from "./nodePath";
 import { useNodeFolderBrowser } from "./useNodeFolderBrowser";
 import { showControlPlaneToast } from "./useControlPlaneToasts";
 
-const { locale, t } = useI18n();
+const { t } = useI18n();
 
 const emit = defineEmits<{
   close: [];
@@ -150,8 +156,8 @@ const props = defineProps<{
 }>();
 
 const wizardSteps = computed<Array<{ id: WizardStep; label: string }>>(() => [
-  { id: "source", label: t("instances.create.workspace") },
   { id: "runtime", label: t("instances.create.runtime") },
+  { id: "source", label: t("instances.create.configuration") },
 ]);
 const chooseFolderValue = "__choose_folder__";
 const CONTROL_PLANE_LOCAL_NODE_LABEL = "task-handoff.control-plane.local";
@@ -166,7 +172,7 @@ const imageOptions = useImageOptionsQuery();
 const nodes = useNodesQuery();
 const nodeRuntimes = useNodeRuntimesPayloadQuery();
 
-const step = ref<WizardStep>("source");
+const step = ref<WizardStep>("runtime");
 const newProjectOpen = ref(false);
 const newImageOpen = ref(false);
 const projectCreateError = ref("");
@@ -191,9 +197,8 @@ const dockerRuntimeCheck = reactive<{ key: string; state: DockerRuntimeCheckStat
 });
 
 const sourceDraft = reactive<SourceDraft>({
-  mode: "local-folder" as SourceMode,
+  mode: "managed",
   projectId: "",
-  nodeId: "",
   localFolderId: "",
   localPath: "",
 });
@@ -221,7 +226,6 @@ const imageAvailability = useNodeImageAvailabilityQuery(() => runtimeDraft.nodeI
 const environmentTemplates = useEnvironmentTemplatesQuery(() => runtimeDraft.nodeId);
 const instanceDraft = reactive<InstanceDraft>({
   name: "",
-  autoImportAgentConfigs: false,
   modelEntityIds: [],
   retainGitCredential: false,
 });
@@ -235,14 +239,17 @@ const newImage = reactive<NewImageDraft>({
   reference: "",
 });
 const activeStepIndex = computed(() => stepIndex(step.value));
-const workspaceRuntimes = computed(() => (nodeRuntimes.data.value?.data || []).filter((runtime) => runtime.nodeId === sourceDraft.nodeId));
-const canSelectLocalFolder = computed(() => workspaceRuntimes.value.some((runtime) => supportsWorkspaceSource(runtime, "local-folder")));
-const workspaceProjects = computed(() => (projects.data.value || []).filter((project) =>
-  workspaceRuntimes.value.some((runtime) => supportsWorkspaceSource(runtime, project.source.type)),
-));
-const selectedProject = computed(() => workspaceProjects.value.find((project) => project.id === sourceDraft.projectId));
-const workspaceSourceType = computed(() => sourceDraft.mode === "local-folder" ? "local-folder" : selectedProject.value?.source.type);
-const localFolders = useNodeLocalFoldersQuery(() => sourceDraft.nodeId, canSelectLocalFolder);
+const workspaceRuntimes = computed(() => (nodeRuntimes.data.value?.data || []).filter((runtime) => runtime.nodeId === runtimeDraft.nodeId));
+const selectedRuntime = computed(() => workspaceRuntimes.value.find((runtime) => runtime.id === runtimeDraft.runtimeId));
+const workspaceOptions = computed(() => selectedRuntime.value
+  ? runtimeWorkspaceCapabilities(selectedRuntime.value)
+  : { managed: false, localFolder: false, git: false });
+const canSelectLocalFolder = computed(() => workspaceOptions.value.localFolder);
+const workspaceProjects = computed(() => workspaceOptions.value.git
+  ? (projects.data.value || []).filter((project) => project.source.type !== "local-folder") : []);
+const selectedProject = computed(() => sourceDraft.mode === "project"
+  ? workspaceProjects.value.find((project) => project.id === sourceDraft.projectId) : undefined);
+const localFolders = useNodeLocalFoldersQuery(() => runtimeDraft.nodeId, computed(() => canSelectLocalFolder.value && sourceDraft.mode === "local-folder"));
 const gitCredentials = useGitCredentialsQuery(computed(() => sourceDraft.mode === "project" && canManageSecrets.value));
 const selectedProjectGitCredentialId = computed(() => selectedProject.value?.source.type === "git-repository"
   ? selectedProject.value.source.auth?.secretId || ""
@@ -252,25 +259,22 @@ const selectedProjectGitCredential = computed(() => (gitCredentials.data.value |
 watch(() => selectedProject.value?.id, () => {
   instanceDraft.retainGitCredential = false;
 });
-const selectedWorkspaceNode = computed(() => (nodes.data.value || []).find((node) => node.id === sourceDraft.nodeId));
+const selectedNode = computed(() => (nodes.data.value || []).find((node) => node.id === runtimeDraft.nodeId));
 const selectedLocalFolder = computed(() => (localFolders.data.value || []).find((folder) => folder.id === sourceDraft.localFolderId));
 const localFolderPath = computed(() => sourceDraft.localPath.trim());
 const localFolderSelectValue = computed(() => (localPathOpen.value || localFolderPath.value ? chooseFolderValue : sourceDraft.localFolderId));
-const selectedWorkspaceNodeIsControlPlaneLocal = computed(() => selectedWorkspaceNode.value?.labels[CONTROL_PLANE_LOCAL_NODE_LABEL] === "true");
+const selectedWorkspaceNodeIsControlPlaneLocal = computed(() => selectedNode.value?.labels[CONTROL_PLANE_LOCAL_NODE_LABEL] === "true");
 const folderSelectionMode = computed(() => nodeFolderSelectionMode(selectedWorkspaceNodeIsControlPlaneLocal.value, Boolean(props.chooseProjectFolder)));
 const canBrowseProjectFolder = computed(() => folderSelectionMode.value === "native");
-const showNodeFolderTree = computed(() => sourceDraft.mode === "local-folder" && localPathOpen.value && Boolean(sourceDraft.nodeId) && folderSelectionMode.value === "node");
+const showNodeFolderTree = computed(() => sourceDraft.mode === "local-folder" && localPathOpen.value && Boolean(runtimeDraft.nodeId) && folderSelectionMode.value === "node");
 const localPathPlaceholder = computed(() => (folderSelectionMode.value === "native" ? "/Users/me/project" : "/path/to/project/on-node"));
-const runtimesForSelectedNode = computed(() => workspaceRuntimes.value.filter((runtime) => supportsWorkspaceSource(runtime, workspaceSourceType.value)));
-const selectedNode = computed(() => (nodes.data.value || []).find((node) => node.id === runtimeDraft.nodeId));
+const runtimesForSelectedNode = workspaceRuntimes;
 const selectedNodePlatform = computed(() => nodePlatform(selectedNode.value));
 const controlPlaneDefaultNodeId = computed(() => {
   const items = nodes.data.value || [];
   return items.find((node) => node.labels[CONTROL_PLANE_LOCAL_NODE_LABEL] === "true")?.id || items[0]?.id || "";
 });
-const workspaceNodeId = computed(() => sourceDraft.nodeId || controlPlaneDefaultNodeId.value);
-const workspaceNodeName = computed(() => (nodes.data.value || []).find((node) => node.id === workspaceNodeId.value)?.name || "");
-const selectedRuntime = computed(() => workspaceRuntimes.value.find((runtime) => runtime.id === runtimeDraft.runtimeId));
+const workspaceNodeName = computed(() => selectedNode.value?.name || "");
 const selectedImageOption = computed(() => (imageOptions.data.value || []).find((image) => image.id === runtimeDraft.imageId));
 const selectedNodeAgentCapabilities = computed(() => {
   const agent = selectedNode.value?.capabilities.agent;
@@ -306,46 +310,30 @@ const selectedRuntimeRequiresImage = computed(() => {
   const requiresImage = selectedRuntime.value.capabilities.requiresImage;
   return typeof requiresImage === "boolean" ? requiresImage : selectedRuntime.value.type !== "local";
 });
-const sourceSummary = computed(() => {
-  if (sourceDraft.mode === "project") {
-    return selectedProject.value?.name || t("instances.create.repository");
-  }
-  if (selectedLocalFolder.value) {
-    return nodeLocalFolderDisplayName(selectedLocalFolder.value, locale.value as string);
-  }
-  return localFolderPath.value || t("instances.create.localFolder");
-});
 const sourceBlockedReason = computed(() => {
-  if (!sourceDraft.nodeId) {
-    return t("instances.create.blocked.node");
+  if (sourceDraft.mode === "managed" && workspaceOptions.value.managed) return "";
+  if (sourceDraft.mode === "project" && workspaceOptions.value.git) {
+    return selectedProject.value && !newProjectOpen.value ? "" : t("instances.create.blocked.repository");
   }
-  if (!workspaceRuntimes.value.length) {
-    const phase = nodeRuntimes.data.value?.meta?.nodeStates?.find((state) => state.nodeId === sourceDraft.nodeId)?.phase;
-    const loading = nodeRuntimes.isFetching.value || phase === "uninitialized" || phase === "loading";
-    return t(loading ? "instances.create.blocked.loadingRuntimes" : "instances.create.blocked.noNodeRuntimes");
+  if (sourceDraft.mode === "local-folder" && canSelectLocalFolder.value) {
+    return selectedLocalFolder.value || localFolderPath.value ? "" : t("instances.create.blocked.localFolder");
   }
-  if (sourceDraft.mode === "project") {
-    return selectedProject.value ? "" : t("instances.create.blocked.repository");
-  }
-  if (!canSelectLocalFolder.value) {
-    return t("instances.create.blocked.kubernetesWorkspace");
-  }
-  if (!sourceDraft.localFolderId && !localFolderPath.value) {
-    return t("instances.create.blocked.localFolder");
-  }
-  return "";
+  return t("instances.create.blocked.workspaceUnavailable");
 });
 const runtimeBlockedReason = computed(() => {
-  if (!runtimeDraft.nodeId) {
-    return t("instances.create.blocked.workspaceNode");
+  if (!runtimeDraft.nodeId) return t("instances.create.blocked.node");
+  if (!workspaceRuntimes.value.length) {
+    const phase = nodeRuntimes.data.value?.meta?.nodeStates?.find((state) => state.nodeId === runtimeDraft.nodeId)?.phase;
+    const loading = nodeRuntimes.isFetching.value || phase === "uninitialized" || phase === "loading";
+    return t(loading ? "instances.create.blocked.loadingRuntimes" : "instances.create.blocked.noNodeRuntimes");
   }
   const runtime = selectedRuntime.value;
   if (!runtime) {
     return t("instances.create.blocked.runtime");
   }
+  if (!Object.values(workspaceOptions.value).some(Boolean)) return t("instances.create.blocked.workspaceUnavailable");
   if (runtime.type === "kubernetes") {
     if (!supportsNodeRuntimeOperation(selectedNodeAgentCapabilities.value, runtime, "create")) return t("instances.create.blocked.kubernetesUnavailable");
-    if (!supportsWorkspaceSource(runtime, workspaceSourceType.value)) return t("instances.create.blocked.kubernetesWorkspace");
     if (runtimeDraft.environmentSourceType === "template") return t("instances.create.blocked.kubernetesEnvironment");
   }
   if (runtime.type === "docker") {
@@ -364,25 +352,28 @@ const runtimeBlockedReason = computed(() => {
   }
   return "";
 });
-const currentBlockedReason = computed(() => sourceBlockedReason.value || (step.value === "runtime" ? runtimeBlockedReason.value : ""));
+const currentBlockedReason = computed(() => runtimeBlockedReason.value || (step.value === "source" ? sourceBlockedReason.value : ""));
 const canContinue = computed(() => !currentBlockedReason.value);
 const canCreateInstance = computed(() => !sourceBlockedReason.value && !runtimeBlockedReason.value);
 const canCreateProject = computed(() => Boolean(newProject.name.trim() && newProject.url.trim()));
 const canCreateImage = computed(() => Boolean(newImage.name.trim() && newImage.reference.trim()));
 
 watch(
-  [workspaceProjects, workspaceRuntimes],
-  ([projectItems, runtimes]) => {
-    if (!runtimes.length) return;
-    if (!canSelectLocalFolder.value && sourceDraft.mode === "local-folder") {
-      selectSourceMode("project");
-    }
-    if (sourceDraft.projectId && !projectItems.some((project) => project.id === sourceDraft.projectId)) {
+  [() => runtimeDraft.nodeId, () => runtimeDraft.runtimeId, workspaceOptions],
+  ([nodeId, runtimeId, options], [previousNode, previousRuntime]) => {
+    const changed = nodeId !== previousNode || runtimeId !== previousRuntime;
+    const available = sourceDraft.mode === "managed" ? options.managed : sourceDraft.mode === "project" ? options.git : options.localFolder;
+    if (changed || !available) {
+      selectSourceMode(options.managed ? "managed" : options.localFolder ? "local-folder" : "project");
       sourceDraft.projectId = "";
+      sourceDraft.localFolderId = "";
+      sourceDraft.localPath = "";
+      newProjectOpen.value = false;
+      localPathOpen.value = false;
+      instanceDraft.retainGitCredential = false;
+      if (changed) step.value = "runtime";
     }
-    if (!sourceDraft.projectId && projectItems[0]) {
-      sourceDraft.projectId = projectItems[0].id;
-    }
+    if (selectedRuntime.value?.type !== "docker") runtimeDraft.environmentSourceType = "image";
   },
   { immediate: true },
 );
@@ -390,22 +381,13 @@ watch(
 watch(
   () => nodes.data.value,
   (items) => {
-    const nodeItems = items || [];
-    if (sourceDraft.nodeId && !nodeItems.some((node) => node.id === sourceDraft.nodeId)) {
-      sourceDraft.nodeId = "";
-    }
-    if (runtimeDraft.nodeId && !nodeItems.some((node) => node.id === runtimeDraft.nodeId)) {
-      runtimeDraft.nodeId = "";
-    }
-    if (!sourceDraft.nodeId && nodeItems[0]) {
-      sourceDraft.nodeId = nodeItems[0].id;
-    }
+    if (!items?.some((node) => node.id === runtimeDraft.nodeId)) runtimeDraft.nodeId = controlPlaneDefaultNodeId.value;
   },
   { immediate: true },
 );
 
 watch(
-  () => sourceDraft.nodeId,
+  () => runtimeDraft.nodeId,
   () => {
     resetNodeFolderTree();
   },
@@ -427,7 +409,7 @@ watch(
     if (runtimeDraft.imageId && !imageItems.some((image) => image.id === runtimeDraft.imageId)) {
       runtimeDraft.imageId = "";
     }
-    if (!runtimeDraft.imageId && imageItems[0]) {
+    if (selectedRuntimeRequiresImage.value && !runtimeDraft.imageId && imageItems[0]) {
       runtimeDraft.imageId = imageItems[0].id;
     }
     runtimeDraft.imageTag = resolveImageTag(imageItems.find((image) => image.id === runtimeDraft.imageId), runtimeDraft.imageTag);
@@ -451,22 +433,10 @@ watch(
 );
 
 watch(
-  () => sourceDraft.nodeId,
-  () => {
-    sourceDraft.localFolderId = "";
-    sourceDraft.localPath = "";
-    localPathOpen.value = false;
-  },
-);
-
-watch(
   () => localFolders.data.value,
   (items) => {
     if (sourceDraft.localFolderId && !(items || []).some((folder) => folder.id === sourceDraft.localFolderId)) {
       sourceDraft.localFolderId = "";
-    }
-    if (sourceDraft.mode === "local-folder" && !sourceDraft.localFolderId && !sourceDraft.localPath && !localPathOpen.value && items?.[0]) {
-      sourceDraft.localFolderId = items[0].id;
     }
   },
   { immediate: true },
@@ -479,16 +449,6 @@ watch(
       sourceDraft.localPath = "";
     }
   },
-);
-
-watch(
-  workspaceNodeId,
-  (nodeId) => {
-    if (runtimeDraft.nodeId !== nodeId) {
-      runtimeDraft.nodeId = nodeId;
-    }
-  },
-  { immediate: true },
 );
 
 watch(
@@ -528,14 +488,14 @@ watch(
 );
 
 watch(
-  [() => step.value, selectedDockerRuntimeKey],
-  ([currentStep, key]) => {
+  selectedDockerRuntimeKey,
+  (key) => {
     dockerRuntimeCheck.key = key;
     dockerRuntimeCheck.state = "idle";
     dockerRuntimeCheck.rawMessage = "";
     dockerRuntimeCheck.serverVersion = "";
     dockerRuntimeCheck.platform = "";
-    if (currentStep === "runtime" && key) {
+    if (key) {
       void checkSelectedDockerRuntime();
     }
   },
@@ -558,13 +518,9 @@ function stepIndex(value: WizardStep) {
 function selectSourceMode(mode: SourceMode) {
   sourceDraft.mode = mode;
   projectCreateError.value = "";
-  if (mode === "local-folder") {
+  if (mode !== "project") {
     newProjectOpen.value = false;
   }
-}
-
-function supportsWorkspaceSource(runtime: Pick<NodeRuntime, "type">, sourceType: ProjectSource["type"] | undefined) {
-  return runtime.type !== "kubernetes" || sourceType === "git-repository";
 }
 
 function selectLocalFolder(value: string) {
@@ -585,26 +541,11 @@ function selectLocalFolder(value: string) {
 }
 
 function goToStep(target: WizardStep) {
-  if (stepIndex(target) <= activeStepIndex.value) {
-    step.value = target;
-    return;
-  }
-  if (target === "runtime" && !sourceBlockedReason.value) {
-    deriveRuntimeDefaults();
-    step.value = "runtime";
-    return;
-  }
+  if (target === "runtime" || !runtimeBlockedReason.value) step.value = target;
 }
 
 function nextStep() {
-  if (!canContinue.value) {
-    return;
-  }
-  if (step.value === "source") {
-    deriveRuntimeDefaults();
-    step.value = "runtime";
-    return;
-  }
+  goToStep("source");
 }
 
 function previousStep() {
@@ -614,22 +555,9 @@ function previousStep() {
   }
 }
 
-function deriveRuntimeDefaults() {
-  const firstImageId = imageOptions.data.value?.[0]?.id || "";
-  const nodeId = workspaceNodeId.value;
-  runtimeDraft.nodeId = nodeId;
-  runtimeDraft.runtimeId = compatibleRuntimeId(runtimeDraft.runtimeId);
-  if (sourceDraft.mode === "project") {
-    const project = selectedProject.value;
-    runtimeDraft.imageId = selectedRuntimeRequiresImage.value ? project?.defaultImageSelection?.imageId || runtimeDraft.imageId || firstImageId : "";
-  } else {
-    runtimeDraft.imageId = selectedRuntimeRequiresImage.value ? runtimeDraft.imageId || firstImageId : "";
-  }
-  runtimeDraft.imageTag = resolveImageTag(selectedImageOption.value, runtimeDraft.imageTag);
-}
-
 function ensureRuntimeForNode() {
   if (!runtimeDraft.nodeId) {
+    runtimeDraft.runtimeId = "";
     return;
   }
   runtimeDraft.runtimeId = compatibleRuntimeId(runtimeDraft.runtimeId);
@@ -699,18 +627,20 @@ async function createInstance() {
     return;
   }
   creating.value = true;
-  const startInBackground = selectedRuntime.value?.type === "kubernetes";
+  runtimeDraft.imageTag = resolveImageTag(selectedImageOption.value, runtimeDraft.imageTag);
   let created: CreateControlledInstanceResult;
   try {
     created = await createControlledInstance({
-      ...(sourceDraft.mode === "project"
+      ...(sourceDraft.mode === "managed"
+        ? { source: { type: "managed" as const } }
+        : sourceDraft.mode === "project"
         ? { projectId: sourceDraft.projectId }
         : {
             source: {
               type: "local-folder",
               ...(selectedLocalFolder.value ? { localFolderId: selectedLocalFolder.value.id } : {}),
               path: selectedLocalFolder.value?.path || localFolderPath.value,
-              ownerNodeId: sourceDraft.nodeId,
+              ownerNodeId: runtimeDraft.nodeId,
             },
             sourceSnapshot: selectedLocalFolder.value
               ? { ...selectedLocalFolder.value }
@@ -729,17 +659,16 @@ async function createInstance() {
       nodeId: runtimeDraft.nodeId,
       runtimeId: runtimeDraft.runtimeId,
       config: {
-        autoImportAgentConfigs: instanceDraft.autoImportAgentConfigs,
+        autoImportAgentConfigs: false,
       },
       modelSelection: { modelEntityIds: [...instanceDraft.modelEntityIds] },
       ...(selectedProjectGitCredentialId.value && instanceDraft.retainGitCredential
         ? { gitCredentialRetention: "instance-retained" as const }
         : {}),
-      start: !startInBackground,
+      start: true,
       ...(instanceDraft.name.trim() ? { name: instanceDraft.name.trim() } : {}),
     });
     instanceDraft.name = "";
-    instanceDraft.autoImportAgentConfigs = false;
     instanceDraft.modelEntityIds = [];
     instanceDraft.retainGitCredential = false;
   } catch (error) {
@@ -750,13 +679,6 @@ async function createInstance() {
   }
   emit("created", created);
   emit("close");
-  if (startInBackground) {
-    // The Node Agent records the start intent and publishes progress. The
-    // wizard only waits for the instance record and its settings to be saved.
-    void startControlledInstance(created.id).catch((error) => {
-      showControlPlaneToast(t("instances.create.feedback.createdButStartFailed", { error: errorText(error) }), "error");
-    });
-  }
   await refreshAfterMutation(t("instances.create.feedback.instanceCreated"));
   if (created.startOutcome.status === "failed") {
     showControlPlaneToast(t("instances.create.feedback.createdButStartFailed", { error: created.startOutcome.error?.message || t("common.status.unknown") }), "error");
@@ -771,7 +693,7 @@ async function createQuickProject() {
   projectCreateError.value = "";
   let createdProjectName = t("instances.create.feedback.projectCreated");
   try {
-    const firstNodeId = nodes.data.value?.[0]?.id;
+    const defaultNodeId = runtimeDraft.nodeId;
     const credential = (gitCredentials.data.value || []).find((item) => item.id === newProject.gitCredentialId && item.status === "enabled");
     const project = await createProject({
       name: newProject.name.trim(),
@@ -782,8 +704,8 @@ async function createQuickProject() {
         auth: credential ? { type: credential.kind, secretId: credential.id } : { type: "none" },
         clone: { submodules: false, lfs: false, subdirectory: "" },
       },
-      defaultImageSelection: imageOptions.data.value?.[0] ? { imageId: imageOptions.data.value[0].id } : undefined,
-      defaultNodeId: firstNodeId,
+      defaultImageSelection: runtimeDraft.imageId ? { imageId: runtimeDraft.imageId } : undefined,
+      defaultNodeId,
     });
     newProject.name = "";
     newProject.url = "";
@@ -791,7 +713,6 @@ async function createQuickProject() {
     newProjectOpen.value = false;
     sourceDraft.mode = "project";
     sourceDraft.projectId = project.id;
-    runtimeDraft.imageId = project.defaultImageSelection?.imageId || imageOptions.data.value?.[0]?.id || "";
     createdProjectName = t("instances.create.feedback.namedCreated", { name: project.name });
   } catch (error) {
     showControlPlaneToast(errorText(error), "error");
@@ -807,22 +728,20 @@ async function chooseProjectFolderPath() {
     localPathOpen.value = true;
     return;
   }
+  const nodeId = runtimeDraft.nodeId;
+  const runtimeId = runtimeDraft.runtimeId;
   const selected = await props.chooseProjectFolder?.();
-  if (!selected) {
+  if (!selected || nodeId !== runtimeDraft.nodeId || runtimeId !== runtimeDraft.runtimeId || sourceDraft.mode !== "local-folder") {
     return;
   }
   const path = typeof selected === "string" ? selected : selected.path;
-  const ownerNodeId = typeof selected === "string" ? sourceDraft.nodeId : selected.ownerNodeId || sourceDraft.nodeId;
-  if (!ownerNodeId) {
+  const ownerNodeId = typeof selected === "string" ? runtimeDraft.nodeId : selected.ownerNodeId || runtimeDraft.nodeId;
+  if (!ownerNodeId || ownerNodeId !== nodeId) {
     projectCreateError.value = t("instances.create.blocked.node");
     return;
   }
   creatingLocalFolder.value = true;
   try {
-    if (sourceDraft.nodeId !== ownerNodeId) {
-      sourceDraft.nodeId = ownerNodeId;
-      await nextTick();
-    }
     sourceDraft.localFolderId = "";
     sourceDraft.localPath = path;
   } catch (error) {
@@ -841,7 +760,7 @@ function setLocalFolderPath(value: string) {
 }
 
 async function loadNodeFolderRoots() {
-  await loadNodeFolderRootsForNode(sourceDraft.nodeId);
+  await loadNodeFolderRootsForNode(runtimeDraft.nodeId);
 }
 
 async function selectNodeFolderPath(folder: NodeFolderTreeNode) {
@@ -884,20 +803,14 @@ function errorText(error: unknown) {
 </script>
 
 <style scoped>
-:global(.new-instance-modal) {
-  display: grid;
+:global([role="dialog"].new-instance-modal) {
+  width: min(680px, calc(100vw - 32px));
+  max-width: none;
+  grid-template-columns: minmax(0, 1fr);
   grid-template-rows: auto minmax(0, 1fr) auto;
-  width: min(900px, calc(100vw - 36px)) !important;
-  max-width: calc(100vw - 36px) !important;
-  max-height: calc(100vh - 36px);
   overflow: hidden;
-  gap: 12px !important;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  background: var(--surface-inset);
-  color: var(--text);
-  box-shadow: var(--shadow-popover);
-  padding: 14px !important;
+  gap: 0;
+  padding: 0;
 }
 
 .new-instance-body {
@@ -907,51 +820,14 @@ function errorText(error: unknown) {
 
 .modal-head {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
   gap: 12px;
-}
-
-.modal-head div {
-  display: grid;
-  gap: 2px;
-}
-
-.modal-head span {
-  color: var(--text-muted);
-  font-size: 11px;
-  font-weight: 750;
-  letter-spacing: 0;
-  text-transform: uppercase;
-}
-
-.modal-head strong {
-  color: var(--text-strong);
-  font-size: 19px;
+  padding: 14px 14px 4px 20px;
 }
 
 .panel-close {
-  display: grid;
-  width: 30px;
-  height: 30px;
-  place-items: center;
-  border: 0;
-  border-radius: 6px;
-  background: var(--surface-hover);
   color: var(--text-muted);
-  cursor: pointer;
-}
-
-.panel-close:hover,
-.panel-close:focus-visible {
-  background: var(--surface-active);
-  color: var(--text-strong);
-  outline: none;
-}
-
-.panel-close:disabled {
-  cursor: not-allowed;
-  opacity: 0.5;
 }
 
 .new-instance-fields {
@@ -965,75 +841,68 @@ function errorText(error: unknown) {
 
 .wizard-layout {
   display: grid;
-  grid-template-columns: 170px minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr);
   height: 100%;
-  min-height: 410px;
-  overflow: hidden;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  background: var(--surface-inset);
 }
 
 .wizard-steps {
   display: grid;
-  align-content: start;
-  gap: 6px;
-  border-right: 1px solid var(--line);
-  background: var(--surface-inset);
-  padding: 10px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  border-bottom: 1px solid var(--line);
+  padding: 0 20px;
 }
 
 .wizard-steps button {
-  display: grid;
-  grid-template-columns: 25px minmax(0, 1fr);
+  display: flex;
   align-items: center;
-  gap: 9px;
-  min-height: 42px;
-  border: 1px solid transparent;
-  border-radius: 7px;
-  background: transparent;
+  justify-content: center;
+  gap: 8px;
+  min-height: 44px;
+  margin-bottom: -1px;
+  border-bottom: 2px solid transparent;
   color: var(--text-muted);
-  cursor: pointer;
-  text-align: left;
-  padding: 7px;
+  font-size: 13px;
+  font-weight: 500;
+  padding: 8px 4px;
 }
 
-.wizard-steps button:hover,
-.wizard-steps button:focus-visible,
-.wizard-steps button.active {
-  border-color: var(--line-strong);
-  background: var(--surface-raised);
+.wizard-steps button:enabled:hover,
+.wizard-steps button[aria-current] {
   color: var(--text-strong);
-  outline: none;
+}
+
+.wizard-steps button:focus-visible {
+  outline: 2px solid var(--focus-ring-color);
+  outline-offset: -3px;
+}
+
+.wizard-steps button[aria-current] {
+  border-bottom-color: hsl(var(--primary));
 }
 
 .wizard-steps button.complete {
   color: var(--brand-accent);
 }
 
-.wizard-steps span {
+.step-marker {
   display: grid;
-  width: 25px;
-  height: 25px;
+  flex: 0 0 20px;
+  height: 20px;
   place-items: center;
-  border: 1px solid var(--line-strong);
-  border-radius: 999px;
-  color: inherit;
+  border-radius: 50%;
+  background: var(--surface-hover);
   font-size: 12px;
-  font-weight: 850;
 }
 
-.wizard-steps strong {
-  overflow: hidden;
-  font-size: 13px;
-  font-weight: 800;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+[aria-current] .step-marker {
+  background: hsl(var(--primary));
+  color: hsl(var(--primary-foreground));
 }
 
 .wizard-panel {
   min-width: 0;
-  padding: 14px 18px 14px 14px;
+  padding: 18px 20px 20px;
 }
 
 .wizard-panel-scroll {
@@ -1046,6 +915,8 @@ function errorText(error: unknown) {
   align-items: center;
   justify-content: flex-end;
   gap: 8px;
+  border-top: 1px solid var(--line);
+  padding: 12px 20px;
 }
 
 .create-blocked-reason {
@@ -1053,32 +924,12 @@ function errorText(error: unknown) {
   margin-right: auto;
   color: var(--text-muted);
   font-size: 12px;
-  font-weight: 650;
+  overflow-wrap: anywhere;
 }
 
-@media (max-width: 820px) {
-  .new-instance-modal {
-    align-self: end;
-    width: 100%;
-    max-height: calc(100vh - 24px);
-  }
-
-  .wizard-layout {
-    grid-template-columns: 1fr;
-    grid-template-rows: auto minmax(0, 1fr);
-    min-height: 0;
-  }
-
-  .wizard-steps {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    border-right: 0;
-    border-bottom: 1px solid var(--line);
-  }
-
-  .wizard-steps button {
-    grid-template-columns: 1fr;
-    justify-items: center;
-    text-align: center;
+@media (max-width: 560px) {
+  .modal-head, .wizard-steps, .wizard-panel, .modal-actions {
+    padding-inline: 14px;
   }
 
   .modal-actions {

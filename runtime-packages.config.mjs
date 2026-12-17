@@ -86,6 +86,7 @@ export const runtimePackages = {
     input: "apps/cli/src/runtime/control-plane.ts",
     entryFile: "cli.js",
     binName: "task-handoff-control-plane",
+    bundledKubernetesInstallation: true,
     uiDir: "packages/control-plane-ui/dist",
     assets: [{ source: "scripts/install-node-agent.sh", target: "dist/install-node-agent.sh", executable: true }],
     // Pure JavaScript compression support belongs in the portable runtime bundle.
@@ -169,3 +170,23 @@ export const runtimePackages = {
     },
   },
 };
+
+export function selectRuntimePackages(target, environment = process.env) {
+  const excludedNames = new Set(
+    String(environment.TASK_HANDOFF_RUNTIME_PACKAGE_EXCLUDES || "")
+      .split(",")
+      .map((name) => name.trim())
+      .filter(Boolean),
+  );
+  for (const name of excludedNames) {
+    if (!runtimePackages[name]) throw new Error(`Unknown excluded runtime package: ${name}`);
+  }
+  if (target) {
+    if (!runtimePackages[target]) throw new Error(`Unknown runtime package: ${target}`);
+    if (excludedNames.has(target)) throw new Error(`Cannot build excluded runtime package: ${target}`);
+    return [target];
+  }
+  const selected = Object.keys(runtimePackages).filter((name) => !excludedNames.has(name));
+  if (!selected.length) throw new Error("No runtime packages were selected for build.");
+  return selected;
+}

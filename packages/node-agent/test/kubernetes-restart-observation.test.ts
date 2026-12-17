@@ -61,12 +61,17 @@ test("Agent restart invalidates persisted Kubernetes endpoint authority before b
     createdAt: timestamp,
     updatedAt: timestamp,
   }));
+  const claims = first.persistence.topology.kubernetesClaims;
+  assert.equal(claims.get(reachable.id), undefined);
+  claims.bind(reachable.id, "original-claim");
+  assert.throws(() => claims.bind(reachable.id, "replacement"), { code: "KUBERNETES_STORAGE_CHANGED" });
   await first.persistence.close();
 
   const restarted = new NodeAgentState(paths, "node_restart", undefined, undefined, 8091, "linux", undefined, false);
   restarted.init();
   restarted.configureKubernetesRuntime(profile(), true);
   const observed = restarted.requireInstance(reachable.id);
+  assert.equal(restarted.persistence.topology.kubernetesClaims.get(reachable.id)?.claimUid, "original-claim");
   t.after(async () => {
     await restarted.persistence.close();
     fs.rmSync(directory, { recursive: true, force: true });

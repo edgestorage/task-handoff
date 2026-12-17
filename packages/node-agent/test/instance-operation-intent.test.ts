@@ -20,6 +20,20 @@ function fixture(t: test.TestContext) {
   return { state, instance, paths };
 }
 
+test("duplicate creation and WSL retention rejection preserve instance and intent", (context) => {
+  const { state, instance } = fixture(context);
+  const runtime = state.nodeRuntimes.put({ ...state.requireRuntime(instance.runtimeId), type: "wsl", id: "runtime_windows" });
+  const input = { id: instance.id, runtimeId: runtime.id, source: { type: "managed" as const }, sourceSnapshot: {}, modelSelection: {} };
+  assert.throws(() => state.createInstance(input), { code: "INSTANCE_ALREADY_EXISTS" });
+  assert.deepEqual(state.requireInstance(instance.id), instance);
+  const created = state.createInstance({ ...input, id: "inst_windows" });
+  const intent = state.instanceOperationIntent(created.id);
+  assert.throws(() => state.requestInstanceOperation(created.id, { action: "delete", deleteVolumes: false }), { code: "WSL_STORAGE_RETENTION_UNSUPPORTED" });
+  assert.deepEqual(state.requireInstance(created.id), created);
+  assert.deepEqual(state.instanceOperationIntent(created.id), intent);
+  assert.equal(state.requestInstanceOperation(created.id, { action: "delete", deleteVolumes: true }).status, "deleting");
+});
+
 test("accepted intent and status commit together; rolled-back writes publish no event", (t) => {
   const { state, instance, paths } = fixture(t);
   const events: unknown[] = [];

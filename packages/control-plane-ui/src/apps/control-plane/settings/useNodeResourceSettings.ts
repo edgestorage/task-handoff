@@ -2,6 +2,7 @@ import { computed, ref, watch, type Ref } from "vue";
 import { checkNodeRuntime, createNodeLocalFolder, deleteNodeLocalFolder, deleteNodeRuntime, listNodeFolderPlaces, listNodeFolderTree, updateNodeLocalFolder, useNodeLocalFoldersQuery } from "../../../api/queries";
 import type { InstanceBoardItem, Node, NodeLocalFolder, NodeRuntime } from "../../../api/types";
 import { nativeNodeFolderSelectionResult, nodeFolderSelectionMode, nodePathName } from "../nodePath";
+import { runtimeDisplayName } from "../shared/runtimeDisplay";
 import { showControlPlaneToast } from "../useControlPlaneToasts";
 import { useNodeStorageFolderPicker } from "./useNodeStorageFolderPicker";
 import type { Translate } from "../../../i18n/status.ts";
@@ -171,7 +172,7 @@ export function useNodeResourceSettings({ chooseProjectFolder, errorText, instan
 
   function runtimeName(runtime: NodeRuntime) {
     const node = (nodes.value || []).find((item) => item.id === runtime.nodeId);
-    return `${node?.name || runtime.nodeId} / ${runtime.name}`;
+    return `${node?.name || runtime.nodeId} / ${runtimeDisplayName(runtime, t)}`;
   }
 
   function isControlPlaneLocalNode(node: { labels: Record<string, string> }) {

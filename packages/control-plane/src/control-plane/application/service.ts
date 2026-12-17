@@ -1,3 +1,4 @@
+import { isManagedWorkspace } from "@task-handoff/protocol/control-plane";
 import { DesktopTurnSettingsService } from "../remote-desktop/turn-settings.ts";
 import { BrowserPolicyStore } from "../instances/browser-policy.ts";
 import type { DesktopManagedOperation } from "@task-handoff/runtime-shared/remote-desktop-managed";
@@ -232,7 +233,7 @@ import {
   type ConfigSyncPreferenceRecord,
 } from "../instances/config-sync.ts";
 import { relativeNodePathSegments, resolveNodePath } from "../nodes/path.ts";
-import { supportsNodeUpdateObservation } from "@task-handoff/protocol/node-agent-capabilities";
+import { supportsNodeRetainedStorage, supportsNodeUpdateObservation } from "@task-handoff/protocol/node-agent-capabilities";
 import { publicInstance, publicInstanceWithAccess, publicNode, publicNodeAgentCapabilities, publicProject, workspacePolicyForSource } from "../public-records.ts";
 import { controlPlaneDiagnosticLogsEnabled, errorDiagnostic, errorMessage, now, throwNotFound } from "./helpers.ts";
 import {
@@ -2471,6 +2472,22 @@ export class ControlPlaneService {
     return result;
   }
 
+  private storageNode(nodeId: string) {
+    const node = this.requireNode(nodeId);
+    if (!supportsNodeRetainedStorage(nodeAgentCapabilityDocument(node))) {
+      throw Object.assign(new Error('This node does not support retained storage.'), { statusCode: 409, code: 'CAPABILITY_UNAVAILABLE' });
+    }
+    return node;
+  }
+
+  listRetainedStorage(nodeId: string) {
+    return this.nodeAgentGateway.listRetainedStorage(this.storageNode(nodeId));
+  }
+
+  manageRetainedStorage(nodeId: string, storageId: string, action: 'restore' | 'cleanup') {
+    return this.nodeAgentGateway.manageRetainedStorage(this.storageNode(nodeId), storageId, action);
+  }
+
   listEnvironmentTemplates(nodeId: string) {
     return this.nodeAgentGateway.listEnvironmentTemplates(this.requireNode(nodeId));
   }
@@ -2488,12 +2505,20 @@ export class ControlPlaneService {
     return this.nodeAgentGateway.deleteEnvironmentTemplate(this.requireNode(nodeId), templateId);
   }
 
+  private async pendingGitInitialization(instance: ControlledInstance) {
+    if (instance.runtime.kind === 'kubernetes' && instance.workspace.gitProvisioning?.phase === 'ready') {
+      await this.gitCredentials.forgetOperationProvisioning(instance.id);
+      return undefined;
+    }
+    return this.gitCredentials.operationProvisioning(instance.id);
+  }
+
   async startControlledInstance(id: string) {
     const current = await this.requireNodeInstance(id);
     await this.assertInstanceRuntimeOperation(current, 'start');
     const node = this.requireNode(current.nodeId);
     await this.modelService.ensureInstanceAssignment(current);
-    const gitWorkspaceProvisioning = await this.gitCredentials.operationProvisioning(id);
+    const gitWorkspaceProvisioning = await this.pendingGitInitialization(current);
     const result = await this.nodeAgentGateway.startInstance(node, id, gitWorkspaceProvisioning ? { gitWorkspaceProvisioning } : {});
     if (gitWorkspaceProvisioning && result.gitWorkspaceProvisioningOperationId === gitWorkspaceProvisioning.operationId) {
       await this.gitCredentials.forgetOperationProvisioning(id);
@@ -2514,7 +2539,7 @@ export class ControlPlaneService {
     await this.assertInstanceRuntimeOperation(current, 'restart');
     const node = this.requireNode(current.nodeId);
     await this.modelService.ensureInstanceAssignment(current);
-    const gitWorkspaceProvisioning = await this.gitCredentials.operationProvisioning(id);
+    const gitWorkspaceProvisioning = await this.pendingGitInitialization(current);
     const result = await this.nodeAgentGateway.restartInstance(node, id, gitWorkspaceProvisioning ? { gitWorkspaceProvisioning } : {});
     if (gitWorkspaceProvisioning && result.gitWorkspaceProvisioningOperationId === gitWorkspaceProvisioning.operationId) {
       await this.gitCredentials.forgetOperationProvisioning(id);
@@ -3587,7 +3612,7 @@ export class ControlPlaneService {
   async syncInstanceConfigs(instanceId: string, input: unknown) {
     const request: ConfigSyncRequest = ConfigSyncRequestSchema.parse(input);
     const instance = await this.requireControlledInstance(instanceId, true) as ControlledInstance;
-    if (request.direction === "export" && instance.source.type !== "local-folder") {
+    if (request.direction === "export" && (isManagedWorkspace(instance) || instance.source.type !== "local-folder")) {
       const error = new Error("Exporting instance config is only available for local folder projects.");
       Object.assign(error, { statusCode: 400, code: "CONFIG_SYNC_EXPORT_REQUIRES_LOCAL_PROJECT" });
       throw error;
@@ -3819,7 +3844,7 @@ export class ControlPlaneService {
   private appLaunchCwdForFolder(instance: ControlledInstance, folder: NodeLocalFolder, runtime: NodeRuntime) {
     const cwd = runtimeCwdForNodePath(instance, folder.path, runtime);
     if (cwd) return cwd;
-    if (instance.source.type !== "local-folder") {
+    if (isManagedWorkspace(instance) || instance.source.type !== "local-folder") {
       const error = new Error(`App cwd folder selection is only supported for local-folder instances.`);
       Object.assign(error, { statusCode: 400, code: "APP_CWD_REQUIRES_LOCAL_FOLDER_SOURCE" });
       throw error;
@@ -3982,6 +4007,7 @@ type ProxyHttpInit = Omit<RequestInit, "body"> & {
 };
 
 export function runtimeCwdForNodePath(instance: ControlledInstance, nodePath: string, runtime: NodeRuntime) {
+  if (isManagedWorkspace(instance)) return undefined;
   if (runtime.type === "local") return resolveNodePath(nodePath);
   if (instance.source.type !== "local-folder") return undefined;
   const relativeSegments = relativeNodePathSegments(instance.source.path, nodePath);

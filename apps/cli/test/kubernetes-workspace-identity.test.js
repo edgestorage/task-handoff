@@ -16,6 +16,9 @@ test("workspace identity survives Kubernetes environment reordering and old mark
     source: Object.fromEntries(Object.entries(reordered).filter(([key]) => key.startsWith("TASK_HANDOFF_WORKSPACE_GIT_"))), future: true });
   assert.equal(identity(env), identity(reordered));
   assert.equal(matches(oldMarker, identity(env)), true);
+  const restored = { ...env, TASK_HANDOFF_INSTANCE_ID: 'inst_fresh', TASK_HANDOFF_STORAGE_OWNER_ID: env.TASK_HANDOFF_INSTANCE_ID };
+  assert.equal(matches(oldMarker, identity(restored)), true);
+  assert.equal(matches(oldMarker, identity({ ...restored, TASK_HANDOFF_WORKSPACE_GIT_REF: 'unrelated' })), false);
   assert.equal(matches(oldMarker, identity({ ...env, TASK_HANDOFF_WORKSPACE_GIT_FUTURE_HINT: "ignored" })), true);
   for (const changes of [
     { TASK_HANDOFF_INSTANCE_ID: "inst_other" }, { TASK_HANDOFF_WORKSPACE_GIT_URL: "https://example.test/other.git" },

@@ -10,8 +10,12 @@ import { buildInstanceClaim, buildInstanceDeployment, buildInstanceSecret, build
   KUBERNETES_INSTANCE_PORT, KUBERNETES_OPERATION_ANNOTATION, KUBERNETES_RELEASE_ANNOTATION } from "./builders.ts";
 import type { KubernetesRuntimeClient, KubernetesWatchKind } from "./client.ts";
 import type { KubernetesProfile } from "./profile.ts";
+import type { KubernetesClaimRepository, RetainedClaim } from "../../persistence/topology-repository.ts";
+
+const allocationAnnotation = "taskhandoff.com/storage-allocation";
 
 export type KubernetesAdapterOptions = {
+  claims: Pick<KubernetesClaimRepository, "get" | "bind">;
   profile: KubernetesProfile; client: KubernetesRuntimeClient;
   bootstrapImage(): Promise<string>;
   artifact(): Promise<ResolvedRuntimeArtifact>;
@@ -46,6 +50,7 @@ export class KubernetesRuntimeAdapter implements ManagedRuntimeAdapter {
     this.unsubscribe = options.client.onChange(() => this.notify());
   }
   notify() { for (const waiter of this.waiters) waiter(); }
+  workspaceProvisioning() { return { managed: true, localFolder: false, git: true }; }
   close() { this.closed = true; this.unsubscribe(); this.notify(); }
 
   private assertRunningAllowed(context: ExecutorContext) {
@@ -111,12 +116,73 @@ export class KubernetesRuntimeAdapter implements ManagedRuntimeAdapter {
     // while activation belongs to restart and the next Pod's initContainer.
   }
 
+  private storageOwner(context: ExecutorContext) {
+    const owner = kubernetesOwner(context);
+    return { ...owner, instanceId: this.options.claims.get(owner.instanceId)?.storageOwnerId ?? owner.instanceId };
+  }
+
+  async verifyRetained(nodeId: string, record: RetainedClaim, cleanup: boolean) {
+    const owner = { nodeId, runtimeId: record.recovery.runtimeId, instanceId: record.storageOwnerId };
+    const spec = buildInstanceClaim(owner, this.options.profile);
+    const claim = await this.options.client.resources.read(spec);
+    if (!claim && cleanup && record.deleting) return;
+    if (!claim) throw failure('KUBERNETES_STORAGE_MISSING', 'Retained volume is missing.');
+    assertResourceOwned(claim, spec);
+    if (claim.metadata?.uid !== record.claimUid || (!cleanup && claim.metadata?.deletionTimestamp)
+      || (record.allocationId && claim.metadata?.annotations?.[allocationAnnotation] !== record.allocationId)) {
+      throw failure('KUBERNETES_STORAGE_CHANGED', 'Retained volume identity changed.');
+    }
+    if (!await this.options.client.confirmClaimUnused(spec.metadata!.name!)) {
+      throw failure('KUBERNETES_STORAGE_IN_USE', 'Retained volume is still in use.');
+    }
+    return spec;
+  }
+
+  async cleanupRetained(nodeId: string, record: RetainedClaim, beginCleanup: () => void) {
+    const spec = await this.verifyRetained(nodeId, record, true);
+    if (!spec) return;
+    beginCleanup();
+    await this.options.client.resources.delete(spec, record.claimUid);
+    await this.waitFor(() => !this.snapshot('PersistentVolumeClaim').some((claim) => claim.metadata?.uid === record.claimUid) ? true : undefined);
+    if ((await this.options.client.resources.read(spec))?.metadata?.uid === record.claimUid) {
+      throw failure('KUBERNETES_OPERATION_PENDING', 'Volume deletion is still pending.');
+    }
+  }
+
+  private verifyClaim(context: ExecutorContext, claim: KubernetesObject, deleting = false) {
+    const id = context.instance.id;
+    const recorded = this.options.claims.get(id);
+    const uid = claim.metadata?.uid;
+    assertResourceOwned(claim, buildInstanceClaim(this.storageOwner(context), this.options.profile));
+    if (!uid || (!deleting && claim.metadata?.deletionTimestamp)
+      || (recorded?.claimUid && recorded.claimUid !== uid)
+      || (recorded?.allocationId && claim.metadata?.annotations?.[allocationAnnotation] !== recorded.allocationId)) {
+      throw failure("KUBERNETES_STORAGE_CHANGED", "The original instance volume is unavailable or has been replaced. Restore it before continuing.");
+    }
+    if (!recorded?.claimUid) this.options.claims.bind(id, uid);
+    return uid;
+  }
+
+  private async ensureClaim(context: ExecutorContext) {
+    const { client, profile, claims } = this.options;
+    const claim = buildInstanceClaim(this.storageOwner(context), profile);
+    const existing = await client.resources.read(claim);
+    if (existing) return this.verifyClaim(context, existing);
+    const allocation = claims.get(context.instance.id);
+    if (!allocation?.allocationId || allocation.claimUid) {
+      throw failure("KUBERNETES_STORAGE_MISSING", "The original instance volume is missing. Restore it before continuing.");
+    }
+    this.assertRunningAllowed(context);
+    claim.metadata!.annotations = { [allocationAnnotation]: allocation.allocationId };
+    return this.verifyClaim(context, await client.resources.create(claim));
+  }
+
   private async ensureResources(context: ExecutorContext) {
     this.assertRunningAllowed(context);
     const { client, profile } = this.options;
     const owner = kubernetesOwner(context);
     if (!context.privateConfigPath) throw failure("INSTANCE_PRIVATE_CONFIG_MISSING", "Instance private configuration is missing.");
-    await client.resources.apply(buildInstanceClaim(owner, profile));
+    await this.ensureClaim(context);
     this.assertRunningAllowed(context);
     await client.resources.apply(buildInstanceService(owner, profile));
     await this.syncPrivateConfig(context);
@@ -139,12 +205,13 @@ export class KubernetesRuntimeAdapter implements ManagedRuntimeAdapter {
     this.assertRunningAllowed(context);
     const owner = kubernetesOwner(context);
     const { profile } = this.options;
-    const expected = [buildInstanceClaim(owner, profile), buildInstanceService(owner, profile),
+    const expected = [buildInstanceClaim(this.storageOwner(context), profile), buildInstanceService(owner, profile),
       { apiVersion: 'v1', kind: 'Secret', metadata: this.metadata(context, 'private-config') }];
     let missing = false;
     for (const spec of expected) {
       const current = this.snapshot(spec.kind as KubernetesWatchKind).find((value) => value.metadata?.name === spec.metadata!.name);
-      if (current) assertResourceOwned(current, spec);
+      if (current && spec.kind === "PersistentVolumeClaim") this.verifyClaim(context, current);
+      else if (current) assertResourceOwned(current, spec);
       else missing = true;
     }
     // A steady-state watch notification must not emit another write/event loop.
@@ -183,7 +250,7 @@ export class KubernetesRuntimeAdapter implements ManagedRuntimeAdapter {
     const artifact = await this.options.artifact();
     const bootstrapImage = await this.options.bootstrapImage();
     this.assertRunningAllowed(context);
-    const plan = buildInstanceDeployment({ context, profile: this.options.profile, artifact: artifact.identity, bootstrapImage, nodeAgentUrl: this.options.nodeAgentUrl, replicas: 1 });
+    const plan = buildInstanceDeployment({ context, storageOwner: this.storageOwner(context), profile: this.options.profile, artifact: artifact.identity, bootstrapImage, nodeAgentUrl: this.options.nodeAgentUrl, replicas: 1 });
     const existing = await this.options.client.resources.read<V1Deployment>(this.deploymentSpec(context));
     const sameRelease = existing?.spec?.template.metadata?.annotations?.[KUBERNETES_RELEASE_ANNOTATION] === artifact.identity.sha256
       && existing.spec.template.spec?.initContainers?.[0]?.image === bootstrapImage;
@@ -193,6 +260,8 @@ export class KubernetesRuntimeAdapter implements ManagedRuntimeAdapter {
       return this.ready(context, existing);
     }
     await this.scaleZero(context);
+    this.assertRunningAllowed(context);
+    await this.ensureClaim(context);
     this.assertRunningAllowed(context);
     const applied = await this.options.client.resources.apply(plan);
     return this.ready(context, applied);
@@ -226,6 +295,8 @@ export class KubernetesRuntimeAdapter implements ManagedRuntimeAdapter {
       if (current.length !== 1 || current[0].metadata?.uid !== pod.metadata?.uid || current[0].metadata?.deletionTimestamp) return;
       return this.options.registered(context, active.processIncarnationId) ? true : undefined;
     }, context.signal);
+    await this.ensureClaim(context);
+    this.assertRunningAllowed(context);
     const timestamp = new Date().toISOString();
     const web = kubernetesInstanceWebUrl(kubernetesOwner(context), this.options.profile);
     return { status: "registering", runtime: { kind: "kubernetes", containerName: instanceResourceName(kubernetesOwner(context), 'deployment') },
@@ -245,6 +316,7 @@ export class KubernetesRuntimeAdapter implements ManagedRuntimeAdapter {
 
   async restart(context: ExecutorContext, onStopped?: () => void): Promise<ExecutorStartResult> {
     this.assertRunningAllowed(context);
+    await this.ensureClaim(context);
     const existing = await this.options.client.resources.read<V1Deployment>(this.deploymentSpec(context));
     const artifact = await this.options.artifact();
     const bootstrapImage = await this.options.bootstrapImage();
@@ -259,7 +331,7 @@ export class KubernetesRuntimeAdapter implements ManagedRuntimeAdapter {
     this.assertRunningAllowed(context);
     onStopped?.();
     await this.ensureResources(context);
-    const applied = await this.options.client.resources.apply(buildInstanceDeployment({ context, profile: this.options.profile,
+    const applied = await this.options.client.resources.apply(buildInstanceDeployment({ context, storageOwner: this.storageOwner(context), profile: this.options.profile,
       artifact: artifact.identity, bootstrapImage, nodeAgentUrl: this.options.nodeAgentUrl, replicas: 1 }));
     return this.ready(context, applied);
   }
@@ -323,15 +395,20 @@ export class KubernetesRuntimeAdapter implements ManagedRuntimeAdapter {
       await client.resources.delete(spec);
       await this.waitFor(() => !this.snapshot(kind).some((value) => value.metadata?.name === spec.metadata!.name) ? true : undefined, context.signal);
     }
-    const claim = buildInstanceClaim(owner, profile);
+    const claim = buildInstanceClaim(this.storageOwner(context), profile);
     const existed = await client.resources.read(claim);
+    if (!input.deleteVolumes && existed) this.verifyClaim(context, existed);
+    if (!input.deleteVolumes && !existed && this.options.claims.get(context.instance.id)?.claimUid) {
+      throw failure('KUBERNETES_STORAGE_MISSING', 'Cannot retain a missing volume.');
+    }
     if (input.deleteVolumes && existed) {
-      await client.resources.delete(claim);
+      const uid = this.verifyClaim(context, existed, true);
+      await client.resources.delete(claim, uid);
       await this.waitFor(() => !this.snapshot("PersistentVolumeClaim").some((value) => value.metadata?.name === claim.metadata!.name) ? true : undefined, context.signal);
     }
     const status = !existed ? "missing" as const : input.deleteVolumes ? "deleted" as const : "retained" as const;
     const volumeResults = (["data", "agent-home", "workspace"] as const).map((role) => ({
-      role, name: instanceResourceName(owner, "storage"), mountPath: role === "agent-home" ? "/home/agent" : `/${role}`, status,
+      role, name: claim.metadata!.name!, mountPath: role === "agent-home" ? "/home/agent" : `/${role}`, status,
     }));
     return { instanceId: context.instance.id, containerDeleted: true, completed: true, volumeResults,
       deletedVolumes: volumeResults.filter((value) => value.status === "deleted"), retainedVolumes: volumeResults.filter((value) => value.status === "retained") };

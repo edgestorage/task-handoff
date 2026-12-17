@@ -1,7 +1,9 @@
+import { isManagedWorkspace } from "@task-handoff/protocol/control-plane";
 import type { InstanceBoardItem, NodeLocalFolder } from "../../../api/types";
 import { isSameOrChildNodePath, nodeLocalFolderDisplayName, relativeNodePathSegments } from "../nodePath.ts";
 
 export function selectableInstanceCwdFolders(instance: InstanceBoardItem, folders: NodeLocalFolder[]) {
+  if (isManagedWorkspace(instance)) return [];
   const uniqueFolders = [...new Map(folders.map((folder) => [folder.id, folder])).values()];
   const localRuntime = instance.runtime?.type === "local" || instance.runtime?.kind === "local";
   if (localRuntime) return uniqueFolders;

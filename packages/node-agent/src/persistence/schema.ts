@@ -66,6 +66,23 @@ export const instanceOperationIntents = sqliteTable("na_instance_operation_inten
   check("na_instance_operation_delete_check", sql`(${table.action} = 'delete' AND ${table.deleteVolumes} IS NOT NULL) OR (${table.action} <> 'delete' AND ${table.deleteVolumes} IS NULL)`),
 ]);
 
+export const kubernetesClaims = sqliteTable("na_kubernetes_claims", {
+  storageOwnerId: text('storage_owner_id').unique(),
+  instanceId: text("instance_id").primaryKey().references(() => instances.id, { onDelete: "cascade", onUpdate: "cascade" }),
+  allocationId: text("allocation_id"),
+  claimUid: text("claim_uid"),
+}, (table) => [check("na_kubernetes_claim_identity", sql`${table.allocationId} IS NOT NULL OR ${table.claimUid} IS NOT NULL`)]);
+
+export const retainedKubernetesStorage = sqliteTable('na_retained_kubernetes_storage', {
+  id: text('id').primaryKey(),
+  storageOwnerId: text('storage_owner_id').notNull().unique(),
+  allocationId: text('allocation_id'),
+  claimUid: text('claim_uid').notNull().unique(),
+  recovery: text('recovery_json', { mode: 'json' }).$type<JsonObject>().notNull(),
+  retainedAt: text('retained_at').notNull(),
+  deleting: integer('deleting', { mode: 'boolean' }).notNull().default(false),
+});
+
 export const instanceObservations = sqliteTable("na_instance_observations", {
   instanceId: text("instance_id").primaryKey().references(() => instances.id, { onDelete: "cascade", onUpdate: "cascade" }),
   health: text("health").notNull(),

@@ -64,7 +64,7 @@
                 <div><dt>{{ t("instances.settings.id") }}</dt><dd><code>{{ instance.id }}</code></dd></div>
                 <div><dt>{{ t("instances.settings.state") }}</dt><dd>{{ instanceStatusBadgeLabel(instance, t) }} · {{ connectionStatusLabel(instance.connectionStatus) }}</dd></div>
                 <div><dt>{{ t("instances.settings.node") }}</dt><dd>{{ instance.node?.name || instance.nodeId }}</dd></div>
-                <div><dt>{{ t("instances.settings.runtime") }}</dt><dd>{{ instance.runtime?.name || instance.runtimeId }}</dd></div>
+                <div><dt>{{ t("instances.settings.runtime") }}</dt><dd>{{ instance.runtime ? runtimeDisplayName(instance.runtime, t) : instance.runtimeId }}</dd></div>
                 <div><dt>{{ t("instances.settings.image") }}</dt><dd>{{ instance.image?.name || instance.imageSelection?.imageId || t("instances.settings.none") }}</dd></div>
                 <div><dt>{{ t("instances.settings.workspace") }}</dt><dd>{{ instance.workspace.path || instance.runtime?.workspacePath || t("instances.settings.notReported") }} · {{ instance.workspace.status }}</dd></div>
                 <div><dt>{{ t("instances.settings.protocol") }}</dt><dd>{{ instance.protocolVersion || instance.build?.protocolVersion || t("instances.settings.notReported") }}</dd></div>
@@ -575,6 +575,7 @@ import { appTaskGroups, appTaskStatusKey, retryableAppTask } from "./appTaskPres
 import ModelEntitySelection from "../../../components/models/ModelEntitySelection.vue";
 import { connectionStatusKeys, translateStatus } from "../../../i18n/status";
 import { translateApiError } from "../../../i18n/apiError";
+import { runtimeDisplayName } from "../shared/runtimeDisplay";
 import { authorizeInstanceGitCredential, revokeInstanceGitCredential, useGitCredentialsQuery, useInstanceGitCredentialAssignmentsQuery } from "../../../api/queries";
 import { showControlPlaneToast } from "../useControlPlaneToasts";
 import { instanceModelEntityId, instanceModelIdMatches } from "./instanceSettingsState";

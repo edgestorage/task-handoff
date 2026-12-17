@@ -1,245 +1,201 @@
 <template>
   <Dialog :open="open" @update:open="(value) => !value && closeDialog()">
-    <DialogContent class="node-onboarding-dialog">
-      <DialogHeader>
-        <DialogTitle>{{ t("settings.nodeOnboarding.title") }}</DialogTitle>
-        <DialogDescription>{{ t("settings.nodeOnboarding.description") }}</DialogDescription>
-      </DialogHeader>
-
-      <ol class="node-onboarding-progress" :aria-label="t('settings.nodeOnboarding.progress')">
-        <li
-          v-for="(item, index) in steps"
-          :key="item.id"
-          :aria-current="item.id === step ? 'step' : undefined"
-          :class="{ active: item.id === step, complete: stepIndex > index }"
-        >
-          <span>{{ stepIndex > index ? "✓" : index + 1 }}</span>
-          <small>{{ item.label }}</small>
-        </li>
-      </ol>
-
-      <ScrollArea class="node-onboarding-scroll" :horizontal="false">
-        <div class="node-onboarding-content">
-          <section v-if="step === 'network'" class="node-onboarding-section">
-            <div class="node-onboarding-heading">
-              <div>
-                <h3>{{ t("settings.nodeOnboarding.network.title") }}</h3>
-                <p>{{ t("settings.nodeOnboarding.network.description") }}</p>
-              </div>
-              <Button type="button" size="sm" variant="outline" :disabled="decision.probe.status === 'checking'" @click="runProbe">
-                <RefreshCw :class="{ spin: decision.probe.status === 'checking' }" :size="14" />
-                <span>{{ t("settings.nodeOnboarding.network.recheck") }}</span>
-              </Button>
-            </div>
-
-            <label class="node-onboarding-field" for="node-onboarding-origin">
-              <span>{{ t("settings.nodeOnboarding.network.origin") }}</span>
-              <!-- i18n-audit-allow-next-line code-token: example control-plane URL -->
-              <ControlPlaneInput id="node-onboarding-origin" v-model="controlPlaneOrigin" placeholder="https://control-plane.example.com" @change="runProbe" />
-            </label>
-
-            <div class="node-onboarding-probe" :data-status="decision.probe.status" role="status">
-              <LoaderCircle v-if="decision.probe.status === 'checking'" class="spin" :size="15" />
-              <CircleCheck v-else-if="decision.probe.status === 'reachable'" :size="15" />
-              <CircleAlert v-else :size="15" />
-              <span>{{ probeLabel }}</span>
-            </div>
-
-            <div class="node-onboarding-choice-list" :aria-label="t('settings.nodeOnboarding.network.question')">
-              <button
-                type="button"
-                class="node-onboarding-choice"
-                :aria-pressed="decision.selection.value === 'publicly-reachable'"
-                :class="{ selected: decision.selection.value === 'publicly-reachable' }"
-                @click="chooseControlPlaneReachability('publicly-reachable')"
-              >
-                <Globe2 :size="18" aria-hidden="true" />
-                <span><strong>{{ t("settings.nodeOnboarding.network.public") }}</strong><small>{{ t("settings.nodeOnboarding.network.publicDescription") }}</small></span>
-                <Badge v-if="recommendedReachability === 'publicly-reachable'" class="node-onboarding-badge" variant="secondary">{{ t("settings.nodeOnboarding.recommended") }}</Badge>
-              </button>
-              <button
-                type="button"
-                class="node-onboarding-choice"
-                :aria-pressed="decision.selection.value === 'not-publicly-reachable'"
-                :class="{ selected: decision.selection.value === 'not-publicly-reachable' }"
-                @click="chooseControlPlaneReachability('not-publicly-reachable')"
-              >
-                <Network :size="18" aria-hidden="true" />
-                <span><strong>{{ t("settings.nodeOnboarding.network.private") }}</strong><small>{{ t("settings.nodeOnboarding.network.privateDescription") }}</small></span>
-                <Badge v-if="recommendedReachability === 'not-publicly-reachable'" class="node-onboarding-badge" variant="secondary">{{ t("settings.nodeOnboarding.recommended") }}</Badge>
-              </button>
-            </div>
-            <p v-if="reachabilityConflict(decision)" class="node-onboarding-warning" role="status">
-              <TriangleAlert :size="15" />
-              {{ t("settings.nodeOnboarding.network.overrideWarning") }}
-            </p>
-            <div v-if="cloudNodeEnabled" class="node-onboarding-cloud-option">
-              <Cloud :size="18" aria-hidden="true" />
-              <span>
-                <strong>{{ t("settings.nodeOnboarding.network.cloudOptionTitle") }}</strong>
-                <small>{{ t("settings.nodeOnboarding.network.cloudOptionDescription") }}</small>
-              </span>
-              <Button type="button" size="sm" variant="outline" @click="emit('open-cloud-node-wizard')">{{ t("settings.nodeOnboarding.network.cloudOptionAction") }}</Button>
-            </div>
-          </section>
-
-          <section v-else-if="step === 'target'" class="node-onboarding-section">
-            <NodeAgentHelmInstallPanel v-model="installMethod" v-model:settings="helmSettings" :installed="helmInstalled" @installed="helmInstalled = true; chooseAgentInstalled(true)" />
-            <template v-if="controlPlanePublic && installMethod === 'host'">
-              <h3>{{ t("settings.nodeOnboarding.target.agentInstalledTitle") }}</h3>
-              <p>{{ t("settings.nodeOnboarding.target.agentInstalledDescription") }}</p>
-            </template>
-            <template v-else-if="!controlPlanePublic">
-              <h3>{{ t("settings.nodeOnboarding.target.agentPublicTitle") }}</h3>
-              <p>{{ t("settings.nodeOnboarding.target.agentPublicDescription") }}</p>
-            </template>
-
-            <div v-if="!controlPlanePublic || installMethod === 'host'" class="node-onboarding-choice-list" :aria-label="t('settings.nodeOnboarding.steps.target')">
-              <template v-if="controlPlanePublic">
-                <button type="button" class="node-onboarding-choice" :class="{ selected: agentInstalled === true }" :aria-pressed="agentInstalled === true" @click="chooseAgentInstalled(true)">
-                  <ServerCog :size="18" /><span><strong>{{ t("settings.nodeOnboarding.target.installed") }}</strong><small>{{ t("settings.nodeOnboarding.target.installedDescription") }}</small></span>
-                </button>
-                <button type="button" class="node-onboarding-choice" :class="{ selected: agentInstalled === false }" :aria-pressed="agentInstalled === false" @click="chooseAgentInstalled(false)">
-                  <Download :size="18" /><span><strong>{{ t("settings.nodeOnboarding.target.notInstalled") }}</strong><small>{{ t("settings.nodeOnboarding.target.notInstalledDescription") }}</small></span>
-                </button>
-              </template>
-              <template v-else>
-                <button type="button" class="node-onboarding-choice" :class="{ selected: nodeAgentPublic === true }" :aria-pressed="nodeAgentPublic === true" @click="chooseNodeAgentPublic(true)">
-                  <Globe2 :size="18" /><span><strong>{{ t("settings.nodeOnboarding.target.agentPublic") }}</strong><small>{{ t("settings.nodeOnboarding.target.agentPublicHint") }}</small></span>
-                </button>
-                <button type="button" class="node-onboarding-choice" :class="{ selected: nodeAgentPublic === false }" :aria-pressed="nodeAgentPublic === false" @click="chooseNodeAgentPublic(false)">
-                  <Cloud :size="18" /><span><strong>{{ t("settings.nodeOnboarding.target.neitherPublic") }}</strong><small>{{ t("settings.nodeOnboarding.target.neitherPublicHint") }}</small></span>
-                </button>
-              </template>
-            </div>
-
-            <label v-if="controlPlanePublic && installMethod === 'host'" class="node-onboarding-field" for="node-onboarding-join-name">
-              <span>{{ t("settings.nodeOnboarding.target.optionalName") }}</span>
-              <ControlPlaneInput id="node-onboarding-join-name" v-model="nodeName" :maxlength="160" :placeholder="t('settings.nodeDetail.hostnameNamePlaceholder')" />
-            </label>
-          </section>
-
-          <section v-else-if="step === 'connect' && connectionPath === 'reverse'" class="node-onboarding-section">
-            <h3>{{ t(agentInstalled ? "settings.nodeOnboarding.reverse.connectTitle" : "settings.nodeOnboarding.reverse.installTitle") }}</h3>
-            <p>{{ t(agentInstalled ? "settings.nodeOnboarding.reverse.connectDescription" : "settings.nodeOnboarding.reverse.installDescription") }}</p>
-            <div v-if="agentInstalled && installMethod !== 'kubernetes'" class="node-onboarding-source-switch" :aria-label="t('settings.nodeOnboarding.reverse.method')">
-              <button type="button" :class="{ active: reverseConnectionMethod === 'ui' }" :aria-pressed="reverseConnectionMethod === 'ui'" @click="chooseReverseMethod('ui')">{{ t("settings.nodeOnboarding.reverse.useUi") }}</button>
-              <button type="button" :class="{ active: reverseConnectionMethod === 'command' }" :aria-pressed="reverseConnectionMethod === 'command'" @click="chooseReverseMethod('command')">{{ t("settings.nodeOnboarding.reverse.useCommand") }}</button>
-            </div>
-            <div v-if="agentInstalled && reverseConnectionMethod === 'ui' && installMethod !== 'kubernetes'" class="node-onboarding-ui-connect">
-              <ol>
-                <li>{{ t("settings.nodeOnboarding.reverse.uiStepOpen") }}</li>
-                <li>{{ t("settings.nodeOnboarding.reverse.uiStepAdd") }}</li>
-                <li>{{ t("settings.nodeOnboarding.reverse.uiStepSubmit") }}</li>
-              </ol>
-              <div class="node-onboarding-copy-field">
-                <span>{{ t("settings.nodeOnboarding.reverse.controlPlaneUrl") }}</span>
-                <code>{{ controlPlaneOrigin }}</code>
-                <Button type="button" size="sm" variant="outline" :disabled="inviteExpired" @click="copyReverseValue('url')">
-                  <Check v-if="copiedReverseValue === 'url'" :size="14" /><Copy v-else :size="14" />
-                  <span>{{ copiedReverseValue === 'url' ? t("settings.nodeOnboarding.copied") : t("settings.nodeOnboarding.reverse.copyUrl") }}</span>
-                </Button>
-              </div>
-              <div class="node-onboarding-copy-field">
-                <span>{{ t("settings.nodeOnboarding.reverse.joinToken") }}</span>
-                <code>{{ joinInvite?.joinToken }}</code>
-                <Button type="button" size="sm" variant="outline" :disabled="inviteExpired || !joinInvite" @click="copyReverseValue('token')">
-                  <Check v-if="copiedReverseValue === 'token'" :size="14" /><Copy v-else :size="14" />
-                  <span>{{ copiedReverseValue === 'token' ? t("settings.nodeOnboarding.copied") : t("settings.nodeOnboarding.reverse.copyToken") }}</span>
-                </Button>
-              </div>
-            </div>
-            <template v-else>
-              <NodeAgentInstallerSourceToggle v-if="agentInstalled === false && installMethod === 'host'" v-model="installerSource" />
-              <div class="node-onboarding-command-head">
-                <span>{{ t("settings.nodeOnboarding.reverse.runCommand") }}</span>
-                <Button type="button" size="sm" variant="outline" :disabled="inviteExpired || !installCommand" @click="copyReverseValue('command')">
-                  <Check v-if="copiedReverseValue === 'command'" :size="14" /><Copy v-else :size="14" />
-                  <span>{{ copiedReverseValue === 'command' ? t("settings.nodeOnboarding.copied") : t("settings.nodeOnboarding.copy") }}</span>
-                </Button>
-              </div>
-              <pre><code>{{ installCommand }}</code></pre>
-              <label v-if="installMethod === 'kubernetes'" class="node-onboarding-field">
-                <span>{{ t('settings.kubernetes.connectionCode') }}</span>
-                <ControlPlaneInput :model-value="joinInvite?.joinToken" readonly type="password" autocomplete="off" />
-                <Button type="button" variant="outline" size="sm" :disabled="inviteExpired" @click="copyReverseValue('token')">{{ t('settings.nodeOnboarding.copy') }}</Button>
-              </label>
-            </template>
-            <div class="node-onboarding-waiting" :class="{ expired: inviteExpired }" role="status">
-              <Clock3 v-if="inviteExpired" :size="16" />
-              <LoaderCircle v-else class="spin" :size="16" />
-              <span>{{ inviteExpired ? t("settings.nodeOnboarding.reverse.expired") : t("settings.nodeOnboarding.reverse.waiting", { time: formattedExpiry }) }}</span>
-            </div>
-          </section>
-
-          <section v-else-if="step === 'connect' && connectionPath === 'direct'" class="node-onboarding-section">
-            <h3>{{ t("settings.nodeOnboarding.direct.title") }}</h3>
-            <p>{{ t("settings.nodeOnboarding.direct.description") }}</p>
-            <label class="node-onboarding-field" for="node-onboarding-endpoint">
-              <span>{{ t("settings.nodeOnboarding.direct.endpoint") }}</span>
-              <!-- i18n-audit-allow-next-line code-token: example node-agent URL -->
-              <ControlPlaneInput id="node-onboarding-endpoint" v-model="directDraft.endpoint" :aria-invalid="directErrorField === 'endpoint'" aria-describedby="node-onboarding-direct-error" placeholder="https://node.example.com" />
-            </label>
-            <div class="node-onboarding-source-switch" :aria-label="t('settings.nodeOnboarding.direct.tokenSource')">
-              <button type="button" :class="{ active: tokenSource === 'managed' }" :aria-pressed="tokenSource === 'managed'" @click="tokenSource = 'managed'">{{ t("settings.nodeOnboarding.direct.managed") }}</button>
-              <button type="button" :class="{ active: tokenSource === 'standalone' }" :aria-pressed="tokenSource === 'standalone'" @click="tokenSource = 'standalone'">{{ t("settings.nodeOnboarding.direct.standalone") }}</button>
-            </div>
-            <p class="node-onboarding-instruction">{{ t(tokenSource === "managed" ? "settings.nodeOnboarding.direct.managedHelp" : "settings.nodeOnboarding.direct.standaloneHelp") }}</p>
-            <!-- i18n-audit-allow-next-line code-token: executable CLI command -->
-            <pre v-if="tokenSource === 'standalone'" class="node-onboarding-short-command"><code>sudo task-handoff-node-agent invite</code></pre>
-            <label class="node-onboarding-field" for="node-onboarding-token">
-              <span>{{ t("settings.nodeOnboarding.direct.token") }}</span>
-              <ControlPlaneInput id="node-onboarding-token" v-model="directDraft.joinToken" :aria-invalid="directErrorField === 'token'" aria-describedby="node-onboarding-direct-error" autocomplete="off" type="password" />
-            </label>
-            <label class="node-onboarding-field" for="node-onboarding-direct-name">
-              <span>{{ t("settings.nodeOnboarding.target.optionalName") }}</span>
-              <ControlPlaneInput id="node-onboarding-direct-name" v-model="directDraft.name" :maxlength="160" :placeholder="t('settings.nodeDetail.hostnameNamePlaceholder')" />
-            </label>
-            <p v-if="operationError" id="node-onboarding-direct-error" class="node-onboarding-error" role="alert">{{ operationError }}</p>
-          </section>
-
-          <section v-else-if="step === 'connect' && connectionPath === 'proxy'" class="node-onboarding-section">
-            <h3>{{ t("settings.nodeOnboarding.relay.title") }}</h3>
-            <p>{{ t("settings.nodeOnboarding.relay.description") }}</p>
-            <div class="node-onboarding-relay-option selected">
-              <Server :size="18" /><span><strong>{{ t("settings.nodeOnboarding.relay.proxy") }}</strong><small>{{ t("settings.nodeOnboarding.relay.proxyDescription") }}</small></span>
-            </div>
-            <label class="node-onboarding-field" for="node-onboarding-proxy-origin">
-              <span>{{ t("settings.controlPlaneProxy.proxyOrigin") }}</span>
-              <!-- i18n-audit-allow-next-line code-token: example trusted control-plane origin -->
-              <ControlPlaneInput id="node-onboarding-proxy-origin" v-model="proxyDraft.proxyOrigin" :aria-invalid="proxyErrorField === 'origin'" aria-describedby="node-onboarding-proxy-error" placeholder="https://control-plane.example.com" />
-            </label>
-            <label class="node-onboarding-field" for="node-onboarding-proxy-token">
-              <span>{{ t("settings.controlPlaneProxy.inviteToken") }}</span>
-              <ControlPlaneInput id="node-onboarding-proxy-token" v-model="proxyDraft.inviteToken" :aria-invalid="proxyErrorField === 'token'" aria-describedby="node-onboarding-proxy-error" autocomplete="off" type="password" />
-            </label>
-            <label class="node-onboarding-field" for="node-onboarding-proxy-name">
-              <span>{{ t("settings.nodeOnboarding.target.optionalName") }}</span>
-              <ControlPlaneInput id="node-onboarding-proxy-name" v-model="proxyDraft.name" :maxlength="160" />
-            </label>
-            <label class="node-onboarding-trust">
-              <Checkbox :model-value="proxyDraft.trusted" :aria-invalid="proxyErrorField === 'trust'" aria-describedby="node-onboarding-proxy-error" @update:model-value="(value) => proxyDraft.trusted = value === true" />
-              <span>{{ t("settings.controlPlaneProxy.trustConfirmation") }}</span>
-            </label>
-            <p v-if="operationError" id="node-onboarding-proxy-error" class="node-onboarding-error" role="alert">{{ operationError }}</p>
-          </section>
-
-          <section v-else-if="step === 'complete'" class="node-onboarding-complete" role="status">
-            <CircleCheck :size="34" />
-            <h3>{{ t("settings.nodeOnboarding.complete.title") }}</h3>
-            <p>{{ t("settings.nodeOnboarding.complete.description", { name: completedNode?.name || completedNode?.id || "" }) }}</p>
-          </section>
-
-          <p v-if="operationError && connectionPath === 'reverse'" class="node-onboarding-error" role="alert">{{ operationError }}</p>
+    <NodeSetupContent
+      :title="t('settings.nodeOnboarding.title')"
+      :description="t('settings.nodeOnboarding.description')"
+      :steps="steps"
+      :step="step"
+      :progress-label="t('settings.nodeOnboarding.progress')"
+    >
+      <section v-if="step === 'network'" class="node-onboarding-section">
+        <div class="node-onboarding-heading">
+          <div>
+            <h3>{{ t("settings.nodeOnboarding.network.title") }}</h3>
+            <p>{{ t("settings.nodeOnboarding.network.description") }}</p>
+          </div>
+          <Button type="button" size="sm" variant="outline" :disabled="decision.probe.status === 'checking'" @click="runProbe">
+            <RefreshCw :class="{ spin: decision.probe.status === 'checking' }" :size="14" />
+            <span>{{ t("settings.nodeOnboarding.network.recheck") }}</span>
+          </Button>
         </div>
-      </ScrollArea>
 
-      <DialogFooter class="node-onboarding-footer">
+        <label class="node-onboarding-field" for="node-onboarding-origin">
+          <span>{{ t("settings.nodeOnboarding.network.origin") }}</span>
+          <!-- i18n-audit-allow-next-line code-token: example control-plane URL -->
+          <ControlPlaneInput id="node-onboarding-origin" v-model="controlPlaneOrigin" placeholder="https://control-plane.example.com" @change="runProbe" />
+        </label>
+
+        <div class="node-onboarding-probe" :data-status="decision.probe.status" role="status">
+          <LoaderCircle v-if="decision.probe.status === 'checking'" class="spin" :size="15" />
+          <CircleCheck v-else-if="decision.probe.status === 'reachable'" :size="15" />
+          <CircleAlert v-else :size="15" />
+          <span>{{ probeLabel }}</span>
+        </div>
+
+        <ToggleGroup type="single" orientation="vertical" class="node-onboarding-choice-list" :model-value="decision.selection.value" :aria-label="t('settings.nodeOnboarding.network.question')" @update:model-value="chooseControlPlaneReachability">
+          <NodeSetupChoice value="publicly-reachable" :icon="Globe2" :title="t('settings.nodeOnboarding.network.public')" :description="t('settings.nodeOnboarding.network.publicDescription')" :recommended="recommendedReachability === 'publicly-reachable'" />
+          <NodeSetupChoice value="not-publicly-reachable" :icon="Network" :title="t('settings.nodeOnboarding.network.private')" :description="t('settings.nodeOnboarding.network.privateDescription')" :recommended="recommendedReachability === 'not-publicly-reachable'" />
+        </ToggleGroup>
+        <p v-if="reachabilityConflict(decision)" class="node-onboarding-warning" role="status">
+          <TriangleAlert :size="15" />
+          {{ t("settings.nodeOnboarding.network.overrideWarning") }}
+        </p>
+        <div v-if="cloudNodeEnabled" class="node-onboarding-cloud-option">
+          <Cloud :size="18" aria-hidden="true" />
+          <span>
+            <strong>{{ t("settings.nodeOnboarding.network.cloudOptionTitle") }}</strong>
+            <small>{{ t("settings.nodeOnboarding.network.cloudOptionDescription") }}</small>
+          </span>
+          <Button type="button" size="sm" variant="outline" @click="emit('open-cloud-node-wizard')">{{ t("settings.nodeOnboarding.network.cloudOptionAction") }}</Button>
+        </div>
+      </section>
+
+      <section v-else-if="step === 'target'" class="node-onboarding-section">
+        <NodeAgentHelmInstallPanel v-model="installMethod" v-model:settings="helmSettings" :installed="helmInstalled" @installed="helmInstalled = true" />
+        <template v-if="controlPlanePublic && installMethod === 'host'">
+          <h3>{{ t("settings.nodeOnboarding.target.agentInstalledTitle") }}</h3>
+          <p>{{ t("settings.nodeOnboarding.target.agentInstalledDescription") }}</p>
+        </template>
+        <template v-else-if="!controlPlanePublic">
+          <h3>{{ t("settings.nodeOnboarding.target.agentPublicTitle") }}</h3>
+          <p>{{ t("settings.nodeOnboarding.target.agentPublicDescription") }}</p>
+        </template>
+
+        <ToggleGroup v-if="controlPlanePublic && installMethod === 'host'" type="single" orientation="vertical" class="node-onboarding-choice-list" :model-value="choiceValue(agentInstalled)" :aria-label="t('settings.nodeOnboarding.target.agentInstalledTitle')" @update:model-value="chooseAgentInstalled">
+          <NodeSetupChoice value="yes" :icon="ServerCog" :title="t('settings.nodeOnboarding.target.installed')" :description="t('settings.nodeOnboarding.target.installedDescription')" />
+          <NodeSetupChoice value="no" :icon="Download" :title="t('settings.nodeOnboarding.target.notInstalled')" :description="t('settings.nodeOnboarding.target.notInstalledDescription')" />
+        </ToggleGroup>
+        <ToggleGroup v-else-if="!controlPlanePublic" type="single" orientation="vertical" class="node-onboarding-choice-list" :model-value="choiceValue(nodeAgentPublic)" :aria-label="t('settings.nodeOnboarding.target.agentPublicTitle')" @update:model-value="chooseNodeAgentPublic">
+          <NodeSetupChoice value="yes" :icon="Globe2" :title="t('settings.nodeOnboarding.target.agentPublic')" :description="t('settings.nodeOnboarding.target.agentPublicHint')" />
+          <NodeSetupChoice value="no" :icon="Cloud" :title="t('settings.nodeOnboarding.target.neitherPublic')" :description="t('settings.nodeOnboarding.target.neitherPublicHint')" />
+        </ToggleGroup>
+
+        <label v-if="controlPlanePublic && installMethod === 'host'" class="node-onboarding-field" for="node-onboarding-join-name">
+          <span>{{ t("settings.nodeOnboarding.target.optionalName") }}</span>
+          <ControlPlaneInput id="node-onboarding-join-name" v-model="nodeName" :maxlength="160" :placeholder="t('settings.nodeDetail.hostnameNamePlaceholder')" />
+        </label>
+      </section>
+
+      <section v-else-if="step === 'connect' && connectionPath === 'reverse'" class="node-onboarding-section">
+        <h3>{{ t(agentInstalled || installMethod === 'kubernetes' ? "settings.nodeOnboarding.reverse.connectTitle" : "settings.nodeOnboarding.reverse.installTitle") }}</h3>
+        <p v-if="installMethod === 'kubernetes'">{{ t('settings.kubernetes.codePrompt') }}</p>
+        <p v-else>{{ t(agentInstalled ? "settings.nodeOnboarding.reverse.connectDescription" : "settings.nodeOnboarding.reverse.installDescription") }}</p>
+        <ToggleGroup v-if="agentInstalled && installMethod !== 'kubernetes'" type="single" class="setup-modes" :model-value="reverseConnectionMethod" :aria-label="t('settings.nodeOnboarding.reverse.method')" @update:model-value="chooseReverseMethod">
+          <ToggleGroupItem value="ui">{{ t("settings.nodeOnboarding.reverse.useUi") }}</ToggleGroupItem>
+          <ToggleGroupItem value="command">{{ t("settings.nodeOnboarding.reverse.useCommand") }}</ToggleGroupItem>
+        </ToggleGroup>
+        <div v-if="agentInstalled && reverseConnectionMethod === 'ui' && installMethod !== 'kubernetes'" class="node-onboarding-ui-connect">
+          <ol>
+            <li>{{ t("settings.nodeOnboarding.reverse.uiStepOpen") }}</li>
+            <li>{{ t("settings.nodeOnboarding.reverse.uiStepAdd") }}</li>
+            <li>{{ t("settings.nodeOnboarding.reverse.uiStepSubmit") }}</li>
+          </ol>
+          <div class="node-onboarding-copy-field">
+            <span>{{ t("settings.nodeOnboarding.reverse.controlPlaneUrl") }}</span>
+            <code>{{ controlPlaneOrigin }}</code>
+            <Button type="button" size="sm" variant="outline" :disabled="inviteExpired" @click="copyReverseValue('url')">
+              <Check v-if="copiedReverseValue === 'url'" :size="14" /><Copy v-else :size="14" />
+              <span>{{ copiedReverseValue === 'url' ? t("settings.nodeOnboarding.copied") : t("settings.nodeOnboarding.reverse.copyUrl") }}</span>
+            </Button>
+          </div>
+          <div class="node-onboarding-copy-field">
+            <span>{{ t("settings.nodeOnboarding.reverse.joinToken") }}</span>
+            <code>{{ joinInvite?.joinToken }}</code>
+            <Button type="button" size="sm" variant="outline" :disabled="inviteExpired || !joinInvite" @click="copyReverseValue('token')">
+              <Check v-if="copiedReverseValue === 'token'" :size="14" /><Copy v-else :size="14" />
+              <span>{{ copiedReverseValue === 'token' ? t("settings.nodeOnboarding.copied") : t("settings.nodeOnboarding.reverse.copyToken") }}</span>
+            </Button>
+          </div>
+        </div>
+        <template v-else>
+          <NodeAgentInstallerSourceToggle v-if="agentInstalled === false && installMethod === 'host'" v-model="installerSource" />
+          <div class="node-onboarding-command-head">
+            <span>{{ t("settings.nodeOnboarding.reverse.runCommand") }}</span>
+            <Button type="button" size="sm" variant="outline" :disabled="inviteExpired || !installCommand" @click="copyReverseValue('command')">
+              <Check v-if="copiedReverseValue === 'command'" :size="14" /><Copy v-else :size="14" />
+              <span>{{ copiedReverseValue === 'command' ? t("settings.nodeOnboarding.copied") : t("settings.nodeOnboarding.copy") }}</span>
+            </Button>
+          </div>
+          <pre><code>{{ installCommand }}</code></pre>
+          <div v-if="installMethod === 'kubernetes'" class="node-onboarding-copy-field">
+            <span>{{ t('settings.kubernetes.connectionCode') }}</span>
+            <ControlPlaneInput :model-value="joinInvite?.joinToken" :aria-label="t('settings.kubernetes.connectionCode')" readonly type="password" autocomplete="off" />
+            <Button type="button" variant="outline" size="sm" :disabled="inviteExpired" @click="copyReverseValue('token')">{{ t(copiedReverseValue === 'token' ? 'settings.nodeDialogs.copied' : 'settings.kubernetes.copyCode') }}</Button>
+          </div>
+        </template>
+        <div class="node-onboarding-waiting" :class="{ expired: inviteExpired }" role="status">
+          <Clock3 v-if="inviteExpired" :size="16" />
+          <LoaderCircle v-else class="spin" :size="16" />
+          <span>{{ inviteExpired ? t("settings.nodeOnboarding.reverse.expired") : t("settings.nodeOnboarding.reverse.waiting", { time: formattedExpiry }) }}</span>
+        </div>
+      </section>
+
+      <section v-else-if="step === 'connect' && connectionPath === 'direct'" class="node-onboarding-section">
+        <h3>{{ t("settings.nodeOnboarding.direct.title") }}</h3>
+        <p>{{ t("settings.nodeOnboarding.direct.description") }}</p>
+        <label class="node-onboarding-field" for="node-onboarding-endpoint">
+          <span>{{ t("settings.nodeOnboarding.direct.endpoint") }}</span>
+          <!-- i18n-audit-allow-next-line code-token: example node-agent URL -->
+          <ControlPlaneInput id="node-onboarding-endpoint" v-model="directDraft.endpoint" :aria-invalid="directErrorField === 'endpoint'" aria-describedby="node-onboarding-direct-error" placeholder="https://node.example.com" />
+        </label>
+        <ToggleGroup type="single" class="setup-modes" :model-value="tokenSource" :aria-label="t('settings.nodeOnboarding.direct.tokenSource')" @update:model-value="chooseTokenSource">
+          <ToggleGroupItem value="managed">{{ t("settings.nodeOnboarding.direct.managed") }}</ToggleGroupItem>
+          <ToggleGroupItem value="standalone">{{ t("settings.nodeOnboarding.direct.standalone") }}</ToggleGroupItem>
+        </ToggleGroup>
+        <p class="node-onboarding-instruction">{{ t(tokenSource === "managed" ? "settings.nodeOnboarding.direct.managedHelp" : "settings.nodeOnboarding.direct.standaloneHelp") }}</p>
+        <!-- i18n-audit-allow-next-line code-token: executable CLI command -->
+        <pre v-if="tokenSource === 'standalone'" class="node-onboarding-short-command"><code>sudo task-handoff-node-agent invite</code></pre>
+        <label class="node-onboarding-field" for="node-onboarding-token">
+          <span>{{ t("settings.nodeOnboarding.direct.token") }}</span>
+          <ControlPlaneInput id="node-onboarding-token" v-model="directDraft.joinToken" :aria-invalid="directErrorField === 'token'" aria-describedby="node-onboarding-direct-error" autocomplete="off" type="password" />
+        </label>
+        <label class="node-onboarding-field" for="node-onboarding-direct-name">
+          <span>{{ t("settings.nodeOnboarding.target.optionalName") }}</span>
+          <ControlPlaneInput id="node-onboarding-direct-name" v-model="directDraft.name" :maxlength="160" :placeholder="t('settings.nodeDetail.hostnameNamePlaceholder')" />
+        </label>
+        <p v-if="operationError" id="node-onboarding-direct-error" class="node-onboarding-error" role="alert">{{ operationError }}</p>
+      </section>
+
+      <section v-else-if="step === 'connect' && connectionPath === 'proxy'" class="node-onboarding-section">
+        <h3>{{ t("settings.nodeOnboarding.relay.title") }}</h3>
+        <p>{{ t("settings.nodeOnboarding.relay.description") }}</p>
+        <div class="node-onboarding-relay-option selected">
+          <Server :size="18" /><span><strong>{{ t("settings.nodeOnboarding.relay.proxy") }}</strong><small>{{ t("settings.nodeOnboarding.relay.proxyDescription") }}</small></span>
+        </div>
+        <label class="node-onboarding-field" for="node-onboarding-proxy-origin">
+          <span>{{ t("settings.controlPlaneProxy.proxyOrigin") }}</span>
+          <!-- i18n-audit-allow-next-line code-token: example trusted control-plane origin -->
+          <ControlPlaneInput id="node-onboarding-proxy-origin" v-model="proxyDraft.proxyOrigin" :aria-invalid="proxyErrorField === 'origin'" aria-describedby="node-onboarding-proxy-error" placeholder="https://control-plane.example.com" />
+        </label>
+        <label class="node-onboarding-field" for="node-onboarding-proxy-token">
+          <span>{{ t("settings.controlPlaneProxy.inviteToken") }}</span>
+          <ControlPlaneInput id="node-onboarding-proxy-token" v-model="proxyDraft.inviteToken" :aria-invalid="proxyErrorField === 'token'" aria-describedby="node-onboarding-proxy-error" autocomplete="off" type="password" />
+        </label>
+        <label class="node-onboarding-field" for="node-onboarding-proxy-name">
+          <span>{{ t("settings.nodeOnboarding.target.optionalName") }}</span>
+          <ControlPlaneInput id="node-onboarding-proxy-name" v-model="proxyDraft.name" :maxlength="160" />
+        </label>
+        <label class="node-onboarding-trust">
+          <Checkbox :model-value="proxyDraft.trusted" :aria-invalid="proxyErrorField === 'trust'" aria-describedby="node-onboarding-proxy-error" @update:model-value="(value) => proxyDraft.trusted = value === true" />
+          <span>{{ t("settings.controlPlaneProxy.trustConfirmation") }}</span>
+        </label>
+        <p v-if="operationError" id="node-onboarding-proxy-error" class="node-onboarding-error" role="alert">{{ operationError }}</p>
+      </section>
+
+      <section v-else-if="step === 'complete'" class="node-onboarding-complete" role="status">
+        <CircleCheck :size="34" />
+        <h3>{{ t("settings.nodeOnboarding.complete.title") }}</h3>
+        <p>{{ t("settings.nodeOnboarding.complete.description", { name: completedNode?.name || completedNode?.id || "" }) }}</p>
+      </section>
+
+      <p v-if="operationError && connectionPath === 'reverse'" class="node-onboarding-error" role="alert">{{ operationError }}</p>
+
+      <template #footer>
         <Button v-if="step === 'network'" type="button" variant="outline" @click="closeDialog">{{ t("common.actions.cancel") }}</Button>
         <Button v-else-if="step !== 'complete'" type="button" variant="outline" :disabled="busy" @click="goBack">
           <ArrowLeft :size="14" /><span>{{ t("common.actions.back") }}</span>
         </Button>
-        <Button v-if="step === 'network'" type="button" @click="step = 'target'">{{ t("common.actions.continue") }}</Button>
+        <Button v-if="step === 'network'" type="button" :disabled="decision.probe.status === 'checking' && decision.selection.source !== 'user'" @click="step = 'target'">{{ t("common.actions.continue") }}<ArrowRight :size="14" aria-hidden="true" /></Button>
         <Button v-else-if="step === 'target'" type="button" :disabled="!canContinueTarget || busy" @click="prepareConnection">
           <LoaderCircle v-if="busy" class="spin" :size="14" />
           <span>{{ t(controlPlanePublic ? "settings.nodeOnboarding.prepare" : "common.actions.continue") }}</span>
@@ -256,8 +212,8 @@
           <span>{{ t(busy ? "settings.nodeOnboarding.connecting" : "settings.nodeOnboarding.connect") }}</span>
         </Button>
         <Button v-else-if="step === 'complete'" type="button" @click="closeDialog">{{ t("common.actions.done") }}</Button>
-      </DialogFooter>
-    </DialogContent>
+      </template>
+    </NodeSetupContent>
   </Dialog>
 </template>
 
@@ -265,13 +221,14 @@
 import { computed, onBeforeUnmount, reactive, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { useQuery, useQueryClient } from "@tanstack/vue-query";
-import { ArrowLeft, Check, CircleAlert, CircleCheck, Clock3, Cloud, Copy, Download, Globe2, Link2, LoaderCircle, Network, RefreshCw, Server, ServerCog, TriangleAlert } from "@lucide/vue";
+import { ArrowLeft, ArrowRight, Check, CircleAlert, CircleCheck, Clock3, Cloud, Copy, Download, Globe2, Link2, LoaderCircle, Network, RefreshCw, Server, ServerCog, TriangleAlert } from "@lucide/vue";
 import type { NodeJoinedEvent } from "@task-handoff/protocol/control-plane";
-import { Badge } from "../../../components/ui/badge";
 import { Button } from "../../../components/ui/button";
 import { Checkbox } from "../../../components/ui/checkbox";
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "../../../components/ui/dialog";
-import { ScrollArea } from "../../../components/ui/scroll-area";
+import { Dialog } from "../../../components/ui/dialog";
+import NodeSetupChoice from "./NodeSetupChoice.vue";
+import NodeSetupContent from "./NodeSetupContent.vue";
+import { ToggleGroup, ToggleGroupItem } from "../../../components/ui/toggle-group";
 import { claimControlPlaneProxyNode, controlPlaneQueryKeys, createNode, createNodeJoinInvite, getNodeJoinInviteStatus } from "../../../api/queries";
 import type { Node, NodeJoinInvite } from "../../../api/types";
 import { translateApiError } from "../../../i18n/apiError";
@@ -343,11 +300,18 @@ const steps = computed(() => [
   { id: "connect" as const, label: t("settings.nodeOnboarding.steps.connect") },
   { id: "complete" as const, label: t("settings.nodeOnboarding.steps.complete") },
 ]);
-const stepIndex = computed(() => steps.value.findIndex((item) => item.id === step.value));
 const controlPlanePublic = computed(() => decision.value.selection.value === "publicly-reachable");
 const connectionPath = computed<ConnectionPath>(() => controlPlanePublic.value ? "reverse" : nodeAgentPublic.value === true ? "direct" : "proxy");
-const canContinueTarget = computed(() => (installMethod.value !== 'kubernetes' || helmInstalled.value) && (controlPlanePublic.value ? agentInstalled.value !== undefined : nodeAgentPublic.value !== undefined));
-const recommendedReachability = computed<ReachabilityValue>(() => decision.value.probe.status === "reachable" ? "publicly-reachable" : "not-publicly-reachable");
+const canContinueTarget = computed(() => {
+  if (installMethod.value === 'kubernetes' && !helmInstalled.value) return false;
+  if (!controlPlanePublic.value) return nodeAgentPublic.value !== undefined;
+  return installMethod.value === 'kubernetes' || agentInstalled.value !== undefined;
+});
+const recommendedReachability = computed<ReachabilityValue | undefined>(() => {
+  if (decision.value.probe.status === "reachable") return "publicly-reachable";
+  if (decision.value.probe.status === "unreachable") return "not-publicly-reachable";
+  return undefined;
+});
 const installCommand = computed(() => {
   if (!joinInvite.value) return "";
   if (installMethod.value === 'kubernetes') return nodeAgentKubernetesConnectCommand(helmSettings.value, { controlPlaneUrl: controlPlaneOrigin.value });
@@ -367,8 +331,8 @@ const probeLabel = computed(() => t(`settings.nodeOnboarding.network.status.${de
 }));
 
 watch(() => props.open, (open) => {
-  if (!open) return;
   reset();
+  if (!open) return;
   void runProbe();
   clock = setInterval(() => { nowMs.value = Date.now(); }, 1_000);
 });
@@ -400,6 +364,7 @@ function reset() {
   agentInstalled.value = undefined;
   installMethod.value = 'host';
   helmInstalled.value = false;
+  helmSettings.value = createHelmInstallSettings();
   installerSource.value = DEFAULT_NODE_AGENT_INSTALLER_SOURCE;
   nodeAgentPublic.value = undefined;
   nodeName.value = "";
@@ -431,7 +396,8 @@ async function runProbe() {
   decision.value = applyReachabilityProbe(decision.value, probe);
 }
 
-function chooseControlPlaneReachability(value: ReachabilityValue) {
+function chooseControlPlaneReachability(value: unknown) {
+  if (value !== "publicly-reachable" && value !== "not-publicly-reachable") return;
   decision.value = selectReachability(decision.value, value);
 }
 
@@ -481,7 +447,12 @@ async function regenerateInvite() {
   await createInvite();
 }
 
-function chooseReverseMethod(method: "ui" | "command") {
+function chooseTokenSource(value: unknown) {
+  if (value === "managed" || value === "standalone") tokenSource.value = value;
+}
+
+function chooseReverseMethod(method: unknown) {
+  if (method !== "ui" && method !== "command") return;
   reverseConnectionMethod.value = method;
   copiedReverseValue.value = undefined;
 }
@@ -557,12 +528,16 @@ async function submitProxy() {
   }
 }
 
-function chooseAgentInstalled(value: boolean) {
-  agentInstalled.value = value;
+function choiceValue(value: boolean | undefined) {
+  return value === undefined ? null : value ? "yes" : "no";
 }
 
-function chooseNodeAgentPublic(value: boolean) {
-  nodeAgentPublic.value = value;
+function chooseAgentInstalled(value: unknown) {
+  if (value === "yes" || value === "no") agentInstalled.value = value === "yes";
+}
+
+function chooseNodeAgentPublic(value: unknown) {
+  if (value === "yes" || value === "no") nodeAgentPublic.value = value === "yes";
 }
 
 function completeFromSnapshot() {
@@ -593,120 +568,27 @@ function goBack() {
 }
 
 function closeDialog() {
-  reset();
   emit("close");
 }
 </script>
 
+<style scoped src="./NodeSetupModes.css"></style>
 <style scoped>
-:global(.node-onboarding-dialog) {
-  width: min(720px, calc(100vw - 32px));
-  max-width: 720px;
-  max-height: min(760px, calc(100dvh - 32px));
-  display: grid;
-  grid-template-rows: auto auto minmax(0, 1fr) auto;
-  overflow: hidden;
-}
-
-.node-onboarding-progress {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  margin: 2px 0 4px;
-  padding: 0 4px;
-  list-style: none;
-}
-
-.node-onboarding-progress li {
-  position: relative;
-  display: grid;
-  grid-template-rows: 28px auto;
-  justify-items: center;
-  gap: 5px;
-  min-width: 0;
-  color: var(--text-muted);
-}
-
-.node-onboarding-progress li:not(:last-child)::after {
-  position: absolute;
-  top: 13px;
-  left: calc(50% + 18px);
-  z-index: 0;
-  width: calc(100% - 36px);
-  height: 2px;
-  border-radius: 2px;
-  background: var(--line-strong);
-  content: "";
-}
-
-.node-onboarding-progress li.complete::after {
-  background: hsl(var(--primary));
-}
-
-.node-onboarding-progress li > span {
-  position: relative;
-  z-index: 1;
-  display: grid;
-  width: 28px;
-  height: 28px;
-  place-items: center;
-  border: 1px solid var(--line-strong);
-  border-radius: 50%;
-  background: var(--surface);
-  font-size: 12px;
-  line-height: 1;
-}
-
-.node-onboarding-progress li small {
-  width: 100%;
-  overflow: hidden;
-  font-size: 12px;
-  line-height: 1.3;
-  text-align: center;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.node-onboarding-progress li.active,
-.node-onboarding-progress li.complete {
-  color: var(--text-strong);
-}
-
-.node-onboarding-progress li.active > span,
-.node-onboarding-progress li.complete > span {
-  border-color: hsl(var(--primary));
-  background: hsl(var(--primary));
-  color: hsl(var(--primary-foreground));
-}
-
-.node-onboarding-progress li.active > span {
-  box-shadow: 0 0 0 4px hsl(var(--primary) / 0.16);
-}
-
-.node-onboarding-progress li.active small {
-  font-weight: 500;
-}
-
-.node-onboarding-scroll {
-  min-height: 0;
-}
-
-.node-onboarding-content,
 .node-onboarding-section {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 14px;
   min-width: 0;
 }
 
-.node-onboarding-content {
-  padding: 2px 14px 2px 0;
-}
+.node-onboarding-section h3 + p { margin-top: -10px; }
 
 .node-onboarding-section h3,
 .node-onboarding-complete h3 {
   margin: 0;
   color: var(--text-strong);
-  font-size: 15px;
-  font-weight: 600;
+  font-size: 14px;
+  font-weight: 500;
 }
 
 .node-onboarding-section > p,
@@ -733,10 +615,11 @@ function closeDialog() {
 
 .node-onboarding-field {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 6px;
   color: var(--text-strong);
-  font-size: 13px;
-  font-weight: 400;
+  font-size: 12px;
+  font-weight: 500;
 }
 
 .node-onboarding-probe,
@@ -793,95 +676,15 @@ function closeDialog() {
 
 .node-onboarding-choice-list {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 8px;
 }
 
-.node-onboarding-choice,
-.node-onboarding-relay-option {
-  display: grid;
-  grid-template-columns: 24px minmax(0, 1fr) auto;
-  align-items: center;
-  gap: 10px;
-  width: 100%;
-  min-height: 58px;
-  padding: 10px 12px;
-  border: 1px solid var(--line);
-  border-radius: 6px;
-  background: transparent;
-  color: var(--text);
-  text-align: left;
-}
-
-.node-onboarding-choice {
-  cursor: pointer;
-}
-
-.node-onboarding-choice:hover,
-.node-onboarding-relay-option:hover {
-  border-color: var(--brand-accent);
-  background: var(--surface-hover);
-}
-
-.node-onboarding-choice.selected,
-.node-onboarding-relay-option.selected {
-  border-color: var(--brand-accent);
-  background: var(--surface-active);
-}
-
-.node-onboarding-choice.selected > svg,
-.node-onboarding-relay-option.selected > svg {
-  color: var(--brand-accent);
-}
-
-.node-onboarding-choice > span,
-.node-onboarding-relay-option > span {
-  display: grid;
-  gap: 3px;
-  min-width: 0;
-}
-
-.node-onboarding-choice strong,
-.node-onboarding-relay-option strong {
-  font-size: 13px;
-  font-weight: 500;
-}
-
-.node-onboarding-choice small,
-.node-onboarding-relay-option small {
-  color: var(--text-muted);
-  font-size: 12px;
-  font-weight: 400;
-  line-height: 1.4;
-}
-
-.node-onboarding-relay-option.disabled {
-  opacity: 0.62;
-}
-
-.node-onboarding-source-switch {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  padding: 3px;
-  border: 1px solid var(--line);
-  border-radius: 6px;
-  background: var(--surface-inset);
-}
-
-.node-onboarding-source-switch button {
-  min-height: 32px;
-  border: 0;
-  border-radius: 4px;
-  background: transparent;
-  color: var(--text-muted);
-  font-size: 12px;
-  cursor: pointer;
-}
-
-.node-onboarding-source-switch button.active {
-  background: var(--surface);
-  color: var(--text-strong);
-  box-shadow: 0 0 0 1px var(--line);
-}
+.node-onboarding-relay-option { display: flex; gap: 10px; align-items: center; padding: 10px 12px; border-radius: 6px; background: var(--surface-raised); }
+.node-onboarding-relay-option > svg { flex: none; color: var(--text-muted); }
+.node-onboarding-relay-option > span { display: grid; gap: 3px; }
+.node-onboarding-relay-option strong { font-size: 13px; font-weight: 500; }
+.node-onboarding-relay-option small { color: var(--text-muted); font-size: 12px; line-height: 1.4; }
 
 .node-onboarding-command-head {
   align-items: center;
@@ -932,10 +735,8 @@ function closeDialog() {
 }
 
 .node-onboarding-section pre {
-  max-height: 220px;
   margin: 0;
   padding: 12px;
-  overflow: auto;
   border: 1px solid var(--line);
   border-radius: 6px;
   background: var(--surface-inset);
@@ -944,10 +745,6 @@ function closeDialog() {
   line-height: 1.55;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-}
-
-.node-onboarding-short-command {
-  max-height: none !important;
 }
 
 .node-onboarding-trust {
@@ -979,23 +776,10 @@ function closeDialog() {
   color: var(--status-success);
 }
 
-.node-onboarding-footer {
-  flex-wrap: nowrap;
-}
-
 .spin { animation: node-onboarding-spin 0.9s linear infinite; }
 @keyframes node-onboarding-spin { to { transform: rotate(360deg); } }
 
 @media (max-width: 560px) {
-  :global(.node-onboarding-dialog) {
-    width: calc(100vw - 20px);
-    max-height: calc(100dvh - 20px);
-  }
-
-  .node-onboarding-progress {
-    padding: 0;
-  }
-
   .node-onboarding-heading,
   .node-onboarding-command-head {
     align-items: stretch;
@@ -1023,15 +807,6 @@ function closeDialog() {
     justify-self: stretch;
   }
 
-  .node-onboarding-choice,
-  .node-onboarding-relay-option {
-    grid-template-columns: 22px minmax(0, 1fr);
-  }
 
-  .node-onboarding-badge {
-    grid-column: 2;
-    justify-self: start;
-    white-space: nowrap;
-  }
 }
 </style>

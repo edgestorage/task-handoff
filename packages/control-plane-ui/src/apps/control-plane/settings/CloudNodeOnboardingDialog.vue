@@ -1,203 +1,166 @@
 <template>
   <Dialog :open="open" @update:open="(value) => !value && closeDialog()">
-    <DialogContent class="cloud-node-onboarding-dialog">
-      <DialogHeader>
-        <DialogTitle>{{ t("settings.nodeRelay.onboardingTitle") }}</DialogTitle>
-        <DialogDescription>{{ t("settings.nodeRelay.onboardingDescription") }}</DialogDescription>
-      </DialogHeader>
+    <NodeSetupContent
+      :title="t('settings.nodeRelay.onboardingTitle')"
+      :description="t('settings.nodeRelay.onboardingDescription')"
+      :steps="steps"
+      :step="step"
+      :progress-label="t('settings.nodeRelay.onboardingProgress')"
+    >
+      <section v-if="step === 'source'" class="cloud-node-onboarding-section">
+        <h3>{{ t("settings.nodeRelay.chooseSourceTitle") }}</h3>
+        <p>{{ t("settings.nodeRelay.chooseSourceHint") }}</p>
 
-      <ol class="cloud-node-onboarding-progress" :aria-label="t('settings.nodeRelay.onboardingProgress')">
-        <li
-          v-for="(item, index) in steps"
-          :key="item.id"
-          :aria-current="item.id === step ? 'step' : undefined"
-          :class="{ active: item.id === step, complete: stepIndex > index }"
-        >
-          <span>{{ stepIndex > index ? "✓" : index + 1 }}</span>
-          <small>{{ item.label }}</small>
-        </li>
-      </ol>
-
-      <ScrollArea class="cloud-node-onboarding-scroll" :horizontal="false">
-        <div class="cloud-node-onboarding-content">
-          <section v-if="step === 'source'" class="cloud-node-onboarding-section">
-            <h3>{{ t("settings.nodeRelay.chooseSourceTitle") }}</h3>
-            <p>{{ t("settings.nodeRelay.chooseSourceHint") }}</p>
-
-            <div v-if="!cloudRelayUsable" class="cloud-node-onboarding-unavailable" role="status">
-              <Cloud :size="20" />
-              <span>
-                <strong>{{ cloudRelayUnavailableReason }}</strong>
-                <small>{{ t("settings.nodeRelay.onboardingUnavailableHint") }}</small>
-              </span>
-              <Button type="button" size="sm" variant="outline" @click="emit('open-cloud-settings')">{{ t("settings.nodeRelay.openSettings") }}</Button>
-            </div>
-
-            <ToggleGroup v-else type="single" orientation="vertical" class="cloud-node-onboarding-choice-list" :model-value="source" :aria-label="t('settings.nodeRelay.chooseSourceTitle')" @update:model-value="selectSource">
-              <ToggleGroupItem
-                value="existing"
-                class="cloud-node-onboarding-choice"
-                variant="outline"
-              >
-                <Cloud :size="18" aria-hidden="true" />
-                <span class="cloud-node-onboarding-choice-copy">
-                  <strong>{{ t("settings.nodeRelay.sourceExisting") }}</strong>
-                  <small>{{ t("settings.nodeRelay.sourceExistingHint") }}</small>
-                </span>
-                <span class="cloud-node-onboarding-choice-indicator" aria-hidden="true"><Check v-if="source === 'existing'" :size="12" /></span>
-              </ToggleGroupItem>
-              <ToggleGroupItem
-                value="new"
-                class="cloud-node-onboarding-choice"
-                variant="outline"
-              >
-                <Download :size="18" aria-hidden="true" />
-                <span class="cloud-node-onboarding-choice-copy">
-                  <strong>{{ t("settings.nodeRelay.sourceNew") }}</strong>
-                  <small>{{ t("settings.nodeRelay.sourceNewHint") }}</small>
-                </span>
-                <span class="cloud-node-onboarding-choice-indicator" aria-hidden="true"><Check v-if="source === 'new'" :size="12" /></span>
-              </ToggleGroupItem>
-            </ToggleGroup>
-          </section>
-
-          <section v-else-if="step === 'connect' && source === 'existing'" class="cloud-node-onboarding-section">
-            <h3>{{ t("settings.nodeRelay.directoryTitle") }}</h3>
-            <p>{{ t("settings.nodeRelay.directoryHint") }}</p>
-
-            <div v-if="accountNodes.isLoading.value" class="cloud-node-onboarding-status" role="status">
-              <LoaderCircle class="spin" :size="15" />
-              <span>{{ t("settings.nodeRelay.directoryLoading") }}</span>
-            </div>
-            <ul v-else-if="accountNodeItems.length" class="cloud-node-onboarding-account-list">
-              <li v-for="item in accountNodeItems" :key="item.nodeHandle" class="cloud-node-onboarding-account-item" :class="{ 'is-trust-entry': item.trust }">
-                <CloudNodeTrustEntry
-                  v-if="item.trust"
-                  :trust="item.trust"
-                  :display-name="item.displayName"
-                  @select="emit('show-trust', $event)"
-                />
-                <template v-else>
-                  <span
-                    class="cloud-node-onboarding-status-dot"
-                    :class="{
-                      'status-pending': accountNodeClaimed(item.nodeHandle),
-                    }"
-                  />
-                  <span class="cloud-node-onboarding-account-copy">
-                    <strong>{{ item.displayName || t("settings.nodeRelay.unnamedNode") }}</strong>
-                    <small>{{ accountNodeStatus(item) }} · {{ accountNodeAccess(item) }}</small>
-                  </span>
-                  <span class="cloud-node-onboarding-account-meta">
-                    <Badge v-if="accountNodeClaimed(item.nodeHandle)" variant="secondary">{{ t("settings.nodeRelay.waiting") }}</Badge>
-                    <Button v-else type="button" size="sm" variant="outline" :disabled="Boolean(relayBusyHandle)" @click="connectAccountNode(item.nodeHandle)">
-                      <LoaderCircle v-if="relayBusyHandle === item.nodeHandle" class="spin" :size="14" />
-                      <span>{{ relayBusyHandle === item.nodeHandle ? t("settings.nodeRelay.connecting") : t("settings.nodeRelay.connect") }}</span>
-                    </Button>
-                  </span>
-                </template>
-              </li>
-            </ul>
-            <p v-else-if="!accountNodes.error.value" class="cloud-node-onboarding-instruction">{{ t("settings.nodeRelay.directoryEmpty") }}</p>
-            <div v-if="accountNodes.error.value" class="cloud-node-onboarding-error" role="alert">
-              <span>{{ t("settings.nodeRelay.directoryFailed") }} {{ translateApiError(accountNodes.error.value, t) }}</span>
-              <Button type="button" size="sm" variant="outline" @click="accountNodes.refetch()">{{ t("settings.nodeRelay.directoryRetry") }}</Button>
-            </div>
-            <p v-if="relayAccountError" class="cloud-node-onboarding-error" role="alert">{{ t("settings.nodeRelay.statusError", { message: relayAccountError }) }}</p>
-          </section>
-
-          <section v-else-if="step === 'connect' && source === 'new'" class="cloud-node-onboarding-section">
-            <h3>{{ t("settings.nodeRelay.installTitle") }}</h3>
-            <NodeAgentHelmInstallPanel v-model="installMethod" v-model:settings="helmSettings" :installed="helmInstalled" @installed="helmInstalled = true" />
-            <p>{{ t("settings.nodeRelay.installHint") }}</p>
-
-            <ul v-if="trust" class="cloud-node-onboarding-account-list">
-              <li class="cloud-node-onboarding-account-item is-trust-entry">
-                <CloudNodeTrustEntry :trust="trust" :display-name="attempt?.displayName" @select="emit('show-trust', $event)" />
-              </li>
-            </ul>
-            <template v-else-if="!bindingToken">
-              <label v-if="installMethod === 'host'" class="cloud-node-onboarding-field" for="cloud-node-onboarding-name">
-                <span>{{ t("settings.nodeRelay.displayName") }}</span>
-                <ControlPlaneInput id="cloud-node-onboarding-name" v-model="displayName" :maxlength="160" :placeholder="t('settings.nodeDetail.hostnameNamePlaceholder')" />
-              </label>
-              <Tabs v-if="installMethod === 'host'" v-model="commandMode">
-                <TabsList class="cloud-node-onboarding-mode-tabs" :aria-label="t('settings.nodeRelay.commandMode')">
-                  <TabsTrigger value="install">{{ t("settings.nodeRelay.installMode") }}</TabsTrigger>
-                  <TabsTrigger value="bind">{{ t("settings.nodeRelay.bindMode") }}</TabsTrigger>
-                </TabsList>
-              </Tabs>
-              <p v-if="installMethod === 'host'" class="cloud-node-onboarding-instruction">{{ t(commandMode === "install" ? "settings.nodeRelay.installModeHint" : "settings.nodeRelay.bindModeHint") }}</p>
-            </template>
-
-            <template v-else>
-              <p v-if="installMethod === 'kubernetes' && !bindingToken?.bindingToken" role="status">{{ t('settings.kubernetes.bindingUnavailable') }}</p>
-              <label v-if="installMethod === 'kubernetes' && bindingToken?.bindingToken" class="cloud-node-onboarding-field">
-                <span>{{ t('settings.kubernetes.connectionCode') }}</span>
-                <ControlPlaneInput :model-value="bindingToken.bindingToken" type="password" readonly autocomplete="off" />
-                <Button type="button" size="sm" variant="outline" @click="copyBindingCode">{{ t('settings.nodeDialogs.copyCommand') }}</Button>
-              </label>
-              <div class="cloud-node-onboarding-command-card">
-                <div class="cloud-node-onboarding-command-head">
-                  <div class="cloud-node-onboarding-command-title">
-                    <span>{{ t(commandMode === "install" ? "settings.nodeRelay.installCommand" : "settings.nodeRelay.bindCommand") }}</span>
-                    <small><KeyRound :size="13" aria-hidden="true" />{{ t("settings.nodeRelay.commandOnce") }}</small>
-                  </div>
-                  <Button type="button" size="sm" variant="outline" :disabled="bindingTokenExpired" @click="copyCommand">
-                    <Check v-if="copied" :size="14" /><Copy v-else :size="14" />
-                    <span>{{ copied ? t("settings.nodeRelay.copied") : t("settings.nodeRelay.copy") }}</span>
-                  </Button>
-                </div>
-                <NodeAgentInstallerSourceToggle v-if="installMethod === 'host' && commandMode === 'install'" v-model="installerSource" />
-                <ScrollArea class="cloud-node-onboarding-command-code">
-                  <pre tabindex="0"><code>{{ generatedCommand }}</code></pre>
-                </ScrollArea>
-                <div class="cloud-node-onboarding-command-footer">
-                  <div class="cloud-node-onboarding-status" :class="{ expired: bindingTokenExpired }" role="status">
-                    <Clock3 :size="15" />
-                    <span>{{ bindingTokenExpired ? t("settings.nodeRelay.expired") : t("settings.nodeRelay.expiresIn", { time: formattedExpiry }) }}</span>
-                  </div>
-                  <Button type="button" size="sm" variant="ghost" class="cloud-node-onboarding-command-cancel" :disabled="busy" @click="cancelBindingToken">{{ t("settings.nodeRelay.cancelToken") }}</Button>
-                </div>
-              </div>
-              <div v-if="cloudRelayWaitingForNode" class="cloud-node-onboarding-waiting" role="status">
-                <LoaderCircle class="spin" :size="15" />
-                <span>{{ t("settings.nodeRelay.waitingForInstall") }}</span>
-              </div>
-            </template>
-            <p v-if="attempt?.phase === 'failed' && cloudRelayError" class="cloud-node-onboarding-error" role="alert">{{ cloudRelayError }}</p>
-          </section>
-
-          <section v-else-if="step === 'approval' && attempt" class="cloud-node-onboarding-section">
-            <CloudNodeTrustStatus
-              :phase="attempt.phase"
-              :trust="trust"
-              :display-name="attempt.displayName"
-              :node-handle="attempt.nodeHandle"
-              :error="cloudRelayError"
-              @reapply="reapplyOnboarding"
-              @retry="retryOnboardingPoll"
-              @cancel="cancelBindingToken"
-            />
-            <p v-if="attemptCanGoBack" class="cloud-node-onboarding-approval-hint">
-              {{ t("settings.nodeRelay.approvalBackgroundHint") }}
-            </p>
-          </section>
-
-          <section v-else-if="step === 'complete'" class="cloud-node-onboarding-complete" role="status">
-            <CircleCheck :size="34" />
-            <h3>{{ t("settings.nodeOnboarding.complete.title") }}</h3>
-            <p>{{ t("settings.nodeOnboarding.complete.description", { name: completedNode?.name || completedNode?.id || "" }) }}</p>
-          </section>
+        <div v-if="!cloudRelayUsable" class="cloud-node-onboarding-unavailable" role="status">
+          <Cloud :size="20" />
+          <span>
+            <strong>{{ cloudRelayUnavailableReason }}</strong>
+            <small>{{ t("settings.nodeRelay.onboardingUnavailableHint") }}</small>
+          </span>
+          <Button type="button" size="sm" variant="outline" @click="emit('open-cloud-settings')">{{ t("settings.nodeRelay.openSettings") }}</Button>
         </div>
-      </ScrollArea>
 
-      <DialogFooter class="cloud-node-onboarding-footer">
+        <ToggleGroup v-else type="single" orientation="vertical" class="cloud-node-onboarding-choice-list" :model-value="source ?? null" :aria-label="t('settings.nodeRelay.chooseSourceTitle')" @update:model-value="selectSource">
+          <NodeSetupChoice value="existing" :icon="Cloud" :title="t('settings.nodeRelay.sourceExisting')" :description="t('settings.nodeRelay.sourceExistingHint')" />
+          <NodeSetupChoice value="new" :icon="Download" :title="t('settings.nodeRelay.sourceNew')" :description="t('settings.nodeRelay.sourceNewHint')" />
+        </ToggleGroup>
+      </section>
+
+      <section v-else-if="step === 'connect' && source === 'existing'" class="cloud-node-onboarding-section">
+        <h3>{{ t("settings.nodeRelay.directoryTitle") }}</h3>
+        <p>{{ t("settings.nodeRelay.directoryHint") }}</p>
+
+        <div v-if="accountNodes.isLoading.value" class="cloud-node-onboarding-status" role="status">
+          <LoaderCircle class="spin" :size="15" />
+          <span>{{ t("settings.nodeRelay.directoryLoading") }}</span>
+        </div>
+        <ul v-else-if="accountNodeItems.length" class="cloud-node-onboarding-account-list">
+          <li v-for="item in accountNodeItems" :key="item.nodeHandle" class="cloud-node-onboarding-account-item" :class="{ 'is-trust-entry': item.trust }">
+            <CloudNodeTrustEntry
+              v-if="item.trust"
+              :trust="item.trust"
+              :display-name="item.displayName"
+              @select="emit('show-trust', $event)"
+            />
+            <template v-else>
+              <span
+                class="cloud-node-onboarding-status-dot"
+                :class="{
+                  'status-pending': accountNodeClaimed(item.nodeHandle),
+                }"
+              />
+              <span class="cloud-node-onboarding-account-copy">
+                <strong>{{ item.displayName || t("settings.nodeRelay.unnamedNode") }}</strong>
+                <small>{{ accountNodeStatus(item) }} · {{ accountNodeAccess(item) }}</small>
+              </span>
+              <span class="cloud-node-onboarding-account-meta">
+                <Badge v-if="accountNodeClaimed(item.nodeHandle)" variant="secondary">{{ t("settings.nodeRelay.waiting") }}</Badge>
+                <Button v-else type="button" size="sm" variant="outline" :disabled="Boolean(relayBusyHandle)" @click="connectAccountNode(item.nodeHandle)">
+                  <LoaderCircle v-if="relayBusyHandle === item.nodeHandle" class="spin" :size="14" />
+                  <span>{{ relayBusyHandle === item.nodeHandle ? t("settings.nodeRelay.connecting") : t("settings.nodeRelay.connect") }}</span>
+                </Button>
+              </span>
+            </template>
+          </li>
+        </ul>
+        <p v-else-if="!accountNodes.error.value" class="cloud-node-onboarding-instruction">{{ t("settings.nodeRelay.directoryEmpty") }}</p>
+        <div v-if="accountNodes.error.value" class="cloud-node-onboarding-error" role="alert">
+          <span>{{ t("settings.nodeRelay.directoryFailed") }} {{ translateApiError(accountNodes.error.value, t) }}</span>
+          <Button type="button" size="sm" variant="outline" @click="accountNodes.refetch()">{{ t("settings.nodeRelay.directoryRetry") }}</Button>
+        </div>
+        <p v-if="relayAccountError" class="cloud-node-onboarding-error" role="alert">{{ t("settings.nodeRelay.statusError", { message: relayAccountError }) }}</p>
+      </section>
+
+      <section v-else-if="step === 'connect' && source === 'new'" class="cloud-node-onboarding-section">
+        <h3>{{ t("settings.nodeRelay.installTitle") }}</h3>
+        <NodeAgentHelmInstallPanel v-if="!bindingToken && !trust" v-model="installMethod" v-model:settings="helmSettings" :installed="helmInstalled" :disabled="busy" @installed="helmInstalled = true" />
+        <p v-if="installMethod === 'host' && !bindingToken && !trust">{{ t("settings.nodeRelay.installHint") }}</p>
+
+        <ul v-if="trust" class="cloud-node-onboarding-account-list">
+          <li class="cloud-node-onboarding-account-item is-trust-entry">
+            <CloudNodeTrustEntry :trust="trust" :display-name="attempt?.displayName" @select="emit('show-trust', $event)" />
+          </li>
+        </ul>
+        <template v-else-if="!bindingToken">
+          <label v-if="installMethod === 'host'" class="cloud-node-onboarding-field" for="cloud-node-onboarding-name">
+            <span>{{ t("settings.nodeRelay.displayName") }}</span>
+            <ControlPlaneInput id="cloud-node-onboarding-name" v-model="displayName" :maxlength="160" :placeholder="t('settings.nodeDetail.hostnameNamePlaceholder')" />
+          </label>
+          <Tabs v-if="installMethod === 'host'" v-model="commandMode">
+            <TabsList class="setup-modes" :aria-label="t('settings.nodeRelay.commandMode')">
+              <TabsTrigger value="install">{{ t("settings.nodeRelay.installMode") }}</TabsTrigger>
+              <TabsTrigger value="bind">{{ t("settings.nodeRelay.bindMode") }}</TabsTrigger>
+            </TabsList>
+          </Tabs>
+          <p v-if="installMethod === 'host'" class="cloud-node-onboarding-instruction">{{ t(commandMode === "install" ? "settings.nodeRelay.installModeHint" : "settings.nodeRelay.bindModeHint") }}</p>
+        </template>
+
+        <template v-else>
+          <p v-if="installMethod === 'kubernetes' && !bindingToken?.bindingToken" role="status">{{ t('settings.kubernetes.bindingUnavailable') }}</p>
+          <div v-if="installMethod === 'kubernetes' && bindingToken?.bindingToken" class="cloud-code-field">
+            <span>{{ t('settings.kubernetes.codePrompt') }}</span>
+            <ControlPlaneInput :model-value="bindingToken.bindingToken" :aria-label="t('settings.kubernetes.connectionCode')" type="password" readonly autocomplete="off" />
+            <Button type="button" size="sm" variant="outline" :disabled="bindingTokenExpired" @click="copyBindingCode">{{ t(codeCopied ? 'settings.nodeDialogs.copied' : 'settings.kubernetes.copyCode') }}</Button>
+          </div>
+          <div class="cloud-node-onboarding-command-card">
+            <div class="cloud-node-onboarding-command-head">
+              <div class="cloud-node-onboarding-command-title">
+                <span>{{ t(installMethod === 'host' && commandMode === "install" ? "settings.nodeRelay.installCommand" : "settings.nodeRelay.bindCommand") }}</span>
+                <small><KeyRound :size="13" aria-hidden="true" />{{ t("settings.nodeRelay.commandOnce") }}</small>
+              </div>
+              <Button type="button" size="sm" variant="outline" :disabled="bindingTokenExpired || !generatedCommand" @click="copyCommand">
+                <Check v-if="copied" :size="14" /><Copy v-else :size="14" />
+                <span>{{ copied ? t("settings.nodeRelay.copied") : t("settings.nodeRelay.copy") }}</span>
+              </Button>
+            </div>
+            <NodeAgentInstallerSourceToggle v-if="installMethod === 'host' && commandMode === 'install'" v-model="installerSource" />
+            <ScrollArea class="cloud-node-onboarding-command-code">
+              <pre tabindex="0"><code>{{ generatedCommand }}</code></pre>
+            </ScrollArea>
+            <div class="cloud-node-onboarding-command-footer">
+              <div class="cloud-node-onboarding-status" :class="{ expired: bindingTokenExpired }" role="status">
+                <Clock3 :size="15" />
+                <span>{{ bindingTokenExpired ? t("settings.nodeRelay.expired") : t("settings.nodeRelay.expiresIn", { time: formattedExpiry }) }}</span>
+              </div>
+              <Button type="button" size="sm" variant="ghost" class="cloud-node-onboarding-command-cancel" :disabled="busy" @click="cancelBindingToken">{{ t("settings.nodeRelay.cancelToken") }}</Button>
+            </div>
+          </div>
+          <div v-if="cloudRelayWaitingForNode" class="cloud-node-onboarding-waiting" role="status">
+            <LoaderCircle class="spin" :size="15" />
+            <span>{{ t("settings.nodeRelay.waitingForInstall") }}</span>
+          </div>
+        </template>
+        <p v-if="attempt?.phase === 'failed' && cloudRelayError" class="cloud-node-onboarding-error" role="alert">{{ cloudRelayError }}</p>
+      </section>
+
+      <section v-else-if="step === 'approval' && attempt" class="cloud-node-onboarding-section">
+        <CloudNodeTrustStatus
+          :phase="attempt.phase"
+          :trust="trust"
+          :display-name="attempt.displayName"
+          :node-handle="attempt.nodeHandle"
+          :error="cloudRelayError"
+          @reapply="reapplyOnboarding"
+          @retry="retryOnboardingPoll"
+          @cancel="cancelBindingToken"
+        />
+        <p v-if="attemptCanGoBack" class="cloud-node-onboarding-approval-hint">
+          {{ t("settings.nodeRelay.approvalBackgroundHint") }}
+        </p>
+      </section>
+
+      <section v-else-if="step === 'complete'" class="cloud-node-onboarding-complete" role="status">
+        <CircleCheck :size="34" />
+        <h3>{{ t("settings.nodeOnboarding.complete.title") }}</h3>
+        <p>{{ t("settings.nodeOnboarding.complete.description", { name: completedNode?.name || completedNode?.id || "" }) }}</p>
+      </section>
+
+      <template #footer>
         <Button v-if="step === 'source'" type="button" variant="outline" @click="closeDialog">{{ t("common.actions.cancel") }}</Button>
         <Button v-else-if="step === 'connect' && !attempt" type="button" variant="outline" :disabled="busy" @click="goBack">
           <ArrowLeft :size="14" /><span>{{ t("common.actions.back") }}</span>
         </Button>
-        <Button v-if="step === 'source'" type="button" :disabled="!source || !cloudRelayUsable" @click="step = 'connect'">{{ t("common.actions.continue") }}</Button>
+        <Button v-if="step === 'source'" type="button" :disabled="!source || !cloudRelayUsable" @click="step = 'connect'">{{ t("common.actions.continue") }}<ArrowRight :size="14" aria-hidden="true" /></Button>
         <Button v-else-if="step === 'connect' && source === 'new' && !trust" type="button" :disabled="busy || (installMethod === 'kubernetes' && !helmInstalled)" @click="generateBindingToken">
           <LoaderCircle v-if="busy" class="spin" :size="14" /><Download v-else :size="14" />
           <span>{{ bindingToken ? t("settings.nodeRelay.regenerate") : t("settings.nodeRelay.generate") }}</span>
@@ -209,8 +172,8 @@
           <Button type="button" variant="outline" @click="closeDialog">{{ t("common.actions.close") }}</Button>
         </template>
         <Button v-else-if="step === 'complete'" type="button" @click="closeDialog">{{ t("common.actions.done") }}</Button>
-      </DialogFooter>
-    </DialogContent>
+      </template>
+    </NodeSetupContent>
   </Dialog>
 </template>
 
@@ -218,13 +181,15 @@
 import { computed, onBeforeUnmount, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { useQueryClient } from "@tanstack/vue-query";
-import { ArrowLeft, Check, CircleCheck, Clock3, Cloud, Copy, Download, KeyRound, LoaderCircle } from "@lucide/vue";
+import { ArrowLeft, ArrowRight, Check, CircleCheck, Clock3, Cloud, Copy, Download, KeyRound, LoaderCircle } from "@lucide/vue";
 import { Badge } from "../../../components/ui/badge";
 import { Button } from "../../../components/ui/button";
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "../../../components/ui/dialog";
+import { Dialog } from "../../../components/ui/dialog";
+import NodeSetupChoice from "./NodeSetupChoice.vue";
+import NodeSetupContent from "./NodeSetupContent.vue";
 import { ScrollArea } from "../../../components/ui/scroll-area";
 import { Tabs, TabsList, TabsTrigger } from "../../../components/ui/tabs";
-import { ToggleGroup, ToggleGroupItem } from "../../../components/ui/toggle-group";
+import { ToggleGroup } from "../../../components/ui/toggle-group";
 import {
   cancelCloudNodeBindingToken,
   claimCloudAccountNode,
@@ -291,6 +256,7 @@ const helmSettings = ref(createHelmInstallSettings());
 const installerSource = ref<NodeAgentInstallerSource>(DEFAULT_NODE_AGENT_INSTALLER_SOURCE);
 const displayNameDraft = ref("");
 const copied = ref(false);
+const codeCopied = ref(false);
 const busy = ref(false);
 const relayBusyHandle = ref("");
 const nowMs = ref(Date.now());
@@ -327,7 +293,6 @@ const steps = computed(() => [
   { id: "approval" as const, label: t("settings.nodeRelay.onboardingSteps.approval") },
   { id: "complete" as const, label: t("settings.nodeRelay.onboardingSteps.complete") },
 ]);
-const stepIndex = computed(() => steps.value.findIndex((item) => item.id === step.value));
 const cloudRelayUnavailableReason = computed(() => !cloudRelaySignedIn.value
   ? t("settings.nodeRelay.unavailableSignedIn")
   : t("settings.nodeRelay.unavailableUnbound"));
@@ -390,6 +355,11 @@ watch(() => accountNodes.error.value, (error) => {
   }
 });
 
+watch(bindingToken, () => {
+  copied.value = false;
+  codeCopied.value = false;
+});
+
 watch(installerSource, () => {
   copied.value = false;
 });
@@ -403,6 +373,9 @@ function resetView() {
   step.value = "source";
   source.value = undefined;
   commandMode.value = "install";
+  installMethod.value = 'host';
+  helmInstalled.value = false;
+  helmSettings.value = createHelmInstallSettings();
   installerSource.value = DEFAULT_NODE_AGENT_INSTALLER_SOURCE;
   displayNameDraft.value = "";
   copied.value = false;
@@ -489,7 +462,12 @@ async function cancelBindingToken(): Promise<boolean> {
 }
 
 async function copyBindingCode() {
-  try { if (bindingToken.value?.bindingToken) await navigator.clipboard.writeText(bindingToken.value.bindingToken); }
+  if (!bindingToken.value?.bindingToken || bindingTokenExpired.value) return;
+  try {
+    await navigator.clipboard.writeText(bindingToken.value.bindingToken);
+    codeCopied.value = true;
+    copied.value = false;
+  }
   catch { failCloudNodeOnboarding(t('settings.nodeRelay.clipboardFailed')); }
 }
 async function copyCommand() {
@@ -497,6 +475,7 @@ async function copyCommand() {
   try {
     await navigator.clipboard.writeText(generatedCommand.value);
     copied.value = true;
+    codeCopied.value = false;
   } catch {
     failCloudNodeOnboarding(t("settings.nodeRelay.clipboardFailed"));
   }
@@ -584,111 +563,31 @@ async function reapplyOnboarding() {
 }
 </script>
 
+<style scoped src="./NodeSetupModes.css"></style>
 <style scoped>
-:global(.cloud-node-onboarding-dialog) {
+.cloud-code-field {
   display: grid;
-  grid-template-rows: auto auto minmax(0, 1fr) auto;
-  width: min(680px, calc(100vw - 32px));
-  max-width: 680px;
-  max-height: min(720px, calc(100dvh - 32px));
-  overflow: hidden;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
 }
 
-.cloud-node-onboarding-progress {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  margin: 2px 0 4px;
-  padding: 0 24px;
-  list-style: none;
-}
-
-.cloud-node-onboarding-progress li {
-  position: relative;
-  display: grid;
-  grid-template-rows: 28px auto;
-  justify-items: center;
-  gap: 5px;
-  min-width: 0;
-  color: var(--text-muted);
-}
-
-.cloud-node-onboarding-progress li:not(:last-child)::after {
-  position: absolute;
-  top: 13px;
-  left: calc(50% + 18px);
-  z-index: 0;
-  width: calc(100% - 36px);
-  height: 2px;
-  border-radius: 2px;
-  background: var(--line-strong);
-  content: "";
-}
-
-.cloud-node-onboarding-progress li.complete::after {
-  background: hsl(var(--primary));
-}
-
-.cloud-node-onboarding-progress li > span {
-  position: relative;
-  z-index: 1;
-  display: grid;
-  width: 28px;
-  height: 28px;
-  place-items: center;
-  border: 1px solid var(--line-strong);
-  border-radius: 50%;
-  background: var(--surface);
-  font-size: 12px;
-  line-height: 1;
-}
-
-.cloud-node-onboarding-progress li small {
-  width: 100%;
-  overflow: hidden;
-  font-size: 12px;
-  line-height: 1.3;
-  text-align: center;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.cloud-node-onboarding-progress li.active,
-.cloud-node-onboarding-progress li.complete {
-  color: var(--text-strong);
-}
-
-.cloud-node-onboarding-progress li.active > span,
-.cloud-node-onboarding-progress li.complete > span {
-  border-color: hsl(var(--primary));
-  background: hsl(var(--primary));
-  color: hsl(var(--primary-foreground));
-}
-
-.cloud-node-onboarding-progress li.active > span {
-  box-shadow: 0 0 0 4px hsl(var(--primary) / 0.16);
-}
-
-.cloud-node-onboarding-scroll {
-  min-height: 0;
-}
-
-.cloud-node-onboarding-content,
+.cloud-code-field span { grid-column: 1 / -1; color: var(--text-muted); font-size: 12px; }
 .cloud-node-onboarding-section {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 14px;
   min-width: 0;
 }
 
-.cloud-node-onboarding-content {
-  padding: 2px 14px 2px 0;
-}
+.cloud-node-onboarding-section h3 + p { margin-top: -10px; }
 
 .cloud-node-onboarding-section h3,
 .cloud-node-onboarding-complete h3 {
   margin: 0;
   color: var(--text-strong);
-  font-size: 15px;
-  font-weight: 600;
+  font-size: 14px;
+  font-weight: 500;
 }
 
 .cloud-node-onboarding-section > p,
@@ -701,51 +600,11 @@ async function reapplyOnboarding() {
 
 .cloud-node-onboarding-choice-list {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 8px;
   justify-content: stretch;
 }
 
-.cloud-node-onboarding-choice-list :deep(.cloud-node-onboarding-choice) {
-  display: grid;
-  grid-template-columns: 20px minmax(0, 1fr) 18px;
-  align-items: center;
-  gap: 12px;
-  width: 100%;
-  height: auto;
-  min-height: 68px;
-  padding: 12px;
-  border: 1px solid var(--line-strong);
-  border-radius: 8px;
-  background: var(--surface-raised);
-  box-shadow: none;
-  color: var(--text);
-  font-weight: 400;
-  text-align: left;
-  white-space: normal;
-  cursor: pointer;
-}
-
-.cloud-node-onboarding-choice-list :deep(.cloud-node-onboarding-choice:hover) {
-  border-color: var(--brand-accent);
-  background: var(--surface-hover);
-}
-
-.cloud-node-onboarding-choice-list :deep(.cloud-node-onboarding-choice:focus-visible) {
-  outline: 2px solid var(--brand-accent);
-  outline-offset: -3px;
-  box-shadow: none;
-}
-
-.cloud-node-onboarding-choice-list :deep(.cloud-node-onboarding-choice[data-state="on"]) {
-  border-color: var(--brand-accent);
-  background: var(--surface-active);
-}
-
-.cloud-node-onboarding-choice-list :deep(.cloud-node-onboarding-choice[data-state="on"] > svg) {
-  color: var(--brand-accent);
-}
-
-.cloud-node-onboarding-choice-copy,
 .cloud-node-onboarding-unavailable > span,
 .cloud-node-onboarding-account-copy {
   display: grid;
@@ -753,23 +612,6 @@ async function reapplyOnboarding() {
   min-width: 0;
 }
 
-.cloud-node-onboarding-choice-indicator {
-  display: grid;
-  place-items: center;
-  width: 18px;
-  height: 18px;
-  border: 1px solid var(--line-strong);
-  border-radius: 50%;
-  background: var(--surface);
-}
-
-.cloud-node-onboarding-choice-list :deep(.cloud-node-onboarding-choice[data-state="on"] .cloud-node-onboarding-choice-indicator) {
-  border-color: var(--brand-accent);
-  background: var(--brand-accent-fill);
-  color: var(--brand-accent-fill-foreground);
-}
-
-.cloud-node-onboarding-choice strong,
 .cloud-node-onboarding-unavailable strong,
 .cloud-node-onboarding-account-copy strong {
   color: var(--text-strong);
@@ -777,7 +619,6 @@ async function reapplyOnboarding() {
   font-weight: 500;
 }
 
-.cloud-node-onboarding-choice small,
 .cloud-node-onboarding-unavailable small,
 .cloud-node-onboarding-account-copy small {
   color: var(--text-muted);
@@ -854,49 +695,11 @@ async function reapplyOnboarding() {
 
 .cloud-node-onboarding-field {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 6px;
   color: var(--text-strong);
-  font-size: 13px;
-  font-weight: 400;
-}
-
-.cloud-node-onboarding-mode-tabs {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  width: 100%;
-  height: 32px;
-  min-height: 32px;
-  gap: 1px;
-  padding: 2px;
-  border: 1px solid var(--line);
-  border-radius: 7px;
-  background: var(--surface-inset);
-}
-
-.cloud-node-onboarding-mode-tabs :deep(button) {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  height: 26px;
-  min-height: 26px;
-  border: 0;
-  border-radius: 5px;
-  background: transparent;
-  color: var(--text-muted);
   font-size: 12px;
   font-weight: 500;
-  padding: 0 10px;
-  white-space: nowrap;
-  cursor: pointer;
-}
-
-.cloud-node-onboarding-mode-tabs :deep(button:hover),
-.cloud-node-onboarding-mode-tabs :deep(button:focus-visible),
-.cloud-node-onboarding-mode-tabs :deep(button[data-state="active"]) {
-  background: var(--surface-active);
-  color: var(--text-strong);
-  box-shadow: none;
-  outline: none;
 }
 
 .cloud-node-onboarding-status,
@@ -1043,23 +846,10 @@ async function reapplyOnboarding() {
   color: var(--status-success);
 }
 
-.cloud-node-onboarding-footer {
-  flex-wrap: nowrap;
-}
-
 .spin { animation: cloud-node-onboarding-spin 0.9s linear infinite; }
 @keyframes cloud-node-onboarding-spin { to { transform: rotate(360deg); } }
 
 @media (max-width: 560px) {
-  :global(.cloud-node-onboarding-dialog) {
-    width: calc(100vw - 20px);
-    max-height: calc(100dvh - 20px);
-  }
-
-  .cloud-node-onboarding-progress {
-    padding: 0 12px;
-  }
-
   .cloud-node-onboarding-unavailable {
     grid-template-columns: 22px minmax(0, 1fr);
   }

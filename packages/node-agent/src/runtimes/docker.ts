@@ -7,6 +7,7 @@ import { InstanceDeleteResultSchema, RuntimeArtifactIdentitySchema, type Control
 import { safeParseResponse } from "@task-handoff/protocol/response-validation";
 import { javascriptRuntimeEnvironment } from "@task-handoff/core/core/javascript-runtime";
 import { defaultCommandRunner, type CommandRunner } from "@task-handoff/runtime-shared/process/command-runner";
+import { workspacePlan } from "./workspace-plan.ts";
 import { terminalRunnerFromCommandRunner, type TerminalCommandRunner } from "@task-handoff/runtime-shared/process/terminal-command-runner";
 import { DockerImageService, listDockerImages } from "../docker-images.ts";
 import type { GitWorkspaceProvisioningInput } from "@task-handoff/protocol/managed-git-credentials";
@@ -137,12 +138,12 @@ function runtimeVolumeForInstance(instanceId: string, nodeId: string) {
   };
 }
 
-function persistentVolumesForInstance(instanceId: string, nodeId: string, source: Project["source"]) {
+function persistentVolumesForInstance(instanceId: string, nodeId: string, bindWorkspace: boolean) {
   const containerName = containerNameForInstance(instanceId);
   const roles = [
     { role: "data" as const, suffix: "data", mountPath: "/data" },
     { role: "agent-home" as const, suffix: "agent-home", mountPath: "/home/agent" },
-    ...(source.type === "local-folder" ? [] : [{ role: "workspace" as const, suffix: "workspace", mountPath: "/workspace" }]),
+    ...(bindWorkspace ? [] : [{ role: "workspace" as const, suffix: "workspace", mountPath: "/workspace" }]),
   ];
   return roles.map(({ role, suffix, mountPath }) => ({
     role,
@@ -158,7 +159,7 @@ function persistentVolumesForInstance(instanceId: string, nodeId: string, source
 }
 
 function persistentVolumesForContext(context: ExecutorContext) {
-  return persistentVolumesForInstance(context.instance.id, context.node?.id || "node_unset", context.project.source);
+  return persistentVolumesForInstance(context.instance.id, context.node?.id || "node_unset", workspacePlan(context.project).storage === "external-directory");
 }
 
 const SENSITIVE_DOCKER_CONFIG_KEYS = new Set([
@@ -268,7 +269,7 @@ export class LocalDockerExecutor implements NodeRuntimeExecutor {
       await this.images.ensure(context.image.resolvedReference || context.image.requestedReference!);
     }
     await this.createPersistentVolumes(context);
-    if (context.project.source.type !== "local-folder") {
+    if (workspacePlan(context.project).initialization === "git") {
       const gitPhase = context.instance.workspace.gitProvisioning?.phase;
       if (gitPhase === "ready") {
         // The asynchronous Git provisioning controller already materialized the
@@ -504,7 +505,7 @@ export class LocalDockerExecutor implements NodeRuntimeExecutor {
         code: "AGENT_RUN_VOLUME_MOUNT_IDENTITY_MISMATCH",
       });
     }
-    if (context.project.source.type === "local-folder") {
+    if (context.project.workspacePolicy.mode === "local-bind" && context.project.source.type === "local-folder") {
       const workspace = mounts.find((item) => item.destination === (context.project.workspacePolicy.path || "/workspace"));
       if (!workspace || workspace.type !== "bind" || path.resolve(workspace.source || "") !== path.resolve(context.project.source.path)) {
         throw Object.assign(new Error(`Docker container workspace bind does not match local folder ${context.project.source.path}.`), {
@@ -1387,28 +1388,29 @@ export function dockerRunArgs(context: ExecutorContext, containerName: string, o
     TASK_HANDOFF_WORKSPACE: context.project.workspacePolicy.path || "/workspace",
     TASK_HANDOFF_WORKSPACE_MODE: context.project.workspacePolicy.mode,
     TASK_HANDOFF_INSTANCE_PRIVATE_CONFIG_PATH: DOCKER_PRIVATE_CONFIG_CONTAINER_PATH,
-    ...(context.project.source.type === "local-folder" ? {} : { TASK_HANDOFF_SKIP_WORKSPACE_BOOTSTRAP: "true" }),
+    ...(context.project.workspacePolicy.mode === "local-bind" ? {} : { TASK_HANDOFF_SKIP_WORKSPACE_BOOTSTRAP: "true" }),
   };
   for (const [key, value] of Object.entries(runtimeEnv)) appendDockerEnv(args, key, value);
 
-  if (context.project.source.type === "local-folder") {
-    args.push("-v", `${context.project.source.path}:${context.project.workspacePolicy.path || "/workspace"}:${context.project.workspacePolicy.readOnly ? "ro" : "rw"}`);
-  } else {
-    appendDockerEnv(args, "TASK_HANDOFF_PROJECT_SOURCE", JSON.stringify(context.project.source));
+  const plan = workspacePlan(context.project);
+  if (plan.storage === "external-directory") {
+    args.push("-v", `${plan.directory.path}:${context.project.workspacePolicy.path || "/workspace"}:${context.project.workspacePolicy.readOnly ? "ro" : "rw"}`);
+  } else if (plan.initialization === "git") {
+    appendDockerEnv(args, "TASK_HANDOFF_PROJECT_SOURCE", JSON.stringify(plan.git));
     appendDockerEnv(args, "TASK_HANDOFF_WORKSPACE_POLICY", JSON.stringify(context.project.workspacePolicy));
     // Workspace Git keys are the authoritative checkout input. Legacy keys stay
     // for the N-1 controlled-instance artifact that reports workspace status;
     // TASK_HANDOFF_GIT_COMMIT is never written because images bake it as their
     // own build commit.
     for (const [key, value] of workspaceGitEnvironmentEntries({
-      url: context.project.source.url,
-      ref: context.project.source.ref,
-      clone: context.project.source.clone,
+      url: plan.git.url,
+      ref: plan.git.ref,
+      clone: plan.git.clone,
     }, { legacy: true })) {
       appendDockerEnv(args, key, value);
     }
-    if (context.project.source.clone?.subdirectory) {
-      appendDockerEnv(args, "TASK_HANDOFF_WORKSPACE_SUBDIRECTORY", context.project.source.clone.subdirectory);
+    if (plan.git.clone?.subdirectory) {
+      appendDockerEnv(args, "TASK_HANDOFF_WORKSPACE_SUBDIRECTORY", plan.git.clone.subdirectory);
     }
   }
 

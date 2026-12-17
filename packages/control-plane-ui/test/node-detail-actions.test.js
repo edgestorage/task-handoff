@@ -97,6 +97,15 @@ test("node detail actions use icon, title, and description menu items", () => {
   assert.equal((menu.match(/<small>/g) || []).length, 3);
 });
 
+test('retained volume controls require capability, permission and explicit confirmation', () => {
+  const panel = fs.readFileSync(path.join(root, 'src/apps/control-plane/settings/NodeDetailPanel.vue'), 'utf8');
+  assert.match(panel, /supportsNodeRetainedStorage\(storageCapabilities\.value\)/);
+  assert.match(panel, /permissionIds\.includes\('nodes:manage'\)/);
+  assert.match(panel, /v-if="!item.deleting"[^>]*!storageRestoreAllowed/);
+  assert.match(panel, /<AlertDialogContent>[\s\S]*?cleanupWarning[\s\S]*?@click="confirmStorage"/);
+  assert.match(panel, /await manageNodeRetainedStorage\(nodeId, target.item.id, target.action\)/);
+});
+
 test("node detail places projects and inventory directly after overview", () => {
   const source = fs.readFileSync(path.join(root, "src/apps/control-plane/settings/NodeDetailPanel.vue"), "utf8");
   const tabs = source.match(/const tabs = computed\(\(\) => \[([\s\S]*?)\]\s+satisfies/)?.[1] || "";

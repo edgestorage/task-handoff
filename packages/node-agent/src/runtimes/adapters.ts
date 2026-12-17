@@ -1,7 +1,11 @@
+import { randomBytes } from 'node:crypto';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import os from 'node:os';
 import type { NodeRuntime, RuntimeArtifactIdentity } from "@task-handoff/protocol/control-plane";
 import type { ResolvedRuntimeArtifact } from "../runtime-artifacts.ts";
 import { LocalDockerExecutor, type CommandRunner } from "./docker.ts";
-import { normalizeRuntimeCapabilities } from "../runtime-capabilities.ts";
+import { normalizeRuntimeCapabilities, projectRuntimeWorkspaces } from "../runtime-capabilities.ts";
 import {
   finalComputerPlatform,
   isManagedRuntimeAdapter,
@@ -40,17 +44,20 @@ export class DockerRuntimeAdapter implements RuntimeAdapter {
   private readonly runCommand: CommandRunner;
   private readonly platform: string;
   private readonly arch: string;
+  private readonly mountRoots: readonly string[];
 
   constructor(
     executor: LocalDockerExecutor,
     runCommand: CommandRunner,
     platform: string,
     arch: string,
+    mountRoots: readonly string[] = [],
   ) {
     this.executor = executor;
     this.runCommand = runCommand;
     this.platform = platform;
     this.arch = arch;
+    this.mountRoots = mountRoots;
   }
 
   artifactTarget(context?: ExecutorContext) {
@@ -109,8 +116,61 @@ export class DockerRuntimeAdapter implements RuntimeAdapter {
     return this.executor.delete(context, input);
   }
 
+  private async assertLocalEndpoint() {
+    const host = process.env.DOCKER_HOST;
+    const context = process.env.DOCKER_CONTEXT;
+    const endpoint = host && !context ? host : (await this.runCommand("docker", [
+      "context", "inspect", "--format", "{{.Endpoints.docker.Host}}",
+    ], { timeoutMs: 5_000 })).stdout.trim();
+    if (!/^(unix:\/\/\/|npipe:\/\/)/.test(endpoint)) {
+      throw Object.assign(new Error("Docker requires a local daemon with access to Node Agent bootstrap and configuration files."), {
+        code: "DOCKER_LOCAL_DAEMON_REQUIRED", statusCode: 409,
+      });
+    }
+  }
+
+  async assertCreateAvailable() {
+    await this.assertLocalEndpoint();
+    const run = (args: string[]) => this.runCommand('docker', args, { timeoutMs: 10_000 });
+    const image = (await run(['image', 'ls', '--no-trunc', '--quiet'])).stdout.split(/\s+/).find((id) => /^sha256:[a-f0-9]{64}$/.test(id));
+    if (!image || !this.mountRoots.length) throw Object.assign(new Error('Docker mount verification requires a local image. Pull an image first.'), {
+      code: 'DOCKER_MOUNT_PROBE_UNAVAILABLE', statusCode: 409,
+    });
+    const scratch = await fs.mkdtemp(path.join(os.tmpdir(), 'th-mount-'));
+    const probes: string[] = [];
+    try {
+      const nonce = randomBytes(24).toString('hex');
+      const args = ['create', '--network=none', '--pull=never', '--entrypoint=/unused'];
+      for (const root of new Set(this.mountRoots)) {
+        await fs.mkdir(root, { recursive: true, mode: 0o700 });
+        const probe = await fs.mkdtemp(path.join(root, '.mount-check-'));
+        probes.push(probe);
+        await fs.writeFile(path.join(probe, 'check'), nonce);
+        args.push('--mount', `type=bind,src=${probe},dst=/th-${nonce}/${probes.length},readonly`);
+      }
+      const container = (await run([...args, image])).stdout.trim();
+      if (!/^[a-f0-9]{64}$/.test(container)) throw new Error('Invalid probe container');
+      try {
+        for (const index of probes.keys()) {
+          const target = path.join(scratch, String(index));
+          await run(['cp', `${container}:/th-${nonce}/${index + 1}/check`, target]);
+          if (!(await fs.lstat(target)).isFile() || await fs.readFile(target, 'utf8') !== nonce) throw new Error('Docker mount mismatch');
+        }
+      } finally {
+        await run(['rm', '-v', container]);
+      }
+    } catch {
+      throw Object.assign(new Error('Docker could not verify Node Agent configuration, bootstrap or transport mounts.'), {
+        code: 'DOCKER_MOUNTS_UNAVAILABLE', statusCode: 409,
+      });
+    } finally {
+      await Promise.all([...probes, scratch].map((directory) => fs.rm(directory, { recursive: true, force: true })));
+    }
+  }
+
   async check(runtime: NodeRuntime): Promise<Partial<NodeRuntime>> {
     try {
+      await this.assertLocalEndpoint();
       const result = await this.runCommand("docker", ["version", "--format", "{{.Server.Version}}"], { timeoutMs: 5_000 });
       const serverVersion = result.stdout.trim();
       return {
@@ -153,26 +213,56 @@ export type RuntimeAdapterMember = {
  */
 export class RuntimeAdapterRegistry {
   private readonly members = new Map<string, RuntimeAdapter>();
+  private readonly bindings = new Map<string, { type: string; adapter: RuntimeAdapter }>();
+
+  private bindingKey(runtime: Pick<NodeRuntime, "nodeId" | "id">) {
+    return JSON.stringify([runtime.nodeId, runtime.id]);
+  }
 
   constructor(members: Iterable<RuntimeAdapterMember> = []) {
     for (const member of members) this.register(member.type, member.adapter);
   }
 
   register(type: string, adapter: RuntimeAdapter) {
+    if (this.has(type)) throw new Error(`Runtime type ${type} is already registered.`);
     this.members.set(type, adapter);
     return this;
   }
 
+  bind(runtime: Pick<NodeRuntime, "nodeId" | "id" | "type">, adapter: RuntimeAdapter) {
+    const key = this.bindingKey(runtime);
+    if (this.members.has(runtime.type) || this.bindings.has(key)) {
+      throw new Error(`Runtime ${runtime.id} is already registered.`);
+    }
+    this.bindings.set(key, { type: runtime.type, adapter });
+    return this;
+  }
+
   has(type: string) {
-    return this.members.has(type);
+    return this.members.has(type) || [...this.bindings.values()].some(member => member.type === type);
   }
 
   types() {
-    return [...this.members.keys()];
+    return [...new Set([...this.members.keys(), ...[...this.bindings.values()].map(member => member.type)])];
+  }
+
+  private resolve(runtime: NodeRuntime) {
+    const binding = this.bindings.get(this.bindingKey(runtime));
+    if (binding) return binding.type === runtime.type ? binding.adapter : undefined;
+    return this.members.get(runtime.type);
+  }
+
+  projectRuntime(runtime: NodeRuntime) {
+    const adapter = this.resolve(runtime);
+    if (!adapter) return projectRuntimeWorkspaces(runtime, false);
+    if (adapter.workspaceProvisioning) {
+      return { ...runtime, capabilities: { ...runtime.capabilities, workspaceProvisioning: adapter.workspaceProvisioning(runtime) } };
+    }
+    return projectRuntimeWorkspaces(runtime, this.members.has(runtime.type));
   }
 
   forRuntime(runtime: NodeRuntime) {
-    const adapter = this.members.get(runtime.type);
+    const adapter = this.resolve(runtime);
     if (!adapter) {
       throw Object.assign(
         new Error(`Runtime type ${runtime.type} is not supported by this node agent.`),
@@ -182,13 +272,17 @@ export class RuntimeAdapterRegistry {
     return adapter;
   }
 
+  private adapters() {
+    return new Set([...this.members.values(), ...[...this.bindings.values()].map(member => member.adapter)]);
+  }
+
   managedAdapters(): ManagedRuntimeAdapter[] {
-    return [...this.members.values()].filter(isManagedRuntimeAdapter);
+    return [...this.adapters()].filter(isManagedRuntimeAdapter);
   }
 
   /** 只停止显式声明 `stopOnShutdown` 的成员；受管实例由 runtime 自身持有，Node Agent 退出不得牵连。 */
   async stopAll() {
-    for (const adapter of this.members.values()) {
+    for (const adapter of this.adapters()) {
       if (adapter.stopOnShutdown !== true) continue;
       await adapter.stopAll?.();
     }

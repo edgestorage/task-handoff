@@ -799,4 +799,25 @@ export const nodeAgentMigrations = [
   migration("0032_control_plane_pairing_canonical_identity", controlPlanePairingCanonicalIdentity),
   migration("0022_instance_operation_intents", instanceOperations),
   migration("0023_kubernetes_profile", kubernetesProfile),
+  migration("0033_kubernetes_claim_identity", `
+CREATE TABLE na_kubernetes_claims (
+  instance_id TEXT PRIMARY KEY NOT NULL REFERENCES na_instances(id) ON DELETE CASCADE ON UPDATE CASCADE,
+  allocation_id TEXT,
+  claim_uid TEXT,
+  CHECK(allocation_id IS NOT NULL OR claim_uid IS NOT NULL)
+);
+`),
+  migration("0034_retained_kubernetes_storage", `
+ALTER TABLE na_kubernetes_claims ADD COLUMN storage_owner_id TEXT;
+CREATE UNIQUE INDEX na_kubernetes_storage_owner ON na_kubernetes_claims(storage_owner_id);
+CREATE TABLE na_retained_kubernetes_storage (
+  id TEXT PRIMARY KEY NOT NULL,
+  storage_owner_id TEXT NOT NULL UNIQUE,
+  allocation_id TEXT,
+  claim_uid TEXT NOT NULL UNIQUE,
+  recovery_json TEXT NOT NULL,
+  retained_at TEXT NOT NULL,
+  deleting INTEGER NOT NULL DEFAULT 0 CHECK(deleting IN (0,1))
+);
+`),
 ] as const;

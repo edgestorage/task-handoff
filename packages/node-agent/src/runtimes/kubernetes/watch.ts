@@ -13,7 +13,7 @@ type WatchOptions = {
   path: string;
   labelSelector: string;
   list(cursor?: string): Promise<ListPage>;
-  changed(snapshot: KubernetesWatchSnapshot): void;
+  changed(snapshot: KubernetesWatchSnapshot, instanceLabels?: ReadonlySet<string>): void;
   /** Secret payloads are stripped before they enter a cache or callback. */
   metadataOnly?: boolean;
   retryBaseMs?: number;
@@ -132,7 +132,12 @@ export class KubernetesResourceWatch {
             this.objects.set(object.metadata.name, object);
           }
           this.resourceVersion = object.metadata.resourceVersion;
-          this.publish();
+          const labels = new Set<string>();
+          for (const item of [previous, object]) {
+            const label = item?.metadata.labels?.["taskhandoff.com/instance-id"];
+            if (label) labels.add(label);
+          }
+          this.options.changed(this.snapshot(), labels);
         } catch {
           finish();
         }

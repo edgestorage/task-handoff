@@ -42,6 +42,13 @@ test("maintained SDK lists and watches all five kinds with independent revisions
     requests.push(url);
     const plural = url.pathname.split("/").at(-1)!;
     response.writeHead(200, { "content-type": "application/json" });
+    if (!url.searchParams.has('labelSelector')) {
+      const secondPage = url.searchParams.has('continue');
+      const spec = { volumes: [{ name: 'data', persistentVolumeClaim: { claimName: `${plural}-claim` } }] };
+      response.end(JSON.stringify({ apiVersion: 'v1', kind: 'List', metadata: secondPage ? {} : { continue: 'next' },
+        items: secondPage ? [{ metadata: { name: 'unlabelled' }, spec: plural === 'pods' ? spec : { template: { spec } } }] : [] }));
+      return;
+    }
     if (url.searchParams.get("watch") === "true") {
       watchResponses.push(response);
       response.flushHeaders();
@@ -94,4 +101,8 @@ test("maintained SDK lists and watches all five kinds with independent revisions
       assert.equal(request.searchParams.get("resourceVersion"), `${request.pathname.split("/").at(-1)}:initial`);
     }
   }
+  assert.equal(await client.confirmClaimUnused('pods-claim'), false);
+  assert.equal(await client.confirmClaimUnused('deployments-claim'), false);
+  assert.equal(await client.confirmClaimUnused('unused'), true);
+  assert.ok(requests.slice(10).every((request) => request.pathname.includes('/namespaces/workloads/') && !request.searchParams.has('labelSelector')));
 });

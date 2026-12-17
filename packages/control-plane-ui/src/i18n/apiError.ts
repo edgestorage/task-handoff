@@ -25,6 +25,9 @@ type ErrorDescriptor = {
 
 const knownApiErrors: Record<string, ErrorDescriptor> = {
   HTTP_ERROR: { key: "errors.HTTP_ERROR" },
+  DOCKER_LOCAL_DAEMON_REQUIRED: { key: "errors.DOCKER_LOCAL_DAEMON_REQUIRED" },
+  DOCKER_MOUNT_PROBE_UNAVAILABLE: { key: "errors.DOCKER_MOUNT_PROBE_UNAVAILABLE" },
+  DOCKER_MOUNTS_UNAVAILABLE: { key: "errors.DOCKER_MOUNTS_UNAVAILABLE" },
   NOT_FOUND: { key: "errors.NOT_FOUND" },
   UNAUTHORIZED: { key: "errors.UNAUTHORIZED" },
   FORBIDDEN: { key: "errors.FORBIDDEN" },

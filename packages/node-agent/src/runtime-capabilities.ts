@@ -1,3 +1,4 @@
+import { runtimeWorkspaceCapabilities, type NodeRuntime } from "@task-handoff/protocol/control-plane";
 /**
  * Runtime capability 默认值的唯一真源（openspec change refactor-runtime-adapter-registry，D4）。
  *
@@ -36,4 +37,16 @@ export function runtimeRequiresImage(runtime: RuntimeCapabilitySource) {
 
 export function runtimeUsesManagedArtifacts(runtime: RuntimeCapabilitySource) {
   return runtime.capabilities.artifactKind !== "none";
+}
+
+export function projectRuntimeWorkspaces(runtime: NodeRuntime, available = true): NodeRuntime {
+  const provision = runtimeWorkspaceCapabilities(runtime);
+  if (runtime.type === "docker" && runtime.status === "offline") available = false;
+  const workspaceProvisioning = {
+    managed: available,
+    localFolder: available && (runtime.type === "local" || (runtime.type === "docker" && provision.localFolder)
+      || (runtime.type === "wsl" && provision.localFolder)),
+    git: available && (runtime.type === "kubernetes" || runtime.type === "docker" || (runtime.type === "wsl" && provision.git)),
+  };
+  return { ...runtime, capabilities: { ...runtime.capabilities, workspaceProvisioning } };
 }

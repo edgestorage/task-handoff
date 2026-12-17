@@ -84,6 +84,15 @@ export class KubernetesOwnedResources {
     }
   }
 
+  async create<T extends KubernetesObject>(spec: T): Promise<T> {
+    this.assertScope(spec);
+    try {
+      return await this.api.create<T>(spec, undefined, undefined, FIELD_MANAGER);
+    } catch (error) {
+      throw kubernetesApiError(error);
+    }
+  }
+
   async apply<T extends KubernetesObject>(spec: T): Promise<T> {
     this.assertScope(spec);
     for (let attempt = 0; ; attempt++) {
@@ -117,11 +126,14 @@ export class KubernetesOwnedResources {
     }
   }
 
-  async delete(spec: KubernetesObject) {
+  async delete(spec: KubernetesObject, expectedUid?: string) {
     this.assertScope(spec);
     for (let attempt = 0; ; attempt++) {
       const current = await this.read(spec);
       if (!current) return;
+      if (expectedUid !== undefined && current.metadata?.uid !== expectedUid) {
+        throw Object.assign(new Error("The resource was replaced before deletion."), { code: "KUBERNETES_STORAGE_CHANGED", statusCode: 409 });
+      }
       try {
         await this.api.delete(spec, undefined, undefined, undefined, undefined, "Foreground", {
           preconditions: { uid: current.metadata!.uid, resourceVersion: current.metadata!.resourceVersion },

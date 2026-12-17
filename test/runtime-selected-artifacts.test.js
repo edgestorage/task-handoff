@@ -14,6 +14,20 @@ test("runtime selection uses the repository default and rejects unknown implemen
   assert.throws(() => resolveControlledInstanceImplementation({ TASK_HANDOFF_CONTROLLED_INSTANCE_IMPLEMENTATION: "other" }), /must be rust or node/);
 });
 
+test("runtime package selection honors validated exclusions", async () => {
+  const { runtimePackages, selectRuntimePackages } = await import("../runtime-packages.config.mjs");
+  assert.deepEqual(selectRuntimePackages("control-plane", {}), ["control-plane"]);
+  const selected = selectRuntimePackages(undefined, { TASK_HANDOFF_RUNTIME_PACKAGE_EXCLUDES: "control-plane" });
+  assert.equal(selected.includes("control-plane"), false);
+  assert.ok(selected.includes("node-agent"));
+  assert.throws(() => selectRuntimePackages(undefined, { TASK_HANDOFF_RUNTIME_PACKAGE_EXCLUDES: "missing" }), /Unknown excluded runtime package/);
+  assert.throws(() => selectRuntimePackages("control-plane", { TASK_HANDOFF_RUNTIME_PACKAGE_EXCLUDES: "control-plane" }), /Cannot build excluded runtime package/);
+  assert.throws(
+    () => selectRuntimePackages(undefined, { TASK_HANDOFF_RUNTIME_PACKAGE_EXCLUDES: Object.keys(runtimePackages).join(",") }),
+    /No runtime packages were selected/,
+  );
+});
+
 test("switching helper implementations removes the previous payload and preserves command arguments", async (t) => {
   const { prepareGitHelper, checkGitHelper } = await import("../scripts/runtime-git-helper.mjs");
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "runtime-selected-helpers-"));

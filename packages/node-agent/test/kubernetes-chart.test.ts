@@ -24,6 +24,11 @@ test('Chart renders a single persistent Agent with minimal workload permissions 
   assert.equal(container.readinessProbe.tcpSocket, undefined);
   assert.match(container.readinessProbe.exec.command[2], /\/api\/node-agent\/ready/);
   assert.equal(container.env.find((e: any) => e.name === 'TASK_HANDOFF_KUBERNETES_RUNTIME_ENABLED').value, '0');
+  assert.equal(container.volumeMounts.find((mount: any) => mount.name === 'acceptance').readOnly, true);
+  const acceptance = deployment.spec.template.spec.volumes.find((volume: any) => volume.name === 'acceptance').secret;
+  assert.equal(acceptance.secretName, 'acceptance-node-agent-acceptance');
+  assert.equal(acceptance.optional, true);
+  assert.equal(objects.some((object) => object.kind === 'Secret' && object.metadata.name === acceptance.secretName), false);
   assert.equal(objects.find((o) => o.kind === 'PersistentVolumeClaim').spec.accessModes[0], 'ReadWriteOncePod');
   const workloadSA = objects.find((o) => o.kind === 'ServiceAccount' && o.metadata.namespace === 'taskhandoff-workloads');
   assert.equal(workloadSA.automountServiceAccountToken, false);

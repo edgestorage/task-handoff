@@ -192,6 +192,16 @@ test("a consumed operation leaves only a secret-free receipt for asynchronous ac
     restored.putWorkspaceProvisioning(input);
     assert.deepEqual(restored.workspaceProvisioningStatus("inst_one"), { status: "consumed", operationId: input.operationId });
     assert.equal(state.persistence.git.getProvisioning("inst_one")?.status, "consumed");
+    restored.removeWorkspaceProvisioning('inst_one');
+    restored.putEphemeralWorkspaceProvisioning(input);
+    assert.equal(state.persistence.git.getProvisioning('inst_one'), undefined);
+    assert.equal(restored.completeWorkspaceProvisioning('inst_one', input.operationId), true);
+    const reopened = new NodeGitCredentialStore(paths, { repository: state.persistence.git });
+    reopened.init();
+    reopened.putEphemeralWorkspaceProvisioning(input);
+    assert.equal(reopened.getWorkspaceProvisioning('inst_one'), undefined);
+    assert.equal(reopened.workspaceProvisioningStatus('inst_one')?.status, 'consumed');
+    assert.doesNotMatch(JSON.stringify(state.persistence.git.getProvisioning('inst_one')), /consumed-secret/);
   } finally {
     fs.rmSync(dataDir, { recursive: true, force: true });
   }

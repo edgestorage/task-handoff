@@ -1,5 +1,6 @@
 import type { V1Deployment, V1PersistentVolumeClaim, V1Secret, V1Service } from "@kubernetes/client-node";
 import { workspaceGitEnvironmentEntries } from "../workspace-git-environment.ts";
+import { workspacePlan } from "../workspace-plan.ts";
 import type { RuntimeArtifactIdentity } from "@task-handoff/protocol/control-plane";
 import type { ExecutorContext } from "../contracts.ts";
 import { instanceResourceName, instanceSelector, resourceLabels, type KubernetesInstanceOwner, type KubernetesResourceRole } from "./ownership.ts";
@@ -52,19 +53,24 @@ export function buildInstanceSecret(owner: KubernetesInstanceOwner, profile: Kub
 }
 
 export type KubernetesDeploymentPlan = {
+  storageOwner?: ReturnType<typeof kubernetesOwner>;
   context: ExecutorContext; profile: KubernetesProfile; bootstrapImage: string;
   artifact: RuntimeArtifactIdentity; nodeAgentUrl: string; replicas: 0 | 1;
 };
 
 export function buildInstanceDeployment(plan: KubernetesDeploymentPlan): V1Deployment {
   const { context, profile, bootstrapImage, artifact, nodeAgentUrl, replicas } = plan;
-  if (context.project.source.type === "local-folder" || context.instance.environmentTemplateOrigin) {
-    throw Object.assign(new Error("Kubernetes requires a Git workspace and an environment image."), { code: "CAPABILITY_UNAVAILABLE", statusCode: 409 });
+  const workspace = workspacePlan(context.project);
+  const managed = workspace.initialization === "empty";
+  const git = workspace.git;
+  if (workspace.storage !== "managed" || context.instance.environmentTemplateOrigin) {
+    throw Object.assign(new Error("Kubernetes requires a managed or Git workspace and an environment image."), { code: "CAPABILITY_UNAVAILABLE", statusCode: 409 });
   }
   if (!/^https?:\/\/[^/]+\/?$/.test(nodeAgentUrl) || !/^[^\s@]+@sha256:[a-f0-9]{64}$/.test(bootstrapImage)) {
     throw new Error("Kubernetes deployment requires a stable Agent origin and immutable bootstrap image.");
   }
   const owner = kubernetesOwner(context);
+  const storageOwner = plan.storageOwner ?? owner;
   const image = context.image.resolvedReference || context.image.requestedReference;
   if (!image) throw new Error("Kubernetes environment image reference is missing.");
   const environment: Record<string, string> = {
@@ -74,25 +80,26 @@ export function buildInstanceDeployment(plan: KubernetesDeploymentPlan): V1Deplo
     TASK_HANDOFF_APP_CATALOG_DIR: "/data/task-handoff/app-catalog", TASK_HANDOFF_APP_SESSION_DIR: "/data/task-handoff/app-sessions",
     TASK_HANDOFF_RUNTIME_DIR: "/data/task-handoff/runtime", TASK_HANDOFF_EVENTS_DIR: "/data/task-handoff/events",
     TASK_HANDOFF_ARTIFACT_DIR: "/data/artifacts", TASK_HANDOFF_LOG_DIR: "/data/logs",
-    TASK_HANDOFF_WEB_TOKEN_FILE: "/data/task-handoff/web-token", TASK_HANDOFF_TRIGGERS_DIR: "/data/task-handoff/triggers",
+    TASK_HANDOFF_WEB_TOKEN_FILE: storageOwner.instanceId === owner.instanceId ? '/data/task-handoff/web-token' : `/data/task-handoff/web-token-${owner.instanceId}`,
+    TASK_HANDOFF_TRIGGERS_DIR: "/data/task-handoff/triggers",
     HOME: "/home/agent", CODEX_HOME: "/home/agent/.codex", CLAUDE_HOME: "/home/agent/.claude",
     TASK_HANDOFF_INSTANCE_ID: context.instance.id, TASK_HANDOFF_INSTANCE_NAME: context.instance.name,
     TASK_HANDOFF_NODE_ID: owner.nodeId, TASK_HANDOFF_RUNTIME_ID: owner.runtimeId,
     TASK_HANDOFF_IMAGE_ID: context.image.id, TASK_HANDOFF_PROJECT_ID: context.project.id,
     TASK_HANDOFF_IMAGE_CAPABILITIES: context.image.capabilities?.join(",") ?? "",
     ...(context.image.tag ? { TASK_HANDOFF_IMAGE_TAG: context.image.tag } : {}),
-    TASK_HANDOFF_PROJECT_SOURCE: JSON.stringify(context.project.source),
-    TASK_HANDOFF_WORKSPACE_POLICY: JSON.stringify({ ...context.project.workspacePolicy, path: "/workspace", mode: "git-clone" }),
+    ...(git ? { TASK_HANDOFF_PROJECT_SOURCE: JSON.stringify(git) } : {}),
+    TASK_HANDOFF_WORKSPACE_POLICY: JSON.stringify({ ...context.project.workspacePolicy, path: "/workspace", mode: managed ? "persistent-volume" : "git-clone" }),
     TASK_HANDOFF_INSTANCE_RUNTIME_ROOT: KUBERNETES_RUNTIME_ROOT,
     TASK_HANDOFF_INSTANCE_LAUNCHER: `${KUBERNETES_RUNTIME_ROOT}/bootstrap/instance-launcher.sh`,
     TASK_HANDOFF_INSTANCE_PRIVATE_CONFIG_PATH: `${KUBERNETES_PRIVATE_CONFIG_DIR}/private-config.json`,
-    ...(context.gitWorkspaceProvisioning && context.gitWorkspaceProvisioning.credentials.some((credential) => credential.retention === "operation-only")
+    ...(git && context.gitWorkspaceProvisioning && context.gitWorkspaceProvisioning.credentials.some((credential) => credential.retention === "operation-only")
       ? { TASK_HANDOFF_GIT_WORKSPACE_OPERATION_ID: context.gitWorkspaceProvisioning.operationId } : {}),
     TASK_HANDOFF_CHAT_BRIDGES: "none", TASK_HANDOFF_WORKSPACE: "/workspace",
-    TASK_HANDOFF_WORKSPACE_MODE: "git-clone", TASK_HANDOFF_SKIP_WORKSPACE_BOOTSTRAP: "true",
+    TASK_HANDOFF_WORKSPACE_MODE: managed ? "persistent-volume" : "git-clone", TASK_HANDOFF_SKIP_WORKSPACE_BOOTSTRAP: "true",
     TASK_HANDOFF_JS_RUNTIME: "node", TASK_HANDOFF_WEB_PORT: String(KUBERNETES_INSTANCE_PORT),
-    ...Object.fromEntries(workspaceGitEnvironmentEntries(context.project.source, { legacy: false })),
-    ...(context.project.source.clone?.subdirectory ? { TASK_HANDOFF_WORKSPACE_SUBDIRECTORY: context.project.source.clone.subdirectory } : {}),
+    ...(git ? Object.fromEntries(workspaceGitEnvironmentEntries(git, { legacy: false })) : {}),
+    ...(git?.clone?.subdirectory ? { TASK_HANDOFF_WORKSPACE_SUBDIRECTORY: git.clone.subdirectory } : {}),
   };
   const env = Object.entries(environment).map(([name, value]) => ({ name, value }));
   const annotations = {
@@ -111,7 +118,8 @@ export function buildInstanceDeployment(plan: KubernetesDeploymentPlan): V1Deplo
       initContainers: [{ name: "prepare", image: bootstrapImage, imagePullPolicy: "IfNotPresent",
         command: ["node", "/opt/task-handoff/node-agent/dist/kubernetes-init.js"],
         args: ["--version", artifact.version, "--sha256", artifact.sha256, "--uid", String(profile.security.uid), "--gid", String(profile.security.gid)],
-        env, securityContext: { runAsUser: 0, runAsGroup: 0 }, resources: profile.resources,
+        env: [...env.filter(({ name }) => name !== 'TASK_HANDOFF_STORAGE_OWNER_ID'), { name: 'TASK_HANDOFF_STORAGE_OWNER_ID', value: storageOwner.instanceId }],
+        securityContext: { runAsUser: 0, runAsGroup: 0 }, resources: profile.resources,
         volumeMounts: [
           { name: "persistent", mountPath: "/mnt/instance" },
           { name: "private", mountPath: KUBERNETES_PRIVATE_CONFIG_DIR, readOnly: true },
@@ -132,7 +140,7 @@ export function buildInstanceDeployment(plan: KubernetesDeploymentPlan): V1Deplo
         ],
       }],
       volumes: [
-        { name: "persistent", persistentVolumeClaim: { claimName: instanceResourceName(owner, "storage") } },
+        { name: "persistent", persistentVolumeClaim: { claimName: instanceResourceName(storageOwner, "storage") } },
         { name: "private", secret: { secretName: instanceResourceName(owner, "private-config"), defaultMode: 0o400 } },
         { name: "transient", emptyDir: { medium: "Memory", sizeLimit: "16Mi" } },
       ],

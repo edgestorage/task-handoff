@@ -161,6 +161,7 @@
 </template>
 
 <script setup lang="ts">
+import { isManagedWorkspace } from "@task-handoff/protocol/control-plane";
 import { computed, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { ChevronDown, FolderCheck, X } from "@lucide/vue";
@@ -236,13 +237,13 @@ const folderCandidates = computed(() => {
 // 「实例工作区」在协议里就是该实例来源目录本身，只有它已被登记为节点文件夹时才有权威 `cwdFolderId`。
 const instanceWorkspaceFolder = computed(() => {
   const instance = selectedInstance.value;
-  if (!instance || instance.source.type !== "local-folder") return undefined;
+  if (!instance || isManagedWorkspace(instance) || instance.source.type !== "local-folder") return undefined;
   const sourcePath = instance.source.path;
   return folderCandidates.value.find((folder) => findInstanceCwdFolderByPath([folder], sourcePath));
 });
 const instanceWorkspacePath = computed(() => instanceWorkspaceFolder.value?.path || "");
 const folderUnavailable = computed(() => Boolean(selectedInstance.value) && !folderCandidates.value.length);
-const canRegisterFolder = computed(() => selectedInstance.value?.source.type === "local-folder");
+const canRegisterFolder = computed(() => selectedInstance.value?.source.type === "local-folder" && !isManagedWorkspace(selectedInstance.value));
 const folderSelectionValue = computed(() => {
   if (draft.value.cwdFolderId) return draft.value.cwdFolderId;
   if (draft.value.cwdFolderPath && instanceWorkspacePath.value === draft.value.cwdFolderPath) return workspaceFolderValue;

@@ -14,7 +14,7 @@ export const KUBERNETES_AGENT_CONTAINER_NAME = "node-agent";
 type PodIdentity = { name: string; namespace: string; uid: string };
 type ClientOptions = {
   profile: KubernetesProfile; nodeId: string; runtimeId: string;
-  changed(kind: KubernetesWatchKind, snapshot: KubernetesWatchSnapshot): void;
+  changed(kind: KubernetesWatchKind, snapshot: KubernetesWatchSnapshot, instanceLabels?: ReadonlySet<string>): void;
 };
 
 /** Downward API identity plus the named main container, never an imageID/sidecar. */
@@ -79,7 +79,7 @@ export class KubernetesRuntimeClient {
         const page = await list(cursor);
         return { metadata: page.metadata ?? {}, items: page.items.map((item) => ({ ...item, kind, apiVersion })) };
       },
-      changed: (snapshot) => { options.changed(kind, snapshot); for (const listener of this.listeners) listener(); },
+      changed: (snapshot, labels) => { options.changed(kind, snapshot, labels); for (const listener of this.listeners) listener(); },
     })]));
   }
 
@@ -97,6 +97,22 @@ export class KubernetesRuntimeClient {
   async confirmNoPods(owner: KubernetesInstanceOwner) {
     const page = await this.request(this.core.listNamespacedPod({ namespace: this.namespace, labelSelector: selectorString(instanceSelector(owner)), limit: 1 }));
     return page.items.length === 0;
+  }
+
+  async confirmClaimUnused(name: string) {
+    const referencesClaim = (volume: { persistentVolumeClaim?: { claimName: string } }) => volume.persistentVolumeClaim?.claimName === name;
+    let cursor: string | undefined;
+    do {
+      const page = await this.request(this.core.listNamespacedPod({ namespace: this.namespace, limit: 100, _continue: cursor }));
+      if (page.items.some((pod) => pod.spec?.volumes?.some(referencesClaim))) return false;
+      cursor = page.metadata?._continue;
+    } while (cursor);
+    do {
+      const page = await this.request(this.apps.listNamespacedDeployment({ namespace: this.namespace, limit: 100, _continue: cursor }));
+      if (page.items.some((deployment) => deployment.spec?.template.spec?.volumes?.some(referencesClaim))) return false;
+      cursor = page.metadata?._continue;
+    } while (cursor);
+    return true;
   }
 
   /** Fixed, bounded verifier. No caller-supplied command or artifact transport. */

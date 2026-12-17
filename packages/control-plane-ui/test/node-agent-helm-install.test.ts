@@ -14,6 +14,7 @@ test('version-pinned values contain no enrollment code and future release fields
   assert.deepEqual(parsed.architectures, ["arm64"]);
   assert.equal('future' in parsed, false);
   assert.deepEqual(JSON.parse(nodeAgentHelmValues(parsed, settings)).image, release.image);
+  assert.equal(JSON.parse(nodeAgentHelmValues(parsed, settings)).enabled, false);
   const command = nodeAgentHelmCommand(parsed, settings);
   assert.match(command, /--version '1.2.3'/);
   assert.doesNotMatch(command, /latest|atomic|token|kubeconfig/);

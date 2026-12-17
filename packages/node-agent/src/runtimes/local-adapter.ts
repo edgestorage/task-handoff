@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import { workspacePlan } from "./workspace-plan.ts";
 import fs from "node:fs";
 import path from "node:path";
 import { spawn } from "node:child_process";
@@ -30,6 +31,7 @@ import {
 } from "./local-process-supervisor.ts";
 import { desiredControlledInstanceVersion } from "../runtime-version-state.ts";
 import { localRuntimeCapabilities } from "../state.ts";
+import { managedLocalWorkspacePath } from "./managed-local-workspace.ts";
 import { fileAccessScopeRuntimeEnvironment, localThMiniAppRuntimeEnvironment, thMiniAppDebugRuntimeEnvironment, thMiniAppsRuntimeEnvironment } from "./runtime-feature-environment.ts";
 
 function localWorkspacePath(instance: ControlledInstance) {
@@ -131,7 +133,12 @@ export class LocalhostRuntimeAdapter implements RuntimeAdapter {
     // previously owned process before launching the controlled-instance
     // bundled with the current node-agent.
     await this.processSupervisor.stop(context.instance);
-    const workspacePath = localWorkspacePath(context.instance);
+    const managed = workspacePlan(context.project).initialization === "empty";
+    const workspacePath = managed ? managedLocalWorkspacePath(this.paths, context.instance.id) : localWorkspacePath(context.instance);
+    if (managed) {
+      fs.mkdirSync(workspacePath, { recursive: true, mode: 0o700 });
+      if (!fs.lstatSync(workspacePath).isDirectory()) throw new Error("Invalid managed workspace directory.");
+    }
     const configuredPort = context.instance.runtime.port;
     const configuredPortAvailable = configuredPort ? await canListenOnLocalPort(configuredPort) : false;
     const allocateOnConflict = process.env.TASK_HANDOFF_LOCAL_INSTANCE_PORT_CONFLICT === "allocate";
@@ -197,7 +204,7 @@ export class LocalhostRuntimeAdapter implements RuntimeAdapter {
         TASK_HANDOFF_RUNTIME_ID: context.runtime.id,
         TASK_HANDOFF_LOCAL_PROCESS_NONCE: processNonce,
         TASK_HANDOFF_WORKSPACE: workspacePath,
-        TASK_HANDOFF_WORKSPACE_MODE: "local-bind",
+        TASK_HANDOFF_WORKSPACE_MODE: context.project.workspacePolicy.mode,
         TASK_HANDOFF_DATA_DIR: dataDir,
         TASK_HANDOFF_INSTANCE_PRIVATE_CONFIG_PATH: context.privateConfigPath || "",
         TASK_HANDOFF_PRIVATE_FILE_ACCESS_SCOPE_JSON: JSON.stringify(context.instance.config?.fileAccessScope ?? { mode: "unrestricted" }),
@@ -295,7 +302,7 @@ export class LocalhostRuntimeAdapter implements RuntimeAdapter {
         api: `${web}/api`,
       },
       workspace: {
-        mode: "local-bind",
+        mode: context.project.workspacePolicy.mode,
         status: "pending",
         path: workspacePath,
       },
@@ -334,15 +341,21 @@ export class LocalhostRuntimeAdapter implements RuntimeAdapter {
     return this.start(context);
   }
 
-  async delete(context: ExecutorContext, _input: InstanceDeleteInput) {
+  async delete(context: ExecutorContext, input: InstanceDeleteInput) {
     await this.stop(context);
+    const results = [];
+    if (workspacePlan(context.project).initialization === "empty") {
+      const workspace = managedLocalWorkspacePath(this.paths, context.instance.id);
+      if (input.deleteVolumes) await fs.promises.rm(workspace, { recursive: true, force: true });
+      results.push({ role: "workspace", name: path.basename(workspace), mountPath: workspace.split(path.sep).join("/").replace(/^([A-Za-z]:)/, "/$1"), status: input.deleteVolumes ? "deleted" : "retained" });
+    }
     return InstanceDeleteResultSchema.parse({
       instanceId: context.instance.id,
       containerDeleted: true,
       completed: true,
-      deletedVolumes: [],
-      retainedVolumes: [],
-      volumeResults: [],
+      deletedVolumes: input.deleteVolumes ? results : [],
+      retainedVolumes: input.deleteVolumes ? [] : results,
+      volumeResults: results,
     });
   }
 

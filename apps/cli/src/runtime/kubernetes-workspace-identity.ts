@@ -11,7 +11,7 @@ function serialize(instanceId: unknown, source: Record<string, unknown>, subdire
 }
 
 export function kubernetesWorkspaceIdentity(env: NodeJS.ProcessEnv) {
-  return serialize(env.TASK_HANDOFF_INSTANCE_ID, env, env.TASK_HANDOFF_WORKSPACE_SUBDIRECTORY ?? "");
+  return serialize(env.TASK_HANDOFF_STORAGE_OWNER_ID ?? env.TASK_HANDOFF_INSTANCE_ID, env, env.TASK_HANDOFF_WORKSPACE_SUBDIRECTORY ?? "");
 }
 
 /** Read old markers structurally: process environment order is not identity. */

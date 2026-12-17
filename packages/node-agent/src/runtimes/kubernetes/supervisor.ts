@@ -13,30 +13,56 @@ export class KubernetesRuntimeSupervisor {
     desiredVersion(): string;
     replay(id: string): Promise<unknown>;
     probe(instance: ControlledInstance): Promise<ControlledInstance["targetStatus"]>;
+    beforeStart?(instance: ControlledInstance): void;
+    afterStart?(instance: ControlledInstance): Promise<void>;
     diagnostic(instanceId: string, error: unknown): void;
   };
   private stopped = false;
   private queued = false;
   private readonly active = new Map<string, Promise<void>>();
   private readonly retries = new Map<string, { attempt: number; timer: ReturnType<typeof setTimeout> }>();
-  private readonly dirty = new Set<string>();
+  private readonly pending = new Set<string>();
+  private readonly urgent = new Set<string>();
   private readonly attempts = new Map<string, number>();
 
   constructor(options: KubernetesRuntimeSupervisor["options"]) { this.options = options; }
 
-  notify() {
+  notify(instanceId?: string, explicit = false) {
+    if (this.stopped) return;
+    const { state, runtimeId } = this.options;
+    const instances = instanceId ? [state.controlledInstances.get(instanceId)] : state.listInstances();
+    for (const instance of instances) {
+      if (!instance || instance.runtimeId !== runtimeId) continue;
+      const id = instance.id;
+      const retry = this.retries.get(id);
+      if (retry && !explicit) continue;
+      if (retry) {
+        clearTimeout(retry.timer);
+        this.retries.delete(id);
+        this.attempts.delete(id);
+      }
+      const action = state.instanceOperationIntent(id)?.action;
+      this.pending.delete(id);
+      this.urgent.delete(id);
+      const queue = action === "delete" || (action === "stop" && (explicit || instance.status === "stopping")) ? this.urgent : this.pending;
+      queue.add(id);
+    }
+    this.drain();
+  }
+
+  private drain() {
     if (this.stopped || this.queued) return;
     this.queued = true;
     queueMicrotask(() => {
       this.queued = false;
       if (this.stopped) return;
-      for (const instance of this.options.state.listInstances()) {
-        if (instance.runtimeId !== this.options.runtimeId) continue;
-        if (this.active.has(instance.id)) { this.dirty.add(instance.id); continue; }
-        // A failed operation owns its backoff; bursts of watch events must not
-        // turn that bounded retry into a tight API loop.
-        if (this.retries.has(instance.id)) continue;
-        this.reconcile(instance.id);
+      for (const queue of [this.urgent, this.pending]) {
+        for (const id of queue) {
+          if (this.active.size >= 8) return;
+          if (this.active.has(id)) continue;
+          queue.delete(id);
+          this.reconcile(id);
+        }
       }
     });
   }
@@ -49,13 +75,11 @@ export class KubernetesRuntimeSupervisor {
       try {
         const instance = state.controlledInstances.get(id);
         if (!instance) return;
-        await adapter.syncPrivateConfig(state.context(instance), true);
         const intent = state.instanceOperationIntent(id);
         if (!intent) return; // historical ambiguity is never permission to run
         if (intent.action === "stop" || intent.action === "delete") {
-          const liveness = await adapter.runtimeState(state.context(instance));
           if (intent.action === "delete" || !["created", "provisioning", "stopped"].includes(instance.status)
-            || !['stopped', 'absent'].includes(liveness)) await this.options.replay(id);
+            || !['stopped', 'absent'].includes(await adapter.runtimeState(state.context(instance)))) await this.options.replay(id);
           if (intent.action === 'stop' && this.options.enabled()
             && state.requireInstance(id).runtimeVersion?.desiredVersion !== this.options.desiredVersion()) {
             await convergence.schedule(id);
@@ -67,6 +91,7 @@ export class KubernetesRuntimeSupervisor {
           if (this.stopped || state.instanceOperationIntent(id)?.requestRevision !== intent.requestRevision) return;
           const current = state.requireInstance(id);
           const context = { ...state.context(current), signal: operations.signal(id, operations.intent(id)) };
+          await adapter.syncPrivateConfig(context, true);
           await adapter.repairMissingResources(context);
           const liveness = await adapter.runtimeState(context);
           const pendingRestart = intent.action === "restart" && adapter.restartPending(context);
@@ -85,6 +110,7 @@ export class KubernetesRuntimeSupervisor {
           if (!live || pendingRestart || current.workspace.status !== "ready" || (gitPhase && gitPhase !== "ready")) {
             // Reattach to the live Pod to recover observations lost before they
             // were committed. Only a pending restart may replace that Pod.
+            if (pendingRestart || !live) this.options.beforeStart?.(current);
             const result = pendingRestart ? await adapter.restart(context, () => {
               if (state.requireInstance(id).status === "stopping") state.applyInstanceLifecycle(id, { type: "start-requested" });
             }) : await adapter.start(context);
@@ -95,6 +121,7 @@ export class KubernetesRuntimeSupervisor {
               observation: live && !pendingRestart
                 ? { workspace: result.workspace, targetStatus, uiAccessStatus: targetStatus }
                 : { ...result, targetStatus, uiAccessStatus: targetStatus } });
+            if (!live && intent.action === "start") await this.options.afterStart?.(state.requireInstance(id));
           }
           if (this.stopped || state.instanceOperationIntent(id)?.requestRevision !== intent.requestRevision) return;
           const latest = state.requireInstance(id);
@@ -113,22 +140,24 @@ export class KubernetesRuntimeSupervisor {
     void work.finally(() => {
       this.active.delete(id);
       if (this.stopped) return;
-      if (retry) {
+      if (retry && !this.urgent.has(id)) {
+        this.pending.delete(id);
         const attempt = (this.attempts.get(id) ?? 0) + 1;
         this.attempts.set(id, attempt);
         const timer = setTimeout(() => {
-          this.retries.delete(id); this.reconcile(id);
+          this.retries.delete(id); this.notify(id);
         }, Math.min(30_000, 1_000 * 2 ** Math.min(attempt - 1, 5)));
         timer.unref?.(); this.retries.set(id, { attempt, timer });
       } else {
         this.attempts.delete(id);
-        if (this.dirty.delete(id)) this.notify();
       }
+      this.drain();
     });
   }
 
   async stop() {
     this.stopped = true;
+    this.pending.clear(); this.urgent.clear();
     for (const { timer } of this.retries.values()) clearTimeout(timer);
     this.retries.clear(); this.options.adapter.close();
     await Promise.allSettled([...this.active.values()]);

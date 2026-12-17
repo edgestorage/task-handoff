@@ -79,6 +79,9 @@ test("remote desktop failures use actionable localized messages", () => {
 
 test("stable instance, node, and model errors have localized messages", () => {
   const cases = [
+    ["DOCKER_LOCAL_DAEMON_REQUIRED", "Connect the Node Agent to a Docker daemon on the same machine.", "请将节点代理的 Docker 连接切换到同一台设备上的 Docker 服务。"],
+    ["DOCKER_MOUNT_PROBE_UNAVAILABLE", "Checking directory sharing requires a local image. Pull a Docker image on this node, then try again.", "验证目录共享需要本地镜像。请先在该节点拉取一个 Docker 镜像，再重试。"],
+    ["DOCKER_MOUNTS_UNAVAILABLE", "Docker mounts could not be verified. Check that the Node Agent configuration, startup, and communication directories are shared with Docker.", "无法验证 Docker 挂载。请检查节点代理的配置、启动文件和通信目录是否已共享给 Docker。"],
     ["LOCAL_FOLDER_REQUIRES_INSTANCE_NODE", "Select a local folder owned by the instance node.", "请选择实例所属节点上的本地文件夹。"],
     ["APP_CWD_REQUIRES_LOCAL_FOLDER_SOURCE", "A custom app working directory requires a local folder instance source.", "自定义 App 工作目录需要使用本地文件夹实例来源。"],
     ["NODE_LOCAL_FOLDER_ALREADY_EXISTS", "This project already exists on the node. Select the existing project instead.", "节点上已存在该项目，请直接选择已有项目。"],

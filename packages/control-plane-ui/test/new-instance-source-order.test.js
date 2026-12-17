@@ -4,21 +4,21 @@ import test from "node:test";
 import { createControlPlaneI18nForTest } from "../src/i18n/testing.ts";
 
 const sourceStep = fs.readFileSync(new URL("../src/apps/control-plane/new-instance/SourceStep.vue", import.meta.url), "utf8");
+const runtimeStep = fs.readFileSync(new URL("../src/apps/control-plane/new-instance/RuntimeStep.vue", import.meta.url), "utf8");
 const newInstanceModal = fs.readFileSync(new URL("../src/apps/control-plane/NewInstanceModal.vue", import.meta.url), "utf8");
 
-test("new instance defaults to local folders and shows them before repositories", () => {
-  const localFolderChoice = sourceStep.indexOf("@click=\"$emit('select-source-mode', 'local-folder')\"");
-  const repositoryChoice = sourceStep.indexOf("@click=\"$emit('select-source-mode', 'project')\"");
-
-  assert.notEqual(localFolderChoice, -1);
-  assert.notEqual(repositoryChoice, -1);
-  assert.ok(localFolderChoice < repositoryChoice);
-  assert.match(newInstanceModal, /const sourceDraft = reactive<SourceDraft>\(\{\s*mode: "local-folder" as SourceMode,/);
+test("new instance offers an independent workspace before folders and repositories", () => {
+  const choices = Array.from(sourceStep.matchAll(/<ToggleGroupItem [^>]*value="([^"]+)"/g), (match) => match[1]);
+  assert.deepEqual(choices, ["managed", "local-folder", "project"]);
+  assert.match(sourceStep, /:model-value="sourceDraft.mode"\s+@update:model-value="selectMode"/);
+  assert.match(sourceStep, /emit\("select-source-mode", mode\)/);
+  assert.match(newInstanceModal, /const sourceDraft = reactive<SourceDraft>\(\{\s*mode: "managed",/);
 });
 
-test("new instances leave automatic agent config imports unchecked by default", () => {
-  assert.match(newInstanceModal, /const instanceDraft = reactive<InstanceDraft>\(\{\s*name: "",\s*autoImportAgentConfigs: false,/);
-  assert.match(newInstanceModal, /instanceDraft\.autoImportAgentConfigs = false;/);
+test("new instances omit automatic agent config import controls and always disable them", () => {
+  assert.match(newInstanceModal, /config:\s*\{\s*autoImportAgentConfigs: false,\s*\}/);
+  assert.doesNotMatch(newInstanceModal, /instanceDraft\.autoImportAgentConfigs/);
+  assert.doesNotMatch(runtimeStep, /autoImportAgentConfigs|autoImportConfigs/);
 });
 
 test("new instance source names the local folder field as a project folder with a workspace hint", () => {

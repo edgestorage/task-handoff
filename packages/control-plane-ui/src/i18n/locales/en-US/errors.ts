@@ -1,6 +1,9 @@
 export const errors = {
   unknown: "Something went wrong.",
   HTTP_ERROR: "The request failed.",
+  DOCKER_LOCAL_DAEMON_REQUIRED: "Connect the Node Agent to a Docker daemon on the same machine.",
+  DOCKER_MOUNT_PROBE_UNAVAILABLE: "Checking directory sharing requires a local image. Pull a Docker image on this node, then try again.",
+  DOCKER_MOUNTS_UNAVAILABLE: "Docker mounts could not be verified. Check that the Node Agent configuration, startup, and communication directories are shared with Docker.",
   VALIDATION_ERROR: "The submitted data is invalid.",
   NOT_FOUND: "The requested resource was not found.",
   UNAUTHORIZED: "Authentication is required.",

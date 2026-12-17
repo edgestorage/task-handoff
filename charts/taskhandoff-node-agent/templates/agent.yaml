@@ -114,6 +114,8 @@ spec:
           env:
             - name: TASK_HANDOFF_KUBERNETES_RUNTIME_ENABLED
               value: {{ ternary "1" "0" .Values.enabled | quote }}
+            - name: TASK_HANDOFF_KUBERNETES_AGENT_CLAIM
+              value: {{ default $name .Values.agentStorage.existingClaim | quote }}
             - name: TASK_HANDOFF_KUBERNETES_PROFILE_PATH
               value: /etc/task-handoff/profile.json
             - name: TASK_HANDOFF_POD_NAME
@@ -150,6 +152,7 @@ spec:
           volumeMounts:
             - { name: data, mountPath: /var/lib/task-handoff/node-agent }
             - { name: profile, mountPath: /etc/task-handoff, readOnly: true }
+            - { name: acceptance, mountPath: /etc/task-handoff-acceptance, readOnly: true }
             - { name: ipc, mountPath: /run/task-handoff }
       volumes:
         - name: data
@@ -158,5 +161,10 @@ spec:
         - name: profile
           configMap:
             name: {{ $name }}-profile
+        - name: acceptance
+          secret:
+            secretName: {{ $name }}-acceptance
+            optional: true
+            items: [{ key: report.json, path: report.json }]
         - name: ipc
           emptyDir: { medium: Memory, sizeLimit: 16Mi }

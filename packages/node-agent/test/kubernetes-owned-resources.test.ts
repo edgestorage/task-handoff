@@ -72,6 +72,16 @@ test("update carries UID/revision and rechecks ownership after a concurrent repl
   assert.equal(patches[0][4], false, "never force another field manager's ownership");
 });
 
+test("a conflict retry cannot redirect deletion to a replacement with identical ownership labels", async () => {
+  let attempts = 0;
+  const store = resources({
+    read: async () => attempts ? { ...live(), metadata: { ...live().metadata, uid: "replacement" } } : live(),
+    delete: async () => { attempts++; throw error(409); },
+  });
+  await assert.rejects(store.delete(desired(), "uid-original"), { code: "KUBERNETES_STORAGE_CHANGED" });
+  assert.equal(attempts, 1);
+});
+
 test("delete is guarded by UID and opaque resourceVersion, without forced termination", async () => {
   const calls: unknown[][] = [];
   const store = resources({ read: async () => live(), delete: async (...args: unknown[]) => { calls.push(args); } });

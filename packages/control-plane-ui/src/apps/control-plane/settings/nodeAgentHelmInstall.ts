@@ -48,7 +48,7 @@ export function nodeAgentHelmValues(release: NodeAgentKubernetesInstallation, se
   if (Object.keys(helmInstallErrors(settings, release.architectures)).length) return "";
   // Keep generating a valid pin for the already published single-platform test Charts.
   const architectures = new Set(release.architectures);
-  return JSON.stringify({ image: release.image, enabled: true,
+  return JSON.stringify({ image: release.image, enabled: false,
     ...(architectures.size === 1 ? { architecture: release.architectures[0] } : {}),
     workloadNamespace: settings.workloadNamespace, storageClassName: settings.storageClassName,
     ...(settings.agentCapacity || settings.existingClaim ? { agentStorage: { capacity: settings.agentCapacity || undefined, existingClaim: settings.existingClaim || undefined } } : {}),

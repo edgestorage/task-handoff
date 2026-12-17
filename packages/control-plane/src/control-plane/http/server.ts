@@ -124,6 +124,8 @@ import { registerDeviceTrustRoutes } from "./device-trust-routes.ts";
 export type CreateControlPlaneAppOptions = {
   dataDir?: string;
   staticDir?: string;
+  kubernetesInstallationPath?: string;
+  defaultKubernetesInstallationPath?: string;
   logger?: FastifyServerOptions["logger"];
   service?: ControlPlaneServiceOptions;
   auth?: ControlPlaneAuthOptions;
@@ -211,6 +213,14 @@ export function trustedCloudCoordinatorOrigins(
 
 function defaultStaticDir() {
   return path.resolve(process.cwd(), "packages", "control-plane-ui", "dist");
+}
+
+function nodeAgentKubernetesInstallationPath(options: CreateControlPlaneAppOptions) {
+  return [
+    options.kubernetesInstallationPath,
+    process.env.TASK_HANDOFF_KUBERNETES_INSTALLATION_PATH,
+    options.defaultKubernetesInstallationPath,
+  ].map((value) => value?.trim()).find(Boolean);
 }
 
 function envFlag(value: string | undefined) {
@@ -1681,8 +1691,12 @@ export async function createControlPlaneApp(options: CreateControlPlaneAppOption
   }));
 
   app.get("/api/node-agent-kubernetes-installation", async () => {
-    const file = process.env.TASK_HANDOFF_KUBERNETES_INSTALLATION_PATH;
-    return { data: file ? NodeAgentKubernetesInstallationSchema.parse(JSON.parse(fs.readFileSync(file, "utf8"))) : null };
+    const installationPath = nodeAgentKubernetesInstallationPath(options);
+    return {
+      data: installationPath
+        ? NodeAgentKubernetesInstallationSchema.parse(JSON.parse(fs.readFileSync(installationPath, "utf8")))
+        : null,
+    };
   });
 
   app.get("/install-node-agent.sh", { config: PUBLIC_CONTROL_PLANE_ROUTE }, async (_request, reply) => {

@@ -157,6 +157,7 @@ export const NodeAgentKubernetesCapabilitiesSchema = z.object({
 export type NodeAgentKubernetesOperation = keyof z.infer<typeof NodeAgentKubernetesCapabilitiesSchema>;
 
 export const NodeAgentCapabilitiesSchema = z.object({
+  retainedStorage: z.boolean().optional(),
   kubernetes: NodeAgentKubernetesCapabilitiesSchema.optional(),
   modelEndpointProbe: z.boolean().optional(),
   aiSessionHistoryLimit: z.boolean().optional(),
@@ -218,6 +219,7 @@ export function normalizeNodeAgentCapabilities(capabilities: unknown): NodeAgent
     : NodeAgentStoryAssistantCapabilitiesSchema.parse({});
   const parsed = NodeAgentCapabilitiesSchema.safeParse({
     ...source,
+    retainedStorage: source.retainedStorage === true,
     updateObservation: typeof source.updateObservation === "boolean" ? source.updateObservation : undefined,
     ...(rawStories ? { stories: { ...rawStories, contextSettings, assistantStories } } : {}),
     agentExecution: undefined,
@@ -455,6 +457,10 @@ export function supportsNodeAiSessionNextInputSuggestionModelSelection(capabilit
 }
 
 /** One operation gate for this boundary; consumers never parse private flags. */
+export function supportsNodeRetainedStorage(capabilities: unknown) {
+  return normalizeNodeAgentCapabilities(capabilities).retainedStorage === true;
+}
+
 export function supportsNodeRuntimeOperation(capabilities: unknown, runtime: { type: string; status: string }, operation: NodeAgentKubernetesOperation) {
   if (runtime.type === "kubernetes") {
     const allowed = normalizeNodeAgentCapabilities(capabilities).kubernetes[operation];

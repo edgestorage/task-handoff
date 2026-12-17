@@ -10,6 +10,8 @@ import { allocateLocalPort } from "./local-process-supervisor.ts";
 import { workspaceGitEnvironmentEntries } from "./docker.ts";
 import { WslDistroProvisioner, type WslProvisionResult } from "./wsl-provisioning.ts";
 import { normalizeNodeAgentUrl } from "./wsl-node-agent-url.ts";
+import { assertWslDeletionAllowed } from "./wsl-deletion.ts";
+import { workspacePlan } from "./workspace-plan.ts";
 import {
   WSL_RUNTIME_ARTIFACT_STAGING,
   WSL_RUNTIME_INSTALLER,
@@ -197,7 +199,7 @@ export function buildWslRuntimeEnvironment(
     TASK_HANDOFF_WORKSPACE_MODE: context.project.workspacePolicy.mode,
     TASK_HANDOFF_INSTANCE_PRIVATE_CONFIG_PATH: WSL_PRIVATE_CONFIG_PATH,
     ...(imageSelection?.tag ? { TASK_HANDOFF_IMAGE_TAG: imageSelection.tag } : {}),
-    ...(context.project.source.type === "local-folder" ? {} : { TASK_HANDOFF_SKIP_WORKSPACE_BOOTSTRAP: "true" }),
+    ...(context.project.workspacePolicy.mode === "local-bind" ? {} : { TASK_HANDOFF_SKIP_WORKSPACE_BOOTSTRAP: "true" }),
   };
   if (context.project.source.type !== "local-folder") {
     runtimeEnv.TASK_HANDOFF_PROJECT_SOURCE = JSON.stringify(context.project.source);
@@ -516,6 +518,7 @@ export class WslInstanceLifecycle {
         volumeResults: this.distroVolumeDispositions(distroName, "missing", input),
       });
     }
+    assertWslDeletionAllowed(input.deleteVolumes);
     let deleted = false;
     let failure: { code: string; message: string } | undefined;
     try {
@@ -578,7 +581,7 @@ export class WslInstanceLifecycle {
   /** Phase 6：Git 与 local-folder 工作区。 */
   private async prepareWorkspace(context: ExecutorContext, distroName: string): Promise<string> {
     const workspacePath = context.project.workspacePolicy.path || WSL_DEFAULT_WORKSPACE;
-    if (context.project.source.type === "local-folder") {
+    if (workspacePlan(context.project).storage === "external-directory") {
       return this.prepareLocalFolderWorkspace(context, distroName, workspacePath);
     }
     await this.executor.execOrThrow(distroName, ["sh", "-c", `mkdir -p ${shellSingleQuote(workspacePath)}`]);

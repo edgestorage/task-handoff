@@ -17,6 +17,7 @@ async function until(predicate: () => boolean) {
 
 function fixture(t: TestContext, list: (cursor?: string) => Promise<ReturnType<typeof page>>, metadataOnly = false) {
   const snapshots: KubernetesWatchSnapshot[] = [];
+  const changes: Array<ReadonlySet<string> | undefined> = [];
   const subscriptions: { query: Record<string, unknown>; event: (phase: string, object: unknown) => void; done: () => void; controller: AbortController }[] = [];
   const sdk = { watch: async (_path: string, query: Record<string, unknown>, event: (phase: string, object: unknown) => void, done: () => void) => {
     const controller = new AbortController();
@@ -25,11 +26,22 @@ function fixture(t: TestContext, list: (cursor?: string) => Promise<ReturnType<t
   } };
   const watcher = new KubernetesResourceWatch({
     watch: sdk as unknown as Pick<Watch, "watch">, path: "/api/v1/namespaces/workloads/pods", labelSelector: "owner=test",
-    list, changed: (snapshot) => snapshots.push(snapshot), metadataOnly, retryBaseMs: 1, retryMaxMs: 2,
+    list, changed: (snapshot, labels) => { snapshots.push(snapshot); changes.push(labels); }, metadataOnly, retryBaseMs: 1, retryMaxMs: 2,
   }).start();
   t.after(() => watcher.stop());
-  return { watcher, snapshots, subscriptions };
+  return { watcher, snapshots, subscriptions, changes };
 }
+
+test("relist invalidates all instances while changes target previous and current owners", async (context) => {
+  const owned = (label: string) => ({ ...object("pod", "uid", label), metadata: {
+    ...object("pod", "uid", label).metadata, labels: { "taskhandoff.com/instance-id": label },
+  } });
+  const { changes, subscriptions } = fixture(context, async () => page("initial", [owned("old")]));
+  await until(() => subscriptions.length === 1);
+  subscriptions[0].event("MODIFIED", owned("new"));
+  subscriptions[0].event("DELETED", owned("new"));
+  assert.deepEqual(changes, [undefined, new Set(["old", "new"]), new Set(["new"])]);
+});
 
 test("list completes all pages before watch, then watches its opaque snapshot revision without polling", async (t) => {
   const lists: (string | undefined)[] = [];

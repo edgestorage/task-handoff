@@ -1,11 +1,18 @@
 <template>
   <div class="helm-install-panel">
-    <ToggleGroup type="single" :model-value="modelValue" :aria-label="t('settings.kubernetes.installMethod')" @update:model-value="choose">
-      <ToggleGroupItem value="host">{{ t('settings.kubernetes.host') }}</ToggleGroupItem>
-      <ToggleGroupItem value="kubernetes">{{ t('settings.kubernetes.helm') }}</ToggleGroupItem>
+    <ToggleGroup type="single" class="setup-modes" :disabled="disabled" :model-value="modelValue" :aria-label="t('settings.kubernetes.installMethod')" @update:model-value="choose">
+      <ToggleGroupItem value="host"><Server aria-hidden="true" />{{ t('settings.kubernetes.host') }}</ToggleGroupItem>
+      <ToggleGroupItem value="kubernetes"><Boxes aria-hidden="true" />{{ t('settings.kubernetes.helm') }}</ToggleGroupItem>
     </ToggleGroup>
     <template v-if="modelValue === 'kubernetes'">
-      <p v-if="!release.data.value" role="status">{{ t('settings.kubernetes.unavailable') }}</p>
+      <div v-if="!release.data.value" class="helm-status" role="status">
+        <LoaderCircle v-if="release.isFetching.value" class="animate-spin motion-reduce:animate-none" :size="16" aria-hidden="true" />
+        <CircleAlert v-else :size="16" aria-hidden="true" />
+        <p>{{ t(release.isFetching.value ? 'settings.kubernetes.checkingRelease' : 'settings.kubernetes.unavailable') }}</p>
+        <Button v-if="!release.isFetching.value" type="button" size="sm" variant="outline" @click="release.refetch()">
+          <RefreshCw aria-hidden="true" />{{ t('common.actions.retry') }}
+        </Button>
+      </div>
       <template v-else>
         <label class="helm-field" :for="`${fieldId}-storage-class`">
           <span>{{ t('settings.kubernetes.storageClassName') }}</span>
@@ -56,7 +63,7 @@
               <ScrollArea class="helm-code" :horizontal="false"><pre><code>{{ command }}</code></pre></ScrollArea>
             </CollapsibleContent>
           </Collapsible>
-          <Button type="button" variant="outline" @click="emit('installed')">{{ t('settings.kubernetes.installed') }}</Button>
+        <Button type="button" size="sm" variant="outline" @click="emit('installed')"><Check aria-hidden="true" />{{ t('settings.kubernetes.installed') }}</Button>
         </template>
         <p v-else-if="installed" role="status">{{ t('settings.kubernetes.connectAfterInstall') }}</p>
       </template>
@@ -69,7 +76,7 @@
 import { computed, ref, useId } from "vue";
 import { useQuery } from "@tanstack/vue-query";
 import { useI18n } from "vue-i18n";
-import { Check, ChevronDown, Copy } from "@lucide/vue";
+import { Boxes, Check, ChevronDown, CircleAlert, Copy, LoaderCircle, RefreshCw, Server } from "@lucide/vue";
 import { Button } from "../../../components/ui/button";
 import { ToggleGroup, ToggleGroupItem } from "../../../components/ui/toggle-group";
 import { ScrollArea } from "../../../components/ui/scroll-area";
@@ -77,7 +84,7 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "../../../co
 import ControlPlaneInput from "../shared/ControlPlaneInput.vue";
 import { sharedControlPlaneClient } from "../../../api/sharedClient";
 import { nodeAgentHelmCommand, helmInstallErrors, type HelmInstallSettings } from "./nodeAgentHelmInstall";
-const props = defineProps<{ modelValue: 'host' | 'kubernetes'; installed?: boolean }>();
+const props = defineProps<{ modelValue: 'host' | 'kubernetes'; installed?: boolean; disabled?: boolean }>();
 const settings = defineModel<HelmInstallSettings>('settings', { required: true });
 const emit = defineEmits<{ 'update:modelValue': [value: 'host' | 'kubernetes']; installed: [] }>();
 const { t } = useI18n();
@@ -102,15 +109,24 @@ async function copy(value: string) {
   catch { copiedCommand.value = ''; error.value = t('settings.nodeDialogs.copyCommandFailed'); }
 }
 </script>
+<style scoped src="./NodeSetupModes.css"></style>
 <style scoped>
-.helm-install-panel { display: grid; gap: 10px; min-width: 0; font-size: 13px; }
+.helm-install-panel { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; min-width: 0; font-size: 12px; }
+.helm-status { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 10px; align-items: center; padding: 12px; background: var(--surface-raised); border-radius: 6px; }
+.helm-status > svg { color: var(--text-muted); }
+.helm-status > svg:not(.animate-spin) { color: var(--status-warning); }
 .helm-install-panel p { margin: 0; color: var(--text-muted); line-height: 1.5; }
 .helm-fields { display: grid; gap: 10px; grid-template-columns: repeat(auto-fit, minmax(min(180px, 100%), 1fr)); }
-.helm-field { display: grid; align-content: start; gap: 5px; min-width: 0; font-weight: 400; }
+.helm-field { display: grid; align-content: start; gap: 6px; min-width: 0; font-weight: 400; }
+.helm-field > span:first-child { color: var(--text-strong); font-weight: 500; }
 .helm-advanced { display: grid; gap: 10px; padding-block: 6px; }
 .helm-chevron-open { transform: rotate(180deg); }
-.helm-install-panel .field-error { color: var(--destructive); font-size: 12px; }
+.helm-install-panel .field-error, .helm-install-panel [role="alert"] { color: var(--status-danger); font-size: 12px; }
 .helm-actions { display: flex; flex-wrap: wrap; gap: 8px; }
-.helm-code { max-height: 160px; margin-top: 8px; border: 1px solid var(--border); border-radius: 6px; }
+.helm-code { max-height: 160px; margin-top: 8px; border: 1px solid var(--line); border-radius: 6px; }
 .helm-code pre { margin: 0; padding: 10px; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; }
+@media (max-width: 480px) {
+  .helm-status { grid-template-columns: auto minmax(0, 1fr); align-items: start; }
+  .helm-status > button { grid-column: 2; justify-self: start; }
+}
 </style>

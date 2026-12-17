@@ -80,7 +80,7 @@ if [ "$(id -u)" = "0" ] && [ "${TASK_HANDOFF_PRIVILEGE_DROPPED:-0}" != "1" ]; th
   start_node_agent_unix_proxy
   mkdir -p /data /home/agent
   chown agent:agent /data /home/agent
-  if [ "${TASK_HANDOFF_WORKSPACE_MODE:-}" = "git-clone" ]; then
+  if [ "${TASK_HANDOFF_WORKSPACE_MODE:-}" = "git-clone" ] || [ "${TASK_HANDOFF_WORKSPACE_MODE:-}" = "persistent-volume" ]; then
     mkdir -p "${TASK_HANDOFF_WORKSPACE:-/workspace}"
     chown agent:agent "${TASK_HANDOFF_WORKSPACE:-/workspace}"
   fi

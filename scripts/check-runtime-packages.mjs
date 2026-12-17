@@ -6,10 +6,10 @@ import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { spawn, spawnSync } from "node:child_process";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { Argument, Command } from "commander";
 import { checkGitHelper } from "./runtime-git-helper.mjs";
-import { runtimePackages, resolveControlledInstanceImplementation } from "../runtime-packages.config.mjs";
+import { runtimePackages, resolveControlledInstanceImplementation, selectRuntimePackages } from "../runtime-packages.config.mjs";
 import { installedDependencyManifests, materializeInstalledDependencies } from "./runtime-dependency-versions.mjs";
 import { checkControlledInstanceArtifact } from "./controlled-instance-artifact-check.mjs";
 import { resolveManagedAppVersions } from "./managed-app-versions.mjs";
@@ -23,9 +23,8 @@ const program = new Command()
   .addArgument(new Argument("[target]", "check one runtime package").choices(Object.keys(runtimePackages)))
   .parse(process.argv);
 const [requestedTarget] = program.processedArgs;
-const selected = requestedTarget
-  ? Object.entries(runtimePackages).filter(([name]) => name === requestedTarget)
-  : Object.entries(runtimePackages);
+const selectedNames = new Set(selectRuntimePackages(requestedTarget));
+const selected = Object.entries(runtimePackages).filter(([name]) => selectedNames.has(name));
 const controlPlaneDatabaseDependencies = ["drizzle-orm", "pg"];
 const controlPlaneDatabasePayloadPatterns = [
   /require\(["']pg["']\)/,
@@ -107,6 +106,27 @@ function assertNodeAgentAssistantProfile(packageDir) {
   }
 }
 
+async function assertNodeAgentKubernetesInstallation(packageDir, manifest) {
+  const filePath = path.join(packageDir, "installation.json");
+  if (!fs.existsSync(filePath)) {
+    if (process.env.TASK_HANDOFF_KUBERNETES_INSTALLATION_FILE?.trim()) {
+      throw new Error("control-plane package is missing its bundled Kubernetes installation descriptor.");
+    }
+    return;
+  }
+  if (!manifest.files?.includes("installation.json")) {
+    throw new Error("control-plane package manifest must include installation.json.");
+  }
+  const { NodeAgentKubernetesInstallationSchema } = await import(
+    pathToFileURL(path.join(root, "packages/protocol/src/node-agent-kubernetes-installation.ts")).href
+  );
+  const raw = JSON.parse(fs.readFileSync(filePath, "utf8"));
+  const parsed = NodeAgentKubernetesInstallationSchema.parse(raw);
+  if (JSON.stringify(raw) !== JSON.stringify(parsed)) {
+    throw new Error("control-plane package installation descriptor contains fields outside the public schema.");
+  }
+}
+
 async function checkEmbeddedControlledInstance(packageDir, name) {
   if (name !== "node-agent") return;
   const manifest = JSON.parse(fs.readFileSync(path.join(packageDir, "package.json"), "utf8"));
@@ -148,6 +168,14 @@ async function waitForRuntimeHealth(child, url, name) {
   throw new Error(`${name} bundled runtime health check failed:\n${output}`);
 }
 
+async function waitForChildExit(child, timeoutMs) {
+  if (child.exitCode !== null || child.signalCode !== null) return true;
+  return Promise.race([
+    new Promise((resolve) => child.once("exit", () => resolve(true))),
+    new Promise((resolve) => setTimeout(() => resolve(false), timeoutMs)),
+  ]);
+}
+
 async function checkBundledRuntime(packageDir, manifest, name, definition) {
   if (name !== "control-plane" && name !== "node-agent") return;
   const port = await availablePort();
@@ -156,9 +184,11 @@ async function checkBundledRuntime(packageDir, manifest, name, definition) {
   const args = name === "control-plane"
     ? [binPath, "--host", "127.0.0.1", "--port", String(port), "--data-dir", tempDir, "--auth-mode", "disabled"]
     : [binPath, "--host", "127.0.0.1", "--port", String(port), "--data-dir", tempDir, "--connection-mode", "local-loopback"];
+  const childEnv = { ...process.env, TMPDIR: tempDir };
+  if (name === "control-plane") delete childEnv.TASK_HANDOFF_KUBERNETES_INSTALLATION_PATH;
   const child = spawn(process.execPath, args, {
     cwd: packageDir,
-    env: { ...process.env, TMPDIR: tempDir },
+    env: childEnv,
     stdio: ["ignore", "pipe", "pipe"],
   });
   try {
@@ -167,6 +197,20 @@ async function checkBundledRuntime(packageDir, manifest, name, definition) {
     const packageVersion = payload?.data?.build?.packageVersion;
     if (!packageVersion || packageVersion === "unknown" || packageVersion !== manifest.version) {
       throw new Error(`${name} bundled runtime reported package version ${JSON.stringify(packageVersion)}; expected ${manifest.version}.`);
+    }
+    if (name === "control-plane") {
+      const installationFile = path.join(packageDir, "installation.json");
+      if (fs.existsSync(installationFile)) {
+        const response = await fetch(`http://127.0.0.1:${port}/api/node-agent-kubernetes-installation`);
+        if (!response.ok) {
+          throw new Error(`control-plane bundled Kubernetes installation endpoint failed (HTTP ${response.status}).`);
+        }
+        const payload = await response.json();
+        const expected = JSON.parse(fs.readFileSync(installationFile, "utf8"));
+        if (JSON.stringify(payload?.data) !== JSON.stringify(expected)) {
+          throw new Error("control-plane bundled Kubernetes installation endpoint does not match installation.json.");
+        }
+      }
     }
     if (name === "node-agent") {
       const invite = spawnSync(process.execPath, [binPath, "invite", "--data-dir", tempDir, "--json"], {
@@ -183,11 +227,10 @@ async function checkBundledRuntime(packageDir, manifest, name, definition) {
     }
   } finally {
     child.kill("SIGTERM");
-    await Promise.race([
-      new Promise((resolve) => child.once("exit", resolve)),
-      new Promise((resolve) => setTimeout(resolve, 2_000)),
-    ]);
-    if (child.exitCode === null) child.kill("SIGKILL");
+    if (!await waitForChildExit(child, 2_000)) {
+      child.kill("SIGKILL");
+      await waitForChildExit(child, 2_000);
+    }
     // Node can still be flushing its compile cache when the child exits. Cleanup
     // is diagnostic support, not part of the runtime check, so retry briefly and
     // never turn a successful health check into a failed package build.
@@ -333,6 +376,7 @@ for (const [name, definition] of selected) {
   await checkEmbeddedControlledInstance(packageDir, name);
   if (name === "node-agent") assertNodeAgentGitProvisioningBoundary(packageDir);
   if (name === "node-agent") assertNodeAgentAssistantProfile(packageDir);
+  if (definition.bundledKubernetesInstallation) await assertNodeAgentKubernetesInstallation(packageDir, manifest);
   const binNames = Object.keys(manifest.bin);
   if (binNames.length !== 1 || binNames[0] !== definition.binName) {
     throw new Error(`${name} package must expose only the ${definition.binName} executable.`);

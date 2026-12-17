@@ -14,6 +14,8 @@ import {
   NodeSchema,
   ProjectSchema,
   ProjectSourceSchema,
+  isManagedWorkspace,
+  supportsRuntimeWorkspace,
   projectSourceWithoutLegacyGitSecretId,
   WorkspacePolicySchema,
   sanitizeStoredControlledInstance,
@@ -58,7 +60,9 @@ import {
 import { reduceInstanceLifecycle, type InstanceLifecycleEvent } from "./instance-lifecycle-state.ts";
 import type { ExecutorContext } from "./runtimes/docker.ts";
 import type { RuntimeAdapter } from "./runtimes/adapters.ts";
-import { normalizeRuntimeCapabilities, runtimeRequiresImage, runtimeUsesManagedArtifacts } from "./runtime-capabilities.ts";
+import { normalizeRuntimeCapabilities, projectRuntimeWorkspaces, runtimeRequiresImage, runtimeUsesManagedArtifacts } from "./runtime-capabilities.ts";
+import { assertWslDeletionAllowed } from "./runtimes/wsl-deletion.ts";
+import { managedLocalWorkspacePath } from "./runtimes/managed-local-workspace.ts";
 import { bootstrapExternalListener, createRuntimeSettingsFile, wslRuntimePublishEnabled } from "./runtime-settings.ts";
 import { requireBrowsableFolderPath } from "./folders.ts";
 import type { BuiltinProjectFolderProjection } from "./builtin-projects/catalog.ts";
@@ -110,7 +114,9 @@ function projectForInstance(instance: ControlledInstance): Project {
     source,
     defaultImageSelection: instance.imageSelection,
     defaultNodeId: instance.nodeId,
-    workspacePolicy: workspacePolicyForSource(source),
+    workspacePolicy: isManagedWorkspace(instance)
+      ? WorkspacePolicySchema.parse({ mode: "persistent-volume", path: instance.workspace.path })
+      : workspacePolicyForSource(source),
     labels: {},
     createdAt: instance.createdAt,
     updatedAt: instance.updatedAt,
@@ -714,6 +720,9 @@ export class NodeAgentState {
   requestInstanceOperation(id: string, request: import("./persistence/topology-repository.ts").InstanceOperationRequest) {
     return this.persistence.transactionSync(() => {
       const current = this.requireInstance(id);
+      if (request.action === "delete" && this.requireRuntime(current.runtimeId).type === "wsl") {
+        assertWslDeletionAllowed(request.deleteVolumes);
+      }
       const next = request.action === "start"
         ? reduceInstanceLifecycle(current, { type: "start-requested" })
         : request.action === "stop"
@@ -768,12 +777,18 @@ export class NodeAgentState {
     );
   }
 
-  createInstance(input: z.infer<typeof CreateNodeInstanceSchema>) {
+  createInstance(input: z.infer<typeof CreateNodeInstanceSchema>, projectRuntime: (runtime: NodeRuntime) => NodeRuntime = projectRuntimeWorkspaces) {
     const runtime = this.requireRuntime(input.runtimeId);
     const timestamp = now();
     const id = input.id || createId("inst");
-    const source = projectSourceWithoutLegacyGitSecretId(input.source);
-    if (runtime.type === "kubernetes" && source.type === "local-folder") throw Object.assign(new Error("Kubernetes does not support host folders."), { code: "CAPABILITY_UNAVAILABLE", statusCode: 409 });
+    if (!supportsRuntimeWorkspace(projectRuntime(runtime), input.source.type)) {
+      throw Object.assign(new Error(`Unsupported workspace for ${runtime.name}.`), { code: "CAPABILITY_UNAVAILABLE", statusCode: 409 });
+    }
+    const managed = input.source.type === "managed";
+    // Compatibility for v0.0.74: source is required in instance snapshots. Only workspace.mode owns storage semantics.
+    const source = managed
+      ? ProjectSourceSchema.parse({ type: "local-folder", path: runtime.type === "local" ? managedLocalWorkspacePath(this.paths, id) : "/workspace" })
+      : projectSourceWithoutLegacyGitSecretId(input.source);
     const environmentSource = input.environmentSource || (input.imageSelection ? { type: "image" as const, imageSelection: input.imageSelection } : undefined);
     if (environmentSource?.type === "template" && runtime.type !== "docker") {
       const error = new Error(`Runtime ${runtime.name} does not support environment templates.`);
@@ -883,7 +898,9 @@ export class NodeAgentState {
       },
       // Git workspaces on Docker are materialized by the asynchronous
       // provisioning controller, so the record starts in the pending phase.
-      workspace: runtime.type === "local"
+      workspace: managed
+        ? { mode: "persistent-volume", status: "unknown", path: workspacePath ?? "/workspace" }
+        : runtime.type === "local"
         ? { mode: "local-bind", status: "unknown", path: workspacePath }
         : source.type === "local-folder"
           ? { status: "unknown" }
@@ -908,7 +925,11 @@ export class NodeAgentState {
       updatedAt: timestamp,
     });
     const stored = this.persistence.transactionSync(() => {
+      if (this.controlledInstances.get(id) || this.persistence.topology.kubernetesClaims.reservedOwner(id)) {
+        throw Object.assign(new Error(`Instance ${id} already exists.`), { statusCode: 409, code: "INSTANCE_ALREADY_EXISTS" });
+      }
       let committed = this.controlledInstances.put(instance);
+      if (runtime.type === "kubernetes") this.persistence.topology.kubernetesClaims.reserve(id, createId("alloc"));
       const modelSelection = input.modelSelection;
       if (modelSelection && Object.values(modelSelection).some((value) => Array.isArray(value) ? value.length > 0 : Boolean(value))) {
         committed = this.modelRegistry.assign(id, {
@@ -926,8 +947,31 @@ export class NodeAgentState {
       this.persistence.topology.instanceOperationIntents.put(id, { action: "stop", requestRevision: committed.stateRevision });
       return committed;
     });
-    this.materializeInstancePrivateConfig(stored);
+    this.persistence.topology.instances.afterCommit(() => this.materializeInstancePrivateConfig(stored));
     return stored;
+  }
+
+  removeInstance(id: string, retain: boolean) {
+    return this.persistence.transactionSync(() => {
+      const instance = this.requireInstance(id);
+      if (retain && instance.runtime.kind === 'kubernetes') {
+        this.persistence.topology.kubernetesClaims.retain(createId('storage'), instance, now());
+      }
+      return this.controlledInstances.delete(id);
+    });
+  }
+
+  restoreClaim(record: import('./persistence/topology-repository.ts').RetainedClaim) {
+    const { runtimeId, name, source, imageSelection, imageSnapshot } = record.recovery;
+    if (record.deleting || this.requireRuntime(runtimeId).type !== 'kubernetes') {
+      throw Object.assign(new Error('Storage is not available for recovery.'), { statusCode: 409, code: 'STORAGE_UNAVAILABLE' });
+    }
+    return this.persistence.transactionSync(() => {
+      const instance = this.createInstance(CreateNodeInstanceSchema.parse({ runtimeId, name, imageSelection, image: imageSnapshot,
+        source: source.type === 'local-folder' ? { type: 'managed' } : source, modelSelection: {}, config: { autoImportAgentConfigs: false } }));
+      this.persistence.topology.kubernetesClaims.release(record, instance.id);
+      return instance.id;
+    });
   }
 
   takeGitWorkspaceProvisioning(instanceId: string) {
@@ -944,7 +988,9 @@ export class NodeAgentState {
         statusCode: 409,
       });
     }
-    if (this.requireRuntime(instance.runtimeId).type === "kubernetes") this.gitCredentials.putEphemeralWorkspaceProvisioning(input);
+    if (this.requireRuntime(instance.runtimeId).type === "kubernetes") {
+      if (instance.workspace.gitProvisioning?.phase !== 'ready') this.gitCredentials.putEphemeralWorkspaceProvisioning(input);
+    }
     else this.gitCredentials.putWorkspaceProvisioning(input);
   }
 
@@ -1031,8 +1077,9 @@ export class NodeAgentState {
       appInventory: parsed.appInventory,
       // The Kubernetes init container prepares the workspace before the process
       // starts. The adapter owns its observed path and status as well as Git state.
-      workspace: existing.runtime.kind === "kubernetes" ? existing.workspace : {
+      workspace: existing.runtime.kind === "kubernetes" || isManagedWorkspace(existing) ? existing.workspace : {
         ...parsed.workspace,
+        mode: existing.workspace.mode ?? (existing.source.type === "local-folder" ? "local-bind" : "git-clone"),
         ...(existing.workspace.gitProvisioning ? { gitProvisioning: existing.workspace.gitProvisioning } : {}),
       },
       target: existing.target,
@@ -1076,10 +1123,10 @@ export class NodeAgentState {
       ...heartbeat,
       // Kubernetes workspace observations belong to the adapter. Other runtimes
       // retain the process report while preserving node-owned Git provisioning.
-      ...(current.runtime.kind === "kubernetes"
+      ...(current.runtime.kind === "kubernetes" || isManagedWorkspace(current)
         ? { workspace: current.workspace }
-        : parsed.workspace && current.workspace.gitProvisioning
-        ? { workspace: { ...parsed.workspace, gitProvisioning: current.workspace.gitProvisioning } }
+        : parsed.workspace
+        ? { workspace: { ...parsed.workspace, mode: current.workspace.mode ?? (current.source.type === "local-folder" ? "local-bind" : "git-clone"), gitProvisioning: current.workspace.gitProvisioning } }
         : {}),
       target,
       ready: authoritativeReady,

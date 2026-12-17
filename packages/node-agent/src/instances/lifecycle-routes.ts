@@ -28,7 +28,7 @@ type LifecycleState = {
   requireInstance(id: string): ControlledInstance;
   requireRuntime(id: string): NodeRuntime;
   putInstance(instance: ControlledInstance): ControlledInstance;
-  deleteInstance(id: string): boolean;
+  deleteInstance(id: string, retain: boolean): boolean;
   applyLifecycle(id: string, event: InstanceLifecycleEvent): ControlledInstance;
   context(instance: ControlledInstance, modelEnv?: Record<string, string>): ExecutorContext;
   setGitWorkspaceProvisioning(input: GitWorkspaceProvisioningInput): void;
@@ -102,9 +102,25 @@ export function registerInstanceLifecycleRoutes(
       : instance;
   };
 
-  app.post("/api/node-agent/instances/:id/start", async (request) => {
+  app.post("/api/node-agent/instances/:id/start", async (request, reply) => {
     const body = LifecycleRequestSchema.parse(request.body);
     const id = (request.params as { id: string }).id;
+    const current = state.requireInstance(id);
+    if (state.requireRuntime(current.runtimeId).type === "kubernetes") {
+      hooks.assertOperation?.(id, "start");
+      const previous = state.operationIntent(id);
+      if (current.status === "stopping" || current.status === "deleting" || previous?.action === "delete") {
+        throw Object.assign(new Error(`Instance ${id} is ${current.status}.`), { statusCode: 409, code: "INSTANCE_OPERATION_SUPERSEDED" });
+      }
+      applyGitProvisioning(id, body.gitWorkspaceProvisioning);
+      if ((previous?.action === "start" || previous?.action === "restart") && ["starting", "registering", "registered", "running"].includes(current.status)) {
+        return reply.code(current.ready ? 200 : 202).send({ data: lifecycleResult(current, body.gitWorkspaceProvisioning) });
+      }
+      const accepted = state.requestOperation(id, { action: "start" });
+      hooks.allowRecovery(id);
+      hooks.sync();
+      return reply.code(202).send({ data: lifecycleResult(accepted, body.gitWorkspaceProvisioning) });
+    }
     const intent = intentFor(id);
     return operations.run(id, async () => {
       assertIntentCurrent(id, intent);
@@ -297,7 +313,7 @@ export function registerInstanceLifecycleRoutes(
           return { data: result };
         }
         hooks.diagnostic({ instanceId: id, action: "delete" }, "node instance delete completed");
-        const deleted = state.deleteInstance(id);
+        const deleted = state.deleteInstance(id, !input.deleteVolumes && result.retainedVolumes.length > 0);
         if (deleted) {
           hooks.forgetRecovery(id);
           operations.clearIntent(id);

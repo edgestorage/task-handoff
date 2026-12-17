@@ -218,6 +218,21 @@ export function registerNodeRoutes({
     events.publish("node.joined", { nodeId: node.id, inviteId });
     return reply.code(201).send({ data: service.requirePublicNode(node.id) });
   });
+  app.get('/api/nodes/:id/retained-storage', async (request) => {
+    const { id } = IdParamsSchema.parse(request.params);
+    requireVisibleNode(request, id);
+    return { data: await service.listRetainedStorage(id) };
+  });
+  for (const action of ['restore', 'cleanup'] as const) {
+    app.post(`/api/nodes/:id/retained-storage/:storageId/${action}`, async (request) => {
+      const { id, storageId } = IdParamsSchema.extend({ storageId: z.string().trim().min(1) }).parse(request.params);
+      requireVisibleNode(request, id);
+      z.object({ confirm: z.literal(true) }).parse(request.body);
+      const result = await service.manageRetainedStorage(id, storageId, action);
+      if ('instanceId' in result) events.publish('instance.created', { instanceId: result.instanceId });
+      return { data: result };
+    });
+  }
   app.get("/api/nodes/:id/runtimes", async (request) => ({ data: await service.listNodeRuntimes(IdParamsSchema.parse(request.params).id) }));
   app.post("/api/nodes/:id/runtimes", async (request, reply) => {
     const params = IdParamsSchema.parse(request.params);

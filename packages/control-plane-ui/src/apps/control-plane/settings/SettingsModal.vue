@@ -149,51 +149,53 @@
                       <ChevronDown :size="13" />
                     </Button>
                   </DropdownMenuTrigger>
-                  <DropdownMenuContent class="node-add-menu" align="end" :side-offset="6">
-                    <DropdownMenuItem class="node-add-menu-item node-onboarding-menu-item" @select="openNodeOnboarding">
-                      <Sparkles aria-hidden="true" />
-                      <span>
-                        <strong>{{ t("settings.nodeOnboarding.title") }}</strong>
-                        <small>{{ t("settings.nodeOnboarding.description") }}</small>
-                      </span>
-                      <Badge class="node-onboarding-menu-badge" variant="secondary">{{ t("settings.nodeOnboarding.recommended") }}</Badge>
-                    </DropdownMenuItem>
-                    <DropdownMenuItem v-if="isFeatureEnabled('officialAccount') && canManageSettings" class="node-add-menu-item" @select="openCloudNodeOnboarding">
-                      <Cloud aria-hidden="true" />
-                      <span>
-                        <strong>{{ t("settings.nodeRelay.onboardingTitle") }}</strong>
-                        <small>{{ t("settings.nodeRelay.onboardingDescription") }}</small>
-                      </span>
-                    </DropdownMenuItem>
-                    <DropdownMenuSeparator />
-                    <DropdownMenuItem v-if="!hasLocalNode" class="node-add-menu-item" :disabled="syncingLocalNode" @select="addLocalNode">
-                      <MonitorCog aria-hidden="true" />
-                      <span>
-                        <strong>{{ syncingLocalNode ? t("settings.nodeRegistry.addingLocal") : t("settings.nodeRegistry.addLocal") }}</strong>
-                        <small>{{ t("settings.nodeRegistry.localDescription") }}</small>
-                      </span>
-                    </DropdownMenuItem>
-                    <DropdownMenuItem class="node-add-menu-item" @select="openRemoteNodeDialog">
-                      <Server aria-hidden="true" />
-                      <span>
-                        <strong>{{ t("settings.nodeRegistry.addRemote") }}</strong>
-                        <small>{{ t("settings.nodeRegistry.remoteDescription") }}</small>
-                      </span>
-                    </DropdownMenuItem>
-                    <DropdownMenuItem class="node-add-menu-item" :disabled="creatingJoinInvite" @select="createJoinInvite">
-                      <KeyRound aria-hidden="true" />
-                      <span>
-                        <strong>{{ creatingJoinInvite ? t("settings.nodeRegistry.generatingToken") : t("settings.nodeRegistry.generateToken") }}</strong>
-                        <small>{{ t("settings.nodeRegistry.tokenDescription") }}</small>
-                      </span>
-                    </DropdownMenuItem>
-                    <DropdownMenuItem class="node-add-menu-item" :disabled="creatingJoinInvite" @select="openNodeAgentInstallGuide">
-                      <Download aria-hidden="true" />
-                      <span>
-                        <strong>{{ creatingNodeAgentInstall ? t("settings.nodeRegistry.preparingGuide") : t("settings.nodeRegistry.installScript") }}</strong>
-                        <small>{{ t("settings.nodeRegistry.installDescription") }}</small>
-                      </span>
-                    </DropdownMenuItem>
+                  <DropdownMenuContent class="node-add-menu" align="end" :side-offset="6" :collision-padding="12">
+                    <ScrollArea class="node-add-menu-scroll" :horizontal="false">
+                      <DropdownMenuItem class="node-add-menu-item node-onboarding-menu-item" @select="openNodeOnboarding">
+                        <Sparkles aria-hidden="true" />
+                        <span>
+                          <strong>{{ t("settings.nodeOnboarding.title") }}</strong>
+                          <small>{{ t("settings.nodeOnboarding.description") }}</small>
+                        </span>
+                        <Badge class="node-onboarding-menu-badge" variant="secondary">{{ t("settings.nodeOnboarding.recommended") }}</Badge>
+                      </DropdownMenuItem>
+                      <DropdownMenuItem v-if="isFeatureEnabled('officialAccount') && canManageSettings" class="node-add-menu-item" @select="openCloudNodeOnboarding">
+                        <Cloud aria-hidden="true" />
+                        <span>
+                          <strong>{{ t("settings.nodeRelay.onboardingTitle") }}</strong>
+                          <small>{{ t("settings.nodeRelay.onboardingDescription") }}</small>
+                        </span>
+                      </DropdownMenuItem>
+                      <DropdownMenuSeparator />
+                      <DropdownMenuItem v-if="!hasLocalNode" class="node-add-menu-item" :disabled="syncingLocalNode" @select="addLocalNode">
+                        <MonitorCog aria-hidden="true" />
+                        <span>
+                          <strong>{{ syncingLocalNode ? t("settings.nodeRegistry.addingLocal") : t("settings.nodeRegistry.addLocal") }}</strong>
+                          <small>{{ t("settings.nodeRegistry.localDescription") }}</small>
+                        </span>
+                      </DropdownMenuItem>
+                      <DropdownMenuItem class="node-add-menu-item" @select="openRemoteNodeDialog">
+                        <Server aria-hidden="true" />
+                        <span>
+                          <strong>{{ t("settings.nodeRegistry.addRemote") }}</strong>
+                          <small>{{ t("settings.nodeRegistry.remoteDescription") }}</small>
+                        </span>
+                      </DropdownMenuItem>
+                      <DropdownMenuItem class="node-add-menu-item" :disabled="creatingJoinInvite" @select="createJoinInvite">
+                        <KeyRound aria-hidden="true" />
+                        <span>
+                          <strong>{{ creatingJoinInvite ? t("settings.nodeRegistry.generatingToken") : t("settings.nodeRegistry.generateToken") }}</strong>
+                          <small>{{ t("settings.nodeRegistry.tokenDescription") }}</small>
+                        </span>
+                      </DropdownMenuItem>
+                      <DropdownMenuItem class="node-add-menu-item" :disabled="creatingJoinInvite" @select="openNodeAgentInstallGuide">
+                        <Download aria-hidden="true" />
+                        <span>
+                          <strong>{{ creatingNodeAgentInstall ? t("settings.nodeRegistry.preparingGuide") : t("settings.nodeRegistry.installScript") }}</strong>
+                          <small>{{ t("settings.nodeRegistry.installDescription") }}</small>
+                        </span>
+                      </DropdownMenuItem>
+                    </ScrollArea>
                   </DropdownMenuContent>
                 </DropdownMenu>
                 <Button variant="outline" size="sm" :disabled="nodes.isFetching.value" @click="refresh">
@@ -382,25 +384,15 @@
         </DialogContent>
       </Dialog>
       <Dialog :open="remoteNodeDialogOpen" @update:open="setRemoteNodeDialogOpen">
-        <DialogContent class="remote-node-dialog">
-          <DialogHeader>
-            <DialogTitle>{{ t("settings.nodeRegistry.addRemote") }}</DialogTitle>
-            <DialogDescription>{{ t("settings.nodeRegistry.remoteDialogDescription") }}</DialogDescription>
-          </DialogHeader>
-
-          <form class="remote-node-form" @submit.prevent="submitRemoteNode">
-            <ScrollArea class="remote-node-form-scroll" :horizontal="false">
-              <div class="remote-node-form-content">
+        <NodeSetupContent :title="t('settings.nodeRegistry.addRemote')" :description="t('settings.nodeRegistry.remoteDialogDescription')">
+          <form id="remote-node-form" class="remote-node-form" @submit.prevent="submitRemoteNode">
             <Tabs v-model="remoteNodeMode" class="remote-node-tabs">
-              <TabsList class="remote-node-mode-tabs">
-                <TabsTrigger value="direct">{{ t("settings.controlPlaneProxy.directMode") }}</TabsTrigger>
-                <TabsTrigger value="control-plane-proxy">{{ t("settings.controlPlaneProxy.proxyMode") }}</TabsTrigger>
+              <TabsList class="setup-modes" :aria-label="t('settings.nodeRegistry.addRemote')">
+                <TabsTrigger value="direct" :disabled="creatingRemoteNode"><Server :size="14" aria-hidden="true" />{{ t("settings.controlPlaneProxy.directMode") }}</TabsTrigger>
+                <TabsTrigger value="control-plane-proxy" :disabled="creatingRemoteNode"><Network :size="14" aria-hidden="true" />{{ t("settings.controlPlaneProxy.proxyMode") }}</TabsTrigger>
               </TabsList>
               <TabsContent value="direct" class="remote-node-mode-content">
-                <label>
-                  <span>{{ t("settings.fields.name") }}</span>
-                  <ControlPlaneInput v-model="settingsNode.name" :placeholder="t('settings.nodeDetail.hostnameNamePlaceholder')" />
-                </label>
+                <p class="direct-hint">{{ t('settings.nodeRegistry.remoteDialogDescription') }}</p>
                 <label>
                   <span>{{ t("settings.fields.endpoint") }}</span>
                   <!-- i18n-audit-allow-next-line code-token: example node endpoint -->
@@ -408,7 +400,11 @@
                 </label>
                 <label>
                   <span>{{ t("settings.nodeRegistry.joinToken") }}</span>
-                  <ControlPlaneInput v-model="settingsNode.joinToken" :placeholder="t('settings.nodeDetail.pairingTokenPlaceholder')" />
+                  <ControlPlaneInput v-model="settingsNode.joinToken" type="password" autocomplete="off" :placeholder="t('settings.nodeDetail.pairingTokenPlaceholder')" />
+                </label>
+                <label>
+                  <span>{{ t("settings.nodeOnboarding.target.optionalName") }}</span>
+                  <ControlPlaneInput v-model="settingsNode.name" :placeholder="t('settings.nodeDetail.hostnameNamePlaceholder')" />
                 </label>
               </TabsContent>
               <TabsContent value="control-plane-proxy" class="remote-node-mode-content">
@@ -447,7 +443,7 @@
                   </div>
                 </div>
                 <label>
-                  <span>{{ t("settings.fields.name") }}</span>
+                  <span>{{ t("settings.nodeOnboarding.target.optionalName") }}</span>
                   <ControlPlaneInput v-model="proxyNodeDraft.name" :placeholder="t('settings.controlPlaneProxy.optionalName')" />
                 </label>
                 <label class="proxy-trust-confirmation">
@@ -463,18 +459,16 @@
             </Tabs>
             <p v-if="proxyNodeError" id="proxy-node-error" class="control-plane-error" role="alert">{{ proxyNodeError }}</p>
             <p v-if="settingsNodeSuccess" class="settings-success">{{ settingsNodeSuccess }}</p>
-              </div>
-            </ScrollArea>
-
-            <DialogFooter>
-              <Button type="button" variant="outline" @click="setRemoteNodeDialogOpen(false)">{{ t("common.actions.cancel") }}</Button>
-              <Button type="submit" :disabled="!canSubmitRemoteNode || creatingRemoteNode">
-                <Plus :size="15" />
-                <span>{{ creatingRemoteNode ? t("settings.nodeRegistry.creating") : t("settings.nodeRegistry.create") }}</span>
-              </Button>
-            </DialogFooter>
           </form>
-        </DialogContent>
+          <template #footer>
+            <Button type="button" variant="outline" @click="setRemoteNodeDialogOpen(false)">{{ t("common.actions.cancel") }}</Button>
+            <Button type="submit" form="remote-node-form" :disabled="!canSubmitRemoteNode || creatingRemoteNode">
+              <LoaderCircle v-if="creatingRemoteNode" class="animate-spin motion-reduce:animate-none" :size="15" />
+              <Plus v-else :size="15" />
+              <span>{{ creatingRemoteNode ? t("settings.nodeRegistry.creating") : t("settings.nodeRegistry.create") }}</span>
+            </Button>
+          </template>
+        </NodeSetupContent>
       </Dialog>
       <GeneratedTokenDialog
         v-if="generatedToken"
@@ -517,7 +511,7 @@ import { computed, nextTick, ref, watch } from "vue";
 import { useWindowSize } from "@vueuse/core";
 import { useI18n } from "vue-i18n";
 import { useQueryClient } from "@tanstack/vue-query";
-import { AlertTriangle, ChevronDown, Cloud, Download, Eye, EyeOff, KeyRound, Menu, MonitorCog, Plus, RefreshCw, Server, ShieldAlert, Sparkles, Trash2, X } from "@lucide/vue";
+import { AlertTriangle, ArrowLeft, ChevronDown, Cloud, Download, Eye, EyeOff, KeyRound, LoaderCircle, Menu, MonitorCog, Network, Plus, RefreshCw, Server, ShieldAlert, Sparkles, Trash2, X } from "@lucide/vue";
 import { cancelControlPlaneProxyClaim, claimControlPlaneProxyNode, controlPlaneQueryKeys, downloadControlPlaneDiagnosticLogs, getNodeExternalListener, getNodeModelRelay, resumeControlPlaneProxyClaim, updateControlPlaneSettings, updateNodeExternalListener, updateNodeModelRelay, useAuthSessionQuery, useChatBridgesQuery, useChatGatewayStatusQuery, useControlPlaneSettingsQuery, useCurrentAccessQuery, useInstanceBoardPayloadQuery, useModelsQuery, useCloudNodeRelayQuery, useNodeRuntimesPayloadQuery, useNodesQuery, usePendingControlPlaneProxyClaimsQuery, useServerUpdateCheckQuery } from "../../../api/queries";
 import { invalidateControlPlaneDomains } from "../../../api/queryInvalidation";
 import type { BuildInfo, ControlPlaneSettings, InstanceBoardItem, Node, NodeAgentEventTransportHealth, NodeAgentExternalListener, NodeAgentModelRelay, NodeAgentModelRelayImagePruning, NodeAgentModelRelayUnknownModelPolicy, UpdateChannel } from "../../../api/types";
@@ -552,6 +546,7 @@ import CloudNodeTrustEntry from "./CloudNodeTrustEntry.vue";
 import { resetCloudNodeOnboarding, useCloudNodeOnboardingAttempt } from "./cloudNodeOnboardingAttempt";
 import NodeConnectionDiagnostics from "./NodeConnectionDiagnostics.vue";
 import NodeOnboardingDialog from "./NodeOnboardingDialog.vue";
+import NodeSetupContent from "./NodeSetupContent.vue";
 import CloudNodeOnboardingDialog from "./CloudNodeOnboardingDialog.vue";
 import NodeAgentInstallDialog from "./NodeAgentInstallDialog.vue";
 import NodeStorageFolderPickerDialog from "./NodeStorageFolderPickerDialog.vue";
@@ -1216,6 +1211,12 @@ const canSubmitRemoteNode = computed(() => remoteNodeMode.value === "direct"
   : !proxyClaimValidation(proxyNodeDraft.value));
 const creatingRemoteNode = computed(() => creatingNode.value || creatingProxyNode.value);
 
+watch(remoteNodeMode, () => {
+  proxyNodeError.value = "";
+  proxyNodeErrorField.value = "form";
+  showProxyInviteToken.value = false;
+});
+
 function openNodeAgentInstallGuide() {
   nodeAgentInstallInvite.value = undefined;
   nodeAgentInstallGuideOpen.value = true;
@@ -1235,6 +1236,8 @@ async function refreshNodeAgentInstallInvite() {
 function setRemoteNodeDialogOpen(open: boolean) {
   remoteNodeDialogOpen.value = open;
   if (!open) {
+    remoteNodeMode.value = "direct";
+    settingsNode.joinToken = "";
     clearNodeFeedback();
     proxyNodeError.value = "";
     proxyNodeErrorField.value = "form";
@@ -1748,6 +1751,7 @@ function errorText(error: unknown) {
 }
 </script>
 
+<style scoped src="./NodeSetupModes.css"></style>
 <style scoped>
 .control-settings-page {
   --settings-content-max-width: 1080px;
@@ -2153,13 +2157,23 @@ function errorText(error: unknown) {
 }
 
 :global(.node-add-menu) {
-  width: 280px;
+  width: min(344px, var(--reka-dropdown-menu-content-available-width));
+  max-height: var(--reka-dropdown-menu-content-available-height);
 }
 
-:global(.node-add-menu-item) {
-  align-items: flex-start !important;
+:global(.node-add-menu-scroll) {
+  max-height: calc(var(--reka-dropdown-menu-content-available-height) - 10px);
+}
+
+:global(.node-add-menu-scroll [data-task-handoff-scroll-viewport]) {
+  max-height: inherit;
+}
+
+:global(.node-add-menu .node-add-menu-item) {
+  align-items: flex-start;
   min-height: 50px;
-  padding: 8px 10px !important;
+  gap: 10px;
+  padding: 8px 10px;
 }
 
 :global(.node-add-menu-item > svg) {
@@ -2167,7 +2181,7 @@ function errorText(error: unknown) {
   margin-top: 2px;
 }
 
-:global(.node-add-menu-item > span) {
+:global(.node-add-menu-item > span:first-of-type) {
   display: grid;
   flex: 1 1 auto;
   gap: 2px;
@@ -2176,34 +2190,28 @@ function errorText(error: unknown) {
 
 :global(.node-onboarding-menu-badge) {
   flex: 0 0 auto;
-  align-self: center;
+  align-self: flex-start;
   white-space: nowrap;
+  font-weight: 400;
 }
 
 :global(.node-add-menu-item strong),
 :global(.node-add-menu-item small) {
-  overflow: hidden;
-  line-height: 1.25;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  line-height: 1.45;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 :global(.node-add-menu-item strong) {
   color: inherit;
-  font-size: 12px;
-  font-weight: 750;
+  font-size: 13px;
+  font-weight: 500;
 }
 
 :global(.node-add-menu-item small) {
   color: var(--text-muted);
-  font-size: 11px;
-}
-
-.remote-node-dialog {
-  width: min(520px, calc(100vw - 36px));
-  max-height: calc(100dvh - 36px);
-  grid-template-rows: auto minmax(0, 1fr);
-  overflow: hidden;
+  font-size: 12px;
+  font-weight: 400;
 }
 
 :global(.node-rename-dialog.node-rename-dialog) {
@@ -2227,13 +2235,11 @@ function errorText(error: unknown) {
 
 .remote-node-form {
   display: grid;
-  grid-template-rows: minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr);
   gap: 14px;
-  min-height: 0;
 }
 
-.remote-node-form-scroll { min-height: 0; }
-.remote-node-form-content { display: grid; gap: 14px; padding-right: 10px; }
+.direct-hint { margin: 0; color: var(--text-muted); font-size: 12px; line-height: 1.5; }
 
 .remote-node-form label,
 .remote-node-field {
@@ -2241,22 +2247,20 @@ function errorText(error: unknown) {
   gap: 7px;
 }
 
-.remote-node-form label > span,
+.remote-node-form label:not(.proxy-trust-confirmation) > span,
 .remote-node-field > label {
-  color: var(--text-muted);
+  color: var(--text-strong);
   font-size: 12px;
-  font-weight: 750;
+  font-weight: 500;
 }
 
-.remote-node-mode-tabs { width: 100%; }
-.remote-node-mode-tabs :deep(button) { flex: 1; }
-.remote-node-mode-content { display: grid; gap: 12px; margin-top: 12px; }
+.remote-node-mode-content { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; margin-top: 14px; }
 .proxy-token-input { position: relative; }
 .proxy-token-input .control-plane-input { padding-right: 40px; }
 .proxy-token-input button { position: absolute; top: 1px; right: 1px; width: 32px; height: 32px; }
-.proxy-trust-notice { display: flex; align-items: flex-start; gap: 8px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface-inset); font-size: 12px; line-height: 1.5; }
-.proxy-trust-notice svg { flex: none; color: var(--warning, var(--text-muted)); }
-.proxy-trust-confirmation { grid-template-columns: auto minmax(0, 1fr) !important; align-items: start; color: var(--text); font-size: 12px; line-height: 1.5; }
+.proxy-trust-notice { display: flex; align-items: flex-start; gap: 8px; padding: 10px 12px; border-radius: 6px; background: var(--surface-raised); font-size: 12px; line-height: 1.5; }
+.proxy-trust-notice svg { flex: none; color: var(--status-warning); }
+.proxy-trust-confirmation { grid-template-columns: auto minmax(0, 1fr); align-items: start; color: var(--text); font-size: 12px; line-height: 1.5; }
 .pending-proxy-state, .pending-proxy-claims { font-size: 12px; }
 .pending-proxy-state { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .pending-proxy-claims { display: grid; gap: 6px; min-height: 0; border: 1px solid var(--status-warning); border-radius: 7px; background: var(--status-warning-bg); padding: 9px; }

@@ -5,7 +5,7 @@ import path from "node:path";
 import { createRequire } from "node:module";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { Argument, Command } from "commander";
-import { runtimePackages, resolveControlledInstanceImplementation } from "../runtime-packages.config.mjs";
+import { runtimePackages, resolveControlledInstanceImplementation, selectRuntimePackages } from "../runtime-packages.config.mjs";
 import { prepareGitHelper } from "./runtime-git-helper.mjs";
 import { exactInstalledDependencies } from "./runtime-dependency-versions.mjs";
 
@@ -34,10 +34,23 @@ const program = new Command()
   .addArgument(new Argument("[target]", "prepare one runtime package").choices(Object.keys(runtimePackages)))
   .parse(process.argv);
 const [requestedTarget] = program.processedArgs;
-const selected = requestedTarget
-  ? Object.entries(runtimePackages).filter(([name]) => name === requestedTarget)
-  : Object.entries(runtimePackages);
+const selectedNames = new Set(selectRuntimePackages(requestedTarget));
+const selected = Object.entries(runtimePackages).filter(([name]) => selectedNames.has(name));
 const controlledInstanceImplementation = resolveControlledInstanceImplementation();
+
+async function bundleNodeAgentKubernetesInstallation(packageDir) {
+  const source = process.env.TASK_HANDOFF_KUBERNETES_INSTALLATION_FILE?.trim();
+  if (!source) return;
+  const sourcePath = path.resolve(root, source);
+  if (!fs.existsSync(sourcePath) || !fs.statSync(sourcePath).isFile()) {
+    throw new Error(`Kubernetes installation descriptor was not found: ${path.relative(root, sourcePath)}`);
+  }
+  const { NodeAgentKubernetesInstallationSchema } = await import(
+    pathToFileURL(path.join(root, "packages/protocol/src/node-agent-kubernetes-installation.ts")).href
+  );
+  const descriptor = NodeAgentKubernetesInstallationSchema.parse(JSON.parse(fs.readFileSync(sourcePath, "utf8")));
+  fs.writeFileSync(path.join(packageDir, "installation.json"), `${JSON.stringify(descriptor, null, 2)}\n`);
+}
 
 function copyBundledNodePty(packageDir) {
   const sourceDir = path.dirname(require.resolve("node-pty/package.json"));
@@ -120,6 +133,7 @@ for (const [name, definition] of selected) {
     if (asset.executable) copyLinuxExecutable(path.join(root, asset.source), destination);
     else fs.copyFileSync(path.join(root, asset.source), destination);
   }
+  if (definition.bundledKubernetesInstallation) await bundleNodeAgentKubernetesInstallation(packageDir);
 
   const binDir = path.join(packageDir, "bin");
   fs.mkdirSync(binDir, { recursive: true });
@@ -205,6 +219,7 @@ for (const [name, definition] of selected) {
       ...(definition.input ? ["dist"] : []),
       ...(definition.uiDir ? ["ui"] : []),
       ...new Set((definition.assets || []).map((asset) => asset.target.split("/")[0])),
+      ...(definition.bundledKubernetesInstallation && fs.existsSync(path.join(packageDir, "installation.json")) ? ["installation.json"] : []),
       ...(name === "node-agent" ? ["docker"] : []),
       ...(name === "node-agent" && fs.existsSync(path.join(packageDir, "builtin-projects")) ? ["builtin-projects"] : []),
       ...(name === "node-agent" && fs.existsSync(path.join(packageDir, "runtime-artifacts")) ? ["runtime-artifacts"] : []),

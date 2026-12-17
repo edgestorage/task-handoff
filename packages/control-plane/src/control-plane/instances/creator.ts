@@ -1,3 +1,4 @@
+import { supportsRuntimeWorkspace, type InstanceWorkspaceSource } from "@task-handoff/protocol/control-plane";
 import type {
   ControlledInstance,
   Node,
@@ -82,7 +83,10 @@ export class ControlledInstanceCreator {
     }
     const runtime = await this.options.requireRuntime(node.id, runtimeId);
     if (!supportsNodeRuntimeOperation(agentCapabilities, runtime, 'create')) throw publicError('This runtime does not allow creating instances.', 409, 'CAPABILITY_UNAVAILABLE');
-    if (runtime.type === 'kubernetes' && (parsedInput.source?.type === 'local-folder' || project?.source.type === 'local-folder')) throw publicError('Kubernetes requires a Git workspace.', 409, 'CAPABILITY_UNAVAILABLE');
+    const requestedSource = parsedInput.source ?? project?.source;
+    if (requestedSource && !supportsRuntimeWorkspace(runtime, requestedSource.type)) {
+      throw publicError(`Runtime ${runtime.name} does not support ${requestedSource.type} workspaces.`, 409, "CAPABILITY_UNAVAILABLE");
+    }
     const requiresImage = runtime.capabilities.requiresImage ?? runtime.type !== "local";
     const environmentSource = parsedInput.environmentSource
       || (parsedInput.imageSelection ? { type: "image" as const, imageSelection: parsedInput.imageSelection } : undefined)
@@ -127,14 +131,11 @@ export class ControlledInstanceCreator {
     const retainedPayload = gitProvisioning?.retention === "instance-retained"
       ? gitProvisioning.input.credentials[0].payload
       : undefined;
-    let instance: ControlledInstance | undefined;
+    let instance: ControlledInstance;
     let assigned: ControlledInstance | undefined;
     let retainedPayloadMayBeDeployed = false;
     let retainedAuthorized = false;
     try {
-      if (gitProvisioning?.retention === "operation-only") {
-        await this.options.gitCredentials.rememberOperationProvisioning(gitProvisioning.input);
-      }
       const createInput = {
         id: instanceId,
         name: parsedInput.name,
@@ -153,14 +154,15 @@ export class ControlledInstanceCreator {
       try {
         instance = await this.options.gateway.createInstance(node, createInput);
       } catch (createError) {
-        // The create response can be lost after the node has durably created the
-        // caller-assigned id. Reconcile that id before attempting compensation.
-        instance = await this.options.gateway.listInstances(node)
-          .then((instances) => instances.find((candidate) => candidate.id === instanceId))
-          .catch(() => undefined);
-        if (!instance) throw createError;
+        const status = (createError as { statusCode?: number } | null)?.statusCode;
+        if (status && status >= 400 && status < 500 && status !== 408) throw createError;
+        throw Object.assign(publicError(`Creation of ${instanceId} could not be confirmed. Check the node before retrying.`, 502, "INSTANCE_CREATE_UNCONFIRMED"), { cause: createError });
       }
+      if (instance.id !== instanceId) throw publicError(`Node did not confirm instance ${instanceId}.`, 502, "INSTANCE_CREATE_UNCONFIRMED");
       assigned = instance;
+      if (gitProvisioning?.retention === "operation-only") {
+        await this.options.gitCredentials.rememberOperationProvisioning(gitProvisioning.input);
+      }
       if (gitProvisioning?.retention === "instance-retained") {
         // Creation never clones the workspace. Deploy retained material only after
         // the caller-assigned instance id is confirmed, before an explicit start.
@@ -191,16 +193,6 @@ export class ControlledInstanceCreator {
           retainedAuthorizationCleanupFailure = cleanupError;
         }
       }
-      let compensated = false;
-      let compensationFailure: unknown;
-      try {
-        const result = await this.options.gateway.deleteInstance(node, instanceId, { deleteVolumes: true });
-        compensated = result.completed;
-        if (!result.completed) compensationFailure = new Error(`Instance ${instanceId} deletion requires retry.`);
-      } catch (compensationError) {
-        if (isNotFound(compensationError)) compensated = true;
-        else compensationFailure = compensationError;
-      }
       let retainedPayloadCleanupFailure: unknown;
       if (retainedPayloadMayBeDeployed && retainedPayload) {
         try {
@@ -209,8 +201,7 @@ export class ControlledInstanceCreator {
           retainedPayloadCleanupFailure = cleanupError;
         }
       }
-      if (compensated && gitProvisioning?.retention === "operation-only") await this.options.gitCredentials.forgetOperationProvisioning(instanceId);
-      if (compensationFailure || retainedAuthorizationCleanupFailure || retainedPayloadCleanupFailure) {
+      if (retainedAuthorizationCleanupFailure || retainedPayloadCleanupFailure) {
         const failure = publicError(
           `Instance ${instanceId} creation failed and node cleanup could not be confirmed.`,
           502,
@@ -218,7 +209,6 @@ export class ControlledInstanceCreator {
         );
         Object.assign(failure, {
           cause: error,
-          compensationError: compensationFailure,
           retainedAuthorizationCleanupError: retainedAuthorizationCleanupFailure,
           retainedPayloadCleanupError: retainedPayloadCleanupFailure,
         });
@@ -261,11 +251,11 @@ export class ControlledInstanceCreator {
   private async prepareGitProvisioning(input: {
     instanceId: string;
     runtime: NodeRuntime;
-    source: Project["source"];
+    source: InstanceWorkspaceSource;
     retention?: GitCredentialRetention;
     agentCapabilities: unknown;
   }): Promise<{ credentialId: string; retention: GitCredentialRetention; input: GitWorkspaceProvisioningInput } | undefined> {
-    if (input.source.type === "local-folder") {
+    if (input.source.type === "local-folder" || input.source.type === "managed") {
       if (input.retention) throw publicError("Git credential retention requires a Git source.", 400, "GIT_CREDENTIAL_SOURCE_REQUIRED");
       return undefined;
     }
@@ -314,11 +304,12 @@ export class ControlledInstanceCreator {
     node: Node;
     runtime: NodeRuntime;
     project?: Project;
-    source?: Project["source"];
+    source?: InstanceWorkspaceSource;
     sourceSnapshot?: Record<string, unknown>;
     imageOption?: SelectableImage;
   }) {
     let source = input.source || input.project?.source;
+    if (source?.type === "managed") return { value: source, configured: source, snapshot: {} };
     let snapshot: Record<string, unknown> = sourceSnapshotWithoutGitCredential(input.sourceSnapshot || (input.project ? {
       ...input.project,
       source: projectSourceWithoutGitCredential(input.project.source),
@@ -353,12 +344,6 @@ export class ControlledInstanceCreator {
     snapshot = folder as unknown as Record<string, unknown>;
     return { value: source, configured: source, snapshot };
   }
-}
-
-function isNotFound(error: unknown) {
-  if (!error || typeof error !== "object") return false;
-  const record = error as { statusCode?: unknown; code?: unknown };
-  return record.statusCode === 404 || record.code === "CONTROLLED_INSTANCE_NOT_FOUND";
 }
 
 function sourceSnapshotWithoutGitCredential(snapshot: Record<string, unknown>) {

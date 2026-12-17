@@ -1,9 +1,11 @@
 import { isPodStartupFailure, orphanedResources } from "./runtimes/kubernetes/observation.ts";
+import { instanceSelector } from "./runtimes/kubernetes/ownership.ts";
 import { KubernetesBootstrapSupervisor } from "./runtimes/kubernetes/bootstrap.ts";
 import { KubernetesRuntimeAdapter } from "./runtimes/kubernetes/adapter.ts";
+import { registerRetainedStorage } from './runtimes/kubernetes/retained-storage.ts';
 import { KubernetesRuntimeSupervisor } from "./runtimes/kubernetes/supervisor.ts";
 import { inClusterKubernetesClient, KUBERNETES_WATCH_KINDS } from "./runtimes/kubernetes/client.ts";
-import { kubernetesRuntimeEnabled, loadKubernetesDeploymentConfig } from "./runtimes/kubernetes/profile.ts";
+import { kubernetesRuntimeEnabled, loadAcceptanceExpiry, loadKubernetesDeploymentConfig } from "./runtimes/kubernetes/profile.ts";
 import { NODE_AGENT_CAPABILITIES_CHANGED_EVENT_TYPE, supportsNodeRuntimeOperation, type NodeAgentKubernetesOperation } from "@task-handoff/protocol/node-agent-capabilities";
 import { registerManagedDesktopRoutes } from "./instances/remote-desktop-routes.ts";
 import fs from "node:fs";
@@ -917,7 +919,9 @@ export async function createNodeAgentApp(options: CreateNodeAgentAppOptions = {}
   let recoverySupervisor!: NodeAgentRecoverySupervisor;
   // 成员表驱动（refactor-runtime-adapter-registry D1）：新增 runtime 只在这里注册一个成员。
   const runtimeAdapters = new RuntimeAdapterRegistry(kubernetesDeployment ? [] : [
-    { type: "docker", adapter: new DockerRuntimeAdapter(dockerExecutor, dockerCommandRunner, platform, arch) },
+    { type: "docker", adapter: new DockerRuntimeAdapter(dockerExecutor, dockerCommandRunner, platform, arch, [
+      paths.instancePrivateConfigsDir, dockerBootstrapDir, ...(options.containerIpcPath ? [path.dirname(options.containerIpcPath)] : []),
+    ]) },
     {
       type: "local",
       adapter: new LocalhostRuntimeAdapter(
@@ -1139,13 +1143,15 @@ export async function createNodeAgentApp(options: CreateNodeAgentAppOptions = {}
     }
     return artifactResolver.resolve(published.identity, published.source);
   };
-  let onKubernetesChange: (() => void) | undefined;
+  let onKubernetesChange: ((labels?: ReadonlySet<string>) => void) | undefined;
   let kubernetesBootstrapReady = false;
   const kubernetesClient = kubernetesDeployment && kubernetesRuntime ? inClusterKubernetesClient({
     profile: kubernetesDeployment.profile, nodeId, runtimeId: kubernetesRuntime.id,
-    changed: () => onKubernetesChange?.(),
+    changed: (_kind, _snapshot, labels) => onKubernetesChange?.(labels),
   }) : undefined;
-  const kubernetesCanRun = () => Boolean(kubernetesClient && kubernetesBootstrapReady && kubernetesRuntimeEnabled()
+  const acceptanceExpiry = kubernetesDeployment ? loadAcceptanceExpiry(kubernetesDeployment) : 0;
+  const kubernetesAllowed = () => kubernetesRuntimeEnabled() && acceptanceExpiry > Date.now();
+  const kubernetesCanRun = () => Boolean(kubernetesClient && kubernetesBootstrapReady && kubernetesAllowed()
     && KUBERNETES_WATCH_KINDS.every((kind) => !kubernetesClient.snapshot(kind).stale));
   let bundledKubernetesArtifact: Promise<ResolvedRuntimeArtifact> | undefined;
   const resolveKubernetesArtifact = () => bundledKubernetesArtifact ??= (async () => {
@@ -1159,13 +1165,14 @@ export async function createNodeAgentApp(options: CreateNodeAgentAppOptions = {}
     return kubernetesClient!.bootstrapImage(kubernetesDeployment!.pod, artifact.identity, desiredControlledInstanceVersion());
   })().catch((error) => { kubernetesBootstrapImage = undefined; throw error; });
   const kubernetesAdapter = kubernetesClient ? new KubernetesRuntimeAdapter({
+    claims: state.persistence.topology.kubernetesClaims,
     client: kubernetesClient, profile: kubernetesDeployment!.profile,
     bootstrapImage: resolveKubernetesBootstrapImage, artifact: resolveKubernetesArtifact,
     nodeAgentUrl: kubernetesDeployment!.nodeAgentUrl,
     // Policy and observation are different authorities. Accepted operations
     // wait through watch reconnects; they must not mistake stale snapshots for
     // an administrator disabling Kubernetes after the old Pod was stopped.
-    enabled: kubernetesRuntimeEnabled,
+    enabled: kubernetesAllowed,
     operationCurrent: (context) => state.instanceOperationIntent(context.instance.id)?.requestRevision === context.operationIntent?.requestRevision,
     registered: (context, incarnation) => {
       const current = state.controlledInstances.get(context.instance.id);
@@ -1174,7 +1181,7 @@ export async function createNodeAgentApp(options: CreateNodeAgentAppOptions = {}
     },
     verifyActive: (pod) => kubernetesClient.verifyActive(pod),
   }) : undefined;
-  if (kubernetesAdapter) runtimeAdapters.register("kubernetes", kubernetesAdapter);
+  if (kubernetesAdapter && kubernetesRuntime) runtimeAdapters.bind(kubernetesRuntime, kubernetesAdapter);
   const kubernetesCapabilities = () => {
     const canRun = kubernetesCanRun();
     const hasAdapter = Boolean(kubernetesAdapter);
@@ -2187,6 +2194,7 @@ export async function createNodeAgentApp(options: CreateNodeAgentAppOptions = {}
     localFolderNameUpdate: true,
     updateObservation: true,
     kubernetes: kubernetesCapabilities(),
+    ...(kubernetesAdapter ? { retainedStorage: true } : {}),
     managedGitCredentials: { registry: true, runtimeBroker: true, workspaceProvisioning: { docker: runtimeAdapters.has("docker"), kubernetes: Boolean(kubernetesAdapter), local: false, wsl: runtimeAdapters.has("wsl") } },
     stories: {
       enabled: true,
@@ -2308,18 +2316,19 @@ export async function createNodeAgentApp(options: CreateNodeAgentAppOptions = {}
     },
   });
 
+  const publicRuntime = (runtime: NodeRuntime) => runtimeAdapters.projectRuntime(runtime);
   registerRuntimeRoutes(app, {
-    listRuntimes: () => state.nodeRuntimes.list(),
-    createRuntime: (input) => state.createRuntime(input),
-    updateRuntime: (id, input) => state.updateRuntime(id, input),
+    listRuntimes: () => state.nodeRuntimes.list().map(publicRuntime),
+    createRuntime: (input) => publicRuntime(state.createRuntime(input)),
+    updateRuntime: (id, input) => publicRuntime(state.updateRuntime(id, input)),
     deleteRuntime: (id) => state.deleteRuntime(id),
     checkRuntime: async (id) => {
       // Manual checks share the monitor's transition handling so a runtime that
       // comes back here also resumes instance recovery.
-      if (await runtimeAvailability.checkRuntime(id)) return state.requireRuntime(id);
+      if (await runtimeAvailability.checkRuntime(id)) return publicRuntime(state.requireRuntime(id));
       const runtime = state.requireRuntime(id);
-      if (runtime.type === "kubernetes") { onKubernetesChange?.(); return state.requireRuntime(id); }
-      return state.checkRuntime(id, runtimeAdapters.forRuntime(runtime));
+      if (runtime.type === "kubernetes") { onKubernetesChange?.(); return publicRuntime(state.requireRuntime(id)); }
+      return publicRuntime(await state.checkRuntime(id, runtimeAdapters.forRuntime(runtime)));
     },
     listLocalFolders: () => state.listLocalFolders(),
     listFolderPlaces: folderPlaces,
@@ -2385,14 +2394,18 @@ export async function createNodeAgentApp(options: CreateNodeAgentAppOptions = {}
   registerSessionTriggerSourceAuthorizationRoutes(app, state, { aiSessionProjection: eventForwarder });
 
   registerEnvironmentTemplateRoutes(app, environmentTemplates);
+  if (kubernetesAdapter && kubernetesRuntime) registerRetainedStorage(app, state, kubernetesAdapter, kubernetesRuntime.id,
+    () => assertRuntimeOperation(state.requireRuntime(kubernetesRuntime.id), 'create'), () => eventForwarder.syncNow());
 
   registerInstanceManagementRoutes(app, {
     list: () => state.listInstances(),
-    create: (input) => {
-      assertRuntimeOperation(state.requireRuntime(input.runtimeId), "create");
+    create: async (input) => {
+      const runtime = state.requireRuntime(input.runtimeId);
+      assertRuntimeOperation(runtime, "create");
+      await runtimeAdapters.forRuntime(runtime).assertCreateAvailable?.();
       return input.environmentSource?.type === "template"
-        ? environmentTemplates.runTemplateOperation(input.environmentSource.environmentTemplateId, () => state.createInstance(input))
-        : state.createInstance(input);
+        ? environmentTemplates.runTemplateOperation(input.environmentSource.environmentTemplateId, () => state.createInstance(input, publicRuntime))
+        : state.createInstance(input, publicRuntime);
     },
     retryImageProvisioning: (id) => imageProvisioning.retry(id),
     retryGitProvisioning: (id) => gitProvisioning.retry(id),
@@ -2534,14 +2547,14 @@ export async function createNodeAgentApp(options: CreateNodeAgentAppOptions = {}
   const lifecycleOperations = registerInstanceLifecycleRoutes(app, {
     requestOperation: (id, request) => {
       const accepted = state.requestInstanceOperation(id, request);
-      if (accepted.runtime.kind === "kubernetes") kubernetesSupervisor?.notify();
+      if (accepted.runtime.kind === "kubernetes") kubernetesSupervisor?.notify(id, true);
       return accepted;
     },
     operationIntent: (id) => state.instanceOperationIntent(id),
     requireInstance: (id) => state.requireInstance(id),
     requireRuntime: (id) => state.requireRuntime(id),
     putInstance: (instance) => state.controlledInstances.put(instance),
-    deleteInstance: (id) => state.controlledInstances.delete(id),
+    deleteInstance: (id, retain) => state.removeInstance(id, retain),
     applyLifecycle: (id, event) => state.applyInstanceLifecycle(id, event),
     context: (instance, modelEnv) => state.context(instance, modelEnv),
     setGitWorkspaceProvisioning: (input) => state.setGitWorkspaceProvisioning(input),
@@ -2580,11 +2593,17 @@ export async function createNodeAgentApp(options: CreateNodeAgentAppOptions = {}
     desiredVersion: desiredControlledInstanceVersion,
     enabled: kubernetesCanRun,
     replay: (id) => lifecycleOperations.replay(id),
+    beforeStart: (instance) => convergeAssignedModelEnvironment.arm(instance),
+    afterStart: async (instance) => {
+      recoverySupervisor.markRestored(instance.id);
+      await autoImportAgentConfig(fetchImpl, instance, "start", lifecycleLoggers, resolveInstanceWeb);
+    },
     probe: (instance) => probeInstanceEndpoint(fetchImpl, instance, resolveInstanceWeb),
     diagnostic: (instanceId, error) => {
       const instance = state.controlledInstances.get(instanceId);
       const action = state.instanceOperationIntent(instanceId)?.action;
-      if (instance && (action === "start" || action === "restart") && isPodStartupFailure(error)
+      const storageFailure = error instanceof Error && "code" in error && (error.code === "KUBERNETES_STORAGE_MISSING" || error.code === "KUBERNETES_STORAGE_CHANGED");
+      if (instance && (action === "start" || action === "restart") && (isPodStartupFailure(error) || storageFailure)
         && instance.workspace.error !== error.message) {
         state.applyInstanceLifecycle(instanceId, { type: "start-failed", error });
         eventForwarder.syncNow();
@@ -2592,10 +2611,22 @@ export async function createNodeAgentApp(options: CreateNodeAgentAppOptions = {}
       app.log.warn({ instanceId, code: (error as { code?: string }).code ?? "KUBERNETES_RECONCILE_PENDING" }, "Kubernetes instance reconciliation will retry");
     },
   }) : undefined;
-  state.instancePrivateConfigs.setOnChanged(() => kubernetesSupervisor?.notify());
+  state.instancePrivateConfigs.setOnChanged((id) => kubernetesSupervisor?.notify(id));
   let reportedOrphans = new Set<string>();
-  onKubernetesChange = () => {
+  onKubernetesChange = (labels) => {
     if (!kubernetesClient || !kubernetesRuntime) return;
+    if (labels?.size) {
+      const unmatched = new Set(labels);
+      const restoredOwners = state.persistence.topology.kubernetesClaims.restoredOwners();
+      for (const { id, runtimeId } of state.listInstances()) {
+        if (runtimeId !== kubernetesRuntime.id) continue;
+        const key = instanceSelector({ nodeId, runtimeId, instanceId: id })["taskhandoff.com/instance-id"];
+        const storageOwnerId = restoredOwners.get(id);
+        const storageChanged = storageOwnerId && unmatched.delete(instanceSelector({ nodeId, runtimeId, instanceId: storageOwnerId })['taskhandoff.com/instance-id']);
+        if (unmatched.delete(key) || storageChanged) kubernetesSupervisor?.notify(id);
+        if (!unmatched.size) return;
+      }
+    }
     const stale = KUBERNETES_WATCH_KINDS.some((kind) => kubernetesClient.snapshot(kind).stale);
     const status = kubernetesCanRun() ? "online" : "degraded";
     const previousStatus = state.requireRuntime(kubernetesRuntime.id).status;
@@ -2608,7 +2639,7 @@ export async function createNodeAgentApp(options: CreateNodeAgentAppOptions = {}
     }
     if (!stale) {
       const orphans = orphanedResources(KUBERNETES_WATCH_KINDS.flatMap((kind) => [...kubernetesClient.snapshot(kind).objects.values()]), {
-        nodeId, runtimeId: kubernetesRuntime.id,
+        nodeId, runtimeId: kubernetesRuntime.id, trackedClaimUids: state.persistence.topology.kubernetesClaims.trackedUids(),
         instanceIds: state.listInstances().filter((instance) => instance.runtimeId === kubernetesRuntime.id).map((instance) => instance.id),
       });
       const current = new Set(orphans.map((object) => `${object.kind}/${object.metadata?.uid}`));
@@ -2618,7 +2649,7 @@ export async function createNodeAgentApp(options: CreateNodeAgentAppOptions = {}
       }
       reportedOrphans = current;
     }
-    kubernetesSupervisor?.notify();
+    if (!labels) kubernetesSupervisor?.notify();
   };
   const kubernetesBootstrapSupervisor = kubernetesClient ? new KubernetesBootstrapSupervisor({
     verify: resolveKubernetesBootstrapImage,
@@ -2629,7 +2660,19 @@ export async function createNodeAgentApp(options: CreateNodeAgentAppOptions = {}
       app.log.warn({ code: 'KUBERNETES_BOOTSTRAP_IDENTITY_INVALID' }, 'Kubernetes bootstrap verification will retry; existing resources remain manageable');
     },
   }) : undefined;
+  let acceptanceTimer: NodeJS.Timeout | undefined;
+  const scheduleExpiry = () => {
+    const remaining = acceptanceExpiry - Date.now();
+    if (remaining > 0) {
+      acceptanceTimer = setTimeout(scheduleExpiry, Math.min(remaining, 2_147_483_647)).unref();
+      return;
+    }
+    app.log.warn({ code: 'KUBERNETES_ACCEPTANCE_REQUIRED' }, 'Missing, expired or mismatched cluster acceptance; existing resources remain manageable');
+    onKubernetesChange?.();
+  };
+  app.addHook('onClose', async () => clearTimeout(acceptanceTimer));
   app.addHook("onReady", async () => {
+    if (kubernetesClient && kubernetesRuntimeEnabled()) scheduleExpiry();
     kubernetesClient?.start();
     kubernetesBootstrapSupervisor?.start();
   });

@@ -3,7 +3,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const test = require("node:test");
-const { createNodeAgentApp } = require("../packages/node-agent/src/app.ts");
+const createNodeAgentApp = require('./docker-mount-fixture.js').withDockerMountFixture(require('../packages/node-agent/src/app.ts').createNodeAgentApp);
 const { agentRunRuntimeVolume } = require("../packages/node-agent/src/runtimes/docker.ts");
 
 const gitProvisionScript = "/run/task-handoff/bootstrap/git-provision.sh";

@@ -76,6 +76,8 @@ export type RuntimeAdapter = {
   delete(context: ExecutorContext, input: InstanceDeleteInput): Promise<InstanceDeleteResult>;
   managedArtifacts?: boolean;
   check?(runtime: NodeRuntime): Promise<Partial<NodeRuntime>>;
+  assertCreateAvailable?(): Promise<void>;
+  workspaceProvisioning?(runtime: NodeRuntime): ReturnType<typeof import("@task-handoff/protocol/control-plane").runtimeWorkspaceCapabilities>;
   /**
    * 是否在 Node Agent 进程退出/重启时停止该 runtime 持有的实例。默认 false：
    * 受管实例（Docker 容器、WSL distro、Kubernetes workload）由 runtime 自身持有，

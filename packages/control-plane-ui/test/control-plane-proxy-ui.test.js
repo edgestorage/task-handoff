@@ -199,10 +199,12 @@ test("proxy dialogs preserve keyboard submit, cancel, focus, and destructive con
   const settings = read("src/apps/control-plane/settings/SettingsModal.vue");
   const management = read("src/apps/control-plane/settings/ControlPlaneProxyManagementPanel.vue");
   const remoteDialog = settings.match(/<Dialog :open="remoteNodeDialogOpen"[\s\S]*?<\/Dialog>/)?.[0] || "";
-  assert.match(remoteDialog, /<form class="remote-node-form" @submit\.prevent="submitRemoteNode">/);
+  assert.match(remoteDialog, /<form id="remote-node-form" class="remote-node-form" @submit\.prevent="submitRemoteNode">/);
   assert.match(remoteDialog, /<Tabs v-model="remoteNodeMode" class="remote-node-tabs">[\s\S]*<TabsTrigger value="direct"[\s\S]*<TabsTrigger value="control-plane-proxy"/);
   assert.match(remoteDialog, /<Button type="button" variant="outline"[^>]*setRemoteNodeDialogOpen\(false\)/);
-  assert.match(remoteDialog, /<Button type="submit"/);
+  assert.match(remoteDialog, /<Button type="submit" form="remote-node-form"/);
+  assert.match(remoteDialog, /v-model="settingsNode.joinToken" type="password" autocomplete="off"/);
+  assert.match(settings, /function setRemoteNodeDialogOpen[\s\S]*settingsNode.joinToken = ""/);
   assert.doesNotMatch(remoteDialog, /@(?:open|close)-auto-focus\.prevent/);
   assert.match(management, /<AlertDialog[\s\S]*<AlertDialogCancel>[\s\S]*<AlertDialogAction/);
   assert.match(management, /size="icon-sm" :aria-label="t\('settings\.controlPlaneProxy\.revokeInvite'\)"/);

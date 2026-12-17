@@ -10,7 +10,7 @@ const {
   sanitizeStoredImageProfile,
 } = require("../packages/protocol/src/control-plane.ts");
 const { DockerImageService } = require("../packages/node-agent/src/docker-images.ts");
-const { createNodeAgentApp } = require("../packages/node-agent/src/app.ts");
+const createNodeAgentApp = require('./docker-mount-fixture.js').withDockerMountFixture(require('../packages/node-agent/src/app.ts').createNodeAgentApp);
 const { agentRunRuntimeVolume } = require("../packages/node-agent/src/runtimes/docker.ts");
 const { defaultTerminalCommandRunner } = require("../packages/runtime-shared/src/process/terminal-command-runner.ts");
 

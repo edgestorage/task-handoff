@@ -1,14 +1,15 @@
 import type { KubernetesObject, V1Pod } from '@kubernetes/client-node';
 import { instanceSelector, ownerSelector } from './ownership.ts';
 
-/** Retained claims are diagnosable orphans too; observation never adopts/deletes. */
 export function orphanedResources(objects: Iterable<KubernetesObject>, owner: {
   nodeId: string; runtimeId: string; instanceIds: Iterable<string>;
+  trackedClaimUids?: ReadonlySet<string>;
 }) {
   const labels = ownerSelector(owner.nodeId, owner.runtimeId);
   const known = new Set([...owner.instanceIds].map((instanceId) =>
     instanceSelector({ ...owner, instanceId })['taskhandoff.com/instance-id']));
   return [...objects].filter((object) => Object.entries(labels).every(([key, value]) => object.metadata?.labels?.[key] === value)
+    && !(object.kind === 'PersistentVolumeClaim' && owner.trackedClaimUids?.has(object.metadata?.uid ?? ''))
     && !known.has(object.metadata?.labels?.['taskhandoff.com/instance-id'] ?? ''));
 }
 

@@ -48,6 +48,11 @@ import {
 } from "./th-mini-app-debug.ts";
 import { base64Decode, base64Encode, randomBytes, sha256Bytes, sha256Hex } from "./crypto.ts";
 export * from "./node-agent-capabilities.ts";
+
+export const RetainedStorageSummarySchema = z.object({
+  id: z.string().min(1), name: z.string().min(1), retainedAt: z.string().datetime(), deleting: z.boolean(),
+});
+export type RetainedStorageSummary = z.infer<typeof RetainedStorageSummarySchema>;
 import { ModelProtocolSchema, type ModelProtocol } from "./model-protocol.ts";
 export * from "./model-protocol.ts";
 import {
@@ -1607,6 +1612,13 @@ export const ProjectSourceSchema = z.discriminatedUnion("type", [
 
 export type ProjectSource = z.infer<typeof ProjectSourceSchema>;
 
+export const InstanceWorkspaceSourceSchema = z.union([ProjectSourceSchema, z.object({ type: z.literal("managed") })]);
+export type InstanceWorkspaceSource = z.infer<typeof InstanceWorkspaceSourceSchema>;
+
+export function isManagedWorkspace(instance: { workspace?: { mode?: string } }) {
+  return instance.workspace?.mode === "persistent-volume";
+}
+
 /** Project auth belongs to the Repository configuration, not the instance/node wire projection. */
 export function projectSourceWithoutGitCredential(input: unknown): ProjectSource {
   const source = ProjectSourceSchema.parse(input);
@@ -2814,6 +2826,27 @@ export const NodeRuntimeConsumerListSchema = z.array(z.unknown())
 
 export const WSL_RUNTIME_ARTIFACT_KIND = "bundled-runtime-artifact" as const;
 
+export const RuntimeWorkspaceCapabilitiesSchema = z.object({
+  managed: z.boolean().optional(),
+  localFolder: z.boolean().optional(),
+  git: z.boolean().optional(),
+});
+
+export function runtimeWorkspaceCapabilities(runtime: { type: string; capabilities: Record<string, unknown> }) {
+  const advertised = runtime.capabilities.workspaceProvisioning;
+  if (advertised === undefined) {
+    // Compatibility for v0.0.74: Docker and Local did not publish workspace provisioning.
+    return { managed: false, localFolder: runtime.type === "local" || runtime.type === "docker", git: runtime.type === "docker" || runtime.type === "kubernetes" };
+  }
+  const parsed = RuntimeWorkspaceCapabilitiesSchema.safeParse(advertised).data;
+  return { managed: parsed?.managed === true, localFolder: parsed?.localFolder === true, git: parsed?.git === true };
+}
+
+export function supportsRuntimeWorkspace(runtime: Parameters<typeof runtimeWorkspaceCapabilities>[0], type: InstanceWorkspaceSource["type"]) {
+  const capabilities = runtimeWorkspaceCapabilities(runtime);
+  return type === "managed" ? capabilities.managed : type === "local-folder" ? capabilities.localFolder : capabilities.git;
+}
+
 export const NodeRuntimeIsolationSchema = z.enum(["none", "process", "distro", "container", "vm"]);
 
 /**
@@ -2831,7 +2864,7 @@ export const NodeRuntimeWslCapabilitiesSchema = z.object({
   supportsContainerLifecycle: z.boolean().default(false),
   supportsAppSessions: z.boolean().default(true),
   supportsHostSessions: z.boolean().default(false),
-  workspaceProvisioning: z.object({
+  workspaceProvisioning: RuntimeWorkspaceCapabilitiesSchema.extend({
     git: z.boolean().default(false),
     localFolder: z.boolean().default(false),
   }).strip().default({ git: false, localFolder: false }),
@@ -3415,7 +3448,7 @@ export const InstanceCreateInputSchema = z.object({
   id: ControlledInstanceSchema.shape.id.optional(),
   name: ControlledInstanceSchema.shape.name.optional(),
   projectId: ControlledInstanceSchema.shape.projectId,
-  source: ProjectSourceSchema.optional(),
+  source: InstanceWorkspaceSourceSchema.optional(),
   sourceSnapshot: z.record(z.string(), z.unknown()).optional(),
   nodeId: ControlledInstanceSchema.shape.nodeId.optional(),
   runtimeId: ControlledInstanceSchema.shape.runtimeId.optional(),
@@ -3429,7 +3462,10 @@ export const InstanceCreateInputSchema = z.object({
   if (input.environmentSource && input.imageSelection) {
     context.addIssue({ code: "custom", path: ["environmentSource"], message: "environmentSource and imageSelection are mutually exclusive." });
   }
-  if (input.gitCredentialRetention && input.source?.type === "local-folder") {
+  if (input.source?.type === "managed" && (input.projectId || input.sourceSnapshot)) {
+    context.addIssue({ code: "custom", path: ["source"], message: "Managed workspaces cannot specify a project or source snapshot." });
+  }
+  if (input.gitCredentialRetention && (input.source?.type === "local-folder" || input.source?.type === "managed")) {
     context.addIssue({ code: "custom", path: ["gitCredentialRetention"], message: "Git credential retention requires a Git source." });
   }
 });

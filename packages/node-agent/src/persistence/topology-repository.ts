@@ -333,6 +333,82 @@ export class InstanceOperationIntentRepository {
   }
 }
 
+export type RetainedClaim = {
+  id: string; storageOwnerId: string; allocationId: string | null; claimUid: string;
+  recovery: Pick<ControlledInstance, 'name' | 'runtimeId' | 'imageSelection' | 'imageSnapshot' | 'source'>;
+  retainedAt: string; deleting: boolean;
+};
+
+export class KubernetesClaimRepository {
+  private readonly client: DatabaseSync;
+  constructor(client: DatabaseSync) { this.client = client; }
+
+  reserve(instanceId: string, allocationId: string) {
+    this.client.prepare("INSERT INTO na_kubernetes_claims (instance_id, allocation_id) VALUES (?, ?)").run(instanceId, allocationId);
+  }
+
+  get(instanceId: string) {
+    return this.client.prepare("SELECT allocation_id AS allocationId, claim_uid AS claimUid, storage_owner_id AS storageOwnerId FROM na_kubernetes_claims WHERE instance_id = ?")
+      .get(instanceId) as { allocationId: string | null; claimUid: string | null; storageOwnerId?: string | null } | undefined;
+  }
+
+  reservedOwner(id: string) {
+    return Boolean(this.client.prepare(`SELECT 1 FROM na_retained_kubernetes_storage WHERE storage_owner_id = ?
+      UNION ALL SELECT 1 FROM na_kubernetes_claims WHERE storage_owner_id = ?`).get(id, id));
+  }
+
+  retain(id: string, instance: ControlledInstance, retainedAt: string) {
+    const record = this.get(instance.id);
+    if (!record?.claimUid) throw persistenceError('KUBERNETES_STORAGE_MISSING', 'No verified PVC to retain.', 409);
+    const { name, runtimeId, imageSelection, imageSnapshot, source } = instance;
+    this.client.prepare(`INSERT INTO na_retained_kubernetes_storage
+      (id, storage_owner_id, allocation_id, claim_uid, recovery_json, retained_at) VALUES (?, ?, ?, ?, ?, ?)`)
+      .run(id, record.storageOwnerId ?? instance.id, record.allocationId, record.claimUid,
+        json({ name, runtimeId, imageSelection, imageSnapshot, source }), retainedAt);
+  }
+
+  retained(id?: string): RetainedClaim[] {
+    const rows = this.client.prepare(`SELECT * FROM na_retained_kubernetes_storage ${id ? 'WHERE id = ?' : ''} ORDER BY retained_at DESC`).all(...(id ? [id] : []));
+    return rows.map((row) => ({ id: String(row.id), storageOwnerId: String(row.storage_owner_id),
+      allocationId: row.allocation_id == null ? null : String(row.allocation_id), claimUid: String(row.claim_uid),
+      recovery: ControlledInstanceSchema.pick({ name: true, runtimeId: true, imageSelection: true, imageSnapshot: true, source: true }).parse(parseJson(row.recovery_json)),
+      retainedAt: String(row.retained_at), deleting: Boolean(row.deleting) }));
+  }
+
+  trackedUids() {
+    return new Set(this.client.prepare(`SELECT claim_uid FROM na_retained_kubernetes_storage UNION ALL
+      SELECT claim_uid FROM na_kubernetes_claims WHERE storage_owner_id IS NOT NULL`).all().map((row) => String(row.claim_uid)));
+  }
+
+  restoredOwners() {
+    const rows = this.client.prepare('SELECT instance_id, storage_owner_id FROM na_kubernetes_claims WHERE storage_owner_id IS NOT NULL').all();
+    return new Map(rows.map((row) => [String(row.instance_id), String(row.storage_owner_id)]));
+  }
+
+  markDeleting(record: RetainedClaim) {
+    if (!this.client.prepare('UPDATE na_retained_kubernetes_storage SET deleting = 1 WHERE id = ? AND claim_uid = ?').run(record.id, record.claimUid).changes) {
+      throw persistenceError('STORAGE_UNAVAILABLE', 'Storage is no longer retained.', 409);
+    }
+  }
+
+  release(record: RetainedClaim, restoredId?: string) {
+    if (!this.client.prepare('DELETE FROM na_retained_kubernetes_storage WHERE id = ? AND claim_uid = ? AND deleting = ?')
+      .run(record.id, record.claimUid, restoredId ? 0 : 1).changes) throw persistenceError('STORAGE_UNAVAILABLE', 'Storage is no longer available.', 409);
+    if (restoredId && !this.client.prepare(`UPDATE na_kubernetes_claims SET storage_owner_id = ?, allocation_id = ?, claim_uid = ?
+      WHERE instance_id = ? AND claim_uid IS NULL`).run(record.storageOwnerId, record.allocationId, record.claimUid, restoredId).changes) {
+      throw persistenceError('STORAGE_UNAVAILABLE', 'Could not bind restored storage.', 409);
+    }
+  }
+
+  bind(instanceId: string, uid: string) {
+    this.client.prepare(`INSERT INTO na_kubernetes_claims (instance_id, claim_uid) VALUES (?, ?)
+      ON CONFLICT(instance_id) DO UPDATE SET claim_uid = excluded.claim_uid WHERE claim_uid IS NULL`).run(instanceId, uid);
+    if (this.get(instanceId)?.claimUid !== uid) {
+      throw persistenceError("KUBERNETES_STORAGE_CHANGED", "The original instance volume has changed.", 409);
+    }
+  }
+}
+
 export class KubernetesProfileRepository {
   private readonly client: DatabaseSync;
   constructor(client: DatabaseSync) { this.client = client; }
@@ -356,6 +432,7 @@ export function createTopologyRepositories(client: DatabaseSync) {
     instances: new InstanceRepository(client),
     instanceOperationIntents: new InstanceOperationIntentRepository(client),
     kubernetesProfile: new KubernetesProfileRepository(client),
+    kubernetesClaims: new KubernetesClaimRepository(client),
   };
 }
 

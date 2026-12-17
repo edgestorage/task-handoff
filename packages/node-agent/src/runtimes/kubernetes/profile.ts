@@ -1,4 +1,6 @@
 import fs from "node:fs";
+import { createHash } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 
 const dnsLabel = z.string().min(1).max(63).regex(/^[a-z0-9](?:[-a-z0-9]*[a-z0-9])?$/);
@@ -48,6 +50,41 @@ export function resolveKubernetesDeploymentProfile(input: unknown, namespace: st
 
 export function kubernetesRuntimeEnabled(env: NodeJS.ProcessEnv = process.env) {
   return env.TASK_HANDOFF_KUBERNETES_RUNTIME_ENABLED === "1";
+}
+
+const acceptanceSchema = z.object({
+  version: z.literal(1),
+  reportId: z.string().trim().min(1),
+  systemNamespace: dnsLabel,
+  agentClaim: dnsSubdomain,
+  caSha256: z.string().regex(/^[a-f0-9]{64}$/),
+  profile: KubernetesProfileSchema,
+  verifiedAt: z.string().datetime(),
+  expiresAt: z.string().datetime(),
+  checks: z.object({
+    rwop: z.literal(true), sqliteLocking: z.literal(true), fsync: z.literal(true),
+    networkPolicy: z.literal(true), metadataIsolation: z.literal(true), secretEncryption: z.literal(true),
+    baseline: z.literal(true), rbac: z.literal(true), fencing: z.literal(true),
+  }),
+});
+
+export function acceptedUntil(input: unknown, deployment: { profile: KubernetesProfile; pod: { namespace: string } },
+  agentClaim: string | undefined, ca: Buffer, now = Date.now()) {
+  const result = acceptanceSchema.safeParse(input);
+  if (!result.success) return 0;
+  const report = result.data;
+  if (report.systemNamespace !== deployment.pod.namespace || report.agentClaim !== agentClaim
+    || report.caSha256 !== createHash('sha256').update(ca).digest('hex')
+    || !isDeepStrictEqual(report.profile, deployment.profile) || Date.parse(report.verifiedAt) > now) return 0;
+  const expiry = Date.parse(report.expiresAt);
+  return expiry > now ? expiry : 0;
+}
+
+export function loadAcceptanceExpiry(deployment: NonNullable<ReturnType<typeof loadKubernetesDeploymentConfig>>) {
+  try {
+    return acceptedUntil(JSON.parse(fs.readFileSync('/etc/task-handoff-acceptance/report.json', 'utf8')), deployment,
+      process.env.TASK_HANDOFF_KUBERNETES_AGENT_CLAIM, fs.readFileSync('/var/run/secrets/kubernetes.io/serviceaccount/ca.crt'));
+  } catch { return 0; }
 }
 
 export function parseKubernetesProfile(input: unknown, systemNamespace: string): KubernetesProfile {

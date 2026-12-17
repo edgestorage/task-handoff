@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { assertKubernetesProfileCompatible, kubernetesRuntimeEnabled, parseKubernetesProfile, resolveKubernetesDeploymentProfile } from "../src/runtimes/kubernetes/profile.ts";
+import { createHash } from 'node:crypto';
+import { acceptedUntil, assertKubernetesProfileCompatible, kubernetesRuntimeEnabled, parseKubernetesProfile, resolveKubernetesDeploymentProfile } from "../src/runtimes/kubernetes/profile.ts";
 
 function profile() {
   return {
@@ -10,6 +11,21 @@ function profile() {
     security: { podSecurity: "baseline", uid: 1000, gid: 1000 },
   };
 }
+
+test('only current administrator evidence for this cluster, identity and complete profile permits admission', () => {
+  const deployment = { profile: parseKubernetesProfile(profile(), 'system'), pod: { namespace: 'system' } };
+  const ca = Buffer.from('cluster');
+  const report = { version: 1, reportId: 'acceptance-1', systemNamespace: 'system', agentClaim: 'agent', profile: profile(),
+    caSha256: createHash('sha256').update(ca).digest('hex'), verifiedAt: new Date(1000).toISOString(), expiresAt: new Date(3000).toISOString(),
+    checks: { rwop: true, sqliteLocking: true, fsync: true, networkPolicy: true, metadataIsolation: true, secretEncryption: true, baseline: true, rbac: true, fencing: true } };
+  const check = (input: unknown, now = 2000) => acceptedUntil(input, deployment, 'agent', ca, now);
+  assert.equal(check(report), 3000);
+  for (const key of Object.keys(report.checks)) assert.equal(check({ ...report, checks: { ...report.checks, [key]: false } }), 0);
+  for (const invalid of [null, {}, { ...report, systemNamespace: 'other' }, { ...report, agentClaim: 'other' },
+    { ...report, caSha256: '0'.repeat(64) }, { ...report, profile: { ...profile(), architecture: 'amd64' } }]) assert.equal(check(invalid), 0);
+  assert.equal(check(report, 999), 0);
+  assert.equal(check(report, 3000), 0);
+});
 
 test("Kubernetes runtime enable requires the exact literal 1", () => {
   for (const value of [undefined, "", "0", "true", "yes", "on", " 1", "1 ", "01"]) {

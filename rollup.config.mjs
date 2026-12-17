@@ -5,7 +5,7 @@ import typescript from "@rollup/plugin-typescript";
 import { rmSync } from "node:fs";
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
-import { runtimePackages, resolveControlledInstanceImplementation } from "./runtime-packages.config.mjs";
+import { runtimePackages, resolveControlledInstanceImplementation, selectRuntimePackages } from "./runtime-packages.config.mjs";
 import { cloudEnvironmentBuildPlugin } from "./scripts/rollup-cloud-environment.mjs";
 import { managedAppVersionsBuildPlugin } from "./scripts/rollup-managed-app-versions.mjs";
 
@@ -217,13 +217,10 @@ function runtimeBuild(name, definition) {
   return builds;
 }
 
-const requestedRuntimePackage = process.env.TASK_HANDOFF_RUNTIME_PACKAGE;
-const selectedRuntimePackages = requestedRuntimePackage
-  ? Object.entries(runtimePackages).filter(([name]) => name === requestedRuntimePackage)
-  : Object.entries(runtimePackages);
-if (requestedRuntimePackage && selectedRuntimePackages.length === 0) {
-  throw new Error(`Unknown TASK_HANDOFF_RUNTIME_PACKAGE: ${requestedRuntimePackage}`);
-}
+const selectedRuntimePackages = process.env.TASK_HANDOFF_ROLLUP_TARGET === "runtime-packages"
+  ? selectRuntimePackages(process.env.TASK_HANDOFF_RUNTIME_PACKAGE)
+    .map((name) => [name, runtimePackages[name]])
+  : [];
 const runtimePackageBuild = process.env.TASK_HANDOFF_ROLLUP_TARGET === "runtime-packages"
   ? selectedRuntimePackages
     .filter(([, definition]) => definition.input)

@@ -9,6 +9,14 @@ cd "$TASK_CHART_ROOT"
 : "${TASK_HANDOFF_NODE_AGENT_IMAGE_DIGEST:?verified image digest required}"
 : "${TASK_HANDOFF_CHART_OCI_REPOSITORY:?OCI repository without chart name required}"
 : "${TASK_HANDOFF_KUBERNETES_STORAGE_CLASS:?verified RWOP CSI class required for lint}"
+case "$TASK_HANDOFF_CHART_OCI_REPOSITORY" in
+  oci://*) ;;
+  *) echo 'Chart OCI repository must start with oci://.' >&2; exit 1 ;;
+esac
+if [[ "$TASK_HANDOFF_CHART_OCI_REPOSITORY" == */ ]]; then
+  echo 'Chart OCI repository must not end with a slash.' >&2
+  exit 1
+fi
 if [[ ! "$TASK_HANDOFF_NODE_AGENT_IMAGE_DIGEST" =~ ^sha256:[a-f0-9]{64}$ ]]; then
   echo 'An immutable image index digest is required.' >&2
   exit 1

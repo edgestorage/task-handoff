@@ -48,6 +48,7 @@ async function main() {
         port: options.port,
         dataDir: options.dataDir,
         staticDir: options.staticDir,
+        defaultKubernetesInstallationPath: path.resolve(__dirname, "..", "installation.json"),
         auth: { mode: options.authMode },
       });
     });

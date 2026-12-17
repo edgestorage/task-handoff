@@ -3,6 +3,35 @@ import test from 'node:test';
 import { KubernetesRuntimeSupervisor } from '../src/runtimes/kubernetes/supervisor.ts';
 import { InstanceOperationGate } from '../src/instances/instance-operation-gate.ts';
 const settle = async () => { await new Promise(setImmediate); await new Promise(setImmediate); };
+test('overlapping events coalesce only the affected instance, respect capacity and drain to idle', async (context) => {
+  const instances = Array.from({ length: 12 }, (_, index) => ({ id: `inst_${index}`, runtimeId: 'runtime', status: 'stopped' }));
+  const blocked = Promise.withResolvers<void>();
+  const reads: string[] = [];
+  const replayed: string[] = [];
+  const supervisor = new KubernetesRuntimeSupervisor({
+    runtimeId: 'runtime', enabled: () => false,
+    state: { listInstances: () => instances, controlledInstances: { get: (id: string) => instances.find(instance => instance.id === id) },
+      instanceOperationIntent: (id: string) => ({ action: id === 'inst_11' ? 'delete' : 'stop' }), context: (instance: unknown) => instance } as any,
+    adapter: { close: () => {}, syncPrivateConfig: async () => { throw new Error('unexpected Secret access'); },
+      runtimeState: async ({ id }: { id: string }) => { reads.push(id); await blocked.promise; return 'stopped'; } } as any,
+    replay: async (id) => replayed.push(id), diagnostic: (_id, error) => assert.fail(String(error)),
+    operations: new InstanceOperationGate(), convergence: {} as any, desiredVersion: () => 'new', probe: async () => 'unknown',
+  });
+  context.after(async () => { blocked.resolve(); await supervisor.stop(); });
+  supervisor.notify();
+  await settle();
+  assert.deepEqual(replayed, ['inst_11']);
+  assert.equal(reads.length, 8);
+  supervisor.notify('inst_0');
+  supervisor.notify('inst_0');
+  await settle();
+  blocked.resolve();
+  await settle();
+  assert.equal(reads.filter(id => id === 'inst_0').length, 2);
+  assert.equal(reads.length, 12);
+  await settle();
+  assert.equal(reads.length, 12);
+});
 function fixture(t: test.TestContext) {
   let instance: any = { id: 'inst_test', runtimeId: 'runtime_test', status: 'running', agentStatus: 'online', ready: true,
     workspace: { status: 'ready' },

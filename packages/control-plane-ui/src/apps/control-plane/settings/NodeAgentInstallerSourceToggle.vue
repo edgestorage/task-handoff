@@ -5,7 +5,7 @@
       type="single"
       :model-value="modelValue"
       :aria-label="t('settings.nodeDialogs.installerSource')"
-      class="node-agent-installer-source-switch"
+      class="setup-modes"
       @update:model-value="updateSource"
     >
       <ToggleGroupItem value="github" size="sm">
@@ -35,88 +35,8 @@ function updateSource(value: unknown) {
 }
 </script>
 
+<style scoped src="./NodeSetupModes.css"></style>
 <style scoped>
-.node-agent-installer-source {
-  align-items: center;
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px 10px;
-  justify-content: flex-start;
-}
-
-.node-agent-installer-source-label {
-  flex: 0 0 auto;
-  color: var(--text);
-  font-size: 12px;
-  font-weight: 500;
-  line-height: 1.4;
-  white-space: nowrap;
-}
-
-.node-agent-installer-source-switch {
-  display: inline-flex;
-  width: fit-content;
-  height: 32px;
-  min-height: 32px;
-  align-items: center;
-  gap: 1px;
-  border: 1px solid var(--line);
-  border-radius: 7px;
-  background: var(--surface-active);
-  padding: 2px;
-}
-
-.node-agent-installer-source-switch :deep(button) {
-  min-width: 82px;
-  height: 26px;
-  min-height: 26px;
-  gap: 5px;
-  border-radius: 5px;
-  color: var(--text-muted);
-  font-size: 12px;
-  font-weight: 500;
-  padding: 0 10px;
-}
-
-.node-agent-installer-source-switch :deep(button:hover),
-.node-agent-installer-source-switch :deep(button:focus-visible) {
-  background: transparent;
-  color: var(--text-strong);
-}
-
-.node-agent-installer-source-switch :deep(button:focus-visible) {
-  outline: 2px solid var(--focus-ring);
-  outline-offset: 1px;
-}
-
-.node-agent-installer-source-switch :deep(button[data-state="on"]) {
-  background: var(--surface-raised);
-  box-shadow: 0 1px 2px rgb(0 0 0 / 18%);
-  color: var(--text-strong);
-}
-
-.node-agent-installer-source-switch :deep(button svg) {
-  flex: 0 0 auto;
-  opacity: 0.82;
-}
-
-.node-agent-installer-source-switch :deep(button[data-state="on"] svg) {
-  opacity: 1;
-}
-
-@media (max-width: 520px) {
-  .node-agent-installer-source {
-    align-items: flex-start;
-    flex-direction: column;
-  }
-
-  .node-agent-installer-source-switch {
-    width: 100%;
-  }
-
-  .node-agent-installer-source-switch :deep(button) {
-    flex: 1;
-    min-width: 0;
-  }
-}
+.node-agent-installer-source { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; }
+.node-agent-installer-source-label { color: var(--text-strong); font-size: 12px; font-weight: 500; }
 </style>

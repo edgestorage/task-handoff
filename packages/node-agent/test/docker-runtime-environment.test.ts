@@ -39,6 +39,17 @@ function envArg(args: string[], name: string) {
   return index < 0 ? undefined : args[index + 1].slice(name.length + 1);
 }
 
+test("managed Docker workspaces use a persistent volume without a bind or Git inputs", () => {
+  const context = dockerContext();
+  context.project.workspacePolicy.mode = "persistent-volume";
+  const args = dockerRunArgs(context, "task-handoff-inst_docker");
+  assert.ok(args.some((arg) => /^type=volume,src=.+-workspace,dst=\/workspace$/.test(arg)));
+  assert.equal(args.some((arg) => arg.includes(":/workspace:")), false);
+  assert.equal(envArg(args, "TASK_HANDOFF_WORKSPACE_MODE"), "persistent-volume");
+  assert.equal(envArg(args, "TASK_HANDOFF_PROJECT_SOURCE"), undefined);
+  assert.equal(envArg(args, "TASK_HANDOFF_SKIP_WORKSPACE_BOOTSTRAP"), "true");
+});
+
 test("Docker instances explicitly inherit the th-mini-app feature flag", () => {
   const previous = process.env.TASK_HANDOFF_TH_MINI_APPS_ENABLED;
   try {

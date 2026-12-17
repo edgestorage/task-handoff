@@ -176,6 +176,9 @@ function apiRouteAuthorization(method: string, path: string): { action: ControlP
     return { action: "manage-settings", resource: { type: "control-plane-settings" } };
   }
   if (path.startsWith("/api/nodes")) {
+    if (/^\/api\/nodes\/[^/]+\/retained-storage(?:\/|$)/.test(path)) {
+      return { action: 'update', resource: { type: 'node' } };
+    }
     if (/\/(runtimes|local-folders)(\/|$)/.test(path)) {
       return { action, resource: { type: "runtime" } };
     }

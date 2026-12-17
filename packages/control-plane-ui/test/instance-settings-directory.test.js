@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { ref } from "vue";
 import { useInstanceSettingsDirectory } from "../src/apps/control-plane/settings/useInstanceSettingsDirectory.ts";
+import { createControlPlaneI18nForTest } from "../src/i18n/testing.ts";
 
 function instance(id, overrides = {}) {
   return {
@@ -11,10 +12,10 @@ function instance(id, overrides = {}) {
   };
 }
 
-function directory(items, nodeItems = []) {
+function directory(items, nodeItems = [], translate) {
   const instances = ref(items);
   const nodes = ref(nodeItems);
-  return { instances, nodes, ...useInstanceSettingsDirectory(instances, nodes) };
+  return { instances, nodes, ...useInstanceSettingsDirectory(instances, nodes, translate) };
 }
 
 test("the directory includes stopped and offline instances without changing input order", () => {
@@ -78,4 +79,14 @@ test("opaque IDs and records awaiting optional metadata remain searchable", () =
   state.clearFilters();
   assert.deepEqual(state.filteredInstances.value, []);
   assert.deepEqual(state.nodeOptions.value, []);
+});
+
+test("search matches localized built-in runtime names", () => {
+  const translate = createControlPlaneI18nForTest("zh-CN").global.t;
+  const state = directory([
+    instance("inst_local", { runtime: { id: "runtime_local_host", name: "Local Runtime", type: "local", labels: {} } }),
+  ], [], translate);
+
+  state.search.value = "本地运行时";
+  assert.deepEqual(state.filteredInstances.value.map((item) => item.id), ["inst_local"]);
 });

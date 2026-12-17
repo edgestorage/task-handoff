@@ -638,6 +638,7 @@
 </template>
 
 <script setup lang="ts">
+import { isManagedWorkspace } from "@task-handoff/protocol/control-plane";
 import { computed, nextTick, onBeforeUnmount, provide, ref, watch, type CSSProperties } from "vue";
 import { useI18n } from "vue-i18n";
 import { useQueries, useQuery, useQueryClient } from "@tanstack/vue-query";
@@ -1631,7 +1632,7 @@ const newSessionInstance = computed(() => storyInstances.value.find((instance) =
 const newSessionStoryContext = computed(() => {
   const resource = selectedResource.value;
   if (resource?.kind !== "new-session" || resource.story.ownerNodeId !== newSessionInstance.value?.nodeId) return;
-  if (assistantBinding.value || newSessionInstance.value.source.type !== "local-folder") return;
+  if (assistantBinding.value || isManagedWorkspace(newSessionInstance.value) || newSessionInstance.value.source.type !== "local-folder") return;
   const ownerNode = nodeById(resource.story.ownerNodeId);
   if (!supportsNodeStoryContextProjects(nodeAgentCapabilitiesFromPublicNode(ownerNode?.capabilities))) return;
   return resource.story;

@@ -1,7 +1,9 @@
 import { computed, ref, toValue, type MaybeRefOrGetter } from "vue";
 import type { InstanceBoardItem, Node } from "../../../api/types";
+import type { Translate } from "../../../i18n/status.ts";
+import { runtimeDisplayName } from "../shared/runtimeDisplay.ts";
 
-export function useInstanceSettingsDirectory(instances: MaybeRefOrGetter<InstanceBoardItem[]>, nodes: MaybeRefOrGetter<Node[]>) {
+export function useInstanceSettingsDirectory(instances: MaybeRefOrGetter<InstanceBoardItem[]>, nodes: MaybeRefOrGetter<Node[]>, translate?: Translate) {
   const search = ref("");
   const nodeId = ref("all");
   const status = ref("all");
@@ -27,7 +29,9 @@ export function useInstanceSettingsDirectory(instances: MaybeRefOrGetter<Instanc
         instance.name, instance.id, nodeName(instance), instance.nodeId,
         instance.project?.name, instance.projectId, instance.image?.name,
         instance.imageSnapshot?.name, instance.imageSelection?.imageId,
-        instance.runtime?.name, instance.workspace.path,
+        instance.runtime?.name,
+        instance.runtime && translate ? runtimeDisplayName(instance.runtime, translate) : undefined,
+        instance.workspace.path,
       ];
       return fields.some((field) => field?.toLowerCase().includes(term));
     });

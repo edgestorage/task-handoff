@@ -22,6 +22,14 @@ function sharedActor(roleId, permissionIds, extra = {}) {
   };
 }
 
+test('retained volume inventory and destructive actions require node management for every actor', () => {
+  for (const [method, suffix] of [['GET', ''], ['POST', '/storage_1/restore'], ['POST', '/storage_1/cleanup']]) {
+    const policy = routeAuthorization(method, `/api/nodes/node_test/retained-storage${suffix}`);
+    assert.equal(can(sharedActor('viewer', ['nodes:read', 'instances:read']), policy.action, policy.resource), false);
+    assert.equal(can(sharedActor('operator', ['nodes:manage']), policy.action, policy.resource), true);
+  }
+});
+
 test("shared custom roles receive exactly their resolved permissions", () => {
   const readOnlyViewer = sharedActor("role_viewer", ["projects:read", "instances:read", "ai-sessions:read", "nodes:read", "attachments:read"]);
   for (const resource of [

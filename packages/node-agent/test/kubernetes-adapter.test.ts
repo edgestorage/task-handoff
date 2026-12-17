@@ -22,7 +22,7 @@ function context(): ExecutorContext {
   return { instance: { id: "inst_legacy.UPPER+opaque", name: "test", stateRevision: 10, runtime: {}, source: { type: "git-repository" } },
     node: { id: "node_test" }, runtime: { id: "runtime_test", type: "kubernetes" },
     image: { id: "img_test", requestedReference: "example.test/environment:tested", pullPolicy: "if-not-present" },
-    project: { id: "project_test", source: { type: "git-repository", url: "https://git.example.test/team/repo", ref: { type: "branch", name: "main" }, clone: { submodules: false, lfs: false, subdirectory: "" } } },
+    project: { id: "project_test", workspacePolicy: { mode: "git-clone", path: "/workspace", readOnly: false }, source: { type: "git-repository", url: "https://git.example.test/team/repo", ref: { type: "branch", name: "main" }, clone: { submodules: false, lfs: false, subdirectory: "" } } },
     operationIntent: { action: "start", requestRevision: 10 } } as ExecutorContext;
 }
 function harness(t?: test.TestContext) {
@@ -36,7 +36,12 @@ function harness(t?: test.TestContext) {
     onChange(fn: () => void) { listeners.add(fn); return () => listeners.delete(fn); },
     snapshot(kind: string) { return { objects: new Map(objects.get(kind)), stale }; },
     confirmNoPods: async () => confirmed && objects.get("Pod")!.size === 0,
+    confirmClaimUnused: async () => confirmed,
     resources: {
+      async create(spec: any) {
+        assert.equal(objects.get(spec.kind)!.has(spec.metadata.name), false);
+        return this.apply(spec);
+      },
       async read(spec: any) { return structuredClone(objects.get(spec.kind)!.get(spec.metadata.name)); },
       async apply(spec: any) {
         calls.push(structuredClone(spec));
@@ -57,7 +62,9 @@ function harness(t?: test.TestContext) {
       async delete(spec: any) { calls.push({ delete: spec.kind }); objects.get(spec.kind)!.delete(spec.metadata.name); notify(); },
     },
   };
-  const adapter = new KubernetesRuntimeAdapter({ profile, client: client as never, bootstrapImage: async () => bootstrapImage, artifact: async () => artifact,
+  let identity: { allocationId: string | null; claimUid: string | null } | undefined = { allocationId: "alloc_test", claimUid: null };
+  const claims = { get: () => identity, bind: (_id: string, claimUid: string) => { identity = { allocationId: identity?.allocationId ?? null, claimUid }; } };
+  const adapter = new KubernetesRuntimeAdapter({ profile, claims, client: client as never, bootstrapImage: async () => bootstrapImage, artifact: async () => artifact,
     nodeAgentUrl: "http://node-agent.system.svc:8091", enabled: () => enabled, operationCurrent: () => current,
     registered: (_context, incarnation) => incarnation === "process-current", verifyActive: async () => { onVerify?.(); return { identity: artifact.identity, processIncarnationId: "process-current" }; }, timeoutMs: 40 });
   const ctx = context();
@@ -67,6 +74,7 @@ function harness(t?: test.TestContext) {
     t.after(() => { adapter.close(); fs.rmSync(directory, { recursive: true, force: true }); });
   }
   return { adapter, ctx, objects, calls, notify,
+    legacy: () => { identity = undefined; },
     setEnabled(value: boolean) { enabled = value; }, setCurrent(value: boolean) { current = value; notify(); },
     setStale(value: boolean) { stale = value; notify(); }, setAutoTerminate(value: boolean) { autoTerminate = value; },
     setConfirmed(value: boolean) { confirmed = value; }, onVerify(callback: () => void) { onVerify = callback; } };
@@ -82,6 +90,23 @@ registerRuntimeAdapterContractTests("Kubernetes", () => {
   return { adapter, runtime: ctx.runtime,
     expectedAdapterOrigin: `http://${service.metadata!.name}.workloads.svc:8080`,
     contextWithPort: (port) => ({ ...ctx, instance: { ...ctx.instance, runtime: { port } } }), contextWithoutPort: () => ctx };
+});
+
+test("independent Kubernetes workspace uses the PVC without any Git initialization inputs", () => {
+  const managed = context();
+  managed.project.source = { type: "local-folder", path: "/workspace" };
+  managed.project.workspacePolicy = { path: "/workspace", mode: "persistent-volume", readOnly: false };
+  const input = { context: managed, profile, bootstrapImage, artifact: artifact.identity, nodeAgentUrl: "http://node-agent.system.svc:8091", replicas: 1 as const };
+  const pod = buildInstanceDeployment(input).spec!.template.spec!;
+  assert.ok(pod.containers[0].volumeMounts!.some((mount) => mount.name === "persistent" && mount.subPath === "workspace"));
+  for (const container of [...pod.initContainers!, ...pod.containers]) {
+    const env = Object.fromEntries(container.env!.map((item) => [item.name, item.value]));
+    assert.equal(env.TASK_HANDOFF_WORKSPACE_MODE, "persistent-volume");
+    assert.equal(env.TASK_HANDOFF_PROJECT_SOURCE, undefined);
+    assert.equal(env.TASK_HANDOFF_WORKSPACE_GIT_URL, undefined);
+  }
+  managed.project.workspacePolicy.mode = "local-bind";
+  assert.throws(() => buildInstanceDeployment(input), { code: "CAPABILITY_UNAVAILABLE" });
 });
 
 test("single PVC supplies four directories; Pod carries no instance credential or token", () => {
@@ -118,6 +143,70 @@ test("start, Agent reattachment, stop and start retain one PVC and expose the Se
   assert.equal(h.objects.get("PersistentVolumeClaim")!.size, 1);
   await h.adapter.start(h.ctx);
   assert.notEqual([...h.objects.get("Pod")!.keys()][0], firstPod);
+});
+
+test("lost or replaced storage cannot be silently recreated, adopted or deleted", async (context) => {
+  const runtime = harness(context);
+  await runtime.adapter.start(runtime.ctx);
+  await runtime.adapter.stop(runtime.ctx);
+  const claims = runtime.objects.get("PersistentVolumeClaim")!;
+  const [name, claim] = [...claims.entries()][0];
+  claims.clear();
+  for (const action of ["repairMissingResources", "start", "restart"] as const) {
+    await assert.rejects(runtime.adapter[action](runtime.ctx), { code: "KUBERNETES_STORAGE_MISSING" });
+    assert.equal(claims.size, 0);
+  }
+  claims.set(name, { ...claim, metadata: { ...claim.metadata, uid: "replacement" } });
+  await assert.rejects(runtime.adapter.start(runtime.ctx), { code: "KUBERNETES_STORAGE_CHANGED" });
+  await assert.rejects(runtime.adapter.delete(runtime.ctx, { deleteVolumes: false }), { code: 'KUBERNETES_STORAGE_CHANGED' });
+  await assert.rejects(runtime.adapter.delete(runtime.ctx, { deleteVolumes: true }), { code: "KUBERNETES_STORAGE_CHANGED" });
+  assert.equal(claims.size, 1);
+});
+
+test('cleanup never commits an intent for a busy or replaced claim, and removes only the retained UID', async (context) => {
+  const runtime = harness(context);
+  await runtime.adapter.start(runtime.ctx);
+  const result = await runtime.adapter.delete(runtime.ctx, { deleteVolumes: false });
+  const claims = runtime.objects.get('PersistentVolumeClaim')!;
+  const claim = claims.get(result.retainedVolumes[0].name);
+  const owner = kubernetesOwner(runtime.ctx);
+  const record = { id: 'storage_test', storageOwnerId: owner.instanceId, allocationId: 'alloc_test', claimUid: claim.metadata.uid,
+    recovery: { name: 'original', runtimeId: owner.runtimeId, source: { type: 'local-folder' as const, path: '/workspace' } },
+    retainedAt: new Date().toISOString(), deleting: false };
+  let attempts = 0;
+  const cleanup = () => runtime.adapter.cleanupRetained(owner.nodeId, record, () => { attempts++; });
+  runtime.setConfirmed(false);
+  await assert.rejects(cleanup(), { code: 'KUBERNETES_STORAGE_IN_USE' });
+  runtime.setConfirmed(true);
+  claim.metadata.uid = 'another-uid';
+  await assert.rejects(cleanup(), { code: 'KUBERNETES_STORAGE_CHANGED' });
+  assert.equal(attempts, 0);
+  claim.metadata.uid = record.claimUid;
+  await cleanup();
+  assert.equal(attempts, 1);
+  assert.equal(claims.size, 0);
+});
+
+test('restored workloads keep only the original storage identity and use a new private Secret and web token', () => {
+  const ctx = context();
+  const storageOwner = kubernetesOwner(ctx);
+  ctx.instance.id = 'inst_restored';
+  const plan = buildInstanceDeployment({ context: ctx, storageOwner, profile, bootstrapImage, artifact: artifact.identity,
+    nodeAgentUrl: 'http://agent.system.svc:8091', replicas: 1 });
+  const pod = plan.spec!.template.spec!;
+  assert.equal(pod.volumes![0].persistentVolumeClaim!.claimName, instanceResourceName(storageOwner, 'storage'));
+  assert.equal(pod.volumes![1].secret!.secretName, instanceResourceName(kubernetesOwner(ctx), 'private-config'));
+  const env = Object.fromEntries(pod.initContainers![0].env!.map(({ name, value }) => [name, value]));
+  assert.equal(env.TASK_HANDOFF_STORAGE_OWNER_ID, storageOwner.instanceId);
+  assert.equal(env.TASK_HANDOFF_INSTANCE_ID, ctx.instance.id);
+  assert.match(env.TASK_HANDOFF_WEB_TOKEN_FILE!, /inst_restored$/);
+});
+
+test("a historical record without allocation authority cannot provision empty storage", async (context) => {
+  const runtime = harness(context);
+  runtime.legacy();
+  await assert.rejects(runtime.adapter.start(runtime.ctx), { code: "KUBERNETES_STORAGE_MISSING" });
+  assert.equal(runtime.calls.length, 0);
 });
 
 test("Kubernetes start origin feeds the Node Agent authoritative app-session stream", async (t) => {

@@ -15,7 +15,8 @@
         <Checkbox :model-value="deleteVolumes" :disabled="submitting" @update:model-value="deleteVolumes = $event === true" />
         <span>
           <strong>{{ t("instances.deleteDialog.deleteData") }}</strong>
-          <small>{{ deleteVolumes ? t("instances.deleteDialog.deleteDataHint") : t("instances.deleteDialog.retainDataHint") }}</small>
+          <small v-if="instance?.runtime?.type === 'wsl'">{{ t("instances.deleteDialog.wslDataHint") }}</small>
+          <small v-else>{{ deleteVolumes ? t("instances.deleteDialog.deleteDataHint") : t("instances.deleteDialog.retainDataHint") }}</small>
         </span>
       </label>
 
@@ -35,7 +36,7 @@
         <p>{{ t("instances.deleteDialog.retainedHint") }}</p>
         <ul>
           <li v-for="volume in uniqueVolumes(result.retainedVolumes)" :key="volume.name">
-            <span><code>{{ volume.name }}</code><small>{{ volume.role }} · {{ volume.mountPath }}</small></span>
+            <span><code>{{ volume.name }}</code><small>{{ result.retainedVolumes.filter(item => item.name === volume.name).map(item => item.mountPath).join(' · ') }}</small></span>
             <Button variant="ghost" size="sm" @click="copyName(volume.name)"><Copy :size="14" /> {{ t("instances.deleteDialog.copy") }}</Button>
           </li>
         </ul>
@@ -45,7 +46,7 @@
         <Button variant="outline" :disabled="submitting" @click="emit('update:open', false)">
           {{ result?.completed ? t("common.actions.close") : t("common.actions.cancel") }}
         </Button>
-        <Button v-if="!result?.completed" variant="destructive" :disabled="submitting" @click="emit('confirm', deleteVolumes)">
+        <Button v-if="!result?.completed" variant="destructive" :disabled="submitting || (instance?.runtime?.type === 'wsl' && !deleteVolumes)" @click="emit('confirm', deleteVolumes)">
           <LoaderCircle v-if="submitting" class="spin" :size="14" />
           {{ result ? t("instances.deleteDialog.retry") : submitting ? t("instances.actions.deleting") : t("instances.deleteDialog.confirm") }}
         </Button>
@@ -76,10 +77,10 @@ function uniqueVolumes<T extends { name: string }>(volumes: T[]) {
   return [...new Map(volumes.map((volume) => [volume.name, volume])).values()];
 }
 const { t } = useI18n();
-const deleteVolumes = ref(true);
+const deleteVolumes = ref(false);
 
 watch(() => [props.open, props.instance?.id], ([open]) => {
-  if (open) deleteVolumes.value = true;
+  if (open) deleteVolumes.value = false;
 });
 
 function setOpen(open: boolean) {

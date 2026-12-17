@@ -52,6 +52,7 @@
 </template>
 
 <script setup lang="ts">
+import { isManagedWorkspace } from "@task-handoff/protocol/control-plane";
 import { computed, ref, watch } from "vue";
 import { Download, Upload } from "@lucide/vue";
 import { useI18n } from "vue-i18n";
@@ -103,7 +104,7 @@ const canSubmit = computed(() => Boolean(
 
 const displayFolder = computed(() => {
   const selected = browser.selectedPath.value || ".";
-  if (props.instance?.source.type !== "local-folder") return selected;
+  if (props.instance?.source.type !== "local-folder" || isManagedWorkspace(props.instance)) return selected;
   if (selected === ".") return props.instance.source.path;
   return `${props.instance.source.path.replace(/[\\/]+$/, "")}/${selected}`;
 });

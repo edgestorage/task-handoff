@@ -69,13 +69,21 @@ test("node onboarding keeps secrets local and clears them on completion and clos
 
 test("node onboarding constrains the dialog and scrolls only its content", () => {
   const dialog = read("src/apps/control-plane/settings/NodeOnboardingDialog.vue");
-  assert.match(dialog, /<ScrollArea class="node-onboarding-scroll"/);
-  assert.match(dialog, /max-height: min\(760px, calc\(100dvh - 32px\)\)/);
-  assert.match(dialog, /grid-template-rows: auto auto minmax\(0, 1fr\) auto/);
-  assert.match(dialog, /:aria-current="item\.id === step \? 'step' : undefined"/);
-  assert.match(dialog, /\.node-onboarding-progress li:not\(:last-child\)::after/);
-  assert.match(dialog, /\.node-onboarding-progress li\.complete::after/);
-  assert.doesNotMatch(dialog, /font-size:\s*(?:[0-9]|1[01])px/);
+  const content = read("src/apps/control-plane/settings/NodeSetupContent.vue");
+  assert.match(dialog, /<NodeSetupContent[\s\S]*:steps="steps"[\s\S]*:step="step"/);
+  assert.match(content, /<\/header>\s*<ScrollArea :key="step" class="setup-scroll" :horizontal="false">[\s\S]*<\/ScrollArea>\s*<DialogFooter/);
+  assert.match(content, /grid-template-rows: auto minmax\(0, 1fr\) auto/);
+  assert.match(content, /:aria-current="item\.id === step \? 'step' : undefined"/);
+  assert.match(content, /<Check v-if="index < stepIndex"/);
+  assert.doesNotMatch(dialog + content, /font-size:\s*(?:[0-9]|1[01])px/);
+});
+
+test("the wizard keeps Helm confirmation separate from host installation and waits for automatic reachability", () => {
+  const dialog = read("src/apps/control-plane/settings/NodeOnboardingDialog.vue");
+  assert.match(dialog, /@installed="helmInstalled = true"/);
+  assert.match(dialog, /decision.probe.status === 'checking' && decision.selection.source !== 'user'/);
+  assert.match(dialog, /if \(installMethod.value === 'kubernetes' && !helmInstalled.value\) return false/);
+  assert.match(dialog, /return installMethod.value === 'kubernetes' \|\| agentInstalled.value !== undefined/);
 });
 
 test("the general node wizard leaves cloud relay to its standalone wizard", () => {

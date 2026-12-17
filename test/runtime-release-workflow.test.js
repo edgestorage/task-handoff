@@ -134,10 +134,40 @@ test("runtime release builds and publishes only the selected controlled instance
   }
   assert.match(workflow, /pnpm runtime:build -- --target controlled-instance/);
   assert.match(workflow, /pnpm runtime:artifact --/);
-  assert.match(workflow, /needs: \[controlled-instance-artifact, runtime-packages, wsl-base-template\]/);
+  assert.match(workflow, /needs: \[controlled-instance-artifact, runtime-packages, wsl-base-template, control-plane-package\]/);
   assert.doesNotMatch(workflow, /controlled-instance-rust-artifact:|rust-controlled-instance-artifacts|node-rollback-artifacts|stem-rust|stem-node/);
   assert.match(workflow, /gh release create[\s\S]*release\/runtime-artifacts\/\*/);
   assert.match(workflow, /name: wsl-base-template-\$\{\{ needs\.runtime-packages\.outputs\.version \}\}/);
+});
+
+test("runtime release publishes the Node Agent image, Helm Chart, and Control Plane installation descriptor", () => {
+  const workflow = fs.readFileSync(path.join(root, ".github", "workflows", "runtime-release.yml"), "utf8");
+  assert.match(workflow, /^  kubernetes-release:/m);
+  assert.match(workflow, /^  kubernetes-release:[\s\S]*?permissions:\n\s+contents: read\n\s+packages: write/m);
+  assert.match(workflow, /docker\/setup-qemu-action@v3/);
+  assert.match(workflow, /docker\/setup-buildx-action@v3/);
+  assert.match(workflow, /azure\/setup-helm@v4/);
+  assert.match(workflow, /TASK_HANDOFF_NODE_BASE_IMAGE:.*node:24-bookworm-slim@sha256:[a-f0-9]{64}/);
+  assert.match(workflow, /TASK_HANDOFF_NODE_AGENT_IMAGE_REPOSITORY:.*format\('ghcr\.io\/\{0\}\/task-handoff-node-agent', toLower\(github\.repository_owner\)\)/);
+  assert.match(workflow, /TASK_HANDOFF_CHART_OCI_REPOSITORY:.*format\('oci:\/\/ghcr\.io\/\{0\}\/charts', toLower\(github\.repository_owner\)\)/);
+  assert.match(workflow, /scripts\/build-node-agent-image\.sh --push/);
+  assert.match(workflow, /docker buildx imagetools inspect "\$TASK_HANDOFF_NODE_AGENT_IMAGE" --format '\{\{\.Manifest\.Digest\}\}'/);
+  assert.match(workflow, /scripts\/publish-node-agent-chart\.sh --push/);
+  assert.match(workflow, /name: task-handoff-kubernetes-installation-\$\{\{ needs\.runtime-packages\.outputs\.version \}\}/);
+  assert.match(workflow, /TASK_HANDOFF_RUNTIME_PACKAGE_EXCLUDES: \$\{\{ \(github\.event_name == 'push' \|\| inputs\.publish_npm\) && 'control-plane' \|\| '' \}\}/);
+  assert.match(workflow, /^  control-plane-package:/m);
+  const controlPlanePackage = workflow.slice(workflow.indexOf("  control-plane-package:"), workflow.indexOf("  wsl-base-template:"));
+  assert.match(controlPlanePackage, /needs: \[runtime-packages, kubernetes-release\]/);
+  assert.match(controlPlanePackage, /pattern: node-pty-prebuild-\*/);
+  assert.match(controlPlanePackage, /path: release\/node-pty-prebuilds/);
+  assert.match(controlPlanePackage, /merge-multiple: true/);
+  assert.match(workflow, /TASK_HANDOFF_KUBERNETES_INSTALLATION_FILE: release\/kubernetes\/installation\.json/);
+  assert.match(workflow, /pnpm run runtime:pack --target control-plane/);
+  assert.match(workflow, /name: task-handoff-control-plane-package-\$\{\{ needs\.runtime-packages\.outputs\.version \}\}/);
+  assert.match(workflow, /cp -R release\/control-plane-package\/control-plane release\/npm\/control-plane/);
+  assert.match(workflow, /tar -xOf "release\/npm\/artifacts\/task-handoff-control-plane-\$RELEASE_VERSION\.tgz" package\/installation\.json/);
+  assert.ok(workflow.indexOf("Publish the Helm Chart and generate installation.json") < workflow.indexOf("Build Control Plane package with installation.json"));
+  assert.ok(workflow.indexOf("Build Control Plane package with installation.json") < workflow.indexOf("Publish or verify immutable npm packages"));
 });
 
 test("detached node update worker does not overwrite rollout completion after service restart", () => {

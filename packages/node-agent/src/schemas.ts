@@ -8,7 +8,7 @@ import {
   ImageSelectionSchema,
   InstanceImageSnapshotSchema,
   InstanceFileAccessScopeSchema,
-  ProjectSourceSchema,
+  InstanceWorkspaceSourceSchema,
 } from "@task-handoff/protocol/control-plane";
 
 export const ProxyRequestSchema = z
@@ -50,7 +50,7 @@ export const CreateNodeInstanceSchema = z
     environmentSource: EnvironmentSourceSchema.optional(),
     projectId: z.string().trim().min(1).max(120).optional(),
     image: InstanceImageSnapshotSchema.optional(),
-    source: ProjectSourceSchema,
+    source: InstanceWorkspaceSourceSchema,
     sourceSnapshot: z.record(z.string(), z.unknown()).default({}),
     config: z.object({
       autoImportAgentConfigs: z.boolean().optional(),
@@ -76,7 +76,10 @@ export const CreateNodeInstanceSchema = z
     if (input.environmentSource?.type === "template" && input.image) {
       context.addIssue({ code: "custom", path: ["image"], message: "Template environment source is resolved by the node-agent and cannot include an image snapshot." });
     }
-    if (input.gitWorkspaceProvisioning && input.source.type === "local-folder") {
+    if (input.source.type === "managed" && (input.projectId || Object.keys(input.sourceSnapshot).length)) {
+      context.addIssue({ code: "custom", path: ["source"], message: "Managed workspaces cannot specify a project or source snapshot." });
+    }
+    if (input.gitWorkspaceProvisioning && (input.source.type === "local-folder" || input.source.type === "managed")) {
       context.addIssue({ code: "custom", path: ["gitWorkspaceProvisioning"], message: "Git provisioning requires a Git source." });
     }
   });

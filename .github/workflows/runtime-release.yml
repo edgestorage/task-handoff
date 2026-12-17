@@ -252,6 +252,7 @@ jobs:
     if: ${{ !cancelled() && needs.controlled-instance-artifact.result == 'success' }}
     env:
       TASK_HANDOFF_CONTROLLED_INSTANCE_IMPLEMENTATION: ${{ needs.controlled-instance-artifact.outputs.implementation }}
+      TASK_HANDOFF_RUNTIME_PACKAGE_EXCLUDES: ${{ (github.event_name == 'push' || inputs.publish_npm) && 'control-plane' || '' }}
     runs-on: ubuntu-latest
     timeout-minutes: 25
     outputs:
@@ -334,6 +335,121 @@ jobs:
           path: release/npm
           if-no-files-found: error
 
+  kubernetes-release:
+    name: Publish Node Agent image and Helm Chart
+    needs: runtime-packages
+    if: ${{ !cancelled() && needs.runtime-packages.result == 'success' && (github.event_name == 'push' || inputs.publish_npm) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      packages: write
+    env:
+      TASK_HANDOFF_VERSION: ${{ needs.runtime-packages.outputs.version }}
+      TASK_HANDOFF_NODE_BASE_IMAGE: ${{ vars.TASK_HANDOFF_NODE_BASE_IMAGE || 'node:24-bookworm-slim@sha256:115c0283a4266dd3efe6c0cd3841738842d8fd66fb8b4fd2eebbaee2ff7d27b8' }}
+      TASK_HANDOFF_NODE_AGENT_IMAGE_REPOSITORY: ${{ vars.TASK_HANDOFF_NODE_AGENT_IMAGE_REPOSITORY || format('ghcr.io/{0}/task-handoff-node-agent', toLower(github.repository_owner)) }}
+      TASK_HANDOFF_CHART_OCI_REPOSITORY: ${{ vars.TASK_HANDOFF_CHART_OCI_REPOSITORY || format('oci://ghcr.io/{0}/charts', toLower(github.repository_owner)) }}
+      TASK_HANDOFF_KUBERNETES_STORAGE_CLASS: ${{ vars.TASK_HANDOFF_KUBERNETES_STORAGE_CLASS || 'taskhandoff-rwop' }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+      - uses: azure/setup-helm@v4
+        with:
+          version: v3.19.0
+
+      - uses: actions/download-artifact@v7
+        with:
+          name: task-handoff-runtime-packages-${{ needs.runtime-packages.outputs.version }}
+          path: release/npm
+
+      - name: Authenticate to the OCI registry
+        shell: bash
+        env:
+          REGISTRY_TOKEN: ${{ github.token }}
+          REGISTRY_USERNAME: ${{ github.actor }}
+        run: |
+          set -euo pipefail
+          image_registry="${TASK_HANDOFF_NODE_AGENT_IMAGE_REPOSITORY%%/*}"
+          chart_registry="${TASK_HANDOFF_CHART_OCI_REPOSITORY#oci://}"
+          chart_registry="${chart_registry%%/*}"
+          printf '%s' "$REGISTRY_TOKEN" | docker login "$image_registry" --username "$REGISTRY_USERNAME" --password-stdin
+          printf '%s' "$REGISTRY_TOKEN" | helm registry login "$chart_registry" --username "$REGISTRY_USERNAME" --password-stdin
+
+      - name: Build and publish the multi-architecture Node Agent image
+        id: image
+        shell: bash
+        run: |
+          set -euo pipefail
+          export TASK_HANDOFF_NODE_AGENT_IMAGE="${TASK_HANDOFF_NODE_AGENT_IMAGE_REPOSITORY}:${TASK_HANDOFF_VERSION}"
+          scripts/build-node-agent-image.sh --push
+          digest="$(docker buildx imagetools inspect "$TASK_HANDOFF_NODE_AGENT_IMAGE" --format '{{.Manifest.Digest}}')"
+          node -e 'if (!/^sha256:[a-f0-9]{64}$/.test(process.argv[1] || "")) process.exit(1)' "$digest"
+          echo "repository=$TASK_HANDOFF_NODE_AGENT_IMAGE_REPOSITORY" >> "$GITHUB_OUTPUT"
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+
+      - name: Publish the Helm Chart and generate installation.json
+        shell: bash
+        env:
+          TASK_HANDOFF_CHART_VERSION: ${{ needs.runtime-packages.outputs.version }}
+          TASK_HANDOFF_NODE_AGENT_IMAGE_REPOSITORY: ${{ steps.image.outputs.repository }}
+          TASK_HANDOFF_NODE_AGENT_IMAGE_DIGEST: ${{ steps.image.outputs.digest }}
+        run: scripts/publish-node-agent-chart.sh --push
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: task-handoff-kubernetes-installation-${{ needs.runtime-packages.outputs.version }}
+          path: release/kubernetes/installation.json
+          if-no-files-found: error
+
+  control-plane-package:
+    name: Package Control Plane with Kubernetes installation descriptor
+    needs: [runtime-packages, kubernetes-release]
+    if: ${{ !cancelled() && needs.runtime-packages.result == 'success' && needs.kubernetes-release.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 9.15.3
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: node-pty-prebuild-*
+          path: release/node-pty-prebuilds
+          merge-multiple: true
+
+      - uses: actions/download-artifact@v7
+        with:
+          name: task-handoff-kubernetes-installation-${{ needs.runtime-packages.outputs.version }}
+          path: release/kubernetes
+
+      - name: Build Control Plane package with installation.json
+        env:
+          TASK_HANDOFF_VERSION: ${{ needs.runtime-packages.outputs.version }}
+          TASK_HANDOFF_KUBERNETES_INSTALLATION_FILE: release/kubernetes/installation.json
+        run: pnpm run runtime:pack --target control-plane
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: task-handoff-control-plane-package-${{ needs.runtime-packages.outputs.version }}
+          path: release/npm
+          if-no-files-found: error
+
   # The WSL base template rides the runtime release chain (add-wsl-runtime 10.1/10.2). The tool
   # baseline is the public task-handoff-images base layer, pinned by commit so distro tooling cannot
   # drift; the result ships as an ordinary release asset instead of a hand-uploaded rootfs. Bump the
@@ -409,8 +525,8 @@ jobs:
           if-no-files-found: error
 
   publish:
-    needs: [controlled-instance-artifact, runtime-packages, wsl-base-template]
-    if: ${{ !cancelled() && needs.controlled-instance-artifact.result == 'success' && needs.runtime-packages.result == 'success' && needs.wsl-base-template.result == 'success' && (github.event_name == 'push' || inputs.publish_npm) }}
+    needs: [controlled-instance-artifact, runtime-packages, wsl-base-template, control-plane-package]
+    if: ${{ !cancelled() && needs.controlled-instance-artifact.result == 'success' && needs.runtime-packages.result == 'success' && needs.wsl-base-template.result == 'success' && needs.control-plane-package.result == 'success' && (github.event_name == 'push' || inputs.publish_npm) }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -433,8 +549,26 @@ jobs:
 
       - uses: actions/download-artifact@v7
         with:
+          name: task-handoff-control-plane-package-${{ needs.runtime-packages.outputs.version }}
+          path: release/control-plane-package
+
+      - uses: actions/download-artifact@v7
+        with:
           name: wsl-base-template-${{ needs.runtime-packages.outputs.version }}
           path: release/runtime-artifacts
+
+      - name: Install Control Plane package with bundled Kubernetes descriptor
+        env:
+          RELEASE_VERSION: ${{ needs.runtime-packages.outputs.version }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          rm -rf release/npm/control-plane
+          cp -R release/control-plane-package/control-plane release/npm/control-plane
+          cp release/control-plane-package/artifacts/task-handoff-control-plane-*.tgz release/npm/artifacts/
+          test -f release/npm/control-plane/installation.json
+          test -f "release/npm/artifacts/task-handoff-control-plane-$RELEASE_VERSION.tgz"
+          tar -xOf "release/npm/artifacts/task-handoff-control-plane-$RELEASE_VERSION.tgz" package/installation.json >/dev/null
 
       - uses: actions/setup-node@v7
         with:

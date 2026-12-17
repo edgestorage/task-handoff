@@ -177,7 +177,7 @@ test("localhost adapter materializes its private Codex home before startup readi
       source: { type: "local-folder", path: dataDir },
       runtime: { kind: "local", labels: {} },
     },
-    project: { id: "project_ready_commit" },
+    project: { id: "project_ready_commit", source: { type: "local-folder", path: dataDir }, workspacePolicy: { mode: "local-bind", path: "/workspace", readOnly: false } },
     node: { id: "node_ready_commit" },
     runtime: { id: "runtime_ready_commit" },
     modelEnv: {},
@@ -225,6 +225,7 @@ function lifecycleRouteHarness(options = {}) {
   const state = {
     requestOperation: (_id, request) => {
       instance = { ...instance, stateRevision: instance.stateRevision + 1,
+        ...(request.action === "start" && runtimeType === "kubernetes" ? { status: "starting", ready: false } : {}),
         ...(request.action === "stop" ? { status: "stopping", ready: false } : {}),
         ...(request.action === "restart" && runtimeType === "kubernetes" ? { status: "stopping", ready: false } : {}),
         ...(request.action === "delete" ? { status: "deleting", ready: false } : {}) };
@@ -357,6 +358,19 @@ function lifecycleRouteHarness(options = {}) {
     replaceInstance: (next) => { instance = ControlledInstanceSchema.parse(next); },
   };
 }
+
+test("Kubernetes start acknowledges one durable intent without waiting for a Pod or overriding stop", async (context) => {
+  const { app, calls } = lifecycleRouteHarness({ runtimeType: "kubernetes" });
+  context.after(() => app.close());
+  const post = (action) => app.inject({ method: "POST", url: `/api/node-agent/instances/inst_routes/${action}` });
+  const start = await post("start");
+  assert.equal(start.statusCode, 202);
+  assert.equal(start.json().data.status, "starting");
+  assert.equal((await post("start")).json().data.stateRevision, start.json().data.stateRevision);
+  assert.deepEqual(calls, ["intent:start", "recovery:allow", "hook:sync"]);
+  assert.equal((await post("stop")).statusCode, 202);
+  assert.equal((await post("start")).statusCode, 409);
+});
 
 test("Kubernetes lifecycle commands acknowledge durable intent before waiting for the Pod", async (t) => {
   let releasePod;

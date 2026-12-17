@@ -1,85 +1,76 @@
 <template>
   <Dialog :open="open" @update:open="(nextOpen) => !nextOpen && emit('close')">
-    <DialogContent class="node-agent-install-dialog">
-      <DialogHeader>
-        <DialogTitle>{{ t("settings.nodeDialogs.installTitle") }}</DialogTitle>
-        <DialogDescription>
-          {{ t("settings.nodeDialogs.installDescription") }}
-        </DialogDescription>
-      </DialogHeader>
-
-      <NodeAgentHelmInstallPanel v-model="installMethod" v-model:settings="helmSettings" :installed="helmInstalled" @installed="helmInstalled = true" />
-      <div v-if="installMethod === 'host'" class="node-agent-install-steps">
-        <section class="node-agent-install-step">
-          <span class="node-agent-install-step-number">1</span>
+    <NodeSetupContent :title="t('settings.nodeDialogs.installTitle')" :description="t('settings.nodeDialogs.installMethods')">
+      <NodeAgentHelmInstallPanel v-model="installMethod" v-model:settings="helmSettings" :installed="helmInstalled" :disabled="busy" @installed="helmInstalled = true" />
+      <template v-if="installMethod === 'host'">
+        <div class="host-requirements">
+          <Info :size="16" aria-hidden="true" />
           <div>
-            <strong>{{ t("settings.nodeDialogs.checkHost") }}</strong>
-            <p>{{ t("settings.nodeDialogs.requirements") }}</p>
+            <strong>{{ t('settings.nodeDialogs.checkHost') }}</strong>
+            <p>{{ t('settings.nodeDialogs.requirements') }}</p>
           </div>
-        </section>
-
-        <section class="node-agent-install-step">
-          <span class="node-agent-install-step-number">2</span>
-          <div class="node-agent-install-step-content">
-            <label for="node-agent-install-base-url">{{ t("settings.nodeDialogs.publicUrl") }}</label>
-            <!-- i18n-audit-allow-next-line code-token: example control-plane URL -->
-            <ControlPlaneInput id="node-agent-install-base-url" v-model="controlPlaneUrl" placeholder="https://control-plane.example.com" />
-            <p>{{ t("settings.nodeDialogs.reachableUrl") }}</p>
-          </div>
-        </section>
-
-        <section class="node-agent-install-step">
-          <span class="node-agent-install-step-number">3</span>
-          <div class="node-agent-install-step-content">
-            <NodeAgentInstallerSourceToggle v-model="installerSource" />
-            <div class="node-agent-install-command-head">
-              <strong>{{ t("settings.nodeDialogs.runCommand") }}</strong>
-              <Button size="sm" variant="outline" :disabled="busy" @click="emit('request-invite')">{{ t('settings.kubernetes.generateCode') }}</Button>
-              <Button size="sm" :disabled="!installCommand" @click="copyCommand">
-                <Check v-if="copied" :size="15" />
-                <Copy v-else :size="15" />
-                <span>{{ copied ? t("settings.nodeDialogs.copied") : t("settings.nodeDialogs.copyCommand") }}</span>
-              </Button>
-            </div>
-            <pre :class="{ empty: !installCommand }"><code>{{ installCommand || t("settings.nodeDialogs.enterUrl") }}</code></pre>
-            <p>{{ t("settings.nodeDialogs.expiresHint", { time: formattedExpiry }) }}</p>
-          </div>
-        </section>
-      </div>
-
-      <template v-if="installMethod === 'kubernetes' && helmInstalled">
-        <p>{{ t('settings.kubernetes.connectAfterInstall') }}</p>
-        <pre><code>{{ nodeAgentKubernetesConnectCommand(helmSettings, { controlPlaneUrl }) }}</code></pre>
-        <Button type="button" variant="outline" :disabled="busy" @click="emit('request-invite')">{{ t('settings.kubernetes.generateCode') }}</Button>
-        <p v-if="joinToken">{{ t("settings.nodeDialogs.expiresHint", { time: formattedExpiry }) }}</p>
-        <Button type="button" variant="outline" :disabled="!joinToken" @click="copyToken">{{ t('settings.kubernetes.connectionCode') }}</Button>
+        </div>
       </template>
-      <DialogFooter>
-        <Button variant="outline" @click="emit('close')">{{ t("settings.nodeDialogs.close") }}</Button>
-      </DialogFooter>
-    </DialogContent>
+      <template v-if="ready">
+        <label class="install-field" for="node-agent-install-base-url">
+          <span>{{ t('settings.nodeDialogs.publicUrl') }}</span>
+          <!-- i18n-audit-allow-next-line code-token: example control-plane URL -->
+          <ControlPlaneInput id="node-agent-install-base-url" v-model="controlPlaneUrl" :disabled="busy" placeholder="https://control-plane.example.com" />
+          <small>{{ t('settings.nodeDialogs.reachableUrl') }}</small>
+        </label>
+        <NodeAgentInstallerSourceToggle v-if="installMethod === 'host'" v-model="installerSource" />
+        <section v-if="joinToken && !expired && command" class="command-section">
+          <div class="command-head">
+            <strong>{{ t('settings.nodeDialogs.runCommand') }}</strong>
+            <Button type="button" size="sm" variant="outline" :disabled="busy" @click="copyValue('command')">
+              <Check v-if="copied === 'command'" /><Copy v-else />
+              {{ t(copied === 'command' ? 'settings.nodeDialogs.copied' : 'settings.nodeDialogs.copyCommand') }}
+            </Button>
+          </div>
+          <pre tabindex="0"><code>{{ command }}</code></pre>
+          <Button v-if="installMethod === 'kubernetes'" type="button" size="sm" variant="outline" :disabled="busy" @click="copyValue('code')">
+            <Check v-if="copied === 'code'" /><KeyRound v-else />
+            {{ t(copied === 'code' ? 'settings.nodeDialogs.copied' : 'settings.kubernetes.copyCode') }}
+          </Button>
+        </section>
+        <p v-if="joinToken" class="expiry" role="status" :class="{ expired }">
+          <Clock3 :size="15" aria-hidden="true" />
+          {{ expired ? t('settings.nodeOnboarding.reverse.expired') : t('settings.nodeDialogs.expiresHint', { time: formattedExpiry }) }}
+        </p>
+      </template>
+      <template #footer>
+        <Button type="button" variant="outline" @click="emit('close')">{{ t('settings.nodeDialogs.close') }}</Button>
+        <Button v-if="ready" type="button" :disabled="busy || !validUrl" @click="emit('request-invite')">
+          <LoaderCircle v-if="busy" class="animate-spin motion-reduce:animate-none" />
+          <RefreshCw v-else-if="joinToken" />
+          <Terminal v-else />
+          {{ t(joinToken ? 'settings.nodeDialogs.regenerate' : installMethod === 'host' ? 'settings.nodeDialogs.generateCommand' : 'settings.kubernetes.generateCode') }}
+        </Button>
+      </template>
+    </NodeSetupContent>
   </Dialog>
 </template>
 
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
-import { Check, Copy } from "@lucide/vue";
-import { Button } from "../../../components/ui/button";
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "../../../components/ui/dialog";
+import { useNow } from "@vueuse/core";
+import { Check, Clock3, Copy, Info, KeyRound, LoaderCircle, RefreshCw, Terminal } from "@lucide/vue";
 import { DEFAULT_NODE_AGENT_INSTALLER_SOURCE, type NodeAgentInstallerSource } from "@task-handoff/protocol/control-plane";
-import ControlPlaneInput from "../shared/ControlPlaneInput.vue";
-import { showControlPlaneToast } from "../useControlPlaneToasts";
-import { nodeAgentInstallCommand } from "./nodeAgentInstallCommand";
-import NodeAgentHelmInstallPanel from "./NodeAgentHelmInstallPanel.vue";
-import { createHelmInstallSettings, nodeAgentKubernetesConnectCommand } from "./nodeAgentHelmInstall";
-import NodeAgentInstallerSourceToggle from "./NodeAgentInstallerSourceToggle.vue";
+import { Button } from "../../../components/ui/button";
+import { Dialog } from "../../../components/ui/dialog";
 import { useControlPlaneLocale } from "../../../i18n/index";
 import { formatDateTime } from "../../../i18n/presentation";
+import ControlPlaneInput from "../shared/ControlPlaneInput.vue";
+import { showControlPlaneToast } from "../useControlPlaneToasts";
+import { isHttpUrl, nodeAgentInstallCommand, normalizeControlPlaneBaseUrl } from "./nodeAgentInstallCommand";
+import { createHelmInstallSettings, nodeAgentKubernetesConnectCommand } from "./nodeAgentHelmInstall";
+import NodeAgentHelmInstallPanel from "./NodeAgentHelmInstallPanel.vue";
+import NodeAgentInstallerSourceToggle from "./NodeAgentInstallerSourceToggle.vue";
+import NodeSetupContent from "./NodeSetupContent.vue";
 
 const { t } = useI18n();
 const { locale } = useControlPlaneLocale();
-
 const props = defineProps<{
   expiresAt: string;
   initialControlPlaneUrl: string;
@@ -88,139 +79,55 @@ const props = defineProps<{
   version?: string;
   busy?: boolean;
 }>();
-
 const emit = defineEmits<{ close: []; "request-invite": [] }>();
 const controlPlaneUrl = ref(props.initialControlPlaneUrl);
 const installMethod = ref<'host' | 'kubernetes'>('host');
 const helmInstalled = ref(false);
 const helmSettings = ref(createHelmInstallSettings());
 const installerSource = ref<NodeAgentInstallerSource>(DEFAULT_NODE_AGENT_INSTALLER_SOURCE);
-const copied = ref(false);
-const installCommand = computed(() => props.joinToken ? nodeAgentInstallCommand({
-  controlPlaneUrl: controlPlaneUrl.value,
-  joinToken: props.joinToken,
-  installerSource: installerSource.value,
-  version: props.version,
-}) : "");
-const formattedExpiry = computed(() => {
-  const expiresAt = new Date(props.expiresAt);
-  return Number.isNaN(expiresAt.getTime()) ? props.expiresAt : formatDateTime(expiresAt, locale.value);
+const copied = ref<'command' | 'code'>();
+const ready = computed(() => installMethod.value === 'host' || helmInstalled.value);
+const normalizedUrl = computed(() => normalizeControlPlaneBaseUrl(controlPlaneUrl.value));
+const validUrl = computed(() => isHttpUrl(normalizedUrl.value));
+const now = useNow({ interval: 1000 });
+const expiresAt = computed(() => new Date(props.expiresAt));
+const expired = computed(() => !(expiresAt.value.getTime() > now.value.getTime()));
+const formattedExpiry = computed(() => formatDateTime(expiresAt.value, locale.value));
+const command = computed(() => {
+  if (!props.joinToken || expired.value || !validUrl.value || !ready.value) return '';
+  if (installMethod.value === 'kubernetes') return nodeAgentKubernetesConnectCommand(helmSettings.value, { controlPlaneUrl: normalizedUrl.value });
+  return nodeAgentInstallCommand({
+    controlPlaneUrl: normalizedUrl.value,
+    joinToken: props.joinToken,
+    installerSource: installerSource.value,
+    version: props.version,
+  });
 });
 
-watch(() => [props.joinToken, props.initialControlPlaneUrl], () => {
-  controlPlaneUrl.value = props.initialControlPlaneUrl;
-  installerSource.value = DEFAULT_NODE_AGENT_INSTALLER_SOURCE;
-  copied.value = false;
-});
+watch([command, () => props.joinToken], () => { copied.value = undefined; });
 
-watch([controlPlaneUrl, installerSource], () => {
-  copied.value = false;
-});
-
-async function copyToken() {
-  try { await navigator.clipboard.writeText(props.joinToken); }
-  catch { showControlPlaneToast(t("settings.nodeDialogs.copyCommandFailed"), "error"); }
-}
-
-async function copyCommand() {
+async function copyValue(kind: 'command' | 'code') {
+  if (!command.value || expiresAt.value.getTime() <= Date.now()) return;
   try {
-    if (!installCommand.value || !navigator.clipboard?.writeText) throw new Error(t("settings.nodeDialogs.clipboardUnavailable"));
-    await navigator.clipboard.writeText(installCommand.value);
-    copied.value = true;
-  } catch (error) {
-    showControlPlaneToast(error instanceof Error ? error.message : t("settings.nodeDialogs.copyCommandFailed"), "error");
+    const value = kind === 'command' ? command.value : props.joinToken;
+    await navigator.clipboard.writeText(value);
+    if (value === (kind === 'command' ? command.value : props.joinToken)) copied.value = kind;
+  } catch {
+    showControlPlaneToast(t('settings.nodeOnboarding.clipboardFailed'), 'error');
   }
 }
 </script>
 
 <style scoped>
-.node-agent-install-dialog {
-  width: min(720px, calc(100vw - 36px));
-  max-height: calc(100vh - 36px);
-  overflow-y: auto;
-}
-
-.node-agent-install-steps {
-  display: grid;
-  gap: 12px;
-}
-
-.node-agent-install-step {
-  display: grid;
-  grid-template-columns: 26px minmax(0, 1fr);
-  gap: 10px;
-  padding: 12px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: var(--surface-inset);
-}
-
-.node-agent-install-step-number {
-  display: grid;
-  width: 24px;
-  height: 24px;
-  place-items: center;
-  border-radius: 999px;
-  background: hsl(var(--accent));
-  color: hsl(var(--accent-foreground));
-  font-size: 12px;
-  font-weight: 800;
-}
-
-.node-agent-install-step-content {
-  display: grid;
-  gap: 7px;
-  min-width: 0;
-}
-
-.node-agent-install-step strong,
-.node-agent-install-step label {
-  color: var(--text-strong);
-  font-size: 13px;
-  font-weight: 750;
-}
-
-.node-agent-install-step p {
-  margin: 4px 0 0;
-  color: var(--text-muted);
-  font-size: 12px;
-  line-height: 1.45;
-}
-
-.node-agent-install-command-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-}
-
-.node-agent-install-command-head button {
-  flex: 0 0 auto;
-}
-
-.node-agent-install-step pre {
-  max-height: 210px;
-  margin: 0;
-  padding: 12px;
-  overflow: auto;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  background: var(--surface);
-  color: var(--text);
-  font-size: 12px;
-  line-height: 1.55;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-
-.node-agent-install-step pre.empty {
-  color: var(--text-muted);
-}
-
-@media (max-width: 560px) {
-  .node-agent-install-command-head {
-    align-items: flex-start;
-    flex-direction: column;
-  }
-}
+.host-requirements, .expiry, .command-head { display: flex; align-items: center; gap: 8px; }
+.host-requirements { align-items: flex-start; border-radius: 6px; background: var(--surface-raised); padding: 10px 12px; }
+.host-requirements > svg, .expiry > svg { flex: none; color: var(--text-muted); margin-top: 2px; }
+.host-requirements strong, .command-head strong, .install-field > span { font-size: 12px; font-weight: 500; color: var(--text-strong); }
+.host-requirements p, .install-field small, .expiry { color: var(--text-muted); font-size: 12px; line-height: 1.5; margin: 0; }
+.host-requirements p { margin-top: 4px; }
+.install-field, .command-section { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; }
+.command-head { justify-content: space-between; flex-wrap: wrap; }
+.command-section pre { margin: 0; padding: 12px; background: var(--surface-raised); border: 1px solid var(--line); border-radius: 6px; font-size: 12px; line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; }
+.command-section > button { justify-self: end; }
+.expiry.expired { color: var(--status-warning); }
 </style>

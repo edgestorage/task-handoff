@@ -3,6 +3,7 @@ import {
   CONTROL_PLANE_PROTOCOL_VERSION,
   ControlledInstanceSchema,
   EnvironmentTemplateSchema,
+  RetainedStorageSummarySchema,
   InstanceResourceMetricsSchema,
   InstanceDeleteResultSchema,
   LocalDockerImageSchema,
@@ -892,6 +893,18 @@ export class ControlPlaneNodeAgentGateway {
     });
     this.removeInstanceSnapshot(node, instanceId);
     return result;
+  }
+
+  listRetainedStorage(node: Node) {
+    return this.client.requestSchema(node, '/retained-storage', z.array(RetainedStorageSummarySchema));
+  }
+
+  manageRetainedStorage(node: Node, storageId: string, action: 'restore' | 'cleanup') {
+    const path = `/retained-storage/${encodeURIComponent(storageId)}/${action}`;
+    const init = { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ confirm: true }) };
+    return action === 'restore'
+      ? this.client.requestSchema(node, path, z.object({ instanceId: z.string().min(1) }), init)
+      : this.client.requestSchema(node, path, z.object({ deleted: z.literal(true) }), init);
   }
 
   async listEnvironmentTemplates(node: Node, init: RequestInit = {}) {

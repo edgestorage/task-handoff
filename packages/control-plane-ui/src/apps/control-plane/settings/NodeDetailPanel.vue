@@ -329,7 +329,7 @@
               <div class="node-resource-list">
                 <div v-for="runtime in resources.runtimes" :key="runtime.id" class="node-resource-row">
                   <div>
-                    <strong>{{ runtime.name }}</strong>
+                    <strong>{{ runtimeDisplayName(runtime, t) }}</strong>
                     <code>{{ localizedStatus(runtimeTypeKeys, runtime.type) }} · {{ localizedStatus(runtimeAccessStrategyKeys, runtime.accessStrategy) }}</code>
                   </div>
                   <div class="settings-row-actions">
@@ -346,6 +346,44 @@
                 </div>
                 <NodeResourceEmptyState v-if="!resources.runtimes.length" :icon="Box" :message="t('settings.nodeDetail.noRuntimes')" />
               </div>
+            </div>
+
+            <div v-if="storageAvailable" class="node-detail-section">
+              <div class="section-head has-actions">
+                <span>{{ t('settings.nodeDetail.retainedStorage') }}</span>
+                <Button variant="outline" size="sm" :disabled="storageBusy" @click="loadStorage">
+                  <RefreshCw :size="14" />{{ t(storageBusy ? 'settings.nodeDetail.checking' : 'settings.nodeDetail.loadStorage') }}
+                </Button>
+              </div>
+              <div v-if="storageItems" class="node-resource-list">
+                <div v-for="item in storageItems" :key="item.id" class="node-resource-row">
+                  <div><strong>{{ item.name }}</strong><code>{{ localizedDateTime(item.retainedAt) }} · {{ item.id }}</code></div>
+                  <div class="settings-row-actions">
+                    <Button v-if="!item.deleting" variant="outline" size="sm" :disabled="storageBusy || !storageRestoreAllowed" @click="storageTarget = { item, action: 'restore' }">
+                      <RotateCcw :size="14" />{{ t('settings.nodeDetail.restoreStorage') }}
+                    </Button>
+                    <Button variant="outline" size="sm" :disabled="storageBusy" @click="storageTarget = { item, action: 'cleanup' }">
+                      <Trash2 :size="14" />{{ t(item.deleting ? 'settings.nodeDetail.retryCleanup' : 'settings.nodeDetail.cleanupStorage') }}
+                    </Button>
+                  </div>
+                </div>
+                <NodeResourceEmptyState v-if="!storageItems.length" :icon="Box" :message="t('settings.nodeDetail.noStorage')" />
+              </div>
+              <p v-if="storageError" role="alert" class="control-plane-error">{{ storageError }}</p>
+              <AlertDialog :open="Boolean(storageTarget)" @update:open="(open) => { if (!open && !storageBusy) storageTarget = undefined }">
+                <AlertDialogContent>
+                  <AlertDialogHeader>
+                    <AlertDialogTitle>{{ t(storageTarget?.action === 'restore' ? 'settings.nodeDetail.restoreStorage' : 'settings.nodeDetail.cleanupStorage') }} · {{ storageTarget?.item.name }}</AlertDialogTitle>
+                    <AlertDialogDescription>{{ t(storageTarget?.action === 'restore' ? 'settings.nodeDetail.restoreWarning' : 'settings.nodeDetail.cleanupWarning', { id: storageTarget?.item.id }) }}</AlertDialogDescription>
+                  </AlertDialogHeader>
+                  <AlertDialogFooter>
+                    <AlertDialogCancel :disabled="storageBusy">{{ t('common.actions.cancel') }}</AlertDialogCancel>
+                    <Button :variant="storageTarget?.action === 'restore' ? 'default' : 'destructive'" :disabled="storageBusy" @click="confirmStorage">
+                      {{ t(storageTarget?.action === 'restore' ? 'settings.nodeDetail.restoreStorage' : 'settings.nodeDetail.cleanupStorage') }}
+                    </Button>
+                  </AlertDialogFooter>
+                </AlertDialogContent>
+              </AlertDialog>
             </div>
 
             <div class="node-detail-section">
@@ -687,13 +725,17 @@
 <script setup lang="ts">
 import { computed, ref, watch, type Component } from "vue";
 import { useI18n } from "vue-i18n";
-import { Box, Boxes, Container, Download, FolderOpen, Gauge, History, KeyRound, MapPin, Monitor, MoreHorizontal, Network, Pencil, Plug, Plus, RefreshCw, ServerCog, Settings, Trash2, Unplug } from "@lucide/vue";
+import { Box, Boxes, Container, Download, FolderOpen, Gauge, History, KeyRound, MapPin, Monitor, MoreHorizontal, Network, Pencil, Plug, Plus, RefreshCw, RotateCcw, ServerCog, Settings, Trash2, Unplug } from "@lucide/vue";
 import { TooltipTrigger as RekaTooltipTrigger } from "reka-ui";
 import { CLOUD_ACCOUNT_NODE_HANDLE_LABEL } from "@task-handoff/protocol/control-plane";
 import type { BuildInfo, InstanceBoardItem, LocalDockerImage, Node, NodeAgentEventTransportHealth, NodeAgentExternalListener, NodeAgentModelRelay, NodeAgentModelRelayImagePruning, NodeAgentModelRelayUnknownModelPolicy, NodeControlPlaneConnection, NodeControlPlanePairing, NodeLocalFolder, NodeRuntime, UpdateChannel, UpdateCheckResult, UpdateJob } from "../../../api/types";
 import { nodeSupportsControlPlaneTrust, nodeSupportsLocalFolderNameUpdate } from "../../../api/nodeCapabilities";
 import { Badge } from "../../../components/ui/badge";
 import { Button } from "../../../components/ui/button";
+import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '../../../components/ui/alert-dialog';
+import { nodeAgentCapabilitiesFromPublicNode, supportsNodeRetainedStorage, supportsNodeRuntimeOperation, type RetainedStorageSummary } from '@task-handoff/protocol/control-plane';
+import { listNodeRetainedStorage, manageNodeRetainedStorage, useAuthSessionQuery, useCurrentAccessQuery } from '../../../api/queries';
+import { showControlPlaneToast } from '../useControlPlaneToasts';
 import { Checkbox } from "../../../components/ui/checkbox";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "../../../components/ui/dialog";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "../../../components/ui/dropdown-menu";
@@ -703,6 +745,7 @@ import { Tooltip, TooltipContent } from "../../../components/ui/tooltip";
 import ControlPlaneInput from "../shared/ControlPlaneInput.vue";
 import ControlPlaneSelect from "../shared/ControlPlaneSelect.vue";
 import ControlPlaneSelectItem from "../shared/ControlPlaneSelectItem.vue";
+import { runtimeDisplayName } from "../shared/runtimeDisplay";
 import ControlPlaneProxyManagementPanel from "./ControlPlaneProxyManagementPanel.vue";
 import ControlPlaneProxyNodePanel from "./ControlPlaneProxyNodePanel.vue";
 import CloudRelayNodePanel from "./CloudRelayNodePanel.vue";
@@ -856,6 +899,63 @@ const props = defineProps<{
   updateCenterSupported?: boolean;
 }>();
 const emit = defineEmits<{ "open-cloud-settings": []; "open-update-center": [event: Event, targetId: string] }>();
+
+const storageAuth = useAuthSessionQuery();
+const storageAccess = useCurrentAccessQuery(computed(() => storageAuth.data.value?.authenticated === true));
+const storageCapabilities = computed(() => nodeAgentCapabilitiesFromPublicNode(props.selectedNode?.capabilities));
+const storageAvailable = computed(() => props.selectedNode?.connectionEnabled !== false && supportsNodeRetainedStorage(storageCapabilities.value)
+  && (storageAuth.data.value?.enabled === false || storageAccess.data.value?.permissionIds.includes('nodes:manage')));
+const storageRestoreAllowed = computed(() => props.resources.runtimes.some((runtime) => runtime.type === 'kubernetes'
+  && supportsNodeRuntimeOperation(storageCapabilities.value, runtime, 'create')));
+const storageItems = ref<RetainedStorageSummary[]>();
+const storageTarget = ref<{ item: RetainedStorageSummary; action: 'restore' | 'cleanup' }>();
+const storageBusy = ref(false);
+const storageError = ref('');
+let storageGeneration = 0;
+watch([() => props.selectedNode?.id, storageAvailable], () => {
+  storageGeneration++;
+  storageItems.value = undefined;
+  storageTarget.value = undefined;
+  storageError.value = '';
+  storageBusy.value = false;
+});
+async function loadStorage() {
+  const nodeId = props.selectedNode?.id;
+  if (!nodeId || !storageAvailable.value || storageBusy.value) return;
+  const generation = storageGeneration;
+  storageBusy.value = true;
+  storageError.value = '';
+  try {
+    const items = await listNodeRetainedStorage(nodeId);
+    if (generation === storageGeneration) storageItems.value = items;
+  } catch {
+    if (generation === storageGeneration) {
+      storageItems.value = undefined;
+      storageError.value = t('settings.nodeDetail.storageUnavailable');
+    }
+  } finally {
+    if (generation === storageGeneration) storageBusy.value = false;
+  }
+}
+async function confirmStorage() {
+  const nodeId = props.selectedNode?.id;
+  const target = storageTarget.value;
+  if (!target || !nodeId || !storageAvailable.value || storageBusy.value) return;
+  const generation = storageGeneration;
+  storageBusy.value = true;
+  try {
+    const result = await manageNodeRetainedStorage(nodeId, target.item.id, target.action);
+    showControlPlaneToast('instanceId' in result ? t('settings.nodeDetail.storageRestored', { id: result.instanceId }) : t('settings.nodeDetail.storageCleaned'), 'success');
+  } catch {
+    showControlPlaneToast(t('settings.nodeDetail.storageFailed'), 'error');
+  } finally {
+    if (generation === storageGeneration) {
+      storageTarget.value = undefined;
+      storageBusy.value = false;
+      await loadStorage();
+    }
+  }
+}
 
 const cloudNodeTrustAvailable = computed(() => Boolean(props.selectedNode && (
   props.selectedNode.labels[CLOUD_ACCOUNT_NODE_HANDLE_LABEL]

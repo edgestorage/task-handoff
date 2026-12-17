@@ -24,7 +24,7 @@ export function nodeAgentConnectCommand(input: {
   ].map((line, index, lines) => index < lines.length - 1 ? `${line} \\` : line).join("\n");
 }
 
-function isHttpUrl(value: string) {
+export function isHttpUrl(value: string) {
   try {
     const url = new URL(value);
     return (url.protocol === "http:" || url.protocol === "https:") && Boolean(url.host);
