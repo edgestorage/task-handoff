@@ -17,7 +17,7 @@ import { createMobileAiSession, lifecycleGuidance } from '../../src/ai-sessions/
 import { aiSessionCreationPreferencesFor, getAiSessionCreationPreferences, rememberAiSessionCreationPreferences, subscribeAiSessionCreationPreferences } from '../../src/ai-sessions/creation-preferences';
 import { resolveAiSessionCreationModelSelection } from '../../src/ai-sessions/model-selection';
 import { mobilePastedImage, mobilePastedText, uploadMobileAttachment, usableUploadRefs, validateMobileLocalFile, type MobilePendingAttachment } from '../../src/ai-sessions/attachments';
-import { pickDocument, pickImage, type MobileLocalFile } from '../../src/platform/file-picker';
+import { isCameraPermissionDeniedError, pickCamera, pickDocument, pickImage, type MobileLocalFile } from '../../src/platform/file-picker';
 import { createMobileControlPlaneClient } from '../../src/control-plane/client';
 import { mobileCreateRequestStore, mobilePermissionStore, mobileProfileStore, mobileSecureStore } from '../../src/control-plane/runtime';
 import { useActiveDirectories } from '../../src/directories/use-directories';
@@ -327,14 +327,14 @@ export default function NewAiSessionRoute() {
     }
   };
 
-  const addAttachment = async (kind: 'image' | 'file') => {
+  const addAttachment = async (source: 'camera' | 'image' | 'file') => {
     try {
-      const selected = await (kind === 'image' ? pickImage() : pickDocument());
+      const selected = await (source === 'camera' ? pickCamera() : source === 'image' ? pickImage() : pickDocument());
       if (!selected) return;
       const local = validateMobileLocalFile(selected, maxFileAttachmentBytes);
       setAttachments((current) => [...current, { id: Crypto.randomUUID(), local }]);
     } catch (cause) {
-      toast.show({ detail: cause instanceof Error ? cause.message : 'Could not select attachment.', title: t('composer.addAttachment'), tone: 'error' });
+      toast.show({ detail: isCameraPermissionDeniedError(cause) ? t('composer.cameraPermissionRequired') : cause instanceof Error ? cause.message : 'Could not select attachment.', title: t('composer.addAttachment'), tone: 'error' });
     }
   };
 
@@ -453,6 +453,7 @@ export default function NewAiSessionRoute() {
       setMessage(text);
       setMessageMentions(mentions?.length ? { scope: mentionScope, mentions } : undefined);
     }}
+    onAddCamera={() => { void addAttachment('camera'); }}
     onAddImage={() => { void addAttachment('image'); }}
     onAddFile={() => { void addAttachment('file'); }}
     onPasteImages={pasteImages}

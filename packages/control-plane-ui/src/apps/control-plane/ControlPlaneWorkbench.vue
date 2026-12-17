@@ -200,7 +200,7 @@
                   <circle :class="{ 'update-indicator-stage': updatesIndicator.percent === undefined }" cx="16" cy="16" r="13" pathLength="100"
                     :stroke-dasharray="`${updatesIndicator.percent ?? 25} 100`" />
                 </svg>
-                <span v-else class="update-indicator-dot" aria-hidden="true" />
+                <span v-else-if="updateIndicatorDotVisible" class="update-indicator-dot" aria-hidden="true" />
               </Button>
             </TooltipTrigger>
             <TooltipContent side="bottom" :side-offset="8">{{ updateIndicatorLabel }}</TooltipContent>
@@ -896,7 +896,7 @@ import { useDesktopUpdates } from "./settings/useDesktopUpdates";
 import UpdateCenterDialog from "./updates/UpdateCenterDialog.vue";
 import { useUpdateCenter } from "./updates/useUpdateCenter";
 import { useUpdateReadState } from "./updates/useUpdateReadState";
-import { updateIndicator, updateStatusLabel } from "./updates/updateCenterPresentation";
+import { updateIndicator, updateIndicatorDisplay, updateStatusLabel } from "./updates/updateCenterPresentation";
 import { updateCenterAppKey } from "@task-handoff/protocol/update-center";
 import type { SettingsSection } from "./settings/settingsSections";
 import { ControlPlaneSecurityWarningCode, supportsControlledInstanceThMiniApps, type NodeJoinedEvent } from "@task-handoff/protocol/control-plane";
@@ -1361,9 +1361,9 @@ const updateReadState = useUpdateReadState({
   desktop: desktopUpdateIndicatorState,
 });
 const updatesIndicator = computed(() => updateIndicator(updateCenter.summary.value, desktopUpdateIndicatorState.value));
-const updateIndicatorVisible = computed(() => Boolean(
-  updatesIndicator.value.active || updatesIndicator.value.local.ready || updateReadState.unreadAvailable.value,
-));
+const indicatorDisplay = computed(() => updateIndicatorDisplay(updatesIndicator.value, updateReadState.unreadAvailable.value));
+const updateIndicatorVisible = computed(() => indicatorDisplay.value.visible);
+const updateIndicatorDotVisible = computed(() => indicatorDisplay.value.dot);
 const updateIndicatorLabel = computed(() => {
   const { active, available, local } = updatesIndicator.value;
   const first = updateCenter.summary.value?.firstActive;

@@ -210,7 +210,7 @@ export const sessions = {
   },
   tabs: {
     views: "Session views", paneViews: "{pane} session views", paneTabs: "{pane} session tabs", status: "Status", close: "Close session", closeNamed: "Close {name}",
-    rename: "Rename session", renameUnavailable: "Update the controlled instance to rename this linked session", moveLeft: "Move to left", moveRight: "Move to right", manageApps: "Manage apps", manageAppsDescription: "Install or uninstall apps",
+    rename: "Rename session", renameUnavailable: "Update the controlled instance to rename this linked session", moveLeft: "Move to left", moveRight: "Move to right", manageApps: "Manage apps", manageAppsDescription: "Install or uninstall apps", fileManager: "File manager", fileManagerUnavailable: "Select an AI Session or app session first",
     paneMenu: "Sessions in this pane", emptyPane: "No sessions in this pane", closeSplit: "Close split view", split: "Split session view", restore: "Restore session preview",
     expand: "Expand session preview", restoreShort: "Restore preview", expandShort: "Expand preview", resizePanes: "Resize session panes", instanceStatus: "Instance status", headerDensity: "Header height", headerCompact: "Compact", headerNormal: "Normal", showStatusBar: "Show bottom status bar", showInstanceSidebar: "Show instance sidebar", alwaysOnTop: "Keep window on top", alwaysOnTopReadFailed: "Failed to read the window always-on-top setting.", alwaysOnTopFailed: "Failed to update the window always-on-top setting.",
     health: "Health {status}", workspace: "Workspace {status}", waitingMetrics: "Waiting for the first resource sample.", resourcesUnavailable: "Resources unavailable",

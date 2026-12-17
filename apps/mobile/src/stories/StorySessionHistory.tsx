@@ -1,8 +1,8 @@
 import { router, useFocusEffect } from 'expo-router';
-import { useCallback, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
-import { loadStorySessionHistory, storySessionHistoryTitle, type StorySessionHistoryEntry } from '@task-handoff/control-plane-client';
-import type { AiSessionHistoryList } from '@task-handoff/protocol/ai-sessions';
+import { loadStorySessionHistory, storySessionHistoryTitle } from '@task-handoff/control-plane-client';
+import type { AiSessionHistoryItem, AiSessionHistoryList } from '@task-handoff/protocol/ai-sessions';
 import { AiSessionMarks } from '../ai-sessions/AiSessionMarks';
 import type { ControlPlaneInstanceDirectoryEntry } from '@task-handoff/protocol/control-plane-directory';
 
@@ -12,6 +12,9 @@ import { useI18n } from '../i18n';
 
 const PAGE_SIZE = 10;
 
+type HistoryEntry = { instanceId: string; item: AiSessionHistoryItem };
+type HistoryResult = { attempt: number; entries: readonly HistoryEntry[]; failedCount: number };
+
 export function StorySessionHistory({ instances, nodeOnline, readHistory, storyId }: {
   instances: readonly ControlPlaneInstanceDirectoryEntry[];
   nodeOnline: boolean;
@@ -20,30 +23,49 @@ export function StorySessionHistory({ instances, nodeOnline, readHistory, storyI
 }) {
   const { colors } = useMobileTheme();
   const { locale, t } = useI18n();
-  const [result, setResult] = useState<{ attempt: number; entries: StorySessionHistoryEntry<ControlPlaneInstanceDirectoryEntry>[]; failedCount: number }>();
+  const [result, setResult] = useState<HistoryResult>();
   const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
   const [attempt, setAttempt] = useState(0);
+  const instanceById = useMemo(() => new Map(instances.map((instance) => [instance.id, instance])), [instances]);
+  const onlineInstanceKey = useMemo(() => (
+    nodeOnline
+      ? [...new Set(instances.filter((instance) => instance.connectionStatus === 'online').map((instance) => instance.id))].sort().join('\u0000')
+      : ''
+  ), [instances, nodeOnline]);
+  const unreachable = Boolean(readHistory) && instances.length > 0 && !onlineInstanceKey;
 
   useFocusEffect(useCallback(() => {
     if (!readHistory) return;
     const controller = new AbortController();
+    const onlineInstanceIds = onlineInstanceKey ? onlineInstanceKey.split('\u0000') : [];
+    if (!onlineInstanceIds.length) {
+      setResult({ attempt, entries: [], failedCount: 0 });
+      return () => controller.abort();
+    }
     setResult(undefined);
-    void loadStorySessionHistory(storyId, instances, (instanceId) => readHistory(instanceId, controller.signal)).then((next) => {
-      if (!controller.signal.aborted) setResult({ ...next, attempt });
+    void loadStorySessionHistory(storyId, onlineInstanceIds.map((id) => ({ id })), (instanceId) => readHistory(instanceId, controller.signal)).then((next) => {
+      if (controller.signal.aborted) return;
+      setResult({
+        attempt,
+        entries: next.entries.map(({ instance, item }) => ({ instanceId: instance.id, item })),
+        failedCount: next.failedCount,
+      });
     });
     return () => controller.abort();
-  }, [attempt, instances, readHistory, storyId]));
+  }, [attempt, onlineInstanceKey, readHistory, storyId]));
 
   if (readHistory && result?.attempt !== attempt) return <ActivityIndicator accessibilityLabel={t('history.loading')} color={colors.primary} />;
   const entries = result?.entries ?? [];
-  const failed = !readHistory || Boolean(result?.failedCount);
+  const failed = !readHistory || unreachable || Boolean(result?.failedCount);
   return <>
     {failed ? <View style={[styles.notice, { backgroundColor: colors.errorSoft }]}>
       <Text accessibilityLiveRegion="polite" style={[styles.meta, styles.noticeText, { color: colors.error }]}>{t(entries.length ? 'stories.historyPartialError' : 'history.loadError')}</Text>
       {readHistory ? <Pressable accessibilityRole="button" onPress={() => setAttempt((current) => current + 1)} style={styles.button}><Text style={[styles.buttonLabel, { color: colors.primary }]}>{t('common.retry')}</Text></Pressable> : null}
     </View> : null}
     {!failed && !entries.length ? <Text style={[styles.meta, { color: colors.textMuted }]}>{t('stories.noHistorySessions')}</Text> : null}
-    {entries.slice(0, visibleCount).map(({ instance, item }) => {
+    {entries.slice(0, visibleCount).map(({ instanceId, item }) => {
+      const instance = instanceById.get(instanceId);
+      if (!instance) return null;
       const online = nodeOnline && instance.connectionStatus === 'online';
       const agent = instance.availableAgents.find((candidate) => candidate.id === item.agent)?.name ?? item.agent;
       return <Pressable

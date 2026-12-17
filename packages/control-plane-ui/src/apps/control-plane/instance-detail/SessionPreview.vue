@@ -157,7 +157,21 @@
               </DropdownMenuTrigger>
               <DropdownMenuContent class="app-launch-menu" align="start" :side-offset="6">
                 <ScrollArea type="auto" :horizontal="false" class="app-launch-menu-scroll">
-                  <AppLaunchMenuItems :apps="launchableApps" :folders="projectFolders" :instance="instance" :launching="launchingApp" :th-mini-apps="thMiniApps" single-line-apps @launch="(appId, cwdFolderId, profileId) => launchApp(appId, cwdFolderId, profileId)" @debug-launch="launchThMiniAppDebug" @focus-session="(sessionId) => $emit('selectSession', sessionId)" @more-th-mini-apps="openThMiniAppsCatalog" @new-project="openProjectPicker" />
+                  <AppLaunchMenuItems :apps="launchableApps" :folders="projectFolders" :instance="instance" :launching="launchingApp" :th-mini-apps="thMiniApps" :has-app-actions="true" single-line-apps @launch="(appId, cwdFolderId, profileId) => launchApp(appId, cwdFolderId, profileId)" @debug-launch="launchThMiniAppDebug" @focus-session="(sessionId) => $emit('selectSession', sessionId)" @more-th-mini-apps="openThMiniAppsCatalog" @new-project="openProjectPicker">
+                    <template #app-actions>
+                      <DropdownMenuItem
+                        class="app-launch-menu-item app-launch-menu-app-item--single-line"
+                        :disabled="!tabGroup.fileManagerTarget"
+                        :title="tabGroup.fileManagerTarget ? undefined : t('sessions.tabs.fileManagerUnavailable')"
+                        @select="openFileManager(tabGroup.fileManagerTarget)"
+                      >
+                        <FolderTree :size="14" aria-hidden="true" />
+                        <span>
+                          <strong>{{ t("sessions.tabs.fileManager") }}</strong>
+                        </span>
+                      </DropdownMenuItem>
+                    </template>
+                  </AppLaunchMenuItems>
                   <DropdownMenuSeparator />
                   <DropdownMenuItem class="app-launch-menu-item" @select="$emit('openSettings', instance.id, 'apps')">
                     <Boxes :size="14" />
@@ -431,8 +445,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch, type ComponentPublicInstance } from "vue";
 import { useI18n } from "vue-i18n";
 import { useMediaQuery, useNow, useStorage } from "@vueuse/core";
-import { Activity, AppWindow, Bot, Boxes, ChevronDown, Columns2, Folder, FolderGit2, LoaderCircle, Maximize2, Minimize2, Monitor, PanelLeft, PanelRight, PanelRightClose, Pencil, Plus, X } from "@lucide/vue";
-import type { RepositorySessionKind } from "@task-handoff/protocol/repository";
+import { Activity, AppWindow, Bot, Boxes, ChevronDown, Columns2, Folder, FolderGit2, FolderTree, LoaderCircle, Maximize2, Minimize2, Monitor, PanelLeft, PanelRight, PanelRightClose, Pencil, Plus, X } from "@lucide/vue";
 import type { ThMiniAppRecord } from "@task-handoff/protocol/th-mini-apps";
 import type { AiSessionSummary, InstanceBoardItem, InstanceResourceMetrics, InstanceWithAiSessions, NodeLocalFolder } from "../../../api/types";
 import { Button } from "../../../components/ui/button";
@@ -466,12 +479,14 @@ import {
   sessionWorkspacePath,
   shouldGroupAppSessionTabs,
   type LaunchableApp,
+  type RepositoryWorkspaceTabTarget,
   type SessionTab,
 } from "../useInstanceSessions";
 import { hasInstanceStatusPage, instanceStatusTitle } from "../useInstanceStatus";
 import type { InstanceAction } from "../useInstanceActions";
 import type { SessionPaneId } from "./useActiveInstanceSessions";
 import type { NativeNodeFolderPicker } from "../nodePath";
+import { fileManagerTargetForActiveSession } from "./fileManagerTarget";
 
 const { t } = useI18n();
 
@@ -545,7 +560,7 @@ const emit = defineEmits<{
   openBrowserTarget: [instanceId: string, targetId: string];
   openThMiniApp: [instanceId: string, appId: string];
   openThMiniAppsCatalog: [];
-  openRepositoryWorkspace: [target: { initialView: "files" | "changes"; sessionId: string; sessionKind: RepositorySessionKind }];
+  openRepositoryWorkspace: [target: RepositoryWorkspaceTabTarget];
   openSettings: [instanceId: string, section?: "general" | "ai" | "browser" | "models" | "apps"];
   openUrl: [url: string];
   runAction: [action: InstanceAction, instance: InstanceBoardItem];
@@ -748,12 +763,14 @@ const renamingSession = ref(false);
 const renameInput = ref<HTMLInputElement>();
 const appLaunchMenuPane = ref<SessionPaneId>(props.focusedSessionPane);
 const sessionMenuPane = ref<SessionPaneId>(props.focusedSessionPane);
+const selectedAiSessionSummary = computed(() => props.selectedAiSession(props.instance, props.instance.aiSessions?.sessions));
 const visibleTabGroups = computed(() => {
   const groups = props.hasSessionSplit
     ? [{ id: "left" as const, tabs: props.leftSessionTabs }, { id: "right" as const, tabs: props.rightSessionTabs }]
     : [{ id: "left" as const, tabs: props.orderedSessionTabs }];
   return groups.map(({ id, tabs }) => {
     const activeKey = props.hasSessionSplit ? (id === "left" ? props.leftSessionKey : props.rightSessionKey) : props.activeSessionKey;
+    const activeSession = tabs.find((session) => session.key === activeKey);
     return {
       id,
       tabs,
@@ -762,6 +779,7 @@ const visibleTabGroups = computed(() => {
       appTabs: tabs.filter((session) => session.kind !== "ai" && session.kind !== "status"),
       groupSessionMenu: shouldGroupAppSessionTabs(props.instance, tabs),
       groupedAppSessions: groupedAppSessionTabs(props.instance, tabs, activeKey, t),
+      fileManagerTarget: fileManagerTargetForActiveSession(activeSession, selectedAiSessionSummary.value),
     };
   });
 });
@@ -793,6 +811,12 @@ function updateSessionMenuOpen(pane: SessionPaneId, open: boolean) {
 
 function openProjectPicker() {
   projectPickerOpen.value = true;
+}
+
+function openFileManager(target: RepositoryWorkspaceTabTarget | undefined) {
+  if (!target) return;
+  emit("update:appLaunchMenuOpen", false);
+  emit("openRepositoryWorkspace", target);
 }
 
 function handleProjectCreated(folder: NodeLocalFolder) {

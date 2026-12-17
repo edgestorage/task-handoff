@@ -18,7 +18,7 @@ import { rememberAiSessionCreationPreferences } from './creation-preferences';
 import { useToolActivityWindow } from './use-tool-activity-window';
 import { aiSessionDisplayTurns, sessionActivityText, SessionDetail, type SessionDetailMode } from './SessionDetail';
 import { mobileAiSessionStore, type MobileStreamingMessage, type MobileTurnTimelineState } from './store';
-import { pickDocument, pickImage, type MobileLocalFile } from '../platform/file-picker';
+import { isCameraPermissionDeniedError, pickCamera, pickDocument, pickImage, type MobileLocalFile } from '../platform/file-picker';
 import { mobilePastedImage, mobilePastedText, runtimeAttachmentFromServerCandidate, uploadingMobileAttachment, uploadMobileAttachment, usableQueueEditRefs, usableUploadRefs, type MobilePendingAttachment } from './attachments';
 import { useMobileTheme } from '../components/theme';
 import { ADAPTIVE_READING_MAX_WIDTH, useAdaptiveContentLayout } from '../components/adaptive-layout';
@@ -967,14 +967,15 @@ export function SessionWorkspace({
       await clearMessageDraft();
     } else if (result.disposition === 'result-unknown' && !supportsSendIdempotency) setAttachments([]);
   };
-  const selectLocal = async (kind: 'image' | 'file') => {
+  const selectLocal = async (source: 'camera' | 'image' | 'file') => {
     if (!client) return;
+    const kind = source === 'file' ? 'file' : 'image';
     try {
-      const local = await (kind === 'image' ? pickImage() : pickDocument());
+      const local = await (source === 'camera' ? pickCamera() : source === 'image' ? pickImage() : pickDocument());
       if (!local) return;
       await uploadLocalAttachment(local);
     } catch (cause) {
-      setAttachments((current) => [...current, { localId: `failed:${Date.now()}`, kind, name: 'Attachment', mime: 'application/octet-stream', size: 0, phase: 'failed', error: cause instanceof Error ? cause.message : 'Could not select attachment.' }]);
+      setAttachments((current) => [...current, { localId: `failed:${Date.now()}`, kind, name: 'Attachment', mime: 'application/octet-stream', size: 0, phase: 'failed', error: isCameraPermissionDeniedError(cause) ? t('composer.cameraPermissionRequired') : cause instanceof Error ? cause.message : 'Could not select attachment.' }]);
     }
   };
   const uploadLocalAttachment = async (local: MobileLocalFile, replaceLocalId?: string) => {
@@ -1401,6 +1402,7 @@ export function SessionWorkspace({
           mentions={composerDraft.mentions}
           mentionTrigger={currentSettings?.mentionTrigger}
           onAction={runComposerAction}
+          onAddCamera={() => { void selectLocal('camera'); }}
           onAddFile={() => { void selectLocal('file'); }}
           onAddImage={() => { void selectLocal('image'); }}
           onAddRuntimeFile={() => { void loadRuntimeFiles(); }}

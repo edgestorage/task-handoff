@@ -2,9 +2,6 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, use
 import { Alert, FlatList, Modal, Pressable, StyleSheet, Text, TextInput, View, type LayoutChangeEvent, type StyleProp, type ViewStyle } from 'react-native';
 import Animated, {
   Easing,
-  FadeIn,
-  FadeOut,
-  LinearTransition,
   ReduceMotion,
   type SharedValue,
   useAnimatedStyle,
@@ -19,6 +16,7 @@ import type { Story, StoryDocument } from '@task-handoff/protocol/stories';
 import { mobileAiSessionStatusLabel } from '../ai-sessions/SessionDetail';
 import { AiSessionActionsMenu } from '../ai-sessions/AiSessionActionsMenu';
 import { AiSessionMarks } from '../ai-sessions/AiSessionMarks';
+import { AnimatedDisclosure } from '../ai-sessions/AnimatedDisclosure';
 import { SessionStatusIndicator } from '../ai-sessions/SessionStatusIndicator';
 import { storyAiSessionCreationDefaults } from '../ai-sessions/new-session-types';
 import { useActiveAiSessionsRuntime, useActiveAiSessionsSnapshot } from '../ai-sessions/use-active-sessions';
@@ -98,7 +96,6 @@ export function StoryInbox({ onAddAction, onAddAutomation, onAddExisting, onEdit
   const [expandedDocumentKeys, setExpandedDocumentKeys] = useState<Set<string>>(() => new Set());
   const [expandedSessionIds, setExpandedSessionIds] = useState<Set<string>>(() => new Set());
   const [manualOrderPreview, setManualOrderPreview] = useState<string[]>();
-  const [reorderedStoryKeys, setReorderedStoryKeys] = useState<string[]>();
   const [storyDragShiftsByKey, setStoryDragShiftsByKey] = useState<Map<string, number>>();
   const [draggingStoryKey, setDraggingStoryKey] = useState<string>();
   const [settlingStoryKey, setSettlingStoryKey] = useState<string>();
@@ -152,29 +149,19 @@ export function StoryInbox({ onAddAction, onAddAutomation, onAddExisting, onEdit
     }
     return result;
   }, [directory.instances, sessions]);
-  const displayedManualKeys = reorderedStoryKeys ?? preferences.manualKeys;
-  const sortedStories = useMemo(() => sortStoryTree(visibleStories, locale, preferences.sortMode, sessionsByStory, displayedManualKeys), [displayedManualKeys, locale, preferences.sortMode, sessionsByStory, visibleStories]);
+  const sortedStories = useMemo(() => sortStoryTree(visibleStories, locale, preferences.sortMode, sessionsByStory, preferences.manualKeys), [locale, preferences.manualKeys, preferences.sortMode, sessionsByStory, visibleStories]);
   const displayedStories = useMemo(() => assistantStory ? [assistantStory, ...sortedStories] : sortedStories, [assistantStory, sortedStories]);
   const assistantStoryKey = assistantStory ? storyTreeKey(assistantStory) : undefined;
-  const storyListExtraData = useMemo(() => ({ assistantPresentation, draggingStoryKey, expandedStoryKeys, reorderedStoryKeys, settlingStoryKey, storyDragShiftsByKey }), [assistantPresentation, draggingStoryKey, expandedStoryKeys, reorderedStoryKeys, settlingStoryKey, storyDragShiftsByKey]);
+  const storyListExtraData = useMemo(() => ({ assistantPresentation, draggingStoryKey, expandedStoryKeys, settlingStoryKey, storyDragShiftsByKey }), [assistantPresentation, draggingStoryKey, expandedStoryKeys, settlingStoryKey, storyDragShiftsByKey]);
   useEffect(() => {
     if (!settlingStoryKey) return;
     const timer = setTimeout(() => {
       storyDragOffsetY.set(0);
       storyDropSettleY.set(0);
       setSettlingStoryKey(undefined);
-      setReorderedStoryKeys(undefined);
     }, STORY_DROP_SETTLE_DURATION);
     return () => clearTimeout(timer);
   }, [settlingStoryKey, storyDragOffsetY, storyDropSettleY]);
-  useEffect(() => {
-    if (!reorderedStoryKeys || settlingStoryKey) return;
-    const frame = requestAnimationFrame(() => {
-      storyDragOffsetY.set(0);
-      setReorderedStoryKeys(undefined);
-    });
-    return () => cancelAnimationFrame(frame);
-  }, [reorderedStoryKeys, settlingStoryKey, storyDragOffsetY]);
   useEffect(() => {
     if (!allStories.length || manualOrderPreview) return;
     const manualKeys = preferences.sortMode === 'manual'
@@ -254,7 +241,6 @@ export function StoryInbox({ onAddAction, onAddAutomation, onAddExisting, onEdit
     if (!source || targets.length !== sourceOrder.length || targets.length < 2) return;
     storyDrag.current = { activeTargetKey: key, baseManualOrder, key, sourceCenter: source.center, sourceOrder, targets, translationY: 0 };
     manualOrderPreviewRef.current = sourceOrder;
-    setReorderedStoryKeys(undefined);
     setSettlingStoryKey(undefined);
     setManualOrderPreview(sourceOrder);
     setStoryDragShiftsByKey(undefined);
@@ -291,7 +277,6 @@ export function StoryInbox({ onAddAction, onAddAutomation, onAddExisting, onEdit
     setStoryDragShiftsByKey(undefined);
     setDraggingStoryKey(undefined);
     if (orderChanged) {
-      setReorderedStoryKeys(manualKeys);
       updateStoryViewPreferences({ manualKeys: replaceVisibleStoryOrder(drag.baseManualOrder, manualKeys) });
     }
     settleDraggedStory(key, preview.offsetY);
@@ -380,7 +365,6 @@ export function StoryInbox({ onAddAction, onAddAutomation, onAddExisting, onEdit
           dragTranslationY={storyDragOffsetY}
           dragActive={Boolean(draggingStoryKey)}
           dropSettleTranslationY={storyDropSettleY}
-          layoutTransitionSuspended={Boolean(reorderedStoryKeys)}
           onLayout={(event) => storyGroupHeights.current.set(key, event.nativeEvent.layout.height)}
           settling={settlingStoryKey === key}
           style={[styles.storyGroup, {
@@ -463,7 +447,7 @@ export function StoryInbox({ onAddAction, onAddAutomation, onAddExisting, onEdit
             testID="story-drag-handle"
           /> : null}
         </View>
-        <StoryChildren expanded={expanded}>
+        <StoryChildren expanded={expanded} testID={`story-children-${key}`}>
           {documents.map((document) => <MenuView actions={[
             { id: 'open', image: 'doc.text', title: t('common.open') },
             { id: 'rename', image: 'pencil', title: t('common.rename'), attributes: { disabled: Boolean(story.archivedAt) } },
@@ -555,7 +539,7 @@ const styles = StyleSheet.create({
   storyIcon: { alignItems: 'center', height: 22, justifyContent: 'center', position: 'relative', width: 24 },
   storyAttentionBadge: { borderRadius: 5, borderWidth: 1, height: 9, position: 'absolute', right: 0, top: 0, width: 9 },
   storyAttentionRing: { borderRadius: 4, borderWidth: 1.5, flex: 1 },
-  children: { gap: STORY_CHILD_SPACING, marginBottom: STORY_CHILD_SPACING, overflow: 'hidden', paddingHorizontal: STORY_CHILD_SPACING, paddingTop: STORY_CHILD_SPACING },
+  children: { gap: STORY_CHILD_SPACING, paddingBottom: STORY_CHILD_SPACING, paddingHorizontal: STORY_CHILD_SPACING, paddingTop: STORY_CHILD_SPACING },
   childRow: { alignItems: 'center', borderRadius: STORY_CHILD_RADIUS, flexDirection: 'row', gap: 6, minHeight: 38, paddingLeft: STORY_CHILD_ROW_INSET - STORY_CHILD_SPACING, paddingRight: 4, paddingVertical: 4, width: '100%' },
   childMenu: { alignSelf: 'stretch' },
   moreRow: { borderRadius: 7, justifyContent: 'center', minHeight: 40, paddingLeft: STORY_CHILD_ROW_INSET - STORY_CHILD_SPACING, paddingRight: 4 },
@@ -589,28 +573,13 @@ function sameStringOrder(left: readonly string[] | undefined, right: readonly st
 const DISCLOSURE_ROTATION_DURATION = 200;
 const STORY_DRAG_SHIFT_DURATION = 160;
 const STORY_DROP_SETTLE_DURATION = 180;
-const STORY_CHILDREN_EXPAND_DURATION = 220;
-const STORY_CHILDREN_COLLAPSE_DURATION = 170;
-const STORY_GROUP_LAYOUT = LinearTransition
-  .duration(STORY_CHILDREN_EXPAND_DURATION)
-  .easing(Easing.out(Easing.cubic))
-  .reduceMotion(ReduceMotion.System);
-const STORY_CHILDREN_ENTERING = FadeIn
-  .duration(STORY_CHILDREN_EXPAND_DURATION)
-  .easing(Easing.out(Easing.cubic))
-  .reduceMotion(ReduceMotion.System);
-const STORY_CHILDREN_EXITING = FadeOut
-  .duration(STORY_CHILDREN_COLLAPSE_DURATION)
-  .easing(Easing.in(Easing.cubic))
-  .reduceMotion(ReduceMotion.System);
 
-function StoryDragFrame({ children, dragActive, dragging, dragTranslationY, dropSettleTranslationY, layoutTransitionSuspended, onLayout, settling, shift, style, testID }: {
+function StoryDragFrame({ children, dragActive, dragging, dragTranslationY, dropSettleTranslationY, onLayout, settling, shift, style, testID }: {
   children: ReactNode;
   dragActive: boolean;
   dragging: boolean;
   dragTranslationY: SharedValue<number>;
   dropSettleTranslationY: SharedValue<number>;
-  layoutTransitionSuspended: boolean;
   onLayout(event: LayoutChangeEvent): void;
   settling: boolean;
   shift: number;
@@ -631,7 +600,6 @@ function StoryDragFrame({ children, dragActive, dragging, dragTranslationY, drop
     transform: [{ translateY: dragging ? dragTranslationY.value : settling ? dropSettleTranslationY.value : dragActive ? shiftY.value : 0 }],
   }));
   return <Animated.View
-    layout={dragging || settling || layoutTransitionSuspended ? undefined : STORY_GROUP_LAYOUT}
     onLayout={onLayout}
     style={[style, dragStyle]}
     testID={testID}
@@ -669,7 +637,8 @@ function StoryDisclosure({ accessibilityLabel, color, expanded, onPress }: {
   </Pressable>;
 }
 
-function StoryChildren({ children, expanded }: { children: ReactNode; expanded: boolean }) {
-  if (!expanded) return null;
-  return <Animated.View entering={STORY_CHILDREN_ENTERING} exiting={STORY_CHILDREN_EXITING} style={styles.children}>{children}</Animated.View>;
+function StoryChildren({ children, expanded, testID }: { children: ReactNode; expanded: boolean; testID: string }) {
+  return <AnimatedDisclosure expanded={expanded} testID={testID}>
+    <View style={styles.children}>{children}</View>
+  </AnimatedDisclosure>;
 }

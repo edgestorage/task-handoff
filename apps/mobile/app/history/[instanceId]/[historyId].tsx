@@ -116,8 +116,12 @@ export default function HistoryDetailRoute() {
       </View>
       {detail.turns.length ? detail.turns.map((turn) => <View
         key={turn.id}
-        onLayout={(event) => setTurnOffsets((offsets) => offsets[turn.id] === event.nativeEvent.layout.y ? offsets : { ...offsets, [turn.id]: event.nativeEvent.layout.y })}
+        onLayout={(event) => {
+          const y = event.nativeEvent.layout.y;
+          setTurnOffsets((offsets) => offsets[turn.id] === y ? offsets : { ...offsets, [turn.id]: y });
+        }}
         style={[styles.turn, turn.id === targetTurnId && { backgroundColor: colors.workbenchSelectionBackground, borderRadius: 14, padding: 10 }]}
+        testID={`history-turn-${turn.id}`}
       >
         {(turn.userMessages?.length ? turn.userMessages : turn.userPrompt ? [{ id: turn.id, text: turn.userPrompt, mentions: undefined }] : [])
           .filter((message) => message.text.trim()).map((message) => <View key={message.id} style={styles.userMessage}>

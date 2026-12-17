@@ -25,11 +25,12 @@ const cameraPermission = imagePickerPlugin?.[1]?.cameraPermission;
 const microphonePermission = imagePickerPlugin?.[1]?.microphonePermission;
 if (
   typeof cameraPermission !== 'string'
+  || !/take photos for AI session attachments/i.test(cameraPermission)
   || !/remote desktop.*camera/i.test(cameraPermission)
   || typeof microphonePermission !== 'string'
   || !/remote desktop.*microphone/i.test(microphonePermission)
 ) {
-  failures.push('expo-image-picker must declare the App Store purpose strings for the bundled WebRTC camera and microphone APIs');
+  failures.push('expo-image-picker must declare the App Store purpose strings for camera attachments and the bundled WebRTC camera and microphone APIs');
 }
 
 const productionFiles = sourceFiles(path.join(root, 'app')).concat(sourceFiles(path.join(root, 'src')));

@@ -15,14 +15,14 @@ Project work includes code changes, repository investigation, log diagnosis, tes
 
 A mixed request is split: perform the TaskHandoff operations yourself, then dispatch every substantive project part. Do not quietly complete a project task locally because it looks small.
 
-Story is an optional organizer for durable, multi-session work. It is not the boundary of your role, and not every request needs one.
+Story is the default organizer for project work, including one-off tasks. Platform-only operations do not require one. If the user specifies a Story, use it. Otherwise, reuse a related Story when its goal and node match; for a one-off task with no related goal Story, reuse the node's shared one-off-task Story, creating it only when absent.
 
 ## Operating stance
 
 - Do not turn the coordinator session into a project execution session.
-- Read only the state needed to classify a request, choose a target, and write a precise handoff.
-- Prefer existing valid context, but do not force unrelated work into an existing Story or session.
-- Do not wait for a dispatched session to finish. Report the assignment and its initial state, then continue when the user asks or a checkpoint is due.
+- Read only the state needed to classify a request, find or choose a Story, select a target, and delegate to the target session.
+- Prefer an existing related Story or valid context, but do not force unrelated work into a goal-specific Story or session.
+- Do not wait for a dispatched session to finish or poll it. Tell the user where the work was sent, then track progress and completion with session triggers.
 - Base status and completion claims on authoritative platform data, files, tests, or other observable evidence rather than assistant prose.
 - Resolve ambiguity that would change the target, scope, authorization, or destructive impact before acting.
 

@@ -1,12 +1,13 @@
-# Story：长期工作单元
+# Story：项目工作的默认容器
 
-Story 把围绕同一个目标的文档、AI 会话、预设动作和自动化集中在一起。它属于某个节点，所属节点决定文件保存位置以及可以直接关联的实例和会话，因此创建时应选择长期可用的节点。
+Story 把围绕同一个目标的文档、AI 会话、预设动作和自动化集中在一起，是项目工作的默认容器。它属于某个节点，所属节点决定文件保存位置以及可以直接关联的实例和会话，因此创建时应选择长期可用的节点。用户未指定 Story 且没有相关目标 Story 时，每个节点还可维护一个共享的一次性任务 Story，统一收纳这些一次性任务。
 
 ## 创建与管理
 
 - 创建：`thctl story create <title> [--node <nodeId>] [--description <text>] [--max-idle-ai-sessions <count>]`。省略 `--node` 时由服务端从目录解析，跨节点环境应显式指定。
 - 查询：`story list --json`、`story show <storyId> --json`。列表会返回 `unavailableNodeIds`，表示部分节点当前不可达，此时不要假设 Story 不存在。
 - 元数据：`story update`；归档用 `story archive`，恢复到工作状态用 `story restore`。
+- 一次性任务：用户指定了 Story 就用指定 Story；否则先找相关目标 Story，没有时复用该节点共享的一次性任务 Story，不存在再创建，不要为每个一次性任务分别新建 Story。
 
 ## 文档
 

@@ -13,6 +13,7 @@ type Trigger = (onPress?: () => void) => ReactElement;
 type AttachmentMenuProps = {
   title: string;
   cancelLabel: string;
+  cameraLabel: string;
   imageLabel: string;
   fileLabel: string;
   runtimeFileLabel: string;
@@ -20,6 +21,7 @@ type AttachmentMenuProps = {
   fileDisabled: boolean;
   runtimeFileDisabled: boolean;
   children: Trigger;
+  onAddCamera(): void;
   onAddImage(): void;
   onAddFile(): void;
   onAddRuntimeFile(): void;
@@ -27,6 +29,7 @@ type AttachmentMenuProps = {
 
 export function AttachmentMenu(props: AttachmentMenuProps) {
   const blocks: FloatingMenuBlock[] = [
+    { item: { disabled: props.imageDisabled, icon: 'camera-outline', key: 'camera', label: props.cameraLabel, onPress: props.onAddCamera }, key: 'camera', type: 'item' },
     { item: { disabled: props.imageDisabled, icon: 'image-outline', key: 'image', label: props.imageLabel, onPress: props.onAddImage }, key: 'image', type: 'item' },
     { item: { disabled: props.fileDisabled, icon: 'attach-outline', key: 'file', label: props.fileLabel, onPress: props.onAddFile }, key: 'file', type: 'item' },
     { item: { disabled: props.runtimeFileDisabled, icon: 'folder-outline', key: 'runtime-file', label: props.runtimeFileLabel, onPress: props.onAddRuntimeFile }, key: 'runtime-file', type: 'item' },

@@ -291,10 +291,12 @@ export function SessionComposer(props: SessionComposerProps) {
         </View> : <View style={styles.leadingTools}>
           <AttachmentMenu
             cancelLabel={t('common.cancel')}
+            cameraLabel={t('composer.camera')}
             fileDisabled={props.fileDisabled}
             fileLabel={t('composer.deviceFile')}
             imageDisabled={props.imageDisabled}
             imageLabel={t('composer.photo')}
+            onAddCamera={props.onAddCamera}
             onAddFile={props.onAddFile}
             onAddImage={props.onAddImage}
             onAddRuntimeFile={props.onAddRuntimeFile}

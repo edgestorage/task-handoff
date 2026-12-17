@@ -3,7 +3,7 @@ import { setImmediate as flush } from "node:timers/promises";
 import { test } from "node:test";
 import { effectScope, ref } from "vue";
 import { useUpdateCenter } from "../src/apps/control-plane/updates/useUpdateCenter.ts";
-import { groupUpdateTargets, matchesUpdateFilter, updateIndicator, updateStatusLabel } from "../src/apps/control-plane/updates/updateCenterPresentation.ts";
+import { groupUpdateTargets, matchesUpdateFilter, updateIndicator, updateIndicatorDisplay, updateStatusLabel } from "../src/apps/control-plane/updates/updateCenterPresentation.ts";
 
 const target = { id: "target", nodeId: "node", kind: "node", name: "Node", status: "available", canUpdate: true };
 const notice = (revision) => ({ targetId: target.id, streamId: "target_stream", revision });
@@ -97,6 +97,24 @@ test("the titlebar uses real desktop progress and never averages multiple tasks"
   assert.equal(downloaded.targetId, "desktop");
   assert.equal(downloaded.active, 0);
   assert.equal(updateIndicator(view(0), { ...desktop, phase: "up-to-date" }).available, 0);
+});
+
+test("read available updates keep the titlebar entry visible and hide only its dot", () => {
+  const available = updateIndicator(view(1), undefined);
+  assert.deepEqual(updateIndicatorDisplay(available, 0), { visible: true, dot: false });
+  assert.deepEqual(updateIndicatorDisplay(available, 1), { visible: true, dot: true });
+
+  const active = updateIndicator({ ...view(1), active: 1 }, undefined);
+  assert.deepEqual(updateIndicatorDisplay(active, 1), { visible: true, dot: false });
+
+  const downloaded = updateIndicator(view(0), {
+    phase: "downloaded",
+    currentVersion: "1.0",
+    availableVersion: "2.0",
+    capabilities: { check: true, download: true, install: true },
+  });
+  assert.deepEqual(updateIndicatorDisplay(downloaded, 0), { visible: true, dot: true });
+  assert.deepEqual(updateIndicatorDisplay(updateIndicator(view(0), undefined), 0), { visible: false, dot: false });
 });
 
 test("grouping conserves every target once, including same-name instances and active applications", () => {

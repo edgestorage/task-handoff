@@ -62,6 +62,7 @@ export type NewSessionFormProps = {
   onWorktreeChange?(value: string): void;
   onNewWorktree?(): void;
   onMessageChange(value: string, mentions?: AiSessionMentionSpan[]): void;
+  onAddCamera(): void;
   onAddImage(): void;
   onAddFile(): void;
   onPasteImages?(uris: string[]): void;

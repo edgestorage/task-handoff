@@ -12,6 +12,7 @@ type ComposerToolbarProps = {
   runtimeFileDisabled: boolean;
   interruptDisabled?: boolean;
   showInterrupt: boolean;
+  onAddCamera(): void;
   onAddImage(): void;
   onAddFile(): void;
   onAddRuntimeFile(): void;
@@ -26,6 +27,7 @@ export function SessionComposerToolbar(props: ComposerToolbarProps) {
   return <Host colorScheme={dark ? 'dark' : 'light'} seedColor={colors.primary} style={{ height: 38, width: 104 }}>
     <HStack spacing={0}>
       <Menu label={t('composer.addAttachment')} systemImage="plus.circle" modifiers={[buttonStyle('borderless'), controlSize('regular'), labelStyle('iconOnly'), tint(colors.primary)]}>
+        <Button label={t('composer.camera')} systemImage="camera" modifiers={[disabled(props.imageDisabled)]} onPress={props.onAddCamera} />
         <Button label={t('composer.photo')} systemImage="photo" modifiers={[disabled(props.imageDisabled)]} onPress={props.onAddImage} />
         <Button label={t('composer.deviceFile')} systemImage="paperclip" modifiers={[disabled(props.fileDisabled)]} onPress={props.onAddFile} />
         <Button label={t('composer.workspaceFile')} systemImage="folder" modifiers={[disabled(props.runtimeFileDisabled)]} onPress={props.onAddRuntimeFile} />

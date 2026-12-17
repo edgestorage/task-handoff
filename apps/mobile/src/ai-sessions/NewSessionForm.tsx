@@ -149,10 +149,12 @@ export function NewSessionForm(props: NewSessionFormProps) {
           <View style={styles.leadingTools}>
             {!props.attachmentsDisabled ? <AttachmentMenu
               cancelLabel={t('common.cancel')}
+              cameraLabel={t('composer.camera')}
               fileDisabled={props.busy}
               fileLabel={t('composer.deviceFile')}
               imageDisabled={props.busy}
               imageLabel={t('composer.photo')}
+              onAddCamera={props.onAddCamera}
               onAddFile={props.onAddFile}
               onAddImage={props.onAddImage}
               onAddRuntimeFile={() => undefined}

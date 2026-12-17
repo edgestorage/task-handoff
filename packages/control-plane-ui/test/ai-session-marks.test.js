@@ -42,3 +42,7 @@ test("Story, board, and instance session rows place all four markers at the trig
   }
   assert.doesNotMatch(panelStyles, /session-ai-compact-label|session-ai-compact-unread|ai-session-unread-dot/);
 });
+
+test("Story session hover hint masks tags up to the unread dot", () => {
+  assert.match(storyView, /\.story-tree-item-unread > \.story-tree-item-hint \{ right:18px; padding-right:6px; \}/);
+});

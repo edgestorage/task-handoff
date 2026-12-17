@@ -16,6 +16,7 @@ type ComposerToolbarProps = {
   runtimeFileDisabled: boolean;
   interruptDisabled?: boolean;
   showInterrupt: boolean;
+  onAddCamera(): void;
   onAddImage(): void;
   onAddFile(): void;
   onAddRuntimeFile(): void;
@@ -27,6 +28,7 @@ export function SessionComposerToolbar(props: ComposerToolbarProps) {
   const { colors } = useMobileTheme();
   const { t } = useI18n();
   const attachmentBlocks: FloatingMenuBlock[] = [
+    { item: { disabled: props.imageDisabled, icon: 'camera-outline', key: 'camera', label: t('composer.camera'), onPress: props.onAddCamera }, key: 'camera', type: 'item' },
     { item: { disabled: props.imageDisabled, icon: 'image-outline', key: 'image', label: t('composer.photo'), onPress: props.onAddImage }, key: 'image', type: 'item' },
     { item: { disabled: props.fileDisabled, icon: 'attach-outline', key: 'file', label: t('composer.deviceFile'), onPress: props.onAddFile }, key: 'file', type: 'item' },
     { item: { disabled: props.runtimeFileDisabled, icon: 'folder-outline', key: 'runtime-file', label: t('composer.workspaceFile'), onPress: props.onAddRuntimeFile }, key: 'runtime-file', type: 'item' },

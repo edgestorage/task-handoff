@@ -60,15 +60,33 @@ describe('mobile native feature variants', () => {
     expect(config.ios.usesAppleSignIn).toBe(true);
   });
 
-  test('declares the media purpose strings required by the bundled WebRTC framework', () => {
+  test('declares camera attachment and WebRTC media purpose strings', () => {
     const config = require('../app.config.js')();
     expect(config.plugins).toContainEqual([
       'expo-image-picker',
       expect.objectContaining({
-        cameraPermission: expect.stringMatching(/remote desktop.*camera/i),
+        cameraPermission: expect.stringMatching(/take photos for AI session attachments/i),
         microphonePermission: expect.stringMatching(/remote desktop.*microphone/i),
       }),
     ]);
+    expect(config.plugins).toContainEqual([
+      'expo-image-picker',
+      expect.objectContaining({
+        cameraPermission: expect.stringMatching(/remote desktop.*camera/i),
+      }),
+    ]);
+  });
+
+  test('keeps Android camera permission for attachments while blocking unused WebRTC permissions', async () => {
+    const config = require('../plugins/with-task-handoff-remote-desktop')({ android: {}, _internal: {} });
+    const result = await config.mods.android.manifest({
+      ...config,
+      modResults: { manifest: { 'uses-permission': [{ $: { 'android:name': 'android.permission.CAMERA' } }] } },
+      modRequest: { nextMod: async (value: unknown) => value },
+    });
+    const permissions = result.modResults.manifest['uses-permission'];
+    expect(permissions).toContainEqual({ $: { 'android:name': 'android.permission.CAMERA' } });
+    expect(permissions).toContainEqual({ $: { 'android:name': 'android.permission.RECORD_AUDIO', 'tools:node': 'remove' } });
   });
 
   test('keeps the native splash visible while the initial profile route resolves', () => {

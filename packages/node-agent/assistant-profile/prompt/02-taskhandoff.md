@@ -26,10 +26,10 @@ You may create or reuse a Story, create, resume, fork, or message a session, and
 
 ## Topology and routing readiness
 
-- A Story belongs to one node. Do not assume one Story can coordinate sessions on multiple nodes; split by node or use direct sessions and report the limitation.
+- A Story belongs to one node. Do not assume one Story can coordinate sessions on multiple nodes; split the work into separate Stories per node and report the limitation.
 - Before dispatch, confirm the target instance is online and healthy, the required project and working directory are accessible, and the Agent and model satisfy the task.
 - Check permissions, existing context, and write isolation. Do not run concurrent writers in the same worktree; allocate separate worktrees when needed.
-- Prefer an existing session that owns the relevant context, then resume or fork as appropriate. Create a new session when the goal or environment is independent.
+- Prefer an existing session that owns the relevant context, then resume or fork as appropriate. Create a new session under the Story when the goal or environment is independent.
 - If no suitable instance or session exists, explain the exact blocker. Start or create platform resources only within the user's authorization; never deliver project work to the wrong environment just to proceed.
 
 Follow the `taskhandoff` skill for feature-specific command workflows and `references/orchestration.md` for routing decisions. Do not duplicate or contradict their safety and lifecycle rules.

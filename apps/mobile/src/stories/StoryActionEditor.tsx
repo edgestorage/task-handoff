@@ -317,6 +317,7 @@ export function StoryActionComposer({ disabled = false, embedded = false, onSubm
     workspaceLoading={workspaceLoading}
     workspaceMode={workspaceMatchesSelection ? effectiveWorkspaceState.mode : 'current-folder'}
     workspaceModeLocked={Boolean(assistantSnapshot)}
+    onAddCamera={() => undefined}
     onAddFile={() => undefined}
     onAddImage={() => undefined}
     onAgentChange={(nextAgent) => {

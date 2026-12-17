@@ -23,6 +23,7 @@ type PermissionOption = {
 type AttachmentMenuProps = {
   title: string;
   cancelLabel: string;
+  cameraLabel: string;
   imageLabel: string;
   fileLabel: string;
   runtimeFileLabel: string;
@@ -30,6 +31,7 @@ type AttachmentMenuProps = {
   fileDisabled: boolean;
   runtimeFileDisabled: boolean;
   children: Trigger;
+  onAddCamera(): void;
   onAddImage(): void;
   onAddFile(): void;
   onAddRuntimeFile(): void;
@@ -40,6 +42,7 @@ export function AttachmentMenu(props: AttachmentMenuProps) {
   const allDisabled = props.imageDisabled && props.fileDisabled && props.runtimeFileDisabled;
   return <Host colorScheme={dark ? 'dark' : 'light'} ignoreSafeArea="all" matchContents seedColor={colors.primary}>
     <Menu label={<RNHostView matchContents>{props.children()}</RNHostView>} modifiers={[disabledModifier(allDisabled)]}>
+      <Button label={props.cameraLabel} systemImage="camera" modifiers={[disabledModifier(props.imageDisabled)]} onPress={props.onAddCamera} />
       <Button label={props.imageLabel} systemImage="photo" modifiers={[disabledModifier(props.imageDisabled)]} onPress={props.onAddImage} />
       <Button label={props.fileLabel} systemImage="paperclip" modifiers={[disabledModifier(props.fileDisabled)]} onPress={props.onAddFile} />
       <Button label={props.runtimeFileLabel} systemImage="folder" modifiers={[disabledModifier(props.runtimeFileDisabled)]} onPress={props.onAddRuntimeFile} />

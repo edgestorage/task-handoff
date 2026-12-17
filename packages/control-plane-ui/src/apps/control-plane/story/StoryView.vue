@@ -2726,7 +2726,7 @@ onBeforeUnmount(() => {
 .story-tree-story > .story-tree-node-name { opacity:1; background:linear-gradient(90deg,transparent,var(--story-tree-row-bg) 18px); }
 .story-tree-story-row:hover .story-tree-node-name,.story-tree-story-row:focus-within .story-tree-node-name { opacity:0; }
 .story-tree-archived .story-tree-node-name { right:68px; color:var(--story-tree-archived-foreground); }
-.story-tree-item-unread > .story-tree-item-hint { right:24px; }
+.story-tree-item-unread > .story-tree-item-hint { right:18px; padding-right:6px; }
 .story-tree-add { display:grid; grid:1fr/1fr; width:18px; height:18px; place-items:center; border:0; border-radius:4px; background:transparent; color:var(--text-muted); cursor:pointer; padding:0; }
 .story-tree-story-add { position:absolute; z-index:2; isolation:isolate; top:50%; right:6px; width:24px; height:24px; background:var(--story-tree-row-bg); transform:translateY(-50%); opacity:0; pointer-events:none; transition:opacity 120ms ease; }
 .story-tree-story-add::before { position:absolute; z-index:-1; inset:0 100% 0 -18px; background:linear-gradient(90deg,transparent,var(--story-tree-row-bg)); pointer-events:none; content:""; }

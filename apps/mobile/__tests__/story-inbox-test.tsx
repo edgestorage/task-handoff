@@ -1,4 +1,5 @@
 import { act, fireEvent, render, waitFor, within } from '@testing-library/react-native';
+import { getAnimatedStyle } from 'react-native-reanimated';
 import { StyleSheet } from 'react-native';
 import { ControlPlaneAiSessionsSchema } from '@task-handoff/control-plane-client';
 import { ASSISTANT_STORY_TITLE } from '@task-handoff/protocol/assistant-stories';
@@ -11,6 +12,7 @@ import { useMobileControlPlaneRuntime, type MobileControlPlaneDomain } from '../
 import { useActiveDirectories } from '../src/directories/use-directories';
 import { isMobileFeatureEnabled } from '../src/platform/build-variant';
 import { useStoryNodeFilter } from '../src/stories/use-story-node-filter';
+import { toggleExpandedStoryKey } from '../src/stories/story-expansion-preferences';
 import { updateStoryViewPreferences } from '../src/stories/story-view-preferences';
 
 jest.mock('../src/control-plane/use-mobile-control-plane-runtime', () => { const useMobileControlPlaneRuntime = jest.fn(); return { useMobileControlPlaneRuntime, useOptionalMobileControlPlaneRuntime: useMobileControlPlaneRuntime }; });
@@ -539,7 +541,7 @@ describe('<StoryInbox />', () => {
     await screen.unmount();
   });
 
-  test('commits a Story drag without replaying the reorder animation', async () => {
+  test('commits a Story drag immediately in manual order', async () => {
     const alpha: Story = {
       id: 'story-a', ownerNodeId: 'node-a', title: 'Alpha', actions: [], documents: [],
       createdAt: '2026-09-04T00:00:00.000Z', updatedAt: '2026-09-04T00:00:00.000Z',
@@ -563,16 +565,12 @@ describe('<StoryInbox />', () => {
     });
 
     expect(screen.getAllByTestId(/^story-row-/).map((row) => row.props.testID)).toEqual(['story-row-node-a:story-a', 'story-row-node-a:story-b']);
-    expect(screen.getByTestId('story-row-node-a:story-b').props.layout).toBeDefined();
 
     try {
       await act(async () => { handle.props.onDragEnd(); });
 
       await waitFor(() => expect(screen.getAllByTestId(/^story-row-/).map((row) => row.props.testID)).toEqual(['story-row-node-a:story-b', 'story-row-node-a:story-a']));
-      expect(screen.getByTestId('story-row-node-a:story-a').props.layout).toBeUndefined();
-      expect(screen.getByTestId('story-row-node-a:story-b').props.layout).toBeUndefined();
-      await waitFor(() => expect(screen.getByTestId('story-row-node-a:story-a').props.layout).toBeDefined());
-      expect(screen.getByTestId('story-row-node-a:story-b').props.layout).toBeDefined();
+      expect(screen.getAllByTestId(/^story-row-/).map((row) => row.props.testID)).toEqual(['story-row-node-a:story-b', 'story-row-node-a:story-a']);
     } finally {
       await screen.unmount();
     }
@@ -636,6 +634,39 @@ describe('<StoryInbox />', () => {
       await waitFor(() => expect(reopened.queryByText('Plan')).toBeNull());
     } finally {
       await reopened.unmount();
+    }
+  });
+
+  test('tracks the measured height of a default-expanded Story without clipping', async () => {
+    const story: Story = {
+      id: 'story-expanded', ownerNodeId: 'node-a', title: 'Expanded', actions: [],
+      documents: [{ title: 'Plan', storyPath: 'plan.md', revision: 'r1' }],
+      createdAt: '2026-09-04T00:00:00.000Z', updatedAt: '2026-09-04T00:00:00.000Z',
+    };
+    mockRuntime.mockReturnValue({ api: { stories: { list: jest.fn().mockResolvedValue({ stories: [story], unavailableNodeIds: [] }) } } } as unknown as ReturnType<typeof useMobileControlPlaneRuntime>);
+    mockDirectories.mockReturnValue({ state: {
+      nodes: [{ id: 'node-a', name: 'Node A', status: 'online', health: 'ok' }],
+      instances: [],
+    } } as unknown as ReturnType<typeof useActiveDirectories>);
+    mockSessions.mockReturnValue(ControlPlaneAiSessionsSchema.parse({ updatedAt: '2026-09-04T00:00:00.000Z', instances: [] }));
+    const inbox = <StoryInbox onEdit={jest.fn()} onNewSession={jest.fn()} onOpen={jest.fn()} onOpenDocument={jest.fn()} onOpenSession={jest.fn()} />;
+    await toggleExpandedStoryKey('node-a:story-expanded');
+    try {
+      const screen = await render(inbox);
+      await waitFor(() => expect(screen.getByText('Plan')).toBeTruthy());
+      const content = screen.getByTestId('story-children-node-a:story-expanded-content');
+      const height = () => getAnimatedStyle(screen.getByTestId('story-children-node-a:story-expanded')).height;
+
+      await fireEvent(content, 'layout', { nativeEvent: { layout: { x: 0, y: 0, width: 320, height: 130 } } });
+      await screen.rerender(inbox);
+      expect(height()).toBe(130);
+
+      await fireEvent(content, 'layout', { nativeEvent: { layout: { x: 0, y: 0, width: 320, height: 174 } } });
+      await screen.rerender(inbox);
+      expect(height()).toBe(174);
+      await screen.unmount();
+    } finally {
+      await toggleExpandedStoryKey('node-a:story-expanded');
     }
   });
 

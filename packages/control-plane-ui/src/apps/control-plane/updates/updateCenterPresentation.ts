@@ -93,3 +93,13 @@ export function updateIndicator(summary: UpdateCenterSummary | undefined, deskto
     percent: active === 1 ? local.active ? local.percent : summary?.firstActive?.task?.percent : undefined,
   };
 }
+
+export function updateIndicatorDisplay(
+  indicator: ReturnType<typeof updateIndicator>,
+  unreadAvailable: number,
+) {
+  return {
+    visible: indicator.active > 0 || indicator.available > 0,
+    dot: indicator.active === 0 && (indicator.local.ready || unreadAvailable > 0),
+  };
+}

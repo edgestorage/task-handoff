@@ -39,6 +39,7 @@ export type SessionComposerProps = {
   sessionBusy?: boolean;
   value: string;
   onAction(): void;
+  onAddCamera(): void;
   onAddFile(): void;
   onAddImage(): void;
   onAddRuntimeFile(): void;

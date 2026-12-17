@@ -17,7 +17,7 @@ AI 会话是在某个实例、固定工作目录中执行的一次 Agent 任务�
 - worktree 必须位于实例授权目录内。托管 worktree 由 TaskHandoff 创建，删除前要求它是非主工作树、无修改、未锁定，且没有活跃的 AI 或应用会话。
 - 列表与详情：`ai-session list [--instance <id>] --json`、`ai-session show <instanceId> <sessionId> --json`。
 - 读具体回合：`ai-session turns` → `ai-session turn` / `ai-session turn-timeline`；整体时间线用 `ai-session timeline`。优先读需要的回合，不要一次性拉全量历史。
-- 部分读取支持 `--revision`，命中时返回 not-modified，可用于轮询。
+- 部分读取支持 `--revision`，命中时返回 not-modified；用于按需增量读取或事件后的校验，不要据此持续轮询。
 
 ## 写操作
 

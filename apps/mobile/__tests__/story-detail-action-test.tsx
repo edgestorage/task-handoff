@@ -123,6 +123,51 @@ test('Story history loads on demand from owner instances and opens the archived 
   expect(screen.getByText('No linked AI Sessions')).toBeTruthy();
 });
 
+test('Story history skips offline instances and ignores directory heartbeat updates', async () => {
+  const offlineInstance = { ...instance, id: 'instance-offline', name: 'Offline Instance', connectionStatus: 'offline' as const };
+  const ownerNode = { id: story.ownerNodeId, name: 'Owner node', status: 'online' };
+  const archived = (id: string, title: string) => AiSessionHistoryItemSchema.parse({
+    id, title, storyId: story.id, agent: 'codex', creationSource: 'ai-session', providerSessionId: id,
+    cwd: '/workspace', lastActiveAt: '2026-09-05T00:00:00.000Z', archivedAt: '2026-09-05T00:01:00.000Z',
+  });
+  const history = jest.fn(async (instanceId: string) => ({
+    items: instanceId === offlineInstance.id
+      ? [archived('archived-offline', 'Recovered offline history')]
+      : [archived('archived-online', 'Online history')],
+  }));
+  mockRuntime.mockReturnValue({ api: {
+    aiSessions: { history },
+    stories: { get: jest.fn().mockResolvedValue(story), listAutomations: jest.fn().mockResolvedValue({ automations: [] }) },
+  } } as unknown as ReturnType<typeof useMobileControlPlaneRuntime>);
+  const directory = (instances: unknown[]) => ({ controlPlaneId: 'cp-1', state: { instances, nodes: [ownerNode] } } as unknown as ReturnType<typeof useActiveDirectories>);
+  mockDirectories.mockReturnValue(directory([instance, offlineInstance]));
+  mockSessions.mockReturnValue(undefined);
+
+  const screen = await render(<StoryDetail nodeId={story.ownerNodeId} onOpenSession={jest.fn()} storyId={story.id} />);
+  await screen.findByText('No linked AI Sessions');
+  await fireEvent.press(screen.getByRole('tab', { name: 'Session History' }));
+
+  expect(await screen.findByText('Online history')).toBeTruthy();
+  expect(history.mock.calls.map(([instanceId]) => instanceId)).toEqual([instance.id]);
+  expect(screen.queryByText('Some session history could not be loaded.')).toBeNull();
+
+  mockDirectories.mockReturnValue(directory([
+    { ...instance, observedAt: '2026-09-05T00:00:20.000Z', lastHeartbeatAt: '2026-09-05T00:00:20.000Z' },
+    { ...offlineInstance, observedAt: '2026-09-05T00:00:20.000Z', lastHeartbeatAt: '2026-09-05T00:00:20.000Z' },
+  ]));
+  await screen.rerender(<StoryDetail nodeId={story.ownerNodeId} onOpenSession={jest.fn()} storyId={story.id} />);
+  expect(history).toHaveBeenCalledTimes(1);
+
+  mockDirectories.mockReturnValue(directory([
+    { ...instance, observedAt: '2026-09-05T00:00:30.000Z', lastHeartbeatAt: '2026-09-05T00:00:30.000Z' },
+    { ...offlineInstance, connectionStatus: 'online', observedAt: '2026-09-05T00:00:30.000Z', lastHeartbeatAt: '2026-09-05T00:00:30.000Z' },
+  ]));
+  await screen.rerender(<StoryDetail nodeId={story.ownerNodeId} onOpenSession={jest.fn()} storyId={story.id} />);
+
+  expect(await screen.findByText('Recovered offline history')).toBeTruthy();
+  expect(history.mock.calls.map(([instanceId]) => instanceId)).toEqual([instance.id, instance.id, offlineInstance.id]);
+});
+
 test('a failed Story detail recovers on its owner node event without reopening the screen', async () => {
   let domain!: MobileControlPlaneDomain;
   const get = jest.fn().mockRejectedValueOnce(new Error('Node unavailable')).mockResolvedValue(story);
