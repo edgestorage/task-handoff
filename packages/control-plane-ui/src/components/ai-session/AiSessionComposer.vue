@@ -10,7 +10,7 @@ import { PopoverAnchor } from "reka-ui";
 import type { AiSessionCommandInput, AiSessionPermissionMode, AiSessionReference } from "@task-handoff/protocol/ai-sessions";
 import type { AiSessionModelSelection, AiSessionNextInputSuggestion, AiSessionNextInputSuggestionError, AiSessionReasoningEffort } from "@task-handoff/protocol/ai-sessions";
 import type { AiSessionModelGroup } from "@task-handoff/control-plane-client";
-import type { SessionTrigger } from "@task-handoff/protocol/triggers";
+import type { SessionTriggerView } from "@task-handoff/protocol/triggers";
 import type { ControlPlaneTriggerTemplate } from "../../api/types";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger } from "../ui/dropdown-menu";
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger } from "../ui/context-menu";
@@ -100,7 +100,7 @@ const props = defineProps<{
   nextInputSuggestion?: AiSessionNextInputSuggestion;
   nextInputSuggestionError?: AiSessionNextInputSuggestionError;
   suggestionKey?: string;
-  sessionTriggers?: SessionTrigger[];
+  sessionTriggers?: SessionTriggerView[];
   sessionTriggerTemplates?: ControlPlaneTriggerTemplate[];
   sessionTriggersBusy?: boolean;
   sessionTriggersCanMutate?: boolean;

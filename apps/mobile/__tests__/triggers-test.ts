@@ -1,5 +1,5 @@
 import type { ControlPlaneClient } from '@task-handoff/control-plane-client';
-import { ControlPlaneTriggerTemplateInputSchema, ControlPlaneTriggerTemplateSchema, SessionTriggerSchema, type ControlPlaneTriggers } from '@task-handoff/protocol/triggers';
+import { ControlPlaneTriggerTemplateInputSchema, ControlPlaneTriggerTemplateSchema, SessionTriggerSchema, SessionTriggerViewSchema, type ControlPlaneTriggers } from '@task-handoff/protocol/triggers';
 
 import { MobileTriggerController } from '../src/triggers/controller';
 import { mobileTriggerDirectory } from '../src/triggers/directory';
@@ -27,6 +27,22 @@ function sessionTrigger(id: string, name = id) {
     createdAt: timestamp,
     updatedAt: timestamp,
   });
+}
+
+function scriptSessionTrigger(
+  id: string,
+  scriptRuntime: { revision: number; status: 'starting' | 'running' | 'stopped' | 'error'; lastOutputLine?: string },
+) {
+  return SessionTriggerViewSchema.parse({
+    ...sessionTrigger(id),
+    source: { type: 'script', path: 'scripts/check.sh', args: [], runWithInstance: true },
+    scriptRuntime,
+  });
+}
+
+async function settle() {
+  await new Promise((resolve) => setImmediate(resolve));
+  await new Promise((resolve) => setImmediate(resolve));
 }
 
 function template(id: string, source: unknown = { type: 'schedule', scheduleKind: 'interval', intervalMs: 60_000 }) {
@@ -258,6 +274,183 @@ describe('mobile triggers', () => {
     ]);
     controller.closeSession('instance-a', 'session-a');
     expect(store.sessionState('cp-session', 'instance-a', 'session-a').projection).toBeUndefined();
+    controller.stop();
+  });
+
+  test('applies contiguous script runtime events and ignores stale revisions', async () => {
+    const calls: unknown[][] = [];
+    const client = {
+      auth: { session: async () => ({ mode: 'disabled', enabled: false, requiresBootstrap: false, authenticated: true }) },
+      triggers: {
+        list: async () => emptySnapshot(),
+        listTemplates: async () => ({ updatedAt: timestamp, templates: [] }),
+        listSessionTriggers: async (instanceId: string, sessionId: string) => {
+          calls.push(['snapshot', instanceId, sessionId]);
+          return {
+            revision: 3,
+            sessionId,
+            triggers: [scriptSessionTrigger('stg_script', { revision: 1, status: 'starting' })],
+          };
+        },
+      },
+    } as unknown as ControlPlaneClient;
+    const store = new MobileTriggerStore();
+    const controller = new MobileTriggerController('cp-script-runtime', client, store);
+    await controller.start();
+    controller.openSession('instance-a', 'session-a');
+    await settle();
+
+    controller.applyEvent({
+      type: 'trigger.script-runtime.changed',
+      topic: 'triggers',
+      payload: {
+        instanceId: 'instance-a',
+        sessionId: 'session-a',
+        sessionTriggerId: 'stg_script',
+        scriptRuntime: { revision: 2, status: 'running', lastOutputLine: 'watching files' },
+      },
+    });
+    expect(store.sessionTriggers('cp-script-runtime', 'instance-a', 'session-a')[0].scriptRuntime).toEqual({
+      revision: 2,
+      status: 'running',
+      lastOutputLine: 'watching files',
+    });
+
+    controller.applyEvent({
+      type: 'trigger.script-runtime.changed',
+      topic: 'triggers',
+      payload: {
+        instanceId: 'instance-a',
+        sessionId: 'session-a',
+        sessionTriggerId: 'stg_script',
+        scriptRuntime: { revision: 2, status: 'error', lastOutputLine: 'stale' },
+      },
+    });
+    expect(store.sessionTriggers('cp-script-runtime', 'instance-a', 'session-a')[0].scriptRuntime).toEqual({
+      revision: 2,
+      status: 'running',
+      lastOutputLine: 'watching files',
+    });
+    expect(calls).toEqual([['snapshot', 'instance-a', 'session-a']]);
+    controller.stop();
+  });
+
+  test('recovers a watched session when a script runtime revision skips ahead', async () => {
+    const calls: unknown[][] = [];
+    const snapshots = [
+      { revision: 3, triggers: [scriptSessionTrigger('stg_script', { revision: 1, status: 'starting' })] },
+      { revision: 3, triggers: [scriptSessionTrigger('stg_script', { revision: 4, status: 'stopped', lastOutputLine: 'final line' })] },
+    ];
+    let snapshotIndex = 0;
+    const client = {
+      auth: { session: async () => ({ mode: 'disabled', enabled: false, requiresBootstrap: false, authenticated: true }) },
+      triggers: {
+        list: async () => emptySnapshot(),
+        listTemplates: async () => ({ updatedAt: timestamp, templates: [] }),
+        listSessionTriggers: async (instanceId: string, sessionId: string) => {
+          calls.push(['snapshot', instanceId, sessionId]);
+          const snapshot = snapshots[Math.min(snapshotIndex, snapshots.length - 1)];
+          snapshotIndex += 1;
+          return { ...snapshot, sessionId };
+        },
+      },
+    } as unknown as ControlPlaneClient;
+    const store = new MobileTriggerStore();
+    const controller = new MobileTriggerController('cp-script-gap', client, store);
+    await controller.start();
+    controller.openSession('instance-a', 'session-a');
+    await settle();
+
+    controller.applyEvent({
+      type: 'trigger.script-runtime.changed',
+      topic: 'triggers',
+      payload: {
+        instanceId: 'instance-a',
+        sessionId: 'session-a',
+        sessionTriggerId: 'stg_script',
+        scriptRuntime: { revision: 4, status: 'stopped', lastOutputLine: 'final line' },
+      },
+    });
+    await settle();
+
+    expect(calls).toEqual([
+      ['snapshot', 'instance-a', 'session-a'],
+      ['snapshot', 'instance-a', 'session-a'],
+    ]);
+    expect(store.sessionTriggers('cp-script-gap', 'instance-a', 'session-a')[0].scriptRuntime).toEqual({
+      revision: 4,
+      status: 'stopped',
+      lastOutputLine: 'final line',
+    });
+    controller.stop();
+  });
+
+  test('recovers watched sessions only after an instance process incarnation changes', async () => {
+    const calls: unknown[][] = [];
+    const snapshots = [
+      { revision: 1, sessionId: 'session-a', triggers: [sessionTrigger('stg_a')] },
+      { revision: 1, sessionId: 'session-b', triggers: [sessionTrigger('stg_b')] },
+      { revision: 2, sessionId: 'session-a', triggers: [sessionTrigger('stg_a', 'Recovered')] },
+    ];
+    let snapshotIndex = 0;
+    const client = {
+      auth: { session: async () => ({ mode: 'disabled', enabled: false, requiresBootstrap: false, authenticated: true }) },
+      triggers: {
+        list: async () => emptySnapshot(),
+        listTemplates: async () => ({ updatedAt: timestamp, templates: [] }),
+        listSessionTriggers: async (instanceId: string, sessionId: string) => {
+          calls.push(['snapshot', instanceId, sessionId]);
+          const snapshot = snapshots[Math.min(snapshotIndex, snapshots.length - 1)];
+          snapshotIndex += 1;
+          return snapshot;
+        },
+      },
+    } as unknown as ControlPlaneClient;
+    const store = new MobileTriggerStore();
+    const controller = new MobileTriggerController('cp-incarnation', client, store);
+    await controller.start();
+    controller.openSession('instance-a', 'session-a');
+    controller.openSession('instance-b', 'session-b');
+    await settle();
+    expect(calls).toHaveLength(2);
+
+    const lifecycle = (revision: number, processIncarnationId?: string) => ({
+      type: 'instance.lifecycle.snapshot',
+      topic: 'instances',
+      scope: { instanceId: 'instance-a' },
+      payload: {
+        instanceId: 'instance-a',
+        ...(processIncarnationId ? { processIncarnationId } : {}),
+        revision,
+        updatedAt: timestamp,
+        status: 'running',
+        health: 'ok',
+        connectionStatus: 'online',
+        ready: true,
+      },
+    });
+
+    expect(controller.applyEvent(lifecycle(1, 'incarnation-1'))).toBe(true);
+    await settle();
+    expect(calls).toHaveLength(2);
+
+    expect(controller.applyEvent(lifecycle(2, 'incarnation-1'))).toBe(true);
+    await settle();
+    expect(calls).toHaveLength(2);
+
+    expect(controller.applyEvent(lifecycle(3))).toBe(true);
+    await settle();
+    expect(calls).toHaveLength(2);
+
+    expect(controller.applyEvent(lifecycle(4, 'incarnation-2'))).toBe(true);
+    await settle();
+    expect(calls).toEqual([
+      ['snapshot', 'instance-a', 'session-a'],
+      ['snapshot', 'instance-b', 'session-b'],
+      ['snapshot', 'instance-a', 'session-a'],
+    ]);
+    expect(store.sessionTriggers('cp-incarnation', 'instance-a', 'session-a')[0].name).toBe('Recovered');
+    expect(store.sessionTriggers('cp-incarnation', 'instance-b', 'session-b')[0].name).toBe('stg_b');
     controller.stop();
   });
 

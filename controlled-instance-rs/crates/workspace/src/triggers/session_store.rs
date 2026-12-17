@@ -8,12 +8,13 @@ use controlled_instance_protocol::{
     SessionTriggerPropagationItemResult, SessionTriggerPropagationResult,
     SessionTriggerRequestReceipt, SessionTriggerRun, SessionTriggerRunStatus,
     SessionTriggerSnapshot, SessionTriggerSourceReceipt, SessionTriggerState,
-    SessionTriggerUpdateInput, TriggerAction, TriggerDelivery, TriggerDeliveryState,
-    TriggerDeployment, TriggerDeploymentOrigin, TriggerEventType, TriggerIndex, TriggerPolicy,
-    TriggerPolicyInput, TriggerRun, TriggerRunStatus, TriggerRuntimeState, TriggerRuntimeStatus,
-    TriggerScheduleKind, TriggerSource, TriggerSourceRef, TriggerSourceV2, TriggerTemplate,
-    TriggerTemplateInput, TriggerTemplateMutationResult, TriggerTemplateRef,
-    TriggerTemplateSnapshot, TriggerV2Index, TriggerWhenBusy, MAX_TRIGGER_RECENT_RUNS,
+    SessionTriggerUpdateInput, SessionTriggerView, TriggerAction, TriggerDelivery,
+    TriggerDeliveryState, TriggerDeployment, TriggerDeploymentOrigin, TriggerEventType,
+    TriggerIndex, TriggerPolicy, TriggerPolicyInput, TriggerRun, TriggerRunStatus,
+    TriggerRuntimeState, TriggerRuntimeStatus, TriggerScheduleKind, TriggerSource,
+    TriggerSourceRef, TriggerSourceV2, TriggerTemplate, TriggerTemplateInput,
+    TriggerTemplateMutationResult, TriggerTemplateRef, TriggerTemplateSnapshot, TriggerV2Index,
+    TriggerWhenBusy, MAX_TRIGGER_RECENT_RUNS,
 };
 use sha2::{Digest, Sha256};
 use std::{
@@ -121,6 +122,13 @@ struct CachedTriggerIndex {
     modified: Option<SystemTime>,
     len: u64,
     index: TriggerV2Index,
+}
+
+fn session_trigger_view(trigger: SessionTrigger) -> SessionTriggerView {
+    SessionTriggerView {
+        trigger,
+        script_runtime: None,
+    }
 }
 
 #[derive(Clone)]
@@ -269,6 +277,7 @@ impl SessionTriggerStore {
                 .session_triggers
                 .into_iter()
                 .filter(|trigger| trigger.target.ai_session_id == session_id)
+                .map(session_trigger_view)
                 .collect(),
         })
     }
@@ -290,6 +299,7 @@ impl SessionTriggerStore {
                 .iter()
                 .filter(|trigger| trigger.target.ai_session_id == session_id)
                 .cloned()
+                .map(session_trigger_view)
                 .collect(),
             removed_session_trigger_ids: Vec::new(),
         };
@@ -339,7 +349,7 @@ impl SessionTriggerStore {
                 .find(|trigger| trigger.session_trigger_id == session_trigger_id)
             {
                 if trigger.target.ai_session_id == session_id {
-                    upserts.push(trigger.clone());
+                    upserts.push(session_trigger_view(trigger.clone()));
                 }
             }
         }
@@ -2409,7 +2419,7 @@ mod tests {
             delta
                 .upserts
                 .iter()
-                .map(|trigger| trigger.session_trigger_id.as_str())
+                .map(|trigger| trigger.trigger.session_trigger_id.as_str())
                 .collect::<Vec<_>>(),
             vec![applied.session_trigger_id.as_str()]
         );
@@ -2439,7 +2449,7 @@ mod tests {
             recovery
                 .upserts
                 .iter()
-                .map(|trigger| trigger.session_trigger_id.as_str())
+                .map(|trigger| trigger.trigger.session_trigger_id.as_str())
                 .collect::<Vec<_>>(),
             vec![applied.session_trigger_id.as_str()]
         );

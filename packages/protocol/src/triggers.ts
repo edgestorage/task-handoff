@@ -126,6 +126,7 @@ export const TriggerCapabilitiesSchema = z.object({
   messageEvents: z.boolean().default(false),
   script: z.boolean().default(false),
   scriptRunWithInstance: z.boolean().optional(),
+  scriptRuntime: z.boolean().default(false),
   templatePropagation: z.boolean().default(false),
   crossInstance: z.boolean().default(false),
   revisionedEvents: z.boolean().default(false),
@@ -330,6 +331,26 @@ export const SessionTriggerSchema = z.object({
   updatedAt: DateTimeStringSchema,
 }).strip();
 
+export const ScriptTriggerRuntimeStatusSchema = z.enum([
+  "starting",
+  "running",
+  "stopped",
+  "error",
+]);
+
+export const ScriptTriggerRuntimeSchema = z.object({
+  revision: z.number().int().min(0).default(0),
+  status: ScriptTriggerRuntimeStatusSchema,
+  lastOutputLine: NonEmptyTrimmedTextSchema.max(500).optional(),
+}).strip();
+
+// Read-only session trigger projection returned by snapshots and deltas. Script
+// runtime state is owned by the controlled instance process table and is never
+// persisted into the SessionTrigger record.
+export const SessionTriggerViewSchema = SessionTriggerSchema.extend({
+  scriptRuntime: ScriptTriggerRuntimeSchema.optional(),
+}).strip();
+
 export const TriggerDeploymentSchema = z.object({
   configHash: TrimmedTextSchema.min(8).max(80),
   deploymentId: NonEmptyTrimmedTextSchema.max(240).optional(),
@@ -438,7 +459,7 @@ export const TriggerV2IndexSchema = z.object({
 export const SessionTriggerSnapshotSchema = z.object({
   revision: z.number().int().min(0).default(0),
   sessionId: NonEmptyTrimmedTextSchema.max(160),
-  triggers: z.array(SessionTriggerSchema).default([]),
+  triggers: z.array(SessionTriggerViewSchema).default([]),
 }).strip();
 
 export const SessionTriggerDeltaSchema = z.object({
@@ -446,7 +467,7 @@ export const SessionTriggerDeltaSchema = z.object({
   sessionId: NonEmptyTrimmedTextSchema.max(160),
   sinceRevision: z.number().int().min(0),
   syncRequired: z.boolean().default(false),
-  upserts: z.array(SessionTriggerSchema).default([]),
+  upserts: z.array(SessionTriggerViewSchema).default([]),
   removedSessionTriggerIds: z.array(NonEmptyTrimmedTextSchema.max(160)).default([]),
 }).strip();
 
@@ -631,6 +652,13 @@ export const TriggerRunChangedEventSchema = z.object({
   revision: z.number().int().min(0),
   status: z.enum(["reserved", "running", "completed", "failed", "skipped", "unknown"]),
   deliveryState: TriggerDeliveryStateSchema.optional(),
+}).strip();
+
+export const TriggerScriptRuntimeChangedEventSchema = z.object({
+  instanceId: NonEmptyTrimmedTextSchema.max(160),
+  sessionId: NonEmptyTrimmedTextSchema.max(160),
+  sessionTriggerId: NonEmptyTrimmedTextSchema.max(160),
+  scriptRuntime: ScriptTriggerRuntimeSchema,
 }).strip();
 
 export const TriggerIndexSchema = z.object({
@@ -825,6 +853,9 @@ export type TriggerPresenceSnapshot = z.infer<typeof TriggerPresenceSnapshotSche
 export type TriggerPresenceDelta = z.infer<typeof TriggerPresenceDeltaSchema>;
 export type TriggerChangedEvent = z.infer<typeof TriggerChangedEventSchema>;
 export type SessionTrigger = z.infer<typeof SessionTriggerSchema>;
+export type ScriptTriggerRuntimeStatus = z.infer<typeof ScriptTriggerRuntimeStatusSchema>;
+export type ScriptTriggerRuntime = z.infer<typeof ScriptTriggerRuntimeSchema>;
+export type SessionTriggerView = z.infer<typeof SessionTriggerViewSchema>;
 export type SessionTriggerRun = z.infer<typeof SessionTriggerRunSchema>;
 export type SessionTriggerRequestReceipt = z.infer<typeof SessionTriggerRequestReceiptSchema>;
 export type SessionTriggerSourceReceipt = z.infer<typeof SessionTriggerSourceReceiptSchema>;
@@ -836,6 +867,7 @@ export type SessionTriggerDelta = z.infer<typeof SessionTriggerDeltaSchema>;
 export type TriggerTemplateChangedEvent = z.infer<typeof TriggerTemplateChangedEventSchema>;
 export type TriggerSessionChangedEvent = z.infer<typeof TriggerSessionChangedEventSchema>;
 export type TriggerRunChangedEvent = z.infer<typeof TriggerRunChangedEventSchema>;
+export type TriggerScriptRuntimeChangedEvent = z.infer<typeof TriggerScriptRuntimeChangedEventSchema>;
 export type TriggerTemplateInput = z.infer<typeof TriggerTemplateInputSchema>;
 export type SessionTriggerCreateInput = z.infer<typeof SessionTriggerCreateInputSchema>;
 export type SessionTriggerApplyTemplateInput = z.infer<typeof SessionTriggerApplyTemplateInputSchema>;

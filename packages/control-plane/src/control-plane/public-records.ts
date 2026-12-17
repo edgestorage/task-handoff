@@ -112,6 +112,7 @@ export function publicInstanceDirectory(item: InstanceBoardResult["items"][numbe
   });
   return ControlPlaneInstanceDirectoryEntrySchema.parse({
     id: item.id,
+    processIncarnationId: item.processIncarnationId,
     name: item.name,
     nodeId: item.nodeId,
     status: item.status,

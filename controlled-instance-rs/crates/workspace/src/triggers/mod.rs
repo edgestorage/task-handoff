@@ -4,6 +4,7 @@ mod matcher;
 mod schedule;
 mod scheduler;
 mod script_runner;
+mod script_runtime;
 mod script_source;
 mod session_store;
 mod store;
@@ -23,9 +24,11 @@ pub use scheduler::{
     QueuedExecution, Scheduler, SchedulerSkipReason, SubmitDecision, MAX_QUEUED_PER_TRIGGER,
 };
 pub use script_runner::{
-    run_script_source, script_outcome_summary, ScriptCancellation, ScriptRunError,
-    ScriptRunOutcome, DEFAULT_SCRIPT_MAX_OUTPUT_BYTES, DEFAULT_SCRIPT_TIMEOUT_MS,
+    run_script_source, run_script_source_with_hooks, script_outcome_summary, ScriptCancellation,
+    ScriptOutputLine, ScriptOutputStream, ScriptRunError, ScriptRunHooks, ScriptRunOutcome,
+    DEFAULT_SCRIPT_MAX_OUTPUT_BYTES, DEFAULT_SCRIPT_TIMEOUT_MS,
 };
+pub use script_runtime::{ScriptRuntimePublisher, ScriptRuntimeTracker};
 pub use script_source::{
     normalize_script_source, normalize_stored_source, resolve_script_path, workspace_root_from_env,
     ScriptSourceError,

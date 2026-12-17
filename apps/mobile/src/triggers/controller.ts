@@ -1,14 +1,23 @@
 import type { ControlPlaneClient } from '@task-handoff/control-plane-client';
-import { applySessionTriggerDelta, parseSessionTriggerRuntimeEvent, sessionTriggerProjection } from '@task-handoff/control-plane-client';
+import {
+  applyScriptTriggerRuntimeEvent,
+  applySessionTriggerDelta,
+  parseSessionTriggerRuntimeEvent,
+  scriptTriggerRuntimeRevisionGap,
+  sessionTriggerProjection,
+} from '@task-handoff/control-plane-client';
 import {
   type ControlPlaneTriggerTemplate,
   type ControlPlaneTriggerTemplateInput,
   type SessionTriggerApplyTemplateInput,
   type SessionTriggerCreateInput,
   type SessionTriggerRunRequest,
+  type TriggerScriptRuntimeChangedEvent,
   type TriggerPresenceSnapshot,
   type SessionTriggerUpdateInput,
 } from '@task-handoff/protocol/triggers';
+import { ControlPlaneInstanceLifecycleDirectoryEventSchema } from '@task-handoff/protocol/control-plane-directory';
+import { safeParseResponse } from '@task-handoff/protocol/response-validation';
 
 import type { MobileControlPlaneEvent } from '../control-plane/transport';
 import { MobileControlPlaneTransportError } from '../control-plane/transport';
@@ -22,6 +31,7 @@ export class MobileTriggerController {
   private signal?: AbortSignal;
   private readonly generation: number;
   private readonly sessions = new Map<string, SessionWatch>();
+  private readonly instanceProcessIncarnations = new Map<string, string>();
 
   constructor(private readonly controlPlaneId: string, private readonly client: ControlPlaneClient, private readonly store: MobileTriggerStore) {
     this.generation = store.generation(controlPlaneId);
@@ -81,6 +91,12 @@ export class MobileTriggerController {
   }
 
   applyEvent(event: MobileControlPlaneEvent) {
+    if (event.topic === 'instances' && event.type === 'instance.lifecycle.snapshot') {
+      const snapshot = safeParseResponse(ControlPlaneInstanceLifecycleDirectoryEventSchema, event.payload);
+      if (!snapshot.success || event.scope?.instanceId !== snapshot.data.instanceId) return false;
+      this.observeInstanceProcessIncarnation(snapshot.data.instanceId, snapshot.data.processIncarnationId);
+      return true;
+    }
     if (event.topic !== 'triggers') return false;
     const runtimeEvent = parseSessionTriggerRuntimeEvent(event.payload);
     if (runtimeEvent) {
@@ -91,6 +107,12 @@ export class MobileTriggerController {
           active: runtimeEvent.payload.sessionActive,
           revision: runtimeEvent.payload.revision,
         });
+      }
+      if (runtimeEvent.kind === 'script-runtime') {
+        const payload = runtimeEvent.payload;
+        const session = this.sessions.get(sessionKey(payload.instanceId, payload.sessionId));
+        if (session) this.applyScriptRuntimeEvent(session, payload);
+        return true;
       }
       const payload = runtimeEvent.payload;
       const session = this.sessions.get(sessionKey(payload.instanceId, payload.sessionId));
@@ -281,6 +303,41 @@ export class MobileTriggerController {
   private async refreshSessionIfWatched(instanceId: string, sessionId: string) {
     const session = this.sessions.get(sessionKey(instanceId, sessionId));
     if (session) await this.recoverSession(session, true);
+  }
+
+  private applyScriptRuntimeEvent(session: SessionWatch, payload: TriggerScriptRuntimeChangedEvent) {
+    const current = this.store.sessionState(this.controlPlaneId, session.instanceId, session.sessionId);
+    if (!current.projection) {
+      void this.recoverSession(session, true).catch(() => undefined);
+      return;
+    }
+    const trigger = current.projection.triggers.find((entry) => entry.sessionTriggerId === payload.sessionTriggerId);
+    if (!trigger || scriptTriggerRuntimeRevisionGap(trigger, payload.scriptRuntime.revision)) {
+      void this.recoverSession(session, true).catch(() => undefined);
+      return;
+    }
+    const currentRevision = trigger.scriptRuntime?.revision ?? 0;
+    if (payload.scriptRuntime.revision <= currentRevision) return;
+    if (session.sync) {
+      session.fullSyncRequested = true;
+      return;
+    }
+    this.store.setSession(this.controlPlaneId, session.instanceId, session.sessionId, {
+      projection: applyScriptTriggerRuntimeEvent(current.projection, payload),
+      phase: 'ready',
+      error: undefined,
+    });
+  }
+
+  private observeInstanceProcessIncarnation(instanceId: string, processIncarnationId: string | undefined) {
+    if (!processIncarnationId) return;
+    const previous = this.instanceProcessIncarnations.get(instanceId);
+    this.instanceProcessIncarnations.set(instanceId, processIncarnationId);
+    if (!previous || previous === processIncarnationId) return;
+    for (const session of this.sessions.values()) {
+      if (session.instanceId !== instanceId) continue;
+      void this.recoverSession(session, true).catch(() => undefined);
+    }
   }
 
   private scheduleRefresh() {

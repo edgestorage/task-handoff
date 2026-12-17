@@ -1,7 +1,14 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { SessionTriggerSchema } from "@task-handoff/protocol/triggers";
-import { applySessionTriggerDelta, parseSessionTriggerRuntimeEvent, sessionTriggerProjection, sessionTriggerRevisionGap } from "../src/session-trigger-state.ts";
+import {
+  applyScriptTriggerRuntimeEvent,
+  applySessionTriggerDelta,
+  parseSessionTriggerRuntimeEvent,
+  scriptTriggerRuntimeRevisionGap,
+  sessionTriggerProjection,
+  sessionTriggerRevisionGap,
+} from "../src/session-trigger-state.ts";
 
 function trigger(id: string, name = id) {
   return SessionTriggerSchema.parse({
@@ -20,6 +27,14 @@ function trigger(id: string, name = id) {
     createdAt: "2026-01-01T00:00:00.000Z",
     updatedAt: "2026-01-01T00:00:00.000Z",
   });
+}
+
+function scriptTrigger(id: string, revision: number, status: "starting" | "running" | "stopped" | "error" = "running", lastOutputLine?: string) {
+  return {
+    ...trigger(id),
+    source: { type: "script" as const, path: "scripts/check.sh", args: [], runWithInstance: true },
+    scriptRuntime: { revision, status, ...(lastOutputLine ? { lastOutputLine } : {}) },
+  };
 }
 
 test("session trigger deltas apply upserts and removals without a full refresh", () => {
@@ -89,5 +104,46 @@ test("session trigger runtime events are parsed through one boundary", () => {
     revision: 4,
     status: "completed",
   })?.kind, "run");
+  assert.equal(parseSessionTriggerRuntimeEvent({
+    instanceId: "inst_1",
+    sessionId: "session-a",
+    sessionTriggerId: "stg_a",
+    scriptRuntime: { revision: 2, status: "running", lastOutputLine: "working" },
+  })?.kind, "script-runtime");
   assert.equal(parseSessionTriggerRuntimeEvent({ type: "trigger.updated" }), undefined);
+});
+
+test("script runtime events apply contiguous revisions and expose gaps", () => {
+  const projection = sessionTriggerProjection({
+    revision: 5,
+    sessionId: "session-a",
+    triggers: [scriptTrigger("stg_script", 1, "starting"), trigger("stg_other")],
+  });
+  const next = applyScriptTriggerRuntimeEvent(projection, {
+    instanceId: "inst_1",
+    sessionId: "session-a",
+    sessionTriggerId: "stg_script",
+    scriptRuntime: { revision: 2, status: "running", lastOutputLine: "step 2" },
+  });
+  assert.deepEqual(next.triggers[0].scriptRuntime, { revision: 2, status: "running", lastOutputLine: "step 2" });
+  assert.equal(next.triggers[0].state, "active");
+  assert.equal(next.triggers[1].scriptRuntime, undefined);
+
+  const stale = applyScriptTriggerRuntimeEvent(next, {
+    instanceId: "inst_1",
+    sessionId: "session-a",
+    sessionTriggerId: "stg_script",
+    scriptRuntime: { revision: 2, status: "error", lastOutputLine: "stale" },
+  });
+  assert.equal(stale, next);
+  assert.equal(scriptTriggerRuntimeRevisionGap(projection.triggers[0], 2), false);
+  assert.equal(scriptTriggerRuntimeRevisionGap(projection.triggers[0], 3), true);
+  assert.equal(scriptTriggerRuntimeRevisionGap(undefined, 1), false);
+  assert.equal(scriptTriggerRuntimeRevisionGap(undefined, 2), true);
+  assert.throws(() => applyScriptTriggerRuntimeEvent(projection, {
+    instanceId: "inst_1",
+    sessionId: "session-b",
+    sessionTriggerId: "stg_script",
+    scriptRuntime: { revision: 2, status: "running" },
+  }), /belongs to session-b/);
 });

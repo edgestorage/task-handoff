@@ -862,6 +862,7 @@ export type ControlledInstance = {
   imageSnapshot?: InstanceImageSnapshot;
   imageProvisioning?: ImageProvisioning;
   stateRevision: number;
+  processIncarnationId?: string;
   status: "created" | "provisioning" | "starting" | "registering" | "registered" | "running" | "stopping" | "stopped" | "deleting" | "failed" | "unhealthy";
   health: "unknown" | "ok" | "degraded" | "failed";
   connectionStatus: "unknown" | "online" | "offline" | "endpoint-unreachable";

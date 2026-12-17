@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
 import path from "node:path";
+import { StringDecoder } from "node:string_decoder";
 import type { ScriptTriggerSource } from "@task-handoff/protocol/triggers";
 import { RuntimePathError, instanceWorkspaceRoot, pathWithin, realPathOrSelf, resolveRuntimePath } from "../web/runtime-path-policy.ts";
 
@@ -7,6 +8,15 @@ export const DEFAULT_SCRIPT_TIMEOUT_MS = 10 * 60_000;
 export const DEFAULT_SCRIPT_MAX_OUTPUT_BYTES = 64 * 1024;
 export const SCRIPT_SILENT_EXIT_CODE = 2;
 const MAX_SUMMARY_CHARS = 1_000;
+const MAX_STATUS_LINE_CHARS = 500;
+const MAX_PENDING_LINE_CHARS = 4_096;
+
+export type ScriptOutputStream = "stdout" | "stderr";
+
+export type ScriptOutputLine = {
+  stream: ScriptOutputStream;
+  text: string;
+};
 
 export type ScriptRunOutcome = {
   exitCode: number | null;
@@ -56,6 +66,8 @@ export async function runScriptSource(
     signal?: AbortSignal;
     timeoutMs?: number;
     maxOutputBytes?: number;
+    onSpawn?: () => void;
+    onOutputLine?: (line: ScriptOutputLine) => void;
   } = {},
 ): Promise<ScriptRunOutcome> {
   const workspace = path.resolve(options.workspaceRoot ?? workspacePath());
@@ -81,20 +93,32 @@ export async function runScriptSource(
       stdio: ["ignore", "pipe", "pipe"],
       detached: process.platform !== "win32",
     });
+    const stdout = options.onOutputLine ? createLineEmitter("stdout", options.onOutputLine) : undefined;
+    const stderr = options.onOutputLine ? createLineEmitter("stderr", options.onOutputLine) : undefined;
 
     const capture = (chunk: Buffer) => {
       if (captured >= maxOutputBytes) {
         truncated = true;
-        return;
+        return undefined;
       }
       const remaining = maxOutputBytes - captured;
       const kept = chunk.byteLength > remaining ? chunk.subarray(0, remaining) : chunk;
       chunks.push(kept);
       captured += kept.byteLength;
       if (kept.byteLength < chunk.byteLength) truncated = true;
+      return kept;
     };
-    child.stdout?.on("data", capture);
-    child.stderr?.on("data", capture);
+    const captureStdout = (chunk: Buffer) => {
+      capture(chunk);
+      stdout?.push(chunk);
+    };
+    const captureStderr = (chunk: Buffer) => {
+      capture(chunk);
+      stderr?.push(chunk);
+    };
+    child.stdout?.on("data", captureStdout);
+    child.stderr?.on("data", captureStderr);
+    child.on("spawn", () => options.onSpawn?.());
 
     const clock = timeoutMs === undefined ? undefined : Date.now() + timeoutMs;
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -119,10 +143,15 @@ export async function runScriptSource(
       clearTimeout(timer);
       options.signal?.removeEventListener("abort", onAbort);
     };
+    const flushLines = () => {
+      stdout?.flush();
+      stderr?.flush();
+    };
     const finish = (error?: ScriptRunError, outcome?: ScriptRunOutcome) => {
       if (finished) return;
       finished = true;
       cleanup();
+      flushLines();
       if (error) reject(error);
       else resolve(outcome!);
     };
@@ -194,6 +223,87 @@ function resolveScriptPath(workspaceRoot: string, rawPath: string, mustExist = t
     }
     throw error;
   }
+}
+
+export function sanitizeScriptOutputLine(value: string) {
+  const withoutAnsi = value
+    .replace(/\u001b\][^\u0007]*(?:\u0007|\u001b\\)/g, "")
+    .replace(/\u001b\[[0-?]*[ -/]*[@-~]/g, "")
+    .replace(/\u001b[@-_]/g, "");
+  const cleaned = withoutAnsi
+    .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (!cleaned) return undefined;
+  return truncateTailUtf16(cleaned, MAX_STATUS_LINE_CHARS);
+}
+
+function truncateTailUtf16(value: string, maxUnits: number) {
+  if (value.length <= maxUnits) return value;
+  let start = value.length - maxUnits;
+  const first = value.charCodeAt(start);
+  if (first >= 0xdc00 && first <= 0xdfff) start += 1;
+  return value.slice(start);
+}
+
+function createLineEmitter(
+  stream: ScriptOutputStream,
+  onLine: (line: ScriptOutputLine) => void,
+) {
+  const decoder = new StringDecoder("utf8");
+  let current = "";
+  let skipLeadingLf = false;
+
+  const append = (text: string) => {
+    if (!text) return;
+    current += text;
+    if (current.length > MAX_PENDING_LINE_CHARS) {
+      current = truncateTailUtf16(current, MAX_PENDING_LINE_CHARS);
+    }
+  };
+  const emit = () => {
+    const text = sanitizeScriptOutputLine(current);
+    current = "";
+    if (text) onLine({ stream, text });
+  };
+  const processText = (text: string) => {
+    let index = 0;
+    if (skipLeadingLf) {
+      skipLeadingLf = false;
+      if (text.startsWith("\n")) index = 1;
+    }
+    let segmentStart = index;
+    for (; index < text.length; index += 1) {
+      const char = text[index];
+      if (char === "\n") {
+        append(text.slice(segmentStart, index));
+        emit();
+        segmentStart = index + 1;
+      } else if (char === "\r") {
+        append(text.slice(segmentStart, index));
+        emit();
+        if (index + 1 < text.length) {
+          if (text[index + 1] === "\n") index += 1;
+        } else {
+          skipLeadingLf = true;
+        }
+        segmentStart = index + 1;
+      }
+    }
+    if (segmentStart < text.length) append(text.slice(segmentStart));
+  };
+
+  return {
+    push(chunk: Buffer) {
+      const text = decoder.write(chunk);
+      if (text) processText(text);
+    },
+    flush() {
+      const tail = decoder.end();
+      if (tail) processText(tail);
+      if (current) emit();
+    },
+  };
 }
 
 

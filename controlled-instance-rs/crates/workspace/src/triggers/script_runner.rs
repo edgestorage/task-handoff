@@ -1,11 +1,12 @@
 use super::script_source::resolve_script_path;
 use controlled_instance_protocol::ScriptTriggerSource;
+use regex::Regex;
 use std::{
     path::Path,
-    process::Stdio,
+    process::{ExitStatus, Stdio},
     sync::{
         atomic::{AtomicBool, AtomicUsize, Ordering},
-        Arc,
+        Arc, OnceLock,
     },
     time::Duration,
 };
@@ -13,12 +14,34 @@ use tokio::{
     io::{AsyncRead, AsyncReadExt},
     process::Command,
     sync::Notify,
+    task::JoinHandle,
 };
 
 pub const DEFAULT_SCRIPT_TIMEOUT_MS: u64 = 10 * 60_000;
 pub const DEFAULT_SCRIPT_MAX_OUTPUT_BYTES: u64 = 64 * 1024;
 pub const SCRIPT_SILENT_EXIT_CODE: i32 = 2;
 const MAX_SUMMARY_CHARS: usize = 1_000;
+const MAX_STATUS_LINE_CHARS: usize = 500;
+const MAX_PENDING_LINE_BYTES: usize = 32 * 1024;
+const READER_DRAIN_TIMEOUT: Duration = Duration::from_secs(1);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ScriptOutputStream {
+    Stdout,
+    Stderr,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ScriptOutputLine {
+    pub stream: ScriptOutputStream,
+    pub text: String,
+}
+
+#[derive(Clone, Default)]
+pub struct ScriptRunHooks {
+    pub on_spawn: Option<Arc<dyn Fn() + Send + Sync>>,
+    pub on_output_line: Option<Arc<dyn Fn(ScriptOutputLine) + Send + Sync>>,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ScriptRunOutcome {
@@ -95,6 +118,21 @@ pub async fn run_script_source(
     workspace_root: &Path,
     cancellation: Arc<ScriptCancellation>,
 ) -> Result<ScriptRunOutcome, ScriptRunError> {
+    run_script_source_with_hooks(
+        source,
+        workspace_root,
+        cancellation,
+        ScriptRunHooks::default(),
+    )
+    .await
+}
+
+pub async fn run_script_source_with_hooks(
+    source: &ScriptTriggerSource,
+    workspace_root: &Path,
+    cancellation: Arc<ScriptCancellation>,
+    hooks: ScriptRunHooks,
+) -> Result<ScriptRunOutcome, ScriptRunError> {
     if cancellation.is_cancelled() {
         return Err(ScriptRunError::new(
             "TRIGGER_SCRIPT_CANCELLED",
@@ -133,74 +171,88 @@ pub async fn run_script_source(
         )
     })?;
     let pid = child.id();
+    if let Some(on_spawn) = hooks.on_spawn.as_ref() {
+        on_spawn();
+    }
     let used = Arc::new(AtomicUsize::new(0));
     let truncated = Arc::new(AtomicBool::new(false));
     let stdout = child.stdout.take();
     let stderr = child.stderr.take();
     let stdout_task = stdout.map(|stream| {
+        let parser = line_parser(ScriptOutputStream::Stdout, hooks.on_output_line.clone());
         tokio::spawn(read_capped(
             stream,
             max_output_bytes,
             used.clone(),
             truncated.clone(),
+            parser,
         ))
     });
     let stderr_task = stderr.map(|stream| {
+        let parser = line_parser(ScriptOutputStream::Stderr, hooks.on_output_line.clone());
         tokio::spawn(read_capped(
             stream,
             max_output_bytes,
             used.clone(),
             truncated.clone(),
+            parser,
         ))
     });
-    let wait = child.wait();
-    tokio::pin!(wait);
-    let timeout = async {
-        if let Some(timeout_ms) = timeout_ms {
-            tokio::time::sleep(Duration::from_millis(timeout_ms)).await;
-            timeout_ms
-        } else {
-            std::future::pending().await
+    let wait_outcome = {
+        let wait = child.wait();
+        tokio::pin!(wait);
+        let timeout = async {
+            if let Some(timeout_ms) = timeout_ms {
+                tokio::time::sleep(Duration::from_millis(timeout_ms)).await;
+                timeout_ms
+            } else {
+                std::future::pending().await
+            }
+        };
+        tokio::select! {
+            biased;
+            _ = cancellation.notify.notified() => {
+                kill_process_tree(pid);
+                let _ = (&mut wait).await;
+                RunWait::Cancelled
+            }
+            timeout_ms = timeout => {
+                kill_process_tree(pid);
+                let _ = (&mut wait).await;
+                RunWait::TimedOut(timeout_ms)
+            }
+            result = &mut wait => RunWait::Exit(result),
         }
     };
-    let status = tokio::select! {
-        biased;
-        _ = cancellation.notify.notified() => {
-            kill_process_tree(pid);
-            let _ = (&mut wait).await;
+    let drain_timeout = match wait_outcome {
+        RunWait::Exit(Ok(_)) => None,
+        _ => Some(READER_DRAIN_TIMEOUT),
+    };
+    let stdout = collect_reader(stdout_task, drain_timeout).await;
+    let stderr = collect_reader(stderr_task, drain_timeout).await;
+    let status = match wait_outcome {
+        RunWait::Cancelled => {
             return Err(ScriptRunError::new(
                 "TRIGGER_SCRIPT_CANCELLED",
                 409,
                 "Script execution was cancelled.",
             ));
         }
-        timeout_ms = timeout => {
-            kill_process_tree(pid);
-            let _ = (&mut wait).await;
+        RunWait::TimedOut(timeout_ms) => {
             return Err(ScriptRunError::new(
                 "TRIGGER_SCRIPT_TIMEOUT",
                 504,
                 format!("Script timed out after {timeout_ms}ms and was terminated."),
             ));
         }
-        result = &mut wait => match result {
-            Ok(status) => status,
-            Err(error) => {
-                return Err(ScriptRunError::new(
-                    "TRIGGER_SCRIPT_START_FAILED",
-                    500,
-                    format!("Script could not be started: {error}"),
-                ));
-            }
+        RunWait::Exit(Ok(status)) => status,
+        RunWait::Exit(Err(error)) => {
+            return Err(ScriptRunError::new(
+                "TRIGGER_SCRIPT_START_FAILED",
+                500,
+                format!("Script could not be started: {error}"),
+            ));
         }
-    };
-    let stdout = match stdout_task {
-        Some(task) => task.await.unwrap_or_default(),
-        None => Vec::new(),
-    };
-    let stderr = match stderr_task {
-        Some(task) => task.await.unwrap_or_default(),
-        None => Vec::new(),
     };
     let mut output = stdout;
     output.extend_from_slice(&stderr);
@@ -216,6 +268,34 @@ pub async fn run_script_source(
         output: String::from_utf8_lossy(&output).into_owned(),
         truncated: truncated.load(Ordering::SeqCst),
     })
+}
+
+enum RunWait {
+    Exit(Result<ExitStatus, std::io::Error>),
+    Cancelled,
+    TimedOut(u64),
+}
+
+async fn collect_reader(task: Option<JoinHandle<Vec<u8>>>, timeout: Option<Duration>) -> Vec<u8> {
+    match timeout {
+        None => match task {
+            Some(task) => task.await.unwrap_or_default(),
+            None => Vec::new(),
+        },
+        Some(timeout) => {
+            let Some(mut task) = task else {
+                return Vec::new();
+            };
+            match tokio::time::timeout(timeout, &mut task).await {
+                Ok(Ok(output)) => output,
+                Ok(Err(_)) => Vec::new(),
+                Err(_) => {
+                    task.abort();
+                    Vec::new()
+                }
+            }
+        }
+    }
 }
 
 pub fn script_outcome_summary(outcome: &ScriptRunOutcome) -> String {
@@ -261,11 +341,170 @@ pub fn script_outcome_summary(outcome: &ScriptRunOutcome) -> String {
     }
 }
 
+fn line_parser(
+    stream: ScriptOutputStream,
+    on_line: Option<Arc<dyn Fn(ScriptOutputLine) + Send + Sync>>,
+) -> Option<LineParser> {
+    on_line.map(|on_line| LineParser::new(stream, on_line))
+}
+
+struct LineParser {
+    stream: ScriptOutputStream,
+    on_line: Arc<dyn Fn(ScriptOutputLine) + Send + Sync>,
+    pending: Vec<u8>,
+    skip_leading_lf: bool,
+}
+
+impl LineParser {
+    fn new(
+        stream: ScriptOutputStream,
+        on_line: Arc<dyn Fn(ScriptOutputLine) + Send + Sync>,
+    ) -> Self {
+        Self {
+            stream,
+            on_line,
+            pending: Vec::new(),
+            skip_leading_lf: false,
+        }
+    }
+
+    fn push(&mut self, chunk: &[u8]) {
+        let mut index = 0;
+        if self.skip_leading_lf {
+            self.skip_leading_lf = false;
+            if chunk.first() == Some(&b'\n') {
+                index = 1;
+            }
+        }
+        let mut segment_start = index;
+        while index < chunk.len() {
+            match chunk[index] {
+                b'\n' => {
+                    self.append(&chunk[segment_start..index]);
+                    self.emit();
+                    index += 1;
+                    segment_start = index;
+                }
+                b'\r' => {
+                    self.append(&chunk[segment_start..index]);
+                    self.emit();
+                    if index + 1 < chunk.len() {
+                        if chunk[index + 1] == b'\n' {
+                            index += 1;
+                        }
+                    } else {
+                        self.skip_leading_lf = true;
+                    }
+                    index += 1;
+                    segment_start = index;
+                }
+                _ => index += 1,
+            }
+        }
+        if segment_start < chunk.len() {
+            self.append(&chunk[segment_start..]);
+        }
+    }
+
+    fn finish(&mut self) {
+        self.emit();
+    }
+
+    fn append(&mut self, bytes: &[u8]) {
+        if bytes.is_empty() {
+            return;
+        }
+        self.pending.extend_from_slice(bytes);
+        if self.pending.len() > MAX_PENDING_LINE_BYTES {
+            let mut skip = self.pending.len() - MAX_PENDING_LINE_BYTES;
+            while skip < self.pending.len() && (self.pending[skip] & 0b1100_0000) == 0b1000_0000 {
+                skip += 1;
+            }
+            self.pending.drain(0..skip);
+        }
+    }
+
+    fn emit(&mut self) {
+        if self.pending.is_empty() {
+            return;
+        }
+        let bytes = std::mem::take(&mut self.pending);
+        let value = String::from_utf8_lossy(&bytes);
+        let Some(text) = sanitize_script_output_line(&value) else {
+            return;
+        };
+        (self.on_line)(ScriptOutputLine {
+            stream: self.stream,
+            text,
+        });
+    }
+}
+
+fn sanitize_script_output_line(value: &str) -> Option<String> {
+    let without_osc = ansi_osc_regex().replace_all(value, "");
+    let without_csi = ansi_csi_regex().replace_all(&without_osc, "");
+    let without_esc = ansi_escape_regex().replace_all(&without_csi, "");
+    let cleaned = control_character_regex().replace_all(&without_esc, " ");
+    let collapsed = whitespace_regex().replace_all(&cleaned, " ");
+    let trimmed = collapsed.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    Some(truncate_tail_utf16(trimmed, MAX_STATUS_LINE_CHARS))
+}
+
+fn truncate_tail_utf16(value: &str, max_units: usize) -> String {
+    let total_units = value.chars().map(char::len_utf16).sum::<usize>();
+    if total_units <= max_units {
+        return value.to_string();
+    }
+    let excess = total_units - max_units;
+    let mut skipped = 0;
+    let mut start_byte = value.len();
+    for (index, character) in value.char_indices() {
+        if skipped >= excess {
+            start_byte = index;
+            break;
+        }
+        skipped += character.len_utf16();
+    }
+    value[start_byte..].to_string()
+}
+
+fn ansi_osc_regex() -> &'static Regex {
+    static REGEX: OnceLock<Regex> = OnceLock::new();
+    REGEX
+        .get_or_init(|| Regex::new(r"\x1b\][^\x07]*(?:\x07|\x1b\\)").expect("valid ANSI OSC regex"))
+}
+
+fn ansi_csi_regex() -> &'static Regex {
+    static REGEX: OnceLock<Regex> = OnceLock::new();
+    REGEX.get_or_init(|| Regex::new(r"\x1b\[[0-?]*[ -/]*[@-~]").expect("valid ANSI CSI regex"))
+}
+
+fn ansi_escape_regex() -> &'static Regex {
+    static REGEX: OnceLock<Regex> = OnceLock::new();
+    REGEX.get_or_init(|| Regex::new(r"\x1b[@-_]").expect("valid ANSI escape regex"))
+}
+
+fn control_character_regex() -> &'static Regex {
+    static REGEX: OnceLock<Regex> = OnceLock::new();
+    REGEX.get_or_init(|| {
+        Regex::new(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]").expect("valid control character regex")
+    })
+}
+
+fn whitespace_regex() -> &'static Regex {
+    static REGEX: OnceLock<Regex> = OnceLock::new();
+    REGEX.get_or_init(|| Regex::new(r"\s+").expect("valid whitespace regex"))
+}
+
 async fn read_capped<R: AsyncRead + Unpin>(
     mut reader: R,
     max_output_bytes: usize,
     used: Arc<AtomicUsize>,
     truncated: Arc<AtomicBool>,
+    mut parser: Option<LineParser>,
 ) -> Vec<u8> {
     let mut output = Vec::new();
     let mut buffer = [0_u8; 8 * 1024];
@@ -277,6 +516,9 @@ async fn read_capped<R: AsyncRead + Unpin>(
         if read == 0 {
             break;
         }
+        if let Some(parser) = parser.as_mut() {
+            parser.push(&buffer[..read]);
+        }
         let offset = used.fetch_add(read, Ordering::SeqCst);
         if offset >= max_output_bytes {
             truncated.store(true, Ordering::SeqCst);
@@ -287,6 +529,9 @@ async fn read_capped<R: AsyncRead + Unpin>(
         if take < read {
             truncated.store(true, Ordering::SeqCst);
         }
+    }
+    if let Some(parser) = parser.as_mut() {
+        parser.finish();
     }
     output
 }
@@ -359,6 +604,53 @@ mod tests {
             script_outcome_disposition(&outcome(None)),
             ScriptOutcomeDisposition::Failure
         );
+    }
+
+    #[test]
+    fn line_parser_handles_split_utf8_and_line_endings() {
+        let lines = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let sink = lines.clone();
+        let mut parser = LineParser::new(
+            ScriptOutputStream::Stdout,
+            Arc::new(move |line| sink.lock().expect("lines").push(line)),
+        );
+
+        parser.push(&[0xc3]);
+        parser.push(&[0xa9, b'\n']);
+        parser.push(b"second\r");
+        parser.push(b"\nthird\r");
+        parser.push(b"fourth");
+        parser.finish();
+
+        let lines = lines.lock().expect("lines");
+        assert_eq!(
+            lines
+                .iter()
+                .map(|line| line.text.as_str())
+                .collect::<Vec<_>>(),
+            vec!["é", "second", "third", "fourth"]
+        );
+        assert!(lines
+            .iter()
+            .all(|line| line.stream == ScriptOutputStream::Stdout));
+    }
+
+    #[test]
+    fn sanitizes_terminal_escapes_and_truncates_utf16_tail() {
+        assert_eq!(
+            sanitize_script_output_line("\x1b[31mred\x1b[0m\x07"),
+            Some("red".to_string())
+        );
+        assert_eq!(
+            sanitize_script_output_line("\x1b]0;title\x07done\x08"),
+            Some("done".to_string())
+        );
+
+        let value = format!("x{}z", "😀".repeat(300));
+        let truncated = sanitize_script_output_line(&value).expect("truncated line");
+        assert!(truncated.encode_utf16().count() <= MAX_STATUS_LINE_CHARS);
+        assert!(truncated.starts_with('😀'));
+        assert!(truncated.ends_with('z'));
     }
 
     #[tokio::test]

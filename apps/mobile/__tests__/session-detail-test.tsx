@@ -9,7 +9,7 @@ import { SafeAreaInsetsContext, SafeAreaProvider } from 'react-native-safe-area-
 import { ControlPlaneAiSessionSummarySchema, type ControlPlaneClient } from '@task-handoff/control-plane-client';
 import { AiSessionDetailSchema, AiSessionTurnIndexSchema, AiSessionTurnSchema, type AiSessionTimelineActivity } from '@task-handoff/protocol/ai-sessions';
 import { ControlPlaneInstanceDirectoryCapabilitiesSchema } from '@task-handoff/protocol/control-plane-directory';
-import { SessionTriggerSchema } from '@task-handoff/protocol/triggers';
+import { SessionTriggerSchema, SessionTriggerViewSchema } from '@task-handoff/protocol/triggers';
 
 import { conversationDetailItems, conversationListOptions, detailItems, isSessionScrollNearBottom, latestAiSessionMessage, processedDurationLabel, sameDetailItem, sessionTurnPickerPage, SessionDetail } from '../src/ai-sessions/SessionDetail';
 import { appendConversationText, COMPOSER_BACKDROP_OPACITIES, composerBottomBackdropGeometry, moveQueueId, OFFLINE_NOTICE_DELAY_MS, queueActionIcon, queueDragPreview, queueItemsWithQueuedOrder, queueListScrollEnabled, sessionKeyboardAvoidingBehavior, SessionWorkspace } from '../src/ai-sessions/SessionWorkspace';
@@ -3222,6 +3222,58 @@ test('idle detail renders session triggers after the sub-agent footer', async ()
   screen.getByText('Reminder');
   screen.getByText(/Active · Next run/);
   screen.getByTestId('session-trigger-stg_reminder');
+});
+
+test('idle detail renders active script runtime output without showing stale output for paused scripts', async () => {
+  const timestamp = '2026-12-08T00:00:00.000Z';
+  const idle = ControlPlaneAiSessionSummarySchema.parse({
+    ...session,
+    currentTool: undefined,
+    phase: 'thinking',
+    status: 'idle',
+    subAgents: [],
+  });
+  const base = {
+    definitionHash: 'trg_0123456789abcdef',
+    source: { type: 'script', path: 'scripts/check.sh', args: [], runWithInstance: true },
+    action: { promptTemplate: 'Watch files' },
+    policy: { maxConcurrentRuns: 1, whenBusy: 'skip' },
+    target: { type: 'ai-session', aiSessionId: session.id },
+    lifecycle: 'temporary',
+    runsAccepted: 0,
+    runsSkipped: 0,
+    activeRunIds: [],
+    createdAt: timestamp,
+    updatedAt: timestamp,
+  };
+  const triggers = [
+    SessionTriggerViewSchema.parse({
+      ...base,
+      sessionTriggerId: 'stg_script_active',
+      name: 'File watcher',
+      state: 'active',
+      scriptRuntime: { revision: 2, status: 'running', lastOutputLine: 'watching files' },
+    }),
+    SessionTriggerViewSchema.parse({
+      ...base,
+      sessionTriggerId: 'stg_script_paused',
+      name: 'Retired watcher',
+      state: 'paused',
+      scriptRuntime: { revision: 3, status: 'running', lastOutputLine: 'stale output' },
+    }),
+  ];
+
+  const screen = await render(<SessionDetail instanceId="instance-1" messages={[]} session={idle} sessionTriggers={triggers} />);
+  screen.getByText('File watcher');
+  screen.getByText('Running');
+  const output = screen.getByText('watching files');
+  expect(output.props.numberOfLines).toBe(1);
+  expect(output.props.ellipsizeMode).toBe('tail');
+  screen.getByText('Retired watcher');
+  screen.getByText('Paused');
+  expect(screen.queryByText('stale output')).toBeNull();
+  screen.getByTestId('session-trigger-stg_script_active');
+  screen.getByTestId('session-trigger-stg_script_paused');
 });
 
 test('session triggers stay out of the footer while the session is active', async () => {

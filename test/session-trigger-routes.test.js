@@ -35,7 +35,7 @@ function pathsFor(root) {
   };
 }
 
-function setEnvironment(paths) {
+function setEnvironment(paths, workspace) {
   const patch = {
     TASK_HANDOFF_CONFIG: paths.configPath,
     TASK_HANDOFF_DATA_DIR: paths.dataDir,
@@ -61,7 +61,7 @@ function setEnvironment(paths) {
     TASK_HANDOFF_NODE_ID: undefined,
     TASK_HANDOFF_INSTANCE_NAME: undefined,
     TASK_HANDOFF_RUNTIME_ID: undefined,
-    TASK_HANDOFF_WORKSPACE: undefined,
+    TASK_HANDOFF_WORKSPACE: workspace,
     TASK_HANDOFF_CONTROL_MODE: undefined,
   };
   const previous = Object.fromEntries(Object.keys(patch).map((key) => [key, process.env[key]]));
@@ -69,6 +69,14 @@ function setEnvironment(paths) {
   return () => {
     for (const [key, value] of Object.entries(previous)) value === undefined ? delete process.env[key] : process.env[key] = value;
   };
+}
+
+async function waitFor(predicate, message, timeoutMs = 5_000) {
+  const deadline = Date.now() + timeoutMs;
+  while (!(await predicate())) {
+    if (Date.now() >= deadline) throw new Error(message);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
 }
 
 test("session trigger routes keep template edits independent from applied triggers and expose v1 compatibility", async (context) => {
@@ -225,4 +233,75 @@ test("session trigger routes keep template edits independent from applied trigge
     afterUnbind.json().data.triggers.some((trigger) => trigger.sessionTriggerId === temporary.json().data.trigger.sessionTriggerId),
     true,
   );
+});
+
+test("session trigger snapshots and deltas project the live script runtime", async (context) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "task-handoff-script-runtime-routes-"));
+  const workspace = path.join(root, "workspace");
+  fs.mkdirSync(workspace, { recursive: true });
+  const scriptPath = path.join(workspace, "run.sh");
+  fs.writeFileSync(scriptPath, "#!/bin/sh\nprintf 'route boot\\n'\nwhile [ ! -f finish ]; do sleep 0.02; done\nprintf 'route final\\n'\nexit 2\n");
+  fs.chmodSync(scriptPath, 0o755);
+  const paths = pathsFor(root);
+  const restore = setEnvironment(paths, workspace);
+  const aiSessions = createAiSessionRegistry({ dir: path.join(root, "ai-sessions") });
+  const app = await createWebApp({
+    staticDir: path.join(root, "missing-static"),
+    logger: false,
+    appRuntime: new AppRuntimeManager(paths),
+    aiSessionRegistry: aiSessions,
+  });
+  context.after(async () => {
+    await app.close();
+    restore();
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+  await app.ready();
+
+  const created = await app.inject({
+    method: "POST",
+    url: "/api/ai-sessions/session-script/triggers",
+    payload: {
+      name: "Live script runtime",
+      source: { type: "script", path: "run.sh", args: [], runWithInstance: true },
+      action: { promptTemplate: "Result: {{event.summary}}" },
+      target: { type: "ai-session", aiSessionId: "session-script" },
+      clientRequestId: "script-runtime-route-request",
+    },
+  });
+  assert.equal(created.statusCode, 200);
+  const triggerId = created.json().data.trigger.sessionTriggerId;
+
+  const snapshot = async () => {
+    const response = await app.inject({ method: "GET", url: "/api/ai-sessions/session-script/triggers" });
+    assert.equal(response.statusCode, 200);
+    return SessionTriggerSnapshotSchema.parse(response.json().data).triggers.find((trigger) => trigger.sessionTriggerId === triggerId);
+  };
+  let running;
+  await waitFor(async () => {
+    running = await snapshot();
+    return running?.scriptRuntime?.status === "running" && running.scriptRuntime.lastOutputLine === "route boot";
+  }, "script runtime route did not report running output");
+  assert.equal(running?.scriptRuntime?.status, "running");
+  assert.equal(running?.scriptRuntime?.lastOutputLine, "route boot");
+
+  const delta = await app.inject({ method: "GET", url: "/api/ai-sessions/session-script/triggers?sinceRevision=0" });
+  assert.equal(delta.statusCode, 200);
+  const deltaTrigger = delta.json().data.upserts.find((trigger) => trigger.sessionTriggerId === triggerId);
+  assert.equal(deltaTrigger?.scriptRuntime?.status, "running");
+  assert.equal(deltaTrigger?.scriptRuntime?.lastOutputLine, "route boot");
+
+  fs.writeFileSync(path.join(workspace, "finish"), "");
+  let stopped;
+  await waitFor(async () => {
+    stopped = await snapshot();
+    return stopped?.scriptRuntime?.status === "stopped" && stopped.scriptRuntime.lastOutputLine === "route final";
+  }, "script runtime route did not report stopped output");
+  assert.equal(stopped?.scriptRuntime?.status, "stopped");
+  assert.equal(stopped?.scriptRuntime?.lastOutputLine, "route final");
+
+  const settledDelta = await app.inject({ method: "GET", url: "/api/ai-sessions/session-script/triggers?sinceRevision=0" });
+  const settledTrigger = settledDelta.json().data.upserts.find((trigger) => trigger.sessionTriggerId === triggerId);
+  assert.equal(settledTrigger?.scriptRuntime?.status, "stopped");
+  assert.equal(settledTrigger?.scriptRuntime?.lastOutputLine, "route final");
 });

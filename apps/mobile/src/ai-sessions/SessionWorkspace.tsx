@@ -11,7 +11,7 @@ import { AI_SESSION_DEFAULT_REASONING_EFFORT, AiSessionCommandInputSchema, aiSes
 import { directoryAiSessionComposerMentionCapabilities, directoryAiSessionProviderCapability, supportsDirectoryAiSessionAttachmentOnlyMessages, supportsDirectoryAiSessionMessageMentions, supportsDirectoryAiSessionQueuePause, supportsDirectoryAiSessionSendIdempotency, supportsDirectoryAiSessionTimelineCapability, type ControlPlaneInstanceDirectoryEntry } from '@task-handoff/protocol/control-plane-directory';
 import { hasAiSessionMentions, normalizeAiSessionReasoningEffortCapabilities } from '@task-handoff/protocol/ai-session-provider-capabilities';
 import { StoryDecisionChangedEventType, type StoryDecision } from '@task-handoff/protocol/stories';
-import type { SessionTrigger } from '@task-handoff/protocol/triggers';
+import type { SessionTriggerView } from '@task-handoff/protocol/triggers';
 
 import { mobileAiSessionBusyKey, MobileAiSessionActionCoordinator, MobileAiSessionDraftStore, type MobileActionResult, type MobileAiSessionDraft, type MobileAiSessionGoalCommand } from './actions';
 import { rememberAiSessionCreationPreferences } from './creation-preferences';
@@ -120,7 +120,7 @@ export function SessionWorkspace({
   initialTurnId?: string;
   nodeId?: string;
   session?: ControlPlaneAiSessionSummary;
-  sessionTriggers?: readonly SessionTrigger[];
+  sessionTriggers?: readonly SessionTriggerView[];
   messages: readonly MobileStreamingMessage[];
   appSessions?: readonly Record<string, unknown>[];
   aiSessions?: readonly Record<string, unknown>[];

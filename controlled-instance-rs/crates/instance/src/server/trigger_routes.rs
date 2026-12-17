@@ -8,10 +8,11 @@ use axum::{
 };
 use controlled_instance_protocol::{
     SessionTrigger, SessionTriggerApplyTemplateInput, SessionTriggerCreateInput,
-    SessionTriggerEventType, SessionTriggerLifecycle, SessionTriggerPropagationInput,
-    SessionTriggerRun, SessionTriggerRunRequest, SessionTriggerSourceBinding,
-    SessionTriggerSourceBindingList, SessionTriggerState, SessionTriggerUpdateInput,
-    TriggerRunChangedEvent, TriggerSessionChange, TriggerSessionChangedEvent, TriggerSourceEvent,
+    SessionTriggerDelta, SessionTriggerEventType, SessionTriggerLifecycle,
+    SessionTriggerPropagationInput, SessionTriggerRun, SessionTriggerRunRequest,
+    SessionTriggerSnapshot, SessionTriggerSourceBinding, SessionTriggerSourceBindingList,
+    SessionTriggerState, SessionTriggerUpdateInput, SessionTriggerView, TriggerRunChangedEvent,
+    TriggerSessionChange, TriggerSessionChangedEvent, TriggerSourceEvent, TriggerSourceV2,
     TriggerTemplate, TriggerTemplateChange, TriggerTemplateChangedEvent, TriggerTemplateInput,
 };
 use controlled_instance_workspace::triggers::{project_trigger_v1_index, SessionTriggerStoreError};
@@ -318,14 +319,53 @@ pub(super) async fn list_session_triggers(
             .session_trigger_store
             .session_delta(&session_id, since_revision)
         {
-            Ok(delta) => Json(ApiEnvelope { data: delta }).into_response(),
+            Ok(delta) => Json(ApiEnvelope {
+                data: with_script_runtime_delta(&state, delta),
+            })
+            .into_response(),
             Err(error) => session_store_error(error),
         };
     }
     match state.session_trigger_store.session_snapshot(&session_id) {
-        Ok(snapshot) => Json(ApiEnvelope { data: snapshot }).into_response(),
+        Ok(snapshot) => Json(ApiEnvelope {
+            data: with_script_runtime_snapshot(&state, snapshot),
+        })
+        .into_response(),
         Err(error) => session_store_error(error),
     }
+}
+
+fn with_script_runtime_snapshot(
+    state: &AppState,
+    mut snapshot: SessionTriggerSnapshot,
+) -> SessionTriggerSnapshot {
+    snapshot.triggers = snapshot
+        .triggers
+        .into_iter()
+        .map(|trigger| with_script_runtime(state, trigger))
+        .collect();
+    snapshot
+}
+
+fn with_script_runtime_delta(
+    state: &AppState,
+    mut delta: SessionTriggerDelta,
+) -> SessionTriggerDelta {
+    delta.upserts = delta
+        .upserts
+        .into_iter()
+        .map(|trigger| with_script_runtime(state, trigger))
+        .collect();
+    delta
+}
+
+fn with_script_runtime(state: &AppState, mut view: SessionTriggerView) -> SessionTriggerView {
+    if matches!(view.trigger.source, TriggerSourceV2::Script(_)) && view.script_runtime.is_none() {
+        view.script_runtime = state
+            .trigger_executor
+            .script_runtime_snapshot(&view.trigger.session_trigger_id);
+    }
+    view
 }
 
 #[derive(Debug, Default, Deserialize)]

@@ -351,6 +351,65 @@ test("node agent publishes inventory after lifecycle snapshots without heartbeat
   forwarder.stop();
 });
 
+test("node agent publishes a full lifecycle snapshot when only process incarnation changes", () => {
+  const frames = [];
+  const output = new EventEmitter();
+  output.readyState = WebSocket.OPEN;
+  output.send = (value) => frames.push(JSON.parse(String(value)));
+  let now = 0;
+  const forwarder = new NodeAgentInstanceEventForwarder({ listInstances: () => [] }, undefined, {
+    lifecycleHeartbeatIntervalMs: 20_000,
+    now: () => now,
+  });
+  forwarder.addOutput(output);
+  const instance = (overrides = {}) => ControlledInstanceSchema.parse({
+    id: "inst_incarnation",
+    name: "Incarnation instance",
+    source: { type: "local-folder", path: "/workspace" },
+    sourceSnapshot: {},
+    modelSelection: {},
+    nodeId: "node_incarnation",
+    runtimeId: "runtime_incarnation",
+    processIncarnationId: "incarnation-1",
+    stateRevision: 1,
+    status: "running",
+    health: "ok",
+    connectionStatus: "online",
+    ready: true,
+    runtime: { labels: {} },
+    registrationToken: "instance-secret",
+    protocolVersion: CONTROL_PLANE_PROTOCOL_VERSION,
+    createdAt: "2026-07-17T00:00:00.000Z",
+    updatedAt: "2026-07-17T00:00:00.000Z",
+    lastHeartbeatAt: "2026-07-17T00:00:00.000Z",
+    ...overrides,
+  });
+
+  forwarder.publishInstanceLifecycle(instance());
+  assert.equal(frames.at(-1).event.type, "instance.lifecycle.snapshot");
+  assert.equal(frames.at(-1).event.payload.processIncarnationId, "incarnation-1");
+
+  now = 20_000;
+  forwarder.publishInstanceLifecycle(instance({
+    stateRevision: 2,
+    updatedAt: "2026-07-17T00:00:20.000Z",
+    lastHeartbeatAt: "2026-07-17T00:00:20.000Z",
+  }));
+  assert.equal(frames.at(-1).event.type, "instance.lifecycle.heartbeat");
+  assert.equal(frames.length, 2);
+
+  now = 21_000;
+  forwarder.publishInstanceLifecycle(instance({
+    processIncarnationId: "incarnation-2",
+    stateRevision: 3,
+    updatedAt: "2026-07-17T00:00:21.000Z",
+    lastHeartbeatAt: "2026-07-17T00:00:21.000Z",
+  }));
+  assert.equal(frames.at(-1).event.type, "instance.lifecycle.snapshot");
+  assert.equal(frames.at(-1).event.payload.processIncarnationId, "incarnation-2");
+  forwarder.stop();
+});
+
 test("node agent republishes lifecycle liveness without repeating the snapshot payload", () => {
   const frames = [];
   const output = new EventEmitter();

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { SessionTriggerSchema } from "@task-handoff/protocol/triggers";
+import { SessionTriggerSchema, SessionTriggerViewSchema } from "@task-handoff/protocol/triggers";
 import { SessionTriggerStateStore } from "../src/apps/control-plane/sessionTriggerState.ts";
 
 function trigger(id, name = id) {
@@ -20,6 +20,19 @@ function trigger(id, name = id) {
     createdAt: "2026-01-01T00:00:00.000Z",
     updatedAt: "2026-01-01T00:00:00.000Z",
   });
+}
+
+function scriptTrigger(id, scriptRuntime) {
+  return SessionTriggerViewSchema.parse({
+    ...trigger(id),
+    source: { type: "script", path: "scripts/check.sh", args: [], runWithInstance: true },
+    scriptRuntime,
+  });
+}
+
+async function settle() {
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  await new Promise((resolve) => setTimeout(resolve, 0));
 }
 
 function fakeClient({ snapshots = [], deltas = [] } = {}) {
@@ -137,4 +150,183 @@ test("a reset session trigger entry still recovers from the next socket generati
   assert.equal(state.phase, "ready");
   assert.equal(state.projection.revision, 6);
   assert.equal(state.projection.triggers[0].name, "Recovered");
+});
+
+test("session trigger state applies contiguous script runtime events and ignores stale ones", async () => {
+  const store = new SessionTriggerStateStore();
+  const client = fakeClient({
+    snapshots: [{
+      revision: 3,
+      sessionId: "session-a",
+      triggers: [scriptTrigger("stg_script", { revision: 1, status: "starting" })],
+    }],
+  });
+  store.track("instance-a", "session-a");
+  await store.recover("instance-a", "session-a", client);
+
+  assert.equal(store.applyEvent({
+    instanceId: "instance-a",
+    sessionId: "session-a",
+    sessionTriggerId: "stg_script",
+    scriptRuntime: { revision: 2, status: "running", lastOutputLine: "watching files" },
+  }, client), true);
+  let projection = store.get("instance-a", "session-a").projection;
+  assert.deepEqual(projection.triggers[0].scriptRuntime, {
+    revision: 2,
+    status: "running",
+    lastOutputLine: "watching files",
+  });
+  assert.equal(projection.revision, 3);
+
+  assert.equal(store.applyEvent({
+    instanceId: "instance-a",
+    sessionId: "session-a",
+    sessionTriggerId: "stg_script",
+    scriptRuntime: { revision: 2, status: "error", lastOutputLine: "stale" },
+  }, client), true);
+  projection = store.get("instance-a", "session-a").projection;
+  assert.deepEqual(projection.triggers[0].scriptRuntime, {
+    revision: 2,
+    status: "running",
+    lastOutputLine: "watching files",
+  });
+  assert.deepEqual(client.calls, [["snapshot", "instance-a", "session-a"]]);
+});
+
+test("session trigger state recovers authoritatively when a script runtime revision gaps", async () => {
+  const store = new SessionTriggerStateStore();
+  const client = fakeClient({
+    snapshots: [
+      {
+        revision: 3,
+        sessionId: "session-a",
+        triggers: [scriptTrigger("stg_script", { revision: 1, status: "starting" })],
+      },
+      {
+        revision: 4,
+        sessionId: "session-a",
+        triggers: [scriptTrigger("stg_script", { revision: 4, status: "stopped", lastOutputLine: "done" })],
+      },
+    ],
+  });
+  store.track("instance-a", "session-a");
+  await store.recover("instance-a", "session-a", client);
+
+  assert.equal(store.applyEvent({
+    instanceId: "instance-a",
+    sessionId: "session-a",
+    sessionTriggerId: "stg_script",
+    scriptRuntime: { revision: 4, status: "stopped", lastOutputLine: "done" },
+  }, client), true);
+  await settle();
+
+  const projection = store.get("instance-a", "session-a").projection;
+  assert.equal(projection.revision, 4);
+  assert.deepEqual(projection.triggers[0].scriptRuntime, {
+    revision: 4,
+    status: "stopped",
+    lastOutputLine: "done",
+  });
+  assert.deepEqual(client.calls, [
+    ["snapshot", "instance-a", "session-a"],
+    ["snapshot", "instance-a", "session-a"],
+  ]);
+});
+
+test("session trigger state recovers after a script runtime event arrives during an in-flight sync", async () => {
+  const store = new SessionTriggerStateStore();
+  let releaseDelta;
+  const deltaGate = new Promise((resolve) => { releaseDelta = resolve; });
+  const calls = [];
+  const client = {
+    triggers: {
+      async listSessionTriggers(instanceId, sessionId) {
+        calls.push(["snapshot", instanceId, sessionId]);
+        const recovered = calls.filter((call) => call[0] === "snapshot").length > 1;
+        return {
+          revision: recovered ? 4 : 3,
+          sessionId,
+          triggers: [scriptTrigger("stg_script", recovered
+            ? { revision: 2, status: "running", lastOutputLine: "watching files" }
+            : { revision: 1, status: "starting" })],
+        };
+      },
+      async syncSessionTriggers(instanceId, sessionId, sinceRevision) {
+        calls.push(["delta", instanceId, sessionId, sinceRevision]);
+        await deltaGate;
+        return {
+          revision: 4,
+          sessionId,
+          sinceRevision,
+          syncRequired: false,
+          upserts: [scriptTrigger("stg_script", { revision: 1, status: "starting" })],
+          removedSessionTriggerIds: [],
+        };
+      },
+    },
+  };
+  store.track("instance-a", "session-a");
+  await store.recover("instance-a", "session-a", client);
+
+  const pending = store.recover("instance-a", "session-a", client);
+  assert.deepEqual(calls, [
+    ["snapshot", "instance-a", "session-a"],
+    ["delta", "instance-a", "session-a", 3],
+  ]);
+  assert.equal(store.applyEvent({
+    instanceId: "instance-a",
+    sessionId: "session-a",
+    sessionTriggerId: "stg_script",
+    scriptRuntime: { revision: 2, status: "running", lastOutputLine: "watching files" },
+  }, client), true);
+  releaseDelta();
+  await pending;
+  await settle();
+
+  const projection = store.get("instance-a", "session-a").projection;
+  assert.equal(projection.revision, 4);
+  assert.deepEqual(projection.triggers[0].scriptRuntime, {
+    revision: 2,
+    status: "running",
+    lastOutputLine: "watching files",
+  });
+  assert.deepEqual(calls, [
+    ["snapshot", "instance-a", "session-a"],
+    ["delta", "instance-a", "session-a", 3],
+    ["snapshot", "instance-a", "session-a"],
+  ]);
+});
+
+test("session trigger state recovers only tracked sessions for one instance", async () => {
+  const store = new SessionTriggerStateStore();
+  const client = fakeClient({
+    snapshots: [
+      { revision: 1, sessionId: "session-a", triggers: [] },
+      { revision: 1, sessionId: "session-b", triggers: [] },
+      { revision: 1, sessionId: "session-c", triggers: [] },
+      { revision: 2, sessionId: "session-a", triggers: [trigger("stg_a")] },
+      { revision: 2, sessionId: "session-b", triggers: [trigger("stg_b")] },
+    ],
+  });
+  store.track("instance-a", "session-a");
+  store.track("instance-a", "session-b");
+  store.track("instance-b", "session-c");
+  await Promise.all([
+    store.recover("instance-a", "session-a", client),
+    store.recover("instance-a", "session-b", client),
+    store.recover("instance-b", "session-c", client),
+  ]);
+  client.calls.length = 0;
+
+  assert.equal(await store.recoverInstance("instance-a", client), true);
+  assert.deepEqual(client.calls, [
+    ["snapshot", "instance-a", "session-a"],
+    ["snapshot", "instance-a", "session-b"],
+  ]);
+  assert.equal(store.get("instance-a", "session-a").projection.revision, 2);
+  assert.equal(store.get("instance-a", "session-b").projection.revision, 2);
+  assert.equal(store.get("instance-b", "session-c").projection.revision, 1);
+
+  assert.equal(await store.recoverInstance("instance-missing", client), false);
+  assert.equal(client.calls.length, 2);
 });

@@ -174,6 +174,7 @@ export function useControlPlaneEvents(input: {
   let hasOpened = false;
   const seenTransientEventIds = new Set<string>();
   const triggerRevisions = new TriggerRevisionTracker();
+  const instanceProcessIncarnations = new Map<string, string>();
   const messageSubscriptions = new Map<string, {
     requestId: string;
     confirmed: boolean;
@@ -184,6 +185,13 @@ export function useControlPlaneEvents(input: {
   function clearMessageSubscriptions() {
     for (const subscription of messageSubscriptions.values()) subscription.recovery?.controller.abort();
     messageSubscriptions.clear();
+  }
+
+  function observeInstanceProcessIncarnation(instanceId: string, processIncarnationId: string | undefined) {
+    if (!processIncarnationId) return false;
+    const previous = instanceProcessIncarnations.get(instanceId);
+    instanceProcessIncarnations.set(instanceId, processIncarnationId);
+    return previous !== undefined && previous !== processIncarnationId;
   }
 
   function recoverActiveMessage(instanceId: string, sessionId: string, force = false) {
@@ -506,11 +514,12 @@ export function useControlPlaneEvents(input: {
       queueInvalidation(["control-plane-triggers"]);
       return true;
     }
-    if (event.type === "trigger.session.changed" || event.type === "trigger.run.changed") {
+    if (event.type === "trigger.session.changed" || event.type === "trigger.run.changed" || event.type === "trigger.script-runtime.changed") {
       const runtimeEvent = parseSessionTriggerRuntimeEvent(event.payload);
       if (!runtimeEvent) return false;
       sessionTriggerState.applyRuntimeEvent(runtimeEvent, sharedControlPlaneClient);
       if (runtimeEvent.kind === "run") return true;
+      if (runtimeEvent.kind === "script-runtime") return true;
       const sessionChange = runtimeEvent.payload;
       applyInstanceSessionTriggerChange(queryClient, {
         instanceId: sessionChange.instanceId,
@@ -617,9 +626,14 @@ export function useControlPlaneEvents(input: {
     if (event.type === InstanceLifecycleEventType.Snapshot) {
       const lifecycle = safeParseResponse(InstanceLifecycleSnapshotSchema, event.payload);
       if (!lifecycle.success || event.scope?.instanceId !== lifecycle.data.instanceId) return false;
+      const incarnationChanged = observeInstanceProcessIncarnation(lifecycle.data.instanceId, lifecycle.data.processIncarnationId);
       input.imagePullProgress?.reconcileLifecycle?.(lifecycle.data);
       input.gitProvisioningProgress?.reconcileLifecycle?.(lifecycle.data);
-      return applyInstanceLifecycle(queryClient, lifecycle.data);
+      const applied = applyInstanceLifecycle(queryClient, lifecycle.data);
+      if (incarnationChanged) {
+        void sessionTriggerState.recoverInstance(lifecycle.data.instanceId, sharedControlPlaneClient);
+      }
+      return applied;
     }
     if (event.type === InstanceLifecycleEventType.Heartbeat) {
       const heartbeat = safeParseResponse(InstanceLifecycleHeartbeatSchema, event.payload);

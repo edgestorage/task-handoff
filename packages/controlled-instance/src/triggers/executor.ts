@@ -14,6 +14,7 @@ import {
   scriptOutcomeSummary,
   workspacePath,
 } from "./script-runner.ts";
+import { ScriptRuntimeTracker, type ScriptRuntimePublisher } from "./script-runtime.ts";
 
 type ScriptResult = { summary?: string; failure?: string; skipped?: string };
 
@@ -99,6 +100,7 @@ export class SessionTriggerExecutor {
   private readonly scriptRuns = new Map<string, Set<AbortController>>();
   private readonly scriptCompletions = new Set<Promise<void>>();
   private readonly workspaceRoot: string;
+  private readonly scriptRuntime: ScriptRuntimeTracker;
 
   constructor(
     store: SessionTriggerStore,
@@ -108,6 +110,19 @@ export class SessionTriggerExecutor {
     this.store = store;
     this.aiSessionController = aiSessionController;
     this.workspaceRoot = options.workspaceRoot ?? workspacePath();
+    this.scriptRuntime = new ScriptRuntimeTracker(store.instanceIdValue());
+  }
+
+  setScriptRuntimePublisher(publisher: ScriptRuntimePublisher | undefined) {
+    this.scriptRuntime.setPublisher(publisher);
+  }
+
+  scriptRuntimeSnapshot(sessionTriggerId: string) {
+    return this.scriptRuntime.snapshot(sessionTriggerId);
+  }
+
+  retainScriptRuntimes(sessionTriggerIds: ReadonlySet<string>) {
+    this.scriptRuntime.retainOnly(sessionTriggerIds);
   }
 
   beginDrain() {
@@ -245,15 +260,41 @@ export class SessionTriggerExecutor {
     };
     if (this.draining || this.store.getSessionTrigger(trigger.sessionTriggerId)?.state !== "active") controller.abort();
     armExpiry();
+    let generation: number | undefined;
+    let finishedRuntime = false;
+    const finishRuntime = (status: "stopped" | "error") => {
+      if (finishedRuntime || generation === undefined) return;
+      finishedRuntime = true;
+      this.scriptRuntime.finish(trigger.sessionTriggerId, generation, status);
+    };
     try {
-      const outcome = await runScriptSource(source, { signal: controller.signal, workspaceRoot: this.workspaceRoot });
       if (controller.signal.aborted) throw scriptCancelled();
+      const currentGeneration = this.scriptRuntime.begin(trigger.sessionTriggerId, trigger.target.aiSessionId);
+      generation = currentGeneration;
+      const outcome = await runScriptSource(source, {
+        signal: controller.signal,
+        workspaceRoot: this.workspaceRoot,
+        onSpawn: () => this.scriptRuntime.markRunning(trigger.sessionTriggerId, currentGeneration),
+        onOutputLine: ({ stream, text }) => this.scriptRuntime.recordLine(trigger.sessionTriggerId, currentGeneration, stream, text),
+      });
+      if (controller.signal.aborted) {
+        finishRuntime("stopped");
+        throw scriptCancelled();
+      }
       const disposition = scriptOutcomeDisposition(outcome);
-      if (disposition === "skip") return { skipped: `Script exited with code ${outcome.exitCode}; notification skipped.` };
+      if (disposition === "skip") {
+        finishRuntime("stopped");
+        return { skipped: `Script exited with code ${outcome.exitCode}; notification skipped.` };
+      }
       const summary = scriptOutcomeSummary(outcome);
+      finishRuntime(disposition === "failure" ? "error" : "stopped");
       return { summary, failure: disposition === "failure" ? summary : undefined };
     } catch (error) {
-      if (controller.signal.aborted) throw scriptCancelled();
+      if (controller.signal.aborted) {
+        finishRuntime("stopped");
+        throw scriptCancelled();
+      }
+      finishRuntime("error");
       const failure = `Script failed before triggering:\n${errorMessage(error)}`;
       return { summary: failure, failure };
     } finally {

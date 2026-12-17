@@ -102,6 +102,7 @@ export class MobileDirectoryStore {
     this.set(controlPlaneId, {
       instances: current.instances.map((instance) => instance.id === snapshot.instanceId ? {
         ...instance,
+        processIncarnationId: snapshot.processIncarnationId ?? instance.processIncarnationId,
         status: snapshot.status,
         health: snapshot.health,
         connectionStatus: snapshot.connectionStatus,

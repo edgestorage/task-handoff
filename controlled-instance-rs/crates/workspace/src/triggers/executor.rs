@@ -1,8 +1,10 @@
 use super::{
     script_runner::{
-        run_script_source, script_outcome_disposition, script_outcome_summary, ScriptCancellation,
-        ScriptOutcomeDisposition, ScriptRunError, ScriptRunOutcome, SCRIPT_SILENT_EXIT_CODE,
+        run_script_source_with_hooks, script_outcome_disposition, script_outcome_summary,
+        ScriptCancellation, ScriptOutcomeDisposition, ScriptRunError, ScriptRunHooks,
+        ScriptRunOutcome, SCRIPT_SILENT_EXIT_CODE,
     },
+    script_runtime::{ScriptRuntimePublisher, ScriptRuntimeTracker},
     script_source::workspace_root_from_env,
     session_store::{SessionTriggerStore, SessionTriggerStoreError},
     store::{TriggerStore, TriggerStoreError},
@@ -12,9 +14,10 @@ use controlled_instance_ai_session::{
     ProviderMessageInput,
 };
 use controlled_instance_protocol::{
-    ScriptTriggerSource, SessionTrigger, SessionTriggerEventType, SessionTriggerRun,
-    SessionTriggerRunStatus, TriggerConfig, TriggerDelivery, TriggerDeliveryState,
-    TriggerDeployment, TriggerEventType, TriggerExecutionResult, TriggerSourceV2, TriggerWhenBusy,
+    ScriptTriggerRuntime, ScriptTriggerRuntimeStatus, ScriptTriggerSource, SessionTrigger,
+    SessionTriggerEventType, SessionTriggerRun, SessionTriggerRunStatus, TriggerConfig,
+    TriggerDelivery, TriggerDeliveryState, TriggerDeployment, TriggerEventType,
+    TriggerExecutionResult, TriggerSourceV2, TriggerWhenBusy,
 };
 use serde_json::{Map, Value};
 use std::sync::{
@@ -119,6 +122,7 @@ pub struct TriggerExecutor {
     workspace: PathBuf,
     script_runs: Mutex<HashMap<String, Vec<Arc<ScriptCancellation>>>>,
     script_runs_changed: tokio::sync::Notify,
+    script_runtime: ScriptRuntimeTracker,
 }
 
 impl TriggerExecutor {
@@ -131,6 +135,7 @@ impl TriggerExecutor {
             workspace: workspace_root_from_env(),
             script_runs: Mutex::new(HashMap::new()),
             script_runs_changed: tokio::sync::Notify::new(),
+            script_runtime: ScriptRuntimeTracker::new(""),
         }
     }
 
@@ -140,8 +145,24 @@ impl TriggerExecutor {
     }
 
     pub fn with_session_store(mut self, store: Arc<SessionTriggerStore>) -> Self {
+        self.script_runtime.set_instance_id(store.instance_id());
         self.session_store = Some(store);
         self
+    }
+
+    pub fn set_script_runtime_publisher(&self, publisher: Option<ScriptRuntimePublisher>) {
+        self.script_runtime.set_publisher(publisher);
+    }
+
+    pub fn script_runtime_snapshot(
+        &self,
+        session_trigger_id: &str,
+    ) -> Option<ScriptTriggerRuntime> {
+        self.script_runtime.snapshot(session_trigger_id)
+    }
+
+    pub fn retain_script_runtimes(&self, session_trigger_ids: &HashSet<String>) {
+        self.script_runtime.retain_only(session_trigger_ids);
     }
 
     pub fn begin_drain(&self) {
@@ -566,14 +587,18 @@ impl TriggerExecutor {
     ) -> Result<ScriptRunOutcome, ScriptRunError> {
         let cancellation = Arc::new(ScriptCancellation::new());
         self.register_script_run(&trigger.session_trigger_id, cancellation.clone());
-        if self.is_draining()
-            || !store
+        let runnable = !self.is_draining()
+            && store
                 .get_session_trigger(&trigger.session_trigger_id)
                 .ok()
                 .flatten()
-                .is_some_and(|current| current.is_runnable())
-        {
+                .is_some_and(|current| current.is_runnable());
+        if !runnable {
             cancellation.cancel();
+        }
+        if cancellation.is_cancelled() {
+            self.unregister_script_run(&trigger.session_trigger_id, &cancellation);
+            return Err(script_cancelled_error());
         }
         let expiry = trigger
             .expires_at
@@ -586,7 +611,32 @@ impl TriggerExecutor {
                     .to_std()
                     .unwrap_or_default()
             });
-        let run = run_script_source(source, self.workspace.as_path(), cancellation.clone());
+        let generation = self
+            .script_runtime
+            .begin(&trigger.session_trigger_id, &trigger.target.ai_session_id);
+        let runtime_tracker = self.script_runtime.clone();
+        let runtime_trigger_id = trigger.session_trigger_id.clone();
+        let spawn_tracker = runtime_tracker.clone();
+        let spawn_trigger_id = runtime_trigger_id.clone();
+        let hooks = ScriptRunHooks {
+            on_spawn: Some(Arc::new(move || {
+                spawn_tracker.mark_running(&spawn_trigger_id, generation);
+            })),
+            on_output_line: Some(Arc::new(move |line| {
+                runtime_tracker.record_line(
+                    &runtime_trigger_id,
+                    generation,
+                    line.stream,
+                    &line.text,
+                );
+            })),
+        };
+        let run = run_script_source_with_hooks(
+            source,
+            self.workspace.as_path(),
+            cancellation.clone(),
+            hooks,
+        );
         tokio::pin!(run);
         let outcome = tokio::select! {
             biased;
@@ -602,13 +652,28 @@ impl TriggerExecutor {
             }
             outcome = &mut run => outcome,
         };
+        let cancelled = cancellation.is_cancelled();
+        let runtime_status = if cancelled {
+            ScriptTriggerRuntimeStatus::Stopped
+        } else {
+            match &outcome {
+                Ok(outcome) => match script_outcome_disposition(outcome) {
+                    ScriptOutcomeDisposition::Failure => ScriptTriggerRuntimeStatus::Error,
+                    ScriptOutcomeDisposition::Trigger | ScriptOutcomeDisposition::Skip => {
+                        ScriptTriggerRuntimeStatus::Stopped
+                    }
+                },
+                Err(error) if error.code == "TRIGGER_SCRIPT_CANCELLED" => {
+                    ScriptTriggerRuntimeStatus::Stopped
+                }
+                Err(_) => ScriptTriggerRuntimeStatus::Error,
+            }
+        };
+        self.script_runtime
+            .finish(&trigger.session_trigger_id, generation, runtime_status);
         self.unregister_script_run(&trigger.session_trigger_id, &cancellation);
-        if cancellation.is_cancelled() {
-            return Err(ScriptRunError {
-                code: "TRIGGER_SCRIPT_CANCELLED",
-                status_code: 409,
-                message: "Script execution was cancelled.".to_string(),
-            });
+        if cancelled {
+            return Err(script_cancelled_error());
         }
         outcome
     }
@@ -665,6 +730,14 @@ impl TriggerExecutor {
                 cancellation.cancel();
             }
         }
+    }
+}
+
+fn script_cancelled_error() -> ScriptRunError {
+    ScriptRunError {
+        code: "TRIGGER_SCRIPT_CANCELLED",
+        status_code: 409,
+        message: "Script execution was cancelled.".to_string(),
     }
 }
 

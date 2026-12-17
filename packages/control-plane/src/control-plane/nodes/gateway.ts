@@ -801,6 +801,7 @@ export class ControlPlaneNodeAgentGateway {
 
     const next = ControlledInstanceSchema.parse({
       ...current,
+      ...(lifecycle.processIncarnationId !== undefined ? { processIncarnationId: lifecycle.processIncarnationId } : {}),
       stateRevision: lifecycle.revision,
       updatedAt: lifecycle.updatedAt,
       status: lifecycle.status,

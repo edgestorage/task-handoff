@@ -1113,6 +1113,7 @@ function tryInstanceLifecycleSnapshot(instance: ControlledInstance) {
 function instanceLifecycleSnapshotInput(instance: ControlledInstance) {
   return {
     instanceId: instance.id,
+    processIncarnationId: instance.processIncarnationId,
     revision: instance.stateRevision,
     updatedAt: instance.updatedAt,
     status: instance.status,

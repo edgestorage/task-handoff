@@ -73,6 +73,7 @@ test("directory trigger capabilities normalize the additive session trigger proj
     messageEvents: false,
     revisionedEvents: false,
     script: false,
+    scriptRuntime: false,
     sessionPresence: true,
     sessionTriggers: true,
     sourceSession: false,

@@ -300,6 +300,7 @@ export function controlledInstanceCapabilities(
         messageEvents: true,
         script: true,
         scriptRunWithInstance: true,
+        scriptRuntime: true,
         templatePropagation: true,
         crossInstance: true,
         revisionedEvents: true,

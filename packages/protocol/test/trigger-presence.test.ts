@@ -72,6 +72,7 @@ test("template source availability follows the shared capability contract", () =
     sourceSession: true,
     messageEvents: false,
     script: false,
+    scriptRuntime: false,
     templatePropagation: false,
     crossInstance: false,
     revisionedEvents: false,

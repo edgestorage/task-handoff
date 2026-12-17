@@ -3505,6 +3505,7 @@ export function instanceAppInventorySignalKey(appInventory: InstanceAppInventory
 
 export const InstanceLifecycleSnapshotSchema = z.object({
   instanceId: ControlledInstanceSchema.shape.id,
+  processIncarnationId: ControlledInstanceSchema.shape.processIncarnationId,
   revision: z.number().int().min(0),
   updatedAt: TimestampSchema,
   status: ControlledInstanceSchema.shape.status.unwrap(),
@@ -3571,6 +3572,7 @@ export function laterTimestamp(left: string | undefined, right: string | undefin
  * three is exactly what the heartbeat frame carries.
  */
 export const instanceLifecycleSignalFields = [
+  "processIncarnationId",
   "status",
   "health",
   "connectionStatus",

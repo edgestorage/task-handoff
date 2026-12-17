@@ -280,5 +280,11 @@ export const triggers = {
       cancelled: "已取消",
       error: "错误",
     },
+    scriptStatus: {
+      starting: "启动中",
+      running: "运行中",
+      stopped: "已停止",
+      error: "错误",
+    },
   },
 } as const satisfies MessageShape<typeof englishTriggers>;

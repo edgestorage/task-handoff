@@ -1,4 +1,4 @@
-import type { ControlPlaneTriggerTemplate, ControlPlaneTriggers, SessionTrigger, SessionTriggerPresence, TriggerPresenceSnapshot } from '@task-handoff/protocol/triggers';
+import type { ControlPlaneTriggerTemplate, ControlPlaneTriggers, SessionTriggerPresence, SessionTriggerView, TriggerPresenceSnapshot } from '@task-handoff/protocol/triggers';
 import type { SessionTriggerProjection } from '@task-handoff/control-plane-client';
 
 export type MobileTriggerState = {
@@ -81,7 +81,7 @@ export class MobileTriggerStore {
     for (const listener of this.listeners.get(controlPlaneId) ?? []) listener();
     return next;
   }
-  sessionTriggers(controlPlaneId: string, instanceId: string, sessionId: string): SessionTrigger[] {
+  sessionTriggers(controlPlaneId: string, instanceId: string, sessionId: string): SessionTriggerView[] {
     return this.sessionState(controlPlaneId, instanceId, sessionId).projection?.triggers ?? [];
   }
   clearSession(controlPlaneId: string, instanceId: string, sessionId: string) {

@@ -165,11 +165,17 @@ test("trigger stream events stay scoped to template and session trigger caches",
   assert.match(templateHandler, /queueInvalidation\(\["control-plane-trigger-templates"\]\)/);
   assert.match(templateHandler, /queueInvalidation\(\["control-plane-triggers"\]\)/);
   assert.doesNotMatch(templateHandler, /recoverInstanceTriggers/);
-  assert.match(source, /event\.type === "trigger\.session\.changed" \|\| event\.type === "trigger\.run\.changed"/);
+  assert.match(source, /event\.type === "trigger\.session\.changed" \|\| event\.type === "trigger\.run\.changed" \|\| event\.type === "trigger\.script-runtime\.changed"/);
   assert.match(source, /parseSessionTriggerRuntimeEvent\(event\.payload\)/);
   assert.match(source, /sessionTriggerState\.applyRuntimeEvent\(runtimeEvent, sharedControlPlaneClient\)/);
   assert.match(source, /if \(runtimeEvent\.kind === "run"\) return true;/);
+  assert.match(source, /if \(runtimeEvent\.kind === "script-runtime"\) return true;/);
   assert.match(source, /applyInstanceSessionTriggerChange\(queryClient/);
+});
+
+test("instance process incarnation changes recover watched session triggers", () => {
+  assert.match(source, /const incarnationChanged = observeInstanceProcessIncarnation\(lifecycle\.data\.instanceId, lifecycle\.data\.processIncarnationId\)/);
+  assert.match(source, /if \(incarnationChanged\) \{\s*void sessionTriggerState\.recoverInstance\(lifecycle\.data\.instanceId, sharedControlPlaneClient\);\s*\}/);
 });
 
 test("the session stream starts only after both initial authoritative snapshots settle", () => {

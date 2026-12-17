@@ -28,14 +28,22 @@ function triggerSchedulerPolicy(policy: TriggerPolicy): SchedulerPolicy {
 export class TriggerManager {
   private readonly watches = new Map<string, WatchState>();
   private readonly scheduler: SchedulerExecutionRuntime<TriggerExecutionEvent>;
+  private readonly store: TriggerStore;
+  private readonly executor: TriggerExecutor;
+  private readonly paths: TaskHandoffStoragePaths;
+  private readonly publish?: (type: string, payload: unknown) => void;
   private previousAiSessions = new Map<string, AiSessionSummary>();
 
   constructor(
-    private readonly store: TriggerStore,
-    private readonly executor: TriggerExecutor,
-    private readonly paths: TaskHandoffStoragePaths,
-    private readonly publish?: (type: string, payload: unknown) => void,
+    store: TriggerStore,
+    executor: TriggerExecutor,
+    paths: TaskHandoffStoragePaths,
+    publish?: (type: string, payload: unknown) => void,
   ) {
+    this.store = store;
+    this.executor = executor;
+    this.paths = paths;
+    this.publish = publish;
     this.scheduler = new SchedulerExecutionRuntime({
       execute: (event) => this.executeNow(event),
       skipped: (event, reason) => this.skip(event, reason),
@@ -232,6 +240,10 @@ type SessionTriggerExecutionEvent = {
 export class SessionTriggerManager {
   private readonly watches = new Map<string, SessionWatchState>();
   private readonly scheduler: SchedulerExecutionRuntime<SessionTriggerExecutionEvent>;
+  private readonly store: SessionTriggerStore;
+  private readonly executor: SessionTriggerExecutor;
+  private readonly paths: TaskHandoffStoragePaths;
+  private readonly publish?: (type: string, payload: unknown) => void;
   private readonly instanceId: string;
   private previousAiSessions = new Map<string, AiSessionSummary>();
   private recovered = false;
@@ -239,16 +251,23 @@ export class SessionTriggerManager {
   private readonly scriptStarts = new Set<string>();
 
   constructor(
-    private readonly store: SessionTriggerStore,
-    private readonly executor: SessionTriggerExecutor,
-    private readonly paths: TaskHandoffStoragePaths,
-    private readonly publish?: (type: string, payload: unknown) => void,
+    store: SessionTriggerStore,
+    executor: SessionTriggerExecutor,
+    paths: TaskHandoffStoragePaths,
+    publish?: (type: string, payload: unknown) => void,
     instanceId = process.env.TASK_HANDOFF_INSTANCE_ID || "local",
   ) {
+    this.store = store;
+    this.executor = executor;
+    this.paths = paths;
+    this.publish = publish;
     this.instanceId = instanceId;
     this.scheduler = new SchedulerExecutionRuntime({
       execute: (event) => this.executeNow(event),
       skipped: (event, reason) => this.skip(event, reason),
+    });
+    this.executor.setScriptRuntimePublisher?.((event) => {
+      this.publish?.("trigger.script-runtime.changed", event);
     });
   }
 
@@ -261,10 +280,9 @@ export class SessionTriggerManager {
       void this.reconcileUnknownDeliveries().catch(() => undefined);
     }
     this.reconcile();
-    const runnable = this.store.list().sessionTriggers.filter(isRunnable);
-    const activeScripts = new Set(runnable.filter((trigger) => trigger.source.type === "script").map((trigger) => trigger.sessionTriggerId));
-    this.executor.cancelInactiveScripts?.(activeScripts);
-    for (const id of this.scriptStarts) if (!activeScripts.has(id)) this.scriptStarts.delete(id);
+    const allTriggers = this.store.list().sessionTriggers;
+    this.syncScriptRuntimes(allTriggers);
+    const runnable = allTriggers.filter(isRunnable);
     for (const trigger of runnable) {
       if (trigger.source.type === "schedule") this.startSchedule(trigger);
       if (trigger.source.type === "file-change") this.startFileWatch(trigger);
@@ -308,6 +326,7 @@ export class SessionTriggerManager {
     }
     this.reconcile();
     this.pauseUnauthorizedSources(next, new Set(removedSessionIds));
+    this.syncScriptRuntimes(this.store.list().sessionTriggers);
 
     for (const trigger of this.store.list().sessionTriggers.filter((entry) => isRunnable(entry) && entry.source.type === "ai-session" && observesAiSessionStatus(entry.source))) {
       if (trigger.source.type !== "ai-session") continue;
@@ -423,6 +442,16 @@ export class SessionTriggerManager {
         this.publishSession(trigger, "removed");
       }
     }
+    this.syncScriptRuntimes(this.store.list().sessionTriggers);
+  }
+
+  private syncScriptRuntimes(triggers: readonly SessionTrigger[]) {
+    this.executor.retainScriptRuntimes?.(new Set(triggers.map((trigger) => trigger.sessionTriggerId)));
+    const activeScripts = new Set(triggers
+      .filter((trigger) => isRunnable(trigger) && trigger.source.type === "script")
+      .map((trigger) => trigger.sessionTriggerId));
+    this.executor.cancelInactiveScripts?.(activeScripts);
+    for (const id of this.scriptStarts) if (!activeScripts.has(id)) this.scriptStarts.delete(id);
   }
 
   private startSchedule(trigger: SessionTrigger) {
@@ -550,6 +579,7 @@ export class SessionTriggerManager {
   private pauseSource(trigger: SessionTrigger, reason: string) {
     const updated = this.store.updateSessionTrigger(trigger.sessionTriggerId, { state: "paused" });
     if (!updated) return;
+    this.syncScriptRuntimes(this.store.list().sessionTriggers);
     this.publishSession(updated, "updated");
     this.publish?.( "trigger.source.unavailable", {
       instanceId: this.instanceId,

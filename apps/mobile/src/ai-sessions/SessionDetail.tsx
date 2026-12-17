@@ -5,7 +5,7 @@ import { LegendList, type LegendListRef } from '@legendapp/list/react-native';
 import { Check, ChevronRight, Copy, ListTree, Split, Timer } from 'lucide-react-native';
 import { aiSessionElapsedSeconds, aiSessionStatusGroup, isAiSessionApprovalPending, localizedAiSessionToolName, type ControlPlaneAiSessionSummary, type ControlPlaneClient } from '@task-handoff/control-plane-client';
 import { isAiSessionRetryActivity, type AiSessionTimelineActivity, type AiSessionTimelineItem, type AiSessionTurn, type AiSessionConversationAttachment, type AiSessionMentionSpan, type AiSessionUserMessageDetail } from '@task-handoff/protocol/ai-sessions';
-import type { SessionTrigger } from '@task-handoff/protocol/triggers';
+import type { SessionTriggerView } from '@task-handoff/protocol/triggers';
 
 import { MarkdownContent } from '../components/MarkdownContent';
 import { Icon } from '../components/Icon';
@@ -198,7 +198,7 @@ export function SessionDetail({
   client?: ControlPlaneClient;
   instanceId?: string;
   session?: ControlPlaneAiSessionSummary;
-  sessionTriggers?: readonly SessionTrigger[];
+  sessionTriggers?: readonly SessionTriggerView[];
   messages: readonly MobileStreamingMessage[];
   timelines?: Readonly<Record<string, MobileTurnTimelineState>>;
   toolActivityWindows?: Readonly<Record<string, MobileToolActivityWindow>>;

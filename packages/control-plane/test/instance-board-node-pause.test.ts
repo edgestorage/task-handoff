@@ -98,6 +98,11 @@ test("reconnecting a node restores the instance connection projection and action
   assert.deepEqual(publicInstanceDirectory(item).availableActions, ["stop", "restart"]);
 });
 
+test("public instance directory preserves the process incarnation identity", () => {
+  const directory = publicInstanceDirectory(board(node(), instance({ processIncarnationId: "incarnation-1" })));
+  assert.equal(directory.processIncarnationId, "incarnation-1");
+});
+
 test("instance directory preserves the th-mini-app capability for public hosts", () => {
   const thMiniApps = {
     protocolVersion: TH_MINI_APP_PROTOCOL_VERSION,

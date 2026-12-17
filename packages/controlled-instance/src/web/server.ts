@@ -864,6 +864,12 @@ async function runSessionTriggerOnce(
   });
 }
 
+function withScriptRuntime<T extends SessionTrigger>(trigger: T, executor: SessionTriggerExecutor) {
+  if (trigger.source.type !== "script") return trigger;
+  const scriptRuntime = executor.scriptRuntimeSnapshot(trigger.sessionTriggerId);
+  return scriptRuntime ? { ...trigger, scriptRuntime } : trigger;
+}
+
 function sessionTriggersForV1ConfigHash(triggers: SessionTriggerStore, configHash: string) {
   const templateIds = new Set(triggers.findTemplatesByDefinitionHash(configHash).map((template) => template.templateId));
   return triggers.list().sessionTriggers.filter((trigger) => (
@@ -3028,13 +3034,25 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
 
   app.get<{ Params: { sessionId: string }; Querystring: { sinceRevision?: string } }>("/api/ai-sessions/:sessionId/triggers", async (request, reply) => {
     if (request.query.sinceRevision === undefined) {
-      return { data: triggers.sessionSnapshot(request.params.sessionId) };
+      const snapshot = triggers.sessionSnapshot(request.params.sessionId);
+      return {
+        data: {
+          ...snapshot,
+          triggers: snapshot.triggers.map((trigger) => withScriptRuntime(trigger, triggerExecutor)),
+        },
+      };
     }
     const sinceRevision = Number(request.query.sinceRevision);
     if (!Number.isInteger(sinceRevision) || sinceRevision < 0) {
       return reply.code(400).send({ error: { code: "TRIGGER_SESSION_DELTA_INVALID", message: "sinceRevision must be a non-negative integer." } });
     }
-    return { data: triggers.sessionDelta(request.params.sessionId, sinceRevision) };
+    const delta = triggers.sessionDelta(request.params.sessionId, sinceRevision);
+    return {
+      data: {
+        ...delta,
+        upserts: delta.upserts.map((trigger) => withScriptRuntime(trigger, triggerExecutor)),
+      },
+    };
   });
 
   app.post<{ Params: { sessionId: string }; Body: unknown }>("/api/ai-sessions/:sessionId/triggers", async (request, reply) => {

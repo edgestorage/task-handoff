@@ -335,6 +335,7 @@ const ControlPlaneInstanceLifecycleProvisioningSchema = z.object({
 
 export const ControlPlaneInstanceLifecycleDirectoryEventSchema = z.object({
   instanceId: IdSchema,
+  processIncarnationId: z.string().trim().min(1).max(120).optional(),
   revision: z.number().int().nonnegative(),
   updatedAt: TimestampSchema,
   status: ControlPlaneInstanceStatusSchema,
@@ -437,6 +438,7 @@ const ControlPlaneDirectoryModelSelectionSchema = z.object({
 
 export const ControlPlaneInstanceDirectoryEntrySchema = z.object({
   id: IdSchema,
+  processIncarnationId: z.string().trim().min(1).max(120).optional(),
   name: z.string().trim().min(1).max(160),
   nodeId: IdSchema,
   status: z.enum(["created", "provisioning", "starting", "registering", "registered", "running", "stopping", "stopped", "deleting", "failed", "unhealthy"]),

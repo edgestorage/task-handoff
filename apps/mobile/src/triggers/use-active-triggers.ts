@@ -51,7 +51,7 @@ export function ActiveTriggersProvider({ children }: { children: ReactNode }) {
     if (!controller || !runtime.coordinator) return;
     return runtime.coordinator.register({
       key: 'triggers',
-      topics: ['triggers'],
+      topics: ['triggers', 'instances'],
       start: (signal) => controller.start(signal),
       stop: () => controller.stop(),
       offline: () => controller.offline(),

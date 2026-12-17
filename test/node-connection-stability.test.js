@@ -559,6 +559,60 @@ test("instance lifecycle events converge a fresh fleet snapshot by revision", as
   assert.equal(requests, 1);
 });
 
+test("gateway applies process incarnation changes and preserves it when a snapshot omits it", async () => {
+  const timestamp = "2026-08-21T00:00:00.000Z";
+  const instance = ControlledInstanceSchema.parse({
+    id: "inst_incarnation",
+    name: "Incarnation instance",
+    source: { type: "local-folder", path: "/workspace" },
+    sourceSnapshot: {},
+    modelSelection: {},
+    nodeId: "node_incarnation",
+    runtimeId: "runtime_incarnation",
+    processIncarnationId: "incarnation-1",
+    stateRevision: 1,
+    status: "starting",
+    connectionStatus: "offline",
+    runtime: { labels: {} },
+    registrationToken: "instance-secret",
+    protocolVersion: CONTROL_PLANE_PROTOCOL_VERSION,
+    createdAt: timestamp,
+    updatedAt: timestamp,
+  });
+  const client = new ControlPlaneNodeAgentClient({
+    request: async () => new Response(JSON.stringify({ data: [instance] }), { status: 200, headers: { "content-type": "application/json" } }),
+  });
+  const gateway = new ControlPlaneNodeAgentGateway(client);
+  const node = {
+    id: instance.nodeId,
+    connectionMode: "direct-http",
+    endpoint: "http://127.0.0.1:8091",
+    status: "online",
+    auth: { mode: "paired-hmac", keyId: "key_incarnation" },
+    connectionPhase: "healthy",
+  };
+  const snapshot = (revision, processIncarnationId) => ({
+    instanceId: instance.id,
+    ...(processIncarnationId ? { processIncarnationId } : {}),
+    revision,
+    updatedAt: `2026-08-21T00:00:0${revision}.000Z`,
+    status: "running",
+    health: "ok",
+    connectionStatus: "online",
+    accessStatus: "reachable",
+    workspace: { status: "ready", path: "/workspace" },
+    runtime: { pid: 42, labels: {} },
+    ready: true,
+  });
+
+  await gateway.listFleetInstances([node]);
+  assert.equal(gateway.applyInstanceLifecycle(node, snapshot(2, "incarnation-2")), "applied");
+  assert.equal(gateway.instanceFromSnapshot([node], instance.id).processIncarnationId, "incarnation-2");
+
+  assert.equal(gateway.applyInstanceLifecycle(node, snapshot(3)), "applied");
+  assert.equal(gateway.instanceFromSnapshot([node], instance.id).processIncarnationId, "incarnation-2");
+});
+
 test("a lifecycle replay at the revision the gateway already holds stays publishable", async () => {
   const timestamp = "2026-08-21T00:00:00.000Z";
   const instance = ControlledInstanceSchema.parse({

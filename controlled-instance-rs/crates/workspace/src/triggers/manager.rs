@@ -268,6 +268,13 @@ impl TriggerManager {
         workspace: impl Into<PathBuf>,
         publish: TriggerPublisher,
     ) -> Arc<Self> {
+        let script_publisher = publish.clone();
+        executor.set_script_runtime_publisher(Some(Arc::new(move |event| {
+            script_publisher(
+                "trigger.script-runtime.changed",
+                serde_json::to_value(event).unwrap_or(Value::Null),
+            );
+        })));
         let workspace = workspace.into();
         let workspace = resolve_path(&workspace).unwrap_or(workspace);
         Arc::new(Self {
@@ -341,20 +348,11 @@ impl TriggerManager {
                 .load()
                 .map(|index| index.session_triggers)
                 .unwrap_or_default();
+            self.sync_session_script_runtimes(&triggers);
             let runnable = triggers
                 .into_iter()
                 .filter(|trigger| trigger.is_runnable())
                 .collect::<Vec<_>>();
-            let active_scripts = runnable
-                .iter()
-                .filter(|trigger| matches!(trigger.source, TriggerSourceV2::Script(_)))
-                .map(|trigger| trigger.session_trigger_id.clone())
-                .collect::<HashSet<_>>();
-            self.executor.cancel_inactive_scripts(&active_scripts);
-            self.started_scripts
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner())
-                .retain(|id| active_scripts.contains(id));
             for trigger in runnable {
                 match trigger.source {
                     TriggerSourceV2::Trigger(TriggerSource::Schedule { .. }) => {
@@ -915,6 +913,7 @@ impl TriggerManager {
         let Ok(Some(updated)) = result else {
             return;
         };
+        self.sync_session_script_runtimes_from_store();
         self.publish_session_trigger(&updated, TriggerSessionChange::Updated);
         self.publish(
             "trigger.source.unavailable",
@@ -1689,7 +1688,7 @@ impl TriggerManager {
             Ok(changed) => changed,
             Err(error) => {
                 tracing::warn!(%error, "failed to reconcile session trigger lifecycle");
-                return;
+                Vec::new()
             }
         };
         for session_trigger_id in changed {
@@ -1705,6 +1704,37 @@ impl TriggerManager {
             }
             Err(error) => tracing::warn!(%error, "failed to clean up terminal temporary triggers"),
         }
+        self.sync_session_script_runtimes_from_store();
+    }
+
+    fn sync_session_script_runtimes_from_store(&self) {
+        let Some(store) = self.session_store() else {
+            return;
+        };
+        if let Ok(index) = store.load() {
+            self.sync_session_script_runtimes(&index.session_triggers);
+        }
+    }
+
+    fn sync_session_script_runtimes(&self, triggers: &[SessionTrigger]) {
+        let all_session_trigger_ids = triggers
+            .iter()
+            .map(|trigger| trigger.session_trigger_id.clone())
+            .collect::<HashSet<_>>();
+        self.executor
+            .retain_script_runtimes(&all_session_trigger_ids);
+        let active_scripts = triggers
+            .iter()
+            .filter(|trigger| {
+                trigger.is_runnable() && matches!(trigger.source, TriggerSourceV2::Script(_))
+            })
+            .map(|trigger| trigger.session_trigger_id.clone())
+            .collect::<HashSet<_>>();
+        self.executor.cancel_inactive_scripts(&active_scripts);
+        self.started_scripts
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .retain(|id| active_scripts.contains(id));
     }
 
     fn handle_session_trigger_removals(&self, session_ids: &[String]) {

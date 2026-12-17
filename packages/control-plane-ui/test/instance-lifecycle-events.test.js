@@ -436,6 +436,49 @@ test("instance lifecycle snapshots patch the lightweight instance directory", ()
   assert.equal(updated.workspace.status, "pending");
 });
 
+test("instance lifecycle snapshots propagate process incarnation and preserve it when omitted", () => {
+  const queryClient = new QueryClient();
+  queryClient.setQueryData(controlPlaneQueryKeys.instanceBoard, {
+    data: [boardInstance("inst_target", 1, "running")],
+    meta: { nodeErrors: [] },
+  });
+  queryClient.setQueryData(controlPlaneQueryKeys.instanceDirectory, [{
+    id: "inst_target",
+    name: "Target",
+    nodeId: "node_a",
+    status: "running",
+    health: "unknown",
+    connectionStatus: "online",
+    ready: true,
+    observedAt: "2026-07-25T00:00:00.000Z",
+    workspace: { status: "ready" },
+  }]);
+
+  assert.equal(applyInstanceLifecycle(queryClient, {
+    ...lifecycle(2, "running"),
+    processIncarnationId: "incarnation-1",
+  }), true);
+  assert.equal(queryClient.getQueryData(controlPlaneQueryKeys.instanceBoard).data[0].processIncarnationId, "incarnation-1");
+  assert.equal(queryClient.getQueryData(controlPlaneQueryKeys.instanceDirectory)[0].processIncarnationId, "incarnation-1");
+
+  assert.equal(applyInstanceLifecycle(queryClient, lifecycle(3, "running")), true);
+  assert.equal(queryClient.getQueryData(controlPlaneQueryKeys.instanceBoard).data[0].processIncarnationId, "incarnation-1");
+  assert.equal(queryClient.getQueryData(controlPlaneQueryKeys.instanceDirectory)[0].processIncarnationId, "incarnation-1");
+
+  const merged = mergeInstanceBoardPayload(
+    queryClient.getQueryData(controlPlaneQueryKeys.instanceBoard),
+    { data: [{ ...boardInstance("inst_target", 3, "running"), updatedAt: "2026-07-25T00:00:09.000Z" }], meta: { nodeErrors: [] } },
+  );
+  assert.equal(merged.data[0].processIncarnationId, "incarnation-1");
+
+  assert.equal(applyInstanceLifecycle(queryClient, {
+    ...lifecycle(4, "running"),
+    processIncarnationId: "incarnation-2",
+  }), true);
+  assert.equal(queryClient.getQueryData(controlPlaneQueryKeys.instanceBoard).data[0].processIncarnationId, "incarnation-2");
+  assert.equal(queryClient.getQueryData(controlPlaneQueryKeys.instanceDirectory)[0].processIncarnationId, "incarnation-2");
+});
+
 test("instance lifecycle snapshots converge runtime upgrade phases in the authoritative board cache", () => {
   const queryClient = new QueryClient();
   const target = {

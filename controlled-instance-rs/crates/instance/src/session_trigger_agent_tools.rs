@@ -471,7 +471,7 @@ fn listable_snapshot(
         .map_err(store_error)?;
     snapshot.triggers.retain(|trigger| {
         !matches!(
-            trigger.state,
+            trigger.trigger.state,
             SessionTriggerState::Exhausted
                 | SessionTriggerState::Expired
                 | SessionTriggerState::Cancelled

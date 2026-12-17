@@ -277,5 +277,11 @@ export const triggers = {
       cancelled: "Cancelled",
       error: "Error",
     },
+    scriptStatus: {
+      starting: "Starting",
+      running: "Running",
+      stopped: "Stopped",
+      error: "Error",
+    },
   },
 } as const;

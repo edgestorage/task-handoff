@@ -287,6 +287,39 @@ test('directory controller treats lifecycle command receipts as notifications, n
   controller.stop();
 });
 
+test('directory lifecycle snapshots update process incarnation and preserve it when omitted', () => {
+  const store = new MobileDirectoryStore();
+  store.set('cp-incarnation', { instances: [instance], phase: 'ready' });
+  const base = {
+    instanceId: instance.id,
+    revision: 2,
+    updatedAt: '2026-08-05T00:00:01.000Z',
+    status: 'running' as const,
+    health: 'ok' as const,
+    connectionStatus: 'online' as const,
+    ready: true,
+  };
+
+  expect(store.applyInstanceLifecycle('cp-incarnation', { ...base, processIncarnationId: 'incarnation-1' })).toBe(true);
+  expect(store.profile('cp-incarnation').instances[0].processIncarnationId).toBe('incarnation-1');
+
+  expect(store.applyInstanceLifecycle('cp-incarnation', {
+    ...base,
+    revision: 3,
+    updatedAt: '2026-08-05T00:00:02.000Z',
+  })).toBe(true);
+  expect(store.profile('cp-incarnation').instances[0].processIncarnationId).toBe('incarnation-1');
+
+  expect(store.applyInstanceLifecycle('cp-incarnation', {
+    ...base,
+    revision: 4,
+    updatedAt: '2026-08-05T00:00:03.000Z',
+    status: 'starting',
+    processIncarnationId: 'incarnation-2',
+  })).toBe(true);
+  expect(store.profile('cp-incarnation').instances[0].processIncarnationId).toBe('incarnation-2');
+});
+
 test('directory controller marks cache offline and refreshes authoritative snapshots on resume', async () => {
   const store = new MobileDirectoryStore();
   const updated = { ...instance, status: 'stopped' as const, connectionStatus: 'offline' as const };

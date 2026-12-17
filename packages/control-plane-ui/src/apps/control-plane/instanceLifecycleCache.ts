@@ -24,6 +24,7 @@ export function applyInstanceLifecycle(queryClient: QueryClient, lifecycle: Inst
     } : undefined;
     return mergeNewerLifecycleProjection(instance, {
       ...instance,
+      processIncarnationId: lifecycle.processIncarnationId ?? instance.processIncarnationId,
       stateRevision: lifecycle.revision,
       updatedAt: lifecycle.updatedAt,
       status: lifecycle.status,
@@ -46,6 +47,7 @@ export function applyInstanceLifecycle(queryClient: QueryClient, lifecycle: Inst
     if (instance.observedAt && lifecycle.updatedAt < instance.observedAt) return instance;
     return {
       ...instance,
+      processIncarnationId: lifecycle.processIncarnationId ?? instance.processIncarnationId,
       status: lifecycle.status,
       health: lifecycle.health,
       connectionStatus: lifecycle.connectionStatus,

@@ -1,7 +1,9 @@
 import type { ControlPlaneClient } from "@task-handoff/control-plane-client";
 import {
+  applyScriptTriggerRuntimeEvent,
   applySessionTriggerDelta,
   parseSessionTriggerRuntimeEvent,
+  scriptTriggerRuntimeRevisionGap,
   sessionTriggerProjection,
   type SessionTriggerRuntimeEvent,
   type SessionTriggerProjection,
@@ -117,6 +119,15 @@ export class SessionTriggerStateStore {
     return true;
   }
 
+  async recoverInstance(instanceId: string, client: ControlPlaneClient) {
+    const targets = [...this.entries.values()].filter((entry) => entry.instanceId === instanceId);
+    if (!targets.length) return false;
+    await Promise.all(targets.map((entry) => (
+      this.recover(entry.instanceId, entry.sessionId, client, { full: true }).catch(() => undefined)
+    )));
+    return true;
+  }
+
   /** Applies a trigger event to any tracked session and returns whether it was a trigger event. */
   applyEvent(event: unknown, client: ControlPlaneClient) {
     const parsed = parseSessionTriggerRuntimeEvent(event);
@@ -125,9 +136,32 @@ export class SessionTriggerStateStore {
   }
 
   applyRuntimeEvent(event: SessionTriggerRuntimeEvent, client: ControlPlaneClient) {
-    const parsed = event.payload;
-    const entry = this.entries.get(stateKey(parsed.instanceId, parsed.sessionId));
+    const entry = this.entries.get(stateKey(event.payload.instanceId, event.payload.sessionId));
     if (!entry) return true;
+    if (event.kind === "script-runtime") {
+      const parsed = event.payload;
+      if (!entry.projection) {
+        void this.recover(parsed.instanceId, parsed.sessionId, client, { full: true }).catch(() => undefined);
+        return true;
+      }
+      const trigger = entry.projection.triggers.find((item) => item.sessionTriggerId === parsed.sessionTriggerId);
+      if (!trigger || scriptTriggerRuntimeRevisionGap(trigger, parsed.scriptRuntime.revision)) {
+        void this.recover(parsed.instanceId, parsed.sessionId, client, { full: true }).catch(() => undefined);
+        return true;
+      }
+      const currentRevision = trigger.scriptRuntime?.revision ?? 0;
+      if (parsed.scriptRuntime.revision <= currentRevision) return true;
+      if (entry.sync) {
+        entry.fullSyncRequested = true;
+        return true;
+      }
+      entry.projection = applyScriptTriggerRuntimeEvent(entry.projection, parsed);
+      entry.phase = "ready";
+      entry.error = undefined;
+      this.notify(stateKey(parsed.instanceId, parsed.sessionId));
+      return true;
+    }
+    const parsed = event.payload;
     if (entry.projection && parsed.revision <= entry.projection.revision) return true;
     entry.targetRevision = Math.max(entry.targetRevision ?? 0, parsed.revision);
     if (entry.sync) return true;

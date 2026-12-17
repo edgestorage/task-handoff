@@ -866,6 +866,37 @@ impl SessionTrigger {
     }
 }
 
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum ScriptTriggerRuntimeStatus {
+    Starting,
+    Running,
+    Stopped,
+    Error,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ScriptTriggerRuntime {
+    #[serde(default)]
+    pub revision: u64,
+    pub status: ScriptTriggerRuntimeStatus,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_output_line: Option<String>,
+}
+
+/// Read-only session trigger projection returned by snapshots and deltas.
+/// Script runtime state is owned by the controlled instance process table and
+/// is never persisted into the SessionTrigger record.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionTriggerView {
+    #[serde(flatten)]
+    pub trigger: SessionTrigger,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub script_runtime: Option<ScriptTriggerRuntime>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct SessionTriggerRun {
@@ -911,7 +942,7 @@ pub struct SessionTriggerSnapshot {
     pub revision: u64,
     pub session_id: String,
     #[serde(default)]
-    pub triggers: Vec<SessionTrigger>,
+    pub triggers: Vec<SessionTriggerView>,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
@@ -959,7 +990,7 @@ pub struct SessionTriggerDelta {
     #[serde(default)]
     pub sync_required: bool,
     #[serde(default)]
-    pub upserts: Vec<SessionTrigger>,
+    pub upserts: Vec<SessionTriggerView>,
     #[serde(default)]
     pub removed_session_trigger_ids: Vec<String>,
 }
@@ -1249,6 +1280,15 @@ pub struct TriggerRunChangedEvent {
     pub status: SessionTriggerRunStatus,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub delivery_state: Option<TriggerDeliveryState>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct TriggerScriptRuntimeChangedEvent {
+    pub instance_id: String,
+    pub session_id: String,
+    pub session_trigger_id: String,
+    pub script_runtime: ScriptTriggerRuntime,
 }
 
 #[cfg(test)]

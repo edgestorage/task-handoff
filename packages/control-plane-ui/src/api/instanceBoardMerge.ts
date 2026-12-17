@@ -18,7 +18,12 @@ export function mergeInstanceBoardItem(
   const appProjection = (previous.stateRevision || 0) > (incoming.stateRevision || 0)
     ? { ...lifecycleMerged, appInventory: previous.appInventory, capabilities: previous.capabilities }
     : lifecycleMerged;
-  return preserveNewerTriggerProjection(previous, appProjection);
+  return preserveNewerTriggerProjection(previous, preserveProcessIncarnation(previous, appProjection));
+}
+
+function preserveProcessIncarnation(previous: InstanceBoardItem, incoming: InstanceBoardItem): InstanceBoardItem {
+  if (incoming.processIncarnationId !== undefined || previous.processIncarnationId === undefined) return incoming;
+  return { ...incoming, processIncarnationId: previous.processIncarnationId };
 }
 
 function preserveNewerTriggerProjection(previous: InstanceBoardItem, incoming: InstanceBoardItem): InstanceBoardItem {
@@ -45,6 +50,7 @@ export function mergeNewerLifecycleProjection(
   const nodeDisconnected = incoming.node?.connectionEnabled === false;
   return {
     ...incoming,
+    processIncarnationId: lifecycle.processIncarnationId ?? incoming.processIncarnationId,
     stateRevision: lifecycle.stateRevision,
     updatedAt: lifecycle.updatedAt,
     status: lifecycle.status,

@@ -1221,6 +1221,7 @@ test("trigger capabilities are additive and missing fields disable only their fe
     sourceSession: false,
     messageEvents: false,
     script: false,
+    scriptRuntime: false,
     templatePropagation: false,
     crossInstance: false,
     revisionedEvents: false,

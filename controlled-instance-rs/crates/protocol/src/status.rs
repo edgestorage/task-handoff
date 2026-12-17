@@ -252,6 +252,7 @@ pub struct TriggerCapabilities {
     pub message_events: bool,
     pub script: bool,
     pub script_run_with_instance: bool,
+    pub script_runtime: bool,
     pub template_propagation: bool,
     pub cross_instance: bool,
     pub revisioned_events: bool,
