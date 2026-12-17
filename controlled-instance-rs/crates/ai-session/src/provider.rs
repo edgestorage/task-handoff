@@ -16,9 +16,8 @@ use controlled_instance_protocol::{
     AiSessionConversationAttachment, AiSessionGoal, AiSessionHistoryItem, AiSessionMentionCatalog,
     AiSessionMentionFileSearch, AiSessionMessageAttachmentMeta, AiSessionMessageTrigger,
     AiSessionProviderCapability, AiSessionProviderTimelineCapabilities, AiSessionQueue,
-    AiSessionTimeline,
-    AiSessionTimelineItem, AiSessionTurnTimeline, AppSession, EmbeddedBrowserPage,
-    BROWSER_AGENT_TOOL_NAMES,
+    AiSessionTimeline, AiSessionTimelineItem, AiSessionTurnTimeline, AppSession,
+    EmbeddedBrowserPage, BROWSER_AGENT_TOOL_NAMES,
 };
 use futures_util::FutureExt;
 use serde::{Deserialize, Serialize};
@@ -6023,6 +6022,7 @@ mod tests {
         start_delay: std::time::Duration,
         start_error: bool,
         start_turn_id: Option<String>,
+        messages: std::sync::Mutex<Vec<String>>,
     }
 
     #[async_trait]
@@ -6066,8 +6066,12 @@ mod tests {
         async fn start_message(
             &self,
             _session: &AiSession,
-            _input: ProviderMessage,
+            input: ProviderMessage,
         ) -> Result<ProviderAction, ProviderError> {
+            self.messages
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .push(input.message);
             self.start_calls
                 .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             if !self.start_delay.is_zero() {
@@ -6185,6 +6189,221 @@ mod tests {
         assert_eq!(
             turn["userMessages"],
             json!([{ "id": message_id, "text": message, "attachments": [], "mentions": mentions }])
+        );
+    }
+
+    #[test]
+    fn send_fingerprint_includes_the_trigger_snapshot() {
+        let mut input = ProviderMessageInput::from_wire(&AiSessionMessageInput {
+            message: "Review the diff".to_string(),
+            ..Default::default()
+        });
+        let plain = send_fingerprint("ses_0000000000001", &input, false);
+        input.trigger = Some(AiSessionMessageTrigger {
+            name: "Nightly review".to_string(),
+            source_type: controlled_instance_protocol::AiSessionMessageTriggerSourceType::Schedule,
+            event_summary: Some("Interval 60000ms".to_string()),
+        });
+        let triggered = send_fingerprint("ses_0000000000001", &input, false);
+        assert_ne!(plain, triggered);
+        assert_eq!(
+            triggered,
+            send_fingerprint("ses_0000000000001", &input, false)
+        );
+        input.trigger = Some(AiSessionMessageTrigger {
+            name: "Nightly review".to_string(),
+            source_type: controlled_instance_protocol::AiSessionMessageTriggerSourceType::Schedule,
+            event_summary: Some("Interval 120000ms".to_string()),
+        });
+        assert_ne!(
+            triggered,
+            send_fingerprint("ses_0000000000001", &input, false)
+        );
+    }
+
+    #[tokio::test]
+    async fn trigger_snapshots_are_recorded_on_acknowledgement_without_entering_the_prompt() {
+        let (runtime, controller, _directory) = test_controller();
+        let mut session = test_session();
+        session.status = "idle".to_string();
+        session.phase = "unknown".to_string();
+        session.active_turn_id = None;
+        runtime.save(session.clone()).expect("save idle session");
+        let provider = Arc::new(MaterializationProvider {
+            start_turn_id: Some("turn-trigger".to_string()),
+            ..Default::default()
+        });
+        controller.register_provider(provider.clone());
+        let trigger = AiSessionMessageTrigger {
+            name: "Nightly review".to_string(),
+            source_type: controlled_instance_protocol::AiSessionMessageTriggerSourceType::Schedule,
+            event_summary: Some("Interval 60000ms".to_string()),
+        };
+        let input = ProviderMessageInput {
+            message_id: None,
+            trigger: Some(trigger.clone()),
+            message: AiSessionMessageInput {
+                message: "Review the diff".to_string(),
+                client_request_id: Some("trigger-request".to_string()),
+                ..Default::default()
+            },
+            attachments: Vec::new(),
+            sender_control_plane_id: None,
+        };
+
+        let result = controller
+            .send_message(&session.id, input.clone())
+            .await
+            .expect("send triggered message");
+        let turns = result.session.turns.as_deref().expect("turns");
+        let turn = turns
+            .iter()
+            .find(|turn| turn["id"] == "turn-trigger")
+            .expect("provider turn");
+        assert_eq!(
+            turn["userMessages"][0]["trigger"],
+            serde_json::to_value(&trigger).expect("trigger json")
+        );
+        assert_eq!(turn["userMessages"][0]["text"], "Review the diff");
+        assert_eq!(
+            provider
+                .messages
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .as_slice(),
+            ["Review the diff"]
+        );
+
+        let replay = controller
+            .send_message(&session.id, input)
+            .await
+            .expect("replay triggered send");
+        assert_eq!(replay.action.action, result.action.action);
+
+        let mut conflicting = ProviderMessageInput::from_wire(&AiSessionMessageInput {
+            message: "Review the diff".to_string(),
+            client_request_id: Some("trigger-request".to_string()),
+            ..Default::default()
+        });
+        conflicting.trigger = Some(AiSessionMessageTrigger {
+            name: "Nightly review".to_string(),
+            source_type: controlled_instance_protocol::AiSessionMessageTriggerSourceType::Schedule,
+            event_summary: Some("Interval 120000ms".to_string()),
+        });
+        let error = controller
+            .send_message(&session.id, conflicting)
+            .await
+            .expect_err("trigger snapshot participates in idempotency");
+        assert_eq!(error.code, "AI_SESSION_SEND_REQUEST_CONFLICT");
+    }
+
+    #[tokio::test]
+    async fn queued_trigger_snapshot_survives_restart_and_acknowledgement() {
+        let directory = tempfile::tempdir().expect("temporary directory");
+        let sessions_dir = directory.path().join("sessions");
+        let runtime = Arc::new(AiSessionRuntime::new("test", Some(sessions_dir.clone())));
+        let attachments = Arc::new(AiSessionConversationAttachmentStore::new(directory.path()));
+        let controller = AiSessionController::new(
+            runtime.clone(),
+            attachments.clone(),
+            Arc::new(attachments.draft_streams()),
+            None,
+        );
+        let session = test_session();
+        runtime.save(session.clone()).expect("save busy session");
+        controller.register_provider(Arc::new(MaterializationProvider {
+            start_turn_id: Some("turn-queued-trigger".to_string()),
+            ..Default::default()
+        }));
+        let trigger = AiSessionMessageTrigger {
+            name: "Nightly review".to_string(),
+            source_type:
+                controlled_instance_protocol::AiSessionMessageTriggerSourceType::FileChange,
+            event_summary: Some("Changed files:\nsrc/main.rs".to_string()),
+        };
+        let queued = controller
+            .send_message(
+                &session.id,
+                ProviderMessageInput {
+                    message_id: None,
+                    trigger: Some(trigger.clone()),
+                    message: AiSessionMessageInput {
+                        message: "Inspect the change".to_string(),
+                        ..Default::default()
+                    },
+                    attachments: Vec::new(),
+                    sender_control_plane_id: None,
+                },
+            )
+            .await
+            .expect("queue while busy");
+        assert_eq!(queued.action.action, "queue");
+        let trigger_json = serde_json::to_value(&trigger).expect("trigger json");
+        assert_eq!(queued.session.queue.items[0]["trigger"], trigger_json);
+        drop(controller);
+        drop(runtime);
+
+        let runtime = Arc::new(AiSessionRuntime::new("test", Some(sessions_dir)));
+        let restored = runtime.get(&session.id).expect("restored session");
+        assert_eq!(restored.queue.items[0]["trigger"], trigger_json);
+        let attachments = Arc::new(AiSessionConversationAttachmentStore::new(directory.path()));
+        let controller = AiSessionController::new(
+            runtime.clone(),
+            attachments.clone(),
+            Arc::new(attachments.draft_streams()),
+            None,
+        );
+        let provider = Arc::new(MaterializationProvider {
+            start_turn_id: Some("turn-queued-trigger".to_string()),
+            ..Default::default()
+        });
+        controller.register_provider(provider.clone());
+        runtime
+            .update(&session.id, |session| {
+                session.status = "idle".to_string();
+                session.phase = "unknown".to_string();
+                session.active_turn_id = None;
+                Ok(true)
+            })
+            .expect("return to idle");
+        let dispatched = controller
+            .send_next_queued_message(&session.id)
+            .await
+            .expect("dispatch queued message")
+            .expect("provider acknowledgement");
+        assert!(dispatched.session.queue.items.is_empty());
+        let turns = dispatched.session.turns.as_deref().expect("turns");
+        let turn = turns
+            .iter()
+            .find(|turn| turn["id"] == "turn-queued-trigger")
+            .expect("provider turn");
+        assert_eq!(turn["userMessages"][0]["trigger"], trigger_json);
+        assert_eq!(turn["userMessages"][0]["text"], "Inspect the change");
+        assert_eq!(
+            provider
+                .messages
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .as_slice(),
+            ["Inspect the change"]
+        );
+        drop(controller);
+        drop(runtime);
+
+        let reloaded = AiSessionRuntime::new("test", Some(directory.path().join("sessions")));
+        let persisted = reloaded.get(&session.id).expect("persisted session");
+        assert!(persisted.queue.items.is_empty());
+        assert_eq!(
+            persisted
+                .turns
+                .as_deref()
+                .expect("turns")
+                .iter()
+                .filter_map(|turn| turn.get("userMessages").and_then(Value::as_array))
+                .flatten()
+                .last()
+                .expect("persisted user message")["trigger"],
+            trigger_json
         );
     }
 

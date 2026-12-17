@@ -7,8 +7,8 @@ mod claude_control_sock;
 mod codex_app_server;
 mod codex_thread_history;
 mod history;
-mod message_trigger;
 mod mention_spans;
+mod message_trigger;
 mod next_input;
 mod opencode;
 mod persistence;
@@ -31,10 +31,9 @@ use controlled_instance_protocol::{
     ai_session_side_chat_parent_provider_session_id, deserialize_ai_session_color_tags,
     is_ai_session_root_lineage, is_ai_session_side_chat_lineage, AiSessionColorTagDisposition,
     AiSessionCounters, AiSessionGoal, AiSessionHistoryItem, AiSessionLatestTurnRef,
-    AiSessionMessageTrigger,
-    AiSessionNextInputSuggestion, AiSessionNextInputSuggestionError, AiSessionPinDisposition,
-    AiSessionQueue, AiSessionSetColorTagResult, AiSessionSetPinnedResult, AiSessionSummary,
-    AiSessionTagColor, AiSessionsSnapshot, AI_SESSION_SNAPSHOT_LIMIT,
+    AiSessionMessageTrigger, AiSessionNextInputSuggestion, AiSessionNextInputSuggestionError,
+    AiSessionPinDisposition, AiSessionQueue, AiSessionSetColorTagResult, AiSessionSetPinnedResult,
+    AiSessionSummary, AiSessionTagColor, AiSessionsSnapshot, AI_SESSION_SNAPSHOT_LIMIT,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -67,14 +66,12 @@ pub use codex_app_server::{
 };
 pub use codex_thread_history::CodexThreadHistory;
 pub use history::{AiSessionHistoryError, AiSessionHistoryRetentionResult, AiSessionHistoryStore};
-pub use message_trigger::{
-    normalize_ai_session_message_trigger, read_ai_session_message_trigger,
-};
 pub use mention_spans::{
     ai_session_mention_targets_match, read_ai_session_mention_spans, AiSessionMentionSpan,
     AI_SESSION_BROWSER_TARGET_MENTIONS_HEADER, AI_SESSION_MENTIONS_HEADER,
     AI_SESSION_RESOURCE_MENTIONS_HEADER,
 };
+pub use message_trigger::{normalize_ai_session_message_trigger, read_ai_session_message_trigger};
 pub use next_input::{
     ai_session_next_input_context, ai_session_next_input_messages_are_strict_prefix,
     ai_session_next_input_output_schema, ai_session_next_input_prompt,

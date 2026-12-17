@@ -1406,7 +1406,10 @@ const AiSessionQueuedMessageBaseSchema = z
     }
   });
 
-export const AiSessionQueuedMessageSchema = AiSessionQueuedMessageBaseSchema.transform(({ trigger, ...message }) => {
+type AiSessionQueuedMessageBase = Omit<z.infer<typeof AiSessionQueuedMessageBaseSchema>, "trigger">;
+export type AiSessionQueuedMessage = AiSessionQueuedMessageBase & { trigger?: AiSessionMessageTrigger };
+
+export const AiSessionQueuedMessageSchema = AiSessionQueuedMessageBaseSchema.transform(({ trigger, ...message }): AiSessionQueuedMessage => {
   const parsedTrigger = readAiSessionMessageTrigger(trigger);
   return parsedTrigger ? { ...message, trigger: parsedTrigger } : message;
 });
@@ -2730,7 +2733,6 @@ export type AiSessionApprovalInput = z.infer<typeof AiSessionApprovalInputSchema
 export type AiSessionQueueEditInput = z.infer<typeof AiSessionQueueEditInputSchema>;
 export type AiSessionQueueReorderInput = z.infer<typeof AiSessionQueueReorderInputSchema>;
 export type AiSessionControlError = z.infer<typeof AiSessionControlErrorSchema>;
-export type AiSessionQueuedMessage = z.infer<typeof AiSessionQueuedMessageSchema>;
 export type AiSessionQueue = z.infer<typeof AiSessionQueueSchema>;
 export type AiSessionTurn = z.infer<typeof AiSessionTurnSchema>;
 export type AiSessionDetail = z.infer<typeof AiSessionDetailSchema>;

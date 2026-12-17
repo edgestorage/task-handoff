@@ -1668,4 +1668,58 @@ mod tests {
         assert_eq!(persisted_turns[49]["status"], "running");
         assert!(persisted_turns[49].get("futureField").is_none());
     }
+
+    #[test]
+    fn history_detail_round_trips_message_trigger_snapshots() {
+        let root = tempfile::tempdir().expect("tempdir");
+        let store = AiSessionHistoryStore::new(root.path(), Some(50));
+        let entry = item("ses_0000000000700", "provider-trigger");
+        store
+            .upsert(
+                entry.clone(),
+                &[json!({
+                    "id": "turn-trigger",
+                    "status": "completed",
+                    "userMessages": [
+                        {
+                            "id": "msg-trigger",
+                            "text": "Triggered prompt",
+                            "attachments": [],
+                            "trigger": {
+                                "name": "  Nightly review  ",
+                                "sourceType": "file-change",
+                                "eventSummary": "  Changed files: src/main.rs  ",
+                                "future": true
+                            }
+                        },
+                        {
+                            "id": "msg-invalid-trigger",
+                            "text": "Invalid trigger",
+                            "attachments": [],
+                            "trigger": { "name": " ", "sourceType": "file-change" }
+                        }
+                    ]
+                })],
+            )
+            .expect("upsert");
+
+        let detail = store.detail(&entry.id).expect("detail");
+        assert_eq!(detail.turns.len(), 1);
+        let messages = detail.turns[0]["userMessages"]
+            .as_array()
+            .expect("messages");
+        assert_eq!(
+            messages[0]["trigger"],
+            json!({
+                "name": "Nightly review",
+                "sourceType": "file-change",
+                "eventSummary": "Changed files: src/main.rs"
+            })
+        );
+        assert!(messages[1].get("trigger").is_none());
+        assert_eq!(
+            read_detail(root.path(), &entry.id)["turns"][0]["userMessages"][0]["trigger"],
+            messages[0]["trigger"]
+        );
+    }
 }

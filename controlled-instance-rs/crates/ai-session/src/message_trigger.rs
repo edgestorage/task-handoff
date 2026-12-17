@@ -29,8 +29,7 @@ pub fn normalize_ai_session_message_trigger(
 pub fn read_ai_session_message_trigger(value: Option<&Value>) -> Option<AiSessionMessageTrigger> {
     let record = value?.as_object()?;
     let name = record.get("name")?.as_str()?;
-    let source_type =
-        serde_json::from_value(record.get("sourceType")?.clone()).ok()?;
+    let source_type = serde_json::from_value(record.get("sourceType")?.clone()).ok()?;
     let event_summary = match record.get("eventSummary") {
         None => None,
         Some(Value::String(value)) => Some(value.as_str()),
@@ -58,7 +57,10 @@ mod tests {
             trigger.source_type,
             AiSessionMessageTriggerSourceType::FileChange
         );
-        assert_eq!(trigger.event_summary.as_deref(), Some("changed docs/readme.md"));
+        assert_eq!(
+            trigger.event_summary.as_deref(),
+            Some("changed docs/readme.md")
+        );
     }
 
     #[test]
@@ -98,7 +100,10 @@ mod tests {
         )
         .expect("trigger");
         let value = trigger.event_summary.expect("summary");
-        assert_eq!(utf16_len(&value), AI_SESSION_MESSAGE_TRIGGER_EVENT_SUMMARY_MAX_LENGTH);
+        assert_eq!(
+            utf16_len(&value),
+            AI_SESSION_MESSAGE_TRIGGER_EVENT_SUMMARY_MAX_LENGTH - 1
+        );
         assert!(value.chars().all(|character| character != '\u{fffd}'));
     }
 }

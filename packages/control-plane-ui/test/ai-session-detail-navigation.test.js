@@ -119,7 +119,7 @@ test("AI session details render messages without redundant section titles", () =
   assert.match(compactPrompt, /<AiSessionUserMessageBlock\s+v-if="firstMessage"/);
   assert.match(compactPrompt, /v-for="message in middleAdjustments"/);
   assert.match(compactPrompt, /v-if="lastAdjustment"/);
-  assert.match(userMessageBlock, /<AiSessionUserMessageContent\s+v-if="message\.text\.trim\(\)"\s+:content="message\.text"\s+:mentions="message\.mentions"\s+:code-tools="codeTools"\s+:open-path="openPath"\s+:reference-action="referenceAction"/);
+  assert.match(userMessageBlock, /<AiSessionUserMessageContent\s+v-if="message\.text\.trim\(\) \|\| message\.trigger"\s+:content="message\.text"\s+:mentions="message\.mentions"\s+:trigger="message\.trigger"\s+:code-tools="codeTools"\s+:open-path="openPath"\s+:reference-action="referenceAction"/);
   assert.match(conversation, /<AiSessionResult[\s\S]*?:response-content="detailState === 'ready' \? compactResponseContent : ''"/);
   assert.match(conversation, /compactResponseContent = computed\(\(\) => displayAiSessionResponse/);
   for (const detail of [panel, floatingDock]) assert.doesNotMatch(detail, /message-section-title|response-section-title/);

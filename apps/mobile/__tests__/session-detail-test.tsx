@@ -668,6 +668,107 @@ test('Turn prompt collapses middle adjustments, keeps the latest one visible, an
   await screen.unmount();
 });
 
+test('triggered user messages render a standalone trigger card and reveal the prompt on tap', async () => {
+  const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
+  const write = jest.spyOn(Clipboard, 'setStringAsync').mockResolvedValue(true);
+  const trigger = {
+    name: 'Nightly review',
+    sourceType: 'schedule' as const,
+    eventSummary: 'Review changed files',
+  };
+  const triggeredSession = {
+    ...session,
+    currentTool: undefined,
+    subAgents: [],
+    turns: [AiSessionTurnSchema.parse({
+      ...session.turns![0],
+      status: 'completed',
+      lastMessage: 'Done.',
+      userMessages: [{ id: 'message-triggered', text: 'Check the changes', attachments: [], trigger }],
+    })],
+  };
+  const screen = await render(<SessionDetail messages={[]} session={triggeredSession} />);
+
+  const card = screen.getByTestId('session-user-trigger');
+  expect(within(card).getByText('Nightly review')).toBeTruthy();
+  expect(within(card).getByText('Check the changes')).toBeTruthy();
+  expect(card.props.accessibilityLabel).toBe('Nightly review, Triggered by: Schedule, Review changed files');
+  expect(card.props.accessibilityHint).toBe('Tap to view full prompt');
+  expect(screen.queryByTestId('user-message-viewport')).toBeNull();
+  expect(within(screen.getByTestId('session-user-message')).queryByTestId('markdown-selectable-text')).toBeNull();
+
+  await fireEvent.press(card);
+  expect(alert).toHaveBeenCalledWith(
+    'Nightly review',
+    'Triggered by: Schedule\n\nReview changed files\n\nPrompt\nCheck the changes',
+    [{ text: 'Cancel', style: 'cancel' }],
+  );
+
+  await fireEvent.press(within(screen.getByTestId('session-message-actions-user')).getByRole('button', { name: 'Copy' }));
+  await waitFor(() => expect(write).toHaveBeenCalledWith('Check the changes'));
+  expect(write).not.toHaveBeenCalledWith(expect.stringContaining('Nightly review'));
+
+  await screen.unmount();
+  alert.mockRestore();
+  write.mockRestore();
+});
+
+test('trigger-only messages render without body and timeline adjustments keep trigger metadata', () => {
+  const promptTrigger = { name: 'Manual check', sourceType: 'manual' as const };
+  const adjustmentTrigger = { name: 'File watcher', sourceType: 'file-change' as const, eventSummary: 'src/app.ts changed' };
+  const multiMessageSession = {
+    ...session,
+    currentTool: undefined,
+    status: 'idle' as const,
+    subAgents: [],
+    turns: [AiSessionTurnSchema.parse({
+      ...session.turns![0],
+      status: 'completed',
+      lastMessage: 'Final response',
+      userMessages: [
+        { id: 'message-first', text: '', attachments: [], trigger: promptTrigger },
+        { id: 'message-last', text: 'Follow up', attachments: [], trigger: adjustmentTrigger },
+      ],
+    })],
+  };
+  const timelines = {
+    'turn-1': {
+      status: 'ready' as const,
+      items: [
+        { id: 'message-first', turnId: 'turn-1', type: 'user-message' as const, text: '' },
+        { id: 'message-last', turnId: 'turn-1', type: 'user-message' as const, text: 'Follow up' },
+        { id: 'ai-final', turnId: 'turn-1', type: 'ai-message' as const, text: 'Final response' },
+      ],
+    },
+  };
+
+  const items = detailItems(multiMessageSession, [], undefined, undefined, timelines, true);
+  const historyUser = items.find((item) => item.role === 'history')?.history?.find((item) => item.messageId === 'message-last');
+  expect(historyUser?.trigger).toEqual(adjustmentTrigger);
+  expect(sameDetailItem({ id: 'message', role: 'user', trigger: promptTrigger }, { id: 'message', role: 'user' })).toBe(false);
+});
+
+test('trigger-only user messages render a trigger card without a markdown body', async () => {
+  const triggerOnlySession = {
+    ...session,
+    currentTool: undefined,
+    subAgents: [],
+    turns: [AiSessionTurnSchema.parse({
+      ...session.turns![0],
+      status: 'completed',
+      lastMessage: 'Done.',
+      userMessages: [{ id: 'message-trigger-only', text: '', attachments: [], trigger: { name: 'Manual check', sourceType: 'manual' } }],
+    })],
+  };
+  const screen = await render(<SessionDetail messages={[]} session={triggerOnlySession} />);
+
+  const userMessage = screen.getByTestId('session-user-message');
+  expect(within(userMessage).getByTestId('session-user-trigger')).toBeTruthy();
+  expect(within(userMessage).queryByTestId('markdown-selectable-text')).toBeNull();
+
+  await screen.unmount();
+});
+
 test('resource activity selects the latest streamed or historical AI message', () => {
   const multiTurn = ControlPlaneAiSessionSummarySchema.parse({
     ...session,

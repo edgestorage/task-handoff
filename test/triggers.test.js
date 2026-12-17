@@ -1042,8 +1042,15 @@ test("trigger executor sends directly to the target AI session", async () => {
     config: { name: "Continue", configHash: "trg_abcdefgh", action: { promptTemplate: "Hello {{event.type}}" }, policy: { maxConcurrentRuns: 1, whenBusy: "skip" } },
     deployment: { configHash: "trg_abcdefgh", target: { type: "ai-session", aiSessionId: "ai_1" } },
     eventType: "manual",
+    eventSummary: "Manual check",
   });
-  assert.deepEqual(sent, [{ id: "ai_1", message: { message: "Hello manual" } }]);
+  assert.deepEqual(sent, [{
+    id: "ai_1",
+    message: {
+      message: "Hello manual",
+      trigger: { name: "Continue", sourceType: "manual", eventSummary: "Manual check" },
+    },
+  }]);
   assert.equal(result.run.status, "completed");
   assert.equal(completed.length, 1);
 });
@@ -1571,6 +1578,7 @@ test("session trigger execution preassigns the durable message identity", async 
   const executed = await executor.execute({ trigger, eventType: "schedule" });
   assert.match(sent.input.messageId, /^msg_/);
   assert.equal(sent.input.clientRequestId, executed.run.delivery.requestId);
+  assert.deepEqual(sent.input.trigger, { name: "Stable identity", sourceType: "schedule" });
   assert.equal(executed.run.delivery.messageId, sent.input.messageId);
   assert.equal(executed.run.delivery.state, "written");
 });
@@ -2109,6 +2117,10 @@ test("script triggers run once immediately after creation", async () => {
   await waitFor(() => sent.length === 1, "script trigger did not run after creation");
   assert.match(sent[0].input.message, /Script exited with code 0/);
   assert.match(sent[0].input.message, /hello from script/);
+  assert.equal(sent[0].input.trigger?.name, "Release check");
+  assert.equal(sent[0].input.trigger?.sourceType, "script");
+  assert.match(sent[0].input.trigger?.eventSummary ?? "", /Script exited with code 0/);
+  assert.match(sent[0].input.trigger?.eventSummary ?? "", /hello from script/);
   const current = store.getSessionTrigger(trigger.sessionTriggerId);
   assert.equal(current.runsAccepted, 1);
   assert.equal(current.state, "active");

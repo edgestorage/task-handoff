@@ -268,3 +268,50 @@ pub(crate) fn apply_snapshot(session: &mut AiSession, snapshot: ProviderSessionS
     session.turns = Some(turns);
     before != *session
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn message(id: &str, trigger: Option<Value>) -> Value {
+        let mut message = json!({
+            "id": id,
+            "text": "Triggered prompt",
+            "attachments": [],
+        });
+        if let Some(trigger) = trigger {
+            message["trigger"] = trigger;
+        }
+        message
+    }
+
+    fn turn(message: Value) -> Value {
+        json!({
+            "id": "turn-1",
+            "status": "running",
+            "phase": "thinking",
+            "userMessages": [message],
+        })
+    }
+
+    #[test]
+    fn merge_turns_prefers_the_message_with_a_trigger_snapshot() {
+        let trigger = json!({
+            "name": "Nightly review",
+            "sourceType": "schedule",
+            "eventSummary": "Interval 60000ms",
+        });
+
+        let merged = merge_turns(
+            &[turn(message("msg-1", None))],
+            &[turn(message("msg-1", Some(trigger.clone())))],
+        );
+        assert_eq!(merged[0]["userMessages"][0]["trigger"], trigger);
+
+        let merged = merge_turns(
+            &[turn(message("msg-1", Some(trigger.clone())))],
+            &[turn(message("msg-1", None))],
+        );
+        assert_eq!(merged[0]["userMessages"][0]["trigger"], trigger);
+    }
+}

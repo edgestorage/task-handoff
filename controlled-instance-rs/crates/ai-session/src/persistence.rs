@@ -748,8 +748,7 @@ fn normalize_user_messages(value: Option<&Value>) -> Result<Option<Vec<Value>>, 
             message["mentions"] = mentions;
         }
         if let Some(trigger) = crate::read_ai_session_message_trigger(record.get("trigger")) {
-            message["trigger"] =
-                serde_json::to_value(trigger).unwrap_or(Value::Null);
+            message["trigger"] = serde_json::to_value(trigger).unwrap_or(Value::Null);
         }
         if let Some((_, existing)) = by_id.iter_mut().find(|(known, _)| known == &id) {
             let replace = existing.as_ref().is_none_or(|existing| {
@@ -2165,5 +2164,87 @@ mod tests {
             .expect("session")
             .next_input_suggestion_error
             .is_none());
+    }
+
+    #[test]
+    fn decoder_keeps_trigger_snapshots_on_queue_and_user_messages() {
+        let trigger = json!({
+            "name": "  Nightly review  ",
+            "sourceType": "schedule",
+            "eventSummary": "  Interval 60000ms  ",
+            "future": true
+        });
+        let mut session = minimal_session();
+        session["turns"] = json!([{
+            "id": "turn-1",
+            "status": "completed",
+            "userMessages": [
+                {
+                    "id": "msg-1",
+                    "text": "First",
+                    "attachments": []
+                },
+                {
+                    "id": "msg-1",
+                    "text": "First",
+                    "attachments": [],
+                    "trigger": trigger
+                },
+                {
+                    "id": "msg-2",
+                    "text": "Second",
+                    "attachments": [],
+                    "trigger": trigger
+                },
+                {
+                    "id": "msg-2",
+                    "text": "Second",
+                    "attachments": []
+                },
+                {
+                    "id": "msg-invalid",
+                    "text": "Invalid",
+                    "attachments": [],
+                    "trigger": { "name": " ", "sourceType": "schedule" }
+                }
+            ]
+        }]);
+        session["queue"] = json!({
+            "revision": 2,
+            "items": [
+                {
+                    "id": "queue-1",
+                    "message": "Queued triggered",
+                    "trigger": trigger,
+                    "status": "queued",
+                    "createdAt": "2026-11-02T00:00:00Z",
+                    "updatedAt": "2026-11-02T00:00:00Z"
+                },
+                {
+                    "id": "queue-2",
+                    "message": "Queued invalid",
+                    "trigger": { "name": "", "sourceType": "manual" },
+                    "status": "queued",
+                    "createdAt": "2026-11-02T00:00:00Z",
+                    "updatedAt": "2026-11-02T00:00:00Z"
+                }
+            ]
+        });
+
+        let decoded = decode_persisted_session(&session).expect("session");
+        let expected = json!({
+            "name": "Nightly review",
+            "sourceType": "schedule",
+            "eventSummary": "Interval 60000ms",
+        });
+        let messages = decoded.turns.as_deref().expect("turns")[0]["userMessages"]
+            .as_array()
+            .expect("messages");
+        assert_eq!(messages.len(), 3);
+        assert_eq!(messages[0]["trigger"], expected);
+        assert_eq!(messages[1]["trigger"], expected);
+        assert!(messages[2].get("trigger").is_none());
+        assert_eq!(decoded.queue.items[0]["trigger"], expected);
+        assert!(decoded.queue.items[1].get("trigger").is_none());
     }
 }

@@ -205,6 +205,7 @@ export const sessions = {
     },
   },
   triggerMessage: {
+    prompt: "Prompt",
     source: "Triggered by",
     sourceTypes: {
       manual: "Manual",

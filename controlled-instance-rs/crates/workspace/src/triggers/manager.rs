@@ -2297,6 +2297,8 @@ mod tests {
         _root: tempfile::TempDir,
         store: Arc<TriggerStore>,
         manager: Arc<TriggerManager>,
+        controller: Arc<AiSessionController>,
+        executor: Arc<TriggerExecutor>,
         messages: Arc<StdMutex<Vec<String>>>,
     }
 
@@ -2401,7 +2403,7 @@ mod tests {
             supports_steering: false,
         }));
         let store = Arc::new(TriggerStore::new(data.join("triggers"), "instance"));
-        let executor = Arc::new(TriggerExecutor::new(store.clone(), controller));
+        let executor = Arc::new(TriggerExecutor::new(store.clone(), controller.clone()));
         let manager = TriggerManager::new(
             store.clone(),
             executor.clone(),
@@ -2413,6 +2415,8 @@ mod tests {
             _root: root,
             store,
             manager,
+            controller,
+            executor,
             messages,
         }
     }
@@ -2580,6 +2584,64 @@ mod tests {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())[0]
             .contains("src/main.rs"));
+        fixture.manager.stop();
+    }
+
+    #[tokio::test]
+    async fn legacy_trigger_execute_attaches_a_sending_time_message_trigger_snapshot() {
+        let workspace = tempfile::tempdir().expect("workspace");
+        let fixture = fixture(workspace.path()).await;
+        let mut input = create_input(
+            TriggerSource::Schedule {
+                schedule_kind: controlled_instance_protocol::TriggerScheduleKind::Interval,
+                interval_ms: Some(60_000),
+                time_of_day: None,
+                timezone: None,
+                weekdays: None,
+                at: None,
+            },
+            "ses_0000000000001",
+            "Legacy prompt body",
+        );
+        input.name = "Legacy watcher".to_string();
+        let created = fixture.store.create(input).expect("create trigger");
+        fixture
+            .executor
+            .execute(TriggerExecuteInput {
+                config: created.config,
+                deployment: created.deployment,
+                event_type: TriggerEventType::Manual,
+                event_summary: Some("Run now".to_string()),
+                prompt_override: None,
+            })
+            .await
+            .expect("execute trigger");
+        let session = fixture
+            .controller
+            .runtime()
+            .get("ses_0000000000001")
+            .expect("target session");
+        let message = session
+            .turns
+            .as_deref()
+            .unwrap_or_default()
+            .iter()
+            .filter_map(|turn| turn.get("userMessages").and_then(Value::as_array))
+            .flatten()
+            .last()
+            .expect("triggered user message");
+        assert_eq!(
+            message["trigger"],
+            serde_json::json!({
+                "name": "Legacy watcher",
+                "sourceType": "manual",
+                "eventSummary": "Run now"
+            })
+        );
+        assert_eq!(
+            fixture.messages.lock().unwrap().as_slice(),
+            ["Legacy prompt body"]
+        );
         fixture.manager.stop();
     }
 
@@ -2989,6 +3051,70 @@ mod tests {
         assert_eq!(
             fixture.messages.lock().unwrap().as_slice(),
             ["Stable identity"]
+        );
+        fixture.manager.stop();
+    }
+
+    #[tokio::test]
+    async fn session_trigger_attaches_a_sending_time_message_trigger_snapshot() {
+        let workspace = tempfile::tempdir().expect("workspace");
+        let fixture = session_fixture(workspace.path()).await;
+        let mut input = session_trigger_input(
+            TriggerSourceV2::Trigger(TriggerSource::Schedule {
+                schedule_kind: controlled_instance_protocol::TriggerScheduleKind::Interval,
+                interval_ms: Some(60_000),
+                time_of_day: None,
+                timezone: None,
+                weekdays: None,
+                at: None,
+            }),
+            "ses_target",
+            None,
+            "Prompt body without marker",
+        );
+        input.name = "Nightly review".to_string();
+        let created = fixture
+            .session_store
+            .create_session_trigger(input, None, None, false)
+            .expect("create trigger");
+        fixture
+            .executor
+            .execute_session_trigger(
+                &created.trigger.session_trigger_id,
+                SessionTriggerEventType::Schedule,
+                Some("Interval 60000ms".to_string()),
+                None,
+                None,
+                None,
+            )
+            .await
+            .expect("execute trigger");
+        let session = fixture
+            .controller
+            .runtime()
+            .get("ses_target")
+            .expect("target session");
+        let message = session
+            .turns
+            .as_deref()
+            .unwrap_or_default()
+            .iter()
+            .filter_map(|turn| turn.get("userMessages").and_then(Value::as_array))
+            .flatten()
+            .last()
+            .expect("triggered user message");
+        assert_eq!(
+            message["trigger"],
+            serde_json::json!({
+                "name": "Nightly review",
+                "sourceType": "schedule",
+                "eventSummary": "Interval 60000ms"
+            })
+        );
+        assert_eq!(message["text"], "Prompt body without marker");
+        assert_eq!(
+            fixture.messages.lock().unwrap().as_slice(),
+            ["Prompt body without marker"]
         );
         fixture.manager.stop();
     }
@@ -3498,6 +3624,56 @@ mod tests {
         fixture.manager.restart().expect("restart after completion");
         tokio::time::sleep(Duration::from_millis(200)).await;
         assert_eq!(fixture.messages.lock().unwrap().len(), 1);
+        fixture.manager.stop();
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn script_trigger_uses_the_final_event_summary_in_the_message_trigger_snapshot() {
+        let workspace = tempfile::tempdir().expect("workspace");
+        write_test_script(
+            workspace.path(),
+            "#!/bin/sh\nprintf 'hello from script\\n'\n",
+        );
+        let fixture = session_fixture(workspace.path()).await;
+        let mut input = session_trigger_input(
+            script_source_for_test("run.sh", None),
+            "ses_target",
+            None,
+            "Script result: {{event.summary}}",
+        );
+        input.name = "Script watcher".to_string();
+        fixture
+            .session_store
+            .create_session_trigger(input, None, Some(SessionTriggerLifecycle::Temporary), false)
+            .expect("create script trigger");
+        fixture.manager.restart().expect("start script");
+        wait_for_session_runs(&fixture.session_store, 1).await;
+        let session = fixture
+            .controller
+            .runtime()
+            .get("ses_target")
+            .expect("target session");
+        let message = session
+            .turns
+            .as_deref()
+            .unwrap_or_default()
+            .iter()
+            .filter_map(|turn| turn.get("userMessages").and_then(Value::as_array))
+            .flatten()
+            .last()
+            .expect("script triggered user message");
+        assert_eq!(message["trigger"]["name"], "Script watcher");
+        assert_eq!(message["trigger"]["sourceType"], "script");
+        let summary = message["trigger"]["eventSummary"]
+            .as_str()
+            .expect("event summary");
+        assert!(summary.contains("Script exited with code 0"));
+        assert!(summary.contains("hello from script"));
+        let provider_messages = fixture.messages.lock().unwrap().clone();
+        assert_eq!(provider_messages.len(), 1);
+        assert!(provider_messages[0].contains("hello from script"));
+        assert!(!provider_messages[0].contains("Script watcher"));
         fixture.manager.stop();
     }
 

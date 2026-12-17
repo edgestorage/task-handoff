@@ -208,6 +208,7 @@ export const sessions = {
     },
   },
   triggerMessage: {
+    prompt: "发送内容",
     source: "触发方式",
     sourceTypes: {
       manual: "手动运行",

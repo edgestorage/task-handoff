@@ -765,6 +765,12 @@ watch([() => props.initialTurnId, () => turns.value.length], async ([turnId]) =>
   -webkit-user-select: text;
 }
 
+.ai-session-timeline-message:has(> .ai-session-timeline-prompt-message:only-child .ai-session-trigger-message) {
+  border-radius: 0;
+  background: transparent;
+  padding: 0;
+}
+
 .ai-session-user-message-actions {
   display: flex;
   min-height: 26px;

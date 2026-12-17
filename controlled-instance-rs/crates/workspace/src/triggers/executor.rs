@@ -499,7 +499,9 @@ impl TriggerExecutor {
             match event_type {
                 SessionTriggerEventType::Manual => AiSessionMessageTriggerSourceType::Manual,
                 SessionTriggerEventType::Schedule => AiSessionMessageTriggerSourceType::Schedule,
-                SessionTriggerEventType::FileChange => AiSessionMessageTriggerSourceType::FileChange,
+                SessionTriggerEventType::FileChange => {
+                    AiSessionMessageTriggerSourceType::FileChange
+                }
                 SessionTriggerEventType::AiSession => AiSessionMessageTriggerSourceType::AiSession,
                 SessionTriggerEventType::Script => AiSessionMessageTriggerSourceType::Script,
             },

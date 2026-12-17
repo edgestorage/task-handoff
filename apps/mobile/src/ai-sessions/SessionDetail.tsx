@@ -4,7 +4,7 @@ import * as Clipboard from 'expo-clipboard';
 import { LegendList, type LegendListRef } from '@legendapp/list/react-native';
 import { Check, ChevronRight, Copy, ListTree, Split, Timer } from 'lucide-react-native';
 import { aiSessionElapsedSeconds, aiSessionStatusGroup, isAiSessionApprovalPending, localizedAiSessionToolName, type ControlPlaneAiSessionSummary, type ControlPlaneClient } from '@task-handoff/control-plane-client';
-import { isAiSessionRetryActivity, type AiSessionTimelineActivity, type AiSessionTimelineItem, type AiSessionTurn, type AiSessionConversationAttachment, type AiSessionMentionSpan, type AiSessionUserMessageDetail } from '@task-handoff/protocol/ai-sessions';
+import { isAiSessionRetryActivity, type AiSessionTimelineActivity, type AiSessionTimelineItem, type AiSessionTurn, type AiSessionConversationAttachment, type AiSessionMessageTrigger, type AiSessionMentionSpan, type AiSessionUserMessageDetail } from '@task-handoff/protocol/ai-sessions';
 import type { SessionTriggerView } from '@task-handoff/protocol/triggers';
 
 import { MarkdownContent } from '../components/MarkdownContent';
@@ -44,6 +44,7 @@ import { MessageAttachments } from './MessageAttachments';
 import { SessionMediaContext } from './session-media';
 import { CollapsibleUserMessage } from './CollapsibleUserMessage';
 import { SessionUserMessageContent } from './SessionUserMessageContent';
+import { SessionUserMessageTriggerMessage } from './SessionUserMessageTriggerMessage';
 import type { PersistedCaptureTarget } from '../remote-desktop/preferences';
 import { sourceKindLabel, sourceTargetLabel } from '../remote-desktop/source-label';
 
@@ -70,6 +71,7 @@ type DetailItem = {
   messageId?: string;
   attachments?: AiSessionConversationAttachment[];
   mentions?: AiSessionMentionSpan[];
+  trigger?: AiSessionMessageTrigger;
   /** Present only on the aggregated Turn prompt. Follow-up messages stay in timeline order. */
   promptMessages?: readonly AiSessionUserMessageDetail[];
   /** A user message inserted after the primary prompt, kept inside timeline history. */
@@ -123,6 +125,7 @@ export function sameDetailItem(left: DetailItem, right: DetailItem) {
     && left.messageId === right.messageId
     && sameDetailValue(left.attachments, right.attachments)
     && sameDetailValue(left.mentions, right.mentions)
+    && sameDetailValue(left.trigger, right.trigger)
     && sameDetailValue(left.promptMessages, right.promptMessages)
     && left.adjustment === right.adjustment
     && sameDetailValue(left.activities, right.activities)
@@ -789,7 +792,7 @@ export function conversationDetailItems(session: ControlPlaneAiSessionSummary | 
 }
 
 function userPromptMessages(turn: DetailTurn): AiSessionUserMessageDetail[] {
-  const messages = (turn.userMessages ?? []).filter((message) => message.text.trim() || message.attachments.length);
+  const messages = (turn.userMessages ?? []).filter((message) => message.text.trim() || message.attachments.length || message.trigger);
   if (messages.length) return messages;
   const text = turn.userPrompt?.trim();
   return text ? [{ id: `${turn.id}:user-summary`, text, attachments: [] }] : [];
@@ -846,6 +849,7 @@ function turnTimelineDetailItems(turn: DetailTurn, timeline: readonly AiSessionT
         messageId: item.id,
         attachments: item.attachments ?? detail?.attachments,
         mentions: detail?.text === item.text ? detail.mentions : undefined,
+        trigger: detail?.trigger,
         adjustment: true,
       });
     } else items.push({
@@ -987,6 +991,7 @@ type UserMessageSegmentModel = {
   text: string;
   attachments?: readonly AiSessionConversationAttachment[];
   mentions?: readonly AiSessionMentionSpan[];
+  trigger?: AiSessionMessageTrigger;
 };
 
 function UserMessageItem({
@@ -1006,20 +1011,26 @@ function UserMessageItem({
   const { t } = useI18n();
   const [historyExpanded, toggleHistory] = useSessionDisclosure(`${item.id}:adjustments`);
   const promptMessages = item.promptMessages?.length ? item.promptMessages : undefined;
-  const messageSegments: readonly UserMessageSegmentModel[] = promptMessages ?? (item.text?.trim() || item.attachments?.length ? [{
+  const messageSegments: readonly UserMessageSegmentModel[] = promptMessages ?? (item.text?.trim() || item.attachments?.length || item.trigger ? [{
     id: item.messageId ?? item.id,
     text: item.text ?? '',
     attachments: item.attachments,
     mentions: item.mentions,
+    trigger: item.trigger,
   }] : []);
   if (!messageSegments.length) return null;
   const firstMessage = messageSegments[0];
   const adjustments = messageSegments.slice(1);
   const middleAdjustments = adjustments.slice(0, -1);
   const lastAdjustment = adjustments[adjustments.length - 1];
+  const isTriggerOnlyMessage = Boolean(firstMessage.trigger) && !adjustments.length;
   return <View style={styles.userMessage}>
     <View
-      style={[conversation ? styles.conversationUser : styles.promptBlock, { backgroundColor: colors.workbenchSelectionBackground }]}
+      style={[
+        conversation ? styles.conversationUser : styles.promptBlock,
+        { backgroundColor: isTriggerOnlyMessage ? 'transparent' : colors.workbenchSelectionBackground },
+        isTriggerOnlyMessage && styles.triggerOnlyMessage,
+      ]}
       testID={item.adjustment ? 'session-user-adjustment' : 'session-user-message'}
     >
       <UserMessageSegment message={firstMessage} onOpenBuiltinBrowser={onOpenBuiltinBrowser} onOpenFile={onOpenFile} />
@@ -1064,19 +1075,21 @@ function UserMessageSegment({
   const resourceMentionNavigation = useContext(ResourceMentionNavigationContext);
   return <View style={styles.promptMessage}>
     {message.attachments?.length ? <MessageAttachments attachments={message.attachments} messageId={message.id} /> : null}
-    {message.text.trim() ? <CollapsibleUserMessage contentKey={message.text} key={message.id}>
-      <SessionUserMessageContent
-        aiSessions={resourceMentionNavigation.aiSessions}
-        appSessions={resourceMentionNavigation.appSessions}
-        instanceId={resourceMentionNavigation.instanceId}
-        mentions={message.mentions}
-        onOpenAiSession={resourceMentionNavigation.onOpenAiSession}
-        onOpenBuiltinBrowser={onOpenBuiltinBrowser}
-        onOpenFile={onOpenFile}
-        onOpenTerminal={resourceMentionNavigation.onOpenTerminal}
-        text={message.text}
-      />
-    </CollapsibleUserMessage> : null}
+    {message.trigger
+      ? <SessionUserMessageTriggerMessage prompt={message.text} trigger={message.trigger} />
+      : message.text.trim() ? <CollapsibleUserMessage contentKey={message.text} key={message.id}>
+        <SessionUserMessageContent
+          aiSessions={resourceMentionNavigation.aiSessions}
+          appSessions={resourceMentionNavigation.appSessions}
+          instanceId={resourceMentionNavigation.instanceId}
+          mentions={message.mentions}
+          onOpenAiSession={resourceMentionNavigation.onOpenAiSession}
+          onOpenBuiltinBrowser={onOpenBuiltinBrowser}
+          onOpenFile={onOpenFile}
+          onOpenTerminal={resourceMentionNavigation.onOpenTerminal}
+          text={message.text}
+        />
+      </CollapsibleUserMessage> : null}
   </View>;
 }
 
@@ -1507,6 +1520,7 @@ const styles = StyleSheet.create({
   messageActionButtons: { alignItems: 'center', flexDirection: 'row', gap: mobileWebMetric(2) },
   messageCopyPressed: { opacity: 0.62 },
   promptBlock: { alignSelf: 'flex-end', borderRadius: 18, borderTopRightRadius: 6, gap: mobileWebMetric(7), paddingHorizontal: mobileWebMetric(14), paddingVertical: mobileWebMetric(12) },
+  triggerOnlyMessage: { borderRadius: 0, paddingHorizontal: 0, paddingVertical: 0 },
   responseBlock: { alignSelf: 'stretch', paddingHorizontal: 2, paddingVertical: 4 },
   conversationUser: { alignSelf: 'flex-end', borderRadius: 18, borderTopRightRadius: 6, gap: mobileWebMetric(7), paddingHorizontal: mobileWebMetric(14), paddingVertical: mobileWebMetric(12) },
   conversationResponse: { alignSelf: 'stretch', maxWidth: '98%', minWidth: 0, paddingHorizontal: 2, paddingVertical: 4 },
