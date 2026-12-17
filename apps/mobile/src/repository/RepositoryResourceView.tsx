@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, FlatList, Pressable, StyleSheet, Text, View } from 'react-native';
-import { repositoryFileLocation, type ControlPlaneClient, type RepositorySessionTarget } from '@task-handoff/control-plane-client';
+import { isRuntimeFileUnsupportedError, normalizeRuntimePath, repositoryFileLocation, type ControlPlaneClient, type RepositorySessionTarget } from '@task-handoff/control-plane-client';
 import type { RepositoryChanges, RepositoryContext, RepositoryDirectoryListing, RepositoryFileContent, RepositoryWorktrees } from '@task-handoff/protocol/repository';
 import type { RuntimeFileContent, RuntimeFileDirectoryListing } from '@task-handoff/protocol/runtime-files';
 
@@ -34,7 +34,6 @@ function runtimeFileLocation(href: string, base: string) {
     try {
       const url = new URL(path);
       path = url.hostname ? `//${url.hostname}${url.pathname}` : url.pathname;
-      if (/^\/[a-z]:\//i.test(path)) path = path.slice(1);
     } catch {
       return undefined;
     }
@@ -42,16 +41,16 @@ function runtimeFileLocation(href: string, base: string) {
     path = path.split(/[?#]/, 1)[0] || '';
   }
   try { path = decodeURIComponent(path); } catch {}
-  path = path.replaceAll('\\', '/');
+  path = normalizeRuntimePath(path);
   if (!path) return undefined;
-  const absolute = path.startsWith('/') || /^[a-z]:\//i.test(path) || path.startsWith('//');
-  const joined = absolute ? path : `${base.replaceAll('\\', '/').replace(/\/+$/, '')}/${path}`;
+  const absolute = path.startsWith('/') || /^[a-z]:\//i.test(path);
+  const joined = absolute ? path : `${normalizeRuntimePath(base).replace(/\/+$/, '')}/${path}`;
   return { ...(line ? { line } : {}), ...(column ? { column } : {}), path: joined };
 }
 
 function directoriesForFile(path: string, runtimePath = false) {
   if (runtimePath) {
-    const normalized = path.replaceAll('\\', '/');
+    const normalized = normalizeRuntimePath(path);
     const root = normalized.startsWith('//') ? '//' : /^[a-zA-Z]:\//.test(normalized) ? normalized.slice(0, 3) : '/';
     const parts = normalized.slice(root.length).split('/').filter(Boolean);
     const directories = [root];
@@ -67,7 +66,7 @@ function directoriesForFile(path: string, runtimePath = false) {
 }
 
 function runtimeDirectoryAncestors(path: string) {
-  const normalized = path.replaceAll('\\', '/');
+  const normalized = normalizeRuntimePath(path);
   const root = normalized.startsWith('//') ? '//' : /^[a-zA-Z]:\//.test(normalized) ? normalized.slice(0, 3) : '/';
   const parts = normalized.slice(root.length).split('/').filter(Boolean);
   const directories = [root];
@@ -182,8 +181,27 @@ export function RepositoryResourceView({ active, client, cwdFolderId, fileReques
     const read = async (): Promise<RepositoryRead> => {
       if (page === 'files') {
         if (runtimeFileMode) {
-          return filePath ? { kind: 'file', data: await client.repository.runtimeFile(target, filePath, { signal: abort.signal }) }
-            : { kind: 'directory', data: await client.repository.runtimeDirectory(target, path, { signal: abort.signal }) };
+          if (!filePath) return { kind: 'directory', data: await client.repository.runtimeDirectory(target, path, { signal: abort.signal }) };
+          try {
+            return { kind: 'file', data: await client.repository.runtimeFile(target, filePath, { signal: abort.signal }) };
+          } catch (error) {
+            if (!isRuntimeFileUnsupportedError(error)) throw error;
+            let data: RuntimeFileDirectoryListing;
+            try {
+              data = await client.repository.runtimeDirectory(target, filePath, { signal: abort.signal });
+            } catch {
+              throw error;
+            }
+            if (!abort.signal.aborted) {
+              navigate((current) => ({
+                ...current,
+                directories: runtimeDirectoryAncestors(data.path),
+                fileLine: undefined,
+                filePath: undefined,
+              }));
+            }
+            return { kind: 'directory', data };
+          }
         }
         return filePath ? { kind: 'file', data: await client.repository.file(target, filePath, { signal: abort.signal }) }
           : { kind: 'directory', data: await client.repository.directory(target, path, { signal: abort.signal }) };

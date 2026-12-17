@@ -282,6 +282,7 @@ These 112 registrations are outside the pinned `v0.0.47` release snapshot.
 | `POST` | `/api/ai-sessions/:id/repository/index/stage-hunk` | Web | JSON | 200 |
 | `GET` | `/api/ai-sessions/:id/runtime-files/content` | Web | File | 200 or 206 |
 | `GET` | `/api/ai-sessions/:id/runtime-files/directories` | Web | JSON | 200 |
+| `GET` | `/api/ai-sessions/:id/runtime-files/drives` | Web | JSON | 200 |
 | `GET` | `/api/ai-sessions/:id/runtime-files/files` | Web | JSON | 200 |
 | `POST` | `/api/ai-sessions/:id/runtime-files/files` | Web | JSON | 200 |
 | `PUT` | `/api/ai-sessions/:id/runtime-files/files` | Web | JSON | 200 |
@@ -294,6 +295,7 @@ These 112 registrations are outside the pinned `v0.0.47` release snapshot.
 | `POST` | `/api/apps/sessions/:id/repository/index/stage-hunk` | Web | JSON | 200 |
 | `GET` | `/api/apps/sessions/:id/runtime-files/content` | Web | File | 200 or 206 |
 | `GET` | `/api/apps/sessions/:id/runtime-files/directories` | Web | JSON | 200 |
+| `GET` | `/api/apps/sessions/:id/runtime-files/drives` | Web | JSON | 200 |
 | `GET` | `/api/apps/sessions/:id/runtime-files/files` | Web | JSON | 200 |
 | `POST` | `/api/apps/sessions/:id/runtime-files/files` | Web | JSON | 200 |
 | `PUT` | `/api/apps/sessions/:id/runtime-files/files` | Web | JSON | 200 |

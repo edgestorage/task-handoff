@@ -1,3 +1,7 @@
+import { isRuntimeFileUnsupportedError, normalizeRuntimePath } from "@task-handoff/control-plane-client";
+
+export { isRuntimeFileUnsupportedError, normalizeRuntimePath };
+
 export type RuntimeFileLocation = {
   column?: number;
   line?: number;
@@ -5,24 +9,21 @@ export type RuntimeFileLocation = {
 };
 
 export function isAbsoluteRuntimePath(value: string) {
-  return value.startsWith("/") || value.startsWith("\\") || /^[a-zA-Z]:[\\/]/.test(value) || value.startsWith("//");
-}
-
-function normalizedRuntimePath(value: string) {
-  return value.replaceAll("\\", "/");
+  const normalized = normalizeRuntimePath(value);
+  return normalized.startsWith("/") || /^[a-zA-Z]:[\\/]/.test(normalized);
 }
 
 export function joinRuntimePath(base: string, value: string) {
-  const normalizedValue = normalizedRuntimePath(value.trim());
+  const normalizedValue = normalizeRuntimePath(value.trim());
   if (isAbsoluteRuntimePath(normalizedValue)) return normalizedValue;
-  const normalizedBase = normalizedRuntimePath(base.trim()).replace(/\/+$/, "");
+  const normalizedBase = normalizeRuntimePath(base.trim()).replace(/\/+$/, "");
   const relative = normalizedValue.replace(/^\/+/, "");
   if (!normalizedBase) return `/${relative}`;
   return relative ? `${normalizedBase}/${relative}` : normalizedBase;
 }
 
 export function parentRuntimePath(absolutePath: string) {
-  const normalized = normalizedRuntimePath(absolutePath).replace(/\/+$/, "");
+  const normalized = normalizeRuntimePath(absolutePath).replace(/\/+$/, "");
   if (/^[a-zA-Z]:$/.test(normalized)) return `${normalized}/`;
   if (/^\/\/[^/]+\/[^/]+$/.test(normalized)) return normalized;
   const index = normalized.lastIndexOf("/");
@@ -32,9 +33,11 @@ export function parentRuntimePath(absolutePath: string) {
 }
 
 export function runtimePathWithin(root: string, candidate: string) {
-  if (normalizedRuntimePath(root) === "/") return candidate.startsWith("/") && !candidate.startsWith("//");
-  const normalizedRoot = normalizedRuntimePath(root).replace(/\/+$/, "");
-  const normalizedCandidate = normalizedRuntimePath(candidate).replace(/\/+$/, "");
+  const rootPath = normalizeRuntimePath(root);
+  const candidatePath = normalizeRuntimePath(candidate);
+  if (rootPath === "/") return candidatePath.startsWith("/") && !candidatePath.startsWith("//");
+  const normalizedRoot = rootPath.replace(/\/+$/, "");
+  const normalizedCandidate = candidatePath.replace(/\/+$/, "");
   if (!normalizedRoot) return false;
   const caseInsensitive = /^[a-zA-Z]:\//.test(normalizedRoot) || normalizedRoot.startsWith("//");
   const comparedRoot = caseInsensitive ? normalizedRoot.toLowerCase() : normalizedRoot;
@@ -55,7 +58,6 @@ export function runtimeFileLocation(href: string, base: string): RuntimeFileLoca
     try {
       const url = new URL(path);
       path = url.hostname ? `//${url.hostname}${url.pathname}` : url.pathname;
-      if (/^\/[a-z]:\//i.test(path)) path = path.slice(1);
     } catch {
       return undefined;
     }
@@ -63,7 +65,7 @@ export function runtimeFileLocation(href: string, base: string): RuntimeFileLoca
     path = path.split(/[?#]/, 1)[0] || "";
   }
   try { path = decodeURIComponent(path); } catch {}
-  path = normalizedRuntimePath(path);
+  path = normalizeRuntimePath(path);
   if (!path) return undefined;
   return {
     path: joinRuntimePath(base, path),

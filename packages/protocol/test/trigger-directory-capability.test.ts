@@ -36,6 +36,7 @@ const INTERNAL_ONLY_INSTANCE_CAPABILITIES = new Set([
   "repositoryPathSearch",
   "repositoryWorktreeMoveToMain",
   "repositoryStageHunk",
+  "runtimeFileDrives",
   "runtimeFiles",
   "screenshots",
   "thMiniAppDebug",

@@ -135,6 +135,10 @@ pub fn resolve_runtime_path(
     if raw.contains('\0') {
         return Err(RuntimePathError::invalid());
     }
+    #[cfg(windows)]
+    let normalized_raw = normalize_windows_drive_alias(raw).unwrap_or_else(|| raw.to_string());
+    #[cfg(windows)]
+    let raw = normalized_raw.as_str();
     let base = real_path_or_self(&normalize_lexical(base));
     let lexical = normalize_lexical(&if Path::new(raw).is_absolute() {
         PathBuf::from(raw)
@@ -149,6 +153,23 @@ pub fn resolve_runtime_path(
         }
     }
     Ok(canonical)
+}
+
+#[cfg(any(windows, test))]
+fn normalize_windows_drive_alias(raw: &str) -> Option<String> {
+    let bytes = raw.as_bytes();
+    if bytes.len() == 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
+        return Some(format!("{}:/", &raw[..1]));
+    }
+    if bytes.len() < 3 || bytes[0] != b'/' || !bytes[1].is_ascii_alphabetic() || bytes[2] != b':' {
+        return None;
+    }
+    if bytes.len() > 3 && !matches!(bytes[3], b'/' | b'\\') {
+        return None;
+    }
+    let rest = &raw[3..];
+    let suffix = if rest.is_empty() { "/" } else { rest };
+    Some(format!("{}:{}", &raw[1..2], suffix))
 }
 
 pub fn canonicalize_target(lexical: &Path, must_exist: bool) -> Result<PathBuf, RuntimePathError> {
@@ -251,5 +272,24 @@ mod tests {
         )
         .expect_err("outside should be denied");
         assert_eq!(denied.code, "RUNTIME_PATH_SCOPE_DENIED");
+    }
+
+    #[test]
+    fn windows_drive_alias_normalizes_posix_style_drive_paths() {
+        assert_eq!(
+            normalize_windows_drive_alias("/C:/Users/me/backup"),
+            Some("C:/Users/me/backup".to_string())
+        );
+        assert_eq!(
+            normalize_windows_drive_alias("/c:\\Users\\me\\backup"),
+            Some("c:\\Users\\me\\backup".to_string())
+        );
+        assert_eq!(
+            normalize_windows_drive_alias("/C:"),
+            Some("C:/".to_string())
+        );
+        assert_eq!(normalize_windows_drive_alias("D:"), Some("D:/".to_string()));
+        assert_eq!(normalize_windows_drive_alias("/Users/me/backup"), None);
+        assert_eq!(normalize_windows_drive_alias("//server/share"), None);
     }
 }

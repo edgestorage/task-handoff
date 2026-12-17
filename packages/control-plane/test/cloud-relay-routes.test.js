@@ -175,6 +175,9 @@ test("instance proxy repository routes follow the resolved role for owner and sh
     "/instances/instance_a/api/ai-sessions/session_a/repository/diff?path=src%2Findex.ts&scope=unstaged",
     "/instances/instance_a/api/ai-sessions/session_a/repository/worktrees",
     "/instances/instance_a/api/apps/sessions/app_a/repository/branches",
+    "/instances/instance_a/api/ai-sessions/session_a/runtime-files/directories?path=C%3A%2F",
+    "/instances/instance_a/api/ai-sessions/session_a/runtime-files/drives",
+    "/instances/instance_a/api/apps/sessions/app_a/runtime-files/drives",
   ];
   for (const path of paths) {
     assert.equal(cloudRelayRouteReachable("GET", path), true, `${path} must be relay reachable`);

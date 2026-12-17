@@ -5,10 +5,12 @@ import type {
   RuntimeFileContent,
   RuntimeFileDirectoryEntry,
   RuntimeFileDirectoryListing,
+  RuntimeFileDrive,
+  RuntimeFileDrives,
   RuntimeFileMutationResult,
   RuntimeFileSearchResult,
 } from "@task-handoff/protocol/runtime-files";
-import { RuntimePathError, resolveRuntimePath } from "../web/runtime-path-policy.ts";
+import { instanceFileAccessScope, RuntimePathError, resolveRuntimePath } from "../web/runtime-path-policy.ts";
 
 const DEFAULT_MAX_FILE_BYTES = 4 * 1024 * 1024;
 const DEFAULT_SEARCH_DEPTH = 12;
@@ -29,22 +31,34 @@ export class RuntimeFileService {
   private readonly maxFileBytes: number;
 
   constructor(base: string, options: { maxFileBytes?: number } = {}) {
-    this.base = fs.realpathSync(base);
-    if (!fs.statSync(this.base).isDirectory()) throw new RuntimeFileError("RUNTIME_FILES_BASE_INACCESSIBLE", "The session directory is not accessible.");
+    try {
+      this.base = fs.realpathSync(base);
+      if (!fs.statSync(this.base).isDirectory()) throw new RuntimeFileError("RUNTIME_FILES_BASE_INACCESSIBLE", "The session directory is not accessible.");
+    } catch (error) {
+      if (error instanceof RuntimeFileError) throw error;
+      throw new RuntimeFileError("RUNTIME_FILES_BASE_INACCESSIBLE", "The session directory is not accessible.");
+    }
     this.maxFileBytes = options.maxFileBytes ?? DEFAULT_MAX_FILE_BYTES;
   }
 
   list(input: string): RuntimeFileDirectoryListing {
     const absolute = this.resolve(input, true);
-    const stat = fs.lstatSync(absolute);
+    const stat = lstatOrThrow(absolute, "The directory could not be inspected.");
     if (!stat.isDirectory()) throw new RuntimeFileError("RUNTIME_FILES_PATH_INVALID", "Directory path does not identify a directory.");
     const entries = this.entriesFor(absolute);
     return { path: absolute, entries, snapshotId: directoryVersion(entries) };
   }
 
+  drives(): RuntimeFileDrives {
+    if (instanceFileAccessScope().mode === "instance-directory") {
+      return { drives: [rootRuntimeFileDrive(this.base)] };
+    }
+    return listRuntimeFileDrives();
+  }
+
   search(input: string, query: string, limit = 100): RuntimeFileSearchResult {
     const root = this.resolve(input, true);
-    const stat = fs.statSync(root);
+    const stat = statOrThrow(root, "The search directory could not be inspected.");
     if (!stat.isDirectory()) throw new RuntimeFileError("RUNTIME_FILES_PATH_INVALID", "Search path does not identify a directory.");
     const normalizedQuery = query.trim().toLocaleLowerCase();
     if (!normalizedQuery) return { entries: [], truncated: false };
@@ -80,16 +94,21 @@ export class RuntimeFileService {
 
   contentPath(input: string) {
     const absolute = this.resolve(input, true);
-    const stat = fs.lstatSync(absolute);
+    const stat = lstatOrThrow(absolute, "The file could not be inspected.");
     if (!stat.isFile() || stat.isSymbolicLink()) throw new RuntimeFileError("RUNTIME_FILES_UNSUPPORTED", "Only regular files can be opened.");
     return absolute;
   }
 
   read(input: string): RuntimeFileContent {
     const absolute = this.contentPath(input);
-    const stat = fs.lstatSync(absolute);
+    const stat = lstatOrThrow(absolute, "The file could not be inspected.");
     if (stat.size > this.maxFileBytes) throw new RuntimeFileError("RUNTIME_FILES_FILE_TOO_LARGE", `File exceeds ${this.maxFileBytes} bytes.`);
-    const buffer = fs.readFileSync(absolute);
+    let buffer: Buffer;
+    try {
+      buffer = fs.readFileSync(absolute);
+    } catch (error) {
+      throw runtimeFileErrorFromFs(error, "The file could not be read.");
+    }
     if (buffer.includes(0)) throw new RuntimeFileError("RUNTIME_FILES_FILE_BINARY", "Binary files cannot be opened in the text editor.");
     let content: string;
     try {
@@ -113,7 +132,8 @@ export class RuntimeFileService {
     const current = this.read(absolute);
     if (current.version !== input.expectedVersion) throw new RuntimeFileError("RUNTIME_FILES_FILE_STALE", "File changed before it was saved.");
     this.assertSnapshot(path.dirname(absolute), input.expectedSnapshotId);
-    atomicWrite(absolute, textBuffer(input.content, this.maxFileBytes), fs.statSync(absolute).mode & 0o777);
+    const stat = statOrThrow(absolute, "The file permissions could not be inspected.");
+    atomicWrite(absolute, textBuffer(input.content, this.maxFileBytes), stat.mode & 0o777);
     return { file: this.read(absolute), snapshotId: this.directorySnapshot(path.dirname(absolute)) };
   }
 
@@ -124,7 +144,11 @@ export class RuntimeFileService {
     if (current.version !== input.expectedVersion) throw new RuntimeFileError("RUNTIME_FILES_FILE_STALE", "File changed before it was renamed.");
     this.assertSnapshot(path.dirname(source), input.expectedSnapshotId);
     if (fs.existsSync(destination)) throw new RuntimeFileError("RUNTIME_FILES_FILE_EXISTS", "Destination already exists.");
-    fs.renameSync(source, destination);
+    try {
+      fs.renameSync(source, destination);
+    } catch (error) {
+      throw runtimeFileErrorFromFs(error, "The file could not be renamed.");
+    }
     return { file: this.read(destination), snapshotId: this.directorySnapshot(path.dirname(destination)) };
   }
 
@@ -133,7 +157,11 @@ export class RuntimeFileService {
     const current = this.read(absolute);
     if (current.version !== input.expectedVersion) throw new RuntimeFileError("RUNTIME_FILES_FILE_STALE", "File changed before it was deleted.");
     this.assertSnapshot(path.dirname(absolute), input.expectedSnapshotId);
-    fs.unlinkSync(absolute);
+    try {
+      fs.unlinkSync(absolute);
+    } catch (error) {
+      throw runtimeFileErrorFromFs(error, "The file could not be deleted.");
+    }
     return { snapshotId: this.directorySnapshot(path.dirname(absolute)) } satisfies RuntimeFileMutationResult;
   }
 
@@ -148,20 +176,35 @@ export class RuntimeFileService {
 
   private entriesFor(directory: string) {
     const entries: RuntimeFileDirectoryEntry[] = [];
-    const children = fs.readdirSync(directory, { withFileTypes: true })
-      .sort((left, right) => left.name.localeCompare(right.name));
+    let children: fs.Dirent[];
+    try {
+      children = fs.readdirSync(directory, { withFileTypes: true });
+    } catch (error) {
+      throw runtimeFileErrorFromFs(error, "The directory could not be read.");
+    }
+    children.sort((left, right) => left.name.localeCompare(right.name));
     for (const entry of children) {
       const absolute = path.join(directory, entry.name);
-      const stat = fs.lstatSync(absolute, { throwIfNoEntry: false });
-      if (!stat) continue;
-      const kind = entry.isSymbolicLink() ? "symlink" as const : entry.isFile() ? "file" as const : entry.isDirectory() ? "directory" as const : "special" as const;
+      let kind = entry.isSymbolicLink() ? "symlink" as const : entry.isFile() ? "file" as const : entry.isDirectory() ? "directory" as const : "special" as const;
+      let stat: fs.Stats | undefined;
+      if (kind === "file" || kind === "special") {
+        try {
+          stat = fs.lstatSync(absolute);
+          kind = stat.isSymbolicLink() ? "symlink" : stat.isFile() ? "file" : stat.isDirectory() ? "directory" : "special";
+        } catch {
+          // Windows drive roots commonly contain protected or reparse-point
+          // children whose metadata cannot be inspected. Keep the entry visible
+          // from its directory record instead of failing the entire listing.
+          stat = undefined;
+        }
+      }
       entries.push({
         name: entry.name,
         path: absolute,
         kind,
-        traversable: entry.isDirectory(),
-        editable: kind === "file" && stat.size <= this.maxFileBytes,
-        ...(kind === "file" ? { size: stat.size, mode: fileMode(stat) } : {}),
+        traversable: kind === "directory",
+        editable: kind === "file" && stat !== undefined && stat.size <= this.maxFileBytes,
+        ...(kind === "file" && stat ? { size: stat.size, mode: fileMode(stat) } : {}),
       });
     }
     return entries;
@@ -180,15 +223,86 @@ export class RuntimeFileService {
 
 function atomicWrite(absolute: string, buffer: Buffer, mode = 0o600) {
   const parent = path.dirname(absolute);
-  if (!fs.existsSync(parent) || !fs.lstatSync(parent).isDirectory()) throw new RuntimeFileError("RUNTIME_FILES_PARENT_MISSING", "Parent directory does not exist.");
+  if (!fs.existsSync(parent)) throw new RuntimeFileError("RUNTIME_FILES_PARENT_MISSING", "Parent directory does not exist.");
+  let parentStat: fs.Stats;
+  try {
+    parentStat = fs.lstatSync(parent);
+  } catch (error) {
+    throw runtimeFileErrorFromFs(error, "The parent directory could not be inspected.");
+  }
+  if (!parentStat.isDirectory()) throw new RuntimeFileError("RUNTIME_FILES_PARENT_MISSING", "Parent directory does not exist.");
   const temporary = path.join(parent, `.${path.basename(absolute)}.${process.pid}.${crypto.randomUUID()}.tmp`);
   try {
-    fs.writeFileSync(temporary, buffer, { mode: 0o600, flag: "wx" });
-    fs.renameSync(temporary, absolute);
-    fs.chmodSync(absolute, mode);
+    try {
+      fs.writeFileSync(temporary, buffer, { mode: 0o600, flag: "wx" });
+      fs.renameSync(temporary, absolute);
+      fs.chmodSync(absolute, mode);
+    } catch (error) {
+      throw runtimeFileErrorFromFs(error, "The file could not be written.");
+    }
   } finally {
-    fs.rmSync(temporary, { force: true });
+    try { fs.rmSync(temporary, { force: true }); } catch {}
   }
+}
+
+export function listRuntimeFileDrives(options: {
+  platform?: NodeJS.Platform;
+  isAccessibleDirectory?: (directory: string) => boolean;
+} = {}): RuntimeFileDrives {
+  const platform = options.platform ?? process.platform;
+  if (platform !== "win32") return { drives: [{ name: "/", path: "/" }] };
+  const isAccessibleDirectory = options.isAccessibleDirectory ?? accessibleDirectory;
+  const drives: RuntimeFileDrive[] = [];
+  for (let code = "A".charCodeAt(0); code <= "Z".charCodeAt(0); code += 1) {
+    const name = `${String.fromCharCode(code)}:`;
+    if (!isAccessibleDirectory(`${name}\\`)) continue;
+    drives.push({ name, path: `${name}/` });
+  }
+  return { drives };
+}
+
+function accessibleDirectory(directory: string) {
+  let handle: fs.Dir | undefined;
+  try {
+    handle = fs.opendirSync(directory);
+    return true;
+  } catch {
+    return false;
+  } finally {
+    try { handle?.closeSync(); } catch {}
+  }
+}
+
+function rootRuntimeFileDrive(directory: string): RuntimeFileDrive {
+  const normalized = directory.replaceAll("\\", "/");
+  const drive = /^([a-zA-Z]:)(?:\/|$)/.exec(normalized);
+  if (!drive) return { name: "/", path: "/" };
+  const name = drive[1];
+  return { name, path: `${name}/` };
+}
+
+function lstatOrThrow(target: string, message: string) {
+  try {
+    return fs.lstatSync(target);
+  } catch (error) {
+    throw runtimeFileErrorFromFs(error, message);
+  }
+}
+
+function statOrThrow(target: string, message: string) {
+  try {
+    return fs.statSync(target);
+  } catch (error) {
+    throw runtimeFileErrorFromFs(error, message);
+  }
+}
+
+function runtimeFileErrorFromFs(error: unknown, fallbackMessage: string) {
+  if (error instanceof RuntimeFileError) return error;
+  const code = error && typeof error === "object" && "code" in error ? String(error.code) : "";
+  if (code === "ENOENT" || code === "ENOTDIR") return new RuntimeFileError("RUNTIME_FILES_FILE_NOT_FOUND", "The requested file or directory does not exist.");
+  if (code === "EACCES" || code === "EPERM" || code === "EBUSY") return new RuntimeFileError("RUNTIME_FILES_PATH_INACCESSIBLE", "The requested path is not accessible.");
+  return new RuntimeFileError("RUNTIME_FILES_OPERATION_FAILED", fallbackMessage);
 }
 
 function textBuffer(content: string, maxBytes: number) {

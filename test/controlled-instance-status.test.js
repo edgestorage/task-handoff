@@ -27,6 +27,7 @@ const {
   supportsControlledInstanceNodeAgentConnectionUpdate,
   supportsControlledInstanceModelRelay,
   supportsControlledInstanceShell,
+  supportsControlledInstanceRuntimeFileDrives,
   supportsControlledInstanceOpenCodeEnvironment,
   supportsRepositoryPathSearch,
   supportsRepositoryWorktreeMoveToMain,
@@ -147,6 +148,8 @@ test("instance capabilities are projected from available inventory items", () =>
   assert.equal(supportsControlledInstanceOpenCodeEnvironment(capabilities), true);
   assert.equal(capabilities.features.repositoryPathSearch, true);
   assert.equal(capabilities.features.repositoryWorktreeMoveToMain, true);
+  assert.equal(capabilities.features.runtimeFileDrives, true);
+  assert.equal(supportsControlledInstanceRuntimeFileDrives(capabilities), true);
   assert.equal(supportsControlledInstanceNodeAgentConnectionUpdate(capabilities), true);
   assert.equal(supportsRepositoryPathSearch(capabilities), true);
   assert.equal(supportsRepositoryWorktreeMoveToMain(capabilities), true);

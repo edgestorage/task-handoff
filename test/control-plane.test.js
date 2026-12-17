@@ -730,6 +730,7 @@ test("app inventory protocol ignores unknown fields and discards stored legacy a
     repositoryPathSearch: false,
     repositoryFileContent: false,
     runtimeFiles: false,
+    runtimeFileDrives: false,
     // Compatibility for v0.0.33: a stored pre-upgrade instance has no worktree-move capability.
     repositoryWorktreeMoveToMain: false,
     repositoryStageHunk: false,

@@ -27,11 +27,21 @@ import { RepositoryPathSearchResultSchema, RepositoryWorktreesSchema } from "@ta
 import { safeParseResponse } from "@task-handoff/protocol/response-validation";
 import { useQuery } from "@tanstack/vue-query";
 import { computed, toValue, type MaybeRefOrGetter } from "vue";
-import { createControlPlaneClient, type ControlPlaneClientTransport, type RepositoryWorkspaceTarget } from "@task-handoff/control-plane-client";
+import {
+  createControlPlaneClient,
+  normalizeRuntimeFileContent,
+  normalizeRuntimeFileDirectoryListing,
+  normalizeRuntimeFileDrives,
+  normalizeRuntimeFileMutationResult,
+  normalizeRuntimeFileSearchResult,
+  type ControlPlaneClientTransport,
+  type RepositoryWorkspaceTarget,
+} from "@task-handoff/control-plane-client";
 import { deleteUrlData, getUrlData, getUrlHeaders, postUrlData, putUrlData, requestUrlEnvelope } from "./client";
 import type {
   RuntimeFileContent,
   RuntimeFileDirectoryListing,
+  RuntimeFileDrives,
   RuntimeFileMutationResult,
   RuntimeFileSearchResult,
 } from "@task-handoff/protocol/runtime-files";
@@ -480,11 +490,15 @@ function runtimeFileBasePath(target: RepositorySessionTarget) {
 }
 
 export function getRuntimeFileDirectory(target: RepositorySessionTarget, path: string, options?: { signal?: AbortSignal }) {
-  return getUrlData<RuntimeFileDirectoryListing>(`${runtimeFileBasePath(target)}/directories?${new URLSearchParams({ path })}`, options);
+  return getUrlData<RuntimeFileDirectoryListing>(`${runtimeFileBasePath(target)}/directories?${new URLSearchParams({ path })}`, options).then(normalizeRuntimeFileDirectoryListing);
+}
+
+export function getRuntimeFileDrives(target: RepositorySessionTarget, options?: { signal?: AbortSignal }) {
+  return getUrlData<RuntimeFileDrives>(`${runtimeFileBasePath(target)}/drives`, options).then(normalizeRuntimeFileDrives);
 }
 
 export function getRuntimeFile(target: RepositorySessionTarget, path: string, options?: { signal?: AbortSignal }) {
-  return getUrlData<RuntimeFileContent>(`${runtimeFileBasePath(target)}/files?${new URLSearchParams({ path })}`, options);
+  return getUrlData<RuntimeFileContent>(`${runtimeFileBasePath(target)}/files?${new URLSearchParams({ path })}`, options).then(normalizeRuntimeFileContent);
 }
 
 export function runtimeFileContentUrl(target: RepositorySessionTarget, path: string) {
@@ -496,7 +510,7 @@ export function getRuntimeFileContentHeaders(target: RepositorySessionTarget, pa
 }
 
 export function searchRuntimeFiles(target: RepositorySessionTarget, path: string, query: string, limit = 100, options?: { signal?: AbortSignal }) {
-  return getUrlData<RuntimeFileSearchResult>(`${runtimeFileBasePath(target)}/files/search?${new URLSearchParams({ path, query, limit: String(limit) })}`, options);
+  return getUrlData<RuntimeFileSearchResult>(`${runtimeFileBasePath(target)}/files/search?${new URLSearchParams({ path, query, limit: String(limit) })}`, options).then(normalizeRuntimeFileSearchResult);
 }
 
 export function createRuntimeFile(
@@ -504,7 +518,7 @@ export function createRuntimeFile(
   input: { path: string; content: string; expectedSnapshotId: string },
   options?: { signal?: AbortSignal },
 ) {
-  return postUrlData<RuntimeFileMutationResult>(`${runtimeFileBasePath(target)}/files`, input, options);
+  return postUrlData<RuntimeFileMutationResult>(`${runtimeFileBasePath(target)}/files`, input, options).then(normalizeRuntimeFileMutationResult);
 }
 
 export function writeRuntimeFile(
@@ -512,7 +526,7 @@ export function writeRuntimeFile(
   input: { path: string; content: string; expectedVersion: string; expectedSnapshotId: string },
   options?: { signal?: AbortSignal },
 ) {
-  return putUrlData<RuntimeFileMutationResult>(`${runtimeFileBasePath(target)}/files`, input, options);
+  return putUrlData<RuntimeFileMutationResult>(`${runtimeFileBasePath(target)}/files`, input, options).then(normalizeRuntimeFileMutationResult);
 }
 
 export function renameRuntimeFile(
@@ -520,7 +534,7 @@ export function renameRuntimeFile(
   input: { path: string; destination: string; expectedVersion: string; expectedSnapshotId: string },
   options?: { signal?: AbortSignal },
 ) {
-  return postUrlData<RuntimeFileMutationResult>(`${runtimeFileBasePath(target)}/files/rename`, input, options);
+  return postUrlData<RuntimeFileMutationResult>(`${runtimeFileBasePath(target)}/files/rename`, input, options).then(normalizeRuntimeFileMutationResult);
 }
 
 export function deleteRuntimeFile(
@@ -528,5 +542,5 @@ export function deleteRuntimeFile(
   input: { path: string; expectedVersion: string; expectedSnapshotId: string; confirm: true },
   options?: { signal?: AbortSignal },
 ) {
-  return deleteUrlData<RuntimeFileMutationResult>(`${runtimeFileBasePath(target)}/files`, input, options);
+  return deleteUrlData<RuntimeFileMutationResult>(`${runtimeFileBasePath(target)}/files`, input, options).then(normalizeRuntimeFileMutationResult);
 }

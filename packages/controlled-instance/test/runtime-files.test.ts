@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { RuntimeFileService } from "../src/repository/runtime-files.ts";
+import { listRuntimeFileDrives, RuntimeFileService } from "../src/repository/runtime-files.ts";
 
 function tempDirectory(prefix: string) {
   return fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), prefix)));
@@ -130,5 +130,61 @@ test("the hidden gate ignores a stale restricted private config", () => {
     restoreEnvironment(names, previous);
     fs.rmSync(workspace, { recursive: true, force: true });
     fs.rmSync(outside, { recursive: true, force: true });
+  }
+});
+
+test("runtime file drives enumerate accessible Windows roots and expose the POSIX root elsewhere", () => {
+  const accessible = new Set(["C:\\", "D:\\", "Z:\\"]);
+  assert.deepEqual(listRuntimeFileDrives({
+    platform: "win32",
+    isAccessibleDirectory: (directory) => accessible.has(directory),
+  }), {
+    drives: [
+      { name: "C:", path: "C:/" },
+      { name: "D:", path: "D:/" },
+      { name: "Z:", path: "Z:/" },
+    ],
+  });
+  assert.deepEqual(listRuntimeFileDrives({ platform: "linux", isAccessibleDirectory: () => true }), {
+    drives: [{ name: "/", path: "/" }],
+  });
+});
+
+const permissionTestsSkip = process.platform === "win32"
+  || (typeof process.getuid === "function" && process.getuid() === 0);
+
+test("unreadable child metadata does not fail the parent listing", { skip: permissionTestsSkip }, () => {
+  const workspace = tempDirectory("task-handoff-runtime-files-unreadable-child-");
+  const directory = path.join(workspace, "restricted");
+  fs.mkdirSync(directory);
+  fs.writeFileSync(path.join(directory, "hidden.txt"), "secret");
+  try {
+    fs.chmodSync(directory, 0o400);
+    const service = new RuntimeFileService(workspace);
+    const listing = service.list(directory);
+    const entry = listing.entries.find((item) => item.name === "hidden.txt");
+    assert.ok(entry);
+    assert.equal(entry.editable, false);
+    assert.equal(entry.size, undefined);
+  } finally {
+    try { fs.chmodSync(directory, 0o700); } catch {}
+    fs.rmSync(workspace, { recursive: true, force: true });
+  }
+});
+
+test("unreadable directory maps to RUNTIME_FILES_PATH_INACCESSIBLE", { skip: permissionTestsSkip }, () => {
+  const workspace = tempDirectory("task-handoff-runtime-files-unreadable-dir-");
+  const directory = path.join(workspace, "unreadable");
+  fs.mkdirSync(directory);
+  try {
+    fs.chmodSync(directory, 0o111);
+    const service = new RuntimeFileService(workspace);
+    assert.throws(
+      () => service.list(directory),
+      (error: any) => error.code === "RUNTIME_FILES_PATH_INACCESSIBLE",
+    );
+  } finally {
+    try { fs.chmodSync(directory, 0o700); } catch {}
+    fs.rmSync(workspace, { recursive: true, force: true });
   }
 });

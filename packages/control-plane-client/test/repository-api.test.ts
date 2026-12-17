@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createControlPlaneClient } from "../src/client.ts";
-import { isControlPlaneNotFoundError, type RepositorySessionTarget, type RepositoryWorkspaceTarget } from "../src/repository.ts";
+import { isControlPlaneNotFoundError, isRuntimeFileUnsupportedError, type RepositorySessionTarget, type RepositoryWorkspaceTarget } from "../src/repository.ts";
 import type { ControlPlaneClientTransport } from "../src/transport.ts";
 
 const oid = "a".repeat(40);
@@ -68,6 +68,12 @@ function fixture(handler: (path: string, init?: RequestInit) => unknown) {
 
 const target: RepositoryWorkspaceTarget = { instanceId: "instance one", cwdFolderId: "folder/one" };
 const legacySession: RepositorySessionTarget = { instanceId: "instance one", sessionKind: "ai-session", sessionId: "session one" };
+
+test("runtime file unsupported errors are recognized without depending on an error class", () => {
+  assert.equal(isRuntimeFileUnsupportedError({ code: "RUNTIME_FILES_UNSUPPORTED" }), true);
+  assert.equal(isRuntimeFileUnsupportedError(new Error("unsupported")), false);
+  assert.equal(isRuntimeFileUnsupportedError(undefined), false);
+});
 
 test("repository client owns workspace routes, query encoding and tolerant response parsing", async () => {
   const { api, requests } = fixture((path) => (
@@ -229,6 +235,9 @@ test('runtime file client keeps absolute instance paths outside the repository m
   const version = 'version_000000001';
   const file = { path: '/tmp/app.ts', content: 'const app = 1;', byteLength: 14, version, mode: { executable: false } };
   const { api, requests } = fixture((path) => {
+    if (path.endsWith('/drives')) {
+      return { drives: [{ name: 'C:', path: 'C:/' }, { name: 'D:', path: 'D:/' }] };
+    }
     if (path.includes('/directories?')) {
       return { path: '/tmp', snapshotId, entries: [{ name: 'app.ts', path: '/tmp/app.ts', kind: 'file', traversable: false, editable: true }] };
     }
@@ -240,6 +249,8 @@ test('runtime file client keeps absolute instance paths outside the repository m
 
   const listing = await api.runtimeDirectory(legacySession, '/tmp', { signal });
   assert.equal(listing.path, '/tmp');
+  const drives = await api.runtimeDrives(legacySession, { signal });
+  assert.deepEqual(drives.drives.map((drive) => drive.path), ['C:/', 'D:/']);
   const read = await api.runtimeFile(legacySession, '/tmp/app.ts', { signal });
   assert.equal(read.path, '/tmp/app.ts');
   await api.writeRuntimeFile(legacySession, { path: '/tmp/app.ts', content: 'next', expectedVersion: version, expectedSnapshotId: snapshotId }, { signal });
@@ -247,9 +258,74 @@ test('runtime file client keeps absolute instance paths outside the repository m
   const base = '/instances/instance%20one/api/ai-sessions/session%20one/runtime-files';
   assert.deepEqual(requests.map((request) => [request.path, request.init?.method]), [
     [`${base}/directories?path=%2Ftmp`, undefined],
+    [`${base}/drives`, undefined],
     [`${base}/files?path=%2Ftmp%2Fapp.ts`, undefined],
     [`${base}/files`, 'PUT'],
   ]);
   assert.equal(requests[0]!.init?.signal, signal);
+  assert.equal(requests[1]!.init?.signal, signal);
   await assert.rejects(() => api.createRuntimeFile(legacySession, { path: '', content: '', expectedSnapshotId: snapshotId }));
+});
+
+test('runtime file client normalizes Windows separators on directory, drive and file responses', async () => {
+  const snapshotId = 'snapshot_000000001';
+  const version = 'version_000000001';
+  const root = 'C:\\Users\\CDS-DN-943\\work';
+  const appData = `${root}\\AppData`;
+  const file = { path: `${appData}\\note.md`, content: 'note', byteLength: 4, version, mode: { executable: false } };
+  const { api } = fixture((path) => {
+    if (path.endsWith('/drives')) {
+      return { drives: [{ name: 'C:', path: 'C:\\' }, { name: 'server', path: '\\\\server\\share\\' }] };
+    }
+    if (path.includes('/directories?')) {
+      return {
+        path: root,
+        snapshotId,
+        entries: [
+          { name: 'AppData', path: appData, kind: 'directory', traversable: true, editable: false },
+          { name: 'note.md', path: file.path, kind: 'file', traversable: false, editable: true, size: 4 },
+        ],
+      };
+    }
+    if (path.includes('/files?')) return file;
+    if (path.endsWith('/files/rename')) return { file: { ...file, path: `${root}\\renamed.md` }, snapshotId };
+    if (path.endsWith('/files')) return { file, snapshotId };
+    throw new Error(`Unexpected request: ${path}`);
+  });
+
+  const directory = await api.runtimeDirectory(legacySession, root);
+  assert.equal(directory.path, 'C:/Users/CDS-DN-943/work');
+  assert.deepEqual(directory.entries.map((entry) => entry.path), [
+    'C:/Users/CDS-DN-943/work/AppData',
+    'C:/Users/CDS-DN-943/work/AppData/note.md',
+  ]);
+
+  const drives = await api.runtimeDrives(legacySession);
+  assert.deepEqual(drives.drives.map((drive) => drive.path), ['C:/', '//server/share/']);
+
+  const content = await api.runtimeFile(legacySession, file.path);
+  assert.equal(content.path, 'C:/Users/CDS-DN-943/work/AppData/note.md');
+
+  const written = await api.writeRuntimeFile(legacySession, {
+    path: content.path,
+    content: 'next',
+    expectedVersion: version,
+    expectedSnapshotId: snapshotId,
+  });
+  assert.equal(written.file?.path, content.path);
+
+  const renamed = await api.renameRuntimeFile(legacySession, {
+    path: content.path,
+    destination: `${root}\\renamed.md`,
+    expectedVersion: version,
+    expectedSnapshotId: snapshotId,
+  });
+  assert.equal(renamed.file?.path, 'C:/Users/CDS-DN-943/work/renamed.md');
+
+  const created = await api.createRuntimeFile(legacySession, {
+    path: `${root}\\new.md`,
+    content: '',
+    expectedSnapshotId: snapshotId,
+  });
+  assert.equal(created.file?.path, content.path);
 });

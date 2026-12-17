@@ -199,6 +199,7 @@ function defaultControlledInstanceFeatures() {
     repositoryPathSearch: false,
     repositoryFileContent: false,
     runtimeFiles: false,
+    runtimeFileDrives: false,
     repositoryWorktreeMoveToMain: false,
     repositoryStageHunk: false,
     modelRelay: emptyModelRelayCapabilities(),
@@ -399,6 +400,8 @@ export const ControlledInstanceFeatureCapabilitiesSchema = z.object({
   repositoryFileContent: z.boolean().optional(),
   // Additive capability: absence keeps the legacy repository-relative file manager.
   runtimeFiles: z.boolean().optional(),
+  // Additive capability: absence disables the runtime filesystem drive switcher.
+  runtimeFileDrives: z.boolean().optional(),
   // Compatibility for v0.0.33: absence disables moving a worktree into the main worktree.
   repositoryWorktreeMoveToMain: z.boolean().optional(),
   repositoryStageHunk: z.boolean().optional(),
@@ -493,6 +496,7 @@ type NormalizedControlledInstanceCapabilities = ControlledInstanceCapabilities &
     repositoryPathSearch: boolean;
     repositoryFileContent: boolean;
     runtimeFiles: boolean;
+    runtimeFileDrives: boolean;
     repositoryWorktreeMoveToMain: boolean;
     repositoryStageHunk: boolean;
     aiSessionSendIdempotency: boolean;
@@ -549,6 +553,7 @@ export function normalizeControlledInstanceCapabilities(capabilities: unknown): 
     "repositoryPathSearch",
     "repositoryFileContent",
     "runtimeFiles",
+    "runtimeFileDrives",
     "repositoryWorktreeMoveToMain",
     "repositoryStageHunk",
     "aiSessionSendIdempotency",
@@ -769,6 +774,11 @@ export function supportsRepositoryFileContent(capabilities: unknown) {
 /** Runtime files expose absolute instance paths and mutations beyond a Git worktree. */
 export function supportsControlledInstanceRuntimeFiles(capabilities: unknown) {
   return normalizeControlledInstanceCapabilities(capabilities).features.runtimeFiles;
+}
+
+/** Runtime filesystem drives expose mount points such as Windows C:/ and D:/. */
+export function supportsControlledInstanceRuntimeFileDrives(capabilities: unknown) {
+  return normalizeControlledInstanceCapabilities(capabilities).features.runtimeFileDrives;
 }
 
 export function supportsRepositoryWorktreeMoveToMain(capabilities: unknown) {

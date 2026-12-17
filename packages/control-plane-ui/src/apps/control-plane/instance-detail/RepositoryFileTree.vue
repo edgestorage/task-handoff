@@ -10,6 +10,8 @@
       :aria-expanded="node.expandable ? Boolean(node.expanded) : undefined"
       :aria-selected="enabled(node) ? Boolean(node.active) : undefined"
       :data-active="node.active ? 'true' : undefined"
+      :data-loading="node.loading ? 'true' : undefined"
+      :aria-busy="node.loading ? 'true' : undefined"
       :data-kind="node.kind"
       :data-hidden-entry="view && node.name.startsWith('.') ? 'true' : undefined"
       :data-node-index="index"
@@ -23,8 +25,9 @@
       @click="($slots.leading || !hasDisclosure(node)) && enabled(node) && $event.detail < 2 && emit('select', node)"
       @dblclick="node.kind === 'directory' && enabled(node) && emit('enterDirectory', node)"
     >
-      <span v-if="!$slots.leading && hasDisclosure(node)" class="repository-file-tree-disclosure" :title="node.expandable ? undefined : t('repository.fileManager.enterDirectory')" @click.stop="activateDisclosure(node)" @dblclick.stop>
-        <ChevronRight class="repository-file-tree-chevron" :class="{ open: node.expanded }" :size="13" />
+      <span v-if="!$slots.leading && hasDisclosure(node)" class="repository-file-tree-disclosure" :data-loading="node.loading ? 'true' : undefined" :title="node.loading ? t('repository.workspace.directoryLoading') : node.expandable ? undefined : t('repository.fileManager.enterDirectory')" @click.stop="activateDisclosure(node)" @dblclick.stop>
+        <LoaderCircle v-if="node.loading" class="repository-file-tree-spin" :size="13" aria-hidden="true" />
+        <ChevronRight v-else class="repository-file-tree-chevron" :class="{ open: node.expanded }" :size="13" />
       </span>
       <span v-else-if="!$slots.leading" class="repository-file-tree-spacer" />
       <RepositoryEntryIcon v-if="view" :node="node" />
@@ -51,7 +54,7 @@
 
 <script setup lang="ts">
 import type { RepositoryDirectoryEntry } from "@task-handoff/protocol/repository";
-import { ChevronRight, FileCode2, FileDiff, FileWarning, Folder, FolderLock, Link } from "@lucide/vue";
+import { ChevronRight, FileCode2, FileDiff, FileWarning, Folder, FolderLock, Link, LoaderCircle } from "@lucide/vue";
 import { computed, ref } from "vue";
 import { useI18n } from "vue-i18n";
 import { formatBytes } from "../../../i18n/presentation";
@@ -67,6 +70,7 @@ export type RepositoryFileTreeNode = {
   depth: number;
   expandable?: boolean;
   expanded?: boolean;
+  loading?: boolean;
   selectable?: boolean;
   active?: boolean;
   disabled?: boolean;
@@ -104,7 +108,7 @@ function hasDisclosure(node: RepositoryFileTreeNode) {
 }
 
 function activateDisclosure(node: RepositoryFileTreeNode) {
-  if (node.disabled) return;
+  if (node.disabled || node.loading) return;
   if (node.expandable) emit("toggle", node);
   else emit("select", node);
 }
@@ -127,7 +131,9 @@ function handleKey(event: KeyboardEvent, node: RepositoryFileTreeNode, index: nu
     case "Home": next = 0; break;
     case "End": next = rows.length - 1; break;
     case "ArrowRight":
-      if (node.expandable && !node.expanded) emit("toggle", node);
+      if (node.expandable && !node.expanded) {
+        if (!node.loading) emit("toggle", node);
+      }
       else if (rows[index + 1]?.depth > node.depth) next++;
       break;
     case "ArrowLeft":
@@ -162,8 +168,10 @@ function handleKey(event: KeyboardEvent, node: RepositoryFileTreeNode, index: nu
 .repository-file-tree-label > span, .repository-file-tree-label > small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .repository-file-tree-label > small { color: var(--text-faint); font-size: 12px; font-weight: 400; }
 .repository-file-tree-disclosure { display: grid; place-items: center; flex: 0 0 21px; margin: -3px -4px; align-self: stretch; cursor: pointer; }
+.repository-file-tree-disclosure[data-loading="true"] { cursor: progress; }
 .repository-file-tree-chevron { transition: transform 120ms ease; }
 .repository-file-tree-chevron.open { transform: rotate(90deg); }
+.repository-file-tree-spin { color: var(--text-muted); animation: repository-file-tree-spin 0.9s linear infinite; }
 .repository-file-tree-spacer { width: 13px; flex: 0 0 13px; }
 .repository-file-tree-trailing { display: flex; flex: 0 0 auto; align-items: center; gap: 3px; }
 .repository-file-tree[data-density] { grid-template-columns: minmax(0, 1fr); }
@@ -201,5 +209,6 @@ function handleKey(event: KeyboardEvent, node: RepositoryFileTreeNode, index: nu
 }
 @container (max-width: 320px) { .repository-file-tree-size { display: none; } }
 @media (pointer: coarse) { .repository-file-tree[data-density] .repository-file-tree-row { min-height: 44px; } }
-@media (prefers-reduced-motion: reduce) { .repository-file-tree-chevron { transition: none; } }
+@keyframes repository-file-tree-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .repository-file-tree-chevron { transition: none; } .repository-file-tree-spin { animation: none; } }
 </style>

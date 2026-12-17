@@ -86,6 +86,18 @@ export function assertRuntimePathInput(input: string) {
   return input;
 }
 
+/** Accept POSIX-style Windows drive aliases such as `/C:/Users/me` on Windows runtimes. */
+export function normalizeRuntimePathInput(input: string, platform: NodeJS.Platform = process.platform) {
+  if (platform !== "win32") return input;
+  const driveAlias = /^\/([a-z]:)(?=[\\/]|$)/i.exec(input);
+  if (driveAlias) {
+    const rest = input.slice(driveAlias[0].length);
+    return `${driveAlias[1]}${rest || "/"}`;
+  }
+  if (/^[a-z]:$/i.test(input)) return `${input}/`;
+  return input;
+}
+
 /**
  * Resolve a product runtime path against the caller's authoritative base.
  * Existing targets are canonicalized; missing targets canonicalize the nearest
@@ -100,7 +112,7 @@ export function resolveRuntimePath(
     env?: NodeJS.ProcessEnv;
   } = {},
 ) {
-  const raw = assertRuntimePathInput(input);
+  const raw = normalizeRuntimePathInput(assertRuntimePathInput(input));
   const env = options.env ?? process.env;
   const base = realPathOrSelf(path.resolve(options.base ?? instanceWorkspaceRoot(env)));
   const lexical = path.isAbsolute(raw) ? path.resolve(raw) : path.resolve(base, raw);

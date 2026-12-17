@@ -88,6 +88,38 @@ test('runtime file requests resolve markdown-relative links from an absolute cur
   await waitFor(() => expect(runtimeDirectory).toHaveBeenCalledWith(target, '/tmp/docs', expect.objectContaining({ signal: expect.anything() })));
 });
 
+test('runtime file requests normalize Windows POSIX-style drive aliases', async () => {
+  const runtimeFile = jest.fn().mockResolvedValue({ path: 'C:/Users/me/backup/note.md', content: 'drive linked file', byteLength: 18, version: 'version_000000001', mode: { executable: false } });
+  const runtimeDirectory = jest.fn().mockResolvedValue({ path: 'C:/Users/me/backup', snapshotId: 'snapshot_000000001', entries: [] });
+  const client = { repository: { runtimeDirectory, runtimeFile } } as unknown as ControlPlaneClient;
+  const screen = await render(<RepositoryResourceView active client={client} fileRequest={{ href: '/C:/Users/me/backup/note.md', id: 1 }} page="files" ready runtimeFiles runtimeRoot="C:/Users/me/project" target={target} workspaceIdentity="runtime-drive-alias" />);
+
+  await waitFor(() => expect(screen.getByText('drive linked file')).toBeTruthy());
+  expect(runtimeFile).toHaveBeenCalledWith(target, 'C:/Users/me/backup/note.md', expect.objectContaining({ signal: expect.anything() }));
+  await fireEvent.press(screen.getByLabelText(/Back to list|返回列表/));
+  await waitFor(() => expect(runtimeDirectory).toHaveBeenCalledWith(target, 'C:/Users/me/backup', expect.objectContaining({ signal: expect.anything() })));
+});
+
+test('runtime directory requests open the directory instead of failing as files', async () => {
+  const directory = 'C:/Users/CDS-DN-943/AppData/Local/OEM-Cleanup-Backup/20261216-141559';
+  const file = `${directory}/restored.txt`;
+  const unsupported = Object.assign(new Error('Only regular files can be opened.'), { code: 'RUNTIME_FILES_UNSUPPORTED' });
+  const runtimeFile = jest.fn().mockRejectedValue(unsupported);
+  const runtimeDirectory = jest.fn().mockImplementation((_target, path: string) => Promise.resolve({
+    path,
+    snapshotId: 'snapshot_000000001',
+    entries: path === directory ? [{ name: 'restored.txt', path: file, kind: 'file', traversable: false, editable: true }] : [],
+  }));
+  const client = { repository: { runtimeDirectory, runtimeFile } } as unknown as ControlPlaneClient;
+  const screen = await render(<RepositoryResourceView active client={client} fileRequest={{ href: `/${directory}`, id: 1 }} page="files" ready runtimeFiles runtimeRoot="C:/Users/CDS-DN-943/th-workspace/chancode-desktop" target={target} workspaceIdentity="runtime-directory-request" />);
+
+  await waitFor(() => expect(screen.getByText('restored.txt')).toBeTruthy());
+  expect(runtimeFile).toHaveBeenCalledWith(target, directory, expect.objectContaining({ signal: expect.anything() }));
+  expect(runtimeDirectory).toHaveBeenCalledWith(target, directory, expect.objectContaining({ signal: expect.anything() }));
+  expect(screen.getByText(directory)).toBeTruthy();
+  expect(screen.queryByTestId('repository-error')).toBeNull();
+});
+
 test('markdown file requests resolve against the authoritative repository context before reading', async () => {
   const context: RepositoryContext = {
     availability: 'available',

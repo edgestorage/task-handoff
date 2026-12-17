@@ -12,6 +12,8 @@ test("repository workspace, diff, branch, worktree, and delivery labels render i
   assert.equal(chinese("repository.workspace.explorer"), "文件浏览器");
   assert.equal(english("repository.workspace.fileLoading"), "Loading file…");
   assert.equal(chinese("repository.workspace.fileLoading"), "正在加载文件…");
+  assert.equal(english("repository.workspace.directoryLoading"), "Loading folder…");
+  assert.equal(chinese("repository.workspace.directoryLoading"), "正在加载目录…");
   assert.equal(english("repository.diff.status.modified"), "Modified");
   assert.equal(chinese("repository.diff.status.modified"), "已修改");
   assert.equal(english("repository.branchesPanel.delete"), "Delete branch");
@@ -56,4 +58,19 @@ test("repository-owned content and diagnostic values stay byte-for-byte unchange
   assert.match(diffCard, /v-html="cell\.line \? renderLine\(cell\.line\) : ' '"/);
   assert.match(worktrees, /\{\{ worktree\.lockReason \}\}/);
   assert.doesNotMatch(`${workspace}\n${diffCard}\n${worktrees}`, /(?:^|[^\w.])t\(\s*(?:activeTab\.content|line\.content|worktree\.lockReason)/);
+});
+
+test("runtime path recovery guidance renders in both locales", () => {
+  const cases = [
+    ["RUNTIME_PATH_REQUIRED", "Enter or select a valid path, then try again.", "请输入或选择有效路径后重试。"],
+    ["RUNTIME_PATH_TOO_LONG", "Shorten the path or choose a folder higher in the directory tree, then try again.", "请缩短路径或选择层级更浅的目录后重试。"],
+    ["RUNTIME_PATH_INVALID", "Remove invalid characters from the path and try again.", "请移除路径中的无效字符后重试。"],
+    ["RUNTIME_PATH_NOT_FOUND", "Refresh the folder or choose a path that still exists.", "请刷新目录，或选择仍然存在的路径。"],
+    ["RUNTIME_PATH_INACCESSIBLE", "Check the instance user's access to this path and try again.", "请检查实例用户对该路径的访问权限后重试。"],
+    ["RUNTIME_PATH_SCOPE_DENIED", "Choose a path inside the directories this instance is allowed to access.", "请选择此实例允许访问的目录范围内的路径。"],
+  ];
+  for (const [code, englishMessage, chineseMessage] of cases) {
+    assert.equal(english(`repository.errorNotice.recovery.${code}`), englishMessage);
+    assert.equal(chinese(`repository.errorNotice.recovery.${code}`), chineseMessage);
+  }
 });

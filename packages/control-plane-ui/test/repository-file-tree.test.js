@@ -67,4 +67,18 @@ test("click and context menu select rows independently of opening files or enter
   assert.deepEqual(events, ["toggle:src", "select:docs", "select:index.ts"]);
   for (const key of ["ArrowRight", " ", "Enter"]) folder.dispatchEvent(new window.KeyboardEvent("keydown", { key, bubbles: true }));
   assert.deepEqual(events.slice(3), ["toggle:src", "toggle:src", "select:src"]);
+
+  nodes.push({ id: "slow", name: "slow", path: "slow", kind: "directory", depth: 0, expandable: true, loading: true });
+  await vue.nextTick();
+  const loadingRow = document.querySelectorAll('[role="treeitem"]')[3];
+  assert.equal(loadingRow.dataset.loading, "true");
+  assert.equal(loadingRow.getAttribute("aria-busy"), "true");
+  assert.ok(loadingRow.querySelector(".repository-file-tree-spin"));
+  assert.equal(loadingRow.querySelector(".repository-file-tree-chevron"), null);
+  const eventCount = events.length;
+  loadingRow.querySelector(".repository-file-tree-disclosure").click();
+  loadingRow.dispatchEvent(new window.KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
+  loadingRow.dispatchEvent(new window.KeyboardEvent("keydown", { key: " ", bubbles: true }));
+  await vue.nextTick();
+  assert.equal(events.length, eventCount);
 });

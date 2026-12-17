@@ -266,6 +266,7 @@ const searchResult = ref<RepositoryPathSearchResult>();
 const searchLoading = ref(false);
 const searchError = ref<unknown>();
 const loadingWorkspace = ref(false);
+const loadingDirectoryPaths = ref<Set<string>>(new Set());
 const workspaceLoadError = ref<unknown>();
 const directoryLoadError = ref<ScopedRepositoryError>();
 const fileOpenError = ref<ScopedRepositoryError>();
@@ -503,6 +504,7 @@ watch(openBreadcrumbIndex, (index) => {
 async function loadWorkspace() {
   selectedPath.value = "";
   const revision = ++loadRevision.value;
+  loadingDirectoryPaths.value = new Set();
   loadingWorkspace.value = true;
   workspaceLoadError.value = undefined;
   directoryLoadError.value = undefined;
@@ -525,6 +527,14 @@ async function loadWorkspace() {
   }
 }
 
+function setDirectoryPathLoading(path: string, active: boolean) {
+  if (loadingDirectoryPaths.value.has(path) === active) return;
+  const next = new Set(loadingDirectoryPaths.value);
+  if (active) next.add(path);
+  else next.delete(path);
+  loadingDirectoryPaths.value = next;
+}
+
 async function toggleDirectory(entry: RepositoryDirectoryEntry) {
   directoryLoadError.value = undefined;
   const next = new Set(expandedPaths.value);
@@ -534,12 +544,15 @@ async function toggleDirectory(entry: RepositoryDirectoryEntry) {
     return;
   }
   if (!directories.value.has(entry.path)) {
+    setDirectoryPathLoading(entry.path, true);
     try {
       const listing = await getRepositoryDirectory(target.value, entry.path);
       directories.value = new Map(directories.value).set(entry.path, listing);
     } catch (error) {
       directoryLoadError.value = { path: entry.path, error };
       return;
+    } finally {
+      setDirectoryPathLoading(entry.path, false);
     }
   }
   next.add(entry.path);
@@ -556,6 +569,7 @@ function flattenLoadedDirectories(path = "", depth = 0, result: RepositoryFileTr
       depth,
       expandable: entry.traversable,
       expanded: entry.traversable && expandedPaths.value.has(entry.path),
+      loading: entry.traversable && loadingDirectoryPaths.value.has(entry.path),
       selectable: entry.kind === "file",
       active: entry.path === selectedPath.value,
     });
@@ -585,12 +599,15 @@ async function revealDirectory(relativePath: string) {
   for (const segment of relativePath.split("/")) {
     current = current ? `${current}/${segment}` : segment;
     if (!directories.value.has(current)) {
+      setDirectoryPathLoading(current, true);
       try {
         const listing = await getRepositoryDirectory(target.value, current);
         directories.value = new Map(directories.value).set(current, listing);
       } catch (error) {
         directoryLoadError.value = { path: current, error };
         return;
+      } finally {
+        setDirectoryPathLoading(current, false);
       }
     }
     nextExpanded.add(current);

@@ -17,9 +17,12 @@ test("preview layout keeps the browser mounted and uses pane width rather than w
 test("the toolbar exposes parent navigation and keeps file commands in the portal menu", async () => {
   const workspace = await readFile(workspaceUrl, "utf8");
   const head = workspace.slice(workspace.indexOf("<header"), workspace.indexOf("</header>"));
-  const menu = head.slice(head.indexOf("<DropdownMenuContent"), head.indexOf("</DropdownMenuContent>"));
+  const menu = [...head.matchAll(/<DropdownMenuContent\b[\s\S]*?<\/DropdownMenuContent>/g)]
+    .map(([content]) => content)
+    .find((content) => content.includes("openInSystemFileManager"));
 
   assert.match(head, /:disabled="!parentDirectoryPath[^\"]*"[\s\S]*@click="goToParentDirectory"/);
+  assert.ok(menu, "file actions menu should be rendered in the toolbar");
   for (const action of ["openInSystemFileManager", "copyCurrentPath", "openChangesReview", "openRenameDialog", "openDeleteDialog"]) {
     assert.match(menu, new RegExp(`@select="${action}`));
     assert.doesNotMatch(head, new RegExp(`@click="${action}`));

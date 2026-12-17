@@ -15,7 +15,7 @@ const matrixPath = path.join(root, "controlled-instance-rs", "docs", "http-route
 const BASELINE_HEADING = "## `v0.0.47` compatibility baseline";
 const TARGET_HEADING = "## Target-current Node extensions after `v0.0.47`";
 const BASELINE_ROUTE_COUNT = 202;
-const TARGET_ROUTE_COUNT = 315;
+const TARGET_ROUTE_COUNT = 317;
 const FEATURE_DISABLED_FALLBACKS = new Set([
   "ANY /api/internal/node-agent/th-mini-apps",
   "ANY /api/internal/node-agent/th-mini-apps/*",
@@ -35,6 +35,7 @@ const POST_BASELINE_ROUTES = new Set([
   "POST /api/ai-sessions/{}/repository/index/stage-hunk",
   "GET /api/ai-sessions/{}/runtime-files/content",
   "GET /api/ai-sessions/{}/runtime-files/directories",
+  "GET /api/ai-sessions/{}/runtime-files/drives",
   "GET /api/ai-sessions/{}/runtime-files/files",
   "POST /api/ai-sessions/{}/runtime-files/files",
   "PUT /api/ai-sessions/{}/runtime-files/files",
@@ -49,6 +50,7 @@ const POST_BASELINE_ROUTES = new Set([
   "POST /api/apps/sessions/{}/repository/index/stage-hunk",
   "GET /api/apps/sessions/{}/runtime-files/content",
   "GET /api/apps/sessions/{}/runtime-files/directories",
+  "GET /api/apps/sessions/{}/runtime-files/drives",
   "GET /api/apps/sessions/{}/runtime-files/files",
   "POST /api/apps/sessions/{}/runtime-files/files",
   "PUT /api/apps/sessions/{}/runtime-files/files",

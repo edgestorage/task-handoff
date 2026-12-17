@@ -386,6 +386,13 @@ export function registerRepositoryRoutes(app: FastifyInstance, options: Register
       } catch (error) { return sendRuntimeFileError(reply, error); }
     });
 
+    app.get<{ Params: { id: string } }>(`/api/${segment}/:id/runtime-files/drives`, async (request, reply) => {
+      try {
+        const state = await requireWorkspace(servicesFor(kind, request.params.id).resolve);
+        return { data: runtimeFiles(state).drives() };
+      } catch (error) { return sendRuntimeFileError(reply, error); }
+    });
+
     app.get<{ Params: { id: string }; Querystring: unknown }>(`/api/${segment}/:id/runtime-files/files`, async (request, reply) => {
       try {
         const query = RuntimeDirectoryQuerySchema.parse(request.query || {});
@@ -899,12 +906,17 @@ function sendRuntimeFileError(reply: FastifyReply, error: unknown) {
         ? 413
         : error.code.includes("FILE_EXISTS") || error.code.includes("STALE") || error.code.includes("BINARY")
           ? 409
-          : error.code.includes("SCOPE") || error.code.includes("FORBIDDEN") || error.code.includes("INACCESSIBLE")
-            ? 403
-            : 400;
+          : error.code.includes("OPERATION_FAILED")
+            ? 500
+            : error.code.includes("SCOPE") || error.code.includes("FORBIDDEN") || error.code.includes("INACCESSIBLE")
+              ? 403
+              : 400;
     return reply.code(status).send({ error: { code: error.code, message: error.message } });
   }
-  return sendRepositoryError(reply, error);
+  if (error instanceof RepositoryOperationError || error instanceof RepositoryFileError || error instanceof AiSessionLaunchError || aiSessionControlFailure(error)) {
+    return sendRepositoryError(reply, error);
+  }
+  return reply.code(500).send({ error: { code: "RUNTIME_FILES_OPERATION_FAILED", message: "Runtime file operation failed." } });
 }
 
 async function fileMutation<T>(resolve: () => Promise<ResolvedRepository>, queue: RepositoryMutationQueue, workspaceRoots: string[], expectedSnapshotId: string, operation: (files: RepositoryFileService) => T) {

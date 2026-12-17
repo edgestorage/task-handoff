@@ -33,17 +33,25 @@ import {
   RuntimeFileCreateRequestSchema,
   RuntimeFileDeleteRequestSchema,
   RuntimeFileDirectoryListingSchema,
+  RuntimeFileDrivesSchema,
   RuntimeFileMutationResultSchema,
   RuntimeFileRenameRequestSchema,
   RuntimeFileWriteRequestSchema,
   type RuntimeFileCreateRequest,
   type RuntimeFileDeleteRequest,
+  type RuntimeFileDrives,
   type RuntimeFileRenameRequest,
   type RuntimeFileWriteRequest,
 } from "@task-handoff/protocol/runtime-files";
 import type { ControlPlaneClientTransport } from "./transport.ts";
 import { responseSchema } from "@task-handoff/protocol/response-validation";
 import { jsonRequest } from "./json-request.ts";
+import {
+  normalizeRuntimeFileContent,
+  normalizeRuntimeFileDirectoryListing,
+  normalizeRuntimeFileDrives,
+  normalizeRuntimeFileMutationResult,
+} from "./repository-path.ts";
 
 const DataSchema = <T extends z.ZodType>(schema: T) => z.object({ data: schema });
 
@@ -66,6 +74,11 @@ export type RepositoryWorkspaceTarget = {
 
 export function isControlPlaneNotFoundError(error: unknown): boolean {
   return Boolean(error && typeof error === "object" && (error as { status?: unknown }).status === 404);
+}
+
+/** Runtime file reads reject directories and other non-regular targets with this code. */
+export function isRuntimeFileUnsupportedError(error: unknown): boolean {
+  return Boolean(error && typeof error === "object" && "code" in error && (error as { code?: unknown }).code === "RUNTIME_FILES_UNSUPPORTED");
 }
 
 export function repositorySessionBasePath(target: RepositorySessionTarget) {
@@ -110,31 +123,34 @@ export function createControlPlaneRepositoryApi(transport: ControlPlaneClientTra
       return requestData(repositoryReadUrl(target, "files", { path }), RepositoryFileContentSchema, { signal: options?.signal });
     },
     async runtimeDirectory(target: RepositorySessionTarget, path = "", options?: { signal?: AbortSignal }) {
-      return requestData(`${runtimeFileSessionBasePath(target)}/directories?${new URLSearchParams({ path })}`, RuntimeFileDirectoryListingSchema, { signal: options?.signal });
+      return normalizeRuntimeFileDirectoryListing(await requestData(`${runtimeFileSessionBasePath(target)}/directories?${new URLSearchParams({ path })}`, RuntimeFileDirectoryListingSchema, { signal: options?.signal }));
+    },
+    async runtimeDrives(target: RepositorySessionTarget, options?: { signal?: AbortSignal }): Promise<RuntimeFileDrives> {
+      return normalizeRuntimeFileDrives(await requestData(`${runtimeFileSessionBasePath(target)}/drives`, RuntimeFileDrivesSchema, { signal: options?.signal }));
     },
     async runtimeFile(target: RepositorySessionTarget, path: string, options?: { signal?: AbortSignal }) {
-      return requestData(`${runtimeFileSessionBasePath(target)}/files?${new URLSearchParams({ path })}`, RuntimeFileContentSchema, { signal: options?.signal });
+      return normalizeRuntimeFileContent(await requestData(`${runtimeFileSessionBasePath(target)}/files?${new URLSearchParams({ path })}`, RuntimeFileContentSchema, { signal: options?.signal }));
     },
     async createRuntimeFile(target: RepositorySessionTarget, input: RuntimeFileCreateRequest, options?: { signal?: AbortSignal }) {
       const body = RuntimeFileCreateRequestSchema.parse(input);
-      return requestData(`${runtimeFileSessionBasePath(target)}/files`, RuntimeFileMutationResultSchema, jsonRequest("POST", body, options?.signal));
+      return normalizeRuntimeFileMutationResult(await requestData(`${runtimeFileSessionBasePath(target)}/files`, RuntimeFileMutationResultSchema, jsonRequest("POST", body, options?.signal)));
     },
     async writeRuntimeFile(target: RepositorySessionTarget, input: RuntimeFileWriteRequest, options?: { signal?: AbortSignal }) {
       const body = RuntimeFileWriteRequestSchema.parse(input);
-      return requestData(`${runtimeFileSessionBasePath(target)}/files`, RuntimeFileMutationResultSchema, jsonRequest("PUT", body, options?.signal));
+      return normalizeRuntimeFileMutationResult(await requestData(`${runtimeFileSessionBasePath(target)}/files`, RuntimeFileMutationResultSchema, jsonRequest("PUT", body, options?.signal)));
     },
     async renameRuntimeFile(target: RepositorySessionTarget, input: RuntimeFileRenameRequest, options?: { signal?: AbortSignal }) {
       const body = RuntimeFileRenameRequestSchema.parse(input);
-      return requestData(`${runtimeFileSessionBasePath(target)}/files/rename`, RuntimeFileMutationResultSchema, jsonRequest("POST", body, options?.signal));
+      return normalizeRuntimeFileMutationResult(await requestData(`${runtimeFileSessionBasePath(target)}/files/rename`, RuntimeFileMutationResultSchema, jsonRequest("POST", body, options?.signal)));
     },
     async deleteRuntimeFile(target: RepositorySessionTarget, input: RuntimeFileDeleteRequest, options?: { signal?: AbortSignal }) {
       const body = RuntimeFileDeleteRequestSchema.parse(input);
-      return requestData(`${runtimeFileSessionBasePath(target)}/files`, RuntimeFileMutationResultSchema, {
+      return normalizeRuntimeFileMutationResult(await requestData(`${runtimeFileSessionBasePath(target)}/files`, RuntimeFileMutationResultSchema, {
         body: JSON.stringify(body),
         headers: { "content-type": "application/json" },
         method: "DELETE",
         signal: options?.signal,
-      });
+      }));
     },
     async changes(target: RepositorySessionTarget, options?: { signal?: AbortSignal }) {
       return requestData(`${repositorySessionBasePath(target)}/changes`, RepositoryChangesSchema, { signal: options?.signal });

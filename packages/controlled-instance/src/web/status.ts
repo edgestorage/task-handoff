@@ -270,6 +270,7 @@ export function controlledInstanceCapabilities(
       repositoryPathSearch: true,
       repositoryFileContent: true,
       runtimeFiles: true,
+      runtimeFileDrives: true,
       repositoryWorktreeMoveToMain: true,
       repositoryStageHunk: true,
       aiSessionSendIdempotency: true,

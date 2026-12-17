@@ -1,4 +1,11 @@
 import type { RepositoryContext } from "@task-handoff/protocol/repository";
+import type {
+  RuntimeFileContent,
+  RuntimeFileDirectoryListing,
+  RuntimeFileDrives,
+  RuntimeFileMutationResult,
+  RuntimeFileSearchResult,
+} from "@task-handoff/protocol/runtime-files";
 
 function decodePath(value: string) {
   try {
@@ -25,6 +32,51 @@ function normalizeRelativePath(value: string) {
 function normalizeWindowsDriveAlias(path: string, repositoryRoot: string | undefined) {
   if (!repositoryRoot || !/^[a-z]:(?:\/|$)/i.test(repositoryRoot)) return path;
   return path.replace(/^\/([a-z]:)(?=\/|$)/i, "$1");
+}
+
+/**
+ * Normalize a controlled-instance runtime path for client-side path arithmetic.
+ * Markdown links produced by agents commonly use a POSIX-style `/C:/...` alias
+ * for Windows drive paths; collapse it to the canonical `C:/...` form while
+ * keeping POSIX roots and UNC shares unchanged.
+ */
+export function normalizeRuntimePath(value: string) {
+  const normalized = value.replaceAll("\\", "/");
+  const driveAlias = /^\/([a-z]:)(?=\/|$)/i.exec(normalized);
+  if (driveAlias) {
+    const rest = normalized.slice(driveAlias[0].length);
+    return `${driveAlias[1]}${rest || "/"}`;
+  }
+  if (/^[a-z]:$/i.test(normalized)) return `${normalized}/`;
+  return normalized;
+}
+
+function normalizeRuntimeFileEntries<T extends { path: string }>(entries: T[]): T[] {
+  return entries.map((entry) => ({ ...entry, path: normalizeRuntimePath(entry.path) }));
+}
+
+export function normalizeRuntimeFileDirectoryListing(listing: RuntimeFileDirectoryListing): RuntimeFileDirectoryListing {
+  return {
+    ...listing,
+    path: normalizeRuntimePath(listing.path),
+    entries: normalizeRuntimeFileEntries(listing.entries),
+  };
+}
+
+export function normalizeRuntimeFileContent(file: RuntimeFileContent): RuntimeFileContent {
+  return { ...file, path: normalizeRuntimePath(file.path) };
+}
+
+export function normalizeRuntimeFileMutationResult(result: RuntimeFileMutationResult): RuntimeFileMutationResult {
+  return result.file ? { ...result, file: normalizeRuntimeFileContent(result.file) } : result;
+}
+
+export function normalizeRuntimeFileSearchResult(result: RuntimeFileSearchResult): RuntimeFileSearchResult {
+  return { ...result, entries: normalizeRuntimeFileEntries(result.entries) };
+}
+
+export function normalizeRuntimeFileDrives(result: RuntimeFileDrives): RuntimeFileDrives {
+  return { ...result, drives: normalizeRuntimeFileEntries(result.drives) };
 }
 
 export type RepositoryFileLocation = {

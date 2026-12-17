@@ -152,6 +152,45 @@ test("unknown codes preserve their non-empty server message verbatim", () => {
   assert.equal(translateApiError({ code: "FUTURE_ERROR", message }, chinese), message);
 });
 
+test("runtime filesystem failures use localized messages", () => {
+  const cases = [
+    ["RUNTIME_FILES_REQUEST_INVALID", "The file manager request is invalid.", "文件管理器请求无效。"],
+    ["RUNTIME_FILES_PATH_INVALID", "The path does not identify a directory or regular file.", "该路径不是有效的目录或普通文件。"],
+    ["RUNTIME_FILES_UNSUPPORTED", "This file type cannot be opened in the editor.", "编辑器不支持打开此类型的文件。"],
+    ["RUNTIME_FILES_PARENT_MISSING", "The destination folder no longer exists.", "目标目录已不存在。"],
+    ["RUNTIME_FILES_FILE_EXISTS", "A file already exists at the destination.", "目标位置已存在同名文件。"],
+    ["RUNTIME_FILES_FILE_STALE", "The file changed before the operation completed. Refresh and try again.", "文件在操作完成前发生了变化，请刷新后重试。"],
+    ["RUNTIME_FILES_STATE_STALE", "The folder changed before the operation completed. Refresh and try again.", "目录在操作完成前发生了变化，请刷新后重试。"],
+    ["RUNTIME_FILES_FILE_TOO_LARGE", "The file exceeds the editor size limit.", "文件超过编辑器大小限制。"],
+    ["RUNTIME_FILES_FILE_BINARY", "Binary files cannot be opened in the text editor.", "二进制文件无法在文本编辑器中打开。"],
+    ["RUNTIME_FILES_BASE_INACCESSIBLE", "The instance working directory is inaccessible.", "实例工作目录不可访问。"],
+    ["RUNTIME_FILES_PATH_INACCESSIBLE", "The instance user cannot access this path.", "当前实例用户无法访问此路径。"],
+    ["RUNTIME_FILES_FILE_NOT_FOUND", "The requested file or folder was not found.", "未找到指定的文件或目录。"],
+    ["RUNTIME_FILES_OPERATION_FAILED", "The instance filesystem operation failed.", "实例文件系统操作失败。"],
+  ];
+  for (const [code, englishMessage, chineseMessage] of cases) {
+    const error = { code, message: `raw server diagnostic for ${code}` };
+    assert.equal(translateApiError(error, english), englishMessage);
+    assert.equal(translateApiError(error, chinese), chineseMessage);
+  }
+});
+
+test("runtime path failures use localized messages", () => {
+  const cases = [
+    ["RUNTIME_PATH_REQUIRED", "A runtime path is required.", "需要提供运行时路径。"],
+    ["RUNTIME_PATH_TOO_LONG", "The runtime path is too long.", "运行时路径过长。"],
+    ["RUNTIME_PATH_INVALID", "The runtime path contains an invalid character.", "运行时路径包含无效字符。"],
+    ["RUNTIME_PATH_NOT_FOUND", "Runtime path does not exist.", "运行时路径不存在。"],
+    ["RUNTIME_PATH_INACCESSIBLE", "Runtime path is not accessible.", "运行时路径不可访问。"],
+    ["RUNTIME_PATH_SCOPE_DENIED", "Runtime path is outside the permitted instance file access scope.", "运行时路径超出实例允许访问的文件范围。"],
+  ];
+  for (const [code, englishMessage, chineseMessage] of cases) {
+    const error = { code, message: `raw server diagnostic for ${code}` };
+    assert.equal(translateApiError(error, english), englishMessage);
+    assert.equal(translateApiError(error, chinese), chineseMessage);
+  }
+});
+
 test("unknown 5xx errors never render the server diagnostic", () => {
   const error = {
     code: "FUTURE_INTERNAL_ERROR",

@@ -898,6 +898,7 @@ fn runtime_file_routes(prefix: &str) -> Router<AppState> {
             &format!("{prefix}/directories"),
             get(runtime_file_directories),
         )
+        .route(&format!("{prefix}/drives"), get(runtime_file_drives))
         .route(&format!("{prefix}/files/search"), get(runtime_file_search))
         .route(&format!("{prefix}/content"), get(runtime_file_content))
         .route(
@@ -964,6 +965,18 @@ async fn runtime_file_directories(
         Ok(value) => repository_data(value),
         Err(error) => repository_error(error),
     }
+}
+
+async fn runtime_file_drives(
+    State(state): State<AppState>,
+    OriginalUri(uri): OriginalUri,
+    Path(id): Path<String>,
+) -> Response {
+    let service = match runtime_file_service(&state, &uri, &id).await {
+        Ok(service) => service,
+        Err(response) => return response,
+    };
+    repository_data(service.drives())
 }
 
 async fn runtime_file_search(
@@ -2739,8 +2752,10 @@ fn repository_http_status(code: &str) -> StatusCode {
         | "RUNTIME_PATH_NOT_FOUND" => StatusCode::NOT_FOUND,
         "RUNTIME_FILES_FILE_TOO_LARGE" => StatusCode::PAYLOAD_TOO_LARGE,
         "RUNTIME_FILES_PATH_INACCESSIBLE"
+        | "RUNTIME_FILES_BASE_INACCESSIBLE"
         | "RUNTIME_PATH_SCOPE_DENIED"
         | "RUNTIME_PATH_INACCESSIBLE" => StatusCode::FORBIDDEN,
+        "RUNTIME_FILES_OPERATION_FAILED" => StatusCode::INTERNAL_SERVER_ERROR,
         code if code.starts_with("RUNTIME_FILES_")
             && (code.contains("STALE") || code.contains("EXISTS") || code.contains("BINARY")) =>
         {

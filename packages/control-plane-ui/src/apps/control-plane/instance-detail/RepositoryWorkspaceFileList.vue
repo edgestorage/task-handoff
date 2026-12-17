@@ -1,7 +1,7 @@
 <template>
-  <div v-if="loading" class="repository-workspace-picker-state">
-    <LoaderCircle class="repository-workspace-picker-spin" :size="16" />
-    {{ t(searching ? "repository.workspace.searching" : "repository.workspace.loading") }}
+  <div v-if="loading" class="repository-workspace-picker-state" role="status">
+    <LoaderCircle class="repository-workspace-picker-spin" :size="16" aria-hidden="true" />
+    {{ t(directoryLoading ? "repository.workspace.directoryLoading" : searching ? "repository.workspace.searching" : "repository.workspace.loading") }}
   </div>
   <RepositoryErrorNotice v-else-if="workspaceLoadError" :error="workspaceLoadError" :fallback="t('repository.errors.workspaceLoad')" />
   <RepositoryErrorNotice v-else-if="searchError" :error="searchError" :fallback="t('repository.workspace.searchError')" />
@@ -26,6 +26,7 @@ import RepositoryFileTree, { type RepositoryFileTreeNode } from "./RepositoryFil
 import type { ExplorerView } from "./fileExplorer";
 
 defineProps<{
+  directoryLoading?: boolean;
   directoryLoadError?: { path: string; error: unknown };
   loading: boolean;
   nodes: RepositoryFileTreeNode[];

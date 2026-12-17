@@ -180,6 +180,8 @@ pub struct FeatureCapabilities {
     pub repository_file_content: bool,
     #[serde(default)]
     pub runtime_files: bool,
+    #[serde(default)]
+    pub runtime_file_drives: bool,
     pub repository_worktree_move_to_main: bool,
     #[serde(default)]
     pub repository_stage_hunk: bool,

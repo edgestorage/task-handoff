@@ -1,11 +1,13 @@
 use crate::{
     error::RepositoryOperationError,
-    runtime_path::{file_access_scope_mode, resolve_runtime_path, RuntimePathError},
+    runtime_path::{
+        file_access_scope_mode, resolve_runtime_path, FileAccessScopeMode, RuntimePathError,
+    },
 };
 use controlled_instance_protocol::{
     RepositoryDirectoryEntry, RepositoryFileContent, RepositoryFileKind, RepositoryFileMode,
-    RepositoryPathKind, RepositoryPathSearchEntry, RuntimeFileDirectoryListing,
-    RuntimeFileMutationResult, RuntimeFileSearchResult,
+    RepositoryPathKind, RepositoryPathSearchEntry, RuntimeFileDirectoryListing, RuntimeFileDrive,
+    RuntimeFileDrives, RuntimeFileMutationResult, RuntimeFileSearchResult,
 };
 use sha2::{Digest, Sha256};
 #[cfg(unix)]
@@ -52,7 +54,8 @@ impl RuntimeFileService {
         input: &str,
     ) -> Result<RuntimeFileDirectoryListing, RepositoryOperationError> {
         let absolute = self.resolve(input, true)?;
-        if !absolute.is_dir() {
+        let metadata = fs::metadata(&absolute).map_err(file_io_error)?;
+        if !metadata.is_dir() {
             return Err(RepositoryOperationError::new(
                 "RUNTIME_FILES_PATH_INVALID",
                 "Directory path does not identify a directory.",
@@ -66,6 +69,15 @@ impl RuntimeFileService {
         })
     }
 
+    pub fn drives(&self) -> RuntimeFileDrives {
+        if file_access_scope_mode() == FileAccessScopeMode::InstanceDirectory {
+            return RuntimeFileDrives {
+                drives: vec![root_runtime_file_drive(&self.base)],
+            };
+        }
+        runtime_file_drives()
+    }
+
     pub fn search(
         &self,
         input: &str,
@@ -73,7 +85,8 @@ impl RuntimeFileService {
         limit: usize,
     ) -> Result<RuntimeFileSearchResult, RepositoryOperationError> {
         let root = self.resolve(input, true)?;
-        if !root.is_dir() {
+        let metadata = fs::metadata(&root).map_err(file_io_error)?;
+        if !metadata.is_dir() {
             return Err(RepositoryOperationError::new(
                 "RUNTIME_FILES_PATH_INVALID",
                 "Search path does not identify a directory.",
@@ -299,27 +312,37 @@ impl RuntimeFileService {
         let mut entries = Vec::new();
         let read_dir = fs::read_dir(directory).map_err(file_io_error)?;
         for entry in read_dir {
-            let entry = entry.map_err(file_io_error)?;
+            let Ok(entry) = entry else {
+                continue;
+            };
             let name = entry.file_name().to_string_lossy().into_owned();
             let path = entry.path();
-            let metadata = fs::symlink_metadata(&path).map_err(file_io_error)?;
-            let kind = if metadata.file_type().is_symlink() {
-                RepositoryFileKind::Symlink
-            } else if metadata.is_file() {
-                RepositoryFileKind::File
-            } else if metadata.is_dir() {
-                RepositoryFileKind::Directory
-            } else {
-                RepositoryFileKind::Special
+            let metadata = fs::symlink_metadata(&path).ok();
+            let file_type = metadata
+                .as_ref()
+                .map(|metadata| metadata.file_type())
+                .or_else(|| entry.file_type().ok());
+            let kind = match file_type {
+                Some(file_type) if file_type.is_symlink() => RepositoryFileKind::Symlink,
+                Some(file_type) if file_type.is_file() => RepositoryFileKind::File,
+                Some(file_type) if file_type.is_dir() => RepositoryFileKind::Directory,
+                _ => RepositoryFileKind::Special,
             };
+            let size = (kind == RepositoryFileKind::File)
+                .then(|| metadata.as_ref().map(|metadata| metadata.len()))
+                .flatten();
+            let mode = (kind == RepositoryFileKind::File)
+                .then(|| metadata.as_ref().map(file_mode))
+                .flatten();
             entries.push(RepositoryDirectoryEntry {
                 name,
                 path: path.to_string_lossy().into_owned(),
                 kind,
-                traversable: metadata.is_dir(),
-                editable: kind == RepositoryFileKind::File && metadata.len() <= self.max_file_bytes,
-                size: (kind == RepositoryFileKind::File).then_some(metadata.len()),
-                mode: (kind == RepositoryFileKind::File).then(|| file_mode(&metadata)),
+                traversable: file_type.is_some_and(|file_type| file_type.is_dir()),
+                editable: kind == RepositoryFileKind::File
+                    && size.is_some_and(|size| size <= self.max_file_bytes),
+                size,
+                mode,
             });
         }
         entries.sort_by(|left, right| left.name.cmp(&right.name));
@@ -342,6 +365,55 @@ impl RuntimeFileService {
             ));
         }
         Ok(())
+    }
+}
+
+pub fn runtime_file_drives() -> RuntimeFileDrives {
+    runtime_file_drives_for(cfg!(windows), accessible_directory)
+}
+
+pub fn runtime_file_drives_for<F>(windows: bool, is_accessible: F) -> RuntimeFileDrives
+where
+    F: Fn(&Path) -> bool,
+{
+    if !windows {
+        return RuntimeFileDrives {
+            drives: vec![RuntimeFileDrive {
+                name: "/".to_string(),
+                path: "/".to_string(),
+            }],
+        };
+    }
+    let drives = (b'A'..=b'Z')
+        .filter_map(|letter| {
+            let name = format!("{}:", letter as char);
+            let root = format!("{name}\\");
+            is_accessible(Path::new(&root)).then(|| RuntimeFileDrive {
+                path: format!("{name}/"),
+                name,
+            })
+        })
+        .collect();
+    RuntimeFileDrives { drives }
+}
+
+fn accessible_directory(directory: &Path) -> bool {
+    fs::read_dir(directory).is_ok()
+}
+
+fn root_runtime_file_drive(directory: &Path) -> RuntimeFileDrive {
+    let normalized = directory.to_string_lossy().replace('\\', "/");
+    let bytes = normalized.as_bytes();
+    if bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
+        let name = format!("{}:", &normalized[..1]);
+        return RuntimeFileDrive {
+            path: format!("{name}/"),
+            name,
+        };
+    }
+    RuntimeFileDrive {
+        name: "/".to_string(),
+        path: "/".to_string(),
     }
 }
 
@@ -569,5 +641,76 @@ mod tests {
             })
             .expect("delete");
         assert!(!renamed_path.exists());
+    }
+
+    #[test]
+    fn runtime_file_drives_enumerate_accessible_windows_roots() {
+        let drives = runtime_file_drives_for(true, |path| {
+            path == Path::new("C:\\") || path == Path::new("E:\\")
+        });
+        assert_eq!(
+            drives.drives,
+            vec![
+                RuntimeFileDrive {
+                    name: "C:".to_string(),
+                    path: "C:/".to_string(),
+                },
+                RuntimeFileDrive {
+                    name: "E:".to_string(),
+                    path: "E:/".to_string(),
+                },
+            ]
+        );
+        let posix = runtime_file_drives_for(false, |_| true);
+        assert_eq!(
+            posix.drives,
+            vec![RuntimeFileDrive {
+                name: "/".to_string(),
+                path: "/".to_string(),
+            }]
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn listing_keeps_children_whose_metadata_cannot_be_inspected() {
+        use std::os::unix::fs::PermissionsExt;
+        if unsafe { libc::geteuid() } == 0 {
+            return;
+        }
+        let base = tempfile::tempdir().expect("base");
+        let directory = base.path().join("restricted");
+        fs::create_dir(&directory).expect("directory");
+        fs::write(directory.join("hidden.txt"), "secret").expect("file");
+        fs::set_permissions(&directory, fs::Permissions::from_mode(0o400)).expect("chmod");
+        let service = RuntimeFileService::new(base.path()).expect("service");
+        let result = service.list(directory.to_string_lossy().as_ref());
+        let _ = fs::set_permissions(&directory, fs::Permissions::from_mode(0o700));
+        let listing = result.expect("listing should tolerate metadata failures");
+        let entry = listing
+            .entries
+            .iter()
+            .find(|entry| entry.name == "hidden.txt")
+            .expect("entry should remain visible");
+        assert!(!entry.editable);
+        assert_eq!(entry.size, None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn listing_maps_unreadable_directory_to_path_inaccessible() {
+        use std::os::unix::fs::PermissionsExt;
+        if unsafe { libc::geteuid() } == 0 {
+            return;
+        }
+        let base = tempfile::tempdir().expect("base");
+        let directory = base.path().join("unreadable");
+        fs::create_dir(&directory).expect("directory");
+        fs::set_permissions(&directory, fs::Permissions::from_mode(0o111)).expect("chmod");
+        let service = RuntimeFileService::new(base.path()).expect("service");
+        let result = service.list(directory.to_string_lossy().as_ref());
+        let _ = fs::set_permissions(&directory, fs::Permissions::from_mode(0o700));
+        let error = result.expect_err("unreadable directory should fail");
+        assert_eq!(error.code, "RUNTIME_FILES_PATH_INACCESSIBLE");
     }
 }

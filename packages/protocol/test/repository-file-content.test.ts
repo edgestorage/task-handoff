@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { normalizeControlledInstanceCapabilities, supportsControlledInstanceRuntimeFiles, supportsRepositoryFileContent, supportsRepositoryPathSearch, supportsRepositoryStageHunk } from "../src/control-plane.ts";
+import { normalizeControlledInstanceCapabilities, supportsControlledInstanceRuntimeFileDrives, supportsControlledInstanceRuntimeFiles, supportsRepositoryFileContent, supportsRepositoryPathSearch, supportsRepositoryStageHunk } from "../src/control-plane.ts";
 
 test("v0.0.72 instances never enable hunk staging without an explicit capability", () => {
   const features = { repositoryPathSearch: true, repositoryWorktreeMoveToMain: true };
@@ -27,4 +27,12 @@ test("runtime files capability is additive and absent on older instances", () =>
   assert.equal(supportsControlledInstanceRuntimeFiles({ features: { repositoryFileContent: true } }), false);
   assert.equal(supportsControlledInstanceRuntimeFiles({ features: { runtimeFiles: true, future: true } }), true);
   assert.equal(normalizeControlledInstanceCapabilities({ features: { runtimeFiles: "true" } }).features.runtimeFiles, false);
+});
+
+test("runtime file drives capability is additive and absent on older instances", () => {
+  assert.equal(supportsControlledInstanceRuntimeFileDrives({ features: { runtimeFiles: true } }), false);
+  assert.equal(supportsControlledInstanceRuntimeFileDrives({ features: { runtimeFileDrives: true, future: true } }), true);
+  for (const value of [undefined, null, "true", 1, false]) {
+    assert.equal(supportsControlledInstanceRuntimeFileDrives({ features: { runtimeFileDrives: value } }), false);
+  }
 });

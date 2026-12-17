@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import type { RepositoryContext } from "@task-handoff/protocol/repository";
-import { repositoryFileLocation, repositoryRelativeFilePath } from "../src/repository-path.ts";
+import { normalizeRuntimePath, repositoryFileLocation, repositoryRelativeFilePath } from "../src/repository-path.ts";
 
 const context: RepositoryContext = {
   availability: "available",
@@ -35,4 +35,13 @@ test("repository file paths accept POSIX-style Windows drive prefixes", () => {
 test("repository file paths cannot escape the authoritative repository root", () => {
   assert.equal(repositoryRelativeFilePath("../../../secret.txt", context), undefined);
   assert.equal(repositoryRelativeFilePath("/workspace/other/secret.txt", context), undefined);
+});
+
+test("runtime paths accept POSIX-style Windows drive aliases", () => {
+  assert.equal(normalizeRuntimePath("/C:/Users/me/backup"), "C:/Users/me/backup");
+  assert.equal(normalizeRuntimePath("/c:"), "c:/");
+  assert.equal(normalizeRuntimePath("D:"), "D:/");
+  assert.equal(normalizeRuntimePath("C:\\Users\\me\\backup"), "C:/Users/me/backup");
+  assert.equal(normalizeRuntimePath("/Users/me/backup"), "/Users/me/backup");
+  assert.equal(normalizeRuntimePath("//server/share/backup"), "//server/share/backup");
 });

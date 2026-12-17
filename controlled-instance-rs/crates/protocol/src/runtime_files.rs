@@ -12,6 +12,19 @@ pub struct RuntimeFileDirectoryListing {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
+pub struct RuntimeFileDrive {
+    pub name: String,
+    pub path: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct RuntimeFileDrives {
+    pub drives: Vec<RuntimeFileDrive>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
 pub struct RuntimeFileSearchResult {
     pub entries: Vec<RepositoryPathSearchEntry>,
     pub truncated: bool,

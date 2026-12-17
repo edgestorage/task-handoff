@@ -358,6 +358,19 @@ test("Repository file content shows a loading state while the file is fetched", 
   assert.match(workspace, /\.repository-workspace-file-loading-body \{ align-items: center; justify-content: center;/);
 });
 
+test("Repository folders show loading states while switching and expanding", async () => {
+  const [workspace, fileList, tree] = await Promise.all([
+    source("apps/control-plane/instance-detail/RepositoryWorkspace.vue"),
+    source("apps/control-plane/instance-detail/RepositoryWorkspaceFileList.vue"),
+    source("apps/control-plane/instance-detail/RepositoryFileTree.vue"),
+  ]);
+  assert.match(workspace, /:directory-loading="Boolean\(loadingDirectoryPath\)"/);
+  assert.match(workspace, /:loading="loadingWorkspace \|\| Boolean\(loadingDirectoryPath\) \|\| searchLoading"/);
+  assert.match(workspace, /loading: entry\.traversable && loadingDirectoryPaths\.value\.has\(entry\.path\)/);
+  assert.match(fileList, /directoryLoading \? "repository\.workspace\.directoryLoading"/);
+  assert.match(tree, /LoaderCircle v-if="node\.loading" class="repository-file-tree-spin"/);
+});
+
 test("Repository workspace is tab-only and has no independent-window route", async () => {
   const [app, workspace] = await Promise.all([
     source("App.vue"),
@@ -481,6 +494,16 @@ test("Repository UI preserves edge states and structured recovery guidance", asy
     "REPOSITORY_AUTHENTICATION_FAILED",
     "REPOSITORY_NON_FAST_FORWARD",
     "REPOSITORY_OUTPUT_LIMIT",
+    "RUNTIME_FILES_PATH_INACCESSIBLE",
+    "RUNTIME_FILES_BASE_INACCESSIBLE",
+    "RUNTIME_FILES_FILE_NOT_FOUND",
+    "RUNTIME_FILES_OPERATION_FAILED",
+    "RUNTIME_PATH_REQUIRED",
+    "RUNTIME_PATH_TOO_LONG",
+    "RUNTIME_PATH_INVALID",
+    "RUNTIME_PATH_NOT_FOUND",
+    "RUNTIME_PATH_INACCESSIBLE",
+    "RUNTIME_PATH_SCOPE_DENIED",
   ]) assert.match(errorPresentation, new RegExp(code));
   assert.match(errorPresentation, /error instanceof ApiError/);
   assert.match(apiClient, /payload\.error\?\.retryable/);
@@ -567,4 +590,22 @@ test("Repository file manager stays usable without a Git worktree", async () => 
   assert.match(environment, /<small v-else-if="workspaceBrowsable">\{\{ unavailableMessage \}\}<\/small>/);
   assert.match(environment, /repository-environment-review"[\s\S]{0,200}:disabled="context\.availability !== 'available'"/);
   assert.match(locales, /REPOSITORY_NOT_WORKTREE: "该操作需要 Git 工作树。/);
+});
+
+test("Repository file manager exposes runtime drives only when advertised", async () => {
+  const [pane, tab, workspace, uiApi] = await Promise.all([
+    source("apps/control-plane/instance-detail/SessionPaneContent.vue"),
+    source("apps/control-plane/instance-detail/RepositoryWorkspaceTab.vue"),
+    source("apps/control-plane/instance-detail/RepositoryWorkspace.vue"),
+    source("api/repository.ts"),
+  ]);
+  assert.match(pane, /:runtime-file-drives-supported="supportsControlledInstanceRuntimeFileDrives\(instance\.capabilities\)"/);
+  assert.match(tab, /:runtime-file-drives-supported="runtimeFileDrivesSupported"/);
+  assert.match(workspace, /<DropdownMenu v-if="showDriveSwitcher">/);
+  assert.match(workspace, /v-for="drive in drives"/);
+  assert.match(workspace, /@select="switchDrive\(drive\)"/);
+  assert.match(workspace, /getRuntimeFileDrives\(target\.value\)/);
+  assert.match(workspace, /repository\.fileManager\.switchToDrive/);
+  assert.match(uiApi, /export function getRuntimeFileDrives/);
+  assert.match(uiApi, /runtimeFileBasePath\(target\)\}\/drives/);
 });

@@ -19,6 +19,13 @@ export const RuntimeFileDirectoryListingSchema = z.object({
   entries: z.array(RuntimeFileDirectoryEntrySchema).max(10_000),
   snapshotId: RuntimeFileSnapshotIdSchema,
 });
+export const RuntimeFileDriveSchema = z.object({
+  name: z.string().min(1).max(64),
+  path: RuntimeFilePathSchema,
+});
+export const RuntimeFileDrivesSchema = z.object({
+  drives: z.array(RuntimeFileDriveSchema).max(64),
+});
 export const RuntimeFileSearchEntrySchema = z.object({
   name: z.string().min(1).max(1024),
   path: RuntimeFilePathSchema,
@@ -67,6 +74,8 @@ export const RuntimeFileMutationResultSchema = z.object({
 export type RuntimeFilePath = z.infer<typeof RuntimeFilePathSchema>;
 export type RuntimeFileDirectoryEntry = z.infer<typeof RuntimeFileDirectoryEntrySchema>;
 export type RuntimeFileDirectoryListing = z.infer<typeof RuntimeFileDirectoryListingSchema>;
+export type RuntimeFileDrive = z.infer<typeof RuntimeFileDriveSchema>;
+export type RuntimeFileDrives = z.infer<typeof RuntimeFileDrivesSchema>;
 export type RuntimeFileSearchResult = z.infer<typeof RuntimeFileSearchResultSchema>;
 export type RuntimeFileContent = z.infer<typeof RuntimeFileContentSchema>;
 export type RuntimeFileMutationResult = z.infer<typeof RuntimeFileMutationResultSchema>;

@@ -262,6 +262,7 @@ async function workspace(t, apiOverrides = {}, propOverrides = {}, desktopOverri
     },
     async getRuntimeFile(_target, path) { calls.push(["text", path]); return { path, content: "# Heading\n\nBody", version: "version", byteLength: 15, mode: {} }; },
     async getRuntimeFileContentHeaders(_target, path) { calls.push(["raw", path]); return new Headers({ "content-type": "video/mp4" }); },
+    async getRuntimeFileDrives() { calls.push(["drives"]); return { drives: [{ name: "/", path: "/" }] }; },
     async searchRuntimeFiles(_target, path, query) { return { path, snapshotId: `snapshot:${path}`, entries: [entry(runtimePath(`${query}.md`))], truncated: false }; },
     ...apiOverrides,
   };
@@ -305,6 +306,42 @@ test("up is a no-op at the filesystem root", async (t) => {
   assert.deepEqual(calls, [["directory", "/"]]);
 });
 
+test("drive switcher lists accessible drives and switches to the selected root", async (t) => {
+  const requested = [];
+  const driveRequests = [];
+  const drives = [
+    { name: "C:", path: "C:/" },
+    { name: "D:", path: "D:/" },
+  ];
+  const { state } = await workspace(t, {
+    async getRuntimeFileDrives() {
+      driveRequests.push("drives");
+      return { drives };
+    },
+    async getRuntimeFileDirectory(_target, path) {
+      requested.push(path);
+      return { path, snapshotId: `snapshot:${path}`, entries: path === runtimeRoot ? [entry(runtimePath("README.md"))] : [] };
+    },
+  }, { runtimeFileDrivesSupported: true });
+  await tick();
+  assert.deepEqual(driveRequests, ["drives"]);
+  assert.deepEqual(state.drives.value, drives);
+  assert.equal(state.showDriveSwitcher.value, true);
+  assert.equal(state.activeDrivePath.value, "/");
+  await state.switchDrive(drives[1]);
+  assert.equal(state.activeDrivePath.value, "D:/");
+  assert.equal(state.activeDriveLabel.value, "D:");
+  assert.equal(state.pickerRootPath.value, "D:/");
+  assert.deepEqual(requested, [runtimeRoot, "D:/"]);
+});
+
+test("drive switcher stays hidden when the instance does not advertise runtime drives", async (t) => {
+  const { state } = await workspace(t, {
+    async getRuntimeFileDrives() { throw new Error("drives should not be requested"); },
+  });
+  assert.equal(state.showDriveSwitcher.value, false);
+});
+
 test("a rejected parent lookup leaves the preview in place and surfaces an error", async (t) => {
   const directoryError = new Error("Permission denied");
   const { state, toasts } = await workspace(t, {
@@ -319,6 +356,7 @@ test("a rejected parent lookup leaves the preview in place and surfaces an error
   assert.equal(state.activeTab.value.path, path);
   assert.deepEqual(state.directoryLoadError.value, { path: runtimePath("docs"), error: directoryError });
   assert.deepEqual(toasts, [["repository.errors.directoryLoad", "error"]]);
+  assert.equal(state.loadingDirectoryPath.value, undefined);
 });
 
 test("a late parent lookup does not replace a subsequently opened file", async (t) => {
@@ -397,6 +435,146 @@ test("runtime parent resolution keeps Windows drive and UNC share roots intact",
   assert.equal(runtimeFiles.parentRuntimePath("C:\\file.txt"), "C:/");
   assert.equal(runtimeFiles.parentRuntimePath("\\\\host\\share"), "//host/share");
   assert.equal(runtimeFiles.parentRuntimePath("\\\\host\\share\\file.txt"), "//host/share");
+});
+
+test("runtime file links normalize POSIX-style Windows drive aliases", () => {
+  const target = "C:/Users/CDS-DN-943/AppData/Local/OEM-Cleanup-Backup/20261216-141559";
+  assert.deepEqual(runtimeFiles.runtimeFileLocation(`/${target}`, "C:/Users/CDS-DN-943/th-workspace/chancode-desktop"), { path: target });
+  assert.deepEqual(runtimeFiles.runtimeFileLocation(`file:///${target}`, "C:/Users/CDS-DN-943/th-workspace/chancode-desktop"), { path: target });
+  assert.equal(runtimeFiles.joinRuntimePath("C:/Users/CDS-DN-943/th-workspace/chancode-desktop", `/${target}`), target);
+  assert.equal(runtimeFiles.parentRuntimePath(`/${target}`), "C:/Users/CDS-DN-943/AppData/Local/OEM-Cleanup-Backup");
+  assert.equal(runtimeFiles.runtimePathWithin("C:/Users/CDS-DN-943", `/${target}`), true);
+});
+
+test("Windows runtime roots normalize separators from the repository context", async (t) => {
+  const root = "C:/Users/CDS-DN-943/th-workspace/chancode-desktop";
+  const { state, calls } = await workspace(t, {}, {
+    context: { ...context, repositoryRoot: root.replaceAll("/", "\\"), cwdRelativePath: "" },
+  });
+  assert.equal(state.currentDirectoryPath.value, root);
+  assert.deepEqual(calls.filter(([type]) => type === "directory"), [["directory", root]]);
+});
+
+test("Windows runtime folders expand nested directories with row loading state", async (t) => {
+  const root = "C:/Users/CDS-DN-943/th-workspace/chancode-desktop";
+  const appData = `${root}/AppData`;
+  const local = `${appData}/Local`;
+  const directoryCalls = [];
+  let finishLocal;
+  const { state } = await workspace(t, {
+    async getRuntimeFileDirectory(_target, path) {
+      directoryCalls.push(path);
+      if (path === root) return { path: root, snapshotId: "root", entries: [entry(appData, "directory")] };
+      if (path === appData) return { path: appData, snapshotId: "appdata", entries: [entry(local, "directory")] };
+      if (path === local) {
+        return new Promise((resolve) => {
+          finishLocal = () => resolve({ path: local, snapshotId: "local", entries: [] });
+        });
+      }
+      throw new Error(`Unexpected directory path: ${path}`);
+    },
+  }, {
+    context: { ...context, repositoryRoot: root.replaceAll("/", "\\"), cwdRelativePath: "" },
+  });
+
+  const appDataNode = state.workspaceTreeNodes.value.find((node) => node.path === appData);
+  assert.ok(appDataNode, "AppData should be listed at the Windows root");
+  state.toggleWorkspaceTreeNode(appDataNode);
+  assert.equal(state.loadingDirectoryPaths.value.has(appData), true);
+  await tick();
+  assert.equal(state.expandedPaths.value.has(appData), true);
+  assert.equal(state.loadingDirectoryPaths.value.has(appData), false);
+
+  const localNode = state.workspaceTreeNodes.value.find((node) => node.path === local);
+  assert.ok(localNode, "nested Local should be listed under expanded AppData");
+  state.toggleWorkspaceTreeNode(localNode);
+  assert.equal(state.loadingDirectoryPaths.value.has(local), true);
+  assert.equal(state.workspaceTreeNodes.value.find((node) => node.path === local).loading, true);
+  finishLocal();
+  await tick();
+  assert.equal(state.expandedPaths.value.has(local), true);
+  assert.equal(state.loadingDirectoryPaths.value.has(local), false);
+  assert.deepEqual(directoryCalls, [root, appData, local]);
+});
+
+test("initial file links open with a normalized Windows runtime path", async (t) => {
+  const root = "C:/Users/CDS-DN-943/th-workspace/chancode-desktop";
+  const target = "C:/Users/CDS-DN-943/AppData/Local/OEM-Cleanup-Backup/20261216-141559/note.md";
+  const calls = [];
+  const { state } = await workspace(t, {
+    async getRuntimeFileDirectory(_target, path) {
+      calls.push(["directory", path]);
+      return { path, snapshotId: `snapshot:${path}`, entries: [entry(target)] };
+    },
+    async getRuntimeFile(_target, path) {
+      calls.push(["text", path]);
+      return { path, content: "recovered", version: "v1", byteLength: 9, mode: {} };
+    },
+  }, {
+    context: { ...context, repositoryRoot: "C:/Users/CDS-DN-943/th-workspace", cwdRelativePath: "chancode-desktop" },
+    initialFilePath: `/${target}`,
+    initialFileRequestId: 1,
+  });
+  await tick();
+  assert.deepEqual(calls.find(([type]) => type === "text"), ["text", target]);
+  assert.equal(state.activeTab.value.path, target);
+  assert.equal(state.breadcrumbSegments.value[0].label, "C:/");
+  assert.equal(state.currentDirectoryPath.value, "C:/Users/CDS-DN-943/AppData/Local/OEM-Cleanup-Backup/20261216-141559");
+  assert.equal(calls.some(([type, path]) => type === "directory" && path === `/${target}`), false);
+});
+
+test("runtime directory links enter the directory instead of opening it as a file", async (t) => {
+  const root = "C:/Users/CDS-DN-943/th-workspace/chancode-desktop";
+  const directory = "C:/Users/CDS-DN-943/AppData/Local/OEM-Cleanup-Backup/20261216-141559";
+  const file = `${directory}/restored.txt`;
+  const calls = [];
+  const { state } = await workspace(t, {
+    async getRuntimeFileDirectory(_target, path) {
+      calls.push(["directory", path]);
+      return { path, snapshotId: `snapshot:${path}`, entries: path === directory ? [entry(file)] : [] };
+    },
+    async getRuntimeFile(_target, path) {
+      calls.push(["text", path]);
+      throw new ApiError("RUNTIME_FILES_UNSUPPORTED");
+    },
+  }, {
+    context: { ...context, repositoryRoot: "C:/Users/CDS-DN-943/th-workspace", cwdRelativePath: "chancode-desktop" },
+    initialFilePath: `/${directory}`,
+    initialFileRequestId: 1,
+  });
+  await tick();
+  assert.deepEqual(calls.find(([type]) => type === "text"), ["text", directory]);
+  assert.deepEqual(calls.filter(([type]) => type === "directory").map(([, path]) => path).sort(), [root, directory].sort());
+  assert.equal(state.fileOpenError.value, undefined);
+  assert.equal(state.currentFilePath.value, "");
+  assert.equal(state.currentDirectoryPath.value, directory);
+  assert.equal(state.pickerRootPath.value, directory);
+  assert.deepEqual(state.workspaceTreeNodes.value.map((node) => node.path), [file]);
+  assert.equal(state.activeTab.value, undefined);
+});
+
+test("unsupported non-directory links keep the original file error", async (t) => {
+  const root = "C:/Users/CDS-DN-943/th-workspace/chancode-desktop";
+  const path = "C:/Users/CDS-DN-943/AppData/Local/OEM-Cleanup-Backup/device-pipe";
+  const unsupported = new ApiError("RUNTIME_FILES_UNSUPPORTED");
+  const { state } = await workspace(t, {
+    async getRuntimeFileDirectory(_target, requestedPath) {
+      if (requestedPath === root) return { path: requestedPath, snapshotId: "snapshot:root", entries: [] };
+      throw new ApiError("RUNTIME_FILES_PATH_INVALID");
+    },
+    async getRuntimeFile() {
+      throw unsupported;
+    },
+  }, {
+    context: { ...context, repositoryRoot: "C:/Users/CDS-DN-943/th-workspace", cwdRelativePath: "chancode-desktop" },
+    initialFilePath: `/${path}`,
+    initialFileRequestId: 1,
+  });
+  await tick();
+  assert.equal(state.fileOpenError.value.path, path);
+  assert.equal(state.fileOpenError.value.error, unsupported);
+  assert.equal(state.currentFilePath.value, path);
+  assert.equal(state.currentDirectoryPath.value, "C:/Users/CDS-DN-943/AppData/Local/OEM-Cleanup-Backup");
 });
 
 test("the initial browser shares directory snapshots but keeps breadcrumb searches separate", async (t) => {
@@ -493,6 +671,24 @@ test("typed paths enter a directory or open a file without overwriting the brows
   assert.equal(state.currentDirectoryPath.value, runtimePath("docs"));
 });
 
+test("typed paths show directory loading until the target resolves", async (t) => {
+  let finish;
+  const { state } = await workspace(t, {
+    async getRuntimeFileDirectory(_target, path) {
+      if (path === runtimeRoot) return { path, snapshotId: "root", entries: [] };
+      return new Promise((resolve) => { finish = () => resolve({ path, snapshotId: "target", entries: [] }); });
+    },
+  });
+  state.pathText.value = "docs";
+  const navigation = state.submitPath();
+  await tick();
+  assert.equal(state.loadingDirectoryPath.value, runtimePath("docs"));
+  finish();
+  await navigation;
+  assert.equal(state.loadingDirectoryPath.value, undefined);
+  assert.equal(state.currentDirectoryPath.value, runtimePath("docs"));
+});
+
 test("row deletion reads a version, waits for confirmation and never opens a preview", async (t) => {
   const requests = [];
   const { state } = await workspace(t, { async deleteRuntimeFile(_target, input) { requests.push(input); return {}; } });
@@ -516,15 +712,83 @@ test("parallel directory loads retain siblings and collapse wins over a late exp
   });
   const first = state.toggleDirectory(folders[0]);
   const second = state.toggleDirectory(folders[1]);
+  assert.equal(state.loadingDirectoryPaths.value.size, 2);
+  assert.equal(state.workspaceTreeNodes.value.find((node) => node.path === folders[0].path).loading, true);
   pending.get(folders[1].path)();
   pending.get(folders[0].path)();
   await Promise.all([first, second]);
+  assert.equal(state.loadingDirectoryPaths.value.size, 0);
   assert.equal(state.expandedPaths.value.size, 2);
   const last = state.toggleDirectory(folders[2]);
   state.collapseAll();
   pending.get(folders[2].path)();
   await last;
   assert.equal(state.expandedPaths.value.size, 0);
+});
+
+test("folder expansion and directory switching surface loading until listings arrive", async (t) => {
+  const pending = new Map();
+  const folder = entry(runtimePath("docs"), "directory");
+  const { state } = await workspace(t, {
+    async getRuntimeFileDirectory(_target, path) {
+      if (path === runtimeRoot) return { path, snapshotId: "root", entries: [folder, entry(runtimePath("README.md"))] };
+      return new Promise((resolve) => pending.set(path, () => resolve({ path, snapshotId: path, entries: [] })));
+    },
+  });
+  const expansion = state.toggleDirectory(folder);
+  assert.equal(state.loadingDirectoryPaths.value.has(folder.path), true);
+  assert.equal(state.workspaceTreeNodes.value.find((node) => node.path === folder.path).loading, true);
+  pending.get(folder.path)();
+  await expansion;
+  assert.equal(state.loadingDirectoryPaths.value.has(folder.path), false);
+  assert.equal(state.expandedPaths.value.has(folder.path), true);
+
+  const destination = runtimePath("nested");
+  const navigation = state.revealDirectory(destination, true);
+  assert.equal(state.loadingDirectoryPath.value, destination);
+  assert.equal(state.breadcrumbSegments.value.at(-1).label, "nested");
+  pending.get(destination)();
+  await navigation;
+  assert.equal(state.loadingDirectoryPath.value, undefined);
+  assert.equal(state.currentDirectoryPath.value, destination);
+});
+
+test("a failed folder expansion clears its row loading state", async (t) => {
+  const error = new Error("Permission denied");
+  const folder = entry(runtimePath("docs"), "directory");
+  let fail;
+  const { state } = await workspace(t, {
+    async getRuntimeFileDirectory(_target, path) {
+      if (path === runtimeRoot) return { path, snapshotId: "root", entries: [folder] };
+      return new Promise((_resolve, reject) => { fail = () => reject(error); });
+    },
+  });
+  const expansion = state.toggleDirectory(folder);
+  assert.equal(state.workspaceTreeNodes.value[0].loading, true);
+  fail();
+  await expansion;
+  assert.equal(state.loadingDirectoryPaths.value.size, 0);
+  assert.deepEqual(state.directoryLoadError.value, { path: folder.path, error });
+});
+
+test("a superseded directory switch does not clear the later loading state", async (t) => {
+  const pending = new Map();
+  const { state } = await workspace(t, {
+    async getRuntimeFileDirectory(_target, path) {
+      if (path === runtimeRoot) return { path, snapshotId: "root", entries: [] };
+      return new Promise((resolve) => pending.set(path, () => resolve({ path, snapshotId: path, entries: [] })));
+    },
+  });
+  const first = state.revealDirectory(runtimePath("first"), true);
+  const second = state.revealDirectory(runtimePath("second"), true);
+  assert.equal(state.loadingDirectoryPath.value, runtimePath("second"));
+  pending.get(runtimePath("first"))();
+  await first;
+  assert.equal(state.loadingDirectoryPath.value, runtimePath("second"));
+  pending.get(runtimePath("second"))();
+  await second;
+  assert.equal(state.loadingDirectoryPath.value, undefined);
+  assert.equal(state.currentDirectoryPath.value, runtimePath("second"));
 });
 
 test("refresh replaces the current snapshot and invalidates its cached preview", async (t) => {
