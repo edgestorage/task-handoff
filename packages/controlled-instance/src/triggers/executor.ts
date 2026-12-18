@@ -65,6 +65,7 @@ export class TriggerExecutor {
     });
     const trigger = readAiSessionMessageTrigger({
       name: input.config.name,
+      triggerId: input.config.configHash,
       sourceType: input.eventType,
       eventSummary: input.eventSummary,
     });
@@ -194,6 +195,7 @@ export class SessionTriggerExecutor {
       });
       const messageTrigger = readAiSessionMessageTrigger({
         name: trigger.name,
+        triggerId: trigger.sessionTriggerId,
         sourceType: input.eventType,
         eventSummary,
       });

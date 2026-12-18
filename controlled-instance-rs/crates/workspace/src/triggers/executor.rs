@@ -233,6 +233,7 @@ impl TriggerExecutor {
                 TriggerEventType::FileChange => AiSessionMessageTriggerSourceType::FileChange,
                 TriggerEventType::AiSession => AiSessionMessageTriggerSourceType::AiSession,
             },
+            Some(&input.config.config_hash),
             input.event_summary.as_deref(),
         );
         let result = match self
@@ -505,6 +506,7 @@ impl TriggerExecutor {
                 SessionTriggerEventType::AiSession => AiSessionMessageTriggerSourceType::AiSession,
                 SessionTriggerEventType::Script => AiSessionMessageTriggerSourceType::Script,
             },
+            Some(&trigger.session_trigger_id),
             event_summary.as_deref(),
         );
         let result = match self

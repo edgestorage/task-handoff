@@ -1689,6 +1689,7 @@ import {
   aiSessionModelSelectionAllowed,
   aiSessionPriority,
   aiSessionStatusGroup as sessionStatusGroup,
+  aiSessionTurnDisplayPrompt,
   canInterruptAiSession,
   defaultAiSessionModelSelection,
   deriveAiSessionModelGroups,
@@ -1975,7 +1976,7 @@ function saveTurnAsPresetAction(payload: { turnId: string; prompt: string }) {
   const turns = aiSessionTurns(session);
   const turn = turns.find((entry) => entry.id === payload.turnId);
   const prompt = payload.prompt.trim()
-    || turn?.userPrompt?.trim()
+    || aiSessionTurnDisplayPrompt(turn)
     || (selectedSession.value && displayAiSessionTitle(session, promptIndexFor(selectedSession.value), t))
     || "";
   const preset: StorySessionPreset = {};

@@ -446,6 +446,26 @@ describe('<InboxRoute />', () => {
     expect(statusFilterLabel(aiSessionStatusGroup(snapshot.instances[0].aiSessions.sessions[1]))).toBe('Waiting');
   });
 
+  test('card preview prefers retained user text over provider echo context', async () => {
+    const running = snapshot.instances[0].aiSessions.sessions[0];
+    const echoed = '[Trigger context - application metadata]\n\n请只回复：TRIGGER_OK';
+    expect(inboxCardContent({
+      ...running,
+      userPrompt: echoed,
+      turns: [{
+        id: 'trigger-turn',
+        userPrompt: echoed,
+        userMessages: [{
+          id: 'message-trigger',
+          text: '请只回复：TRIGGER_OK',
+          attachments: [],
+          trigger: { name: 'Watcher', triggerId: 'stg_mobile', sourceType: 'manual' },
+        }],
+        status: 'completed',
+      } as any],
+    })).toEqual(expect.objectContaining({ prompt: '请只回复：TRIGGER_OK' }));
+  });
+
   test('list and detail consume the shared Web-aligned session status tones', () => {
     expect(sessionStatusTone('active', mobileLightColors).foreground).toBe(mobileLightColors.sessionActive);
     expect(sessionStatusTone('waiting', mobileLightColors).foreground).toBe(mobileLightColors.sessionWaiting);

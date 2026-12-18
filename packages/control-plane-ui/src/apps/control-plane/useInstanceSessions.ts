@@ -8,6 +8,7 @@ import { formatRelativeTime, formatTime } from "../../i18n/presentation.ts";
 import type { SupportedLocale } from "../../i18n/locale.ts";
 import { hasInstanceStatusPage } from "./useInstanceStatus.ts";
 import {
+  aiSessionTurnDisplayPrompt,
   aiSessionLastUserMessageTime,
   aiSessionStableSortKey,
   availableInstanceApps,
@@ -551,7 +552,7 @@ export function aiSessionUserPrompts(session?: AiSessionSummary) {
     return [];
   }
   return aiSessionDisplayTurns(session)
-    .map((turn) => turn.userPrompt?.trim() || "")
+    .map((turn) => aiSessionTurnDisplayPrompt(turn))
     .filter(Boolean);
 }
 
@@ -584,7 +585,7 @@ export function displayAiSessionTitle(session: AiSessionSummary | undefined, pro
   if (turns.length) {
     const index = promptIndex === undefined ? turns.length - 1 : Math.min(Math.max(promptIndex, 0), turns.length - 1);
     const turn = turns[index];
-    const turnPrompt = turn?.userPrompt?.trim();
+    const turnPrompt = aiSessionTurnDisplayPrompt(turn);
     if (turnPrompt) return turnPrompt;
     if (turn?.contextCompactions?.length) return "/compact";
     if (promptIndex !== undefined) return "";

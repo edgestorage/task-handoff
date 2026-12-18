@@ -90,7 +90,7 @@
       "expected": {
         "id": "ai-session-success",
         "messages": [
-          "Trigger Parity watcher trg_489076e66bbb420b6b634123 ai-session :: AI session ses_0000000000001: idle/unknown -> running/thinking"
+          "[Trigger context - application metadata]\nThis message was sent automatically by a TaskHandoff trigger.\nname: Parity watcher\ntrigger_id: trg_489076e66bbb420b6b634123\nsource: ai-session\nevent_summary: |\n  AI session ses_0000000000001: idle/unknown -> running/thinking\n[/Trigger context]\n\nTrigger Parity watcher trg_489076e66bbb420b6b634123 ai-session :: AI session ses_0000000000001: idle/unknown -> running/thinking"
         ],
         "runsAfterNonFinalSnapshots": [
           0
@@ -397,7 +397,7 @@
       "expected": {
         "id": "ai-session-filtered-transition",
         "messages": [
-          "Matched AI session ses_0000000000002: running/responding -> running/thinking"
+          "[Trigger context - application metadata]\nThis message was sent automatically by a TaskHandoff trigger.\nname: Phase watcher\ntrigger_id: trg_298934a95360e573a43bdd06\nsource: ai-session\nevent_summary: |\n  AI session ses_0000000000002: running/responding -> running/thinking\n[/Trigger context]\n\nMatched AI session ses_0000000000002: running/responding -> running/thinking"
         ],
         "runsAfterNonFinalSnapshots": [
           0,
@@ -703,7 +703,7 @@
       "expected": {
         "id": "ai-session-busy-skip",
         "messages": [
-          "Busy AI session ses_0000000000007: idle/unknown -> running/thinking"
+          "[Trigger context - application metadata]\nThis message was sent automatically by a TaskHandoff trigger.\nname: Busy watcher\ntrigger_id: trg_b5fd252fcd765fa3411ba99f\nsource: ai-session\nevent_summary: |\n  AI session ses_0000000000007: idle/unknown -> running/thinking\n[/Trigger context]\n\nBusy AI session ses_0000000000007: idle/unknown -> running/thinking"
         ],
         "completedRuns": 1,
         "skippedRuns": 1,
@@ -1047,7 +1047,7 @@
       "expected": {
         "id": "ai-session-queue-fifo",
         "messages": [
-          "Queue AI session ses_0000000000008: idle/unknown -> running/thinking"
+          "[Trigger context - application metadata]\nThis message was sent automatically by a TaskHandoff trigger.\nname: Queue watcher\ntrigger_id: trg_1296f06bd34e5daa86101cdc\nsource: ai-session\nevent_summary: |\n  AI session ses_0000000000008: idle/unknown -> running/thinking\n[/Trigger context]\n\nQueue AI session ses_0000000000008: idle/unknown -> running/thinking"
         ],
         "completedRuns": 2,
         "skippedRuns": 0,
@@ -1476,7 +1476,7 @@
       "expected": {
         "id": "ai-session-queue-full",
         "messages": [
-          "Queue full AI session ses_0000000000009: idle/unknown -> running/thinking"
+          "[Trigger context - application metadata]\nThis message was sent automatically by a TaskHandoff trigger.\nname: Queue saturation watcher\ntrigger_id: trg_fe6df9c7d9adcb10ee6a8272\nsource: ai-session\nevent_summary: |\n  AI session ses_0000000000009: idle/unknown -> running/thinking\n[/Trigger context]\n\nQueue full AI session ses_0000000000009: idle/unknown -> running/thinking"
         ],
         "completedRuns": 101,
         "skippedRuns": 1,
@@ -3931,7 +3931,7 @@
       "expected": {
         "id": "ai-session-stop-queued",
         "messages": [
-          "Stopping AI session ses_0000000000010: idle/unknown -> running/thinking"
+          "[Trigger context - application metadata]\nThis message was sent automatically by a TaskHandoff trigger.\nname: Stopping queue watcher\ntrigger_id: trg_405af3b01fd10a73abf74a81\nsource: ai-session\nevent_summary: |\n  AI session ses_0000000000010: idle/unknown -> running/thinking\n[/Trigger context]\n\nStopping AI session ses_0000000000010: idle/unknown -> running/thinking"
         ],
         "completedRuns": 1,
         "skippedRuns": 3,
@@ -4364,7 +4364,7 @@
       "expected": {
         "id": "ai-session-cooldown-skip",
         "messages": [
-          "Cooldown AI session ses_0000000000005: idle/unknown -> running/thinking"
+          "[Trigger context - application metadata]\nThis message was sent automatically by a TaskHandoff trigger.\nname: Cooldown watcher\ntrigger_id: trg_9320f080c50cff4ca3466d2a\nsource: ai-session\nevent_summary: |\n  AI session ses_0000000000005: idle/unknown -> running/thinking\n[/Trigger context]\n\nCooldown AI session ses_0000000000005: idle/unknown -> running/thinking"
         ],
         "runsAfterNonFinalSnapshots": [
           0,
@@ -5016,7 +5016,7 @@
       "expected": {
         "id": "file-watcher-agent-lifecycle",
         "messages": [
-          "Files Changed files:\nsrc/add.ts"
+          "[Trigger context - application metadata]\nThis message was sent automatically by a TaskHandoff trigger.\nname: File lifecycle watcher\ntrigger_id: config_1\nsource: file-change\nevent_summary: |\n  Changed files:\n  src/add.ts\n[/Trigger context]\n\nFiles Changed files:\nsrc/add.ts"
         ],
         "eventSummaries": [
           "Changed files:\nsrc/add.ts",
@@ -6109,7 +6109,7 @@
       "expected": {
         "id": "schedule-daily-run",
         "messages": [
-          "Daily schedule :: Daily at 03:15 UTC"
+          "[Trigger context - application metadata]\nThis message was sent automatically by a TaskHandoff trigger.\nname: Daily watcher\ntrigger_id: trg_732eb3f3d89bb37b3b13a391\nsource: schedule\nevent_summary: |\n  Daily at 03:15 UTC\n[/Trigger context]\n\nDaily schedule :: Daily at 03:15 UTC"
         ],
         "eventSummaries": [
           "Daily at 03:15 UTC"
@@ -6347,7 +6347,7 @@
       "expected": {
         "id": "schedule-weekly-run",
         "messages": [
-          "Weekly schedule :: Weekly on 1,3,5 at 09:15 Asia/Shanghai"
+          "[Trigger context - application metadata]\nThis message was sent automatically by a TaskHandoff trigger.\nname: Weekly watcher\ntrigger_id: trg_81feece5ac2b7b933c94afc3\nsource: schedule\nevent_summary: |\n  Weekly on 1,3,5 at 09:15 Asia/Shanghai\n[/Trigger context]\n\nWeekly schedule :: Weekly on 1,3,5 at 09:15 Asia/Shanghai"
         ],
         "eventSummaries": [
           "Weekly on 1,3,5 at 09:15 Asia/Shanghai"
@@ -6590,7 +6590,7 @@
       "expected": {
         "id": "schedule-interval-run",
         "messages": [
-          "Interval schedule :: Interval 1000ms"
+          "[Trigger context - application metadata]\nThis message was sent automatically by a TaskHandoff trigger.\nname: Interval watcher\ntrigger_id: trg_4380ec9c288c5d4e9fdf8e4c\nsource: schedule\nevent_summary: |\n  Interval 1000ms\n[/Trigger context]\n\nInterval schedule :: Interval 1000ms"
         ],
         "runsAfterNonFinalSnapshots": [],
         "events": [

@@ -2385,6 +2385,28 @@ mod tests {
         }
     }
 
+    fn expected_provider_trigger_message(
+        name: &str,
+        trigger_id: &str,
+        source_type: &str,
+        event_summary: Option<&str>,
+        prompt: &str,
+    ) -> String {
+        let mut lines = vec![
+            "[Trigger context - application metadata]".to_string(),
+            "This message was sent automatically by a TaskHandoff trigger.".to_string(),
+            format!("name: {name}"),
+            format!("trigger_id: {trigger_id}"),
+            format!("source: {source_type}"),
+        ];
+        if let Some(summary) = event_summary {
+            lines.push("event_summary: |".to_string());
+            lines.extend(summary.split('\n').map(|line| format!("  {line}")));
+        }
+        lines.push("[/Trigger context]".to_string());
+        format!("{}\n\n{prompt}", lines.join("\n"))
+    }
+
     async fn fixture(workspace: &Path) -> Fixture {
         let root = tempfile::tempdir().expect("tempdir");
         let data = root.path().join("data");
@@ -2605,6 +2627,7 @@ mod tests {
         );
         input.name = "Legacy watcher".to_string();
         let created = fixture.store.create(input).expect("create trigger");
+        let config_hash = created.config.config_hash.clone();
         fixture
             .executor
             .execute(TriggerExecuteInput {
@@ -2634,13 +2657,21 @@ mod tests {
             message["trigger"],
             serde_json::json!({
                 "name": "Legacy watcher",
+                "triggerId": config_hash.clone(),
                 "sourceType": "manual",
                 "eventSummary": "Run now"
             })
         );
+        assert_eq!(message["text"], "Legacy prompt body");
         assert_eq!(
             fixture.messages.lock().unwrap().as_slice(),
-            ["Legacy prompt body"]
+            [expected_provider_trigger_message(
+                "Legacy watcher",
+                &config_hash,
+                "manual",
+                Some("Run now"),
+                "Legacy prompt body",
+            )]
         );
         fixture.manager.stop();
     }
@@ -2791,9 +2822,16 @@ mod tests {
             "the next occurrence must stay aligned with the schedule anchor"
         );
         assert!((next - anchor).num_milliseconds() >= 10_000);
+        let expected_message = expected_provider_trigger_message(
+            "Session trigger",
+            &created.trigger.session_trigger_id,
+            "schedule",
+            Some("Interval 5000ms"),
+            "Scheduled schedule",
+        );
         assert_eq!(
             fixture.messages.lock().unwrap().as_slice(),
-            ["Scheduled schedule"]
+            [expected_message]
         );
         fixture.manager.stop();
     }
@@ -2835,9 +2873,17 @@ mod tests {
         fixture.manager.stop();
         fixture.manager.start().expect("restart completed manager");
         tokio::time::sleep(Duration::from_millis(200)).await;
+        let event_summary = format!("Once at {at}");
+        let expected_message = expected_provider_trigger_message(
+            "Session trigger",
+            &created.trigger.session_trigger_id,
+            "schedule",
+            Some(&event_summary),
+            "One-shot schedule",
+        );
         assert_eq!(
             fixture.messages.lock().unwrap().as_slice(),
-            ["One-shot schedule"]
+            [expected_message]
         );
         fixture.manager.stop();
     }
@@ -3038,19 +3084,27 @@ mod tests {
             .runtime()
             .get("ses_target")
             .expect("target session");
-        let written_id = session
+        let written_message = session
             .turns
             .as_deref()
             .unwrap_or_default()
             .iter()
             .filter_map(|turn| turn.get("userMessages").and_then(Value::as_array))
             .flatten()
-            .filter_map(|message| message.get("id").and_then(Value::as_str))
-            .last();
-        assert_eq!(written_id, Some(message_id.as_str()));
+            .last()
+            .expect("written user message");
+        assert_eq!(written_message["id"], message_id.as_str());
+        assert_eq!(written_message["text"], "Stable identity");
+        let expected_message = expected_provider_trigger_message(
+            "Session trigger",
+            &created.trigger.session_trigger_id,
+            "schedule",
+            None,
+            "Stable identity",
+        );
         assert_eq!(
             fixture.messages.lock().unwrap().as_slice(),
-            ["Stable identity"]
+            [expected_message]
         );
         fixture.manager.stop();
     }
@@ -3107,14 +3161,22 @@ mod tests {
             message["trigger"],
             serde_json::json!({
                 "name": "Nightly review",
+                "triggerId": created.trigger.session_trigger_id.clone(),
                 "sourceType": "schedule",
                 "eventSummary": "Interval 60000ms"
             })
         );
         assert_eq!(message["text"], "Prompt body without marker");
+        let expected_message = expected_provider_trigger_message(
+            "Nightly review",
+            &created.trigger.session_trigger_id,
+            "schedule",
+            Some("Interval 60000ms"),
+            "Prompt body without marker",
+        );
         assert_eq!(
             fixture.messages.lock().unwrap().as_slice(),
-            ["Prompt body without marker"]
+            [expected_message]
         );
         fixture.manager.stop();
     }
@@ -3183,9 +3245,16 @@ mod tests {
                 );
             }
         }
+        let expected_message = expected_provider_trigger_message(
+            "Session trigger",
+            &trigger.session_trigger_id,
+            "manual",
+            None,
+            "Adjust the turn",
+        );
         assert_eq!(
             fixture.messages.lock().unwrap().as_slice(),
-            ["Adjust the turn", "Adjust the turn"]
+            [expected_message.clone(), expected_message]
         );
         fixture.manager.stop();
     }
@@ -3202,7 +3271,7 @@ mod tests {
             phases: None,
             events: None,
         });
-        fixture
+        let created = fixture
             .session_store
             .create_session_trigger(
                 session_trigger_input(
@@ -3261,9 +3330,17 @@ mod tests {
             completed[0].source_event_id.as_deref(),
             Some("ses_source:running:thinking:2026-11-02T00:00:00.000Z")
         );
+        let event_summary = "AI session ses_source: idle/unknown -> running/thinking";
+        let expected_message = expected_provider_trigger_message(
+            "Session trigger",
+            &created.trigger.session_trigger_id,
+            "ai-session",
+            Some(event_summary),
+            &format!("Observed {event_summary}"),
+        );
         assert_eq!(
             fixture.messages.lock().unwrap().as_slice(),
-            ["Observed AI session ses_source: idle/unknown -> running/thinking"]
+            [expected_message]
         );
         fixture.manager.stop();
     }
@@ -3643,7 +3720,7 @@ mod tests {
             "Script result: {{event.summary}}",
         );
         input.name = "Script watcher".to_string();
-        fixture
+        let created = fixture
             .session_store
             .create_session_trigger(input, None, Some(SessionTriggerLifecycle::Temporary), false)
             .expect("create script trigger");
@@ -3664,16 +3741,28 @@ mod tests {
             .last()
             .expect("script triggered user message");
         assert_eq!(message["trigger"]["name"], "Script watcher");
+        assert_eq!(
+            message["trigger"]["triggerId"],
+            created.trigger.session_trigger_id.as_str()
+        );
         assert_eq!(message["trigger"]["sourceType"], "script");
         let summary = message["trigger"]["eventSummary"]
             .as_str()
             .expect("event summary");
         assert!(summary.contains("Script exited with code 0"));
         assert!(summary.contains("hello from script"));
+        let prompt = message["text"].as_str().expect("triggered prompt");
+        assert!(prompt.starts_with("Script result: Script exited with code 0"));
+        assert!(!prompt.contains("[Trigger context"));
+        let expected_message = expected_provider_trigger_message(
+            "Script watcher",
+            &created.trigger.session_trigger_id,
+            "script",
+            Some(summary),
+            prompt,
+        );
         let provider_messages = fixture.messages.lock().unwrap().clone();
-        assert_eq!(provider_messages.len(), 1);
-        assert!(provider_messages[0].contains("hello from script"));
-        assert!(!provider_messages[0].contains("Script watcher"));
+        assert_eq!(provider_messages.as_slice(), [expected_message]);
         fixture.manager.stop();
     }
 
@@ -4564,53 +4653,73 @@ mod tests {
         }
     }
 
-    fn stabilize_workspace_observation(
+    fn collect_config_hashes(value: &Value, config_hashes: &mut BTreeMap<String, String>) {
+        match value {
+            Value::Array(values) => {
+                for value in values {
+                    collect_config_hashes(value, config_hashes);
+                }
+            }
+            Value::Object(values) => {
+                for (key, value) in values {
+                    if key == "configHash" {
+                        if let Some(config_hash) = value.as_str() {
+                            if !config_hashes.contains_key(config_hash) {
+                                config_hashes.insert(
+                                    config_hash.to_string(),
+                                    format!("config_{}", config_hashes.len() + 1),
+                                );
+                            }
+                        }
+                    }
+                    collect_config_hashes(value, config_hashes);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn stabilize_workspace_value(
         value: Value,
-        workspace: &Path,
-        config_hashes: &mut BTreeMap<String, String>,
+        workspace: &str,
+        config_hashes: &BTreeMap<String, String>,
     ) -> Value {
         match value {
             Value::String(value) => {
-                Value::String(value.replace(&workspace.display().to_string(), "{{workspace}}"))
+                let mut normalized = value.replace(workspace, "{{workspace}}");
+                for (config_hash, alias) in config_hashes {
+                    normalized = normalized.replace(config_hash, alias);
+                }
+                Value::String(normalized)
             }
             Value::Array(values) => Value::Array(
                 values
                     .into_iter()
-                    .map(|value| stabilize_workspace_observation(value, workspace, config_hashes))
+                    .map(|value| stabilize_workspace_value(value, workspace, config_hashes))
                     .collect(),
             ),
             Value::Object(values) => Value::Object(
                 values
                     .into_iter()
                     .map(|(key, value)| {
-                        if key == "configHash" {
-                            let config_hash = value.as_str().unwrap_or_default().to_string();
-                            if !config_hashes.contains_key(&config_hash) {
-                                config_hashes.insert(
-                                    config_hash.clone(),
-                                    format!("config_{}", config_hashes.len() + 1),
-                                );
-                            }
-                            (
-                                key,
-                                Value::String(
-                                    config_hashes
-                                        .get(&config_hash)
-                                        .expect("stabilized config hash")
-                                        .clone(),
-                                ),
-                            )
-                        } else {
-                            (
-                                key,
-                                stabilize_workspace_observation(value, workspace, config_hashes),
-                            )
-                        }
+                        (
+                            key,
+                            stabilize_workspace_value(value, workspace, config_hashes),
+                        )
                     })
                     .collect(),
             ),
             value => value,
         }
+    }
+
+    fn stabilize_workspace_observation(
+        value: Value,
+        workspace: &Path,
+        config_hashes: &mut BTreeMap<String, String>,
+    ) -> Value {
+        collect_config_hashes(&value, config_hashes);
+        stabilize_workspace_value(value, &workspace.display().to_string(), config_hashes)
     }
 
     async fn observe_trigger_execution_scenario(scenario: &Value) -> Value {

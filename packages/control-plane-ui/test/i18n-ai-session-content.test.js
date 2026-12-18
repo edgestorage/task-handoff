@@ -80,6 +80,32 @@ test("an AI session without a custom title displays its latest user turn", () =>
   assert.equal(displayAiSessionTitle(session, undefined, chinese), "Second prompt");
 });
 
+test("AI session previews prefer retained user messages over provider echo context", () => {
+  const echoed = "[Trigger context - application metadata]\nThis message was sent automatically by a TaskHandoff trigger.\nname: Watcher\n[/Trigger context]\n\n请只回复：TRIGGER_OK";
+  const session = {
+    id: "ai_trigger_preview",
+    agent: "codex",
+    status: "idle",
+    phase: "unknown",
+    userPrompt: echoed,
+    turns: [{
+      id: "turn-trigger",
+      status: "completed",
+      phase: "unknown",
+      userPrompt: echoed,
+      userMessages: [{
+        id: "message-trigger",
+        text: "请只回复：TRIGGER_OK",
+        attachments: [],
+        trigger: { name: "Watcher", triggerId: "stg_preview", sourceType: "manual" },
+      }],
+    }],
+  };
+
+  assert.equal(displayAiSessionTitle(session, 0, chinese), "请只回复：TRIGGER_OK");
+  assert.equal(displayAiSessionTitle(session, undefined, chinese), "请只回复：TRIGGER_OK");
+});
+
 test("raw tool names and previews are appended outside localized presentation", () => {
   const session = {
     id: "ai_tool_raw",

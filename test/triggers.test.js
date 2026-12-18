@@ -1048,7 +1048,7 @@ test("trigger executor sends directly to the target AI session", async () => {
     id: "ai_1",
     message: {
       message: "Hello manual",
-      trigger: { name: "Continue", sourceType: "manual", eventSummary: "Manual check" },
+      trigger: { name: "Continue", triggerId: "trg_abcdefgh", sourceType: "manual", eventSummary: "Manual check" },
     },
   }]);
   assert.equal(result.run.status, "completed");
@@ -1578,7 +1578,11 @@ test("session trigger execution preassigns the durable message identity", async 
   const executed = await executor.execute({ trigger, eventType: "schedule" });
   assert.match(sent.input.messageId, /^msg_/);
   assert.equal(sent.input.clientRequestId, executed.run.delivery.requestId);
-  assert.deepEqual(sent.input.trigger, { name: "Stable identity", sourceType: "schedule" });
+  assert.deepEqual(sent.input.trigger, {
+    name: "Stable identity",
+    triggerId: trigger.sessionTriggerId,
+    sourceType: "schedule",
+  });
   assert.equal(executed.run.delivery.messageId, sent.input.messageId);
   assert.equal(executed.run.delivery.state, "written");
 });
@@ -2118,6 +2122,7 @@ test("script triggers run once immediately after creation", async () => {
   assert.match(sent[0].input.message, /Script exited with code 0/);
   assert.match(sent[0].input.message, /hello from script/);
   assert.equal(sent[0].input.trigger?.name, "Release check");
+  assert.equal(sent[0].input.trigger?.triggerId, trigger.sessionTriggerId);
   assert.equal(sent[0].input.trigger?.sourceType, "script");
   assert.match(sent[0].input.trigger?.eventSummary ?? "", /Script exited with code 0/);
   assert.match(sent[0].input.trigger?.eventSummary ?? "", /hello from script/);

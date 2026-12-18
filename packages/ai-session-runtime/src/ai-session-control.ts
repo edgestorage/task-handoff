@@ -33,6 +33,7 @@ import type { AiSessionAgentToolName } from "@task-handoff/protocol/ai-session-a
 import type { AiSessionRegistry } from "./ai-session-registry";
 import { aiSessionAttachmentMetas } from "./ai-session/persistence";
 import { buildResourceDispatchContext } from "./ai-session-resource-mentions";
+import { buildTriggerDispatchContext } from "./ai-session-trigger-context";
 
 export type AiSessionSendInput = {
   message: string;
@@ -563,21 +564,26 @@ export class AiSessionController {
 
   private prepareProviderDispatch(session: AiSessionStatus, input: AiSessionSendInput): AiSessionSendInput {
     const references = input.references || [];
-    if (!references.some((reference) => isAiSessionResourceMentionKind(reference.kind))) return input;
-    const context = buildResourceDispatchContext({
-      instanceId: this.options.instanceId || "",
-      currentSessionId: session.id,
-      appSessions: this.options.appSessions?.() || [],
-      aiSessions: this.registry.list(),
-      browserPages: this.options.browserPages?.() || [],
-      references,
-    });
+    const hasResourceReferences = references.some((reference) => isAiSessionResourceMentionKind(reference.kind));
+    const resourceContext = hasResourceReferences
+      ? buildResourceDispatchContext({
+        instanceId: this.options.instanceId || "",
+        currentSessionId: session.id,
+        appSessions: this.options.appSessions?.() || [],
+        aiSessions: this.registry.list(),
+        browserPages: this.options.browserPages?.() || [],
+        references,
+      })
+      : undefined;
+    const triggerContext = input.trigger ? buildTriggerDispatchContext(input.trigger) : undefined;
+    if (!hasResourceReferences && !triggerContext) return input;
+    const parts = [triggerContext, input.message.trim(), resourceContext].filter((part): part is string => Boolean(part));
     return {
       ...input,
-      references: references.filter((reference) => !isAiSessionResourceMentionKind(reference.kind)),
-      ...(context ? {
-        providerMessage: [input.message.trim(), context].filter(Boolean).join("\n\n"),
-      } : {}),
+      ...(hasResourceReferences
+        ? { references: references.filter((reference) => !isAiSessionResourceMentionKind(reference.kind)) }
+        : {}),
+      ...(parts.length ? { providerMessage: parts.join("\n\n") } : {}),
     };
   }
 
@@ -832,7 +838,9 @@ function sendOperationFingerprint(sessionId: string, input: AiSessionSendInput) 
     input.references || [],
     input.attachments?.map((attachment) => attachment.id) || [],
     ...(input.mentions?.length ? [input.mentions] : []),
-    ...(input.trigger ? [input.trigger.name, input.trigger.sourceType, input.trigger.eventSummary || null] : []),
+    ...(input.trigger
+      ? [input.trigger.name, input.trigger.triggerId || null, input.trigger.sourceType, input.trigger.eventSummary || null]
+      : []),
     ...(input.steerWhenBusy ? [true] : []),
   ])).digest("hex");
 }

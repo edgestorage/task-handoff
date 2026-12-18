@@ -164,6 +164,7 @@
 import { RotateCcw, TriangleAlert } from "@lucide/vue";
 import { computed, onBeforeUnmount, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
+import { aiSessionTurnDisplayPrompt } from "@task-handoff/control-plane-client";
 import type { AiSessionSummary } from "../../api/types";
 import type { AiSessionReference } from "@task-handoff/protocol/ai-sessions";
 import type { AiSessionTurnTimelineState } from "../../apps/control-plane/useAiSessionTimelineStore";
@@ -258,7 +259,7 @@ const compactTurnTime = computed(() => {
   const turn = compactCompletedTurn.value;
   return turn?.completedAt || turn?.startedAt || "";
 });
-const compactUserPrompt = computed(() => selectedTurn.value?.userPrompt?.trim() || "");
+const compactUserPrompt = computed(() => aiSessionTurnDisplayPrompt(selectedTurn.value));
 const selectedTimeline = computed(() => compactTimelineForTurn(props.selectedTurnState.items, selectedTurn.value));
 const SESSION_LAYER_FADE_DURATION_MS = 180;
 const SESSION_LAYER_READY_TIMEOUT_MS = 250;

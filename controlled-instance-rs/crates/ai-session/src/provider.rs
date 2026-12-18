@@ -15,9 +15,10 @@ use controlled_instance_protocol::{
     AiSessionAttachmentScopeType, AiSessionCommandInput, AiSessionCommandResult,
     AiSessionConversationAttachment, AiSessionGoal, AiSessionHistoryItem, AiSessionMentionCatalog,
     AiSessionMentionFileSearch, AiSessionMessageAttachmentMeta, AiSessionMessageTrigger,
-    AiSessionProviderCapability, AiSessionProviderTimelineCapabilities, AiSessionQueue,
-    AiSessionTimeline, AiSessionTimelineItem, AiSessionTurnTimeline, AppSession,
-    EmbeddedBrowserPage, BROWSER_AGENT_TOOL_NAMES,
+    AiSessionMessageTriggerSourceType, AiSessionProviderCapability,
+    AiSessionProviderTimelineCapabilities, AiSessionQueue, AiSessionTimeline,
+    AiSessionTimelineItem, AiSessionTurnTimeline, AppSession, EmbeddedBrowserPage,
+    BROWSER_AGENT_TOOL_NAMES,
 };
 use futures_util::FutureExt;
 use serde::{Deserialize, Serialize};
@@ -2799,10 +2800,7 @@ impl AiSessionController {
             let session = &normalized_session;
             let mut provider_input = input.clone();
             provider_input.message.references = references;
-            if let Some(context) = dispatch.context {
-                provider_input.message.message =
-                    message_with_dispatch_context(&input.message.message, &context);
-            }
+            apply_provider_dispatch_context(&mut provider_input, dispatch.context.as_deref());
             let message = provider_message(&provider_input, staged);
             let action = provider.start_message(session, message).await?;
             let updated = self.apply_action_ack(
@@ -2852,10 +2850,7 @@ impl AiSessionController {
                 .await?;
             let mut provider_input = input.clone();
             provider_input.message.references = references;
-            if let Some(context) = dispatch.context {
-                provider_input.message.message =
-                    message_with_dispatch_context(&input.message.message, &context);
-            }
+            apply_provider_dispatch_context(&mut provider_input, dispatch.context.as_deref());
             let message = provider_message(&provider_input, staged);
             let action = provider.steer_message(session, message).await?;
             let updated = self.apply_action_ack(
@@ -4484,12 +4479,101 @@ fn provider_message(
     }
 }
 
-fn message_with_dispatch_context(message: &str, context: &str) -> String {
+fn apply_provider_dispatch_context(
+    provider_input: &mut ProviderMessageInput,
+    resource_context: Option<&str>,
+) {
+    let trigger_context = provider_input
+        .trigger
+        .as_ref()
+        .map(build_trigger_dispatch_context);
+    if trigger_context.is_none() && resource_context.is_none() {
+        return;
+    }
+    let message = message_with_provider_contexts(
+        &provider_input.message.message,
+        trigger_context.as_deref(),
+        resource_context,
+    );
+    provider_input.message.message = message;
+}
+
+fn message_with_provider_contexts(
+    message: &str,
+    trigger_context: Option<&str>,
+    resource_context: Option<&str>,
+) -> String {
     let message = message.trim_matches(controlled_instance_core::text::is_js_whitespace);
-    if message.is_empty() {
-        context.to_string()
-    } else {
-        format!("{message}\n\n{context}")
+    let mut parts = Vec::new();
+    if let Some(context) = trigger_context.filter(|value| !value.is_empty()) {
+        parts.push(context);
+    }
+    if !message.is_empty() {
+        parts.push(message);
+    }
+    if let Some(context) = resource_context.filter(|value| !value.is_empty()) {
+        parts.push(context);
+    }
+    parts.join("\n\n")
+}
+
+fn build_trigger_dispatch_context(trigger: &AiSessionMessageTrigger) -> String {
+    let mut lines = vec![
+        "[Trigger context - application metadata]".to_string(),
+        "This message was sent automatically by a TaskHandoff trigger.".to_string(),
+        format!("name: {}", normalize_trigger_single_line(&trigger.name)),
+    ];
+    if let Some(trigger_id) = trigger
+        .trigger_id
+        .as_deref()
+        .map(normalize_trigger_single_line)
+        .filter(|value| !value.is_empty())
+    {
+        lines.push(format!("trigger_id: {trigger_id}"));
+    }
+    lines.push(format!(
+        "source: {}",
+        trigger_source_type_name(trigger.source_type)
+    ));
+    if let Some(event_summary) = trigger.event_summary.as_deref() {
+        let normalized = event_summary.replace("\r\n", "\n").replace('\r', "\n");
+        let summary = normalized.trim_matches(controlled_instance_core::text::is_js_whitespace);
+        if !summary.is_empty() {
+            lines.push("event_summary: |".to_string());
+            lines.extend(summary.split('\n').map(|line| format!("  {line}")));
+        }
+    }
+    lines.push("[/Trigger context]".to_string());
+    lines.join("\n")
+}
+
+fn normalize_trigger_single_line(value: &str) -> String {
+    let mut normalized = String::with_capacity(value.len());
+    let mut pending_space = false;
+    for character in value
+        .trim_matches(controlled_instance_core::text::is_js_whitespace)
+        .chars()
+    {
+        if character == '\r' || character == '\n' {
+            pending_space = true;
+        } else {
+            if pending_space {
+                normalized.push(' ');
+                pending_space = false;
+            }
+            normalized.push(character);
+        }
+    }
+    normalized
+}
+
+fn trigger_source_type_name(value: AiSessionMessageTriggerSourceType) -> &'static str {
+    match value {
+        AiSessionMessageTriggerSourceType::Manual => "manual",
+        AiSessionMessageTriggerSourceType::Schedule => "schedule",
+        AiSessionMessageTriggerSourceType::FileChange => "file-change",
+        AiSessionMessageTriggerSourceType::AiSession => "ai-session",
+        AiSessionMessageTriggerSourceType::Script => "script",
     }
 }
 
@@ -4921,6 +5005,7 @@ fn send_fingerprint(
     if let Some(trigger) = &input.trigger {
         value["trigger"] = json!([
             trigger.name.as_str(),
+            trigger.trigger_id.as_deref(),
             trigger.source_type,
             trigger.event_summary.as_deref(),
         ]);
@@ -6201,6 +6286,7 @@ mod tests {
         let plain = send_fingerprint("ses_0000000000001", &input, false);
         input.trigger = Some(AiSessionMessageTrigger {
             name: "Nightly review".to_string(),
+            trigger_id: Some("stg_0000000000001".to_string()),
             source_type: controlled_instance_protocol::AiSessionMessageTriggerSourceType::Schedule,
             event_summary: Some("Interval 60000ms".to_string()),
         });
@@ -6212,6 +6298,7 @@ mod tests {
         );
         input.trigger = Some(AiSessionMessageTrigger {
             name: "Nightly review".to_string(),
+            trigger_id: Some("stg_0000000000001".to_string()),
             source_type: controlled_instance_protocol::AiSessionMessageTriggerSourceType::Schedule,
             event_summary: Some("Interval 120000ms".to_string()),
         });
@@ -6222,7 +6309,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn trigger_snapshots_are_recorded_on_acknowledgement_without_entering_the_prompt() {
+    async fn trigger_snapshots_reach_provider_context_without_entering_user_text() {
         let (runtime, controller, _directory) = test_controller();
         let mut session = test_session();
         session.status = "idle".to_string();
@@ -6236,6 +6323,7 @@ mod tests {
         controller.register_provider(provider.clone());
         let trigger = AiSessionMessageTrigger {
             name: "Nightly review".to_string(),
+            trigger_id: Some("stg_0000000000001".to_string()),
             source_type: controlled_instance_protocol::AiSessionMessageTriggerSourceType::Schedule,
             event_summary: Some("Interval 60000ms".to_string()),
         };
@@ -6265,14 +6353,19 @@ mod tests {
             serde_json::to_value(&trigger).expect("trigger json")
         );
         assert_eq!(turn["userMessages"][0]["text"], "Review the diff");
+        let messages = provider
+            .messages
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        assert_eq!(messages.len(), 1);
         assert_eq!(
-            provider
-                .messages
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner())
-                .as_slice(),
-            ["Review the diff"]
+            messages[0],
+            format!(
+                "{}\n\nReview the diff",
+                build_trigger_dispatch_context(&trigger)
+            )
         );
+        drop(messages);
 
         let replay = controller
             .send_message(&session.id, input)
@@ -6287,6 +6380,7 @@ mod tests {
         });
         conflicting.trigger = Some(AiSessionMessageTrigger {
             name: "Nightly review".to_string(),
+            trigger_id: Some("stg_0000000000001".to_string()),
             source_type: controlled_instance_protocol::AiSessionMessageTriggerSourceType::Schedule,
             event_summary: Some("Interval 120000ms".to_string()),
         });
@@ -6317,6 +6411,7 @@ mod tests {
         }));
         let trigger = AiSessionMessageTrigger {
             name: "Nightly review".to_string(),
+            trigger_id: Some("stg_0000000000002".to_string()),
             source_type:
                 controlled_instance_protocol::AiSessionMessageTriggerSourceType::FileChange,
             event_summary: Some("Changed files:\nsrc/main.rs".to_string()),
@@ -6379,14 +6474,19 @@ mod tests {
             .expect("provider turn");
         assert_eq!(turn["userMessages"][0]["trigger"], trigger_json);
         assert_eq!(turn["userMessages"][0]["text"], "Inspect the change");
+        let messages = provider
+            .messages
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        assert_eq!(messages.len(), 1);
         assert_eq!(
-            provider
-                .messages
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner())
-                .as_slice(),
-            ["Inspect the change"]
+            messages[0],
+            format!(
+                "{}\n\nInspect the change",
+                build_trigger_dispatch_context(&trigger)
+            )
         );
+        drop(messages);
         drop(controller);
         drop(runtime);
 
@@ -6404,6 +6504,36 @@ mod tests {
                 .last()
                 .expect("persisted user message")["trigger"],
             trigger_json
+        );
+    }
+
+    #[test]
+    fn trigger_context_matches_the_provider_prompt_contract_and_composes_with_resources() {
+        let trigger = AiSessionMessageTrigger {
+            name: "Nightly\nreview".to_string(),
+            trigger_id: Some("stg_0000000000001".to_string()),
+            source_type:
+                controlled_instance_protocol::AiSessionMessageTriggerSourceType::FileChange,
+            event_summary: Some("Changed files:\r\n\r\nsrc/main.rs".to_string()),
+        };
+        let trigger_context = build_trigger_dispatch_context(&trigger);
+        assert_eq!(
+            trigger_context,
+            "[Trigger context - application metadata]\nThis message was sent automatically by a TaskHandoff trigger.\nname: Nightly review\ntrigger_id: stg_0000000000001\nsource: file-change\nevent_summary: |\n  Changed files:\n  \n  src/main.rs\n[/Trigger context]"
+        );
+        assert_eq!(
+            message_with_provider_contexts(
+                "Inspect this",
+                Some(&trigger_context),
+                Some("[Referenced resources - metadata only]\nTerminal\n[/Referenced resources]"),
+            ),
+            format!(
+                "{trigger_context}\n\nInspect this\n\n[Referenced resources - metadata only]\nTerminal\n[/Referenced resources]"
+            )
+        );
+        assert_eq!(
+            message_with_provider_contexts("Inspect this", None, Some("[resources]")),
+            "Inspect this\n\n[resources]"
         );
     }
 

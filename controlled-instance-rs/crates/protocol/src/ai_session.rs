@@ -41,6 +41,8 @@ pub enum AiSessionMessageTriggerSourceType {
 #[serde(rename_all = "camelCase")]
 pub struct AiSessionMessageTrigger {
     pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trigger_id: Option<String>,
     pub source_type: AiSessionMessageTriggerSourceType,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub event_summary: Option<String>,

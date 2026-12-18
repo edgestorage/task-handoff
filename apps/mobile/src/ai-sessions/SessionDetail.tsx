@@ -3,7 +3,7 @@ import { ActivityIndicator, FlatList, Pressable, StyleSheet, Text, View, type La
 import * as Clipboard from 'expo-clipboard';
 import { LegendList, type LegendListRef } from '@legendapp/list/react-native';
 import { Check, ChevronRight, Copy, ListTree, Split, Timer } from 'lucide-react-native';
-import { aiSessionElapsedSeconds, aiSessionStatusGroup, isAiSessionApprovalPending, localizedAiSessionToolName, type ControlPlaneAiSessionSummary, type ControlPlaneClient } from '@task-handoff/control-plane-client';
+import { aiSessionElapsedSeconds, aiSessionStatusGroup, aiSessionTurnDisplayPrompt, isAiSessionApprovalPending, localizedAiSessionToolName, type ControlPlaneAiSessionSummary, type ControlPlaneClient } from '@task-handoff/control-plane-client';
 import { isAiSessionRetryActivity, type AiSessionTimelineActivity, type AiSessionTimelineItem, type AiSessionTurn, type AiSessionConversationAttachment, type AiSessionMessageTrigger, type AiSessionMentionSpan, type AiSessionUserMessageDetail } from '@task-handoff/protocol/ai-sessions';
 import type { SessionTriggerView } from '@task-handoff/protocol/triggers';
 
@@ -1288,7 +1288,7 @@ export function sessionTurnPickerPage(
       placeholder: t('sessions.searchTurns'),
     },
     blocks: turns.map((turn, index) => {
-      const prompt = turn.userPrompt?.replace(/\s+/g, ' ').trim();
+      const prompt = aiSessionTurnDisplayPrompt(turn).replace(/\s+/g, ' ').trim();
       const answer = (turn.summary || turn.lastMessage || '').replace(/\s+/g, ' ').trim();
       const label = prompt || (turn.contextCompactions?.length ? '/compact' : t('sessions.turnNumber', { index: index + 1 }));
       return {

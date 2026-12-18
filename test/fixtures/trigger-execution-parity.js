@@ -49,17 +49,33 @@ function clone(value) {
   return JSON.parse(JSON.stringify(value));
 }
 
-function stabilizeWorkspaceObservation(value, workspaceDir, configHashes = new Map()) {
-  if (typeof value === "string") return value.replaceAll(workspaceDir, "{{workspace}}");
-  if (Array.isArray(value)) return value.map((entry) => stabilizeWorkspaceObservation(entry, workspaceDir, configHashes));
-  if (!value || typeof value !== "object") return value;
-  return Object.fromEntries(Object.entries(value).map(([key, entry]) => {
-    if (key === "configHash" && typeof entry === "string") {
-      if (!configHashes.has(entry)) configHashes.set(entry, `config_${configHashes.size + 1}`);
-      return [key, configHashes.get(entry)];
+function collectConfigHashes(value, configHashes) {
+  if (Array.isArray(value)) {
+    for (const entry of value) collectConfigHashes(entry, configHashes);
+    return;
+  }
+  if (!value || typeof value !== "object") return;
+  for (const [key, entry] of Object.entries(value).sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0))) {
+    if (key === "configHash" && typeof entry === "string" && !configHashes.has(entry)) {
+      configHashes.set(entry, `config_${configHashes.size + 1}`);
     }
-    return [key, stabilizeWorkspaceObservation(entry, workspaceDir, configHashes)];
-  }));
+    collectConfigHashes(entry, configHashes);
+  }
+}
+
+function stabilizeWorkspaceObservation(value, workspaceDir, configHashes = new Map()) {
+  collectConfigHashes(value, configHashes);
+  const stabilize = (entry) => {
+    if (typeof entry === "string") {
+      let normalized = entry.replaceAll(workspaceDir, "{{workspace}}");
+      for (const [configHash, alias] of configHashes) normalized = normalized.replaceAll(configHash, alias);
+      return normalized;
+    }
+    if (Array.isArray(entry)) return entry.map(stabilize);
+    if (!entry || typeof entry !== "object") return entry;
+    return Object.fromEntries(Object.entries(entry).map(([key, child]) => [key, stabilize(child)]));
+  };
+  return stabilize(value);
 }
 
 function runId(run, ids) {
@@ -302,7 +318,7 @@ async function observe(scenario) {
     controller.register({
       agent: scenario.sessions[0].agent,
       async startMessage(session, input) {
-        messages.push(input.message);
+        messages.push(input.providerMessage ?? input.message);
         if ((scenario.mode === "manager-gated" || scenario.mode === "file-watcher") && messages.length === 1) {
           registry.restoreAuthority({
             ...registry.get(session.id),
@@ -383,17 +399,15 @@ async function observe(scenario) {
       const reopened = new TriggerStore(paths).list();
       const ids = new Map();
       const normalizedEvents = events.map((event) => normalizeEvent(event, ids));
-      return {
+      return stabilizeWorkspaceObservation({
         id: scenario.id,
         messages,
-        ...stabilizeWorkspaceObservation({
-          eventSummaries: normalizedEvents
-            .filter((event) => event.type === "trigger.run.completed")
-            .map((event) => event.run.eventSummary),
-          events: normalizedEvents,
-          index: normalizeIndex(reopened, ids),
-        }, workspaceDir),
-      };
+        eventSummaries: normalizedEvents
+          .filter((event) => event.type === "trigger.run.completed")
+          .map((event) => event.run.eventSummary),
+        events: normalizedEvents,
+        index: normalizeIndex(reopened, ids),
+      }, workspaceDir);
     }
     if (scenario.mode === "manager-gated") {
       const snapshots = managerGatedSnapshots(scenario);

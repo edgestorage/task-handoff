@@ -379,6 +379,23 @@ export function redactedAiSessionError(session: Pick<AiSessionSummary, "status" 
   return "Session failed. Open the desktop app for diagnostic details.";
 }
 
+type AiSessionDisplayPromptTurn = {
+  userPrompt?: string;
+  userMessages?: readonly { text: string; trigger?: { name?: string } }[];
+};
+
+export function aiSessionTurnDisplayPrompt(turn: AiSessionDisplayPromptTurn | undefined) {
+  const messages = turn?.userMessages ?? [];
+  const retained = messages
+    .map((message) => message.text.trim())
+    .filter(Boolean)
+    .join("\n\n");
+  if (retained) return retained;
+  const triggerName = messages
+    .find((message) => message.trigger)?.trigger?.name?.trim();
+  return triggerName || turn?.userPrompt?.trim() || "";
+}
+
 export type ControlPlaneAiSessionInstance = ControlPlaneAiSessions["instances"][number];
 
 export function applyControlPlaneAiSessionStreamEvent(

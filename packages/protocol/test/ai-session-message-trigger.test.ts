@@ -28,6 +28,7 @@ function queued(trigger: unknown) {
 test("message trigger snapshots normalize names and summaries while ignoring unknown fields", () => {
   const parsed = AiSessionMessageTriggerSchema.parse({
     name: "  Nightly review  ",
+    triggerId: "  stg_0000000000001  ",
     sourceType: "file-change",
     eventSummary: "  docs/README.md changed  ",
     futureField: true,
@@ -35,6 +36,7 @@ test("message trigger snapshots normalize names and summaries while ignoring unk
 
   assert.deepEqual(parsed, {
     name: "Nightly review",
+    triggerId: "stg_0000000000001",
     sourceType: "file-change",
     eventSummary: "docs/README.md changed",
   });
@@ -56,6 +58,7 @@ test("invalid marker payloads are dropped without rejecting the surrounding mess
     { name: " ", sourceType: "manual" },
     { name: "x".repeat(AI_SESSION_MESSAGE_TRIGGER_NAME_MAX_LENGTH + 1), sourceType: "manual" },
     { name: "Review", sourceType: "unknown" },
+    { name: "Review", sourceType: "manual", triggerId: 42 },
     { name: "Review", sourceType: "manual", eventSummary: 42 },
     { name: "Review", sourceType: "manual", eventSummary: null },
   ]) {
@@ -97,15 +100,27 @@ test("event summaries are bounded in UTF-16 units without splitting surrogate pa
   assert.doesNotMatch(emoji.eventSummary ?? "", /[\uD800-\uDFFF]/);
 });
 
+test("trigger IDs stay opaque across snapshot persistence", () => {
+  const opaqueId = `custom:${"x".repeat(300)}`;
+  const id = AiSessionMessageTriggerSchema.parse({
+    name: "Review",
+    triggerId: `  ${opaqueId}  `,
+    sourceType: "manual",
+  });
+  assert.equal(id.triggerId, opaqueId);
+});
+
 test("queued messages retain valid trigger snapshots and public send input strips the internal field", () => {
   const parsedQueue = AiSessionQueuedMessageSchema.parse(queued({
     name: "Watcher",
+    triggerId: "stg_0000000000001",
     sourceType: "script",
     eventSummary: "script exited 0",
     futureField: true,
   }));
   assert.deepEqual(parsedQueue.trigger, {
     name: "Watcher",
+    triggerId: "stg_0000000000001",
     sourceType: "script",
     eventSummary: "script exited 0",
   });

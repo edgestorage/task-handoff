@@ -439,29 +439,27 @@ impl AiSession {
                 body_revision: turn_body_revision(turn),
             })
         });
-        let last_user_message_at = meaningful_turns
-            .iter()
-            .rev()
-            .find(|turn| {
-                turn.get("userPrompt")
-                    .and_then(Value::as_str)
-                    .is_some_and(|value| !value.trim().is_empty())
-                    || turn
-                        .get("userMessages")
-                        .and_then(Value::as_array)
-                        .is_some_and(|items| {
-                            items.iter().any(|message| {
-                                message
-                                    .get("text")
-                                    .and_then(Value::as_str)
-                                    .is_some_and(|text| !text.trim().is_empty())
-                                    || message
-                                        .get("attachments")
-                                        .and_then(Value::as_array)
-                                        .is_some_and(|attachments| !attachments.is_empty())
-                            })
+        let last_user_turn = meaningful_turns.iter().copied().rev().find(|turn| {
+            turn.get("userPrompt")
+                .and_then(Value::as_str)
+                .is_some_and(|value| !value.trim().is_empty())
+                || turn
+                    .get("userMessages")
+                    .and_then(Value::as_array)
+                    .is_some_and(|items| {
+                        items.iter().any(|message| {
+                            message
+                                .get("text")
+                                .and_then(Value::as_str)
+                                .is_some_and(|text| !text.trim().is_empty())
+                                || message
+                                    .get("attachments")
+                                    .and_then(Value::as_array)
+                                    .is_some_and(|attachments| !attachments.is_empty())
                         })
-            })
+                    })
+        });
+        let last_user_message_at = last_user_turn
             .and_then(|turn| {
                 turn.get("startedAt")
                     .or_else(|| turn.get("updatedAt"))
@@ -474,6 +472,28 @@ impl AiSession {
                     .filter(|value| !value.trim().is_empty())
                     .map(|_| self.started_at.clone())
             });
+        let retained_user_prompt = last_user_turn.and_then(|turn| {
+            let messages = turn.get("userMessages").and_then(Value::as_array)?;
+            let text = messages
+                .iter()
+                .filter_map(|message| message.get("text").and_then(Value::as_str))
+                .map(str::trim)
+                .filter(|text| !text.is_empty())
+                .collect::<Vec<_>>()
+                .join("\n\n");
+            if !text.is_empty() {
+                return Some(text);
+            }
+            messages
+                .iter()
+                .find_map(|message| message.get("trigger"))
+                .and_then(|trigger| trigger.get("name"))
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|name| !name.is_empty())
+                .map(ToString::to_string)
+        });
+        let user_prompt = retained_user_prompt.or_else(|| self.user_prompt.clone());
         let current_tool = self.current_tool.as_ref().map(|tool| {
             let mut tool = tool.clone();
             if let Some(object) = tool.as_object_mut() {
@@ -506,10 +526,7 @@ impl AiSession {
             pinned: self.pinned,
             cwd: self.cwd.as_deref().map(|value| compact_text(value, 512)),
             cwd_folder_id: self.cwd_folder_id.clone(),
-            user_prompt: self
-                .user_prompt
-                .as_deref()
-                .map(|value| compact_text(value, 400)),
+            user_prompt: user_prompt.as_deref().map(|value| compact_text(value, 400)),
             detail_revision: Some(self.detail_revision()),
             turns_revision: Some(self.turns_revision()),
             latest_turn_ref,
@@ -2337,6 +2354,38 @@ mod tests {
         );
         assert_eq!(summary.queue.pending_count, 1);
         assert!(summary.queue.items.is_empty());
+    }
+
+    #[test]
+    fn summary_prefers_retained_trigger_prompt_over_provider_echo() {
+        let runtime = AiSessionRuntime::default();
+        let mut initial = session("ses_0000000000008", None, "idle");
+        let echoed = "[Trigger context - application metadata]\n\n请只回复：TRIGGER_OK";
+        initial.user_prompt = Some(echoed.to_string());
+        initial.turns = Some(vec![json!({
+            "id": "turn-trigger",
+            "userPrompt": echoed,
+            "userMessages": [{
+                "id": "message-trigger",
+                "text": "请只回复：TRIGGER_OK",
+                "attachments": [],
+                "trigger": {
+                    "name": "109触发器上下文验收",
+                    "triggerId": "stg_summary",
+                    "sourceType": "manual",
+                    "eventSummary": "Echo test"
+                }
+            }],
+            "startedAt": "2026-12-18T00:00:00.000Z",
+            "updatedAt": "2026-12-18T00:00:01.000Z",
+            "status": "completed"
+        })]);
+
+        let saved = runtime.save(initial).expect("save");
+        assert_eq!(
+            saved.summary().user_prompt.as_deref(),
+            Some("请只回复：TRIGGER_OK")
+        );
     }
 
     #[test]

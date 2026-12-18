@@ -2,6 +2,7 @@ import {
   aiSessionLastUserMessageAt,
   aiSessionStableSortKey,
   aiSessionStatusGroup,
+  aiSessionTurnDisplayPrompt,
   compareAiSessionsByLastUserMessage,
   controlPlaneLocalFolderDisplayName,
   sortedAiSessionInboxEntries,
@@ -49,13 +50,13 @@ export function inboxCardContent(session: ControlPlaneAiSessionSummary, messages
   const turns = aiSessionDisplayTurns(session);
   const lastUserMessageAt = aiSessionLastUserMessageAt(session);
   const matchingTurnIndex = lastUserMessageAt
-    ? turns.findIndex((turn) => turn.userPrompt?.trim() && turn.startedAt === lastUserMessageAt)
+    ? turns.findIndex((turn) => aiSessionTurnDisplayPrompt(turn) && turn.startedAt === lastUserMessageAt)
     : -1;
   const selectedTurnIndex = matchingTurnIndex >= 0 ? matchingTurnIndex : Math.max(0, turns.length - 1);
   const turn = turns[selectedTurnIndex];
   const streamed = turn ? activeMobileStreamingMessage(messages, turn.id)?.receivedText.trim() || '' : '';
   return {
-    prompt: turn?.userPrompt?.trim() || session.userPrompt?.trim() || session.title?.trim() || t('sessions.untitled'),
+    prompt: aiSessionTurnDisplayPrompt(turn) || session.userPrompt?.trim() || session.title?.trim() || t('sessions.untitled'),
     response: streamed || turn?.lastMessage?.trim() || turn?.summary?.trim() || session.lastMessage?.trim() || session.summary?.trim() || t('sessions.noResponse'),
     turnCount: session.turnCount ?? turns.length,
     turnIndex: Math.max(0, turns.length - 1),

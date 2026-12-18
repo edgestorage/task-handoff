@@ -311,6 +311,14 @@ function summaryForHeartbeat(session: AiSessionStatus): AiSessionSummary {
   const lastUserTurn = [...meaningfulTurns].reverse().find((turn) => (
     turn.userPrompt?.trim() || turn.userMessages?.some((message) => message.text.trim() || message.attachments.length)
   ));
+  const retainedUserMessages = lastUserTurn?.userMessages || [];
+  const retainedUserPrompt = retainedUserMessages
+    .map((message) => message.text.trim())
+    .filter(Boolean)
+    .join("\n\n");
+  const triggerName = retainedUserMessages
+    .find((message) => message.trigger)?.trigger?.name?.trim() || "";
+  const userPrompt = retainedUserPrompt || triggerName || session.userPrompt?.trim() || "";
   return {
     id: session.id,
     agent: session.agent,
@@ -330,7 +338,7 @@ function summaryForHeartbeat(session: AiSessionStatus): AiSessionSummary {
     ...(session.pinned === true ? { pinned: true } : {}),
     cwd: session.cwd ? compact(session.cwd, 512) : undefined,
     cwdFolderId: session.cwdFolderId,
-    userPrompt: session.userPrompt ? compact(session.userPrompt, 400) : undefined,
+    userPrompt: userPrompt ? compact(userPrompt, 400) : undefined,
     detailRevision: aiSessionDetailRevision(session),
     turnsRevision: aiSessionTurnsRevision(session),
     unread: session.unread,

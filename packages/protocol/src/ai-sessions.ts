@@ -757,12 +757,15 @@ export const AiSessionMessageTriggerSourceTypeSchema = z.enum([
 
 export const AiSessionMessageTriggerSchema = z.object({
   name: z.string().trim().min(1).max(AI_SESSION_MESSAGE_TRIGGER_NAME_MAX_LENGTH),
+  triggerId: z.string().optional(),
   sourceType: AiSessionMessageTriggerSourceTypeSchema,
   eventSummary: z.string().optional(),
-}).transform(({ name, sourceType, eventSummary }) => {
+}).transform(({ name, triggerId, sourceType, eventSummary }) => {
+  const id = triggerId?.trim();
   const summary = eventSummary?.trim();
   return {
     name,
+    ...(id ? { triggerId: id } : {}),
     sourceType,
     ...(summary ? { eventSummary: truncateUtf16(summary, AI_SESSION_MESSAGE_TRIGGER_EVENT_SUMMARY_MAX_LENGTH) } : {}),
   };
