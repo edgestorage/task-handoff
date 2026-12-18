@@ -180,6 +180,9 @@ export type RunCliOptions = {
     enabled?: boolean;
     spawnDetached?: (execPath: string, args: string[]) => void;
     now?: () => number;
+    cwd?: string;
+    home?: string;
+    cliVersion?: string;
   };
 };
 
@@ -211,12 +214,16 @@ export async function runCli(argv: string[], options: RunCliOptions = {}) {
   context.commandLine = argv.slice(2);
   context.output.json = !requestedTableOutput(argv);
   context.connectionProvider = instanceConnectionProvider(context);
+  const updateCheck = options.updateCheck ?? {};
   // 隐藏子进程入口：只刷新更新检查状态，不解析命令、不产生输出。
   if (argv[2] === UPDATE_CHECK_CHILD_ARG) {
-    await runUpdateCheckChild(context);
+    await runUpdateCheckChild(context, {
+      ...(updateCheck.cwd ? { cwd: updateCheck.cwd } : {}),
+      ...(updateCheck.home ? { home: updateCheck.home } : {}),
+      ...(updateCheck.cliVersion ? { cliVersion: updateCheck.cliVersion } : {}),
+    });
     return CLI_EXIT_CODES.ok;
   }
-  const updateCheck = options.updateCheck ?? {};
   const updateCheckEnabled = updateCheck.enabled === true;
   const controller = new AbortController();
   const handleProcessSignal = (signal: "SIGINT" | "SIGTERM") => {
@@ -242,6 +249,9 @@ export async function runCli(argv: string[], options: RunCliOptions = {}) {
         argv,
         ...(updateCheck.spawnDetached ? { spawnDetached: updateCheck.spawnDetached } : {}),
         ...(updateCheck.now ? { now: updateCheck.now() } : {}),
+        ...(updateCheck.cwd ? { cwd: updateCheck.cwd } : {}),
+        ...(updateCheck.home ? { home: updateCheck.home } : {}),
+        ...(updateCheck.cliVersion ? { cliVersion: updateCheck.cliVersion } : {}),
       });
     }
     context.signal = controller.signal;
@@ -266,6 +276,9 @@ export async function runCli(argv: string[], options: RunCliOptions = {}) {
       const notice = pendingUpdateNotice(context, {
         argv,
         ...(updateCheck.now ? { now: updateCheck.now() } : {}),
+        ...(updateCheck.cwd ? { cwd: updateCheck.cwd } : {}),
+        ...(updateCheck.home ? { home: updateCheck.home } : {}),
+        ...(updateCheck.cliVersion ? { cliVersion: updateCheck.cliVersion } : {}),
       });
       if (notice) context.output.warn(notice);
     }

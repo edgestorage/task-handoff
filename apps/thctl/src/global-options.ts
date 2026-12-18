@@ -7,5 +7,5 @@ export const CLI_GLOBAL_OPTIONS = [
   { flags: "--yes", description: "Skip interactive confirmation for write commands" },
   { flags: "--dry-run", description: "Print the request a write command would send without sending it" },
   { flags: "--token-stdin", description: "Read a secret (token, join token, credential) from stdin instead of a flag" },
-  { flags: "--no-update-check", description: "Skip the background CLI and skill update check" },
+  { flags: "--no-update-check", description: "Skip background CLI/skill checks and silent skill updates" },
 ] as const;

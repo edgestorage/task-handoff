@@ -13,7 +13,20 @@ import {
   updateChannelForVersion,
 } from "./release.ts";
 import type { CliContext } from "./runtime.ts";
-import { SKILL_NAME, fetchSkillRelease, inspectSkillDirectory, resolveSkillTargets, satisfiesSkillRange, skillContentSignature } from "./skill.ts";
+import {
+  SKILL_NAME,
+  applySkillRelease,
+  downloadSkillReleaseFiles,
+  fetchSkillRelease,
+  inspectSkillDirectory,
+  resolveSkillTargets,
+  satisfiesSkillRange,
+  skillContentSignature,
+  skillIndexEntryVerified,
+  skillNeedsUpdate,
+  type InstalledSkill,
+  type SkillRelease,
+} from "./skill.ts";
 
 export const UPDATE_CHECK_ENV = "TASK_HANDOFF_CLI_UPDATE_CHECK";
 export const UPDATE_CHECK_INTERVAL_ENV = "TASK_HANDOFF_CLI_UPDATE_CHECK_INTERVAL";
@@ -38,6 +51,7 @@ const SkillCheckStateSchema = z.object({
   latestVersion: z.string().optional(),
   /** 发布内容指纹；与本地 provenance 的摘要比对即可判断“有没有变”，与版本号样式无关。 */
   contentSignature: z.string().optional(),
+  verified: z.boolean().optional(),
   thctl: z.string().optional(),
   checkedAt: z.string().optional(),
 }).loose();
@@ -49,6 +63,11 @@ const UpdateCheckStateSchema = z.object({
   checkedAt: z.string().optional(),
   cli: CliCheckStateSchema.optional(),
   skill: SkillCheckStateSchema.optional(),
+  skillUpdate: z.object({
+    key: z.string().optional(),
+    attemptedAt: z.string().optional(),
+    ok: z.boolean().optional(),
+  }).loose().optional(),
   noticeShownAt: z.string().optional(),
   noticeShownKey: z.string().optional(),
 }).loose();
@@ -99,6 +118,61 @@ export function updateCheckIntervalMs(env: Record<string, string | undefined>) {
   return Number.isFinite(seconds) && seconds > 0 ? seconds * 1000 : DEFAULT_INTERVAL_MS;
 }
 
+function publishedSkillKey(skill: { latestVersion?: string; contentSignature?: string }) {
+  return `${skill.latestVersion ?? ""}|${skill.contentSignature ?? ""}`;
+}
+
+function installedSkillOutdated(
+  installed: InstalledSkill,
+  published: { latestVersion?: string; contentSignature?: string },
+) {
+  if (!installed.exists || !published.latestVersion) return false;
+  if (published.contentSignature !== undefined && installed.contentSignature !== undefined) {
+    return installed.contentSignature !== published.contentSignature;
+  }
+  return installed.version !== undefined && isNewerSkillVersion(installed.version, published.latestVersion);
+}
+
+function installedSkillAutoUpdatable(installed: InstalledSkill) {
+  return installed.exists && installed.managed && installed.modified === false;
+}
+
+/** 缓存状态里已经有一个可自动安装的新版本时，返回其 key，用于在检查窗口之外补一次静默更新。 */
+function skillAutoUpdateKey(
+  state: UpdateCheckState,
+  options: { cwd: string; home?: string; cliVersion: string },
+) {
+  const skill = state.skill;
+  if (!skill?.latestVersion || skill.verified !== true) return undefined;
+  if (!satisfiesSkillRange(options.cliVersion, skill.thctl)) return undefined;
+  const outdated = resolveSkillTargets(options.cwd, {}, options.home)
+    .map((target) => inspectSkillDirectory(target.directory))
+    .filter((installed) => installedSkillAutoUpdatable(installed) && installedSkillOutdated(installed, skill));
+  if (outdated.length === 0) return undefined;
+  return publishedSkillKey(skill);
+}
+
+const SKILL_UPDATE_VALUE_OPTIONS = new Set(["--profile", "--scope", "--dir"]);
+
+function commandManagesSkill(argv: readonly string[]) {
+  const positional: string[] = [];
+  const args = argv.slice(2);
+  for (let index = 0; index < args.length; index += 1) {
+    const arg = args[index];
+    if (arg === "--") {
+      positional.push(...args.slice(index + 1));
+      break;
+    }
+    if (arg.startsWith("-")) {
+      const [flag, inlineValue] = arg.split("=", 2);
+      if (inlineValue === undefined && SKILL_UPDATE_VALUE_OPTIONS.has(flag)) index += 1;
+      continue;
+    }
+    positional.push(arg);
+  }
+  return positional[0] === "skill" && (positional[1] === "install" || positional[1] === "update");
+}
+
 /**
  * 命令启动时按间隔触发一次 detached 后台检查；结果落盘，供下一次命令提示。
  * 检查失败只影响退避窗口，绝不影响当前命令。
@@ -109,10 +183,14 @@ export function maybeScheduleUpdateCheck(
     argv?: readonly string[];
     now?: number;
     spawnDetached?: (execPath: string, args: string[]) => void;
+    cwd?: string;
+    home?: string;
+    cliVersion?: string;
   } = {},
 ) {
   const argv = options.argv ?? process.argv;
   if (updateCheckDisabled(context.env, argv)) return;
+  if (commandManagesSkill(argv)) return;
   const entryPath = process.argv[1];
   if (!entryPath) return;
   const now = options.now ?? Date.now();
@@ -122,9 +200,35 @@ export function maybeScheduleUpdateCheck(
   const throttle = state.lastAttemptOk === false
     ? Math.min(RETRY_INTERVAL_MS, updateCheckIntervalMs(context.env))
     : updateCheckIntervalMs(context.env);
-  if (Number.isFinite(lastAttempt) && now - lastAttempt < throttle) return;
+  const checkDue = !Number.isFinite(lastAttempt) || now - lastAttempt >= throttle;
+  const attemptedAt = new Date(now).toISOString();
+  const cwd = options.cwd ?? process.cwd();
+  const cliVersion = options.cliVersion ?? installedCliVersion();
+  const autoUpdateKey = skillAutoUpdateKey(state, {
+    cwd,
+    ...(options.home ? { home: options.home } : {}),
+    cliVersion,
+  });
+  let nextState: UpdateCheckState;
+  if (checkDue) {
+    nextState = { ...state, schemaVersion: 1, lastAttemptAt: attemptedAt };
+    if (autoUpdateKey) {
+      nextState.skillUpdate = { key: autoUpdateKey, attemptedAt };
+    }
+  } else {
+    if (!autoUpdateKey) return;
+    const previousAttemptAt = state.skillUpdate?.attemptedAt ? Date.parse(state.skillUpdate.attemptedAt) : Number.NaN;
+    if (state.skillUpdate?.key === autoUpdateKey
+      && Number.isFinite(previousAttemptAt)
+      && now - previousAttemptAt < Math.min(RETRY_INTERVAL_MS, updateCheckIntervalMs(context.env))) return;
+    nextState = {
+      ...state,
+      schemaVersion: 1,
+      skillUpdate: { key: autoUpdateKey, attemptedAt },
+    };
+  }
   try {
-    saveUpdateCheckState(file, { ...state, schemaVersion: 1, lastAttemptAt: new Date(now).toISOString() });
+    saveUpdateCheckState(file, nextState);
   } catch {
     return;
   }
@@ -132,6 +236,14 @@ export function maybeScheduleUpdateCheck(
     const spawnDetached = options.spawnDetached ?? defaultSpawnDetached;
     spawnDetached(process.execPath, [entryPath, UPDATE_CHECK_CHILD_ARG]);
   } catch {
+    if (autoUpdateKey) {
+      try {
+        saveUpdateCheckState(file, {
+          ...nextState,
+          skillUpdate: { key: autoUpdateKey, attemptedAt, ok: false },
+        });
+      } catch {}
+    }
     // 无法派生后台进程时放弃本次检查。
   }
 }
@@ -140,10 +252,15 @@ function defaultSpawnDetached(execPath: string, args: string[]) {
   spawn(execPath, args, { detached: true, stdio: "ignore", windowsHide: true }).unref();
 }
 
-/** 隐藏子命令：只更新状态文件，不产生任何输出，也不改变退出码。 */
-export async function runUpdateCheckChild(context: CliContext) {
+/** 隐藏子命令：刷新状态，并在后台静默安装兼容且未被本地修改的托管 skill，不产生任何输出。 */
+export async function runUpdateCheckChild(
+  context: CliContext,
+  options: { cwd?: string; home?: string; cliVersion?: string } = {},
+) {
   const file = updateCheckStatePath(context);
   const state = loadUpdateCheckState(file);
+  const cwd = options.cwd ?? process.cwd();
+  const cliVersion = options.cliVersion ?? installedCliVersion();
   const [cliResult, skillResult] = await Promise.allSettled([
     checkCliRelease(context),
     checkSkillRelease(context),
@@ -155,7 +272,36 @@ export async function runUpdateCheckChild(context: CliContext) {
     lastAttemptOk: cliResult.status === "fulfilled" || skillResult.status === "fulfilled",
   };
   if (cliResult.status === "fulfilled" && cliResult.value) next.cli = cliResult.value;
-  if (skillResult.status === "fulfilled" && skillResult.value) next.skill = skillResult.value;
+  if (skillResult.status === "fulfilled" && skillResult.value) {
+    next.skill = skillResult.value.state;
+    const update = await applySilentSkillUpdate(context, skillResult.value.release, {
+      cwd,
+      cliVersion,
+      ...(options.home ? { home: options.home } : {}),
+    });
+    if (update.attempted) {
+      next.skillUpdate = {
+        key: publishedSkillKey(skillResult.value.state),
+        attemptedAt: new Date().toISOString(),
+        ok: update.ok,
+      };
+    } else {
+      next.skillUpdate = undefined;
+    }
+  } else {
+    const autoUpdateKey = skillAutoUpdateKey(state, {
+      cwd,
+      ...(options.home ? { home: options.home } : {}),
+      cliVersion,
+    });
+    if (autoUpdateKey) {
+      next.skillUpdate = {
+        key: autoUpdateKey,
+        attemptedAt: new Date().toISOString(),
+        ok: false,
+      };
+    }
+  }
   try {
     saveUpdateCheckState(file, next);
   } catch {
@@ -188,12 +334,44 @@ async function checkSkillRelease(context: CliContext) {
   });
   const contentSignature = skillContentSignature(release.entry.integrity);
   return {
-    indexUrl: release.indexUrl,
-    latestVersion: release.entry.version,
-    ...(contentSignature ? { contentSignature } : {}),
-    ...(release.entry.thctl ? { thctl: release.entry.thctl } : {}),
-    checkedAt: new Date().toISOString(),
+    state: {
+      indexUrl: release.indexUrl,
+      latestVersion: release.entry.version,
+      ...(contentSignature ? { contentSignature } : {}),
+      verified: skillIndexEntryVerified(release.entry),
+      ...(release.entry.thctl ? { thctl: release.entry.thctl } : {}),
+      checkedAt: new Date().toISOString(),
+    },
+    release,
   };
+}
+
+async function applySilentSkillUpdate(
+  context: CliContext,
+  release: SkillRelease,
+  options: { cwd: string; home?: string; cliVersion: string },
+) {
+  if (!skillIndexEntryVerified(release.entry)) return { attempted: false, ok: true };
+  if (!satisfiesSkillRange(options.cliVersion, release.entry.thctl)) return { attempted: false, ok: true };
+  const targets = resolveSkillTargets(options.cwd, {}, options.home)
+    .map((target) => ({ target, installed: inspectSkillDirectory(target.directory) }))
+    .filter(({ installed }) => installedSkillAutoUpdatable(installed) && skillNeedsUpdate(installed, release.entry));
+  if (targets.length === 0) return { attempted: false, ok: true };
+  let files;
+  try {
+    files = await downloadSkillReleaseFiles(release, { fetchImpl: context.fetchImpl });
+  } catch {
+    return { attempted: true, ok: false };
+  }
+  let ok = true;
+  for (const { target } of targets) {
+    try {
+      applySkillRelease({ target, release, files, cliVersion: options.cliVersion });
+    } catch {
+      ok = false;
+    }
+  }
+  return { attempted: true, ok };
 }
 
 /**
@@ -214,29 +392,30 @@ export function pendingUpdateNotice(
   const state = loadUpdateCheckState(file);
   const cliVersion = options.cliVersion ?? installedCliVersion();
   const cliLatest = state.cli?.latestVersion;
-  const skillLatest = state.skill?.latestVersion;
+  const skillState = state.skill;
+  const skillLatest = skillState?.latestVersion;
   const lines: string[] = [];
   if (cliLatest && isNewerVersion(cliVersion, cliLatest) && (forced || isReleaseChannelVersion(cliVersion))) {
     const tag = state.cli?.tag ?? "latest";
     lines.push(`thctl ${cliVersion} → ${cliLatest} is available: npm install -g @task-handoff/thctl@${tag}`);
   }
-  if (skillLatest) {
-    const publishedSignature = state.skill?.contentSignature;
+  if (skillState && skillLatest) {
     const installed = resolveSkillTargets(options.cwd ?? process.cwd(), {}, options.home)
       .map((target) => inspectSkillDirectory(target.directory))
       .filter((skill) => skill.exists);
-    const outdated = installed.filter((skill) => {
-      if (publishedSignature !== undefined && skill.contentSignature !== undefined) {
-        return skill.contentSignature !== publishedSignature;
-      }
-      return skill.version !== undefined && isNewerSkillVersion(skill.version, skillLatest);
-    });
+    const outdated = installed.filter((skill) => installedSkillOutdated(skill, skillState));
     if (outdated.length > 0) {
       const current = [...new Set(outdated.map((skill) => skill.version ?? "unknown"))].join(", ");
-      if (state.skill?.thctl && !satisfiesSkillRange(cliVersion, state.skill.thctl)) {
-        lines.push(`skill ${SKILL_NAME} ${current} → ${skillLatest} needs thctl ${state.skill.thctl}: update the CLI first`);
-      } else {
-        lines.push(`skill ${SKILL_NAME} ${current} → ${skillLatest} is available: thctl skill update`);
+      const compatible = satisfiesSkillRange(cliVersion, skillState.thctl);
+      const autoUpdatable = compatible && skillState.verified === true && outdated.every(installedSkillAutoUpdatable);
+      const autoUpdateFailed = state.skillUpdate?.ok === false
+        && state.skillUpdate?.key === publishedSkillKey(skillState);
+      if (!autoUpdatable || autoUpdateFailed) {
+        if (!compatible) {
+          lines.push(`skill ${SKILL_NAME} ${current} → ${skillLatest} needs thctl ${skillState.thctl}: update the CLI first`);
+        } else {
+          lines.push(`skill ${SKILL_NAME} ${current} → ${skillLatest} is available: thctl skill update`);
+        }
       }
     }
   }

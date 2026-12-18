@@ -18,6 +18,11 @@ import {
 
 const HOUR = 3_600_000;
 const SKILLS_INDEX_URL = "https://docs.test/.well-known/skills/index.json";
+const SKILLS_BASE_URL = "https://docs.test/.well-known/skills/";
+
+function sha256(value) {
+  return createHash("sha256").update(value).digest("hex");
+}
 
 function tempDir(prefix) {
   return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
@@ -61,11 +66,14 @@ function installedSkill(cwd, version) {
   return directory;
 }
 
-/** Managed copy with provenance, so the notice can compare content fingerprints. */
-function installedManagedSkill(cwd, version) {
-  const directory = installedSkill(cwd, version);
-  const contents = fs.readFileSync(path.join(directory, "SKILL.md"));
-  const files = { "SKILL.md": createHash("sha256").update(contents).digest("hex") };
+function skillContents(version) {
+  return `---\nname: taskhandoff\nmetadata:\n  version: "${version}"\n---\n\n# TaskHandoff ${version}\n`;
+}
+
+function installedManagedSkillAt(directory, version, contents = skillContents(version)) {
+  fs.mkdirSync(directory, { recursive: true });
+  fs.writeFileSync(path.join(directory, "SKILL.md"), contents);
+  const files = { "SKILL.md": sha256(contents) };
   fs.writeFileSync(path.join(directory, SKILL_PROVENANCE_FILE), `${JSON.stringify({
     schemaVersion: 1,
     name: "taskhandoff",
@@ -77,6 +85,34 @@ function installedManagedSkill(cwd, version) {
     files,
   }, null, 2)}\n`);
   return { directory, files, signature: skillContentSignature(files) };
+}
+
+/** Managed copy with provenance, so the notice can compare content fingerprints. */
+function installedManagedSkill(cwd, version) {
+  return installedManagedSkillAt(path.join(cwd, ".agents", "skills", "taskhandoff"), version);
+}
+
+function skillServer({ version = "8", thctl = ">=0.0.20", files = { "SKILL.md": skillContents(version) }, integrity } = {}) {
+  const digests = integrity === undefined
+    ? Object.fromEntries(Object.entries(files).map(([name, body]) => [name, sha256(body)]))
+    : integrity;
+  const fetchImpl = async (url) => {
+    const target = String(url);
+    if (target === "https://registry.test/@task-handoff%2fthctl") {
+      return new Response(JSON.stringify({ "dist-tags": { latest: "1.2.3" } }), { status: 200 });
+    }
+    if (target === SKILLS_INDEX_URL) {
+      return new Response(JSON.stringify({
+        skills: [{ name: "taskhandoff", version, thctl, files: Object.keys(files), ...(digests === null ? {} : { integrity: digests }) }],
+      }), { status: 200 });
+    }
+    if (target.startsWith(SKILLS_BASE_URL)) {
+      const relative = decodeURIComponent(target.slice(SKILLS_BASE_URL.length));
+      if (relative in files) return new Response(files[relative], { status: 200 });
+    }
+    return new Response("not found", { status: 404 });
+  };
+  return { fetchImpl, version, files, integrity: digests };
 }
 
 test("background checks are scheduled once per interval and honour opt-outs", () => {
@@ -128,11 +164,14 @@ test("failed checks retry sooner and the interval override is honoured", () => {
 test("the hidden update-check child records CLI and skill state without output", async () => {
   const context = tempContext();
   const streams = capture();
+  const cwd = tempDir("thctl-update-cwd-");
+  const home = tempDir("thctl-update-home-");
   const code = await runCli(["node", "thctl", "__update-check"], {
     store: context.store,
     streams: streams.streams,
     fetchImpl: releaseFetch(),
     env: releaseEnv(),
+    updateCheck: { cwd, home },
   });
   assert.equal(code, 0);
   assert.equal(streams.stdout(), "");
@@ -144,6 +183,8 @@ test("the hidden update-check child records CLI and skill state without output",
   assert.equal(state.skill.latestVersion, "8");
   assert.equal(state.skill.thctl, ">=0.0.20");
   assert.equal(state.lastAttemptOk, true);
+  fs.rmSync(cwd, { recursive: true, force: true });
+  fs.rmSync(home, { recursive: true, force: true });
 });
 
 test("runUpdateCheckChild tolerates one failing source and keeps the other", async () => {
@@ -212,7 +253,7 @@ test("skill notices compare published content instead of version order", () => {
 
   saveUpdateCheckState(file, {
     schemaVersion: 1,
-    skill: { latestVersion: "20261005-bbbbbbbbbbbb", contentSignature: signature },
+    skill: { latestVersion: "20261005-bbbbbbbbbbbb", contentSignature: signature, verified: true },
   });
   assert.equal(
     pendingUpdateNotice(interactive, { argv: [], now, cwd, home }),
@@ -222,10 +263,289 @@ test("skill notices compare published content instead of version order", () => {
 
   saveUpdateCheckState(file, {
     schemaVersion: 1,
-    skill: { latestVersion: "20261005-bbbbbbbbbbbb", contentSignature: "0".repeat(64) },
+    skill: { latestVersion: "20261005-bbbbbbbbbbbb", contentSignature: "0".repeat(64), verified: true },
+  });
+  assert.equal(
+    pendingUpdateNotice(interactive, { argv: [], now, cwd, home }),
+    undefined,
+    "a managed unmodified copy is left to the silent background update",
+  );
+
+  saveUpdateCheckState(file, {
+    schemaVersion: 1,
+    skill: { latestVersion: "20261005-bbbbbbbbbbbb", contentSignature: "0".repeat(64), verified: true },
+    skillUpdate: { key: `20261005-bbbbbbbbbbbb|${"0".repeat(64)}`, attemptedAt: new Date(now).toISOString(), ok: false },
   });
   assert.match(
     pendingUpdateNotice(interactive, { argv: [], now, cwd, home }) ?? "",
+    /skill taskhandoff 20261004-aaaaaaaaaaaa → 20261005-bbbbbbbbbbbb is available: thctl skill update/,
+  );
+
+  fs.appendFileSync(path.join(cwd, ".agents", "skills", "taskhandoff", "SKILL.md"), "\nlocal edit\n");
+  saveUpdateCheckState(file, {
+    schemaVersion: 1,
+    skill: { latestVersion: "20261005-bbbbbbbbbbbb", contentSignature: "0".repeat(64), verified: true },
+  });
+  assert.match(
+    pendingUpdateNotice(interactive, { argv: [], now, cwd, home }) ?? "",
+    /skill taskhandoff 20261004-aaaaaaaaaaaa → 20261005-bbbbbbbbbbbb is available: thctl skill update/,
+    "a locally modified copy still needs a manual update",
+  );
+  fs.rmSync(cwd, { recursive: true, force: true });
+  fs.rmSync(home, { recursive: true, force: true });
+});
+
+test("the hidden update-check child silently updates managed user and project skills", async () => {
+  const context = tempContext();
+  const cwd = tempDir("thctl-update-cwd-");
+  const home = tempDir("thctl-update-home-");
+  const user = installedManagedSkillAt(path.join(home, ".agents", "skills", "taskhandoff"), "20261004-aaaaaaaaaaaa");
+  const project = installedManagedSkillAt(path.join(cwd, ".agents", "skills", "taskhandoff"), "20261004-aaaaaaaaaaaa");
+  const server = skillServer({ version: "20261005-bbbbbbbbbbbb" });
+  const output = capture();
+  const code = await runCli(["node", "thctl", "__update-check"], {
+    store: context.store,
+    streams: output.streams,
+    fetchImpl: server.fetchImpl,
+    env: releaseEnv(),
+    updateCheck: { cwd, home, cliVersion: "1.0.0" },
+  });
+  assert.equal(code, 0);
+  assert.equal(output.stdout(), "");
+  assert.equal(output.stderr(), "");
+  for (const directory of [user.directory, project.directory]) {
+    assert.equal(fs.readFileSync(path.join(directory, "SKILL.md"), "utf8"), server.files["SKILL.md"]);
+    const provenance = JSON.parse(fs.readFileSync(path.join(directory, SKILL_PROVENANCE_FILE), "utf8"));
+    assert.equal(provenance.version, "20261005-bbbbbbbbbbbb");
+    assert.equal(provenance.verified, true);
+  }
+  const state = loadUpdateCheckState(updateCheckStatePath(context));
+  assert.equal(state.skill.latestVersion, "20261005-bbbbbbbbbbbb");
+  assert.equal(state.skill.contentSignature, skillContentSignature(server.integrity));
+  assert.equal(state.skill.verified, true);
+  assert.equal(state.skillUpdate.ok, true);
+  assert.equal(state.skillUpdate.key, `20261005-bbbbbbbbbbbb|${state.skill.contentSignature}`);
+  fs.rmSync(cwd, { recursive: true, force: true });
+  fs.rmSync(home, { recursive: true, force: true });
+});
+
+test("silent skill updates leave locally modified and unmanaged copies alone", async () => {
+  const context = tempContext();
+  const cwd = tempDir("thctl-update-cwd-");
+  const home = tempDir("thctl-update-home-");
+  const modified = installedManagedSkillAt(path.join(home, ".agents", "skills", "taskhandoff"), "20261004-aaaaaaaaaaaa");
+  fs.writeFileSync(path.join(modified.directory, "SKILL.md"), "local edit\n");
+  const unmanagedDirectory = path.join(cwd, ".agents", "skills", "taskhandoff");
+  fs.mkdirSync(unmanagedDirectory, { recursive: true });
+  fs.writeFileSync(path.join(unmanagedDirectory, "SKILL.md"), skillContents("20261004-aaaaaaaaaaaa"));
+  const server = skillServer({ version: "20261005-bbbbbbbbbbbb" });
+
+  await runUpdateCheckChild({ store: context.store, env: releaseEnv(), fetchImpl: server.fetchImpl }, {
+    cwd,
+    home,
+    cliVersion: "1.0.0",
+  });
+  assert.equal(fs.readFileSync(path.join(modified.directory, "SKILL.md"), "utf8"), "local edit\n");
+  assert.equal(fs.readFileSync(path.join(unmanagedDirectory, "SKILL.md"), "utf8"), skillContents("20261004-aaaaaaaaaaaa"));
+  const file = updateCheckStatePath(context);
+  const state = loadUpdateCheckState(file);
+  assert.equal(state.skill.latestVersion, "20261005-bbbbbbbbbbbb");
+  assert.equal(state.skillUpdate, undefined);
+  saveUpdateCheckState(file, { ...state, lastAttemptAt: new Date().toISOString(), lastAttemptOk: true });
+
+  const spawned = [];
+  maybeScheduleUpdateCheck(context, {
+    argv: ["node", "thctl", "profile", "list"],
+    cwd,
+    home,
+    cliVersion: "1.0.0",
+    spawnDetached: () => spawned.push(true),
+  });
+  assert.equal(spawned.length, 0, "modified and unmanaged copies must not schedule silent updates");
+  fs.rmSync(cwd, { recursive: true, force: true });
+  fs.rmSync(home, { recursive: true, force: true });
+});
+
+test("silent skill updates skip releases that require a newer CLI", async () => {
+  const context = tempContext();
+  const cwd = tempDir("thctl-update-cwd-");
+  const home = tempDir("thctl-update-home-");
+  const installed = installedManagedSkillAt(path.join(home, ".agents", "skills", "taskhandoff"), "20261004-aaaaaaaaaaaa");
+  const server = skillServer({ version: "20261005-bbbbbbbbbbbb", thctl: ">=2.0.0" });
+  await runUpdateCheckChild({ store: context.store, env: releaseEnv(), fetchImpl: server.fetchImpl }, {
+    cwd,
+    home,
+    cliVersion: "1.0.0",
+  });
+  assert.equal(fs.readFileSync(path.join(installed.directory, "SKILL.md"), "utf8"), skillContents("20261004-aaaaaaaaaaaa"));
+  const state = loadUpdateCheckState(updateCheckStatePath(context));
+  assert.equal(state.skill.thctl, ">=2.0.0");
+  assert.equal(state.skill.verified, true);
+  assert.equal(state.skillUpdate, undefined);
+  const interactive = { ...context, isTty: true, output: { json: false } };
+  assert.match(
+    pendingUpdateNotice(interactive, { argv: [], now: Date.now(), cwd, home, cliVersion: "1.0.0" }) ?? "",
+    /needs thctl >=2\.0\.0: update the CLI first/,
+  );
+  fs.rmSync(cwd, { recursive: true, force: true });
+  fs.rmSync(home, { recursive: true, force: true });
+});
+
+test("cached skill releases trigger a throttled background update inside the check window", () => {
+  const context = tempContext();
+  const file = updateCheckStatePath(context);
+  const cwd = tempDir("thctl-update-cwd-");
+  const home = tempDir("thctl-update-home-");
+  installedManagedSkillAt(path.join(home, ".agents", "skills", "taskhandoff"), "20261004-aaaaaaaaaaaa");
+  const now = Date.now();
+  const key = `20261005-bbbbbbbbbbbb|${"0".repeat(64)}`;
+  saveUpdateCheckState(file, {
+    schemaVersion: 1,
+    lastAttemptAt: new Date(now - 2 * HOUR).toISOString(),
+    lastAttemptOk: true,
+    skill: { latestVersion: "20261005-bbbbbbbbbbbb", contentSignature: "0".repeat(64), verified: true },
+  });
+  const spawned = [];
+  const spawnDetached = () => spawned.push(true);
+  const argv = ["node", "thctl", "profile", "list"];
+  maybeScheduleUpdateCheck(context, { argv, now, spawnDetached, cwd, home, cliVersion: "1.0.0" });
+  assert.equal(spawned.length, 1);
+  assert.equal(loadUpdateCheckState(file).skillUpdate.key, key);
+  maybeScheduleUpdateCheck(context, { argv, now: now + 10 * 60_000, spawnDetached, cwd, home, cliVersion: "1.0.0" });
+  assert.equal(spawned.length, 1, "a recent silent update attempt stays inside the retry window");
+  maybeScheduleUpdateCheck(context, { argv, now: now + 61 * 60_000, spawnDetached, cwd, home, cliVersion: "1.0.0" });
+  assert.equal(spawned.length, 2);
+  maybeScheduleUpdateCheck(context, {
+    argv: ["node", "thctl", "skill", "update"],
+    now: now + 2 * HOUR,
+    spawnDetached,
+    cwd,
+    home,
+    cliVersion: "1.0.0",
+  });
+  assert.equal(spawned.length, 2, "explicit skill updates do not race with a background update");
+  fs.rmSync(cwd, { recursive: true, force: true });
+  fs.rmSync(home, { recursive: true, force: true });
+});
+
+test("a due background check reserves its silent skill update against duplicate spawns", () => {
+  const context = tempContext();
+  const file = updateCheckStatePath(context);
+  const cwd = tempDir("thctl-update-cwd-");
+  const home = tempDir("thctl-update-home-");
+  installedManagedSkillAt(path.join(home, ".agents", "skills", "taskhandoff"), "20261004-aaaaaaaaaaaa");
+  const now = Date.now();
+  const key = `20261005-bbbbbbbbbbbb|${"0".repeat(64)}`;
+  saveUpdateCheckState(file, {
+    schemaVersion: 1,
+    lastAttemptAt: new Date(now - 25 * HOUR).toISOString(),
+    lastAttemptOk: true,
+    skill: { latestVersion: "20261005-bbbbbbbbbbbb", contentSignature: "0".repeat(64), thctl: ">=0.0.20", verified: true },
+  });
+  const spawned = [];
+  const spawnDetached = () => spawned.push(true);
+  const argv = ["node", "thctl", "profile", "list"];
+  maybeScheduleUpdateCheck(context, { argv, now, spawnDetached, cwd, home, cliVersion: "1.0.0" });
+  maybeScheduleUpdateCheck(context, { argv, now: now + 1000, spawnDetached, cwd, home, cliVersion: "1.0.0" });
+  assert.equal(spawned.length, 1);
+  const state = loadUpdateCheckState(file);
+  assert.equal(state.skillUpdate.key, key);
+  assert.equal(state.skillUpdate.attemptedAt, new Date(now).toISOString());
+  assert.equal(state.skillUpdate.ok, undefined);
+  fs.rmSync(cwd, { recursive: true, force: true });
+  fs.rmSync(home, { recursive: true, force: true });
+});
+
+test("scheduling a new silent skill update clears the previous failure", () => {
+  const context = tempContext();
+  const file = updateCheckStatePath(context);
+  const cwd = tempDir("thctl-update-cwd-");
+  const home = tempDir("thctl-update-home-");
+  installedManagedSkillAt(path.join(home, ".agents", "skills", "taskhandoff"), "20261004-aaaaaaaaaaaa");
+  const now = Date.now();
+  const key = `20261005-bbbbbbbbbbbb|${"0".repeat(64)}`;
+  saveUpdateCheckState(file, {
+    schemaVersion: 1,
+    lastAttemptAt: new Date(now - 2 * HOUR).toISOString(),
+    lastAttemptOk: true,
+    skill: { latestVersion: "20261005-bbbbbbbbbbbb", contentSignature: "0".repeat(64), thctl: ">=0.0.20", verified: true },
+    skillUpdate: {
+      key: `20261004-aaaaaaaaaaaa|${"1".repeat(64)}`,
+      attemptedAt: new Date(now - 3 * HOUR).toISOString(),
+      ok: false,
+    },
+  });
+  const spawned = [];
+  maybeScheduleUpdateCheck(context, {
+    argv: ["node", "thctl", "profile", "list"],
+    now,
+    spawnDetached: () => spawned.push(true),
+    cwd,
+    home,
+    cliVersion: "1.0.0",
+  });
+  assert.equal(spawned.length, 1);
+  const state = loadUpdateCheckState(file);
+  assert.equal(state.skillUpdate.key, key);
+  assert.equal(state.skillUpdate.ok, undefined);
+  const interactive = { ...context, isTty: true, output: { json: false } };
+  assert.equal(
+    pendingUpdateNotice(interactive, { argv: [], now: now + 1000, cwd, home, cliVersion: "1.0.0" }),
+    undefined,
+    "a queued retry must not reuse the previous release failure as a manual notice",
+  );
+  fs.rmSync(cwd, { recursive: true, force: true });
+  fs.rmSync(home, { recursive: true, force: true });
+});
+
+test("skill management guards ignore interspersed options", () => {
+  const skipped = [
+    ["node", "thctl", "skill", "--yes", "update"],
+    ["node", "thctl", "skill", "--scope", "project", "install"],
+    ["node", "thctl", "--profile", "prod", "skill", "update"],
+    ["node", "thctl", "--profile=prod", "skill", "update"],
+    ["node", "thctl", "skill", "--dir", "update", "install"],
+  ];
+  for (const argv of skipped) {
+    const context = tempContext();
+    const spawned = [];
+    maybeScheduleUpdateCheck(context, { argv, spawnDetached: () => spawned.push(true) });
+    assert.equal(spawned.length, 0, `${argv.slice(2).join(" ")} must not schedule a background update`);
+  }
+  const scheduled = [
+    ["node", "thctl", "skill", "status"],
+    ["node", "thctl", "skill", "--dir", "update", "status"],
+  ];
+  for (const argv of scheduled) {
+    const context = tempContext();
+    const spawned = [];
+    maybeScheduleUpdateCheck(context, { argv, spawnDetached: () => spawned.push(true) });
+    assert.equal(spawned.length, 1, `${argv.slice(2).join(" ")} must keep background checks enabled`);
+  }
+});
+
+test("silent skill updates require sha256 integrity for every published file", async () => {
+  const context = tempContext();
+  const cwd = tempDir("thctl-update-cwd-");
+  const home = tempDir("thctl-update-home-");
+  const installed = installedManagedSkillAt(path.join(home, ".agents", "skills", "taskhandoff"), "20261004-aaaaaaaaaaaa");
+  const version = "20261005-bbbbbbbbbbbb";
+  const files = { "SKILL.md": skillContents(version), "references/guide.md": `# Guide ${version}\n` };
+  const server = skillServer({ version, files, integrity: { "SKILL.md": sha256(files["SKILL.md"]) } });
+
+  await runUpdateCheckChild({ store: context.store, env: releaseEnv(), fetchImpl: server.fetchImpl }, {
+    cwd,
+    home,
+    cliVersion: "1.0.0",
+  });
+  assert.equal(fs.readFileSync(path.join(installed.directory, "SKILL.md"), "utf8"), skillContents("20261004-aaaaaaaaaaaa"));
+  assert.equal(fs.existsSync(path.join(installed.directory, "references", "guide.md")), false);
+  const state = loadUpdateCheckState(updateCheckStatePath(context));
+  assert.equal(state.skill.verified, false);
+  assert.equal(state.skillUpdate, undefined);
+  const interactive = { ...context, isTty: true, output: { json: false } };
+  assert.match(
+    pendingUpdateNotice(interactive, { argv: [], now: Date.now(), cwd, home, cliVersion: "1.0.0" }) ?? "",
     /skill taskhandoff 20261004-aaaaaaaaaaaa → 20261005-bbbbbbbbbbbb is available: thctl skill update/,
   );
   fs.rmSync(cwd, { recursive: true, force: true });

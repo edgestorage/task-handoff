@@ -330,6 +330,16 @@ export function skillContentSignature(digests: Record<string, string> | undefine
   return createHash("sha256").update(entries.map(([relativePath, digest]) => `${relativePath}:${digest}`).join("\n")).digest("hex");
 }
 
+export function skillIndexEntryVerified(entry: SkillIndexEntry) {
+  if (!entry.integrity) return false;
+  return entry.files.every((file) => {
+    const expected = entry.integrity?.[file];
+    if (expected === undefined) return false;
+    const normalized = expected.trim().toLowerCase().replace(/^sha256:/, "");
+    return /^[a-f0-9]{64}$/.test(normalized);
+  });
+}
+
 /**
  * 是否需要更新。优先比对发布内容指纹：索引声明了 `integrity` 且本地有 provenance 时，
  * 指纹不同就更新，因此版本号可以是日期、哈希等任意样式。
@@ -412,7 +422,10 @@ export function applySkillRelease(options: {
     try {
       fs.renameSync(temporary, target.directory);
     } catch (error) {
-      if (fs.existsSync(backup) && !fs.existsSync(target.directory)) fs.renameSync(backup, target.directory);
+      if (fs.existsSync(backup)) {
+        if (fs.existsSync(target.directory)) fs.rmSync(backup, { recursive: true, force: true });
+        else fs.renameSync(backup, target.directory);
+      }
       throw error;
     }
     fs.rmSync(backup, { recursive: true, force: true });

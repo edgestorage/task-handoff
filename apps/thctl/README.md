@@ -172,8 +172,8 @@ thctl node settings model-relay set <nodeId> --config '{"enabled":true,"imagePru
 - `thctl skill install|update` 从文档站索引（默认 `https://docs.thandoff.com/.well-known/skills/index.json`，可用 `TASK_HANDOFF_SKILLS_INDEX_URL` 覆盖）下载 skill，按索引里的 sha256 校验每个文件，原子替换目录，并写入 `.thandoff-skill.json` 记录版本、来源与每个文件的摘要；本地修改过的副本在 `skill update` 时报冲突（退出码 8），需要 `--force` 才替换。
 - 是否需要更新按**内容**判断：把索引 `integrity` 里的文件摘要与本机 provenance 的摘要比对，不同就更新（`status` 显示 `update-available`）。所以版本号只是标签，可以是 `<上次改动日期>-<内容哈希>` 这类任意样式，不需要单调递增或可比大小；缺少任一侧摘要时（老索引、手工安装且没有 provenance 的副本）退回版本比较。
 - 索引可声明所需的 `thctl` semver 范围；版本过旧时安装/更新直接以退出码 14 拒绝，`thctl skill status` 显示 `cli-too-old`。旧的 `task-handoff`/`task-handoff-nodes` 目录会被识别为 `legacy-name` 并提示迁移。
-- 每次 CLI 调用最多每 24 小时派生一次后台检查（`thctl __update-check`），把最新 dist-tag 版本与 skill 索引的内容指纹写进 CLI 配置目录的 `update-check.json`；下一次交互运行时在 stderr 提示 `thctl x → y is available: npm install -g @task-handoff/thctl@latest` 或 `skill taskhandoff x → y is available: thctl skill update`。
-- 提示只出现在交互式 TTY 的 `--table` 运行；`--no-update-check` 或 `TASK_HANDOFF_CLI_UPDATE_CHECK=0` 完全关闭，`TASK_HANDOFF_CLI_UPDATE_CHECK=1` 强制提示，`TASK_HANDOFF_CLI_UPDATE_CHECK_INTERVAL`（秒）覆盖 24 小时窗口，`TASK_HANDOFF_CLI_REGISTRY` 覆盖 npm registry。检查失败一小时后重试，绝不影响当前命令的输出与退出码。
+- 每次 CLI 调用最多每 24 小时派生一次后台检查（`thctl __update-check`），把最新 dist-tag 版本与 skill 索引的内容指纹写进 CLI 配置目录的 `update-check.json`；若发布索引为所有文件提供了有效 sha256、要求的新版本与当前 CLI 兼容，后台会静默下载、校验并替换本机由 `thctl` 安装且未被本地修改的 skill（用户级与当前项目作用域），不需要确认，也不产生提示。本地修改过的副本、非 `thctl` 托管的副本、缺少完整 sha256 的发布，以及要求更新 CLI 的发布不会被静默替换，仍由 `thctl skill status` 和交互提示说明。
+- 自动更新失败后的一小时内不重复尝试；下一次交互运行时在 stderr 提示 `thctl x → y is available: npm install -g @task-handoff/thctl@latest`，或在 skill 无法自动更新时提示 `skill taskhandoff x → y is available: thctl skill update`。提示只出现在交互式 TTY 的 `--table` 运行；`--no-update-check` 或 `TASK_HANDOFF_CLI_UPDATE_CHECK=0` 完全关闭检查与静默更新，`TASK_HANDOFF_CLI_UPDATE_CHECK=1` 强制提示，`TASK_HANDOFF_CLI_UPDATE_CHECK_INTERVAL`（秒）覆盖 24 小时窗口，`TASK_HANDOFF_CLI_REGISTRY` 覆盖 npm registry。检查失败一小时后重试，绝不影响当前命令的输出与退出码。
 
 ### 能力门控
 
