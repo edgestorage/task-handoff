@@ -82,7 +82,7 @@ function successfulJob(operation: "install" | "update", requestId?: string): App
   };
 }
 
-function fixture(responses: Array<(url: string, init?: RequestInit) => unknown>) {
+function fixture(responses: Array<(url: string, init?: RequestInit) => unknown>, options: { desiredVersion?: string } = {}) {
   const calls: Array<{ url: string; init?: RequestInit }> = [];
   const fetchImpl = (async (input: string | URL | Request, init?: RequestInit) => {
     const url = String(input);
@@ -97,6 +97,7 @@ function fixture(responses: Array<(url: string, init?: RequestInit) => unknown>)
     });
   }) as typeof fetch;
   const convergence = new ThctlManagedAppConvergence({
+    ...(options.desiredVersion ? { desiredVersion: options.desiredVersion } : {}),
     resolveInstanceWeb: async () => `http://127.0.0.1:43123/`,
     fetchImpl,
     now: () => NOW,
@@ -230,6 +231,41 @@ test("an installed older version is updated to the exact managed version", async
 
   assert.equal(await convergence.converge(INSTANCE), "converged");
   assert.equal(new URL(calls[1]!.url).pathname, "/api/apps/thctl/update");
+});
+
+test("an existing 0.0.63 managed thctl converges to a newer injected release without repeating updates", async () => {
+  const targetVersion = "0.0.77";
+  const { calls, convergence } = fixture([
+    () => snapshot({
+      app: {
+        state: "installed",
+        managementSource: "recipe",
+        version: "0.0.63",
+        canInstall: false,
+        canUpdate: true,
+      },
+    }),
+    () => ({ job: successfulJob("update") }),
+    () => snapshot({
+      app: {
+        state: "installed",
+        managementSource: "recipe",
+        version: targetVersion,
+        canInstall: false,
+        canUpdate: false,
+      },
+    }),
+  ], { desiredVersion: targetVersion });
+
+  assert.equal(await convergence.converge(INSTANCE), "converged");
+  assert.deepEqual(calls.map(({ url }) => new URL(url).pathname), [
+    "/api/apps/management",
+    "/api/apps/thctl/update",
+    "/api/apps/management",
+  ]);
+  assert.equal(await convergence.converge(INSTANCE), "converged");
+  assert.equal(await convergence.converge(INSTANCE), "converged");
+  assert.equal(calls.length, 3, "a converged instance must not be updated again on later heartbeats");
 });
 
 test("platform-unsupported thctl remains a visible unsupported result", async () => {

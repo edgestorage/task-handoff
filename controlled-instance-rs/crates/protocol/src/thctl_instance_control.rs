@@ -18,7 +18,7 @@ pub const THCTL_INSTANCE_CLI_ENDPOINT_ENV: &str = "TASK_HANDOFF_THCTL_INSTANCE_E
 pub const THCTL_INSTANCE_CLI_CREDENTIAL_ENV: &str = "TASK_HANDOFF_THCTL_INSTANCE_CREDENTIAL";
 pub const THCTL_INSTANCE_CLI_CONTROL_PLANE_ENV: &str = "TASK_HANDOFF_THCTL_CONTROL_PLANE_ID";
 /// The exact package version owned by the managed app catalog.
-pub const THCTL_INSTANCE_CLI_MANAGED_VERSION: &str = "0.0.63";
+pub const THCTL_INSTANCE_CLI_MANAGED_VERSION: &str = env!("THCTL_INSTANCE_CLI_MANAGED_VERSION");
 pub const THCTL_INSTANCE_BROKER_HTTP_PATH: &str = "/api/internal/thctl-instance-http";
 pub const THCTL_INSTANCE_BROKER_WEBSOCKET_PATH: &str = "/api/internal/thctl-instance-ws";
 
@@ -475,6 +475,20 @@ pub fn decode_binary_stream_frame(
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn managed_thctl_version_matches_build_resolution() {
+        let shared: Value =
+            serde_json::from_str(include_str!("../../../../shared/managed-app-versions.json"))
+                .expect("shared managed app versions");
+        let fallback = shared["thctl"].as_str().expect("shared thctl version");
+        let expected = std::env::var("TASK_HANDOFF_THCTL_MANAGED_VERSION")
+            .ok()
+            .map(|value| value.trim().to_string())
+            .filter(|value| !value.is_empty())
+            .unwrap_or_else(|| fallback.to_string());
+        assert_eq!(THCTL_INSTANCE_CLI_MANAGED_VERSION, expected);
+    }
 
     #[test]
     fn control_messages_keep_private_and_public_discriminators() {

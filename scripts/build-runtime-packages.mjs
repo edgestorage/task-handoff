@@ -10,6 +10,7 @@ import { Command, Option } from "commander";
 import { list } from "tar";
 import { gitHelperAssets } from "./runtime-git-helper.mjs";
 import { runtimePackages, resolveControlledInstanceImplementation } from "../runtime-packages.config.mjs";
+import { resolveManagedAppVersions } from "./managed-app-versions.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const { resolveFeatureFlags } = createRequire(import.meta.url)("../shared/feature-flags.cjs");
@@ -32,6 +33,7 @@ const buildEnvironment = {
   ...process.env,
   TASK_HANDOFF_CONTROLLED_INSTANCE_IMPLEMENTATION: controlledInstanceImplementation,
 };
+resolveManagedAppVersions(buildEnvironment);
 
 function run(command, args, options = {}) {
   const result = spawnSync(command, args, { cwd: root, stdio: "inherit", env: buildEnvironment, ...options });

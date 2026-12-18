@@ -121,7 +121,7 @@ test("mobile releases bake the production cloud identity from workflow environme
 test("local desktop runtime preparation follows the controlled-instance package version", () => {
   assert.match(prepareDesktopRuntime, /path\.join\(root, "packages", "controlled-instance", "package\.json"\)/);
   assert.match(prepareDesktopRuntime, /process\.env\.TASK_HANDOFF_VERSION \|\| controlledInstancePackage\.version/);
-  assert.match(prepareDesktopRuntime, /env: \{ \.\.\.process\.env, TASK_HANDOFF_VERSION: version \}/);
+  assert.match(prepareDesktopRuntime, /TASK_HANDOFF_VERSION: version,\n\s+TASK_HANDOFF_THCTL_MANAGED_VERSION: version/);
   assert.doesNotMatch(prepareDesktopRuntime, /rootPackage\.version/);
 });
 
@@ -193,6 +193,18 @@ test("desktop builds embed one Linux-container controlled-instance artifact asse
   assert.ok(download >= 0 && download < prepare, "desktop build must download the runtime artifact before packaging");
   assert.match(workflow, /path: release\/runtime-artifacts/);
   assert.match(workflow, /run: pnpm desktop:prepare\n\s+env:\n\s+TASK_HANDOFF_VERSION: \$\{\{ steps\.version\.outputs\.value \}\}/);
+});
+
+test("desktop releases inject and verify the managed thctl version", () => {
+  assert.match(workflow, /-e TASK_HANDOFF_THCTL_MANAGED_VERSION="\$RELEASE_VERSION"/);
+  const verifications = workflow.match(
+    /- name: Verify managed thctl version matches release\n\s+shell: bash\n\s+env:\n\s+TASK_HANDOFF_THCTL_MANAGED_VERSION: \$\{\{ steps\.version\.outputs\.value \}\}\n\s+run: node scripts\/check-managed-app-versions\.mjs --expected "\$TASK_HANDOFF_THCTL_MANAGED_VERSION"/g,
+  ) || [];
+  assert.equal(
+    verifications.length,
+    3,
+    "desktop Rust, artifact, and build jobs must verify the managed thctl version with Bash",
+  );
 });
 
 test("desktop release notes present installers before generated changelog", () => {

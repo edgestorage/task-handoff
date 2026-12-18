@@ -47,6 +47,10 @@ extra_mounts=()
 if [ "$OFFLINE" = 1 ]; then
   extra_mounts=(-v "$CARGO_REGISTRY_DIR:/usr/local/cargo/registry:ro")
 fi
+managed_version_env=()
+if [ -n "${TASK_HANDOFF_THCTL_MANAGED_VERSION:-}" ]; then
+  managed_version_env+=(-e "TASK_HANDOFF_THCTL_MANAGED_VERSION=$TASK_HANDOFF_THCTL_MANAGED_VERSION")
+fi
 
 IFS=',' read -r -a REQUESTED_ARCHS <<<"$ARCHS"
 for arch in "${REQUESTED_ARCHS[@]}"; do
@@ -83,6 +87,7 @@ for arch in "${REQUESTED_ARCHS[@]}"; do
     -v "$ROOT:/workspace" \
     -v "$OUTPUT_DIR:/out" \
     ${extra_mounts[@]+"${extra_mounts[@]}"} \
+    ${managed_version_env[@]+"${managed_version_env[@]}"} \
     -w /workspace/controlled-instance-rs \
     -e CARGO_TARGET_DIR="target/linux-$arch" \
     -e CARGO_NET_OFFLINE="$CARGO_NET_OFFLINE" \

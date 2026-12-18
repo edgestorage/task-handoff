@@ -7,6 +7,7 @@ import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { runtimePackages, resolveControlledInstanceImplementation } from "./runtime-packages.config.mjs";
 import { cloudEnvironmentBuildPlugin } from "./scripts/rollup-cloud-environment.mjs";
+import { managedAppVersionsBuildPlugin } from "./scripts/rollup-managed-app-versions.mjs";
 
 const require = createRequire(import.meta.url);
 const packageJson = JSON.parse(readFileSync(new URL("./package.json", import.meta.url), "utf8"));
@@ -24,6 +25,7 @@ const externalFrom = (dependencies) => {
 };
 
 const plugins = [
+  managedAppVersionsBuildPlugin(),
   {
     name: "json-modules",
     transform(source, id) {

@@ -92,15 +92,34 @@ jobs:
           ref: ${{ inputs.release_tag || github.ref }}
           persist-credentials: false
 
+      - name: Resolve release version
+        id: version
+        shell: bash
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          version="${INPUT_VERSION:-${GITHUB_REF_NAME#v}}"
+          node -e 'if (!/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(process.argv[1])) process.exit(1)' "$version"
+          node -e 'const p=process.argv[1].split("-")[1]; if (p && !/^(?:alpha|beta)\./.test(p)) process.exit(1)' "$version"
+          echo "value=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Verify managed thctl version matches release
+        shell: bash
+        env:
+          TASK_HANDOFF_THCTL_MANAGED_VERSION: ${{ steps.version.outputs.value }}
+        run: node scripts/check-managed-app-versions.mjs --expected "$TASK_HANDOFF_THCTL_MANAGED_VERSION"
+
       - name: Build on the glibc baseline
         shell: bash
         env:
+          RELEASE_VERSION: ${{ steps.version.outputs.value }}
           RUST_TOOLCHAIN: ${{ matrix.arch == 'x64' && 'x86_64-unknown-linux-gnu' || 'aarch64-unknown-linux-gnu' }}
         run: |
           docker run --rm \
             -v "$PWD:/workspace" \
             -w /workspace/controlled-instance-rs \
             -e CARGO_TARGET_DIR="target/linux-${{ matrix.arch }}" \
+            -e TASK_HANDOFF_THCTL_MANAGED_VERSION="$RELEASE_VERSION" \
             -e RUST_TOOLCHAIN="$RUST_TOOLCHAIN" \
             rust:1.95-bookworm \
             bash -c '
@@ -200,6 +219,12 @@ jobs:
           node -e 'const p=process.argv[1].split("-")[1]; if (p && !/^(?:alpha|beta)\./.test(p)) process.exit(1)' "$version"
           echo "value=$version" >> "$GITHUB_OUTPUT"
 
+      - name: Verify managed thctl version matches release
+        shell: bash
+        env:
+          TASK_HANDOFF_THCTL_MANAGED_VERSION: ${{ steps.version.outputs.value }}
+        run: node scripts/check-managed-app-versions.mjs --expected "$TASK_HANDOFF_THCTL_MANAGED_VERSION"
+
       - uses: actions/download-artifact@v7
         with:
           pattern: desktop-node-pty-prebuild-*
@@ -217,6 +242,7 @@ jobs:
         shell: bash
         env:
           TASK_HANDOFF_VERSION: ${{ steps.version.outputs.value }}
+          TASK_HANDOFF_THCTL_MANAGED_VERSION: ${{ steps.version.outputs.value }}
         run: |
           pnpm runtime:build -- --target controlled-instance
           pnpm runtime:artifact -- --version "$TASK_HANDOFF_VERSION" --prebuilds-dir release/node-pty-prebuilds
@@ -304,6 +330,12 @@ jobs:
           echo "value=$version" >> "$GITHUB_OUTPUT"
           echo "channel=$channel" >> "$GITHUB_OUTPUT"
 
+      - name: Verify managed thctl version matches release
+        shell: bash
+        env:
+          TASK_HANDOFF_THCTL_MANAGED_VERSION: ${{ steps.version.outputs.value }}
+        run: node scripts/check-managed-app-versions.mjs --expected "$TASK_HANDOFF_THCTL_MANAGED_VERSION"
+
       - name: Configure macOS signing and notarization
         if: matrix.target == 'mac'
         shell: bash
@@ -343,6 +375,7 @@ jobs:
       - run: pnpm desktop:prepare
         env:
           TASK_HANDOFF_VERSION: ${{ steps.version.outputs.value }}
+          TASK_HANDOFF_THCTL_MANAGED_VERSION: ${{ steps.version.outputs.value }}
 
       - name: Build signed and notarized macOS installer
         if: matrix.target == 'mac'

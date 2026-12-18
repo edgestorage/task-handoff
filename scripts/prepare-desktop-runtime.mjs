@@ -72,10 +72,15 @@ function buildLinuxPrebuild(arch) {
 }
 
 async function prepareArtifact() {
+  const versionEnv = {
+    ...process.env,
+    TASK_HANDOFF_VERSION: version,
+    TASK_HANDOFF_THCTL_MANAGED_VERSION: version,
+  };
   if (resolveControlledInstanceImplementation() === "rust") {
-    run("bash", ["scripts/build-rust-controlled-instance-linux.sh"]);
+    run("bash", ["scripts/build-rust-controlled-instance-linux.sh"], { env: versionEnv });
     run("pnpm", ["runtime:build", "--", "--target", "controlled-instance"], {
-      env: { ...process.env, TASK_HANDOFF_VERSION: version },
+      env: versionEnv,
     });
     await verifyArtifact();
     return;
@@ -89,7 +94,7 @@ async function prepareArtifact() {
   fs.mkdirSync(path.dirname(prebuildVersionFile), { recursive: true });
   fs.writeFileSync(prebuildVersionFile, `${nodePtyPackage.version}\n`);
   run("pnpm", ["runtime:build", "--", "--target", "controlled-instance"], {
-    env: { ...process.env, TASK_HANDOFF_VERSION: version },
+    env: versionEnv,
   });
   run("pnpm", ["runtime:artifact", "--", "--version", version, "--prebuilds-dir", prebuildsDir]);
   await verifyArtifact();

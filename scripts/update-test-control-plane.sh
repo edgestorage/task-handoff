@@ -270,13 +270,13 @@ else
   pnpm run typecheck:controlled-instance
   pnpm run control-plane-ui:typecheck
   if [ "$CONTROLLED_INSTANCE_IMPLEMENTATION" = "rust" ]; then
-    "$ROOT/scripts/build-rust-controlled-instance-linux.sh"
+    TASK_HANDOFF_THCTL_MANAGED_VERSION="$VERSION" "$ROOT/scripts/build-rust-controlled-instance-linux.sh"
   fi
-  TASK_HANDOFF_VERSION="$VERSION" pnpm run runtime:pack --target controlled-instance
+  TASK_HANDOFF_VERSION="$VERSION" TASK_HANDOFF_THCTL_MANAGED_VERSION="$VERSION" pnpm run runtime:pack --target controlled-instance
   if [ "$CONTROLLED_INSTANCE_IMPLEMENTATION" = "node" ]; then
     TASK_HANDOFF_VERSION="$VERSION" pnpm run runtime:artifact -- --version "$VERSION" --prebuilds-dir release/node-pty-prebuilds
   fi
-  TASK_HANDOFF_VERSION="$VERSION" pnpm run runtime:pack
+  TASK_HANDOFF_VERSION="$VERSION" TASK_HANDOFF_THCTL_MANAGED_VERSION="$VERSION" pnpm run runtime:pack
 fi
 
 for name in server control-plane node-agent controlled-instance; do

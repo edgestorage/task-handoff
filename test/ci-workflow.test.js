@@ -81,3 +81,11 @@ test("CI uses the installed Rust toolchain for cross-target checks and linting",
   assert.ok(workflow.indexOf("Install Windows C cross-compiler") < workflow.indexOf("name: Check Windows target"));
   assert.ok(workflow.includes(`rustup toolchain install ${version} --profile minimal --component rustfmt --component clippy --target x86_64-pc-windows-gnu`));
 });
+
+test("CI verifies managed thctl injection across Node and Rust", () => {
+  const workflow = fs.readFileSync(path.join(root, ".github", "workflows", "ci.yml"), "utf8");
+  assert.match(workflow, /name: Verify managed thctl version injection across Node and Rust/);
+  assert.match(workflow, /TASK_HANDOFF_THCTL_MANAGED_VERSION: 9\.8\.7/);
+  assert.match(workflow, /node scripts\/check-managed-app-versions\.mjs --expected "\$TASK_HANDOFF_THCTL_MANAGED_VERSION"/);
+  assert.match(workflow, /cargo test --manifest-path controlled-instance-rs\/Cargo\.toml -p controlled-instance-protocol managed_thctl_version/);
+});

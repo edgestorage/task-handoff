@@ -125,15 +125,35 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Resolve release version
+        id: version
+        shell: bash
+        run: |
+          if [[ "${GITHUB_EVENT_NAME}" == "workflow_dispatch" ]]; then
+            version="${{ inputs.version }}"
+          else
+            version="${GITHUB_REF_NAME#v}"
+          fi
+          node -e 'if (!/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(process.argv[1])) process.exit(1)' "$version"
+          echo "value=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Verify managed thctl version matches release
+        shell: bash
+        env:
+          TASK_HANDOFF_THCTL_MANAGED_VERSION: ${{ steps.version.outputs.value }}
+        run: node scripts/check-managed-app-versions.mjs --expected "$TASK_HANDOFF_THCTL_MANAGED_VERSION"
+
       - name: Build on the glibc baseline
         shell: bash
         env:
+          RELEASE_VERSION: ${{ steps.version.outputs.value }}
           RUST_TOOLCHAIN: ${{ matrix.arch == 'x64' && 'x86_64-unknown-linux-gnu' || 'aarch64-unknown-linux-gnu' }}
         run: |
           docker run --rm \
             -v "$PWD:/workspace" \
             -w /workspace/controlled-instance-rs \
             -e CARGO_TARGET_DIR="target/linux-${{ matrix.arch }}" \
+            -e TASK_HANDOFF_THCTL_MANAGED_VERSION="$RELEASE_VERSION" \
             -e RUST_TOOLCHAIN="$RUST_TOOLCHAIN" \
             rust:1.95-bookworm \
             bash -c '
@@ -190,6 +210,12 @@ jobs:
           node -e 'if (!/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(process.argv[1])) process.exit(1)' "$version"
           echo "value=$version" >> "$GITHUB_OUTPUT"
 
+      - name: Verify managed thctl version matches release
+        shell: bash
+        env:
+          TASK_HANDOFF_THCTL_MANAGED_VERSION: ${{ steps.version.outputs.value }}
+        run: node scripts/check-managed-app-versions.mjs --expected "$TASK_HANDOFF_THCTL_MANAGED_VERSION"
+
       - uses: actions/download-artifact@v7
         with:
           pattern: node-pty-prebuild-*
@@ -207,6 +233,7 @@ jobs:
         shell: bash
         env:
           TASK_HANDOFF_VERSION: ${{ steps.version.outputs.value }}
+          TASK_HANDOFF_THCTL_MANAGED_VERSION: ${{ steps.version.outputs.value }}
         run: |
           pnpm runtime:build -- --target controlled-instance
           pnpm runtime:artifact -- \
@@ -269,6 +296,12 @@ jobs:
           echo "value=$version" >> "$GITHUB_OUTPUT"
           echo "npm_tag=$npm_tag" >> "$GITHUB_OUTPUT"
 
+      - name: Verify managed thctl version matches release
+        shell: bash
+        env:
+          TASK_HANDOFF_THCTL_MANAGED_VERSION: ${{ steps.version.outputs.value }}
+        run: node scripts/check-managed-app-versions.mjs --expected "$TASK_HANDOFF_THCTL_MANAGED_VERSION"
+
       - uses: actions/download-artifact@v7
         with:
           name: controlled-instance-runtime-${{ needs.controlled-instance-artifact.outputs.version }}
@@ -290,6 +323,7 @@ jobs:
       - name: Build npm tarballs
         env:
           TASK_HANDOFF_VERSION: ${{ steps.version.outputs.value }}
+          TASK_HANDOFF_THCTL_MANAGED_VERSION: ${{ steps.version.outputs.value }}
         run: |
           pnpm runtime:pack
           cp scripts/install-server.sh release/npm/artifacts/install-server.sh
@@ -473,11 +507,13 @@ jobs:
             version="$(node -p "require('./$directory/package.json').version")"
             publish_or_verify_package "$package" "$version" "$archive"
           }
+          # Publish thctl first so a newly published node-agent never targets a
+          # managed CLI version that is not available on npm yet.
+          publish_or_verify release/npm/thctl "release/npm/artifacts/task-handoff-thctl-$RELEASE_VERSION.tgz"
           publish_or_verify release/npm/control-plane "release/npm/artifacts/task-handoff-control-plane-$RELEASE_VERSION.tgz"
           publish_or_verify release/npm/node-agent "release/npm/artifacts/task-handoff-node-agent-$RELEASE_VERSION.tgz"
           publish_or_verify release/npm/controlled-instance "release/npm/artifacts/task-handoff-controlled-instance-$RELEASE_VERSION.tgz"
           publish_or_verify release/npm/server "release/npm/artifacts/task-handoff-server-$RELEASE_VERSION.tgz"
-          publish_or_verify release/npm/thctl "release/npm/artifacts/task-handoff-thctl-$RELEASE_VERSION.tgz"
 
       - name: Keep prereleases out of the latest dist-tag
         if: needs.runtime-packages.outputs.npm_tag != 'latest'

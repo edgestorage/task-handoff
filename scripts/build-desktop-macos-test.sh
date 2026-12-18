@@ -41,6 +41,7 @@ case "$ARCH" in
 esac
 
 export TASK_HANDOFF_VERSION="$VERSION"
+export TASK_HANDOFF_THCTL_MANAGED_VERSION="$VERSION"
 
 pnpm run desktop:runtime:prepare
 pnpm run desktop:prepare

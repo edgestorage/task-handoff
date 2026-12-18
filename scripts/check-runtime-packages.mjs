@@ -12,9 +12,11 @@ import { checkGitHelper } from "./runtime-git-helper.mjs";
 import { runtimePackages, resolveControlledInstanceImplementation } from "../runtime-packages.config.mjs";
 import { installedDependencyManifests, materializeInstalledDependencies } from "./runtime-dependency-versions.mjs";
 import { checkControlledInstanceArtifact } from "./controlled-instance-artifact-check.mjs";
+import { resolveManagedAppVersions } from "./managed-app-versions.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const rootPackage = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8"));
+const managedAppVersions = resolveManagedAppVersions(process.env);
 const program = new Command()
   .name("check-runtime-packages")
   .description("Validate assembled TaskHandoff runtime npm packages.")
@@ -310,6 +312,14 @@ for (const [name, definition] of selected) {
     }
     if (name === "controlled-instance") {
       assertNoControlPlaneDatabasePayload(`${name} runtime package`, manifest, runtimeOutputs);
+    }
+    if (name === "node-agent" || name === "controlled-instance") {
+      const expectedVersion = managedAppVersions.thctl;
+      const embedded = runtimeOutputs.some(([, content]) =>
+        content.includes(JSON.stringify(expectedVersion)) || content.includes(`'${expectedVersion}'`));
+      if (!embedded) {
+        throw new Error(`${name} runtime output does not embed the managed thctl target version ${expectedVersion}.`);
+      }
     }
     if (name === "node-agent") assertNodeAgentDatabaseBoundary(packageDir, manifest, runtimeOutputs);
   }

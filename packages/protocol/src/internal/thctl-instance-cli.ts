@@ -1,3 +1,4 @@
+import managedAppVersions from "../../../../shared/managed-app-versions.json" with { type: "json" };
 import { z } from "zod";
 import {
   THCTL_INSTANCE_CONNECTIONS_PROTOCOL_VERSION,
@@ -28,7 +29,7 @@ export const THCTL_INSTANCE_CLI_CREDENTIAL_ENV = "TASK_HANDOFF_THCTL_INSTANCE_CR
 /** Selects one approved Control Plane when more than one connection is available. */
 export const THCTL_INSTANCE_CLI_CONTROL_PLANE_ENV = "TASK_HANDOFF_THCTL_CONTROL_PLANE_ID";
 /** Exact managed package version owned by the controlled-instance app catalog. */
-export const THCTL_INSTANCE_CLI_MANAGED_VERSION = "0.0.63";
+export const THCTL_INSTANCE_CLI_MANAGED_VERSION = managedAppVersions.thctl;
 export const THCTL_INSTANCE_STREAM_MAX_FRAME_BYTES = THCTL_INSTANCE_STREAM_TRANSPORT_MAX_FRAME_BYTES;
 export const THCTL_INSTANCE_STREAM_MAX_STREAMS = THCTL_INSTANCE_STREAM_TRANSPORT_MAX_STREAMS;
 export const THCTL_INSTANCE_STREAM_MAX_MESSAGE_BYTES = 8 * 1024 * 1024;
