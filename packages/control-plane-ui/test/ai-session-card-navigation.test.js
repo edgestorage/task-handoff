@@ -67,12 +67,12 @@ test("ai session board cards omit context already supplied by the grid group", (
 
 test("reselecting the selected AI session card restores collapsed details", () => {
   assert.match(board, /function selectCard\(key: string\) \{\s*if \(selectedCardKey\.value === key \|\| detailMode\.value === "minimized"\) \{\s*detailMode\.value = "expanded";/);
-  assert.match(board, /function closeBoardOverlays\(event: MouseEvent\) \{\s*if \(detailMode\.value === "minimized"\) return;/);
+  assert.match(board, /function closeBoardOverlays\(event: MouseEvent\) \{\s*if \(props\.dockOnly\) return;\s*if \(detailMode\.value === "minimized"\) return;/);
 });
 
-test("selecting an AI board conversation focuses its floating composer", () => {
+test("selecting an AI board conversation focuses its floating composer without dock-only auto binding stealing focus", () => {
   assert.match(board, /function selectCard\(key: string\)[\s\S]*selectedCardKey\.value = key;[\s\S]*floatingDockEl\.value\?\.focusComposer\(\)/);
-  assert.match(board, /watch\(\(\) => selectedCard\.value\?\.session\.id,[\s\S]*if \(sessionId\) void nextTick\(\(\) => floatingDockEl\.value\?\.focusComposer\(\)\);/);
+  assert.match(board, /watch\(\(\) => selectedCard\.value\?\.session\.id,[\s\S]*if \(sessionId && !props\.dockOnly\) void nextTick\(\(\) => floatingDockEl\.value\?\.focusComposer\(\)\);/);
 });
 
 test("ai session board card markdown previews remove paragraph margins", () => {

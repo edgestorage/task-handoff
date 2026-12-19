@@ -87,5 +87,5 @@ test("Story and Board open the same all-th-mini-apps catalog surface", () => {
   assert.match(board, /@more-th-mini-apps="openBoardThMiniApps\(instance\)"/);
   assert.match(board, /function openBoardThMiniApps\(instance: InstanceBoardItem\)[\s\S]*emit\("openThMiniApps", instance\)/);
   assert.match(workbench, /@open-th-mini-apps="openBoardThMiniAppsCatalog"/);
-  assert.match(workbench, /async function openBoardThMiniAppsCatalog\(instance: InstanceBoardItem\)[\s\S]*await selectInstance\(instance\.id\)[\s\S]*openThMiniAppsTab\(instance\.id\)/);
+  assert.match(workbench, /async function openBoardThMiniAppsCatalog\(instance: InstanceBoardItem\)[\s\S]*await openInstanceViewFor\(instance\.id\)[\s\S]*openThMiniAppsTab\(instance\.id\)/);
 });

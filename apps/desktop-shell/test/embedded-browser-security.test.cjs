@@ -50,9 +50,21 @@ test("guest address shortcuts are routed to the owning browser tab", () => {
   assert.match(preload, /onBrowserFocusAddress[\s\S]*?task-handoff:browser-focus-address/);
 });
 
+test("guest pointer down dismisses host floating layers and native browser context menus", () => {
+  const bridge = fs.readFileSync(path.resolve(__dirname, "../../../packages/control-plane-ui/src/lib/desktopBridge.ts"), "utf8");
+  const workbench = fs.readFileSync(path.resolve(__dirname, "../../../packages/control-plane-ui/src/apps/control-plane/ControlPlaneWorkbench.vue"), "utf8");
+  assert.match(main, /guest\.on\("before-mouse-event"[\s\S]*?input\.type !== "mouseDown"[\s\S]*?closeActiveBrowserContextMenu\(\)[\s\S]*?!host\.isDestroyed\(\) && !guest\.isDestroyed\(\)[\s\S]*?host\.send\("task-handoff:browser-guest-pointer-down", \{ webContentsId: guest\.id \}\)/);
+  assert.match(preload, /onBrowserGuestPointerDown[\s\S]*?task-handoff:browser-guest-pointer-down/);
+  assert.match(bridge, /onBrowserGuestPointerDown\?:[\s\S]*?export function onDesktopBrowserGuestPointerDown\([\s\S]*?onBrowserGuestPointerDown/);
+  assert.match(workbench, /onDesktopBrowserGuestPointerDown\(\(\) => \{[\s\S]*?dismissHostFloatingLayersForBrowserGuest\(\);[\s\S]*?closeFloatingLayers\(\);/);
+  assert.match(workbench, /onBeforeUnmount\([\s\S]*?stopDesktopBrowserGuestPointerDown\?\.\(\)/);
+});
+
 test("embedded browser context menu targets the guest page developer tools", () => {
   assert.match(main, /guest\.on\("context-menu"[\s\S]*?buildEmbeddedBrowserContextMenuTemplate\(\{[\s\S]*?guest,[\s\S]*?locale: app\.getLocale\(\)/);
   assert.match(main, /menu\.popup\(\{[\s\S]*?window: ownerWindow/);
+  assert.match(main, /menu\.popup\(\{[\s\S]*?window: ownerWindow[\s\S]*?callback:/);
+  assert.match(main, /closeActiveBrowserContextMenu[\s\S]*?menu\.closePopup\(ownerWindow\)/);
 });
 
 test("application view menu targets the Control Plane renderer instead of the focused webview guest", () => {

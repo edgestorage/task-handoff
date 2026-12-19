@@ -40,6 +40,14 @@ use tokio::{
 };
 
 const DEFAULT_REQUEST_TIMEOUT_MS: u64 = 15_000;
+const CODEX_APP_SERVER_MAX_MESSAGE_BYTES: usize = 256 * 1024 * 1024;
+
+fn codex_app_server_websocket_config(
+) -> tokio_tungstenite::tungstenite::protocol::WebSocketConfig {
+    tokio_tungstenite::tungstenite::protocol::WebSocketConfig::default()
+        .max_message_size(Some(CODEX_APP_SERVER_MAX_MESSAGE_BYTES))
+        .max_frame_size(Some(CODEX_APP_SERVER_MAX_MESSAGE_BYTES))
+}
 const DEFAULT_REASONING_EFFORT: &str = "medium";
 const APPROVAL_METHODS: [&str; 3] = [
     "item/commandExecution/requestApproval",
@@ -666,6 +674,7 @@ pub struct CodexThreadResumeOptions {
     pub model_provider: Option<String>,
     pub reasoning_effort: Option<String>,
     pub story_agent_tools: Option<Vec<String>>,
+    pub exclude_turns: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -691,6 +700,7 @@ pub struct CodexThreadSnapshot {
     pub fork_supported: bool,
     pub lineage: Option<Value>,
     pub turns_authoritative: bool,
+    pub preserve_existing_sub_agents: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -1311,7 +1321,11 @@ impl CodexAppServerClient {
                     503,
                 )
             })?;
-        let (socket, _) = tokio_tungstenite::client_async("ws://localhost/rpc", stream)
+        let (socket, _) = tokio_tungstenite::client_async_with_config(
+            "ws://localhost/rpc",
+            stream,
+            Some(codex_app_server_websocket_config()),
+        )
             .await
             .map_err(|error| {
                 ProviderError::new(
@@ -1365,7 +1379,11 @@ impl CodexAppServerClient {
             None => None,
         };
         let request = build_websocket_request(&endpoint, token.as_deref())?;
-        let (socket, _) = tokio_tungstenite::connect_async(request)
+        let (socket, _) = tokio_tungstenite::connect_async_with_config(
+            request,
+            Some(codex_app_server_websocket_config()),
+            false,
+        )
             .await
             .map_err(|error| {
                 ProviderError::new(
@@ -1956,13 +1974,53 @@ impl CodexAppServerClient {
                 json!({ "threadId": provider_session_id }),
             )
             .await;
+        let supports_paginated = self.supports_paginated_timeline();
+        let exclude_turns = options.exclude_turns || supports_paginated;
+        let mut snapshot = self
+            .resume_request(provider_session_id, &options, exclude_turns)
+            .await?;
+        if exclude_turns {
+            if snapshot.paginated_history {
+                match self.hydrate_paginated_snapshot(snapshot).await? {
+                    Some(hydrated) => snapshot = hydrated,
+                    None => {
+                        // Paginated turn listing is unavailable; reload the
+                        // complete legacy-compatible history once.
+                        snapshot = self
+                            .resume_request(provider_session_id, &options, false)
+                            .await?;
+                    }
+                }
+            } else {
+                // Legacy threads resumed without turns must reload full history.
+                snapshot = self
+                    .resume_request(provider_session_id, &options, false)
+                    .await?;
+            }
+        }
+        snapshot.fork_supported = self.thread_fork_capabilities().full_history;
+        self.mark_thread_subscribed(&snapshot.provider_session_id)
+            .await;
+        self.record_timeline_history(&snapshot).await;
+        Ok(snapshot)
+    }
+
+    fn resume_request_params(
+        &self,
+        provider_session_id: &str,
+        options: &CodexThreadResumeOptions,
+        exclude_turns: bool,
+    ) -> Map<String, Value> {
         let mut params = Map::new();
         params.insert("threadId".to_string(), json!(provider_session_id));
-        if let Some(model) = options.model {
+        if let Some(model) = options.model.as_deref() {
             params.insert("model".to_string(), json!(model));
         }
-        if let Some(model_provider) = options.model_provider {
+        if let Some(model_provider) = options.model_provider.as_deref() {
             params.insert("modelProvider".to_string(), json!(model_provider));
+        }
+        if exclude_turns {
+            params.insert("excludeTurns".to_string(), Value::Bool(true));
         }
         let config = self.thread_config(
             options.reasoning_effort.as_deref(),
@@ -1971,26 +2029,174 @@ impl CodexAppServerClient {
         if !config.is_empty() {
             params.insert("config".to_string(), Value::Object(config));
         }
+        params
+    }
+
+    async fn resume_request(
+        &self,
+        provider_session_id: &str,
+        options: &CodexThreadResumeOptions,
+        exclude_turns: bool,
+    ) -> Result<CodexThreadSnapshot, ProviderError> {
+        let params = self.resume_request_params(provider_session_id, options, exclude_turns);
         let result = self.request("thread/resume", Value::Object(params)).await?;
-        let mut snapshot = thread_from_result(result, PathBuf::new(), true)?;
-        snapshot.fork_supported = self.thread_fork_capabilities().full_history;
-        self.mark_thread_subscribed(&snapshot.provider_session_id)
-            .await;
-        self.record_timeline_history(&snapshot).await;
-        Ok(snapshot)
+        thread_from_result(result, PathBuf::new(), true)
+    }
+
+    async fn list_thread_turns(
+        &self,
+        provider_session_id: &str,
+    ) -> Result<Option<Vec<Value>>, CodexRpcError> {
+        let mut turns = Vec::new();
+        let mut cursor: Option<String> = None;
+        loop {
+            let result = match self
+                .request_rpc(
+                    "thread/turns/list",
+                    json!({
+                        "threadId": provider_session_id,
+                        "cursor": cursor,
+                        "limit": 50,
+                        "sortDirection": "desc",
+                        "itemsView": "summary",
+                    }),
+                )
+                .await
+            {
+                Ok(result) => result,
+                Err(error) if error.code == Some(-32601) => return Ok(None),
+                Err(error) => return Err(error),
+            };
+            if let Some(data) = result.get("data").and_then(Value::as_array) {
+                for turn in data {
+                    if !turn.is_object() {
+                        continue;
+                    }
+                    turns.push(turn.clone());
+                    if turns.len() >= 50 {
+                        break;
+                    }
+                }
+            }
+            if turns.len() >= 50 {
+                break;
+            }
+            cursor = result
+                .get("nextCursor")
+                .and_then(Value::as_str)
+                .filter(|value| !value.is_empty())
+                .map(ToString::to_string);
+            if cursor.is_none() {
+                break;
+            }
+        }
+        // The paginated list is requested newest-first; projections expect
+        // chronological order.
+        turns.reverse();
+        Ok(Some(turns))
+    }
+
+    /// Rebuilds recent turn summaries from `thread/turns/list` (`summary`
+    /// view) and loads full items only for the active turn. The complete item
+    /// history is never hydrated through `thread/resume`, so long-lived
+    /// threads stay bounded regardless of rollout size.
+    async fn hydrate_paginated_snapshot(
+        &self,
+        mut snapshot: CodexThreadSnapshot,
+    ) -> Result<Option<CodexThreadSnapshot>, ProviderError> {
+        let Some(mut turns) = self
+            .list_thread_turns(&snapshot.provider_session_id)
+            .await
+            .map_err(|error| {
+                ProviderError::bad_gateway("AI_SESSION_RPC_FAILED", error.message)
+            })?
+        else {
+            return Ok(None);
+        };
+        if let Some(index) = turns
+            .iter()
+            .rposition(|turn| turn.get("status").and_then(Value::as_str) == Some("inProgress"))
+        {
+            if let Some(turn_id) = turns[index]
+                .get("id")
+                .and_then(Value::as_str)
+                .map(ToString::to_string)
+            {
+                match self
+                    .list_thread_items(&snapshot.provider_session_id, Some(&turn_id))
+                    .await
+                {
+                    Ok(entries) => {
+                        let items = entries
+                            .into_iter()
+                            .map(|(_, item)| item)
+                            .collect::<Vec<_>>();
+                        if let Some(turn) = turns[index].as_object_mut() {
+                            turn.insert("items".to_string(), Value::Array(items));
+                            turn.insert("itemsView".to_string(), json!("full"));
+                        }
+                    }
+                    Err(error) => {
+                        tracing::warn!(
+                            provider_session_id = %snapshot.provider_session_id,
+                            turn_id,
+                            %error,
+                            "failed to load active Codex turn items; keeping summary items"
+                        );
+                    }
+                }
+            }
+        }
+        snapshot.turns = Value::Array(turns);
+        snapshot.sub_agents = rebuild_codex_sub_agents(&snapshot.turns, &now_iso());
+        snapshot.turns_authoritative = true;
+        snapshot.preserve_existing_sub_agents = true;
+        Ok(Some(snapshot))
     }
 
     pub async fn read_thread(
         &self,
         provider_session_id: &str,
     ) -> Result<CodexThreadSnapshot, ProviderError> {
-        let result = self
-            .request(
-                "thread/read",
-                json!({ "threadId": provider_session_id, "includeTurns": true }),
-            )
-            .await?;
-        let mut snapshot = thread_from_result(result, PathBuf::new(), true)?;
+        let mut snapshot = if self.supports_paginated_timeline() {
+            let metadata = self
+                .request(
+                    "thread/read",
+                    json!({ "threadId": provider_session_id, "includeTurns": false }),
+                )
+                .await?;
+            let metadata_snapshot = thread_from_result(metadata, PathBuf::new(), true)?;
+            if metadata_snapshot.paginated_history {
+                match self.hydrate_paginated_snapshot(metadata_snapshot).await? {
+                    Some(hydrated) => hydrated,
+                    None => {
+                        let result = self
+                            .request(
+                                "thread/read",
+                                json!({ "threadId": provider_session_id, "includeTurns": true }),
+                            )
+                            .await?;
+                        thread_from_result(result, PathBuf::new(), true)?
+                    }
+                }
+            } else {
+                let result = self
+                    .request(
+                        "thread/read",
+                        json!({ "threadId": provider_session_id, "includeTurns": true }),
+                    )
+                    .await?;
+                thread_from_result(result, PathBuf::new(), true)?
+            }
+        } else {
+            let result = self
+                .request(
+                    "thread/read",
+                    json!({ "threadId": provider_session_id, "includeTurns": true }),
+                )
+                .await?;
+            thread_from_result(result, PathBuf::new(), true)?
+        };
         snapshot.fork_supported = self.thread_fork_capabilities().full_history;
         self.record_timeline_history(&snapshot).await;
         Ok(snapshot)
@@ -2144,19 +2350,24 @@ impl CodexAppServerClient {
             if !seen.insert(thread_id.clone()) {
                 continue;
             }
-            let mut snapshot = self
-                .read_thread(&thread_id)
-                .await
-                .ok()
-                .or_else(|| summaries.remove(&thread_id));
-            if !self.is_thread_subscribed(&thread_id).await {
-                if let Ok(resumed) = self
+            let snapshot = if !self.is_thread_subscribed(&thread_id).await {
+                match self
                     .resume_thread(&thread_id, CodexThreadResumeOptions::default())
                     .await
                 {
-                    snapshot = Some(resumed);
+                    Ok(resumed) => Some(resumed),
+                    Err(_) => self
+                        .read_thread(&thread_id)
+                        .await
+                        .ok()
+                        .or_else(|| summaries.remove(&thread_id)),
                 }
-            }
+            } else {
+                self.read_thread(&thread_id)
+                    .await
+                    .ok()
+                    .or_else(|| summaries.remove(&thread_id))
+            };
             let mut snapshot = snapshot.unwrap_or_else(|| empty_thread_snapshot(&thread_id));
             snapshot.fork_supported = self.thread_fork_capabilities().full_history;
             snapshots.push(snapshot);
@@ -2200,8 +2411,25 @@ impl CodexAppServerClient {
         provider_session_id: &str,
         options: CodexThreadResumeOptions,
     ) -> Result<(), ProviderError> {
+        if self.is_thread_subscribed(provider_session_id).await {
+            return Ok(());
+        }
         match self.list_loaded_thread_ids().await {
-            Ok(loaded) if loaded.iter().any(|id| id == provider_session_id) => Ok(()),
+            Ok(loaded) if loaded.iter().any(|id| id == provider_session_id) => {
+                // Threads stay loaded in the app-server after a connection
+                // generation is replaced, but subscriptions belong to the
+                // connection that resumed or started the thread. Resume again
+                // to attach this connection instead of trusting the loaded list.
+                let exclude_turns = self.supports_paginated_timeline()
+                    || options.exclude_turns;
+                let snapshot = self
+                    .resume_request(provider_session_id, &options, exclude_turns)
+                    .await?;
+                self.mark_thread_subscribed(&snapshot.provider_session_id)
+                    .await;
+                self.record_timeline_history(&snapshot).await;
+                Ok(())
+            }
             Ok(_) => {
                 self.resume_thread(provider_session_id, options).await?;
                 Ok(())
@@ -3055,6 +3283,7 @@ impl CodexAppServerProvider {
             .resume_thread(
                 provider_session_id,
                 CodexThreadResumeOptions {
+                    exclude_turns: false,
                     model: model.map(ToString::to_string),
                     model_provider: model_provider.clone(),
                     reasoning_effort: Some(
@@ -3334,6 +3563,7 @@ impl AiSessionControlProvider for CodexAppServerProvider {
             current_tool: None,
             tool_calls_since_last_message: 0,
             sub_agents: Some(history.sub_agents),
+            merge_existing_sub_agents: snapshot.preserve_existing_sub_agents,
         }))
     }
 
@@ -3528,6 +3758,7 @@ impl AiSessionControlProvider for CodexAppServerProvider {
             })?;
             self.client.archive_thread(provider_session_id).await?;
             let requested_options = CodexThreadResumeOptions {
+                exclude_turns: false,
                 model: Some(selection.upstream_name().to_string()),
                 model_provider: Some(codex_model_provider_for_selection(selection)),
                 reasoning_effort: Some(
@@ -3557,6 +3788,7 @@ impl AiSessionControlProvider for CodexAppServerProvider {
                             .resume_thread(
                                 provider_session_id,
                                 CodexThreadResumeOptions {
+                                    exclude_turns: false,
                                     model: Some(previous.upstream_name().to_string()),
                                     model_provider: Some(codex_model_provider_for_selection(
                                         &previous,
@@ -3594,6 +3826,7 @@ impl AiSessionControlProvider for CodexAppServerProvider {
             .ensure_thread_ready(
                 provider_session_id,
                 CodexThreadResumeOptions {
+                    exclude_turns: false,
                     model: Some(selection.upstream_name().to_string()),
                     model_provider: Some(codex_model_provider_for_selection(selection)),
                     reasoning_effort: Some(
@@ -3648,6 +3881,7 @@ impl AiSessionControlProvider for CodexAppServerProvider {
             .ensure_thread_ready(
                 provider_session_id,
                 CodexThreadResumeOptions {
+                    exclude_turns: false,
                     reasoning_effort: Some(reasoning_effort.to_string()),
                     ..session_resume_options(session)
                 },
@@ -5768,6 +6002,7 @@ fn thread_snapshot(thread: &Value, fallback_cwd: PathBuf) -> Option<CodexThreadS
         fork_supported: false,
         lineage,
         turns_authoritative: false,
+        preserve_existing_sub_agents: false,
     })
 }
 
@@ -5809,6 +6044,7 @@ fn empty_thread_snapshot(provider_session_id: &str) -> CodexThreadSnapshot {
         fork_supported: false,
         lineage: None,
         turns_authoritative: false,
+        preserve_existing_sub_agents: false,
     }
 }
 
@@ -6344,6 +6580,7 @@ fn session_resume_options(session: &AiSession) -> CodexThreadResumeOptions {
         .clone()
         .and_then(|value| serde_json::from_value::<AiSessionModelSelection>(value).ok());
     CodexThreadResumeOptions {
+        exclude_turns: false,
         model: selection
             .as_ref()
             .map(|selection| selection.upstream_name().to_string()),
@@ -6784,6 +7021,153 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn paginated_resume_hydrates_summary_turns_and_only_active_items() {
+        let client = test_client();
+        *client.inner.capability_version.write().unwrap() = Some("0.165.0".into());
+        let mut written = rpc_test_transport(&client).await;
+        let server = client.clone();
+        let responder = tokio::spawn(async move {
+            let unarchive: Value = serde_json::from_str(&written.recv().await.unwrap()).unwrap();
+            assert_eq!(unarchive["method"], "thread/unarchive");
+            respond_to_rpc(&server, &unarchive, Ok(json!({}))).await;
+            let resume: Value = serde_json::from_str(&written.recv().await.unwrap()).unwrap();
+            assert_eq!(resume["method"], "thread/resume");
+            assert_eq!(resume["params"]["threadId"], "thread-paginated");
+            assert_eq!(resume["params"]["excludeTurns"], true);
+            respond_to_rpc(
+                &server,
+                &resume,
+                Ok(json!({
+                    "thread": {
+                        "id": "thread-paginated",
+                        "cwd": "/workspace",
+                        "historyMode": "paginated",
+                        "status": {"type": "active"},
+                        "turns": []
+                    }
+                })),
+            )
+            .await;
+            let list: Value = serde_json::from_str(&written.recv().await.unwrap()).unwrap();
+            assert_eq!(list["method"], "thread/turns/list");
+            assert_eq!(list["params"]["itemsView"], "summary");
+            assert_eq!(list["params"]["sortDirection"], "desc");
+            assert_eq!(list["params"]["limit"], 50);
+            respond_to_rpc(
+                &server,
+                &list,
+                Ok(json!({
+                    "data": [
+                        {
+                            "id": "turn-active",
+                            "status": "inProgress",
+                            "items": [{
+                                "type": "userMessage",
+                                "content": [{"type": "text", "text": "keep going"}]
+                            }]
+                        },
+                        {
+                            "id": "turn-old",
+                            "status": "completed",
+                            "items": [
+                                {"type": "userMessage", "content": [{"type": "text", "text": "older"}]},
+                                {"type": "agentMessage", "id": "agent-old", "text": "done older"}
+                            ]
+                        }
+                    ],
+                    "nextCursor": null
+                })),
+            )
+            .await;
+            let items: Value = serde_json::from_str(&written.recv().await.unwrap()).unwrap();
+            assert_eq!(items["method"], "thread/items/list");
+            assert_eq!(items["params"]["threadId"], "thread-paginated");
+            assert_eq!(items["params"]["turnId"], "turn-active");
+            respond_to_rpc(
+                &server,
+                &items,
+                Ok(json!({
+                    "data": [
+                        {"turnId": "turn-active", "item": {
+                            "type": "userMessage",
+                            "content": [{"type": "text", "text": "keep going"}]
+                        }},
+                        {"turnId": "turn-active", "item": {
+                            "type": "commandExecution",
+                            "id": "command-live",
+                            "command": "pnpm test",
+                            "status": "inProgress"
+                        }}
+                    ],
+                    "nextCursor": null
+                })),
+            )
+            .await;
+        });
+        let snapshot = client
+            .resume_thread("thread-paginated", CodexThreadResumeOptions::default())
+            .await
+            .unwrap();
+        responder.await.unwrap();
+        assert!(snapshot.turns_authoritative);
+        assert!(snapshot.preserve_existing_sub_agents);
+        let turns = snapshot.turns.as_array().unwrap();
+        assert_eq!(turns.len(), 2);
+        assert_eq!(turns[0]["id"], "turn-old");
+        assert_eq!(turns[1]["id"], "turn-active");
+        let active_items = turns[1]["items"].as_array().unwrap();
+        assert!(active_items
+            .iter()
+            .any(|item| item["type"] == "commandExecution" && item["id"] == "command-live"));
+        let history = crate::CodexThreadHistory::from_snapshot(&snapshot);
+        assert_eq!(history.active_turn_id.as_deref(), Some("turn-active"));
+        assert_eq!(history.user_prompt.as_deref(), Some("keep going"));
+        assert_eq!(history.last_message.as_deref(), Some("done older"));
+    }
+
+    #[tokio::test]
+    async fn loaded_thread_is_resumed_to_attach_the_current_connection() {
+        let client = test_client();
+        *client.inner.capability_version.write().unwrap() = Some("0.165.0".into());
+        let mut written = rpc_test_transport(&client).await;
+        let server = client.clone();
+        let responder = tokio::spawn(async move {
+            let loaded: Value = serde_json::from_str(&written.recv().await.unwrap()).unwrap();
+            assert_eq!(loaded["method"], "thread/loaded/list");
+            respond_to_rpc(
+                &server,
+                &loaded,
+                Ok(json!({"data": ["thread-loaded"]})),
+            )
+            .await;
+            let resume: Value = serde_json::from_str(&written.recv().await.unwrap()).unwrap();
+            assert_eq!(resume["method"], "thread/resume");
+            assert_eq!(resume["params"]["threadId"], "thread-loaded");
+            assert_eq!(resume["params"]["excludeTurns"], true);
+            respond_to_rpc(
+                &server,
+                &resume,
+                Ok(json!({
+                    "thread": {
+                        "id": "thread-loaded",
+                        "cwd": "/workspace",
+                        "historyMode": "paginated",
+                        "status": {"type": "idle"},
+                        "turns": []
+                    }
+                })),
+            )
+            .await;
+        });
+        client
+            .ensure_thread_ready("thread-loaded", CodexThreadResumeOptions::default())
+            .await
+            .unwrap();
+        responder.await.unwrap();
+        assert!(client.is_thread_subscribed("thread-loaded").await);
+    }
+
+    #[tokio::test]
     async fn unsupported_thread_sources_are_remembered_for_later_discovery() {
         let client = test_client();
         let mut written = rpc_test_transport(&client).await;
@@ -6961,13 +7345,15 @@ mod tests {
                     ]}]
                 });
                 respond_to_rpc(&server, &fork, Ok(json!({"thread": thread}))).await;
-                let read: Value = serde_json::from_str(&written.recv().await.unwrap()).unwrap();
-                assert_eq!(read["method"], "thread/read");
-                assert_eq!(
-                    read["params"],
-                    json!({"threadId": child, "includeTurns": true})
-                );
-                respond_to_rpc(&server, &read, Ok(json!({"thread": thread}))).await;
+                for include_turns in [false, true] {
+                    let read: Value = serde_json::from_str(&written.recv().await.unwrap()).unwrap();
+                    assert_eq!(read["method"], "thread/read");
+                    assert_eq!(
+                        read["params"],
+                        json!({"threadId": child, "includeTurns": include_turns})
+                    );
+                    respond_to_rpc(&server, &read, Ok(json!({"thread": thread}))).await;
+                }
             }
         });
         controller.register_provider(Arc::new(CodexAppServerProvider::new(client, None)));
@@ -7804,6 +8190,7 @@ mod tests {
             fork_supported: false,
             lineage: None,
             turns_authoritative: false,
+            preserve_existing_sub_agents: false,
         };
         verify_thread_selection(&snapshot, Some(&selection)).expect("matching acknowledgement");
 

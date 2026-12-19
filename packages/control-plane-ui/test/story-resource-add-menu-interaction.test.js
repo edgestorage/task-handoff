@@ -29,10 +29,11 @@ test("resource plus separates opening the home from the delayed resource menu", 
   const vue = await import("vue");
   const reka = await import("reka-ui");
   const { clsx } = await import("clsx");
+  const browserGuestDismissal = await import("../src/lib/browserGuestDismissal.ts");
   const stub = tag => ({ setup: (_, { slots }) => () => vue.h(tag, slots.default?.()) });
   const modules = {
     vue, "reka-ui": reka,
-    "@lucide/vue": await import("@lucide/vue"), "@vueuse/core": await import("@vueuse/core"), "@/lib/utils": { cn: clsx },
+    "@lucide/vue": await import("@lucide/vue"), "@vueuse/core": await import("@vueuse/core"), "@/lib/utils": { cn: clsx }, "@/lib/browserGuestDismissal": browserGuestDismissal,
     "../../../components/ui/button": { Button: stub("button") },
     "../../../components/ui/scroll-area": { ScrollArea: stub("div") },
   };

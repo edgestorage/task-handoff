@@ -19,6 +19,7 @@
       </slot>
     </span>
     <button
+      v-if="closable"
       type="button"
       class="session-tab-close"
       :disabled="closing"
@@ -42,14 +43,18 @@ const props = withDefaults(defineProps<{
   focused?: boolean;
   dragPlaceholder?: boolean;
   closing?: boolean;
-  closeLabel: string;
-  closeTitle: string;
+  closable?: boolean;
+  closeLabel?: string;
+  closeTitle?: string;
   tabindex?: number;
 }>(), {
   active: false,
   focused: false,
   dragPlaceholder: false,
   closing: false,
+  closable: true,
+  closeLabel: "",
+  closeTitle: "",
   tabindex: 0,
 });
 

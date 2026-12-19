@@ -62,7 +62,7 @@ test("an open menu temporarily makes the titlebar clickable for outside dismissa
 
 test("the main titlebar accepts context menus while preserving desktop window dragging", () => {
   assert.match(styles, /\.control-plane-topbar\s*\{\s*-webkit-app-region: drag;/);
-  assert.match(workbench, /<ContextMenu>[\s\S]*?<ContextMenuTrigger as-child :disabled="standaloneMode">[\s\S]*?<header\s+class="control-plane-topbar"/);
+  assert.match(workbench, /<ContextMenu>[\s\S]*?<ContextMenuTrigger as-child :disabled="compactShellMode">[\s\S]*?<header\s+class="control-plane-topbar"/);
   assert.doesNotMatch(workbench, /startTopbarPointer|moveTopbarPointer|finishTopbarPointer|cancelTopbarPointer|windowDrag/);
 });
 

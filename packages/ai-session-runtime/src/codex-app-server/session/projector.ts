@@ -30,6 +30,7 @@ type ThreadProjectionContext = {
   creationSource?: AiSessionStatus["creationSource"];
   lineage?: AiSessionLineage;
   historyAuthoritative?: boolean;
+  preserveExistingSubAgents?: boolean;
 };
 
 export class CodexAppServerSessionProjector {
@@ -244,7 +245,11 @@ export class CodexAppServerSessionProjector {
       toolCallsSinceLastMessage: historyAuthoritative
         ? activity.toolActivity.toolCallsSinceLastMessage
         : existing?.toolCallsSinceLastMessage,
-      subAgents: historyAuthoritative ? activity.subAgents : existing?.subAgents,
+      subAgents: historyAuthoritative
+        ? context.preserveExistingSubAgents
+          ? mergeExistingSubAgents(existing?.subAgents, activity.subAgents)
+          : activity.subAgents
+        : existing?.subAgents,
       replaceActivity: historyAuthoritative,
     }, options);
   }
@@ -511,4 +516,13 @@ export class CodexAppServerSessionProjector {
       if (parentSession) this.applySubAgentUpdates(parentSession.id, parentThreadId, [update]);
     }
   }
+}
+
+function mergeExistingSubAgents(
+  existing: AiSessionStatus["subAgents"] | undefined,
+  rebuilt: AiSessionStatus["subAgents"],
+): AiSessionStatus["subAgents"] {
+  const byThreadId = new Map((existing || []).map((agent) => [agent.threadId, agent]));
+  for (const agent of rebuilt) byThreadId.set(agent.threadId, agent);
+  return [...byThreadId.values()].sort((left, right) => left.threadId.localeCompare(right.threadId));
 }

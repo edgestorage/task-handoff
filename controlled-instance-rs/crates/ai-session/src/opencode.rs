@@ -1652,6 +1652,7 @@ impl OpenCodeSessionProvider {
             current_tool: projection.current_tool.clone(),
             tool_calls_since_last_message: projection.active_tool_count,
             sub_agents: None,
+            merge_existing_sub_agents: false,
         }
     }
 

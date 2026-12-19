@@ -18,10 +18,13 @@ const appLaunchMenuItems = fs.readFileSync(new URL("../src/apps/control-plane/sh
 const sessionPreview = fs.readFileSync(new URL("../src/apps/control-plane/instance-detail/SessionPreview.vue", import.meta.url), "utf8");
 const sessionPreviewStyles = fs.readFileSync(new URL("../src/apps/control-plane/instance-detail/SessionPreview.css", import.meta.url), "utf8");
 const pane = fs.readFileSync(new URL("../src/apps/control-plane/instance-detail/SessionPaneContent.vue", import.meta.url), "utf8");
+const browserSurfaceLayer = fs.readFileSync(new URL("../src/apps/control-plane/instance-detail/EmbeddedBrowserSurfaceLayer.vue", import.meta.url), "utf8");
 const instanceList = fs.readFileSync(new URL("../src/apps/control-plane/instance-list/InstanceList.vue", import.meta.url), "utf8");
 const layoutMenu = fs.readFileSync(new URL("../src/apps/control-plane/shared/WorkbenchLayoutContextMenu.vue", import.meta.url), "utf8");
 const actionMenuStyles = fs.readFileSync(new URL("../src/apps/control-plane/shared/InstanceActionMenu.css", import.meta.url), "utf8");
 const tabRename = fs.readFileSync(new URL("../src/apps/control-plane/shared/resourceTabRename.ts", import.meta.url), "utf8");
+const zhStories = fs.readFileSync(new URL("../src/i18n/locales/zh-CN/stories.ts", import.meta.url), "utf8");
+const enStories = fs.readFileSync(new URL("../src/i18n/locales/en-US/stories.ts", import.meta.url), "utf8");
 
 test("inline rename editor keeps the shared tab label metric in every strip", () => {
   assert.match(sharedTabItem, /\.session-tab-text strong \{[\s\S]*font-size: 13px;[\s\S]*font-weight: 400;/);
@@ -39,12 +42,15 @@ test("resource toggle follows account controls and is separated as its own tool"
   assert.doesNotMatch(workbench, /<template(?:\s[^>]*)?>\s*<span class="story-resource-toggle-divider"/);
   assert.match(workbenchStyles, /\.story-resource-toggle-divider\s*\{[\s\S]*width:\s*1px;[\s\S]*height:\s*18px;/);
   assert.match(workbench, /<TooltipTrigger as-child>[\s\S]*class="story-resource-toggle-trigger"[\s\S]*class="control-plane-icon-button story-resource-toggle"/);
-  assert.match(workbenchStyles, /\.story-resource-toggle-trigger\s*\{[\s\S]*display:\s*inline-flex;[\s\S]*width:\s*30px;[\s\S]*height:\s*30px;/);
-  assert.match(workbenchStyles, /\.control-plane-actions \.control-plane-icon-button\.inline-flex\s*\{[\s\S]*width:\s*30px;[\s\S]*border-radius:\s*6px;/);
+  assert.match(workbenchStyles, /\.story-resource-toggle-trigger\s*\{[\s\S]*display:\s*inline-flex;[\s\S]*width:\s*30px;[\s\S]*height:\s*30px;[\s\S]*align-items:\s*center;[\s\S]*justify-content:\s*center;[\s\S]*line-height:\s*0;/);
+  assert.match(workbenchStyles, /\.story-resource-toggle-trigger svg\s*\{[\s\S]*display:\s*block;/);
+  assert.match(workbenchStyles, /\.standalone-instance-detail \.simple-window-titlebar-actions > \.story-resource-toggle-trigger:last-child\s*\{\s*margin-right:\s*12px;/);
+  assert.match(workbenchStyles, /\.simple-window-titlebar-actions \.control-plane-icon-button\.inline-flex\s*\{[\s\S]*width:\s*30px;[\s\S]*height:\s*30px;/);
+  assert.match(workbenchStyles, /\.control-plane-actions \.control-plane-icon-button\.inline-flex[\s\S]*?\{[\s\S]*?width:\s*30px;[\s\S]*?border-radius:\s*6px;/);
   assert.doesNotMatch(workbench, /<template v-if="storyMode && !settingsMode">[\s\S]*story-resource-toggle/);
   assert.match(workbench, /class="control-plane-icon-button story-resource-toggle"[\s\S]*:disabled="!storyResourceTargetAiSessionId"/);
-  assert.match(workbenchStyles, /\.control-plane-actions \.control-plane-icon-button\.inline-flex:not\(\.active\):hover \{[\s\S]*background: var\(--surface-hover\);/);
-  assert.match(workbenchStyles, /\.control-plane-actions \.story-resource-toggle\.active \{\s*background: var\(--surface-active\);\s*color: var\(--workbench-view-selection-fg, hsl\(var\(--accent-foreground\)\)\);\s*\}/);
+  assert.match(workbenchStyles, /\.control-plane-actions \.control-plane-icon-button\.inline-flex:not\(\.active\):hover[\s\S]*?\{[\s\S]*?background: var\(--surface-hover\);/);
+  assert.match(workbenchStyles, /\.control-plane-actions \.story-resource-toggle\.active[\s\S]*?\{[\s\S]*?background: var\(--surface-active\);[\s\S]*?color: var\(--workbench-view-selection-fg, hsl\(var\(--accent-foreground\)\)\);/);
   assert.doesNotMatch(workbenchStyles, /\.control-plane-actions \.story-resource-toggle\.active \{[^}]*border-color/);
 });
 
@@ -52,15 +58,21 @@ test("inline sidebar renders one divider while overlay retains its panel edge", 
   assert.match(workbenchStyles, /\.story-resource-layout:not\(\.overlay-mode\) \.story-resource-panel\s*\{[\s\S]*border-left:\s*1px solid var\(--line\)/);
   assert.match(workbenchStyles, /\.story-resource-layout\.sidebar-visible:not\(\.overlay-mode\)\s*\{[\s\S]*grid-template-columns:\s*minmax\(520px, 1fr\) var\(--story-resource-width\)/);
   assert.match(workbenchStyles, /\.story-resource-resize-handle\s*\{[\s\S]*position:\s*absolute;[\s\S]*right:\s*0;[\s\S]*transform:\s*translateX\(50%\)/);
-  assert.match(workbenchStyles, /\.story-resource-layout\.sidebar-visible:not\(\.overlay-mode\) \.story-resource-resize-handle\s*\{[\s\S]*right:\s*var\(--story-resource-width\);/);
+  assert.match(workbenchStyles, /\.story-resource-layout\.sidebar-visible \.story-resource-resize-handle\s*\{[\s\S]*right:\s*var\(--story-resource-width\);/);
   assert.match(workbenchStyles, /\.story-resource-resize-handle::before\s*\{[\s\S]*width:\s*1px;[\s\S]*background:\s*transparent/);
   assert.match(workbenchStyles, /\.story-resource-resize-handle:hover,[\s\S]*\.story-resource-resize-handle:focus-visible\s*\{[\s\S]*background:\s*transparent/);
   assert.doesNotMatch(workbenchStyles, /\.story-resource-resize-handle:hover[^}]*border-color/);
   assert.match(workbenchStyles, /\.story-resource-layout\.overlay-mode \.story-resource-panel\s*\{[\s\S]*border-left:\s*1px solid var\(--line\)/);
 });
 
+test("Story overlay browser surfaces paint above the panel and below its resize handle", () => {
+  assert.match(workbenchStyles, /\.story-resource-layout\.overlay-mode \.story-resource-panel\s*\{[\s\S]*z-index:\s*21;/);
+  assert.match(browserSurfaceLayer, /\.embedded-browser-surface-layer\s*\{[\s\S]*z-index:\s*23;/);
+  assert.match(workbenchStyles, /\.story-resource-resize-handle\s*\{[\s\S]*z-index:\s*24;/);
+});
+
 test("sidebar exposes keyboard resize and overlay focus semantics", () => {
-  assert.match(workbench, /role="separator"[\s\S]*aria-orientation="vertical"[\s\S]*:aria-valuemin="STORY_RESOURCE_SIDEBAR_MIN_WIDTH"[\s\S]*:aria-valuenow="storyResourceSidebar\.width\.value"/);
+  assert.match(workbench, /role="separator"[\s\S]*aria-orientation="vertical"[\s\S]*:aria-valuemin="STORY_RESOURCE_SIDEBAR_MIN_WIDTH"[\s\S]*:aria-valuenow="storyResourceEffectiveWidth"/);
   assert.match(workbench, /@keydown\.esc="closeStoryResourceOverlay"/);
   assert.match(workbench, /document\.querySelector\("\.story-resource-panel"\)[\s\S]*\.focus\(\)/);
   assert.match(workbench, /document\.querySelector\("\.story-resource-toggle"\)[\s\S]*\.focus\(\)/);
@@ -114,6 +126,45 @@ test("Story and instance detail resource tabs expand and collapse with transitio
   assert.doesNotMatch(sessionPreview, /<ResourceTabStrip\s+v-if="!compactSessionToolbar && previewSessionTabs\([^"]*\)\.length"/);
 });
 
+test("Story resource fullscreen reuses the titlebar view switcher as its Story tab", () => {
+  assert.match(sidebar, /storyTabActive\?: boolean;/);
+  assert.match(sidebar, /:expanded="newTabVisible && !storyTabActive"/);
+  assert.doesNotMatch(sidebar, /showStoryTab|selectStoryTab|select-story-tab/);
+  assert.doesNotMatch(tabStrip, /story-resource-story-tab|story-resource-tab-divider|showStoryTab|selectStoryTab|STORY_TAB_KEY/);
+  assert.match(tabStrip, /<ResourceTabStrip :items="visibleItems" :active-key="activeKey" @select="\$emit\('select', \$event\)"/);
+  assert.match(workbench, /const storyResourceFullscreen = computed\(\(\) => storyResourceExpanded\.value && storyResourceSidebar\.visible\.value\);/);
+  assert.match(workbench, /const compactViewSelected = computed\(\(\) => \{[\s\S]*?if \(workbenchView\.value === "story" && storyResourceFullscreen\.value\) return storyResourceStoryTabActive\.value;/);
+  assert.match(workbench, /if \(view === "story" && workbenchView\.value === "story" && storyResourceFullscreen\.value\) \{[\s\S]*?storyResourceStoryTabActive\.value = true;/);
+  assert.match(sharedTabItem, /<button\s+v-if="closable"[\s\S]*?class="session-tab-close"/);
+});
+
+test("Story resource fullscreen hands the workspace to the active tab", () => {
+  assert.match(workbench, /'resource-fullscreen': storyResourceFullscreen, 'story-tab-active': storyResourceStoryTabActive/);
+  assert.match(workbench, /const storyResourcePanelActiveKey = computed\(\(\) => storyResourceFullscreen\.value && storyResourceStoryTabActive\.value\s*\? STORY_RESOURCE_STORY_TAB_KEY\s*: storyResourceSidebar\.activeKey\.value\);/);
+  assert.match(workbench, /let storyResourceNewTabSelectionPending = false;/);
+  assert.match(workbench, /function selectStoryResourceKey\(key: string\) \{\s*storyResourceStoryTabActive\.value = false;\s*storyResourceNewTabSelectionPending = key === "" && key !== storyResourceSidebar\.activeKey\.value;\s*storyResourceSidebar\.activeKey\.value = key;\s*\}/);
+  assert.match(workbench, /watch\(\(\) => storyResourceSidebar\.activeKey\.value, \(key\) => \{[\s\S]*?if \(storyResourceContextChanging\.value && storyResourceStoryTabActive\.value\) \{[\s\S]*?storyResourceNewTabSelectionPending = false;[\s\S]*?return;[\s\S]*?!storyResourceExpanded\.value[\s\S]*?storyResourceNewTabSelectionPending = false;[\s\S]*?if \(!key\) \{[\s\S]*?if \(storyResourceNewTabSelectionPending\) \{[\s\S]*?storyResourceNewTabSelectionPending = false;[\s\S]*?return;[\s\S]*?storyResourceStoryTabActive\.value = true;[\s\S]*?storyResourceNewTabSelectionPending = false;[\s\S]*?if \(storyResourceStoryTabActive\.value\) storyResourceStoryTabActive\.value = false;/);
+  assert.match(workbench, /watch\(\[storyMode, settingsMode, standaloneMode\], \(\[isStory, isSettings, isStandalone\]\) => \{\s*if \(isStory && !isSettings && isStandalone\) return;/);
+  assert.match(workbenchStyles, /\.story-resource-layout\.resource-fullscreen,\s*\.story-resource-layout\.resource-fullscreen\.sidebar-visible:not\(\.overlay-mode\) \{\s*grid-template-columns: minmax\(0, 1fr\);/);
+  assert.match(workbenchStyles, /\.story-resource-layout\.resource-fullscreen > :deep\(\.story-view\),\s*\.story-resource-layout\.resource-fullscreen > \.story-resource-panel \{\s*grid-area: 1 \/ 1;/);
+  assert.match(workbenchStyles, /\.story-resource-layout\.resource-fullscreen:not\(\.story-tab-active\) > :deep\(\.story-view\) \{\s*display: none;/);
+  assert.match(workbenchStyles, /\.story-resource-layout\.resource-fullscreen\.story-tab-active :deep\(\.story-resource-body\) \{\s*display: none;/);
+  assert.match(workbenchStyles, /\.story-resource-layout\.resource-fullscreen \.story-resource-resize-handle,\s*\.story-resource-layout\.resource-fullscreen \.story-resource-scrim \{\s*display: none;/);
+});
+
+test("Story resource fullscreen keeps its list toggle and opens the Story list as a pass-through overlay", () => {
+  assert.match(workbench, /'story-list-overlay-open': storySidebarOverlayOpen/);
+  assert.match(workbenchStyles, /\.story-resource-layout\.resource-fullscreen:not\(\.story-tab-active\)\.story-list-overlay-open > :deep\(\.story-view\) \{\s*position: absolute;\s*z-index: 25;\s*inset: 0;\s*display: flex;[\s\S]*?background: transparent;\s*pointer-events: none;/);
+  assert.match(workbenchStyles, /\.story-resource-layout\.resource-fullscreen:not\(\.story-tab-active\)\.story-list-overlay-open > :deep\(\.story-view\) \.story-workspace \{\s*pointer-events: none;/);
+  assert.match(workbenchStyles, /\.story-resource-layout\.resource-fullscreen:not\(\.story-tab-active\)\.story-list-overlay-open > :deep\(\.story-view\) > \.story-error,[\s\S]*?\.story-content \{\s*visibility: hidden;\s*pointer-events: none;/);
+  assert.match(workbenchStyles, /\.story-resource-layout\.resource-fullscreen:not\(\.story-tab-active\)\.story-list-overlay-open > :deep\(\.story-view\) \.story-sidebar,[\s\S]*?\.story-sidebar-resize-handle \{\s*pointer-events: auto;/);
+});
+
+test("Story resource fullscreen actions are localized", () => {
+  assert.match(zhStories, /fullscreen: "全屏显示资源",\s*restore: "退出全屏",/);
+  assert.match(enStories, /fullscreen: "Expand resources to full screen",\s*restore: "Restore resource view",/);
+});
+
 test("tab width follows a changed title with the same motion as tab entry", () => {
   assert.match(sharedTabItem, /ref="root"/);
   assert.match(sharedTabItem, /const props = withDefaults\(defineProps</);
@@ -135,14 +186,14 @@ test("the new tab collapses before a newly inserted resource tab is mounted", ()
   assert.match(sidebar, /watch\(\[resourceKeys, activeResource\], \(\[keys, resource\], \[previousKeys, previousResource\]\) => \{[\s\S]*?previousKeys\.includes\(key\)[\s\S]*?deferResourceTabEnter\.value = true;[\s\S]*?setTimeout\(\(\) => \{[\s\S]*?deferResourceTabEnter\.value = false;[\s\S]*?\}, RESOURCE_TAB_REPLACE_SEQUENCE_MS\);/);
   assert.match(sidebar, /onBeforeUnmount\(clearDeferResourceTabEnterTimer\)/);
   assert.match(sidebar, /:defer-enter="deferResourceTabEnter"/);
-  assert.match(sidebar, /:expanded="newTabVisible"/);
+  assert.match(sidebar, /:expanded="newTabVisible && !storyTabActive"/);
   assert.doesNotMatch(sidebar, /instantNewTabCollapse/);
   assert.doesNotMatch(resourceAddMenu, /instant-collapse|instantCollapse/);
   assert.match(resourceAddMenu, /:class="\{ 'is-expanded': expanded, 'has-leading-tabs': hasLeadingTabs \}"/);
   assert.match(tabStrip, /const DEFER_ENTER_DELAY_MS = 180;/);
   assert.match(tabStrip, /const renderedItems = computed\(\(\) => deferredEnterKey\.value\s*\? props\.items\.filter\(\(item\) => item\.key !== deferredEnterKey\.value\)\s*: props\.items\);/);
   assert.match(tabStrip, /deferredEnterKey\.value = key;[\s\S]*?setTimeout\(\(\) => \{\s*deferredEnterKey\.value = "";/);
-  assert.match(tabStrip, /<ResourceTabStrip :items="renderedItems"/);
+  assert.match(tabStrip, /<ResourceTabStrip :items="visibleItems" :active-key="activeKey"/);
   assert.doesNotMatch(tabStrip, /animateResourceTabEnterAfter/);
 });
 
@@ -171,16 +222,17 @@ test("Story tab context menu keeps rename and close on the shared instance actio
 
 test("instance action menus share one chrome definition", () => {
   assert.match(actionMenuStyles, /\.instance-action-menu \{[\s\S]*display: grid;[\s\S]*background: var\(--surface-inset\);[\s\S]*box-shadow: var\(--shadow-popover\);[\s\S]*padding: 5px;/);
-  assert.match(actionMenuStyles, /\.instance-action-menu \.instance-action-item \{[\s\S]*min-height: 30px;[\s\S]*font-size: 13px;[\s\S]*font-weight: 500;/);
+  assert.match(actionMenuStyles, /\.instance-action-menu \.instance-action-item \{[\s\S]*width: 100%;[\s\S]*min-width: 0;[\s\S]*min-height: 30px;[\s\S]*font-size: 13px;[\s\S]*font-weight: 400;/);
   assert.match(actionMenuStyles, /\.instance-action-menu \.instance-action-item\[data-highlighted\][\s\S]*background: var\(--surface-hover\);/);
   assert.match(actionMenuStyles, /\.instance-action-menu \.instance-action-item\[data-disabled\] \{\s*cursor: default;\s*opacity: 0\.52;/);
+  assert.match(actionMenuStyles, /\.instance-action-menu :is\(\.instance-action-separator, \[role="separator"\]\) \{\s*height: 1px;\s*margin: 2px 4px;/);
   assert.match(tabStrip, /<style src="\.\.\/shared\/InstanceActionMenu\.css"><\/style>/);
   assert.match(instanceList, /<style src="\.\.\/shared\/InstanceActionMenu\.css"><\/style>/);
   assert.match(layoutMenu, /<style src="\.\/InstanceActionMenu\.css"><\/style>/);
   assert.match(instanceList, /:global\(\.instance-action-menu\) \{\s*width: max-content;\s*min-width: 158px;\s*max-width: min\(280px, calc\(100vw - 24px\)\);\s*\}/);
   assert.doesNotMatch(instanceList, /\.instance-action-item[\s:]/);
   assert.match(layoutMenu, /\.instance-action-menu\.workbench-layout-context-menu \{\s*width: 172px;\s*\}/);
-  assert.match(tabStrip, /:global\(\.instance-action-menu\.story-resource-tab-menu\) \{\s*width: 172px;\s*\}/);
+  assert.match(tabStrip, /:global\(\.instance-action-menu\.story-resource-tab-menu\) \{\s*width: max-content;\s*min-width: 158px;\s*max-width: min\(280px, calc\(100vw - 24px\)\);\s*\}/);
   assert.doesNotMatch(sessionPreviewStyles, /\.instance-action-item:hover/);
 });
 
@@ -189,7 +241,8 @@ test("Story resource panel uses the instance detail surface palette", () => {
   assert.match(sidebar, /\.story-resource-header[^{]*\{[^}]*border-bottom:1px solid var\(--line\);[^}]*background:var\(--surface-raised\);[^}]*color:var\(--text-muted\)/);
   assert.match(sidebar, /\.story-resource-empty[^{]*\{[^}]*background:var\(--terminal-bg\)/);
   assert.doesNotMatch(sidebar, /\.story-resource-empty[^{]*\{[^}]*workspace-grid/);
-  assert.match(resourceAddMenu, /\.story-resource-header-action:hover[\s\S]*background:color-mix\(in srgb,var\(--surface-raised\) 92%,var\(--white\) 4%\)/);
+  assert.match(resourceAddMenu, /\.story-resource-header-action:hover \{ background:transparent; color:var\(--text-strong\); \}/);
+  assert.match(resourceAddMenu, /\.story-resource-header-action:focus-visible, \.story-resource-add-switch\[data-state="open"\] \.story-resource-header-action \{ background:color-mix\(in srgb,var\(--surface-raised\) 92%,var\(--white\) 4%\)/);
   assert.match(resourceAddMenu, /\.story-resource-header-action[^{]*\{[^}]*width:28px;[^}]*height:28px;[^}]*border-radius:7px;[^}]*background:transparent/);
   assert.doesNotMatch(sidebar, /PanelRightClose|stories\.resources\.collapse/);
 });
@@ -197,7 +250,7 @@ test("Story resource panel uses the instance detail surface palette", () => {
 test("sidebar expand and collapse animate without dropping the exit layout track", () => {
   assert.match(workbench, /<Transition name="story-resource-panel" :css="!storyResourceContextChanging">[\s\S]*<StoryResourceSidebar/);
   assert.match(workbench, /<Transition name="story-resource-scrim" :css="!storyResourceContextChanging">[\s\S]*story-resource-scrim/);
-  assert.match(workbench, /class="story-resource-resize-handle"[\s\S]*:class="\{ hidden: !storyResourceSidebar\.visible\.value \|\| storyResourceOverlay \}"/);
+  assert.match(workbench, /class="story-resource-resize-handle"[\s\S]*:class="\{ hidden: !storyResourceResizeAvailable \}"/);
   assert.match(workbench, /const STORY_RESOURCE_LAYOUT_ANIMATION_MS = 200;/);
   assert.match(workbench, /const storyResourceLayoutAnimating = ref\(false\)/);
   assert.match(workbench, /'layout-animating': storyResourceLayoutAnimating/);
@@ -228,14 +281,20 @@ test("pointer resizing bypasses the expand and collapse transition", () => {
   assert.match(workbench, /resizing:\s*storyResourceResizing/);
   assert.match(workbench, /function startStoryResourceResize[\s\S]*storyResourceResizing\.value = true/);
   assert.match(workbench, /function stopStoryResourceResize[\s\S]*storyResourceResizing\.value = false/);
+  assert.match(workbench, /function setStoryResourceWidth\(width: number\) \{\s*if \(storyResourceOverlay\.value\) storyResourceSidebar\.overlayWidth\.value = width;\s*else storyResourceSidebar\.width\.value = width;\s*\}/);
+  assert.match(workbench, /setStoryResourceWidth\(Math\.min\(storyResourceResizeMaxWidth\.value, normalizeStoryResourceSidebarWidth\(bounds\.right - event\.clientX\)\)\)/);
+  assert.match(workbench, /const currentWidth = storyResourceOverlay\.value \? storyResourceSidebar\.overlayWidth\.value : storyResourceSidebar\.width\.value;[\s\S]*?setStoryResourceWidth\(storyResourceSidebarKeyboardWidth\(currentWidth, event\.key, storyResourceResizeMaxWidth\.value\)\)/);
   const resizeHandlers = workbench.slice(workbench.indexOf("function startStoryResourceResize"), workbench.indexOf("function resizeStoryResourceWithKeyboard"));
   assert.ok(resizeHandlers.length > 0);
   assert.doesNotMatch(resizeHandlers, /storyResourceLayoutAnimating/);
   assert.doesNotMatch(workbenchStyles, /\.story-resource-layout\.resizing \{\s*transition:/);
+  assert.match(workbenchStyles, /\.story-resource-layout\.sidebar-visible \.story-resource-resize-handle \{\s*right: var\(--story-resource-width\);\s*\}/);
 });
 
 test("an open sidebar follows window layout width proportionally", () => {
   assert.match(workbench, /const previousLayoutWidth = storyResourceLayoutWidth\.value;[\s\S]*const nextLayoutWidth = entry\?\.contentRect\.width \|\| element\.clientWidth;/);
+  assert.match(workbench, /const previousMode = storyResourceSidebarMode\(previousLayoutWidth\);[\s\S]*?const nextMode = storyResourceSidebarMode\(nextLayoutWidth\);/);
+  assert.match(workbench, /if \(nextMode !== "inline"\) return;\s*storyResourceSidebar\.width\.value = previousMode === "inline"/);
   assert.match(workbench, /storyResourceSidebar\.visible\.value[\s\S]*storyResourceSidebarProportionalWidth\(storyResourceSidebar\.width\.value, previousLayoutWidth, nextLayoutWidth\)/);
   const layoutObserver = workbench.slice(workbench.indexOf("function observeStoryResourceLayout"), workbench.indexOf("function playStoryResourceLayoutAnimation"));
   assert.ok(layoutObserver.length > 0);
@@ -253,7 +312,7 @@ test("Story terminal uses instance-scoped cache and only mounts for the active r
 test("resource menu exposes Apps, TH Mini Apps, Files, Review Changes, and Worktrees", () => {
   assert.match(sidebar, /<AppLaunchMenuItems/);
   assert.match(resourceAddMenu, /<DropdownMenuContent\s+class="app-launch-menu story-resource-add-menu"\s+align="end"\s+:collision-padding="12"\s+:side-offset="8"[\s\S]*?<ScrollArea type="auto" :horizontal="false" class="app-launch-menu-scroll"/);
-  assert.match(sidebar, /<StoryResourceAddMenu[\s\S]*?:expanded="newTabVisible"[\s\S]*?@home="emit\('select', ''\)"[\s\S]*?@close-home="closeNewTab"[\s\S]*?>\s*<DropdownMenuLabel class="story-resource-target-label">/);
+  assert.match(sidebar, /<StoryResourceAddMenu[\s\S]*?:expanded="newTabVisible && !storyTabActive"[\s\S]*?@home="emit\('select', ''\)"[\s\S]*?@close-home="closeNewTab"[\s\S]*?>\s*<DropdownMenuLabel class="story-resource-target-label">/);
   assert.match(sidebar, /:th-mini-apps="thMiniApps"/);
   assert.match(sidebar, /:has-app-actions="desktopAvailable"[\s\S]*?single-line-apps[\s\S]*?<template v-if="desktopAvailable" #app-actions>[\s\S]*?openDesktop/);
   assert.match(sidebar, /@launch="launchTargetApp"/);

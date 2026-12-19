@@ -9,9 +9,11 @@
           <AiSessionPathContextMenu
             :can-copy="canCopyFolderPath"
             :can-open="canOpenFolder"
+            :can-open-builtin="canOpenBuiltinFolder"
             :can-rename="false"
             @copy="emit('copyFolderPath')"
             @open="emit('openFolder')"
+            @open-builtin="emit('openBuiltinFolder')"
           >
             <button v-if="folderContextMenuEnabled" type="button" class="ai-session-sticky-context-folder" aria-haspopup="menu" @click="openContextMenuOnClick">
               <Tooltip>
@@ -85,6 +87,7 @@ const props = withDefaults(defineProps<{
   agent: AiAgentId;
   canCopyFolderPath?: boolean;
   canOpenFolder?: boolean;
+  canOpenBuiltinFolder?: boolean;
   folderName: string;
   folderPath: string;
   instanceContextMenuEnabled?: boolean;
@@ -94,12 +97,14 @@ const props = withDefaults(defineProps<{
 }>(), {
   canCopyFolderPath: false,
   canOpenFolder: false,
+  canOpenBuiltinFolder: false,
   instanceContextMenuEnabled: false,
 });
-const folderContextMenuEnabled = computed(() => props.canCopyFolderPath || props.canOpenFolder);
+const folderContextMenuEnabled = computed(() => props.canCopyFolderPath || props.canOpenFolder || props.canOpenBuiltinFolder);
 const emit = defineEmits<{
   copyFolderPath: [];
   openFolder: [];
+  openBuiltinFolder: [];
 }>();
 </script>
 

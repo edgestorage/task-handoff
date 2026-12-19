@@ -110,7 +110,7 @@ export const sessions = {
     copy: "Copy",
     plainText: "Plain text",
     openFile: "Open in built-in file manager",
-    openDesktopFile: "Open in desktop file manager",
+    openDesktopFile: "Open in system file manager",
     copyPath: "Copy file path",
     openBuiltinBrowser: "Open in embedded browser",
     openDefaultBrowser: "Open in default browser",
@@ -118,7 +118,7 @@ export const sessions = {
   },
   panel: {
     switchBranchFailed: "Failed to switch the current folder branch.",
-    view: "View", status: "Status", listOptions: "AI session list options", sessionList: "AI session list", sessionListDescription: "Choose a conversation to show in the detail view.", newSession: "New AI session", allStatuses: "All statuses", active: "Active", waiting: "Waiting", problem: "Problem",
+    view: "View", status: "Status", listOptions: "AI session list options", sessionList: "AI session list", sessionListDescription: "Choose a conversation to show in the detail view.", collapseList: "Collapse AI session list", expandList: "Expand AI session list", newSession: "New AI session", allStatuses: "All statuses", active: "Active", waiting: "Waiting", problem: "Problem",
     noMatching: "No matching sessions", noConversations: "No conversations yet", tryFilter: "Try another status filter.", startHint: "Use the + button above to start a conversation.", noAgentsTitle: "No AI agent is installed", noAgentsDescription: "Install an AI agent in this instance before starting a session.", openAppManagement: "Open App management",
     manageApps: "Manage apps",
     resizeList: "Resize AI session list", startIdea: "Start with an idea", searchProjects: "Search projects", noProjects: "No projects found", newProject: "New project", openInFileManager: "Open in file manager", openInFileManagerFailed: "Failed to open the folder in the system file manager.", renameProject: "Rename", renameProjectDescription: "Change the project name shown in folder pickers and AI session groups without changing its path.", renameProjectFailed: "Failed to rename the project.", projectName: "Project name", currentBranchMode: "Current branch", currentFolderMode: "Current folder", worktreeMode: "Worktree", chooseBranch: "Choose branch", searchBranches: "Search branches", detached: "Detached", switchBranchTitle: "Switch the current folder branch?", switchBranchDescription: "Starting the session will switch the current folder to “{branch}”. Uncommitted changes remain, but other active sessions in this folder may observe the new working tree.", confirmBranchSwitch: "Confirm switch",

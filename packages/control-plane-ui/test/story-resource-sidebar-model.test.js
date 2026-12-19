@@ -12,7 +12,7 @@ import {
   upsertAiSessionRepositoryResource,
 } from "../src/apps/control-plane/story/storyResources.ts";
 import { normalizeStoryResourceSidebarWidth, useStoryResourceSidebar } from "../src/apps/control-plane/story/useStoryResourceSidebar.ts";
-import { storyResourceSidebarKeyboardWidth, storyResourceSidebarMaxWidth, storyResourceSidebarMode, storyResourceSidebarProportionalWidth } from "../src/apps/control-plane/story/storyResourceLayout.ts";
+import { storyResourceOverlayMaxWidth, storyResourcePanelWidth, storyResourceSidebarKeyboardWidth, storyResourceSidebarMaxWidth, storyResourceSidebarMode, storyResourceSidebarProportionalWidth } from "../src/apps/control-plane/story/storyResourceLayout.ts";
 
 function instance(id, sessions = []) {
   return { id, apps: { sessions }, aiSessions: { sessions: [] } };
@@ -170,6 +170,43 @@ test("sidebar width preferences are sanitized", () => {
   assert.equal(normalizeStoryResourceSidebarWidth(100), 320);
   assert.equal(normalizeStoryResourceSidebarWidth(900), 900);
   assert.equal(normalizeStoryResourceSidebarWidth(512), 512);
+});
+
+test("inline and overlay widths use separate layout bounds", () => {
+  assert.equal(storyResourceOverlayMaxWidth(900), 860);
+  assert.equal(storyResourceOverlayMaxWidth(300), 260);
+  assert.equal(storyResourcePanelWidth("overlay", 700, 900), 700);
+  assert.equal(storyResourcePanelWidth("overlay", 900, 900), 860);
+  assert.equal(storyResourcePanelWidth("overlay", 420, 0), 420);
+  assert.equal(storyResourcePanelWidth("inline", 420, 900), 380);
+  assert.equal(storyResourcePanelWidth("inline", 420, 1400), 420);
+});
+
+test("inline and overlay sidebar widths persist independently", async () => {
+  const storage = localStorageWindow();
+  storage.values.set("task-handoff.control-plane.story-resources.width", "512");
+  globalThis.window = storage.window;
+  const scope = effectScope();
+  const sidebar = scope.run(() => useStoryResourceSidebar({
+    aiSessionId: computed(() => "ai-a"),
+    instanceId: computed(() => "instance-a"),
+    instances: computed(() => [instance("instance-a")]),
+  }));
+  assert.ok(sidebar);
+  assert.equal(sidebar.width.value, 512);
+  assert.equal(sidebar.overlayWidth.value, 512);
+
+  sidebar.width.value = 600;
+  await nextTick();
+  assert.equal(storage.values.get("task-handoff.control-plane.story-resources.width"), "600");
+  assert.equal(storage.values.has("task-handoff.control-plane.story-resources.overlay-width"), false);
+
+  sidebar.overlayWidth.value = 700;
+  await nextTick();
+  assert.equal(storage.values.get("task-handoff.control-plane.story-resources.overlay-width"), "700");
+  assert.equal(sidebar.width.value, 600);
+  scope.stop();
+  delete globalThis.window;
 });
 
 test("sidebar layout switches by container width and keyboard resize stays bounded", () => {

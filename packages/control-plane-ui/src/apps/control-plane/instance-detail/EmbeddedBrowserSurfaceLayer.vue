@@ -366,7 +366,7 @@ onBeforeUnmount(() => {
 <style scoped>
 .embedded-browser-surface-layer {
   position: absolute;
-  z-index: 8;
+  z-index: 23;
   inset: 0;
   overflow: hidden;
   pointer-events: none;

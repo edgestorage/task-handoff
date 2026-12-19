@@ -1,9 +1,9 @@
 <template>
-  <section class="ai-board-view" :aria-label="t('sessions.board.label')" :style="{ '--ai-board-card-height': `${AI_BOARD_CARD_HEIGHT}px` }">
-    <div v-if="loading" class="ai-board-empty">{{ t("sessions.board.loading") }}</div>
-    <div v-else-if="error" class="ai-board-empty error">{{ error }}</div>
+  <section class="ai-board-view" :class="{ 'dock-only': dockOnly }" :aria-label="t('sessions.board.label')" :style="{ '--ai-board-card-height': `${AI_BOARD_CARD_HEIGHT}px` }">
+    <div v-if="!dockOnly && loading" class="ai-board-empty">{{ t("sessions.board.loading") }}</div>
+    <div v-else-if="!dockOnly && error" class="ai-board-empty error">{{ error }}</div>
     <template v-else>
-      <div class="ai-board-toolbar">
+      <div v-if="!dockOnly" class="ai-board-toolbar">
         <div class="ai-board-filter-group">
           <span class="ai-board-layout-toggle" :aria-label="t('sessions.board.layout')">
             <button type="button" :aria-pressed="layoutMode === 'columns'" :title="t('sessions.board.columns')" @click="setLayoutMode('columns')">
@@ -60,7 +60,7 @@
         </div>
       </div>
 
-      <ScrollArea v-if="layoutMode === 'columns'" class="ai-board-columns-scroll">
+      <ScrollArea v-if="!dockOnly && layoutMode === 'columns'" class="ai-board-columns-scroll">
         <div ref="columnsGrid" class="ai-board-columns" :style="boardColumnGridStyle">
           <section v-for="column in boardColumns" :key="column.key" :ref="(element) => setColumnSection(column.key, element)" class="ai-board-column" :data-tone="column.tone">
             <div class="ai-board-column-head-mask">
@@ -125,7 +125,7 @@
         </div>
       </ScrollArea>
 
-      <ScrollArea v-else class="ai-board-grid-scroll">
+      <ScrollArea v-else-if="!dockOnly" class="ai-board-grid-scroll">
         <div class="ai-board-grid">
           <template v-for="group in gridGroups" :key="group.key">
             <div v-if="gridGroupBy !== 'none'" class="ai-board-grid-group-label">
@@ -339,6 +339,7 @@ import AiSessionBoardColumnCards from "./AiSessionBoardColumnCards.vue";
 import AiSessionRenameDialog from "../../../components/ai-session/AiSessionRenameDialog.vue";
 import AiSessionFloatingDock from "./AiSessionFloatingDock.vue";
 import type { FloatingPanelMode } from "../floatingPanelMotion";
+import { initialFloatingDockMode, initialFloatingDockOnlyMode, persistFloatingDockMinimized } from "./floatingDockMode";
 import { AI_BOARD_CARD_HEIGHT, type AiBoardCard, type AiBoardColumnKey } from "./aiBoardTypes";
 import { useAiBoardTriggers } from "./useAiBoardTriggers";
 import { shortTriggerHash } from "../triggerDisplay";
@@ -362,6 +363,8 @@ type AiBoardGridGroup = {
 };
 
 const props = defineProps<{
+  dockOnly?: boolean;
+  dockSession?: { instanceId: string; sessionId: string };
   error?: string;
   filter: string;
   approvalBusyKey?: string;
@@ -390,7 +393,10 @@ const layoutMode = ref<AiBoardLayoutMode>(loadLayoutMode());
 const gridGroupBy = ref<AiBoardGridGroupBy>(loadGridGroupBy());
 const gridSortByStatus = ref(loadGridSortByStatus());
 const selectedCardKey = ref("");
-const detailMode = ref<FloatingPanelMode>("expanded");
+const detailMode = ref<FloatingPanelMode>(
+  props.dockOnly ? initialFloatingDockOnlyMode() : initialFloatingDockMode(),
+);
+watch(detailMode, (mode) => persistFloatingDockMinimized(mode === "minimized"), { flush: "sync" });
 const selectedCardAtLatest = ref(false);
 const messageDraft = ref("");
 const messageMentionBindings = ref<AiSessionMentionBinding[]>([]);
@@ -481,6 +487,16 @@ const boardSessionRecords = computed(() => props.instances.flatMap((instance) =>
     .map((session) => ({ ...session, instanceId: instance.id }))
 )));
 const boardSessionForest = computed(() => deriveAiSessionForest(boardSessionRecords.value, { orderBy: "last-user-message" }));
+const dockSessionKey = computed(() => props.dockSession
+  ? `${props.dockSession.instanceId}:${props.dockSession.sessionId}`
+  : "");
+
+watch([() => props.dockOnly, dockSessionKey, allCards], ([dockOnly, key]) => {
+  if (!dockOnly || !key || !allCards.value.some((card) => card.key === key) || selectedCardKey.value === key) return;
+  selectedCardKey.value = key;
+  selectedCardAtLatest.value = false;
+  if (detailMode.value !== "minimized") detailMode.value = "composer";
+}, { immediate: true });
 
 const visibleCards = computed(() => {
   const term = props.filter.trim().toLowerCase();
@@ -977,6 +993,7 @@ function clearSelectedCard() {
 }
 
 function closeBoardOverlays(event: MouseEvent) {
+  if (props.dockOnly) return;
   if (detailMode.value === "minimized") return;
   const target = event.target instanceof Element ? event.target : undefined;
   if (!target) {
@@ -1420,7 +1437,7 @@ watch(() => selectedCard.value?.session.id, (sessionId) => {
   const draft = sessionId ? loadAiSessionDraftPayload(sessionId) : { value: "", bindings: [] };
   messageDraft.value = draft.value;
   messageMentionBindings.value = draft.bindings;
-  if (sessionId) void nextTick(() => floatingDockEl.value?.focusComposer());
+  if (sessionId && !props.dockOnly) void nextTick(() => floatingDockEl.value?.focusComposer());
 }, { immediate: true });
 
 watch(
@@ -1471,10 +1488,26 @@ watch([() => selectedCard.value?.session.id, messageDraft, messageMentionBinding
   position: relative;
   grid-template-rows: auto minmax(0, 1fr);
   gap: 10px;
+  height: 100%;
   min-height: 0;
   overflow: hidden;
   background: var(--ai-board-background);
   padding: 10px;
+}
+
+.ai-board-view.dock-only {
+  position: absolute;
+  z-index: 24;
+  inset: 0;
+  display: block;
+  overflow: visible;
+  background: transparent;
+  padding: 0;
+  pointer-events: none;
+}
+
+.ai-board-view.dock-only :deep(.ai-board-floating-dock) {
+  pointer-events: auto;
 }
 
 .ai-board-toolbar {

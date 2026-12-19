@@ -2,6 +2,7 @@ import { STORY_RESOURCE_SIDEBAR_MIN_WIDTH, normalizeStoryResourceSidebarWidth } 
 
 export const STORY_RESOURCE_INLINE_MIN_WIDTH = 920;
 export const STORY_RESOURCE_MAIN_MIN_WIDTH = 520;
+export const STORY_RESOURCE_OVERLAY_MARGIN = 40;
 export const STORY_RESOURCE_SIDEBAR_RESIZE_DELTA_RATIO = 0.8;
 export const STORY_RESOURCE_KEYBOARD_STEP = 24;
 
@@ -14,6 +15,21 @@ export function storyResourceSidebarMaxWidth(containerWidth: number) {
     STORY_RESOURCE_SIDEBAR_MIN_WIDTH,
     containerWidth - STORY_RESOURCE_MAIN_MIN_WIDTH,
   );
+}
+
+export function storyResourceOverlayMaxWidth(containerWidth: number) {
+  return Math.max(0, containerWidth - STORY_RESOURCE_OVERLAY_MARGIN);
+}
+
+export function storyResourcePanelWidth(
+  mode: "inline" | "overlay",
+  preferredWidth: number,
+  containerWidth: number,
+) {
+  const maxWidth = containerWidth > 0
+    ? (mode === "overlay" ? storyResourceOverlayMaxWidth(containerWidth) : storyResourceSidebarMaxWidth(containerWidth))
+    : Number.POSITIVE_INFINITY;
+  return Math.min(maxWidth, normalizeStoryResourceSidebarWidth(preferredWidth));
 }
 
 export function storyResourceSidebarProportionalWidth(

@@ -1,6 +1,6 @@
 <template>
-  <ResourceTabStrip :items="renderedItems" :active-key="activeKey" @select="$emit('select', $event)" v-slot="{ onKeydown }">
-  <ResourceTabViewport ref="viewport" :active-key="activeKey" :item-count="renderedItems.length">
+  <ResourceTabStrip :items="visibleItems" :active-key="activeKey" @select="$emit('select', $event)" v-slot="{ onKeydown }">
+  <ResourceTabViewport ref="viewport" :active-key="activeKey" :item-count="visibleItems.length">
   <TransitionGroup name="session-tab-reorder" tag="div" class="session-tab-strip-content" role="tablist" :aria-label="t('stories.resources.tabs')" @keydown="onKeydown" @enter="animateResourceTabEnter">
     <span
       v-for="item in visibleItems"
@@ -132,7 +132,11 @@ const props = defineProps<{
   deferEnter?: boolean;
   renameResource?: (key: string, title: string) => Promise<void>;
 }>();
-const emit = defineEmits<{ select: [key: string]; close: [key: string]; reorder: [sourceKey: string, targetKey: string, placement: StoryResourceDropPlacement] }>();
+const emit = defineEmits<{
+  select: [key: string];
+  close: [key: string];
+  reorder: [sourceKey: string, targetKey: string, placement: StoryResourceDropPlacement];
+}>();
 const { t } = useI18n();
 const hoverMentions = useComposerHoverMentionController();
 const viewport = ref<InstanceType<typeof ResourceTabViewport>>();
@@ -299,7 +303,7 @@ function movePointer(event: PointerEvent) {
   pointerDrag.value = { item: pending.item, x: event.clientX - pending.offsetX, y: event.clientY - pending.offsetY, width: pending.width, height: pending.height };
   moved = true;
   const scope = pending?.tab.closest<HTMLElement>(".story-resource-sidebar, .instance-detail-titlebar-tabs") || document.body;
-  const tabs = [...scope.querySelectorAll<HTMLElement>("[data-resource-tab-key]")].filter((tab) => tab.dataset.resourceTabKey !== draggingKey.value);
+  const tabs = [...scope.querySelectorAll<HTMLElement>("[data-resource-tab-key]")].filter((tab) => tab.dataset.resourceTabKey !== draggingKey.value && tab.dataset.storyTab !== "true");
   dropTarget.value = storyResourceDropTargetAt(tabs.flatMap((tab) => {
     const key = tab.dataset.resourceTabKey;
     if (!key) return [];
@@ -369,7 +373,9 @@ onBeforeUnmount(() => { cancelPointer(); closeTabDetail(); cancelRename(); });
 
 <style scoped>
 :global(.instance-action-menu.story-resource-tab-menu) {
-  width: 172px;
+  width: max-content;
+  min-width: 158px;
+  max-width: min(280px, calc(100vw - 24px));
 }
 .story-resource-tab-shell { -webkit-app-region:no-drag; }
 </style>

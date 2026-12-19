@@ -2,8 +2,8 @@
   <section class="story-view">
     <div v-if="error" class="story-error" role="alert">{{ error }}</div>
 
-    <div ref="workspaceEl" class="story-workspace" :class="{ 'story-workspace-collapsed': sidebarCollapsed, 'story-workspace-overlay-open': sidebarOverlayOpen, 'story-workspace-animating': sidebarLayoutAnimating }" :data-resizing="resizingSidebar ? 'true' : undefined" :style="{ '--story-sidebar-width': `${sidebarWidth}px`, '--story-sidebar-layout-width': sidebarLayoutWidth }">
-      <aside ref="storySidebarEl" class="story-sidebar" :aria-busy="storiesFetching ? 'true' : undefined" :aria-hidden="sidebarCollapsed && !sidebarOverlayOpen ? 'true' : undefined" :aria-label="t('stories.region')" @pointerenter="openSidebarOverlay" @pointerleave="scheduleSidebarOverlayClose">
+    <div ref="workspaceEl" class="story-workspace" :class="{ 'story-workspace-collapsed': storySidebarWorkspaceCollapsed, 'story-workspace-overlay-open': storySidebarWorkspaceOverlayOpen, 'story-workspace-animating': sidebarLayoutAnimating }" :data-resizing="resizingSidebar ? 'true' : undefined" :style="{ '--story-sidebar-width': `${sidebarWidth}px`, '--story-sidebar-layout-width': sidebarLayoutWidth }">
+      <aside ref="storySidebarEl" class="story-sidebar" :aria-busy="storiesFetching ? 'true' : undefined" :aria-hidden="!storySidebarDisplayVisible ? 'true' : undefined" :aria-label="t('stories.region')" @pointerenter="openSidebarOverlay" @pointerleave="scheduleSidebarOverlayClose">
         <div class="story-sidebar-actions">
           <button type="button" class="story-tree-item story-new-button" @click="openCreate"><Plus :size="15" /><span class="story-tree-item-copy"><strong>{{ t("stories.newStory") }}</strong></span></button>
           <DropdownMenu>
@@ -222,9 +222,9 @@
         </div>
         <span class="sr-only" aria-live="polite">{{ storyReorderAnnouncement }}</span>
       </aside>
-      <button type="button" class="story-sidebar-resize-handle" :aria-label="t('stories.resizeList')" :title="t('stories.resizeList')" @pointerdown.stop.prevent="startSidebarResize" @pointerenter="openSidebarOverlay" @pointerleave="scheduleSidebarOverlayClose" @focus="openSidebarOverlay" @blur="scheduleSidebarOverlayClose" @click.stop="toggleSidebarCollapsed" @dragstart.prevent />
+      <button type="button" class="story-sidebar-resize-handle" :aria-label="t('stories.resizeList')" :title="t('stories.resizeList')" @pointerdown.stop.prevent="startSidebarResize" @pointerenter="openSidebarOverlay" @pointerleave="scheduleSidebarOverlayClose" @focus="openSidebarOverlay" @blur="scheduleSidebarOverlayClose" @click.stop="toggleSidebarFromHandle" @dragstart.prevent />
 
-      <main class="story-content" :class="{ 'story-session-pane': (selectedResource?.kind === 'session' || selectedResource?.kind === 'new-session') }">
+      <main class="story-content" :class="{ 'story-content-compact': sidebarCompact, 'story-session-pane': (selectedResource?.kind === 'session' || selectedResource?.kind === 'new-session') }">
         <template v-if="selectedResource?.kind === 'new-session'">
           <AiSessionPanel v-if="newSessionInstance" class="story-session-creator" :active-session="creationActiveSession" :choose-project-folder="projectFolderChooserFor(newSessionInstance)" creation-only :creation-initial-agent="newSessionInitialAgent" :creation-story-id="selectedResource.story.id" :creation-initial-cwd="newSessionInitialCwd" :creation-initial-cwd-folder-id="newSessionInitialCwdFolderId" :creation-initial-worktree-session-id="newSessionInitialWorktreeSessionId" :creation-instances="newSessionCreationInstances" :creation-instance-disabled="(candidate) => !aiSessionLaunchableAppsForInstance(candidate, t).length" :creation-pinned-folder-ids="newSessionPinnedFolderIds" :creation-workspace-locked="Boolean(assistantBinding)" :hide-new-session-title="isAssistantStory(selectedResource.story)" :instance="newSessionInstance" :launchable-apps="launchableAppsForInstance(newSessionInstance, t)" :launching-app="launchingApp" :node-local-folders="nodeLocalFoldersByNodeId[newSessionInstance.nodeId] || []" :selected-ai-session="noSelectedAiSession" @open-settings="(instanceId, section) => emit('open-settings', instanceId, section)" @select-ai-session="(instanceId, sessionId) => emit('select-ai-session', instanceId, sessionId)" @update:creation-instance="selectCreationInstance" @session-created="finishStorySessionCreation">
             <template v-if="isAssistantStory(selectedResource.story)" #new-session-portrait><ThAssistantPortrait /></template>
@@ -788,6 +788,7 @@ function persistExpandedStoryKeys(keys: Set<string>) { try { window.localStorage
 const STORY_SORT_MODE_STORAGE_KEY = "task-handoff.control-plane.stories.sort-mode";
 const STORY_MANUAL_ORDER_STORAGE_KEY = "task-handoff.control-plane.stories.manual-order";
 const SHOW_NODE_NAMES_STORAGE_KEY = "task-handoff.control-plane.stories.show-node-names";
+const STORY_SIDEBAR_COMPACT_BREAKPOINT = 600;
 function storedShowNodeNames() {
   try { return window.localStorage?.getItem(SHOW_NODE_NAMES_STORAGE_KEY) !== "false"; } catch { return true; }
 }
@@ -1193,18 +1194,25 @@ function handleStorySortKeydown(event: KeyboardEvent, story: Story) {
 }
 // 列表栏的拖拽/折叠交互与 Agent 视图共用同一份实现。
 const {
-  paneEl: workspaceEl, paneWidth: sidebarWidth, paneCollapsed: sidebarCollapsed,
-  paneLayoutWidth: sidebarLayoutWidth, paneResizing: resizingSidebar, paneOverlayOpen: sidebarOverlayOpen,
+  paneEl: workspaceEl, paneWidth: sidebarWidth,
+  paneEffectiveCollapsed: sidebarEffectiveCollapsed, paneVisible: sidebarVisible,
+  paneCompact: sidebarCompact, paneLayoutWidth: sidebarLayoutWidth, paneResizing: resizingSidebar, paneOverlayOpen: sidebarOverlayOpen,
   paneLayoutAnimating: sidebarLayoutAnimating, startResize: startSidebarResize,
-  toggleCollapsed: toggleSidebarCollapsed, openOverlay: openSidebarOverlay,
-  scheduleOverlayClose: scheduleSidebarOverlayClose,
+  toggleVisibility: toggleSidebarVisibility, toggleCollapsed: toggleSidebarCollapsed, openOverlay: openSidebarOverlay,
+  closeOverlay: closeSidebarOverlay, scheduleOverlayClose: scheduleSidebarOverlayClose,
 } = useResizablePane({
   widthStorageKey: "task-handoff.control-plane.stories.sidebar-width",
   collapseStorageKey: "task-handoff.control-plane.stories.sidebar-collapse-mode",
   defaultWidth: 320,
   minWidth: 240,
   maxWidth: 520,
+  compactBreakpoint: STORY_SIDEBAR_COMPACT_BREAKPOINT,
+  collapsedWidth: "0px",
 });
+const forcedSidebarOverlayOpen = ref(false);
+const storySidebarWorkspaceCollapsed = computed(() => sidebarEffectiveCollapsed.value || forcedSidebarOverlayOpen.value);
+const storySidebarWorkspaceOverlayOpen = computed(() => sidebarOverlayOpen.value || forcedSidebarOverlayOpen.value);
+const storySidebarDisplayVisible = computed(() => sidebarVisible.value || forcedSidebarOverlayOpen.value);
 const previewText = ref(""); const previewLoading = ref(false); const previewError = ref("");
 const editorOpen = ref(false); const editing = ref(false); const editorAdvancedOpen = ref(false); const draftTitle = ref(""); const draftDescription = ref(""); const draftNodeId = ref(""); const draftMaxIdleAiSessions = ref(STORY_DEFAULT_MAX_IDLE_AI_SESSIONS); const saving = ref(false);
 const draftAgentToolPolicy = ref<StoryAgentToolPolicy>({ ...DEFAULT_STORY_AGENT_TOOL_POLICY });
@@ -2282,7 +2290,37 @@ function startSelectedStorySession() {
   if (story && canStartSelectedStorySession()) openNewSession(story);
 }
 
-defineExpose({ canStartSelectedStorySession, startSelectedStorySession });
+function toggleSidebarFromTitlebar() {
+  toggleSidebarVisibility();
+}
+
+function toggleSidebarFromHandle() {
+  if (forcedSidebarOverlayOpen.value) {
+    closeStorySidebarOverlay();
+    return;
+  }
+  toggleSidebarCollapsed();
+}
+
+function toggleStorySidebarOverlay() {
+  forcedSidebarOverlayOpen.value = !forcedSidebarOverlayOpen.value;
+}
+
+function closeStorySidebarOverlay() {
+  forcedSidebarOverlayOpen.value = false;
+  closeSidebarOverlay();
+}
+
+defineExpose({
+  canStartSelectedStorySession,
+  startSelectedStorySession,
+  toggleSidebarCollapsed: toggleSidebarFromTitlebar,
+  sidebarVisible,
+  storySidebarDisplayVisible,
+  storySidebarOverlayOpen: forcedSidebarOverlayOpen,
+  toggleStorySidebarOverlay,
+  closeStorySidebarOverlay,
+});
 
 function openNewSession(story: Story) {
   if (!storyIsOnline(story)) return;
@@ -2566,7 +2604,7 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .story-decisions-unsupported { display:flex; min-height:38px; align-items:center; color:var(--text-muted); font-size:12px; padding:11px 12px; }
-.story-view { display:flex; flex-direction:column; height:100%; min-height:0; overflow:hidden; background:var(--workspace-bg); padding:12px 0; color:var(--text); }
+.story-view { --story-view-padding-block:12px; display:flex; flex-direction:column; height:100%; min-height:0; overflow:hidden; background:var(--workspace-bg); padding:var(--story-view-padding-block) 0; color:var(--text); }
 .story-content-header h2 { margin:0; color:var(--text-strong); font-size:18px; font-weight:500; }
 .story-title-name-field { display:grid; flex:0 1 auto; width:max-content; min-width:0; max-width:100%; vertical-align:top; }
 .story-title-name-button,.story-title-name-input { box-sizing:border-box; grid-area:1 / 1; min-width:0; margin:0; font:inherit; font-size:inherit; font-weight:inherit; letter-spacing:0; line-height:1.3; white-space:nowrap; }
@@ -2615,11 +2653,12 @@ onBeforeUnmount(() => {
 .story-sidebar-resize-handle:focus-visible { outline:2px solid var(--focus-ring); outline-offset:-3px; }
 .story-workspace[data-resizing="true"] { user-select:none; cursor:col-resize; }
 .story-workspace[data-resizing="true"] { transition:none; }
-.story-workspace-collapsed { grid-template-columns:var(--story-sidebar-layout-width) 0px minmax(0,1fr); }
-.story-workspace-collapsed .story-sidebar { position:absolute; z-index:30; inset:0 auto 0 11px; width:min(var(--story-sidebar-width,320px),calc(100% - 11px)); border-right:1px solid var(--line); background:var(--workspace-bg); box-shadow:12px 0 32px rgb(0 0 0 / 20%); opacity:0; pointer-events:none; transform:translateX(-4px); visibility:hidden; transition:opacity 140ms ease,transform 180ms cubic-bezier(.2,0,0,1),visibility 0s linear 180ms; }
-.story-workspace-collapsed.story-workspace-overlay-open .story-sidebar { opacity:1; pointer-events:auto; transform:translateX(0); visibility:visible; transition-delay:0s; }
-.story-workspace-collapsed .story-sidebar-resize-handle { position:absolute; z-index:31; inset:0 auto 0 0; width:11px; min-width:11px; height:100%; margin:0; }
-.story-workspace-collapsed .story-sidebar-resize-handle::after { position:absolute; top:0; bottom:0; left:8px; width:2px; height:auto; margin:0; }
+.story-workspace.story-workspace-collapsed { grid-template-columns:var(--story-sidebar-layout-width) 0px minmax(0,1fr); overflow:visible; }
+.story-workspace.story-workspace-collapsed .story-sidebar { position:absolute; z-index:30; inset:calc(-1 * var(--story-view-padding-block)) auto calc(-1 * var(--story-view-padding-block)) 0; width:min(var(--story-sidebar-width,320px),100%); border-right:1px solid var(--line); background:var(--workspace-bg); box-shadow:12px 0 32px rgb(0 0 0 / 20%); opacity:0; pointer-events:none; transform:translateX(-4px); visibility:hidden; padding-top:var(--story-view-padding-block); transition:opacity 140ms ease,transform 180ms cubic-bezier(.2,0,0,1),visibility 0s linear 180ms; }
+.story-workspace.story-workspace-collapsed.story-workspace-overlay-open .story-sidebar { opacity:1; pointer-events:auto; transform:translateX(0); visibility:visible; transition-delay:0s; }
+.story-workspace.story-workspace-collapsed .story-sidebar-resize-handle { position:absolute; z-index:31; inset:calc(-1 * var(--story-view-padding-block)) auto calc(-1 * var(--story-view-padding-block)) 0; width:11px; min-width:11px; height:auto; margin:0; }
+.story-workspace.story-workspace-collapsed .story-sidebar-resize-handle::after { position:absolute; top:50%; bottom:auto; left:4px; width:3px; height:44px; margin:0; border-radius:999px; background:var(--line-strong); box-shadow:none; opacity:0; transform:translateY(-50%); }
+.story-workspace.story-workspace-collapsed .story-sidebar-resize-handle:hover::after,.story-workspace.story-workspace-collapsed .story-sidebar-resize-handle:focus-visible::after,.story-workspace.story-workspace-collapsed[data-resizing="true"] .story-sidebar-resize-handle::after { background:color-mix(in srgb,var(--line-strong) 72%,var(--brand-accent)); box-shadow:0 0 0 1px color-mix(in srgb,var(--line-strong) 42%,transparent); opacity:.8; }
 .story-content { grid-column:3; }
 .story-tree { contain:paint; }
 .story-tree + .story-tree { margin-top:2px; }
@@ -2737,9 +2776,14 @@ onBeforeUnmount(() => {
 .story-tree-story-row:hover .story-tree-story-add:disabled,.story-tree-story-row:focus-within .story-tree-story-add:disabled { opacity:1; color:color-mix(in srgb,var(--text-muted) 40%,var(--story-tree-row-bg)); }
 .story-tree-empty { padding:8px; }
 .story-content { position:relative; display:flex; min-width:0; min-height:0; flex-direction:column; overflow:hidden; padding:0 20px; isolation:isolate; }
+.story-content.story-content-compact { padding:0 6px 0 10px; }
 .story-content.story-session-pane { padding:0; }
 .story-content.story-session-pane > .story-session-creator { padding:0 5px 0 0; background:transparent; }
+.story-content.story-session-pane > .story-session-creator.session-ai-panel { --session-ai-scrollbar-outset:9px; }
+.story-content.story-session-pane > .story-session-creator.session-ai-panel :deep(.session-ai-detail) { --session-ai-detail-left-inset:8px; padding-left:8px; }
+.story-content.story-content-compact.story-session-pane > .story-session-creator.session-ai-panel :deep(.session-ai-detail) { --session-ai-detail-left-inset:calc(1px + var(--session-ai-scrollbar-outset, 0px)); padding-left:var(--session-ai-detail-left-inset); }
 .story-overview-pane { position:absolute; z-index:1; inset:0; display:flex; flex-direction:column; padding:0 20px; background:var(--workspace-bg); }
+.story-content.story-content-compact .story-overview-pane { padding:0 6px 0 10px; }
 .story-detail-scroll { flex:1; min-height:0; margin-right:-16px; }
 .story-detail-scroll :deep([data-task-handoff-scroll-viewport]) { width:calc(100% - 16px); }
 .story-detail-scroll :deep([data-task-handoff-scroll-viewport] > div) { width:100%; min-width:0 !important; }
@@ -2883,7 +2927,6 @@ onBeforeUnmount(() => {
 .story-dialog-close { display:grid; flex:0 0 auto; width:30px; height:30px; place-items:center; border:0; border-radius:6px; background:transparent; color:var(--text-muted); cursor:pointer; padding:0; }
 .story-dialog-close:hover, .story-dialog-close:focus-visible { background:var(--surface-active); color:var(--text-strong); outline:none; }
 @container story-detail (max-width:780px) { .story-content-header { flex-wrap:wrap; padding:0 0 14px; } .story-detail-header-tabs { order:3; width:100%; margin-left:0; } .story-detail-tabs { width:100%; } .story-detail-tabs :deep(button) { flex:1; min-width:0; padding:0 5px; } }
-@media (max-width:800px) { .story-view { padding:16px 0; } .story-workspace { grid-template-columns:minmax(220px,38%) minmax(0,1fr); } .story-sidebar-resize-handle { display:none; } .story-content-header { flex-wrap:wrap; padding:0 0 14px; } }
+@media (max-width:800px) { .story-content-header { flex-wrap:wrap; padding:0 0 14px; } }
 @media (max-width:820px) { .story-history-drawer-close { top:12px; left:max(10px,calc(10px + var(--native-titlebar-controls-left-width))); } }
-@media (max-width:560px) { .story-view { padding:10px 0; } .story-workspace { grid-template-columns:1fr; } .story-sidebar { max-height:38%; border-right:0; border-bottom:1px solid var(--line); } }
 </style>

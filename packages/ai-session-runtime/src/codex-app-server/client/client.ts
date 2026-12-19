@@ -547,6 +547,40 @@ export class CodexAppServerClient extends EventEmitter {
       : undefined;
   }
 
+  async listThreadTurns(threadId: string, options: import("./contract").CodexThreadTurnsListOptions = {}): Promise<JsonValue[] | undefined> {
+    const turns: JsonValue[] = [];
+    const maxTurns = Math.max(1, Number(options.maxTurns) || 50);
+    const pageLimit = Math.max(1, Math.min(Number(options.limit) || maxTurns, maxTurns));
+    let cursor: string | null = null;
+    try {
+      do {
+        const result = await this.request("thread/turns/list", {
+          threadId,
+          cursor,
+          limit: pageLimit,
+          sortDirection: options.sortDirection || "desc",
+          itemsView: options.itemsView || "summary",
+        });
+        if (Array.isArray(result.data)) {
+          for (const value of result.data) {
+            if (!value || typeof value !== "object" || Array.isArray(value)) continue;
+            turns.push(value as JsonValue);
+            if (turns.length >= maxTurns) break;
+          }
+        }
+        cursor = typeof result.nextCursor === "string" && result.nextCursor ? result.nextCursor : null;
+      } while (cursor && turns.length < maxTurns);
+      return turns;
+    } catch (error) {
+      // `-32601` is thread-scoped here: legacy app-server versions may not
+      // support paginated turns at all. Callers fall back to full resume.
+      if (error instanceof CodexAppServerRpcError && error.rpcCode === -32601) {
+        return undefined;
+      }
+      throw error;
+    }
+  }
+
   async listThreadItems(threadId: string, turnId?: string): Promise<CodexThreadItemEntry[] | undefined> {
     const items: CodexThreadItemEntry[] = [];
     let cursor: string | null | undefined;
@@ -732,6 +766,7 @@ export class CodexAppServerClient extends EventEmitter {
       threadId,
       ...(options.model ? { model: options.model } : {}),
       ...(options.modelProvider ? { modelProvider: options.modelProvider } : {}),
+      ...(options.excludeTurns === true ? { excludeTurns: true } : {}),
       ...this.threadConfigParam(options.reasoningEffort, options.storyAgentTools),
     });
     return result.thread && typeof result.thread === "object"

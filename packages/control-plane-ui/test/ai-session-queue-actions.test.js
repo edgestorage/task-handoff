@@ -114,15 +114,16 @@ test("queued messages use one browser-local placement across detail and board co
   assert.match(preference, /localStorage\?\.setItem\(STORAGE_KEY, value\)/);
   assert.match(appearance, /settings\.appearance\.queuePlacement/);
   assert.match(appearance, /<ToggleGroup[\s\S]*value="detail"[\s\S]*value="composer"/);
-  assert.match(appearance, /\.queue-placement-choice, \.remote-desktop-preview-choice \{[^}]*height: 32px;[^}]*border: 1px solid var\(--line\);[^}]*background: var\(--surface-active\);[^}]*padding: 2px;/s);
-  assert.match(appearance, /\.queue-placement-choice :deep\(button\[data-state="on"\]\), \.remote-desktop-preview-choice :deep\(button\[data-state="on"\]\) \{[^}]*background: var\(--surface-raised\);[^}]*box-shadow:/s);
+  assert.match(appearance, /\.queue-placement-choice, \.remote-desktop-preview-choice, \.main-window-style-choice \{[^}]*height: 32px;[^}]*border: 1px solid var\(--line\);[^}]*background: var\(--surface-active\);[^}]*padding: 2px;/s);
+  assert.match(appearance, /\.queue-placement-choice :deep\(button\[data-state="on"\]\), \.remote-desktop-preview-choice :deep\(button\[data-state="on"\]\), \.main-window-style-choice :deep\(button\[data-state="on"\]\) \{[^}]*background: var\(--surface-raised\);[^}]*box-shadow:/s);
   assert.match(result, /<AiSessionQueue[\s\S]*v-if="showQueue && isLatest/);
   assert.match(result, /showQueue: false/);
   assert.match(conversation, /:show-queue="queuePlacement === 'detail'"/);
   assert.match(panel, /class="session-ai-compose-stack"[\s\S]*effectiveTimelineViewMode === 'full' \|\| queuePlacement === 'composer'[\s\S]*<AiSessionComposer/);
   assert.match(panel, /composerStackEl\.value \|\| composer/);
   assert.match(panelStyles, /\.session-ai-compose-stack[\s\S]*position: absolute;/);
-  assert.match(dock, /class="ai-board-floating-compose-stack"[\s\S]*timelineMode === 'full' \|\| queuePlacement === 'composer'[\s\S]*<AiSessionComposer/);
+  assert.match(dock, /class="ai-board-floating-compose-stack"[\s\S]*v-if="showsComposeQueue"[\s\S]*<AiSessionComposer/);
+  assert.match(dock, /const showsComposeQueue = computed\(\(\) => \(\s*!collapsed\.value\s*&& \(props\.timelineMode === "full" \|\| queuePlacement\.value === "composer"\)\s*&& props\.conversationSession\.queue\.items\.length > 0\s*\)\);/);
 });
 
 test("the queue card exposes a capability-gated pause toggle across both control-plane surfaces", () => {

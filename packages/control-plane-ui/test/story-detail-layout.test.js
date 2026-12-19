@@ -144,8 +144,21 @@ test("Story detail moves its scrollbar outward without shifting the content view
   assert.doesNotMatch(storyView, /\.story-detail-scroll-inner \{[^}]*padding-right:/);
 });
 
+test("Story detail reduces its content inset only when the Story workspace is compact", () => {
+  assert.match(storyView, /paneCompact: sidebarCompact/);
+  assert.match(storyView, /'story-content-compact': sidebarCompact/);
+  assert.match(storyView, /\.story-content \{[^}]*padding:0 20px;/);
+  assert.match(storyView, /\.story-content\.story-content-compact \{ padding:0 6px 0 10px; \}/);
+  assert.match(storyView, /\.story-overview-pane \{[^}]*padding:0 20px;/);
+  assert.match(storyView, /\.story-content\.story-content-compact \.story-overview-pane \{ padding:0 6px 0 10px; \}/);
+});
+
 test("Story session keeps its scrollbar five pixels from the right edge", () => {
   assert.match(storyView, /\.story-content\.story-session-pane > \.story-session-creator \{ padding:0 5px 0 0; background:transparent; \}/);
+  assert.match(storyView, /\.story-content\.story-session-pane > \.story-session-creator\.session-ai-panel \{ --session-ai-scrollbar-outset:9px; \}/);
+  assert.match(storyView, /\.story-content\.story-session-pane > \.story-session-creator\.session-ai-panel :deep\(\.session-ai-detail\) \{ --session-ai-detail-left-inset:8px; padding-left:8px; \}/);
+  assert.doesNotMatch(storyView, /\.story-content\.story-content-compact\.story-session-pane > \.story-session-creator\.session-ai-panel \{ --session-ai-scrollbar-outset:0px; \}/);
+  assert.match(storyView, /\.story-content\.story-content-compact\.story-session-pane > \.story-session-creator\.session-ai-panel :deep\(\.session-ai-detail\) \{ --session-ai-detail-left-inset:calc\(1px \+ var\(--session-ai-scrollbar-outset, 0px\)\); padding-left:var\(--session-ai-detail-left-inset\); \}/);
 });
 
 test("Story session directory uses explicit current and history tabs", () => {

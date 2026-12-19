@@ -44,6 +44,7 @@ export const navigation = {
   instances: "实例",
   nodes: "节点",
   workbenchView: "工作台视图",
+  updateAvailable: "有更新",
   windowControls: "窗口控制",
   controlPlane: "控制面板",
   securityWarnings: {

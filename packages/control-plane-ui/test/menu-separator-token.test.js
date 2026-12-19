@@ -32,7 +32,7 @@ test("shared menu separators use the line token", () => {
 
 test("custom menu separators use the line token", () => {
   const rules = [
-    ["apps/control-plane/shared/InstanceActionMenu.css", ".instance-action-menu .instance-action-separator"],
+    ["apps/control-plane/shared/InstanceActionMenu.css", ".instance-action-menu :is(.instance-action-separator, [role=\"separator\"])"],
     ["apps/control-plane/shared/InstanceViewOptionsMenu.vue", ".instance-view-options-separator"],
     ["apps/control-plane/ai-board/AiSessionBoardView.vue", ".ai-board-options-separator"],
     ["apps/control-plane/story/StoryView.vue", ".story-list-options-separator"],

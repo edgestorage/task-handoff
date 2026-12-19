@@ -1,12 +1,11 @@
 /**
  * Maximum inbound message size for the shared Codex app-server WebSocket.
  *
- * The Rust transport uses tokio-tungstenite, whose default message limit is
- * 64 MiB. Keep the Node client and the TUI proxy on the same explicit bound so
- * one implementation cannot silently accept more than the other, and so the
- * `ws` library default (100 MiB) is not the de facto protocol limit.
+ * Both transports configure the same explicit 256 MiB bound instead of relying
+ * on library defaults (`ws` 100 MiB, tokio-tungstenite 64 MiB), so one
+ * implementation cannot silently reject a message the other accepts.
  */
-export const CODEX_APP_SERVER_MAX_MESSAGE_BYTES = 64 * 1024 * 1024;
+export const CODEX_APP_SERVER_MAX_MESSAGE_BYTES = 256 * 1024 * 1024;
 
 /**
  * Inbound messages above this size are unusual for the projected timeline

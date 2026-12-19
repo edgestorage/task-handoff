@@ -200,6 +200,7 @@ async fn observe(scenario: &Value) -> Value {
                     } else { match method {
                         "initialize"=>json!({"id":rpc["id"],"result":{"userAgent":"codex_cli_rs/0.161.0 test"}}),
                         "thread/loaded/list"=>json!({"id":rpc["id"],"result":{"data":["thread-u041"]}}),
+                        "thread/resume"=>json!({"id":rpc["id"],"result":{"thread":{"id":"thread-u041","cwd":"/workspace","historyMode":"legacy","status":{"type":"idle"},"turns":[]}}}),
                         "turn/start"=>{
                             let reject=reject_first&&starts==0; starts+=1;
                             if reject {json!({"id":rpc["id"],"error":{"code":-32000,"message":"fixture turn rejected"}})}

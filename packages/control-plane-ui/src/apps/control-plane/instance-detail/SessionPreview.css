@@ -598,8 +598,8 @@
   padding: 0 9px;
 }
 
-.session-preview-toolbar .app-launcher .inline-flex:hover,
-.session-preview-toolbar .app-launcher .inline-flex:focus-visible {
+.session-preview-toolbar .app-launcher .inline-flex:not(.session-tab-add-button):hover,
+.session-preview-toolbar .app-launcher .inline-flex:not(.session-tab-add-button):focus-visible {
   border-color: var(--control-plane-icon-button-hover-border);
   background: var(--control-plane-icon-button-hover-bg);
   color: var(--control-plane-icon-button-hover-text);
@@ -613,7 +613,11 @@
   padding: 0;
 }
 
-.session-preview-toolbar .app-launcher .session-tab-add-button:hover,
+.session-preview-toolbar .app-launcher .session-tab-add-button:hover {
+  background: transparent;
+  color: var(--text-strong);
+}
+
 .session-preview-toolbar .app-launcher .session-tab-add-button:focus-visible,
 .session-preview-toolbar .app-launcher.open .session-tab-add-button {
   background: color-mix(in srgb, var(--surface-raised) 92%, var(--white) 4%);

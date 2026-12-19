@@ -14,7 +14,7 @@
       <StoryResourceAddMenu
         v-slot="{ cancelHoverClose, scheduleHoverClose }"
         :disabled="resourceOpenBlocked"
-        :expanded="newTabVisible"
+        :expanded="newTabVisible && !storyTabActive"
         :has-leading-tabs="tabItems.length > 0"
         :label="resourceMenuLabel"
         :close-label="t('stories.resources.closeTab')"
@@ -259,6 +259,7 @@ const props = defineProps<{
   pendingKeys?: string[];
   headerTarget?: string;
   panelHidden?: boolean;
+  storyTabActive?: boolean;
 }>();
 const emit = defineEmits<{
   select: [key: string];
@@ -641,7 +642,7 @@ const noSelectedAiSession = (_instance: InstanceBoardItem, _sessions?: AiSession
 .story-resource-body { display:grid; grid-template-rows:minmax(0,1fr); min-width:0; min-height:0; overflow:hidden; }
 .story-resource-header { display:flex; min-width:0; height:40px; align-items:stretch; padding-inline:8px; border-bottom:1px solid var(--line); background:var(--surface-raised); color:var(--text-muted); }
 .story-resource-header.in-titlebar { flex:1 1 auto; height:var(--control-plane-titlebar-height, 42px); padding-inline:0 8px; border-bottom:0; background:transparent; }
-.story-resource-header.in-titlebar :deep(.session-tab-strip-frame) { flex:1 1 auto; min-width:0; }
+.story-resource-header.in-titlebar :deep(.session-tab-strip-frame) { flex:0 1 auto; min-width:0; }
 .story-resource-empty { display:grid; place-items:center; align-content:center; gap:8px; min-width:0; min-height:0; overflow:auto; padding:24px; background:var(--terminal-bg); color:var(--text-muted); text-align:center; }
 .story-resource-empty strong { color:var(--text); font-size:13px; font-weight:500; }
 .story-resource-empty-hint { max-width:280px; font-size:12px; }

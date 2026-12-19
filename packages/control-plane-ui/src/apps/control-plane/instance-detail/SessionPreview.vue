@@ -26,9 +26,9 @@
             <Activity :size="15" />
             <span>{{ t("sessions.tabs.status") }}</span>
           </button>
-          <span v-if="!compactSessionToolbar && tabGroup.statusTab && (tabGroup.aiTab || tabGroup.appTabs.length)" class="session-tab-divider" aria-hidden="true" />
+          <span v-if="!compactSessionToolbar && tabGroup.statusTab && ((tabGroup.aiTab && !compactShell) || tabGroup.appTabs.length)" class="session-tab-divider" aria-hidden="true" />
           <button
-            v-if="tabGroup.aiTab"
+            v-if="tabGroup.aiTab && !compactShell"
             type="button"
             class="session-ai-home"
             :class="{ active: isSessionTabActive(tabGroup.aiTab), focused: isSessionTabFocused(tabGroup.aiTab) }"
@@ -42,7 +42,7 @@
             <!-- i18n-audit-allow-next-line protocol-name: AI is the protocol-facing agent category label -->
             <span>AI</span>
           </button>
-          <span v-if="!compactSessionToolbar && tabGroup.aiTab && previewSessionTabs(tabGroup.id, tabGroup.appTabs).length" class="session-tab-divider" aria-hidden="true" />
+          <span v-if="!compactSessionToolbar && tabGroup.aiTab && !compactShell && previewSessionTabs(tabGroup.id, tabGroup.appTabs).length" class="session-tab-divider" aria-hidden="true" />
           <ResourceTabStrip
             v-if="!compactSessionToolbar"
             :items="previewSessionTabs(tabGroup.id, tabGroup.appTabs)"
@@ -113,8 +113,8 @@
                     <WorkbenchLayoutContextMenu
                       @close-auto-focus="holdSessionRenameFocus"
                       :instance-sidebar-visible="instanceSidebarVisible"
-                      :show-header-density="!standalone"
-                      :show-instance-sidebar="!standalone"
+                      :show-header-density="!standalone && !compactShell"
+                      :show-instance-sidebar="!standalone && !compactShell"
                       show-status-bar
                       :show-window-always-on-top="windowAlwaysOnTopSupported"
                       :status-bar-visible="sessionStatusBarVisible"
@@ -308,8 +308,8 @@
     </ContextMenuTrigger>
     <WorkbenchLayoutContextMenu
       :instance-sidebar-visible="instanceSidebarVisible"
-      :show-header-density="!standalone"
-      :show-instance-sidebar="!standalone"
+      :show-header-density="!standalone && !compactShell"
+      :show-instance-sidebar="!standalone && !compactShell"
       show-status-bar
       :show-window-always-on-top="windowAlwaysOnTopSupported"
       :status-bar-visible="sessionStatusBarVisible"
@@ -407,8 +407,8 @@
       </ContextMenuTrigger>
       <WorkbenchLayoutContextMenu
         :instance-sidebar-visible="instanceSidebarVisible"
-        :show-header-density="!standalone"
-        :show-instance-sidebar="!standalone"
+        :show-header-density="!standalone && !compactShell"
+        :show-instance-sidebar="!standalone && !compactShell"
         show-status-bar
         :status-bar-visible="sessionStatusBarVisible"
         @update:instance-sidebar-visible="$emit('update:instanceSidebarVisible', $event)"
@@ -511,6 +511,7 @@ const props = defineProps<{
   canInteractRemoteDesktop?: boolean;
   canLaunchApp: boolean;
   canManageRemoteDesktop?: boolean;
+  compactShell?: boolean;
   chooseProjectFolder?: NativeNodeFolderPicker;
   copiedText: string;
   instance: InstanceWithAiSessions;

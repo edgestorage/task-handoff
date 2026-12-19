@@ -218,7 +218,7 @@ test("opening an open page keeps the current tab and gives the page its own tab"
   assert.match(layer, /@open-page="\(page\) => \$emit\('openBrowserPage', instanceId, page\)"/);
   assert.match(workbench, /async function openCombinedBrowserPage\(instanceId: string, page:/);
   assert.match(workbench, /const sessionKey = openBrowserPageTab\(instanceId, metadata\)/);
-  assert.match(workbench, /const instanceChanged = activeInstanceId\.value !== instanceId;[\s\S]*?if \(instanceChanged \|\| workbenchView\.value !== "instance"\) \{[\s\S]*?await nextTick\(\);/);
+  assert.match(workbench, /const switched = await openInstanceViewFor\(instanceId\);[\s\S]*?const sessionKey = openBrowserPageTab\(instanceId, metadata\);[\s\S]*?await nextTick\(\);/);
   assert.match(workbench, /selectSession\(sessionKey\)/);
 });
 

@@ -177,6 +177,7 @@ async fn peer(
                                     let result=match method {
                                         "initialize"=>json!({"userAgent":"codex_cli_rs/0.161.0 test"}),
                                         "thread/loaded/list"=>json!({"data":["thread-u041"]}),
+                                        "thread/resume"=>json!({"thread":{"id":"thread-u041","cwd":"/workspace","historyMode":"legacy","status":{"type":"idle"},"turns":[]}}),
                                         "turn/start"=>json!({"turn":{"id":"turn-u041","status":"inProgress"}}),
                                         _=>panic!("unexpected RPC {rpc}"),
                                     };

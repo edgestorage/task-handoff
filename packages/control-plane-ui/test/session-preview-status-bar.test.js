@@ -17,8 +17,9 @@ test("session tab bar menus control persisted workbench visibility preferences",
   ]);
 
   assert.match(detail, /:standalone="standalone"/);
+  assert.match(detail, /:compact-shell="compactShell"/);
   assert.match(workbench, /'instances-sidebar-hidden': !instancesSidebarVisible/);
-  assert.match(workbench, /v-if="!standaloneMode && instanceViewMode && !settingsMode && instancesSidebarVisible"/);
+  assert.match(workbench, /v-if="!compactShellMode && instanceViewMode && !settingsMode && instancesSidebarVisible"/);
   assert.match(workbench, /:instance-sidebar-visible="instancesSidebarVisible"/);
   assert.match(workbench, /@update:instance-sidebar-visible="setInstancesSidebarVisible"/);
   assert.match(workbenchStyles, /\.control-plane-workbench\.instances-sidebar-hidden \{\s*grid-template-columns: minmax\(0, 1fr\);/);
@@ -60,7 +61,7 @@ test("standalone session tab menus control the authoritative desktop window alwa
   assert.match(preview, /setWindowAlwaysOnTop\?\.\(enabled\)[\s\S]*?windowAlwaysOnTop\.value = result\.alwaysOnTop/);
   assert.equal((preview.match(/:show-window-always-on-top="windowAlwaysOnTopSupported"/g) || []).length, 2);
   assert.equal((preview.match(/@update:window-always-on-top="setWindowAlwaysOnTop"/g) || []).length, 2);
-  assert.match(preview, /:show-header-density="!standalone"/);
+  assert.match(preview, /:show-header-density="!standalone && !compactShell"/);
   assert.match(layoutMenu, /t\("sessions\.tabs\.alwaysOnTop"\)/);
   assert.match(layoutMenu, /\.instance-action-item\.workbench-layout-menu-check\s*\{[\s\S]*?padding: 0 8px 0 30px;/);
   assert.match(english, /alwaysOnTop: "Keep window on top"/);

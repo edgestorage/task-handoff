@@ -216,6 +216,14 @@ function shouldAcceptIncomingTurn(existing: NonNullable<AiSessionStatus["turns"]
   if (hasContextCompactionProgress(existing, incoming)) {
     return true;
   }
+  // A provider snapshot can settle a turn whose lifecycle was recorded by
+  // control/realtime before the event stream was lost, even when the terminal
+  // turn carries no assistant text (for example interrupted or failed turns).
+  if (existing.status === "running"
+    && incoming.status !== "running"
+    && (incoming.status === "completed" || incoming.status === "failed")) {
+    return true;
+  }
   const existingPriority = sourcePriority(existing.source, existing.sourcePriority);
   const incomingPriority = sourcePriority(incoming.source, incoming.sourcePriority);
   if (incomingPriority !== existingPriority) {

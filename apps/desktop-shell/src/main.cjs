@@ -41,7 +41,7 @@ const { changeDesktopZoom, getDesktopZoomState } = require("./desktop-zoom.cjs")
 const { activateExistingDesktopWindow } = require("./desktop-window-activation.cjs");
 const { createDesktopTray } = require("./desktop-tray.cjs");
 const { createDesktopDockMenu } = require("./desktop-dock-menu.cjs");
-const { embeddedBrowserCdpIdentity, embeddedBrowserChromeUserAgent } = require("./embedded-browser-runtime.cjs");
+const { configureEmbeddedBrowserUserAgent, embeddedBrowserCdpIdentity, embeddedBrowserChromeUserAgent } = require("./embedded-browser-runtime.cjs");
 const { createDesktopWindowPreferences } = require("./desktop-window-preferences.cjs");
 const { loadDesktopInstanceDirectory } = require("./desktop-instance-directory.cjs");
 const { createDesktopQuitCoordinator } = require("./desktop-quit-coordinator.cjs");
@@ -569,28 +569,53 @@ function configureBrowserTabGuests(host) {
     guest.on("did-fail-load", (_event, errorCode, errorDescription, validatedURL, isMainFrame) => {
       logError(`[desktop-shell] browser webview did-fail-load guest=${guest.id}${instanceId ? ` instanceId=${instanceId}` : ""} code=${errorCode} description=${String(errorDescription || "").slice(0, 160)} url=${browserDiagnosticUrl(validatedURL)} mainFrame=${Boolean(isMainFrame)}`);
     });
+    let activeBrowserContextMenu;
+    const closeActiveBrowserContextMenu = () => {
+      if (!activeBrowserContextMenu) return;
+      const menu = activeBrowserContextMenu;
+      activeBrowserContextMenu = undefined;
+      const ownerWindow = BrowserWindow.fromWebContents(host);
+      if (!ownerWindow || ownerWindow.isDestroyed()) return;
+      try {
+        menu.closePopup(ownerWindow);
+      } catch (error) {
+        logError(`[desktop-shell] browser context menu close failed guest=${guest.id} error=${error instanceof Error ? error.message : String(error)}`);
+      }
+    };
+    guest.once("destroyed", closeActiveBrowserContextMenu);
     guest.on("context-menu", (_event, params) => {
       const ownerWindow = BrowserWindow.fromWebContents(host);
       if (!ownerWindow || ownerWindow.isDestroyed()) return;
+      closeActiveBrowserContextMenu();
       try {
         const menu = Menu.buildFromTemplate(buildEmbeddedBrowserContextMenuTemplate({
           guest,
           locale: app.getLocale(),
           params,
         }));
+        activeBrowserContextMenu = menu;
         menu.popup({
           window: ownerWindow,
           ...(params?.frame ? { frame: params.frame } : {}),
           ...(params?.menuSourceType ? { sourceType: params.menuSourceType } : {}),
+          callback: () => {
+            if (activeBrowserContextMenu === menu) activeBrowserContextMenu = undefined;
+          },
         });
       } catch (error) {
+        activeBrowserContextMenu = undefined;
         logError(`[desktop-shell] browser context menu failed guest=${guest.id} error=${error instanceof Error ? error.message : String(error)}`);
       }
     });
     const searchGesture = createDoubleShiftGesture();
     guest.on("blur", searchGesture.reset);
     guest.on("before-mouse-event", (_event, input) => {
-      if (input.type === "mouseDown") searchGesture.reset();
+      if (input.type !== "mouseDown") return;
+      searchGesture.reset();
+      closeActiveBrowserContextMenu();
+      if (!host.isDestroyed() && !guest.isDestroyed()) {
+        host.send("task-handoff:browser-guest-pointer-down", { webContentsId: guest.id });
+      }
     });
     guest.on("before-input-event", (event, input) => {
       if (attachment && !host.isDestroyed() && !guest.isDestroyed()) {
@@ -905,7 +930,7 @@ function createControlPlaneWindow(url) {
     : { width: 1280, height: 820 };
   const controlPlaneWindow = createDesktopBrowserWindow({
     ...initialSize,
-    minWidth: instanceId ? 400 : 760,
+    minWidth: identityKey ? 400 : 760,
     minHeight: 520,
     ...(identityKey ? { minimizable: false, maximizable: false } : {}),
     ...compactTitleBarWindowOptions(),
@@ -1848,12 +1873,11 @@ ipcMain.handle("task-handoff:switch-instance-detail-window", (event, instanceId)
   return { ok: result.action !== "error", ...result };
 });
 
-function applySimpleWindowMinimumWidth(window, identityKey) {
-  const minWidth = identityKey.startsWith("instance:") ? 400 : 760;
-  window.setMinimumSize(minWidth, 520);
+function applySimpleWindowMinimumSize(window) {
+  window.setMinimumSize(400, 520);
   if (window.isMaximized?.() || window.isFullScreen?.()) return;
   const bounds = window.getBounds();
-  if (bounds.width < minWidth) window.setSize(minWidth, bounds.height);
+  if (bounds.width < 400) window.setSize(400, bounds.height);
 }
 
 ipcMain.handle("task-handoff:open-simple-window", (_event, identityKey) => {
@@ -1876,7 +1900,7 @@ ipcMain.handle("task-handoff:switch-simple-window", (event, identityKey) => {
   const targetWindow = BrowserWindow.fromWebContents(event.sender);
   if (!targetWindow || targetWindow.isDestroyed()) return { ok: false, action: "error", code: "invalid-window", key };
   const result = controlPlaneWindows.switchIdentity(targetWindow, key);
-  if (result.action === "switched") applySimpleWindowMinimumWidth(targetWindow, key);
+  if (result.action === "switched") applySimpleWindowMinimumSize(targetWindow);
   return { ok: result.action !== "error", ...result, key };
 });
 
@@ -2051,6 +2075,7 @@ if (!ownsDesktopInstanceLock) {
 
   app.whenReady().then(() => {
     desktopClipboard.start();
+    configureEmbeddedBrowserUserAgent({ app, defaultSession: session.defaultSession });
     installDesktopApplicationMenu({
       Menu,
       platform: process.platform,

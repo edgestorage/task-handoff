@@ -39,7 +39,25 @@ function embeddedBrowserCdpIdentity(options = {}) {
   });
 }
 
+function configureEmbeddedBrowserUserAgent(options = {}) {
+  const app = options.app;
+  if (!app) return "";
+  const nativeUserAgent = String(app.userAgentFallback || "").trim();
+  if (!nativeUserAgent) return "";
+  const browserUserAgent = embeddedBrowserChromeUserAgent({
+    userAgent: nativeUserAgent,
+    versions: options.versions,
+    platform: options.platform,
+    arch: options.arch,
+  });
+  if (!browserUserAgent || browserUserAgent === nativeUserAgent) return browserUserAgent;
+  options.defaultSession?.setUserAgent?.(nativeUserAgent);
+  app.userAgentFallback = browserUserAgent;
+  return browserUserAgent;
+}
+
 module.exports = {
+  configureEmbeddedBrowserUserAgent,
   embeddedBrowserCdpIdentity,
   embeddedBrowserChromeUserAgent,
   webkitVersionFromUserAgent,

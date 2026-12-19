@@ -1,5 +1,9 @@
 export const stories = {
   region: "Stories",
+  sidebar: {
+    collapse: "Collapse Story list",
+    expand: "Expand Story list",
+  },
   section: "Story",
   newStory: "New Story",
   close: "Close",
@@ -82,6 +86,8 @@ export const stories = {
     selectAiSessionFirst: "Select an AI Session to open resources",
     collapse: "Collapse resource sidebar",
     expand: "Expand resource sidebar",
+    fullscreen: "Expand resources to full screen",
+    restore: "Restore resource view",
     resize: "Resize resource sidebar",
     chooseInstance: "Choose an instance",
     apps: "Apps",

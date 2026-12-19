@@ -37,7 +37,7 @@ test("session preview splits the original tab row into pane-aligned tab groups",
     source("apps/control-plane/shared/ResourceTabViewport.vue"),
   ]);
 
-  assert.match(workbench, /:session-toolbar-target="standaloneMode && instanceViewMode && sessionPreviewExpanded && !hasSessionSplit \? '#instance-detail-titlebar-tabs' : undefined"/);
+  assert.match(workbench, /:session-toolbar-target="compactShellMode && instanceViewMode && sessionPreviewExpanded && !hasSessionSplit \? '#instance-detail-titlebar-tabs' : undefined"/);
   assert.match(preview, /:aria-label="hasSessionSplit \? t\('sessions\.tabs\.closeSplit'\) : t\('sessions\.tabs\.split'\)"/);
   assert.match(preview, /v-for="pane in visiblePanes"/);
   assert.match(preview, /v-for="tabGroup in visibleTabGroups"/);
@@ -76,6 +76,8 @@ test("session preview splits the original tab row into pane-aligned tab groups",
   assert.match(viewport, /data-overflow-start="true"\]\[data-overflow-end="false"[\s\S]*mask-image:\s*linear-gradient\(90deg,transparent,#000 28px\)/);
   assert.match(viewport, /data-overflow-start="false"\]\[data-overflow-end="true"[\s\S]*mask-image:\s*linear-gradient\(270deg,transparent,#000 28px\)/);
   assert.match(viewport, /data-overflow-start="true"\]\[data-overflow-end="true"[\s\S]*#000 calc\(100% - 28px\),transparent 100%/);
+  assert.match(styles, /\.session-preview-toolbar \.app-launcher \.inline-flex:not\(\.session-tab-add-button\):hover/);
+  assert.match(styles, /\.session-preview-toolbar \.app-launcher \.session-tab-add-button:hover\s*\{\s*background:\s*transparent;\s*color:\s*var\(--text-strong\);/);
   assert.match(styles, /\.app-launcher\.open \.session-tab-add-button\s*\{[\s\S]*background:\s*color-mix\(in srgb, var\(--surface-raised\) 92%, var\(--white\) 4%\)/);
   assert.match(preview, /hasSessionSplit \? t\('sessions\.tabs\.closeSplit'\) : t\('sessions\.tabs\.split'\)/);
   assert.match(preview, /role="separator"/);

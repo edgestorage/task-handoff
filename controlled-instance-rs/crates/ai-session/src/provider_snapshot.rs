@@ -22,6 +22,7 @@ pub struct ProviderSessionSnapshot {
     pub current_tool: Option<Value>,
     pub tool_calls_since_last_message: u64,
     pub sub_agents: Option<Vec<Value>>,
+    pub merge_existing_sub_agents: bool,
 }
 
 fn identity(left: &Value, right: &Value) -> bool {
@@ -58,7 +59,12 @@ fn merge_turns(existing: &[Value], incoming: &[Value]) -> Vec<Value> {
             // Same source precedence as the Node owner. A first response may
             // enrich a control/realtime placeholder; older empty observations
             // cannot replace a realtime failure or accepted message.
-            if priority(next) < priority(old) && (!has_response(next) || has_response(old)) {
+            let settles_active_turn = old["status"].as_str() == Some("running")
+                && matches!(next["status"].as_str(), Some("completed" | "failed"));
+            if !settles_active_turn
+                && priority(next) < priority(old)
+                && (!has_response(next) || has_response(old))
+            {
                 continue;
             }
             let revision = old["revision"]
@@ -143,7 +149,21 @@ pub(crate) fn apply_snapshot(session: &mut AiSession, snapshot: ProviderSessionS
         session.reasoning_effort = snapshot.reasoning_effort;
     }
     if let Some(sub_agents) = snapshot.sub_agents {
-        session.sub_agents = sub_agents;
+        session.sub_agents = if snapshot.merge_existing_sub_agents {
+            let mut merged = session
+                .sub_agents
+                .iter()
+                .filter_map(|agent| agent.get("threadId").and_then(Value::as_str).map(|id| (id.to_string(), agent.clone())))
+                .collect::<std::collections::BTreeMap<_, _>>();
+            for agent in sub_agents {
+                if let Some(id) = agent.get("threadId").and_then(Value::as_str) {
+                    merged.insert(id.to_string(), agent);
+                }
+            }
+            merged.into_values().collect()
+        } else {
+            sub_agents
+        };
     }
     let previous = session.turns.as_deref().unwrap_or_default();
     let active = session
@@ -167,6 +187,8 @@ pub(crate) fn apply_snapshot(session: &mut AiSession, snapshot: ProviderSessionS
     let ignore_response =
         active.is_some() && incoming_active.is_some_and(|turn| !has_response(turn));
     let mut turns = merge_turns(previous, &snapshot.turns);
+    // Provider snapshots may settle a turn that was recorded by control or
+    // realtime before the event stream was lost, even without response text.
     // Snapshot merge and top lifecycle use the same owner transition. A lower
     // priority body still observes a newer phase without erasing its messages.
     let latest = if let Some(active) = snapshot.active_turn_id.as_deref() {

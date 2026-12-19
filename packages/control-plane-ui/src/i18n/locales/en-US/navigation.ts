@@ -41,6 +41,7 @@ export const navigation = {
   instances: "Instances",
   nodes: "Nodes",
   workbenchView: "Workbench view",
+  updateAvailable: "Update available",
   windowControls: "Window controls",
   controlPlane: "Control plane",
   securityWarnings: {

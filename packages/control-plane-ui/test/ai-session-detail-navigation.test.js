@@ -221,7 +221,12 @@ test("resizing keeps the snapped edge fixed and grows symmetrically in the cente
 });
 
 test("floating details and composer share a bottom-anchored panel without remounting the scroll area", () => {
-  assert.match(floatingDock, /\.ai-board-floating-dock \{[\s\S]*?grid-template-rows: minmax\(0, 1fr\) auto;[\s\S]*?bottom: 18px;/);
+  assert.match(board, /\.ai-board-view \{[\s\S]*?height: 100%;[\s\S]*?min-height: 0;/);
+  assert.match(floatingDock, /const DOCK_EDGE_GUTTER = 18;\s*const DOCK_HORIZONTAL_GUTTER = DOCK_EDGE_GUTTER \* 2;\s*const DOCK_VERTICAL_GUTTER = DOCK_EDGE_GUTTER \* 2;/);
+  assert.match(floatingDock, /\.ai-board-floating-dock \{[\s\S]*?grid-template-rows: minmax\(0, 1fr\) auto;[\s\S]*?bottom: var\(--ai-board-floating-edge-gap, 18px\);[\s\S]*?width: min\(var\(--ai-board-floating-width, 760px\), calc\(100% - var\(--ai-board-floating-edge-gap, 18px\) \* 2\)\);/);
+  assert.match(floatingDock, /--ai-board-floating-edge-gap": `\$\{DOCK_EDGE_GUTTER\}px`/);
+  assert.match(floatingDock, /\[data-position="left"\] \{\s*left: var\(--ai-board-floating-edge-gap, 18px\);/);
+  assert.match(floatingDock, /\[data-position="right"\] \{\s*left: calc\(100% - var\(--ai-board-floating-edge-gap, 18px\)\);/);
   assert.match(floatingDock, /\[data-mode="expanded"\] \{\s*height: var\(--ai-board-floating-height\)/);
   assert.match(floatingDock, /<ScrollArea class="ai-board-floating-scroll" :inert="collapsed">/);
   assert.doesNotMatch(floatingDock, /ai-board-floating-panel-fade|<button v-else[^>]+ai-board-floating-restore/);
@@ -238,6 +243,26 @@ test("the collapsed dock only reveals its header for hover or keyboard and touch
   assert.match(floatingDock, /@pointerenter="previewHeader"[\s\S]*?@pointerleave="leaveDock"/);
   assert.match(floatingDock, /<template #before-actions>[\s\S]*?ai-board-floating-restore/);
   assert.match(floatingDock, /watch\(dockMode,[\s\S]*?foldMotion\?\.cancel\(\)[\s\S]*?prefers-reduced-motion: reduce[\s\S]*?dock\.animate\(/);
+  assert.match(floatingDock, /function renderedDockRadius\(dock: HTMLElement, height: number\) \{\s*const radius = Number\.parseFloat\(getComputedStyle\(dock\)\.borderTopLeftRadius\);\s*return Number\.isFinite\(radius\) \? Math\.min\(radius, height \/ 2\) : 0;\s*\}/);
+  assert.match(floatingDock, /const beforeRadius = renderedDockRadius\(dock, before\);[\s\S]*?const afterRadius = renderedDockRadius\(dock, after\);[\s\S]*?borderRadius: \[`\$\{beforeRadius\}px`, `\$\{afterRadius\}px`\]/);
+});
+
+test("composer focus expands the dock and only leaving its interaction boundary collapses it", () => {
+  assert.match(floatingDock, /const showsComposeQueue = computed\(\(\) => \(\s*!collapsed\.value\s*&& \(props\.timelineMode === "full" \|\| queuePlacement\.value === "composer"\)\s*&& props\.conversationSession\.queue\.items\.length > 0\s*\)\);/);
+  assert.match(floatingDock, /\.ai-board-floating-dock\[data-mode="composer"\]\s*\{\s*border-radius: 999px;\s*\}/);
+  assert.match(floatingDock, /@focusin="handleDockFocusIn"[\s\S]*?@focusout="handleDockFocusOut"[\s\S]*?@pointerdown\.capture="markDockPointerDown"/);
+  assert.match(floatingDock, /function handleDockFocusIn\(event: FocusEvent\) \{\s*if \(props\.mode !== "composer"\) return;\s*if \(targetElement\(event\.target\)\?\.closest\("\.ai-session-composer__input"\)\) \{\s*emit\("update:mode", "expanded"\);/);
+  assert.match(floatingDock, /function handleDockFocusOut\(event: FocusEvent\) \{[\s\S]*?event\.relatedTarget && isDockInteractionTarget\(event\.relatedTarget\)[\s\S]*?performance\.now\(\) - lastDockPointerDownAt < DOCK_POINTER_FOCUS_GRACE_MS[\s\S]*?emit\("update:mode", "composer"\);/);
+  assert.match(floatingDock, /DOCK_INTERACTION_OVERLAY_SELECTOR = \[[\s\S]*?"\[data-ai-session-composer-overlay\]"[\s\S]*?"\.ai-session-model-menu"[\s\S]*?"\.ai-session-permission-menu"[\s\S]*?"\.ai-session-composer-options"[\s\S]*?"\.ai-session-image-preview"/);
+  assert.match(floatingDock, /useEventListener\(document, "pointerdown", handleDocumentPointerDown, \{ capture: true \}\);/);
+  assert.match(floatingDock, /function handleDocumentPointerDown\(event: PointerEvent\) \{\s*if \(props\.mode !== "expanded" \|\| isDockInteractionTarget\(event\.target\)\) return;\s*emit\("update:mode", "composer"\);/);
+});
+
+test("floating queues and goals only render while the detail is expanded", () => {
+  assert.match(floatingDock, /const showsComposeQueue = computed\(\(\) => \(\s*!collapsed\.value\s*&& \(props\.timelineMode === "full" \|\| queuePlacement\.value === "composer"\)\s*&& props\.conversationSession\.queue\.items\.length > 0\s*\)\);/);
+  assert.match(floatingDock, /<AiSessionGoalBadge\s+v-if="!collapsed && card\.session\.goal"/);
+  assert.doesNotMatch(floatingDock, /data-stacked-content|hasStackedComposeContent/);
+  assert.match(floatingDock, /\.ai-board-floating-compose-queue\s*\{\s*z-index: 0;\s*margin: 0 28px -1px;\s*\}/);
 });
 
 test("a floating panel at any snap position shrinks along an arc into the titlebar button", () => {

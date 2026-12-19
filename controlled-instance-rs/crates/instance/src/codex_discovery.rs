@@ -5,7 +5,7 @@ use controlled_instance_ai_session::{
 use controlled_instance_core::codex::find_codex_transcript_path;
 use controlled_instance_protocol::{mint_entity_id, AiSessionQueue, AppSession};
 use serde_json::{json, Value};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 #[derive(Debug, Clone)]
 pub(crate) struct CodexAppThreadBinding {
@@ -282,7 +282,26 @@ pub(crate) fn merge_codex_session(
             changed = true;
         }
         if session.sub_agents != summary.sub_agents {
-            session.sub_agents = summary.sub_agents.clone();
+            session.sub_agents = if snapshot.preserve_existing_sub_agents {
+                let mut merged = session
+                    .sub_agents
+                    .iter()
+                    .filter_map(|agent| {
+                        agent
+                            .get("threadId")
+                            .and_then(Value::as_str)
+                            .map(|id| (id.to_string(), agent.clone()))
+                    })
+                    .collect::<BTreeMap<_, _>>();
+                for agent in &summary.sub_agents {
+                    if let Some(id) = agent.get("threadId").and_then(Value::as_str) {
+                        merged.insert(id.to_string(), agent.clone());
+                    }
+                }
+                merged.into_values().collect()
+            } else {
+                summary.sub_agents.clone()
+            };
             changed = true;
         }
         if session.error != summary.error {
@@ -387,6 +406,7 @@ mod tests {
             fork_supported: true,
             lineage: None,
             turns_authoritative: true,
+            preserve_existing_sub_agents: false,
         }
     }
 

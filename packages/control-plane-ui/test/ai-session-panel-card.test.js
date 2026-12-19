@@ -77,17 +77,21 @@ test("AI session detail and card context menus use shared icon sizing", () => {
 });
 
 test("AI session path groups share node-backed rename and desktop-local folder actions", () => {
-  assert.match(panel, /<AiSessionPathContextMenu[\s\S]*:can-copy="group\.kind === 'path'"[\s\S]*:can-open="group\.kind === 'path' && canOpenPathGroupFolder"[\s\S]*:can-rename="canRenamePathGroup\(group\)"[\s\S]*@copy="copyPathGroupPath\(group\)"/);
+  assert.match(panel, /<AiSessionPathContextMenu[\s\S]*:can-copy="group\.kind === 'path'"[\s\S]*:can-open="group\.kind === 'path' && canOpenPathGroupFolder"[\s\S]*:can-open-builtin="canOpenPathGroupInFileManager\(group\)"[\s\S]*:can-rename="canRenamePathGroup\(group\)"[\s\S]*@copy="copyPathGroupPath\(group\)"[\s\S]*@open="openPathGroupFolder\(group\)"[\s\S]*@open-builtin="openPathGroupInFileManager\(group\)"/);
   assert.match(panel, /function registeredPathGroupFolder[\s\S]*group\.kind !== "path"[\s\S]*return undefined/);
   assert.match(panel, /function canRenamePathGroup[\s\S]*registeredPathGroupFolder\(group\)[\s\S]*nodeSupportsLocalFolderNameUpdate\(props\.instance\.node\)/);
   assert.match(panel, /updateNodeLocalFolder\(folder\.nodeId, folder\.id, \{ name \}\)/);
   assert.match(panel, /desktopRuntimePathAccess\(props\.instance\) === "desktop-local" && canOpenDesktopLocalPath\(\)/);
   assert.match(panel, /openDesktopLocalPath\(group\.path\)/);
+  assert.match(panel, /function pathGroupSession[\s\S]*group\.kind !== "path"[\s\S]*"sessions" in group \? group\.sessions\[0\]\?\.session : group\.items\[0\]\?\.item/);
+  assert.match(panel, /function canOpenPathGroupInFileManager[\s\S]*return Boolean\(group\.path && pathGroupSession\(group\)\)/);
+  assert.match(panel, /function openPathGroupInFileManager[\s\S]*const session = pathGroupSession\(group\);[\s\S]*openMarkdownFile\(session, group\.path\)/);
   assert.match(panel, /function copyPathGroupPath[\s\S]*copyRuntimePathToClipboard\(group\.path\)/);
   assert.match(panel, /function copyRuntimePathToClipboard\(path: string\)[\s\S]*navigator\.clipboard\.writeText\(path\)[\s\S]*sessions\.actions\.copied/);
-  assert.match(pathContextMenu, /ContextMenu v-if="canCopy \|\| canOpen \|\| canRename"/);
-  assert.match(pathContextMenu, /ContextMenuItem v-if="canCopy" class="ai-session-path-group-menu-item"[\s\S]*sessions\.actions\.copyPath/);
-  assert.match(pathContextMenu, /ContextMenuItem v-if="canOpen" class="ai-session-path-group-menu-item"[\s\S]*sessions\.panel\.openInFileManager/);
+  assert.match(pathContextMenu, /ContextMenu v-if="canCopy \|\| canOpen \|\| canOpenBuiltin \|\| canRename"/);
+  assert.match(pathContextMenu, /ContextMenuItem v-if="canOpen" class="ai-session-path-group-menu-item"[\s\S]*sessions\.markdown\.openDesktopFile/);
+  assert.match(pathContextMenu, /ContextMenuItem v-if="canOpenBuiltin" class="ai-session-path-group-menu-item"[\s\S]*sessions\.markdown\.openFile/);
+  assert.match(pathContextMenu, /ContextMenuItem v-if="canCopy" class="ai-session-path-group-menu-item"[\s\S]*sessions\.markdown\.copyPath/);
   assert.match(pathContextMenu, /ContextMenuItem v-if="canRename" class="ai-session-path-group-menu-item"[\s\S]*sessions\.panel\.renameProject/);
   assert.match(pathContextMenu, /\.ai-session-context-menu \.ai-session-path-group-menu-item\) \{\s*font-size: 13px;/);
 });
@@ -352,7 +356,7 @@ test("mobile AI sessions keep detail visible and float the session list in a dis
   assert.match(panel, /:is="compactAiSessionLayout \? SheetContent : 'div'"/);
   assert.match(panel, /'session-ai-sidebar-sheet': compactAiSessionLayout/);
   assert.match(panel, /class="session-ai-mobile-list-button"[\s\S]*:data-open="sessionListOverlayOpen \? 'true' : undefined"[\s\S]*@click="sessionListOverlayOpen = true"[\s\S]*<PanelLeftOpen/);
-  assert.match(panel, /watch\(compactAiSessionLayout, \(compact\) => \{\s*if \(!compact\) sessionListOverlayOpen\.value = false;\s*\}\);/);
+  assert.match(panel, /watch\(compactAiSessionLayout, \(compact\) => \{\s*if \(aiSessionListController\) aiSessionListController\.compact\.value = compact;\s*if \(!compact\) sessionListOverlayOpen\.value = false;\s*\}, \{ immediate: true \}\);/);
   assert.match(panel, /watch\(\(\) => props\.instance\.id, \(\) => \{\s*sessionListOverlayOpen\.value = false;/);
   assert.doesNotMatch(panel, /if \(compact && !wasCompact\)[\s\S]*sessionListOverlayOpen\.value = true/);
   assert.match(panel, /<TooltipContent side="right" :side-offset="6">\{\{ t\("sessions\.panel\.sessionList"\) \}\}<\/TooltipContent>/);
@@ -366,8 +370,8 @@ test("mobile AI sessions keep detail visible and float the session list in a dis
   assert.match(styles, /:global\(\.session-ai-sidebar-sheet\) \{[\s\S]*border-right: 1px solid var\(--line-strong\);[\s\S]*border-radius: 0;[\s\S]*transition-duration: 200ms;/);
   assert.match(styles, /:global\(\.session-ai-sidebar-sheet \.session-ai-sidebar\) \{[\s\S]*--session-ai-list-left-inset: 12px;[\s\S]*--session-ai-list-right-inset: 12px;[\s\S]*--session-ai-list-bottom-inset: 12px;[\s\S]*padding: 12px 0 12px 12px;/);
   assert.match(styles, /@media \(max-width: 920px\)[\s\S]*\.session-ai-panel \{\s*--session-ai-scrollbar-outset: 0px;\s*padding: 8px;[\s\S]*grid-template-rows: minmax\(0, 1fr\);[\s\S]*\.session-ai-mobile-list-button \{[\s\S]*position: absolute;[\s\S]*top: 0;[\s\S]*left: 0;[\s\S]*width: 26px;[\s\S]*height: 26px;/);
-  assert.match(styles, /\.session-ai-detail-content > header \{\s*padding-left: 24px;/);
-  assert.match(styles, /\.session-ai-detail-content > header > \.session-ai-detail-prompt-stage \{[\s\S]*width: calc\(100% \+ 24px\);[\s\S]*margin-left: -24px;[\s\S]*padding-left: 24px;/);
+  assert.match(styles, /\.session-ai-panel\.has-detail-list-button \.session-ai-detail-content > header \{\s*padding-left: 24px;/);
+  assert.match(styles, /\.session-ai-panel\.has-detail-list-button \.session-ai-detail-content > header > \.session-ai-detail-prompt-stage \{[\s\S]*width: calc\(100% \+ 24px\);[\s\S]*margin-left: -24px;[\s\S]*padding-left: 24px;/);
   assert.doesNotMatch(styles, /\.session-ai-detail\.is-scrolled \.session-ai-detail-content > header/);
   assert.match(styles, /\.session-ai-mobile-list-button \{[\s\S]*border-color: transparent;[\s\S]*background: transparent;/);
   assert.match(styles, /\.session-ai-mobile-list-button\[data-open="true"\] \{[\s\S]*border-color: transparent;[\s\S]*background: var\(--surface-hover\);/);

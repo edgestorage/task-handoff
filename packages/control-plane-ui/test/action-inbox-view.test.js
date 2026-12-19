@@ -14,7 +14,7 @@ test("collapsed entry appears between the user/settings control and the right si
   assert.match(workbench, /class="control-plane-icon-button action-inbox-trigger"[\s\S]*:class="\{ 'action-inbox-trigger-empty': !actionInboxItems\.length \}"/);
   assert.match(workbench, /@click="expandActionInbox"/);
   assert.match(workbench, /function expandActionInbox\(\) \{\s*if \(!actionInboxItems\.value\.length && !actionInboxError\.value\) return;/);
-  assert.match(workbenchStyles, /\.control-plane-actions \.control-plane-icon-button\.inline-flex\s*\{[\s\S]*border:\s*1px solid transparent;/);
+  assert.match(workbenchStyles, /\.control-plane-actions \.control-plane-icon-button\.inline-flex,[\s\S]*?\.simple-window-titlebar-actions \.control-plane-icon-button\.inline-flex \{[\s\S]*?border:\s*1px solid transparent;/);
   assert.match(workbenchStyles, /\.action-inbox-trigger-count\s*\{[\s\S]*position:\s*absolute;[\s\S]*border-radius:\s*999px;/);
   assert.match(workbench, /<ActionInbox\s+v-if="!standaloneMode"[\s\S]*?@collapse="actionInboxCollapsed = true"/);
 });

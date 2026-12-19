@@ -64,6 +64,14 @@ export type CodexThreadResumeOptions = {
   modelProvider?: string;
   reasoningEffort?: AiSessionReasoningEffort;
   storyAgentTools?: AiSessionAgentToolName[];
+  excludeTurns?: boolean;
+};
+
+export type CodexThreadTurnsListOptions = {
+  limit?: number;
+  maxTurns?: number;
+  sortDirection?: "asc" | "desc";
+  itemsView?: "notLoaded" | "summary" | "full";
 };
 
 export type CodexThreadSettings = {
@@ -122,6 +130,7 @@ export type CodexAppServerClientLike = EventEmitter & {
   forkThread?: (options: CodexThreadForkOptions) => Promise<CodexThread>;
   injectThreadItems?: (threadId: string, items: JsonValue[]) => Promise<void>;
   readThread?: (threadId: string, options?: { includeTurns?: boolean }) => Promise<CodexThread | undefined>;
+  listThreadTurns?: (threadId: string, options?: CodexThreadTurnsListOptions) => Promise<JsonValue[] | undefined>;
   listThreadItems?: (threadId: string, turnId?: string) => Promise<CodexThreadItemEntry[] | undefined>;
   supportsPaginatedTimeline?: () => boolean;
   listThreads?: () => Promise<CodexThread[]>;

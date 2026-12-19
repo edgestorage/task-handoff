@@ -146,7 +146,8 @@ onBeforeUnmount(clearTimer);
 .story-resource-add-switch.is-expanded { width:132px; margin-left:0; }
 .story-resource-add-switch.is-expanded.has-leading-tabs { margin-left:4px; }
 .story-resource-header-action { position:absolute; inset-block:1px; inset-inline-start:0; width:28px; min-width:28px; height:28px; flex:0 0 28px; margin:0; border:0; border-radius:7px; background:transparent; color:var(--text-muted); padding:0; transition:opacity 120ms ease, transform 180ms cubic-bezier(.2,.8,.2,1); }
-.story-resource-header-action:hover, .story-resource-header-action:focus-visible, .story-resource-add-switch[data-state="open"] .story-resource-header-action { background:color-mix(in srgb,var(--surface-raised) 92%,var(--white) 4%); color:var(--text-strong); }
+.story-resource-header-action:hover { background:transparent; color:var(--text-strong); }
+.story-resource-header-action:focus-visible, .story-resource-add-switch[data-state="open"] .story-resource-header-action { background:color-mix(in srgb,var(--surface-raised) 92%,var(--white) 4%); color:var(--text-strong); }
 .story-resource-add-tab { position:absolute; inset-block:0; inset-inline-start:0; box-sizing:border-box; width:0; min-width:0; max-width:none; opacity:0; transform:translateX(-4px) scaleX(.94); pointer-events:none; transition:width 180ms cubic-bezier(.2,.8,.2,1), opacity 120ms ease, transform 180ms cubic-bezier(.2,.8,.2,1); }
 .story-resource-new-tab .session-tab-button { min-width:0; }
 .story-resource-new-tab .session-tab-text { flex:1 1 auto; }

@@ -14,7 +14,7 @@ test("session header instance metadata opens the shared instance action menu", (
   const detail = read("apps/control-plane/instance-detail/InstanceDetail.vue");
   const workbench = read("apps/control-plane/ControlPlaneWorkbench.vue");
 
-  assert.match(stickyContext, /<AiSessionPathContextMenu[\s\S]*?@copy="emit\('copyFolderPath'\)"[\s\S]*?@open="emit\('openFolder'\)"[\s\S]*?<button v-if="folderContextMenuEnabled" type="button" class="ai-session-sticky-context-folder" aria-haspopup="menu" @click="openContextMenuOnClick">/);
+  assert.match(stickyContext, /<AiSessionPathContextMenu[\s\S]*?:can-open-builtin="canOpenBuiltinFolder"[\s\S]*?@copy="emit\('copyFolderPath'\)"[\s\S]*?@open="emit\('openFolder'\)"[\s\S]*?@open-builtin="emit\('openBuiltinFolder'\)"[\s\S]*?<button v-if="folderContextMenuEnabled" type="button" class="ai-session-sticky-context-folder" aria-haspopup="menu" @click="openContextMenuOnClick">/);
   assert.match(stickyContext, /<ContextMenu v-if="instanceContextMenuEnabled">[\s\S]*?<button type="button" class="ai-session-sticky-context-item ai-session-sticky-context-instance" aria-haspopup="menu" @click="openContextMenuOnClick">[\s\S]*?<slot name="instance-context-menu" \/>/);
   assert.match(panel, /<button v-if="selectedSessionFolderMenuEnabled" type="button" class="session-ai-detail-folder" aria-haspopup="menu" @click="openContextMenuOnClick">/);
   assert.match(panel, /<button v-if="instanceActionMenu" type="button" class="session-ai-detail-context-item session-ai-detail-instance" aria-haspopup="menu" @click="openContextMenuOnClick">/);
@@ -27,7 +27,7 @@ test("session header instance metadata opens the shared instance action menu", (
   assert.equal(panel.match(/:instance-context-menu-enabled="Boolean\(instanceActionMenu\)"/g)?.length, 1);
   assert.equal(panel.match(/<InstanceActionMenuContent\b/g)?.length, 2);
   assert.match(panel, /<div class="session-ai-detail-context">[\s\S]*?<ContextMenuTrigger as-child :disabled="!instanceActionMenu">[\s\S]*?selectedSessionInstanceName[\s\S]*?<InstanceActionMenuContent v-if="instanceActionMenu" v-bind="instanceActionMenu"/);
-  assert.match(panel, /<AiSessionStickyContext[\s\S]*?:can-open-folder="canOpenSelectedSessionFolder"[\s\S]*?@open-folder="openSelectedSessionFolder"/);
+  assert.match(panel, /<AiSessionStickyContext[\s\S]*?:can-open-folder="canOpenSelectedSessionFolder"[\s\S]*?:can-open-builtin-folder="canOpenSelectedSessionFolderInFileManager"[\s\S]*?@open-folder="openSelectedSessionFolder"[\s\S]*?@open-builtin-folder="openSelectedSessionFolderInFileManager"/);
   assert.match(sessionPanel, /:active-action-label="instanceActionMenu\.activeActionLabel"[\s\S]*?:can-export-config="instanceActionMenu\.canExportConfig"[\s\S]*?:is-closing-all-sessions="instanceActionMenu\.isClosingAllSessions"[\s\S]*?:is-instance-action-busy="instanceActionMenu\.isInstanceActionBusy"[\s\S]*?emit\("instanceContextMenuCommand", \{ command, instance: props\.instance \}\)/);
   assert.match(menuContent, /<InstanceActionMenuItems[\s\S]*?variant="context"[\s\S]*?@run-action="\(action\) => emit\('command', \{ type: 'run-action', action \}\)"/);
   assert.match(sessionPane, /<InstanceSessionPanel[\s\S]*?:instance-action-menu="instanceActionMenuBindings"/);

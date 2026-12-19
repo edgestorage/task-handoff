@@ -128,7 +128,8 @@ test("Control Plane events keep the existing socket active in both directions", 
   assert.match(source, /setInterval\([\s\S]*type: "ping"[\s\S]*20_000/);
   assert.match(source, /EventKeepalivePongSchema\.safeParse\(message\)\.success/);
   assert.match(source, /current\.addEventListener\("close",[\s\S]*stopKeepalive\(\)/);
-  assert.match(source, /onBeforeUnmount\([\s\S]*stopKeepalive\(\)/);
+  assert.match(source, /onBeforeUnmount\([\s\S]*?disconnect\(\);/);
+  assert.match(source, /function disconnect\(\)[\s\S]*?stopKeepalive\(\)/);
 });
 
 test("fleet diagnostics are consumed locally while semantic content changes recover authoritative queries", () => {

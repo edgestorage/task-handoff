@@ -67,7 +67,7 @@ test("control plane child windows use the compact content-backed titlebar", () =
   assert.match(createWindowSource, /createDesktopBrowserWindow\(\{[\s\S]*?\.\.\.compactTitleBarWindowOptions\(\)/);
   assert.match(createWindowSource, /\}, 42, true\)/);
   assert.match(mainSource, /function createDesktopBrowserWindow\([\s\S]*?webPreferences: desktopWindowWebPreferences\(browserTabs\)[\s\S]*?openExternalWindowsOnly\(window\.webContents\)/);
-  assert.match(createWindowSource, /minWidth: instanceId \? 400 : 760/);
+  assert.match(createWindowSource, /minWidth: identityKey \? 400 : 760/);
   assert.match(createWindowSource, /minHeight: 520/);
   assert.match(createWindowSource, /\.\.\.\(identityKey \? \{ minimizable: false, maximizable: false \} : \{\}\)/);
   assert.match(createWindowSource, /const initialSize = instanceId[\s\S]*?desktopWindowPreferences\?\.instanceDetailSize\(\)/);
@@ -80,6 +80,8 @@ test("standalone identity windows reject native minimize and maximize actions", 
   assert.match(handler, /if \(action !== "close" && controlPlaneWindows\.metadata\(targetWindow\)\?\.key\) \{\s*return \{ ok: false, code: "window-action-unsupported" \};/);
   assert.match(mainSource, /ipcMain\.handle\("task-handoff:open-simple-window"[\s\S]*?isValidSimpleWindowIdentityKey\(key\)[\s\S]*?createControlPlaneWindow\(simpleWindowPathForKey\(key\)\)/);
   assert.match(mainSource, /ipcMain\.handle\("task-handoff:switch-simple-window"[\s\S]*?controlPlaneWindows\.switchIdentity\(targetWindow, key\)/);
+  assert.match(mainSource, /function applySimpleWindowMinimumSize\(window\) \{\s*window\.setMinimumSize\(400, 520\);[\s\S]*?if \(bounds\.width < 400\) window\.setSize\(400, bounds\.height\);/);
+  assert.match(mainSource, /if \(result\.action === "switched"\) applySimpleWindowMinimumSize\(targetWindow\);/);
 });
 
 test("the main window and live theme changes keep the native surface aligned with the renderer", () => {

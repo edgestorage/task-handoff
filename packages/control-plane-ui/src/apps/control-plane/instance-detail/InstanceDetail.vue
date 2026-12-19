@@ -215,6 +215,7 @@
         :can-interact-remote-desktop="canInteractRemoteDesktop === true"
         :can-launch-app="canLaunchApp"
         :can-manage-remote-desktop="canManageRemoteDesktop === true"
+        :compact-shell="compactShell"
         :copied-text="copiedText"
         :choose-project-folder="chooseProjectFolder"
         :instance="instance"
@@ -330,6 +331,7 @@ const props = defineProps<{
   canLaunchApp: boolean;
   canInteractRemoteDesktop?: boolean;
   canManageRemoteDesktop?: boolean;
+  compactShell?: boolean;
   copiedText: string;
   chooseProjectFolder?: NativeNodeFolderPicker;
   error?: string;

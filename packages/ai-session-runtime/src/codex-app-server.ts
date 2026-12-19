@@ -2,7 +2,7 @@ import { AI_SESSION_DEFAULT_REASONING_EFFORT, AiSessionGoalSchema, AiSessionReas
 import type { AiSessionActionResult, AiSessionApprovalDecision, AiSessionControlProvider, AiSessionProviderCreateInput, AiSessionProviderCreateResult, AiSessionProviderForkInput, AiSessionProviderForkResult, AiSessionProviderSideChatInput, AiSessionProviderSideChatResult, AiSessionProviderTimelineItemListener, AiSessionSendInput } from "./ai-session-control";
 import { aiSessionControlError } from "./ai-session-control";
 import type { AiSessionDiscoveryContext, AiSessionDiscoveryProvider } from "./ai-session-discovery";
-import type { AiSessionRegistry } from "./ai-session-registry";
+import type { AiSessionApplyOptions, AiSessionRegistry } from "./ai-session-registry";
 import { isAiSessionStorageFailure } from "./ai-session/file-store";
 import { CodexAppServerClient, type CodexAppServerClientOptions } from "./codex-app-server/client/client";
 import type { CodexAppServerClientLike, CodexThreadResumeOptions } from "./codex-app-server/client/contract";
@@ -147,6 +147,7 @@ export class CodexAppServerSessionBridge implements AiSessionControlProvider, Ai
   private readonly timelineSourceByThread = new Map<string, "adapter-store" | "codex-native">();
   private readonly timelineSourceReads = new Map<string, Promise<"adapter-store" | "codex-native">>();
   private readonly checkedForkTurnIdentities = new Set<string>();
+  private readonly partialHistoryThreads = new WeakSet<CodexThread>();
   private directCreateRequests = 0;
   private readonly pendingThreadSettings = new Set<string>();
 
@@ -164,17 +165,12 @@ export class CodexAppServerSessionBridge implements AiSessionControlProvider, Ai
     this.timelineStore = this.options.timelineStorePath
       ? new CodexTimelineStore(this.options.timelineStorePath)
       : undefined;
-    this.connection = new CodexAppServerConnectionManager({
+    const connection = new CodexAppServerConnectionManager({
       injectedClient: this.injectedClient,
       createClient: (options) => this.createClient(options),
-      threadResumeOptions: (threadId) => {
-        const session = this.registry.getByProviderSessionId("codex", threadId);
-        const selection = session?.modelSelection;
-        return {
-          ...(selection ? this.options.resolveModelSelection?.(selection) : {}),
-          ...(session?.reasoningEffort ? { reasoningEffort: session.reasoningEffort } : {}),
-        };
-      },
+      threadResumeOptions: (threadId) => this.threadResumeOptions(threadId, {
+        excludeTurns: connection.client?.supportsPaginatedTimeline?.() === true,
+      }),
       onEvent: (event) => this.applyProviderEvent(event),
       onInvalidate: () => {
         this.discardEphemeralSideChats();
@@ -188,6 +184,7 @@ export class CodexAppServerSessionBridge implements AiSessionControlProvider, Ai
         this.mentions?.resetConnection();
       },
     });
+    this.connection = connection;
     this.approvalCoordinator = new CodexAppServerApprovalCoordinator({
       registry,
       currentClient: () => this.connection.client,
@@ -252,11 +249,125 @@ export class CodexAppServerSessionBridge implements AiSessionControlProvider, Ai
         .map((session) => session.providerSessionId as string),
       ensureThreadSubscribed: (client, threadId) => {
         const connection = this.connection.connectionFor(client);
-        return connection
-          ? this.connection.ensureThreadSubscribed(connection, threadId)
-          : Promise.resolve(undefined);
+        if (!connection) return Promise.resolve(undefined);
+        return this.connection.ensureThreadSubscribed(connection, threadId)
+          .then((thread) => thread ? this.hydrateThreadForProjection(client, thread) : undefined);
       },
     });
+  }
+
+  private threadResumeOptions(threadId: string, options: { excludeTurns?: boolean } = {}): CodexThreadResumeOptions {
+    const session = this.registry.getByProviderSessionId("codex", threadId);
+    const selection = session?.modelSelection;
+    return {
+      ...(selection ? this.options.resolveModelSelection?.(selection) : {}),
+      ...(session?.reasoningEffort ? { reasoningEffort: session.reasoningEffort } : {}),
+      ...(options.excludeTurns ? { excludeTurns: true } : {}),
+    };
+  }
+
+  private withResumeExcludeTurns(client: CodexAppServerClientLike, options: CodexThreadResumeOptions): CodexThreadResumeOptions {
+    return client.supportsPaginatedTimeline?.() === true ? { ...options, excludeTurns: true } : options;
+  }
+
+  /**
+   * A paginated thread must not hydrate its complete item history through
+   * `thread/resume`: long-lived sessions grow far beyond the WebSocket frame
+   * bound. Resume stays metadata-only and the projection rebuilds recent turn
+   * summaries from the paginated turn list; only the active turn needs items
+   * for live tool activity and sub-agent state.
+   */
+  private async hydrateThreadForProjection(
+    client: CodexAppServerClientLike,
+    thread: CodexThread,
+    fallbackResumeOptions?: CodexThreadResumeOptions,
+  ): Promise<CodexThread> {
+    if (thread.ephemeral === true) return thread;
+    const threadId = typeof thread.id === "string" ? thread.id.trim() : "";
+    if (!threadId) return thread;
+    if (thread.historyMode === "paginated" && client.listThreadTurns) {
+      const descending = await client.listThreadTurns(threadId, {
+        limit: 50,
+        maxTurns: 50,
+        sortDirection: "desc",
+        itemsView: "summary",
+      });
+      if (descending) {
+        const turns = descending.slice().reverse();
+        let activeIndex = -1;
+        for (let index = turns.length - 1; index >= 0; index -= 1) {
+          if (turns[index]?.status === "inProgress") {
+            activeIndex = index;
+            break;
+          }
+        }
+        if (activeIndex >= 0) {
+          const activeTurn = turns[activeIndex];
+          const activeTurnId = typeof activeTurn.id === "string" ? activeTurn.id : undefined;
+          if (activeTurnId && client.listThreadItems) {
+            try {
+              const entries = await client.listThreadItems(threadId, activeTurnId);
+              if (entries) {
+                turns[activeIndex] = {
+                  ...activeTurn,
+                  items: entries.map((entry) => entry.item),
+                  itemsView: "full",
+                };
+              }
+            } catch (error) {
+              this.options.onDiagnostic?.({
+                code: "CODEX_PAGINATED_ACTIVE_TURN_ITEMS_FAILED",
+                threadId,
+                turnId: activeTurnId,
+                error: error instanceof Error ? error.message : String(error),
+              });
+            }
+          }
+        }
+        const hydrated: CodexThread = { ...thread, turns };
+        this.partialHistoryThreads.add(hydrated);
+        return hydrated;
+      }
+    }
+    // Legacy threads on a paginated-capable app-server were resumed without
+    // turns by the transport. Reload the full legacy history once so the
+    // adapter-owned projection and Timeline remain unchanged.
+    if (
+      client.resumeThread
+      && client.supportsPaginatedTimeline?.() === true
+      && (!Array.isArray(thread.turns) || thread.turns.length === 0)
+      && thread.historyMode !== "paginated"
+    ) {
+      const { excludeTurns: _excludeTurns, ...options } = fallbackResumeOptions || this.threadResumeOptions(threadId);
+      const full = await client.resumeThread(threadId, options);
+      if (full) return full;
+    }
+    return thread;
+  }
+
+  private async readThreadForProjection(client: CodexAppServerClientLike, threadId: string): Promise<CodexThread | undefined> {
+    if (!client.readThread) return undefined;
+    if (!client.listThreadTurns || client.supportsPaginatedTimeline?.() === false) {
+      return client.readThread(threadId, { includeTurns: true });
+    }
+    const metadata = await client.readThread(threadId, { includeTurns: false });
+    if (!metadata) return undefined;
+    this.recordTimelineHistorySource(metadata);
+    if (metadata.historyMode !== "paginated") {
+      return client.readThread(threadId, { includeTurns: true });
+    }
+    return this.hydrateThreadForProjection(client, metadata);
+  }
+
+  private applyThreadSnapshotWithPartialHistory(
+    thread: CodexThread,
+    context: { creationSource?: AiSessionStatus["creationSource"]; appSessionId?: string; historyAuthoritative?: boolean } = {},
+    options: AiSessionApplyOptions = {},
+  ) {
+    this.projector.applyThreadSnapshot(thread, {
+      ...context,
+      ...(this.partialHistoryThreads.has(thread) ? { preserveExistingSubAgents: true } : {}),
+    }, options);
   }
 
   subscribeTimelineItems(listener: AiSessionProviderTimelineItemListener) {
@@ -370,10 +481,10 @@ export class CodexAppServerSessionBridge implements AiSessionControlProvider, Ai
     for (const session of incompleteForks) {
       if (!isCurrent()) return;
       try {
-        const thread = await ready.client.readThread?.(session.providerSessionId as string, { includeTurns: true });
+        const thread = await this.readThreadForProjection(ready.client, session.providerSessionId as string);
         if (!Array.isArray(thread?.turns) || !isCurrent()) continue;
         this.recordTimelineHistorySource(thread);
-        this.projector.applyThreadSnapshot(thread, { creationSource: session.creationSource });
+        this.applyThreadSnapshotWithPartialHistory(thread, { creationSource: session.creationSource });
         this.checkedForkTurnIdentities.add(session.id);
       } catch (error) {
         this.options.onDiagnostic?.({
@@ -410,7 +521,8 @@ export class CodexAppServerSessionBridge implements AiSessionControlProvider, Ai
       try {
         const subscribed = await this.connection.ensureThreadSubscribed(ready, threadId);
         if (!isCurrent()) return;
-        const thread = subscribed || await ready.client.readThread?.(threadId, { includeTurns: false });
+        const hydrated = subscribed ? await this.hydrateThreadForProjection(ready.client, subscribed) : undefined;
+        const thread = hydrated || await ready.client.readThread?.(threadId, { includeTurns: false });
         if (thread && isCurrent()) {
           // `thread/read` without turns returns `turns: []`. Only a resume
           // response carries authoritative history for this projection.
@@ -581,7 +693,7 @@ export class CodexAppServerSessionBridge implements AiSessionControlProvider, Ai
       const client = await this.requireReadyThreadClient(threadId, {
         ...requestedModel,
         reasoningEffort: session.reasoningEffort ?? AI_SESSION_DEFAULT_REASONING_EFFORT,
-      });
+      }, false);
       if (selection.modelEntityId !== session.modelSelection.modelEntityId) {
         if (session.lineage?.kind === "subagent" || this.registry.all().some((candidate) => (
           candidate.lineage?.kind === "subagent"
@@ -614,8 +726,11 @@ export class CodexAppServerSessionBridge implements AiSessionControlProvider, Ai
       if (!client.updateThreadSettings || client.supportsThreadSettingsUpdate?.() !== true) {
         throw aiSessionControlError("AI_SESSION_MODEL_SELECTION_UNSUPPORTED", "This Codex version does not support model switching.", 409);
       }
+      // The settings-updated notification is delivered to the connection that
+      // owns the thread subscription, so ensure this generation is attached.
+      const settingsClient = await this.requireReadyThreadClient(threadId);
       // Switch to the stable upstream name, matching how the thread was started.
-      const updated = await client.updateThreadSettings(threadId, { model: selection.modelUpstreamName ?? selection.modelName });
+      const updated = await settingsClient.updateThreadSettings(threadId, { model: selection.modelUpstreamName ?? selection.modelName });
       if (!updated.model) {
         throw aiSessionControlError("AI_SESSION_MODEL_SELECTION_INVALID_RESPONSE", "Codex reported no model after updating thread settings.", 502);
       }
@@ -822,10 +937,10 @@ export class CodexAppServerSessionBridge implements AiSessionControlProvider, Ai
   async readSession(providerSessionId: string) {
     const client = await this.requireReadyClient();
     if (!client.readThread) throw aiSessionControlError("AI_SESSION_READ_UNSUPPORTED", "Codex app-server does not support thread reads.", 400);
-    const thread = await client.readThread(providerSessionId, { includeTurns: true });
+    const thread = await this.readThreadForProjection(client, providerSessionId);
     if (!thread) throw aiSessionControlError("AI_SESSION_THREAD_NOT_FOUND", "Codex thread was not found.", 404);
     this.recordTimelineHistorySource(thread);
-    this.projector.applyThreadSnapshot(thread, { creationSource: "ai-session" });
+    this.applyThreadSnapshotWithPartialHistory(thread, { creationSource: "ai-session" });
   }
 
   async timeline(session: AiSessionStatus) {
@@ -851,7 +966,7 @@ export class CodexAppServerSessionBridge implements AiSessionControlProvider, Ai
     if (session.agent !== "codex" || !session.providerSessionId) {
       throw aiSessionControlError("AI_SESSION_TIMELINE_UNSUPPORTED", "Only Codex app-server sessions support Timeline reads.", 400);
     }
-    const client = await this.requireReadyThreadClient(session.providerSessionId);
+    const client = await this.requireReadyThreadClient(session.providerSessionId, undefined, false);
     const matchesTurn = (turnId: string) => !providerTurnId || turnId === providerTurnId || turnId === publicTurnId;
     const realtimeItems = this.projector.realtimeTimelineItems(session.providerSessionId)
       .filter((entry) => matchesTurn(entry.turnId));
@@ -922,13 +1037,18 @@ export class CodexAppServerSessionBridge implements AiSessionControlProvider, Ai
     }
     try {
       if (client.unarchiveThread) await client.unarchiveThread(providerSessionId);
-      const thread = client.resumeThread
-        ? await client.resumeThread(providerSessionId, { ...requestedModel, reasoningEffort: reasoningEffort ?? AI_SESSION_DEFAULT_REASONING_EFFORT, storyAgentTools })
-        : client.readThread ? await client.readThread(providerSessionId, { includeTurns: true }) : undefined;
+      const resumeOptions = { ...requestedModel, reasoningEffort: reasoningEffort ?? AI_SESSION_DEFAULT_REASONING_EFFORT, storyAgentTools };
+      let thread = client.resumeThread
+        ? await client.resumeThread(providerSessionId, this.withResumeExcludeTurns(client, resumeOptions))
+        : client.readThread ? await this.readThreadForProjection(client, providerSessionId) : undefined;
       if (!thread) throw aiSessionControlError("AI_SESSION_RESUME_UNSUPPORTED", "Codex app-server could not resume the thread.", 409);
+      if (client.resumeThread) {
+        thread = await this.hydrateThreadForProjection(client, thread, resumeOptions);
+        this.connection.markThreadSubscribed(client, providerSessionId);
+      }
       const actualSelection = this.verifiedModelSelection(thread, modelSelection);
       this.recordTimelineHistorySource(thread);
-      this.projector.applyThreadSnapshot(thread, { creationSource: "ai-session" }, { persistence: "strict" });
+      this.applyThreadSnapshotWithPartialHistory(thread, { creationSource: "ai-session" }, { persistence: "strict" });
       return actualSelection;
     } catch (error: unknown) {
       // A storage outage is not a provider failure: leave the resumed thread active so
@@ -961,14 +1081,17 @@ export class CodexAppServerSessionBridge implements AiSessionControlProvider, Ai
       throw aiSessionControlError("AI_SESSION_MODEL_SELECTION_UNAVAILABLE", "The Codex provider for this session is no longer available.", 409);
     }
     await client.unarchiveThread?.(threadId);
-    const thread = await client.resumeThread?.(threadId, {
+    const resumeOptions = {
       ...requestedModel,
       reasoningEffort: reasoningEffort ?? AI_SESSION_DEFAULT_REASONING_EFFORT,
-    });
+    };
+    let thread = await client.resumeThread?.(threadId, this.withResumeExcludeTurns(client, resumeOptions));
     if (!thread) throw aiSessionControlError("AI_SESSION_RESUME_UNSUPPORTED", "Codex app-server could not reload the thread.", 409);
+    thread = await this.hydrateThreadForProjection(client, thread, resumeOptions);
+    this.connection.markThreadSubscribed(client, threadId);
     const actualSelection = this.verifiedModelSelection(thread, selection);
     this.recordTimelineHistorySource(thread);
-    this.projector.applyThreadSnapshot(thread, { creationSource: "ai-session" }, { persistence: "strict" });
+    this.applyThreadSnapshotWithPartialHistory(thread, { creationSource: "ai-session" }, { persistence: "strict" });
     return actualSelection;
   }
 
@@ -1254,6 +1377,7 @@ export class CodexAppServerSessionBridge implements AiSessionControlProvider, Ai
       appSessionId,
       creationSource: options.creationSource,
       historyAuthoritative: options.historyAuthoritative,
+      ...(this.partialHistoryThreads.has(thread) ? { preserveExistingSubAgents: true } : {}),
     };
     this.projector.applyThreadSnapshot(thread, context);
   }
@@ -1274,13 +1398,17 @@ export class CodexAppServerSessionBridge implements AiSessionControlProvider, Ai
     throw aiSessionControlError("AI_SESSION_CONTROL_NOT_CONNECTED", "Codex app-server is not connected.", 503);
   }
 
-  private async requireReadyThreadClient(threadId: string, resumeOptions?: CodexThreadResumeOptions | null) {
+  private async requireReadyThreadClient(
+    threadId: string,
+    resumeOptions?: CodexThreadResumeOptions | null,
+    requireSubscription = true,
+  ) {
     try {
       const ready = await this.readyConnection();
       if (!ready) {
         throw new Error("Codex app-server is not connected.");
       }
-      return await this.connection.ensureThreadReady(ready, threadId, resumeOptions);
+      return await this.connection.ensureThreadReady(ready, threadId, resumeOptions, { requireSubscription });
     } catch (error) {
       if (error && typeof error === "object" && "code" in error) throw error;
       throw aiSessionControlError(

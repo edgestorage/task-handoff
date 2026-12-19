@@ -8,6 +8,9 @@
     :data-dragging="dragLeft !== undefined || undefined"
     :aria-label="t('sessions.detail.selected')"
     :style="dockStyle"
+    @focusin="handleDockFocusIn"
+    @focusout="handleDockFocusOut"
+    @pointerdown.capture="markDockPointerDown"
     @pointerenter="previewHeader"
     @pointerleave="leaveDock"
     @click.stop
@@ -17,7 +20,8 @@
       :panel="dockRoot"
       :minimized="mode === 'minimized'"
       :busy="sessionBusy"
-      :label="t('sessions.detail.restoreDock', { title: card.session.title || displayAiSessionTitle(card.session, undefined, t) || card.session.id })"
+      :label="t('sessions.detail.restoreDock', { title: minimizedTitle })"
+      :title="minimizedTitle"
       @restore="$emit('update:mode', 'composer')"
       @restored="focusComposer"
     />
@@ -216,7 +220,7 @@
       />
       <AiSessionHeightTransition>
         <AiSessionQueue
-          v-if="(timelineMode === 'full' || queuePlacement === 'composer') && conversationSession.queue.items.length"
+          v-if="showsComposeQueue"
           class="ai-board-floating-compose-queue"
           :busy="busy"
           :can-interrupt="canInterrupt"
@@ -236,7 +240,7 @@
       </AiSessionHeightTransition>
       <AiSessionHeightTransition>
         <AiSessionGoalBadge
-          v-if="card.session.goal"
+          v-if="!collapsed && card.session.goal"
           class="ai-board-floating-compose-goal"
           :goal="card.session.goal"
           :disabled="busy || Boolean(editingLabel)"
@@ -309,6 +313,7 @@
 
 <script setup lang="ts">
 import { computed, nextTick, onBeforeMount, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { useEventListener } from "@vueuse/core";
 import { useI18n } from "vue-i18n";
 import { Boxes, ChevronDown, ChevronUp, CircleHelp, ExternalLink, Folder, Minus } from "@lucide/vue";
 import MarkdownContent from "@task-handoff/web-theme/MarkdownContent.vue";
@@ -441,9 +446,20 @@ const DEFAULT_DOCK_WIDTH = 760;
 const DEFAULT_COMPOSER_SPACE = 100;
 const MIN_DOCK_HEIGHT = 280;
 const DEFAULT_DOCK_HEIGHT = 520;
-const DOCK_SIDE_GUTTER = 48;
-const DOCK_VERTICAL_GUTTER = 36;
+const DOCK_EDGE_GUTTER = 18;
+const DOCK_HORIZONTAL_GUTTER = DOCK_EDGE_GUTTER * 2;
+const DOCK_VERTICAL_GUTTER = DOCK_EDGE_GUTTER * 2;
 const DOCK_SIZE_STORAGE_KEY = "task-handoff:ai-board:floating-dock-size";
+const DOCK_INTERACTION_OVERLAY_SELECTOR = [
+  "[data-reka-popper-content-wrapper]",
+  "[data-ai-session-composer-overlay]",
+  ".ai-session-model-menu",
+  ".ai-session-permission-menu",
+  ".ai-session-session-trigger-menu",
+  ".ai-session-composer-options",
+  ".ai-session-image-preview",
+].join(",");
+const DOCK_POINTER_FOCUS_GRACE_MS = 300;
 
 const dockWidth = ref(DEFAULT_DOCK_WIDTH);
 const dockHeight = ref(DEFAULT_DOCK_HEIGHT);
@@ -451,11 +467,18 @@ const dockPosition = ref<DockPosition>("center");
 const dragLeft = ref<number>();
 const dockRoot = ref<HTMLElement>();
 const composerEl = ref<InstanceType<typeof AiSessionComposer>>();
+let lastDockPointerDownAt = 0;
 const collapsed = computed(() => props.mode !== "expanded");
 const headerHovered = ref(false);
 const headerFocused = ref(false);
 const dockMode = computed(() => props.mode === "composer" && (headerHovered.value || headerFocused.value) ? "header" : props.mode);
+const showsComposeQueue = computed(() => (
+  !collapsed.value
+  && (props.timelineMode === "full" || queuePlacement.value === "composer")
+  && props.conversationSession.queue.items.length > 0
+));
 const toggleLabel = computed(() => collapsed.value ? t("sessions.tabs.expand") : t("sessions.detail.collapse"));
+const minimizedTitle = computed(() => props.card.session.title || displayAiSessionTitle(props.card.session, undefined, t) || props.card.session.id);
 
 async function focusHeader() {
   headerFocused.value = true;
@@ -475,16 +498,60 @@ function leaveDock() {
   if (!activeDrag) headerHovered.value = false;
 }
 
+function targetElement(target: EventTarget | null) {
+  if (target instanceof Element) return target;
+  return target instanceof Node ? target.parentElement : null;
+}
+
+function isDockInteractionTarget(target: EventTarget | null) {
+  if (target instanceof Node && dockRoot.value?.contains(target)) return true;
+  return Boolean(targetElement(target)?.closest(DOCK_INTERACTION_OVERLAY_SELECTOR));
+}
+
+function markDockPointerDown() {
+  lastDockPointerDownAt = performance.now();
+}
+
+function handleDockFocusIn(event: FocusEvent) {
+  if (props.mode !== "composer") return;
+  if (targetElement(event.target)?.closest(".ai-session-composer__input")) {
+    emit("update:mode", "expanded");
+  }
+}
+
+function handleDockFocusOut(event: FocusEvent) {
+  if (props.mode !== "expanded") return;
+  if (event.relatedTarget && isDockInteractionTarget(event.relatedTarget)) return;
+  if (!event.relatedTarget) {
+    if (performance.now() - lastDockPointerDownAt < DOCK_POINTER_FOCUS_GRACE_MS) return;
+    if (dockRoot.value?.contains(document.activeElement)) return;
+  }
+  emit("update:mode", "composer");
+}
+
+function handleDocumentPointerDown(event: PointerEvent) {
+  if (props.mode !== "expanded" || isDockInteractionTarget(event.target)) return;
+  emit("update:mode", "composer");
+}
+
+useEventListener(document, "pointerdown", handleDocumentPointerDown, { capture: true });
+
 watch([() => props.mode, () => props.card.key], () => {
   headerFocused.value = false;
   headerHovered.value = false;
 });
 
 let foldMotion: Animation | undefined;
+function renderedDockRadius(dock: HTMLElement, height: number) {
+  const radius = Number.parseFloat(getComputedStyle(dock).borderTopLeftRadius);
+  return Number.isFinite(radius) ? Math.min(radius, height / 2) : 0;
+}
+
 watch(dockMode, async (mode, previous) => {
   const dock = dockRoot.value;
   if (!dock?.animate) return;
   const before = dock.getBoundingClientRect().height;
+  const beforeRadius = renderedDockRadius(dock, before);
   foldMotion?.cancel();
   if (mode === "minimized" || previous === "minimized") return;
   if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
@@ -492,8 +559,14 @@ watch(dockMode, async (mode, previous) => {
   if (!dock.isConnected || dockMode.value !== mode) return;
   const after = dock.getBoundingClientRect().height;
   if (before === after) return;
+  const afterRadius = renderedDockRadius(dock, after);
   foldMotion = dock.animate(
-    { height: [`${before}px`, `${after}px`], minHeight: ["0px", "0px"], gridTemplateRows: ["minmax(0px, 1fr) auto", "minmax(0px, 1fr) auto"] },
+    {
+      height: [`${before}px`, `${after}px`],
+      minHeight: ["0px", "0px"],
+      gridTemplateRows: ["minmax(0px, 1fr) auto", "minmax(0px, 1fr) auto"],
+      borderRadius: [`${beforeRadius}px`, `${afterRadius}px`],
+    },
     { duration: 220, easing: "cubic-bezier(0.22, 1, 0.36, 1)" },
   );
 });
@@ -600,7 +673,7 @@ let activeResize:
 const dockStyle = computed(() => ({
   "--ai-board-floating-width": `${dockWidth.value}px`,
   "--ai-board-floating-height": `${dockHeight.value}px`,
-  "--ai-board-floating-inset": `${DOCK_SIDE_GUTTER / 2}px`,
+  "--ai-board-floating-edge-gap": `${DOCK_EDGE_GUTTER}px`,
   ...(dragLeft.value === undefined ? {} : { left: `${dragLeft.value}px`, transform: "none" }),
 }));
 
@@ -611,7 +684,7 @@ function clamp(value: number, min: number, max: number) {
 function maxDockWidth() {
   const parent = dockRoot.value?.offsetParent;
   const parentWidth = parent instanceof HTMLElement ? parent.clientWidth : window.innerWidth;
-  return Math.max(MIN_DOCK_WIDTH, parentWidth - DOCK_SIDE_GUTTER);
+  return Math.max(MIN_DOCK_WIDTH, parentWidth - DOCK_HORIZONTAL_GUTTER);
 }
 
 function maxDockHeight() {
@@ -678,7 +751,7 @@ function startDockDrag(event: PointerEvent) {
   const parent = dock?.offsetParent;
   if (!dock || !parent || activeResize || activeDrag || event.button !== 0 || !event.isPrimary) return;
   const rect = dock.getBoundingClientRect();
-  const travel = parent.clientWidth - rect.width - DOCK_SIDE_GUTTER;
+  const travel = parent.clientWidth - rect.width - DOCK_HORIZONTAL_GUTTER;
   if (travel < 1) return;
   event.preventDefault();
   const startLeft = rect.left - parent.getBoundingClientRect().left - parent.clientLeft;
@@ -693,7 +766,7 @@ function moveDock(event: PointerEvent) {
   if (!activeDrag || event.pointerId !== activeDrag.pointerId) return;
   const distance = event.clientX - activeDrag.startX;
   if (dragLeft.value === undefined && Math.abs(distance) < 4) return;
-  const inset = DOCK_SIDE_GUTTER / 2;
+  const inset = DOCK_EDGE_GUTTER;
   dragLeft.value = clamp(activeDrag.startLeft + distance, inset, inset + activeDrag.travel);
 }
 
@@ -701,7 +774,7 @@ function finishDockDrag(event: PointerEvent) {
   if (!activeDrag || event.pointerId !== activeDrag.pointerId) return;
   moveDock(event);
   if (dragLeft.value !== undefined) {
-    dockPosition.value = nearestDockPosition(dragLeft.value - DOCK_SIDE_GUTTER / 2, activeDrag.travel);
+    dockPosition.value = nearestDockPosition(dragLeft.value - DOCK_EDGE_GUTTER, activeDrag.travel);
     saveSize();
   }
   cancelDockDrag();
@@ -933,12 +1006,12 @@ onBeforeUnmount(() => {
   grid-template-rows: minmax(0, 1fr) auto;
   grid-template-columns: minmax(0, 1fr);
   position: absolute;
-  bottom: 18px;
+  bottom: var(--ai-board-floating-edge-gap, 18px);
   left: 50%;
   z-index: 20;
-  width: min(var(--ai-board-floating-width, 760px), calc(100% - 48px));
-  min-width: min(420px, calc(100% - 48px));
-  max-height: calc(100% - 36px);
+  width: min(var(--ai-board-floating-width, 760px), calc(100% - var(--ai-board-floating-edge-gap, 18px) * 2));
+  min-width: min(420px, calc(100% - var(--ai-board-floating-edge-gap, 18px) * 2));
+  max-height: calc(100% - var(--ai-board-floating-edge-gap, 18px) * 2);
   color: var(--text);
   transform: translateX(-50%);
   overflow: clip;
@@ -956,13 +1029,17 @@ onBeforeUnmount(() => {
   grid-template-rows: minmax(96px, 1fr) auto;
 }
 
+.ai-board-floating-dock[data-mode="composer"] {
+  border-radius: 999px;
+}
+
 .ai-board-floating-dock[data-position="left"] {
-  left: var(--ai-board-floating-inset);
+  left: var(--ai-board-floating-edge-gap, 18px);
   transform: none;
 }
 
 .ai-board-floating-dock[data-position="right"] {
-  left: calc(100% - var(--ai-board-floating-inset));
+  left: calc(100% - var(--ai-board-floating-edge-gap, 18px));
   transform: translateX(-100%);
 }
 
@@ -1375,13 +1452,14 @@ onBeforeUnmount(() => {
 
 @media (max-width: 780px) {
   .ai-board-floating-dock {
-    bottom: 12px;
-    width: calc(100% - 24px);
+    --ai-board-floating-edge-gap: 12px;
+    bottom: var(--ai-board-floating-edge-gap);
+    width: calc(100% - var(--ai-board-floating-edge-gap) * 2);
     min-width: 0;
   }
 
   .ai-board-floating-dock[data-position] {
-    left: 12px;
+    left: var(--ai-board-floating-edge-gap);
     transform: none;
   }
 

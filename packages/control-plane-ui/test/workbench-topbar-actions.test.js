@@ -14,9 +14,26 @@ test("update and floating panel share one trailing divider and a fixed flight ta
   assert.match(leading, /update-indicator[\s\S]*id="workbench-floating-panel-actions"[\s\S]*story-resource-toggle-divider workbench-leading-divider/);
   assert.equal(leading.match(/story-resource-toggle-divider/g)?.length, 1);
   assert.match(styles, /:not\(:has\(\.update-indicator, #workbench-floating-panel-actions > \*\)\) \.workbench-leading-divider \{\s*display: none;/);
-  assert.match(minimizer, /<Transition name="floating-panel-slot">\s*<span v-if="minimized" class="floating-panel-slot">\s*<span ref="anchor"/);
+  assert.match(minimizer, /<Transition name="floating-panel-slot">\s*<span v-if="minimized" ref="slot" class="floating-panel-slot" :class="\{ 'has-label': labelVisible \}">\s*<span ref="anchor"/);
   assert.match(minimizer, /\.floating-panel-slot \{[^}]*justify-content: flex-end;[^}]*width: 30px;/);
+  assert.match(minimizer, /\.floating-panel-slot\.has-label \{ width: auto; \}/);
+  assert.match(minimizer, /<span v-if="labelVisible" class="floating-panel-label">\{\{ title \}\}<\/span>/);
+  assert.match(minimizer, /floatingPanelLabelFits/);
+  assert.match(minimizer, /titlebarTabContentWidth/);
   assert.match(styles, /floating-panel-slot-enter-active\),[^{}]*action-inbox-slot-leave-active \{[^}]*transition: width 180ms/);
+});
+
+test("floating panel restore label only expands when the titlebar tab strip keeps its content width", async () => {
+  const { floatingPanelLabelFits, floatingPanelLabelExtraWidth } = await import("../src/apps/control-plane/floatingPanelLabel.ts");
+  const labelWidth = 92;
+  const extra = floatingPanelLabelExtraWidth(labelWidth);
+  assert.equal(extra, 102);
+  assert.equal(floatingPanelLabelFits({ labelWidth, tabsWidth: 966, tabContentWidth: 132, labelShown: false }), true);
+  assert.equal(floatingPanelLabelFits({ labelWidth, tabsWidth: 186, tabContentWidth: 132, labelShown: false }), false);
+  assert.equal(floatingPanelLabelFits({ labelWidth, tabsWidth: 864, tabContentWidth: 132, labelShown: true }), true);
+  assert.equal(floatingPanelLabelFits({ labelWidth, tabsWidth: 140, tabContentWidth: 132, labelShown: true }), false);
+  assert.equal(floatingPanelLabelFits({ labelWidth: 240, tabsWidth: 366, tabContentWidth: 132, labelShown: false }), false);
+  assert.equal(floatingPanelLabelFits({ labelWidth: 0, tabsWidth: 966, tabContentWidth: 132, labelShown: false }), false);
 });
 
 test("topbar navigation uses fill states without nested control borders", async () => {

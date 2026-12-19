@@ -30,9 +30,10 @@ test("the address bar portals local suggestions and keeps focus for keyboard sel
   const reka = await import("reka-ui");
   const i18n = await import("vue-i18n");
   const utils = await import("../src/lib/utils.ts");
+  const browserGuestDismissal = await import("../src/lib/browserGuestDismissal.ts");
   const stub = tag => ({ setup: (_, { slots }) => () => vue.h(tag, slots.default?.()) });
   const modules = {
-    vue, "reka-ui": reka, "vue-i18n": i18n, "@/lib/utils": utils,
+    vue, "reka-ui": reka, "vue-i18n": i18n, "@/lib/utils": utils, "@/lib/browserGuestDismissal": browserGuestDismissal,
     "@vueuse/core": await import("@vueuse/core"), "@lucide/vue": await import("@lucide/vue"),
     "../../../components/ui/button": { Button: stub("button") },
     "../../../components/ui/scroll-area": { ScrollArea: stub("div") },
@@ -130,6 +131,17 @@ test("the address bar portals local suggestions and keeps focus for keyboard sel
 
   type("docs");
   await settle();
+  assert.equal(input.getAttribute("aria-expanded"), "true");
+  browserGuestDismissal.dismissHostFloatingLayersForBrowserGuest(document);
+  await settle();
+  assert.equal(input.getAttribute("aria-expanded"), "false");
+  assert.equal(input.value, "docs");
+
+  input.blur();
+  await settle();
+  input.focus();
+  await settle();
+  assert.equal(input.getAttribute("aria-expanded"), "true");
   document.querySelector("#outside").focus();
   await settle();
   assert.equal(input.getAttribute("aria-expanded"), "false");

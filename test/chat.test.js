@@ -7140,8 +7140,9 @@ test("codex app server bridge resumes a persisted thread before send in each con
   fake.restart();
   fake.loadedThreads.add("thread_send_resume");
   await bridge.startMessage(registry.get(session.id), { message: "after restart" });
-  assert.deepEqual(fake.calls.slice(-2), [
+  assert.deepEqual(fake.calls.slice(-3), [
     ["loaded-list"],
+    ["resume", "thread_send_resume"],
     ["turn", "thread_send_resume", "after restart"],
   ]);
 
@@ -8584,6 +8585,7 @@ test("Codex Direct Session switches models in place and reloads the thread for p
   assert.equal(registry.get(session.id).modelSelection.modelName, "gpt-5.5");
   await bridge.updateModelSelection(registry.get(session.id), { modelEntityId: "mdl_secondary", modelName: "gpt-5.4" });
   assert.deepEqual(fake.calls, [
+    ["resume", "thread_model_switch", { model: "gpt-5.6", modelProvider: codexProviderId("mdl_primary") }],
     ["archive", "thread_model_switch"],
     ["unarchive", "thread_model_switch"],
     ["resume", "thread_model_switch", { model: "gpt-5.4", modelProvider: codexProviderId("mdl_secondary"), reasoningEffort: "medium" }],
@@ -8603,7 +8605,7 @@ test("Codex Direct Session switches models in place and reloads the thread for p
     bridge.updateModelSelection(registry.get(session.id), { modelEntityId: "mdl_primary", modelName: "gpt-5.6" }),
     (error) => error.code === "AI_SESSION_PROVIDER_SWITCH_HAS_ACTIVE_DESCENDANTS",
   );
-  assert.equal(fake.calls.length, 3);
+  assert.equal(fake.calls.length, 4);
 });
 
 test("Codex model switching is not blocked by a stored selection the catalog dropped", async () => {

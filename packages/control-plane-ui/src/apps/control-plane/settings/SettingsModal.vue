@@ -48,6 +48,7 @@
         v-else-if="settingsSection === 'basic' || settingsSection === 'input' || settingsSection === 'public-access' || settingsSection === 'maintenance'"
         :key="settingsSection"
         :section="settingsSection"
+        :main-window-style-editable="mainWindowStyleEditable"
         :applying-server-update="applyingServerUpdate"
         :checking-server-update="checkingServerUpdate"
         :desktop-update-state="desktopUpdates.state.value"
@@ -593,10 +594,12 @@ const props = withDefaults(defineProps<{
   initialNodeId?: string;
   initialSection?: SettingsSection;
   headerDensity?: HeaderDensity;
+  mainWindowStyleEditable?: boolean;
   instances: InstanceBoardItem[];
   nodeJoinedEvent?: NodeJoinedEvent;
 }>(), {
   headerDensity: "normal",
+  mainWindowStyleEditable: false,
 });
 
 const emit = defineEmits<{

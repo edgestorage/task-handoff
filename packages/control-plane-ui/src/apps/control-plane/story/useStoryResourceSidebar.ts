@@ -24,6 +24,7 @@ export const STORY_RESOURCE_SIDEBAR_MIN_WIDTH = 320;
 export const STORY_RESOURCE_SIDEBAR_DEFAULT_WIDTH = 420;
 const VISIBILITY_STORAGE_KEY = "task-handoff.control-plane.story-resources.visible-by-ai-session";
 const WIDTH_STORAGE_KEY = "task-handoff.control-plane.story-resources.width";
+const OVERLAY_WIDTH_STORAGE_KEY = "task-handoff.control-plane.story-resources.overlay-width";
 
 export function normalizeStoryResourceSidebarWidth(value: unknown) {
   const width = typeof value === "number" ? value : Number(value);
@@ -41,12 +42,12 @@ function storedRecord(key: string) {
   }
 }
 
-function storedWidth() {
+function storedWidth(key: string, fallback = STORY_RESOURCE_SIDEBAR_DEFAULT_WIDTH) {
   try {
-    const value = window.localStorage?.getItem(WIDTH_STORAGE_KEY);
-    return value === null || value === undefined ? STORY_RESOURCE_SIDEBAR_DEFAULT_WIDTH : normalizeStoryResourceSidebarWidth(value);
+    const value = window.localStorage?.getItem(key);
+    return value === null || value === undefined ? fallback : normalizeStoryResourceSidebarWidth(value);
   } catch {
-    return STORY_RESOURCE_SIDEBAR_DEFAULT_WIDTH;
+    return fallback;
   }
 }
 
@@ -59,7 +60,8 @@ export function useStoryResourceSidebar(input: {
   const visibleByAiSession = reactive<Record<string, boolean>>(Object.fromEntries(
     Object.entries(storedVisibleByAiSession).filter((entry): entry is [string, boolean] => Boolean(entry[0]) && typeof entry[1] === "boolean"),
   ));
-  const width = ref(storedWidth());
+  const width = ref(storedWidth(WIDTH_STORAGE_KEY));
+  const overlayWidth = ref(storedWidth(OVERLAY_WIDTH_STORAGE_KEY, width.value));
   const repositoryByAiSession = reactive<Record<string, StoryRepositoryResourceRef[]>>({});
   const browserByAiSession = reactive<Record<string, StoryEmbeddedBrowserResourceRef[]>>({});
   const thMiniAppByAiSession = reactive<Record<string, StoryThMiniAppResourceRef[]>>({});
@@ -147,6 +149,9 @@ export function useStoryResourceSidebar(input: {
   }, { deep: true });
   watch(width, (value) => {
     try { window.localStorage?.setItem(WIDTH_STORAGE_KEY, String(normalizeStoryResourceSidebarWidth(value))); } catch { /* Local storage is optional. */ }
+  });
+  watch(overlayWidth, (value) => {
+    try { window.localStorage?.setItem(OVERLAY_WIDTH_STORAGE_KEY, String(normalizeStoryResourceSidebarWidth(value))); } catch { /* Local storage is optional. */ }
   });
 
   function belongsToCurrentAiSession(resource: StoryResourceRef) {
@@ -463,6 +468,7 @@ export function useStoryResourceSidebar(input: {
   return {
     visible,
     width,
+    overlayWidth,
     resources,
     activeKey,
     activeResource,

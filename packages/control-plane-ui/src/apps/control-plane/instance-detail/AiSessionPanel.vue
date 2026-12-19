@@ -1,9 +1,9 @@
 <template>
-  <div ref="panelEl" class="session-ai-panel" :class="{ 'creation-embedded': creationEmbedded }" :style="workspaceStyle">
+  <div ref="panelEl" class="session-ai-panel" :class="{ 'creation-embedded': creationEmbedded, 'has-detail-list-button': !creationOnly && !detailOnly && !aiSessionListController }" :style="workspaceStyle">
     <Sheet v-model:open="sessionListOverlayOpen">
-    <div class="session-ai-workspace" :class="{ 'creation-only': creationOnly, 'detail-only': detailOnly }">
+    <div class="session-ai-workspace" :class="{ 'creation-only': creationOnly, 'detail-only': detailOnly, 'list-collapsed': sessionListCollapsed }">
       <component
-        v-if="!creationOnly && !detailOnly"
+        v-if="!creationOnly && !detailOnly && !sessionListCollapsed"
         :is="compactAiSessionLayout ? SheetContent : 'div'"
         class="session-ai-sidebar-shell"
         :class="{ 'session-ai-sidebar-sheet': compactAiSessionLayout }"
@@ -117,9 +117,11 @@
                 v-if="groupSessionsByPath"
                 :can-copy="group.kind === 'path'"
                 :can-open="group.kind === 'path' && canOpenPathGroupFolder"
+                :can-open-builtin="canOpenPathGroupInFileManager(group)"
                 :can-rename="canRenamePathGroup(group)"
                 @copy="copyPathGroupPath(group)"
                 @open="openPathGroupFolder(group)"
+                @open-builtin="openPathGroupInFileManager(group)"
                 @rename="openPathGroupRename(group)"
               >
                 <div class="session-ai-path-group-head">
@@ -387,9 +389,11 @@
                   v-if="groupSessionsByPath"
                   :can-copy="group.kind === 'path'"
                   :can-open="group.kind === 'path' && canOpenPathGroupFolder"
+                  :can-open-builtin="canOpenPathGroupInFileManager(group)"
                   :can-rename="canRenamePathGroup(group)"
                   @copy="copyPathGroupPath(group)"
                   @open="openPathGroupFolder(group)"
+                  @open-builtin="openPathGroupInFileManager(group)"
                   @rename="openPathGroupRename(group)"
                 >
                   <div class="session-ai-path-group-head">
@@ -500,14 +504,14 @@
         />
       </component>
       <button
-        v-if="!creationOnly && !detailOnly"
+        v-if="!creationOnly && !detailOnly && !sessionListCollapsed"
         type="button"
         class="session-ai-sidebar-resize-handle"
         :aria-label="t('sessions.panel.resizeList')"
         :title="t('sessions.panel.resizeList')"
         @pointerdown="startSidebarResize"
       />
-      <TooltipProvider v-if="!creationOnly && !detailOnly" :delay-duration="120">
+      <TooltipProvider v-if="!creationOnly && !detailOnly && !aiSessionListController" :delay-duration="120">
         <Tooltip>
           <TooltipTrigger as-child>
             <Button
@@ -1062,9 +1066,11 @@
                   <AiSessionPathContextMenu
                     :can-copy="canCopySelectedSessionFolderPath"
                     :can-open="canOpenSelectedSessionFolder"
+                    :can-open-builtin="canOpenSelectedSessionFolderInFileManager"
                     :can-rename="false"
                     @copy="copySelectedSessionFolderPath"
                     @open="openSelectedSessionFolder"
+                    @open-builtin="openSelectedSessionFolderInFileManager"
                   >
                     <button v-if="selectedSessionFolderMenuEnabled" type="button" class="session-ai-detail-folder" aria-haspopup="menu" @click="openContextMenuOnClick">
                       <Tooltip>
@@ -1254,6 +1260,7 @@
             :agent="selectedSessionAgentIcon"
             :can-copy-folder-path="canCopySelectedSessionFolderPath"
             :can-open-folder="canOpenSelectedSessionFolder"
+            :can-open-builtin-folder="canOpenSelectedSessionFolderInFileManager"
             :folder-name="selectedSessionFolderName"
             :folder-path="selectedSessionFolderPath"
             :instance-context-menu-enabled="Boolean(instanceActionMenu)"
@@ -1262,6 +1269,7 @@
             :status-label="aiSessionStatusLabel(selectedSession, t)"
             @copy-folder-path="copySelectedSessionFolderPath"
             @open-folder="openSelectedSessionFolder"
+            @open-builtin-folder="openSelectedSessionFolderInFileManager"
           >
             <template v-if="instanceActionMenu" #instance-context-menu>
               <InstanceActionMenuContent v-bind="instanceActionMenu" @command="emit('instanceContextMenuCommand', $event)" />
@@ -1583,6 +1591,7 @@ import AiSessionStickyContext from "../../../components/ai-session/AiSessionStic
 import AiAgentIcon from "../../../components/AiAgentIcon.vue";
 import { isAiAgentId, type AiAgentId } from "../../../components/aiAgentIcon";
 import AiSessionForkConfirmDialog from "../../../components/ai-session/AiSessionForkConfirmDialog.vue";
+import { aiSessionListKey } from "./aiSessionList";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "../../../components/ui/dialog";
 import { checkoutAiSessionWorkspaceBranch, closeAiSession, createAiSession, createNodeLocalFolder, editAiSessionQueuedMessage, getAiSessionHistory, getAiSessionHistoryDetail, getAiSessionWorkspace, interruptAiSession, listNodeFolderPlaces, listNodeFolderTree, listNodeLocalFolders, markAiSessionRead, markAiSessionUnread, openAiSessionApp, removeAiSessionQueuedMessage, reorderAiSessionQueuedMessages, resolveAiSessionApproval, resumeAiSession, retryAiSessionQueuedMessage, sendAiSessionMessage, setAiSessionQueuePaused, steerAiSessionQueuedMessage, updateAiSessionModelSelection, updateAiSessionReasoningEffort, updateControlledInstance, updateNodeLocalFolder, uploadAiSessionAttachment, useControlPlaneSettingsQuery, useModelsQuery, useStoriesQuery } from "../../../api/queries";
 import { createRepositoryWorkspaceWorktree, getRepositoryContext } from "../../../api/repository";
@@ -1870,7 +1879,8 @@ const instanceStatusLabel = (status: string) => translateStatus(instanceStatusKe
 const visibleAiSessions = computed(() => props.instance.aiSessions?.sessions || []);
 const supportsRuntimeFiles = computed(() => supportsControlledInstanceRuntimeFiles(props.instance.capabilities));
 const remoteDesktopAvailableForInstance = computed(() => props.canInteractRemoteDesktop === true && remoteDesktopAvailable(props.instance));
-const sessionListOverlayOpen = ref(false);
+const aiSessionListController = inject(aiSessionListKey, undefined);
+const sessionListOverlayOpen = aiSessionListController?.overlayOpen ?? ref(false);
 const panelEl = ref<HTMLElement | null>(null);
 const panelBounds = useElementBounding(panelEl);
 const sidebarWidth = ref(storedSidebarWidth());
@@ -2211,7 +2221,8 @@ const canOpenSelectedSessionFolder = computed(() => Boolean(
   && desktopRuntimePathAccess(props.instance) === "desktop-local"
   && canOpenDesktopLocalPath()
 ));
-const selectedSessionFolderMenuEnabled = computed(() => canCopySelectedSessionFolderPath.value || canOpenSelectedSessionFolder.value);
+const canOpenSelectedSessionFolderInFileManager = computed(() => Boolean(selectedSession.value && selectedSessionRuntimePath.value));
+const selectedSessionFolderMenuEnabled = computed(() => canCopySelectedSessionFolderPath.value || canOpenSelectedSessionFolder.value || canOpenSelectedSessionFolderInFileManager.value);
 
 async function copyRuntimePathToClipboard(path: string) {
   if (!path || !navigator.clipboard?.writeText) {
@@ -2230,6 +2241,11 @@ async function openSelectedSessionFolder() {
   if (!canOpenSelectedSessionFolder.value) return;
   const result = await openDesktopLocalPath(selectedSessionRuntimePath.value);
   if (!result.ok) showControlPlaneToast(t("sessions.panel.openInFileManagerFailed"), "error");
+}
+
+function openSelectedSessionFolderInFileManager() {
+  if (!canOpenSelectedSessionFolderInFileManager.value || !selectedSession.value) return;
+  openMarkdownFile(selectedSession.value, selectedSessionRuntimePath.value);
 }
 
 async function copySelectedSessionFolderPath() {
@@ -2272,13 +2288,18 @@ const repositoryAiAgent = computed<"codex" | "claude" | "opencode" | undefined>(
   return agent === "codex" || agent === "claude" || agent === "opencode" ? agent : undefined;
 });
 const compactAiSessionLayout = useMediaQuery("(max-width: 920px)");
+const sessionListCollapsed = computed(() => !compactAiSessionLayout.value && aiSessionListController?.collapsed.value === true);
 const detailHeadActionsOverflow = ref<DetailHeadActionsOverflow>({ collapsed: false, expandedActionsWidth: 0 });
 // The head actions live in the same row cell as the session context, so they move into the "..."
 // menu whenever the pane can no longer show the context next to them.
 const detailHeadActionsInMenu = computed(() => compactAiSessionLayout.value || detailHeadActionsOverflow.value.collapsed);
 const supportsSessionListHoverPreview = useMediaQuery("(hover: hover) and (pointer: fine)");
 watch(compactAiSessionLayout, (compact) => {
+  if (aiSessionListController) aiSessionListController.compact.value = compact;
   if (!compact) sessionListOverlayOpen.value = false;
+}, { immediate: true });
+onBeforeUnmount(() => {
+  if (aiSessionListController) aiSessionListController.overlayOpen.value = false;
 });
 function keepCompactActionsMenuOpenForRepository(event: Event) {
   const originalEvent = (event as CustomEvent<{ originalEvent?: Event }>).detail?.originalEvent;
@@ -2546,6 +2567,15 @@ function registeredPathGroupFolder(group: AiSessionPathGroup | AiSessionHistoryP
 
 const canOpenPathGroupFolder = computed(() => desktopRuntimePathAccess(props.instance) === "desktop-local" && canOpenDesktopLocalPath());
 
+function pathGroupSession(group: AiSessionPathGroup | AiSessionHistoryPathGroup) {
+  if (group.kind !== "path") return undefined;
+  return "sessions" in group ? group.sessions[0]?.session : group.items[0]?.item;
+}
+
+function canOpenPathGroupInFileManager(group: AiSessionPathGroup | AiSessionHistoryPathGroup) {
+  return Boolean(group.path && pathGroupSession(group));
+}
+
 function canRenamePathGroup(group: AiSessionPathGroup | AiSessionHistoryPathGroup) {
   if (group.kind !== "path") return false;
   return Boolean(registeredPathGroupFolder(group) && nodeSupportsLocalFolderNameUpdate(props.instance.node));
@@ -2563,6 +2593,12 @@ async function openPathGroupFolder(group: AiSessionPathGroup | AiSessionHistoryP
   if (group.kind !== "path") return;
   const result = await openDesktopLocalPath(group.path);
   if (!result.ok) showControlPlaneToast(t("sessions.panel.openInFileManagerFailed"), "error");
+}
+
+function openPathGroupInFileManager(group: AiSessionPathGroup | AiSessionHistoryPathGroup) {
+  const session = pathGroupSession(group);
+  if (!session || !group.path) return;
+  openMarkdownFile(session, group.path);
 }
 
 function openPathGroupRename(group: AiSessionPathGroup | AiSessionHistoryPathGroup) {

@@ -15,6 +15,7 @@
   display: flex;
   align-items: center;
   width: 100%;
+  min-width: 0;
   min-height: 30px;
   border: 0;
   border-radius: 6px;
@@ -22,7 +23,7 @@
   color: var(--control-plane-menu-text);
   cursor: pointer;
   font-size: 13px;
-  font-weight: 500;
+  font-weight: 400;
   padding: 0 8px;
   text-align: left;
 }
@@ -64,8 +65,8 @@
   opacity: 0.52;
 }
 
-.instance-action-menu .instance-action-separator {
+.instance-action-menu :is(.instance-action-separator, [role="separator"]) {
   height: 1px;
-  margin: 4px;
+  margin: 2px 4px;
   background: var(--line);
 }

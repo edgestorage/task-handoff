@@ -57,6 +57,7 @@ async function observe(scenario) {
         let result;
         if (rpc.method==='initialize') result={userAgent:'codex_cli_rs/0.161.0 test'};
         else if (rpc.method==='thread/loaded/list') result={data:['thread-u041']};
+        else if (rpc.method==='thread/resume') result={thread:{id:'thread-u041',cwd:'/workspace',historyMode:'legacy',status:{type:'idle'},turns:[]}};
         else if (rpc.method==='turn/start') {
           if (scenario.rejectFirst && starts++===0) { ws.send(JSON.stringify({id:rpc.id,error:{code:-32000,message:'fixture turn rejected'}}));return; }
           result={turn:{id:'turn-u041',status:'inProgress'}};

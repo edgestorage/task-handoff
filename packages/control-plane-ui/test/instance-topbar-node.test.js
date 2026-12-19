@@ -21,8 +21,8 @@ test("instance title appends the authoritative node name as muted metadata", () 
   assert.match(workbench, /<ChevronDown class="control-plane-instance-switcher-chevron"/);
   assert.match(workbench, /function syncInstanceSwitcherOverflow\(\) \{[\s\S]*?trigger\.scrollWidth > trigger\.clientWidth \+ 1/);
   assert.match(workbench, /instanceSwitcherResizeObserver = new ResizeObserver\(syncInstanceSwitcherOverflow\);[\s\S]*?observe\(instanceSwitcherElement\.value\)[\s\S]*?observe\(instanceSwitcherTitleElement\.value\)/);
-  assert.match(workbench, /<SimpleWindowTitlebar\s+v-else[\s\S]*?:show-tabs-divider="standaloneTabsDividerVisible"[\s\S]*?@select-view="setWorkbenchView"/);
-  assert.match(workbench, /const standaloneTabsDividerVisible = computed\(\(\) => standaloneMode\.value && \(storyMode\.value\s*\|\| \(instanceViewMode\.value && sessionPreviewExpanded\.value && !hasSessionSplit\)\)\);/);
+  assert.match(workbench, /<SimpleWindowTitlebar\s+v-else[\s\S]*?:show-tabs-divider="compactTabsDividerVisible"[\s\S]*?@select-view="setWorkbenchView"/);
+  assert.match(workbench, /const compactTabsDividerVisible = computed\(\(\) => compactShellMode\.value && !settingsMode\.value && \(storyMode\.value\s*\|\| \(instanceViewMode\.value && Boolean\(compactContextInstanceId\.value\) && !hasSessionSplit\.value\)\)\);/);
   assert.match(simpleWindowTitlebar, /<div id="instance-detail-titlebar-tabs" class="instance-detail-titlebar-tabs" \/>/);
   assert.match(workbench, /v-else-if="showNativeWindowControlSpace"[\s\S]*?macos-native-window-control-space[\s\S]*?<div v-if="settingsMode"/);
   assert.match(workbench, /v-else-if="showWindowsNativeWindowControlSpace"[\s\S]*?windows-native-window-control-space/);
@@ -30,8 +30,10 @@ test("instance title appends the authoritative node name as muted metadata", () 
   assert.match(styles, /\.control-plane-shell \{[\s\S]*?--control-plane-titlebar-height: 44px;/);
   assert.match(styles, /\.control-plane-shell\[data-header-density="normal"\] \{\s*--control-plane-titlebar-height: 56px;/);
   assert.match(styles, /\.control-plane-shell\.standalone-instance-detail \{\s*--control-plane-titlebar-height: 42px;/);
+  assert.match(styles, /\.control-plane-shell\.main-window-compact \{\s*--control-plane-titlebar-height: 42px;/);
   assert.match(styles, /\.control-plane-shell\.standalone-instance-detail \.control-plane-topbar \{\s*padding-right: 0;/);
-  assert.match(styles, /\.standalone-instance-detail \.control-plane-instance-switcher-shell \{[\s\S]*?display: flex;[\s\S]*?max-width: min\(200px, 28vw\);[\s\S]*?min-width: 100px;[\s\S]*?align-items: center;[\s\S]*?overflow: hidden;/);
+  assert.match(styles, /\.control-plane-shell\.main-window-compact \.control-plane-topbar \{\s*padding-right: 0;/);
+  assert.match(styles, /\.standalone-instance-detail \.control-plane-instance-switcher-shell \{[\s\S]*?display: flex;[\s\S]*?max-width: min\(200px, 28vw\);[\s\S]*?min-width: 0;[\s\S]*?align-items: center;[\s\S]*?overflow: hidden;/);
   assert.match(styles, /\.standalone-instance-detail \.control-plane-instance-switcher \{[\s\S]*?--instance-switcher-fade-color: var\(--titlebar-overflow-fade\);[\s\S]*?position: relative;[\s\S]*?width: 100%;[\s\S]*?height: 30px;[\s\S]*?max-width: 100%;[\s\S]*?overflow: hidden;/);
   assert.match(styles, /\.control-plane-instance-switcher:focus-visible \{\s*outline: var\(--focus-ring-width\) solid var\(--focus-ring-color\);\s*outline-offset: var\(--focus-ring-offset\);/);
   assert.match(styles, /\.control-plane-instance-switcher:hover,\s*\.control-plane-instance-switcher\[data-state="open"\] \{\s*background: var\(--surface-hover\);/);
@@ -46,7 +48,8 @@ test("instance title appends the authoritative node name as muted metadata", () 
   assert.match(styles, /\.standalone-instance-detail \.control-plane-instance-switcher-icon \{[\s\S]*?display: inline-flex;[\s\S]*?color: var\(--text-subtle\);/);
   assert.match(styles, /\.standalone-instance-detail \.control-plane-instance-switcher-chevron \{[\s\S]*?position: absolute;[\s\S]*?right: 5px;/);
   assert.match(styles, /\.standalone-instance-detail \.control-plane-instance-node-name \{[\s\S]*?overflow: visible;[\s\S]*?color: var\(--text-subtle\);[\s\S]*?text-overflow: clip;/);
-  assert.match(styles, /\.instance-detail-titlebar-divider \{[\s\S]*?width: 1px;[\s\S]*?height: 20px;[\s\S]*?margin: 0 8px;[\s\S]*?background: color-mix\(in srgb, var\(--line\) 70%, transparent\);/);
+  assert.match(styles, /\.instance-detail-titlebar-divider \{[\s\S]*?width: 1px;[\s\S]*?height: 20px;[\s\S]*?margin: 0 8px;[\s\S]*?background: var\(--topbar-divider-color\);/);
+  assert.match(simpleWindowTitlebar, /\.simple-window-titlebar-divider,\s*\.instance-detail-titlebar-divider \{[\s\S]*?width: 1px;[\s\S]*?height: 20px;[\s\S]*?margin: 0 8px;[\s\S]*?background: var\(--topbar-divider-color\);/);
   assert.doesNotMatch(styles, /\.instance-detail-titlebar-tabs \{[^}]*margin-left:/);
   assert.match(styles, /\.instance-detail-titlebar-tabs :deep\(\.session-preview-toolbar\.in-titlebar\) \{[^}]*padding-left: 0;/);
   assert.match(sessionPreviewStyles, /\.session-ai-home \{[\s\S]*?height: 30px;/);
@@ -107,7 +110,7 @@ test("standalone switching warms an uncached target before changing the window i
 
 test("initial loading overlay covers both the main workbench and standalone detail before fading out", () => {
   assert.match(workbench, /<Transition name="workbench-loading">[\s\S]*?v-if="workbenchLoadingOverlayVisible"[\s\S]*?class="workbench-loading-overlay"/);
-  assert.match(workbench, /<InstanceDetail\s+[\s\S]*?v-else-if="instanceViewMode && !settingsMode && !workbenchLoadingOverlayVisible"/);
+  assert.match(workbench, /<AiSessionListScope\s+v-else-if="instanceViewMode && !settingsMode && !workbenchLoadingOverlayVisible"[\s\S]*?<InstanceDetail/);
   assert.doesNotMatch(instanceDetail, /instances\.detail\.loading/);
   assert.match(instanceDetail, /<section v-else-if="!loading" class="detail-empty">/);
   assert.match(workbench, /const initialWorkbenchLoadingVisible = ref\(true\);[\s\S]*?const initialWorkbenchLoadingFinished = ref\(false\);/);

@@ -25,6 +25,14 @@ use tracing::debug;
 use crate::{command_invocation::CommandInvocation, AppRuntimeError};
 
 pub const CODEX_APP_SERVER_READY_TIMEOUT: Duration = Duration::from_secs(15);
+const CODEX_APP_SERVER_MAX_MESSAGE_BYTES: usize = 256 * 1024 * 1024;
+
+fn codex_app_server_websocket_config(
+) -> tokio_tungstenite::tungstenite::protocol::WebSocketConfig {
+    tokio_tungstenite::tungstenite::protocol::WebSocketConfig::default()
+        .max_message_size(Some(CODEX_APP_SERVER_MAX_MESSAGE_BYTES))
+        .max_frame_size(Some(CODEX_APP_SERVER_MAX_MESSAGE_BYTES))
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CodexAppServerTransport {
@@ -382,7 +390,11 @@ impl UpstreamSocket {
                     let stream = tokio::net::UnixStream::connect(socket_path)
                         .await
                         .map_err(|error| error.to_string())?;
-                    let (socket, _) = tokio_tungstenite::client_async("ws://localhost/rpc", stream)
+                    let (socket, _) = tokio_tungstenite::client_async_with_config(
+                        "ws://localhost/rpc",
+                        stream,
+                        Some(codex_app_server_websocket_config()),
+                    )
                         .await
                         .map_err(|error| error.to_string())?;
                     Ok(Self::Unix(socket))
@@ -419,7 +431,11 @@ impl UpstreamSocket {
                         })?,
                     );
                 }
-                let (socket, _) = tokio_tungstenite::connect_async(request)
+                let (socket, _) = tokio_tungstenite::connect_async_with_config(
+                    request,
+                    Some(codex_app_server_websocket_config()),
+                    false,
+                )
                     .await
                     .map_err(|error| error.to_string())?;
                 Ok(Self::Tcp(socket))
@@ -542,7 +558,10 @@ async fn relay_connection(
     on_thread_bound: Arc<dyn Fn(String) + Send + Sync>,
     shutdown: &mut broadcast::Receiver<()>,
 ) -> Result<(), String> {
-    let client = tokio_tungstenite::accept_async(stream)
+    let client = tokio_tungstenite::accept_async_with_config(
+        stream,
+        Some(codex_app_server_websocket_config()),
+    )
         .await
         .map_err(|error| format!("Codex proxy websocket accept failed: {error}"))?;
     let mut upstream = UpstreamSocket::connect(&upstream).await?;

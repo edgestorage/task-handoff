@@ -38,6 +38,7 @@ async function observe(scenario) {
           if (scenario.id === 'C01' && connection === 1 && rpc.method === 'turn/start') {held=rpc;wake();return;}
           const result = rpc.method === 'initialize' ? {userAgent:'codex_cli_rs/0.161.0 test'}
             : rpc.method === 'thread/loaded/list' ? {data:['thread-u041']}
+            : rpc.method === 'thread/resume' ? {thread:{id:'thread-u041',cwd:'/workspace',historyMode:'legacy',status:{type:'idle'},turns:[]}}
             : rpc.method === 'turn/start' ? {turn:{id:'turn-u041',status:'inProgress'}} : undefined;
           assert.notEqual(result,undefined,`Unexpected RPC ${rpc.method}`);
           ws.send(JSON.stringify({id:rpc.id,result}));

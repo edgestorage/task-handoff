@@ -151,6 +151,7 @@ type DesktopBridge = {
   onBrowserCaptureSurfaceRelease?: (listener: (input: { requestId: string }) => void) => () => void;
   onBrowserNewTab?: (listener: (input: { instanceId?: string; url?: string; title?: string; creationRef?: string; requesterSessionRef?: string }) => void) => () => void;
   onBrowserFocusAddress?: (listener: (input: { webContentsId?: number }) => void) => () => void;
+  onBrowserGuestPointerDown?: (listener: (input: { webContentsId?: number }) => void) => () => void;
   onWorkbenchSearchOpen?: (listener: () => void) => () => void;
   onBrowserLoadFailure?: (listener: (input: DesktopBrowserLoadFailure) => void) => () => void;
   onBrowserTabClosed?: (listener: (input: { tabRef: string; instanceId?: string }) => void) => () => void;
@@ -357,6 +358,10 @@ export function canRenewDesktopBrowserContext() {
 
 export function onDesktopBrowserFocusAddress(listener: (input: { webContentsId?: number }) => void) {
   return desktopBridge()?.onBrowserFocusAddress?.(listener);
+}
+
+export function onDesktopBrowserGuestPointerDown(listener: (input: { webContentsId?: number }) => void) {
+  return desktopBridge()?.onBrowserGuestPointerDown?.(listener);
 }
 
 export function onDesktopWorkbenchSearchOpen(listener: () => void) {

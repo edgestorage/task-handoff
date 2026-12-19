@@ -297,7 +297,7 @@ test("new-session mention navigation opens the target instead of staying on the 
   assert.match(instancePanel, /open: \(\) => selectSession\(target\.sessionId, target\.instanceId\)/);
   assert.match(instancePanel, /function selectSession\(sessionId: string, instanceId = props\.instance\.id\) \{\s*newSessionOpen\.value = false;[\s\S]*?emit\("selectAiSession", instanceId, sessionId\);/);
   assert.match(workbench, /provide\(aiSessionMentionInstancesKey, boardInstancesWithAiSessions\);/);
-  assert.match(workbench, /async function selectAiSessionTarget[\s\S]*?storySelection\.value = selection;[\s\S]*?setActiveInstance\(instanceId\);[\s\S]*?selectSession\("ai-sessions"\);/);
+  assert.match(workbench, /async function selectAiSessionTarget[\s\S]*?storySelection\.value = selection;[\s\S]*?await openInstanceViewFor\(instanceId\);[\s\S]*?selectSession\("ai-sessions"\);/);
 });
 test("the hover mention badge overlays the editor without reserving input space", () => {
   assert.match(composer, /\.ai-session-composer__input-anchor \{\s*position: relative;[\s\S]*?\}/);

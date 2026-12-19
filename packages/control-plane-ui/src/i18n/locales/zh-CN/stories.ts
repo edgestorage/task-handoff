@@ -3,6 +3,10 @@ import type { stories as englishStories } from "../en-US/stories.ts";
 
 export const stories = {
   region: "Story 列表",
+  sidebar: {
+    collapse: "收起 Story 列表",
+    expand: "展开 Story 列表",
+  },
   section: "Story",
   newStory: "新建 Story",
   close: "关闭",
@@ -85,6 +89,8 @@ export const stories = {
     selectAiSessionFirst: "请先选择一个 AI Session",
     collapse: "收起资源侧边栏",
     expand: "展开资源侧边栏",
+    fullscreen: "全屏显示资源",
+    restore: "退出全屏",
     resize: "调整资源侧边栏宽度",
     chooseInstance: "选择实例",
     apps: "App",

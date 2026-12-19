@@ -113,7 +113,7 @@ export const sessions = {
     copy: "复制",
     plainText: "纯文本",
     openFile: "在内置文件管理器中打开",
-    openDesktopFile: "在桌面文件管理器中打开",
+    openDesktopFile: "在系统文件管理器中打开",
     copyPath: "复制文件路径",
     openBuiltinBrowser: "在内嵌浏览器中打开",
     openDefaultBrowser: "在默认浏览器中打开",
@@ -121,7 +121,7 @@ export const sessions = {
   },
   panel: {
     switchBranchFailed: "无法切换当前文件夹分支。",
-    view: "视图", status: "状态", listOptions: "AI 会话列表选项", sessionList: "AI 会话列表", sessionListDescription: "选择一个会话并在详情区域中查看。", newSession: "新建 AI 会话", allStatuses: "全部状态", active: "活跃", waiting: "等待中", problem: "异常",
+    view: "视图", status: "状态", listOptions: "AI 会话列表选项", sessionList: "AI 会话列表", sessionListDescription: "选择一个会话并在详情区域中查看。", collapseList: "收起 AI 会话列表", expandList: "展开 AI 会话列表", newSession: "新建 AI 会话", allStatuses: "全部状态", active: "活跃", waiting: "等待中", problem: "异常",
     noMatching: "没有匹配的会话", noConversations: "尚无对话", tryFilter: "请尝试其他状态筛选。", startHint: "使用上方的 + 按钮开始对话。", noAgentsTitle: "未安装 AI agent", noAgentsDescription: "请先在此实例中安装 AI agent，再开始会话。", openAppManagement: "打开 App 管理",
     manageApps: "应用管理",
     resizeList: "调整 AI 会话列表大小", startIdea: "从一个想法开始", searchProjects: "搜索项目", noProjects: "未找到项目", newProject: "新建项目", openInFileManager: "在文件管理器中打开", openInFileManagerFailed: "无法在系统文件管理器中打开该文件夹。", renameProject: "重命名", renameProjectDescription: "修改项目在文件夹选择器和 AI 会话分组中的名称，不会改变实际路径。", renameProjectFailed: "无法重命名项目。", projectName: "项目名称", currentBranchMode: "当前分支", currentFolderMode: "当前文件夹", worktreeMode: "独立 worktree", chooseBranch: "选择分支", searchBranches: "搜索分支", detached: "Detached", switchBranchTitle: "切换当前文件夹的分支？", switchBranchDescription: "创建会话时会把当前文件夹切换到“{branch}”。未提交的改动会保留，但这个文件夹中的其他活动会话可能看到新的工作树内容。", confirmBranchSwitch: "确认切换",

@@ -113,6 +113,13 @@ export class CodexAppServerConnectionManager {
     return true;
   }
 
+  /** Records a thread subscribed by a direct resume on this connection generation. */
+  markThreadSubscribed(client: CodexAppServerClientLike, threadId: string) {
+    if (!this.connectionFor(client)) return false;
+    this.subscribedThreadIds.add(threadId);
+    return true;
+  }
+
   /** Clears local subscription bookkeeping after a thread is unloaded or deleted. */
   forgetStartedThread(client: CodexAppServerClientLike, threadId: string) {
     if (!this.connectionFor(client)) return false;
@@ -216,7 +223,12 @@ export class CodexAppServerConnectionManager {
    * to replace the selection (model switching) use `null` so a stored selection
    * the catalog has dropped cannot block the replacement.
    */
-  async ensureThreadReady(connection: CodexAppServerConnection, threadId: string, resumeOptions?: CodexThreadResumeOptions | null) {
+  async ensureThreadReady(
+    connection: CodexAppServerConnection,
+    threadId: string,
+    resumeOptions?: CodexThreadResumeOptions | null,
+    options: { requireSubscription?: boolean } = {},
+  ) {
     if (!this.isCurrent(connection)) {
       throw new Error("Codex app-server connection changed before the thread could be resumed.");
     }
@@ -229,30 +241,39 @@ export class CodexAppServerConnectionManager {
       }
       return connection.client;
     }
-    const pending = this.readinessAttempts.get(threadId);
+    const requireSubscription = options.requireSubscription !== false;
+    const readinessKey = `${requireSubscription ? "subscribed" : "ready"}\u0000${threadId}`;
+    const pending = this.readinessAttempts.get(readinessKey);
     if (pending) return pending;
     const attempt = (async () => {
       const loadedThreadIds = await connection.client.listLoadedThreadIds();
       if (!this.isCurrent(connection)) {
         throw new Error("Codex app-server connection changed while checking the thread.");
       }
-      if (!loadedThreadIds.includes(threadId)) {
+      const loaded = loadedThreadIds.includes(threadId);
+      // A thread loaded by an earlier connection generation stays loaded in
+      // the app-server, but subscriptions are per connection. Calls that need
+      // live events (and the readiness contract itself) must resume through
+      // this generation instead of trusting the loaded list alone.
+      if (!loaded) {
         if (!connection.client.resumeThread) {
           throw new Error("Codex app-server does not support resuming an unloaded thread.");
         }
+        await connection.client.resumeThread(threadId, this.resumeOptionsFor(threadId, resumeOptions));
+      } else if (requireSubscription && connection.client.resumeThread) {
         await connection.client.resumeThread(threadId, this.resumeOptionsFor(threadId, resumeOptions));
       }
       if (!this.isCurrent(connection)) {
         throw new Error("Codex app-server connection changed while resuming the thread.");
       }
-      this.subscribedThreadIds.add(threadId);
+      if (!loaded || (requireSubscription && connection.client.resumeThread)) this.subscribedThreadIds.add(threadId);
       return connection.client;
     })().finally(() => {
-      if (this.readinessAttempts.get(threadId) === attempt) {
-        this.readinessAttempts.delete(threadId);
+      if (this.readinessAttempts.get(readinessKey) === attempt) {
+        this.readinessAttempts.delete(readinessKey);
       }
     });
-    this.readinessAttempts.set(threadId, attempt);
+    this.readinessAttempts.set(readinessKey, attempt);
     return attempt;
   }
 
