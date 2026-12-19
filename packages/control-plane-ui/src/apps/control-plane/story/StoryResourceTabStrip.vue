@@ -298,7 +298,7 @@ function movePointer(event: PointerEvent) {
   }
   pointerDrag.value = { item: pending.item, x: event.clientX - pending.offsetX, y: event.clientY - pending.offsetY, width: pending.width, height: pending.height };
   moved = true;
-  const scope = pending?.tab.closest<HTMLElement>(".story-resource-sidebar") || document.body;
+  const scope = pending?.tab.closest<HTMLElement>(".story-resource-sidebar, .instance-detail-titlebar-tabs") || document.body;
   const tabs = [...scope.querySelectorAll<HTMLElement>("[data-resource-tab-key]")].filter((tab) => tab.dataset.resourceTabKey !== draggingKey.value);
   dropTarget.value = storyResourceDropTargetAt(tabs.flatMap((tab) => {
     const key = tab.dataset.resourceTabKey;
@@ -371,6 +371,7 @@ onBeforeUnmount(() => { cancelPointer(); closeTabDetail(); cancelRename(); });
 :global(.instance-action-menu.story-resource-tab-menu) {
   width: 172px;
 }
+.story-resource-tab-shell { -webkit-app-region:no-drag; }
 </style>
 
 <style src="../shared/InstanceActionMenu.css"></style>

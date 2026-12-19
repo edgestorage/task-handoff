@@ -9,6 +9,7 @@ const read = (relativePath) => fs.readFileSync(new URL(relativePath, root), "utf
 const agentDirectory = new URL("src/apps/control-plane/agent/", root);
 
 const workbench = read("src/apps/control-plane/ControlPlaneWorkbench.vue");
+const simpleWindowIdentity = read("src/apps/control-plane/simple-window/simpleWindowIdentity.ts");
 const catalog = read("src/apps/control-plane/agent/agentCatalog.ts");
 const hook = read("src/apps/control-plane/agent/useAgentCatalog.ts");
 const queries = read("src/api/queries.ts");
@@ -29,10 +30,10 @@ function readAgentSources() {
 }
 
 test("the agent workbench view is gated by the agentRuns feature flag", () => {
-  assert.match(workbench, /type WorkbenchView = "instance" \| "board" \| "ai" \| "story" \| "agent";/);
+  assert.match(simpleWindowIdentity, /export type WorkbenchView = "instance" \| "board" \| "ai" \| "story" \| "agent";/);
   assert.match(workbench, /\.\.\.\(isFeatureEnabled\("agentRuns"\) \? \[\{ value: "agent" as const, label: t\("agents\.view"\), icon: Boxes \}\] : \[\]\)/);
   assert.match(workbench, /const agentMode = computed\(\(\) => workbenchView\.value === "agent"\);/);
-  assert.match(workbench, /<AgentView\s+v-if="!standaloneMode && agentMode && !settingsMode"\s+:node-filter="nodeFilter"\s+\/>/);
+  assert.match(workbench, /<AgentView v-if="agentMode && !settingsMode" :node-filter="nodeFilter" \/>/);
   assert.match(workbench, /const agentCatalog = useAgentCatalog\(\{ enabled: agentMode \}\);/);
 });
 

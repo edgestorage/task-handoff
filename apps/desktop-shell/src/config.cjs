@@ -2,6 +2,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const { CLOUD_ENVIRONMENT_VARIABLES, configuredCloudEnvironmentVariables } = require("../../../shared/cloud-environments.cjs");
+const { INSTANCE_DETAIL_ROUTE_PREFIX, identityKeyFromPathname } = require("./control-plane-window-routes.cjs");
 
 const DEFAULT_DESKTOP_CONTROL_PLANE_PORT = 18081;
 const DEFAULT_DESKTOP_NODE_AGENT_PORT = 18091;
@@ -207,16 +208,12 @@ function resolveControlPlaneWindowUrl(url, options = {}) {
   if (parsedUrl.origin !== new URL(base).origin) throw new Error("Only same-origin control plane windows are supported.");
   if (parsedUrl.hash) throw new Error("Control plane child window fragments are not supported.");
   if (parsedUrl.pathname === "/repository-workspace") return parsedUrl;
-  if (parsedUrl.search) throw new Error("Instance detail window query parameters are not supported.");
-  const match = parsedUrl.pathname.match(/^\/instance-detail\/([^/]+)$/);
-  if (!match) throw new Error("Only approved control plane child window routes are supported.");
-  let instanceId;
-  try {
-    instanceId = decodeURIComponent(match[1]).trim();
-  } catch {
+  if (parsedUrl.search) throw new Error("Control plane child window query parameters are not supported.");
+  const identityKey = identityKeyFromPathname(parsedUrl.pathname);
+  if (!identityKey && /^\/instance-detail\/[^/]+$/.test(parsedUrl.pathname)) {
     throw new Error("Instance detail window id is invalid.");
   }
-  if (!instanceId || instanceId.includes("/")) throw new Error("Instance detail window id is invalid.");
+  if (!identityKey) throw new Error("Only approved control plane child window routes are supported.");
   return parsedUrl;
 }
 

@@ -211,13 +211,13 @@ export const instances = {
     openedSettings: "已打开控制面板设置，请在此添加模型提供方。",
   },
   window: {
-    invalidRoute: "实例详情链接无效，请从实例切换器中选择实例。",
+    invalidRoute: "窗口链接无效，请重新打开独立窗口。",
     instanceUnavailable: "该实例不可用，请从实例切换器中选择其他实例。",
-    alreadyOpen: "这个实例已在另一个独立窗口中打开。",
-    focusedExisting: "已切换到现有的实例窗口。",
-    switchFailed: "无法切换实例窗口，请重试。",
+    alreadyOpen: "该视图已在另一个独立窗口中打开。",
+    focusedExisting: "已切换到现有的独立窗口。",
+    switchFailed: "无法切换独立窗口，请重试。",
     popupBlocked: "浏览器阻止了新窗口，请允许弹出窗口后重试。",
-    focusFailed: "实例窗口已经存在，但浏览器未允许自动聚焦。",
+    focusFailed: "独立窗口已经存在，但浏览器未允许自动聚焦。",
     openInNewWindow: "在新窗口打开",
   },
   list: {

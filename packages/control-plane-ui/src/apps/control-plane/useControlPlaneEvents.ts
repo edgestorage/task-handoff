@@ -151,6 +151,7 @@ export function useControlPlaneEvents(input: {
   let keepaliveTimer: ReturnType<typeof setInterval> | undefined;
   let socket: WebSocket | undefined;
   let closing = false;
+  let socketGeneration = 0;
   const reconnectBackoff = new StandardReconnectBackoff();
   const authoritativeRecoveries = ([
     ["desktopTurn", ["desktopTurn", "desktopConnectionOptions"]],
@@ -219,9 +220,11 @@ export function useControlPlaneEvents(input: {
     if (input.enabled !== undefined && !toValue(input.enabled)) return;
     if (socket && socket.readyState !== WebSocket.CLOSED) return;
     closing = false;
+    const generation = ++socketGeneration;
     const current = new WebSocket(eventsUrl(toValue(input.instanceId || "")));
     socket = current;
     current.addEventListener("open", () => {
+      if (socket !== current || generation !== socketGeneration) return;
       const recovering = hasOpened;
       hasOpened = true;
       const instanceId = toValue(input.instanceId || "");
@@ -240,10 +243,10 @@ export function useControlPlaneEvents(input: {
       if (recovering) input.aiSessions.recoverTimelineItems();
     });
     current.addEventListener("message", (event) => {
-      if (socket === current) handleMessage(String(event.data));
+      if (socket === current && generation === socketGeneration) handleMessage(String(event.data));
     });
     current.addEventListener("close", (event) => {
-      if (socket !== current) return;
+      if (socket !== current || generation !== socketGeneration) return;
       clearMessageSubscriptions();
       input.onAuthoritativeState?.(false, event.code === 4001);
       stopKeepalive();
@@ -258,6 +261,23 @@ export function useControlPlaneEvents(input: {
         }, delay);
       }
     });
+  }
+
+  function disconnect() {
+    closing = true;
+    socketGeneration += 1;
+    const current = socket;
+    socket = undefined;
+    clearMessageSubscriptions();
+    input.onAuthoritativeState?.(false);
+    stopAuthoritativeRecovery();
+    stopKeepalive();
+    sessionTriggerState.reset();
+    if (reconnectTimer) {
+      clearTimeout(reconnectTimer);
+      reconnectTimer = undefined;
+    }
+    current?.close();
   }
 
   function sendSubscription(target = socket) {
@@ -729,28 +749,11 @@ export function useControlPlaneEvents(input: {
 
   onMounted(connect);
   watch(() => input.enabled === undefined || toValue(input.enabled), (enabled) => {
-    if (enabled) {
-      connect();
-      return;
-    }
-    closing = true;
-    clearMessageSubscriptions();
-    input.onAuthoritativeState?.(false);
-    stopAuthoritativeRecovery();
-    socket?.close();
-    socket = undefined;
-    stopKeepalive();
+    if (enabled) connect();
+    else disconnect();
   });
   watch(() => toValue(input.instanceId || ""), () => {
-    if (!socket) return;
-    closing = true;
-    clearMessageSubscriptions();
-    input.onAuthoritativeState?.(false);
-    stopAuthoritativeRecovery();
-    stopKeepalive();
-    socket.close();
-    socket = undefined;
-    closing = false;
+    disconnect();
     connect();
   });
   watch([aiSessionMessageDeltaDemand, aiSessionTimelineDemand], () => {
@@ -762,16 +765,9 @@ export function useControlPlaneEvents(input: {
     sendSubscription(socket);
   });
   onBeforeUnmount(() => {
-    closing = true;
-    clearMessageSubscriptions();
-    input.onAuthoritativeState?.(false);
+    disconnect();
     reconnectBackoff.reset();
-    stopAuthoritativeRecovery();
-    socket?.close();
-    socket = undefined;
-    stopKeepalive();
     if (invalidationTimer) clearTimeout(invalidationTimer);
-    if (reconnectTimer) clearTimeout(reconnectTimer);
   });
 }
 

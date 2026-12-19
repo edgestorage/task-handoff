@@ -142,7 +142,7 @@ onBeforeUnmount(clearTimer);
 </script>
 
 <style scoped>
-.story-resource-add-switch { position:relative; display:inline-flex; width:28px; height:30px; flex:0 0 auto; align-self:center; margin-left:4px; overflow:hidden; transition:width 180ms cubic-bezier(.2,.8,.2,1), margin-left 180ms cubic-bezier(.2,.8,.2,1); }
+.story-resource-add-switch { -webkit-app-region:no-drag; position:relative; display:inline-flex; width:28px; height:30px; flex:0 0 auto; align-self:center; margin-left:4px; overflow:hidden; transition:width 180ms cubic-bezier(.2,.8,.2,1), margin-left 180ms cubic-bezier(.2,.8,.2,1); }
 .story-resource-add-switch.is-expanded { width:132px; margin-left:0; }
 .story-resource-add-switch.is-expanded.has-leading-tabs { margin-left:4px; }
 .story-resource-header-action { position:absolute; inset-block:1px; inset-inline-start:0; width:28px; min-width:28px; height:28px; flex:0 0 28px; margin:0; border:0; border-radius:7px; background:transparent; color:var(--text-muted); padding:0; transition:opacity 120ms ease, transform 180ms cubic-bezier(.2,.8,.2,1); }

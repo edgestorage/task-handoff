@@ -37,7 +37,7 @@ test("session preview splits the original tab row into pane-aligned tab groups",
     source("apps/control-plane/shared/ResourceTabViewport.vue"),
   ]);
 
-  assert.match(workbench, /:session-toolbar-target="standaloneMode && sessionPreviewExpanded && !hasSessionSplit \? '#instance-detail-titlebar-tabs' : undefined"/);
+  assert.match(workbench, /:session-toolbar-target="standaloneMode && instanceViewMode && sessionPreviewExpanded && !hasSessionSplit \? '#instance-detail-titlebar-tabs' : undefined"/);
   assert.match(preview, /:aria-label="hasSessionSplit \? t\('sessions\.tabs\.closeSplit'\) : t\('sessions\.tabs\.split'\)"/);
   assert.match(preview, /v-for="pane in visiblePanes"/);
   assert.match(preview, /v-for="tabGroup in visibleTabGroups"/);

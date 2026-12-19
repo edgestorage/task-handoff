@@ -5,8 +5,10 @@
   </AuthGate>
   <AuthGate v-else>
     <ControlPlaneWorkbench
-      :mode="isInstanceDetailPath ? 'standalone' : 'workbench'"
-      :initial-instance-id="instanceDetailRoute?.instanceId"
+      :mode="isStandaloneWindow ? 'standalone' : 'workbench'"
+      :initial-instance-id="simpleWindowRoute?.instanceId"
+      :initial-view="simpleWindowRoute?.view"
+      :initial-window-key="simpleWindowRoute?.key"
     />
   </AuthGate>
   <Toaster position="top-right" />
@@ -18,11 +20,11 @@ import AuthGate from "./apps/control-plane/AuthGate.vue";
 import AppAccessView from "./apps/control-plane/app-access/AppAccessView.vue";
 import CliAuthorizeView from "./apps/control-plane/cli-authorize/CliAuthorizeView.vue";
 import ControlPlaneWorkbench from "./apps/control-plane/ControlPlaneWorkbench.vue";
-import { INSTANCE_DETAIL_ROUTE_PREFIX, parseInstanceDetailRoute } from "./apps/control-plane/instance-detail/instanceDetailWindow";
+import { isSimpleWindowLocation, parseSimpleWindowRoute } from "./apps/control-plane/simple-window/simpleWindowIdentity";
 import { Toaster } from "./components/ui/sonner";
 
 const isAppAccessRoute = computed(() => window.location.pathname.startsWith("/apps/access/"));
 const isCliAuthorizeRoute = computed(() => window.location.pathname === "/cli/authorize");
-const instanceDetailRoute = computed(() => parseInstanceDetailRoute(window.location));
-const isInstanceDetailPath = computed(() => window.location.pathname.startsWith(INSTANCE_DETAIL_ROUTE_PREFIX));
+const simpleWindowRoute = computed(() => parseSimpleWindowRoute(window.location));
+const isStandaloneWindow = computed(() => isSimpleWindowLocation(window.location));
 </script>

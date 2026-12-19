@@ -71,6 +71,30 @@ test("tray click activates an existing window while only the explicit menu item 
   tray.destroy();
 });
 
+test("tray exposes a localized Story window entry", () => {
+  const supervisor = createDesktopServiceSupervisor();
+  const opened = [];
+  const { nativeImage } = images();
+  const tray = createDesktopTray({
+    Tray: FakeTray,
+    Menu: { buildFromTemplate: (template) => template },
+    nativeImage,
+    iconPath: "/icon.png",
+    platform: "darwin",
+    locale: "zh-CN",
+    supervisor,
+    onOpen: () => undefined,
+    onOpenStory: () => opened.push("story"),
+    onQuit: () => undefined,
+  });
+
+  const item = tray.tray.menu.find((entry) => entry.label === "打开 Story 窗口");
+  assert.ok(item);
+  item.click();
+  assert.deepEqual(opened, ["story"]);
+  tray.destroy();
+});
+
 test("macOS tray image is resized and marked as a template image", () => {
   const { nativeImage, resized } = images();
   assert.equal(createTrayImage(nativeImage, "/icon.png", "darwin"), resized);

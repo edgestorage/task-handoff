@@ -28,8 +28,10 @@ export function thctlConnectionInstancesForMode(
   instances: readonly ThctlConnectionInstance[],
   standaloneMode: boolean,
   standaloneInstanceId: string,
+  view: "instance" | "story" | "board" | "ai" | "agent" = "instance",
 ) {
   if (!standaloneMode) return instances;
+  if (view !== "instance") return instances;
   return standaloneInstanceId ? instances.filter((instance) => instance.id === standaloneInstanceId) : [];
 }
 

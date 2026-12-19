@@ -148,6 +148,8 @@ contextBridge.exposeInMainWorld("taskHandoffDesktop", {
   openControlPlaneWindow: (url) => ipcRenderer.invoke("task-handoff:open-control-plane-window", url),
   openInstanceDetailWindow: (instanceId) => ipcRenderer.invoke("task-handoff:open-instance-detail-window", instanceId),
   switchInstanceDetailWindow: (instanceId) => ipcRenderer.invoke("task-handoff:switch-instance-detail-window", instanceId),
+  openSimpleWindow: (identityKey) => ipcRenderer.invoke("task-handoff:open-simple-window", identityKey),
+  switchSimpleWindow: (identityKey) => ipcRenderer.invoke("task-handoff:switch-simple-window", identityKey),
   getWindowAlwaysOnTop: () => ipcRenderer.invoke("task-handoff:get-window-always-on-top"),
   setWindowAlwaysOnTop: (enabled) => ipcRenderer.invoke("task-handoff:set-window-always-on-top", enabled),
   onOpenSettings: (listener) => {

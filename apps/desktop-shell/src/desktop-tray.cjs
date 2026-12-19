@@ -67,6 +67,7 @@ function createDesktopTray(options) {
     tray.setToolTip(`TaskHandoff · ${status}`);
     tray.setContextMenu(options.Menu.buildFromTemplate([
       { label: language === "zh" ? "打开主窗口" : "Open Main Window", click: options.onOpen },
+      { label: language === "zh" ? "打开 Story 窗口" : "Open Story Window", click: () => options.onOpenStory?.() },
       { type: "separator" },
       { label: `${language === "zh" ? "服务" : "Service"}：${status}`, enabled: false },
       { label: `Control Plane：${controlPlane}`, enabled: false },

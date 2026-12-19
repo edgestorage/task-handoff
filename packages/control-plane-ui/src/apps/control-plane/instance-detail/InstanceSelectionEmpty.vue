@@ -35,7 +35,7 @@
         <span>{{ t("instances.detail.loadingInstances") }}</span>
       </div>
 
-      <div v-else-if="!instances.length" class="instance-selection-actions">
+      <div v-else-if="!instances.length && showNewInstance" class="instance-selection-actions">
         <Button size="sm" @click="$emit('newInstance')">
           <Plus :size="15" />
           <span>{{ t("instances.list.new") }}</span>
@@ -54,11 +54,14 @@ import { Button } from "../../../components/ui/button";
 import { ScrollArea } from "../../../components/ui/scroll-area";
 import { connectionStatusKeys, translateStatus } from "../../../i18n/status";
 
-const props = defineProps<{
+const props = withDefaults(defineProps<{
   instances: InstanceBoardItem[];
   loading: boolean;
   instanceDisplayName: (instance: InstanceBoardItem) => string;
-}>();
+  showNewInstance?: boolean;
+}>(), {
+  showNewInstance: true,
+});
 
 defineEmits<{
   selectInstance: [instanceId: string];

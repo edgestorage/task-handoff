@@ -39,7 +39,7 @@ test("Story and Agent views share the top-bar node filter", () => {
   assert.match(workbench, /'--node-filter-menu-items': String\(nodeFilterOptions\.length \+ 1\)/);
   assert.match(workbenchStyles, /control-plane-node-filter-menu-scroll\) \{[^}]*?height: min\([\s\S]*?calc\(var\(--node-filter-menu-items, 1\) \* var\(--node-filter-menu-row-height\) \+ \(var\(--node-filter-menu-items, 1\) - 1\) \* var\(--node-filter-menu-row-gap\)\)/);
   assert.match(workbenchStyles, /control-plane-node-filter-menu \.control-plane-node-filter-menu-item\) \{[\s\S]*min-height: var\(--node-filter-menu-row-height\)/);
-  assert.match(workbench, /<AgentView v-if="!standaloneMode && agentMode && !settingsMode" :node-filter="nodeFilter" \/>/);
+  assert.match(workbench, /<AgentView v-if="agentMode && !settingsMode" :node-filter="nodeFilter" \/>/);
 });
 
 test("Agent view keeps its list and graph on the same visible node set", () => {

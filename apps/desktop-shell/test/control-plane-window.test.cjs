@@ -4,6 +4,12 @@ const path = require("node:path");
 const test = require("node:test");
 const vm = require("node:vm");
 const { resolveControlPlaneWindowUrl } = require("../src/config.cjs");
+const {
+  identityKeyFromPathname,
+  isValidSimpleWindowIdentityKey,
+  metadataForKey,
+  simpleWindowPathForKey,
+} = require("../src/control-plane-window-routes.cjs");
 
 const preloadSource = fs.readFileSync(path.join(__dirname, "../src/preload.cjs"), "utf8");
 const mainSource = fs.readFileSync(path.join(__dirname, "../src/main.cjs"), "utf8");
@@ -18,6 +24,9 @@ test("control plane child windows are restricted to approved same-origin routes"
     resolveControlPlaneWindowUrl("/instance-detail/instance%20one", { baseUrl }).toString(),
     "http://127.0.0.1:18081/instance-detail/instance%20one",
   );
+  for (const pathname of ["/home-window", "/story-window", "/board-window", "/ai-window", "/agent-window"]) {
+    assert.equal(resolveControlPlaneWindowUrl(pathname, { baseUrl }).toString(), `${baseUrl.split("/dashboard")[0]}${pathname}`);
+  }
   assert.throws(
     () => resolveControlPlaneWindowUrl("http://example.com/repository-workspace", { baseUrl }),
     /same-origin control plane/,
@@ -29,6 +38,27 @@ test("control plane child windows are restricted to approved same-origin routes"
   assert.throws(() => resolveControlPlaneWindowUrl("/instance-detail/a/b", { baseUrl }), /approved control plane child window/);
   assert.throws(() => resolveControlPlaneWindowUrl("/instance-detail/a?other=b", { baseUrl }), /query parameters/);
   assert.throws(() => resolveControlPlaneWindowUrl("/instance-detail/a#other", { baseUrl }), /fragments/);
+  assert.throws(() => resolveControlPlaneWindowUrl("/story-window/other", { baseUrl }), /approved control plane child window/);
+  assert.throws(() => resolveControlPlaneWindowUrl("/story-window?other=b", { baseUrl }), /query parameters/);
+  assert.throws(() => resolveControlPlaneWindowUrl("/story-window#other", { baseUrl }), /fragments/);
+  assert.throws(() => resolveControlPlaneWindowUrl("/instance-detail/%20a%20", { baseUrl }), /Instance detail window id is invalid/);
+  assert.throws(() => resolveControlPlaneWindowUrl("/instance-detail/%E0%A4%A", { baseUrl }), /Instance detail window id is invalid/);
+});
+
+test("simple window route helpers keep instance and static identities distinct", () => {
+  assert.equal(identityKeyFromPathname("/story-window"), "story");
+  assert.equal(identityKeyFromPathname("/instance-detail/instance%20one"), "instance:instance one");
+  assert.equal(identityKeyFromPathname("/story-window/extra"), undefined);
+  assert.equal(identityKeyFromPathname("/instance-detail/%20a%20"), undefined);
+  assert.equal(identityKeyFromPathname("/instance-detail/%E0%A4%A"), undefined);
+  assert.equal(isValidSimpleWindowIdentityKey("instance:instance one"), true);
+  assert.equal(isValidSimpleWindowIdentityKey("instance: instance one"), false);
+  assert.equal(isValidSimpleWindowIdentityKey("instance:bad/id"), false);
+  assert.equal(isValidSimpleWindowIdentityKey("unknown"), false);
+  assert.equal(simpleWindowPathForKey("board"), "/board-window");
+  assert.equal(simpleWindowPathForKey("instance:instance one"), "/instance-detail/instance%20one");
+  assert.deepEqual(metadataForKey("story"), { kind: "simple-window", key: "story" });
+  assert.deepEqual(metadataForKey("instance:a"), { kind: "instance-detail", key: "instance:a", instanceId: "a" });
 });
 
 test("control plane child windows use the compact content-backed titlebar", () => {
@@ -38,9 +68,18 @@ test("control plane child windows use the compact content-backed titlebar", () =
   assert.match(createWindowSource, /\}, 42, true\)/);
   assert.match(mainSource, /function createDesktopBrowserWindow\([\s\S]*?webPreferences: desktopWindowWebPreferences\(browserTabs\)[\s\S]*?openExternalWindowsOnly\(window\.webContents\)/);
   assert.match(createWindowSource, /minWidth: instanceId \? 400 : 760/);
+  assert.match(createWindowSource, /minHeight: 520/);
+  assert.match(createWindowSource, /\.\.\.\(identityKey \? \{ minimizable: false, maximizable: false \} : \{\}\)/);
   assert.match(createWindowSource, /const initialSize = instanceId[\s\S]*?desktopWindowPreferences\?\.instanceDetailSize\(\)/);
   assert.match(createWindowSource, /controlPlaneWindow\.on\("resize"[\s\S]*?setTimeout\(persistSize, 180\)/);
   assert.match(createWindowSource, /rememberInstanceDetailSize\(controlPlaneWindow\.getBounds\(\)\)/);
+});
+
+test("standalone identity windows reject native minimize and maximize actions", () => {
+  const handler = mainSource.match(/ipcMain\.handle\("task-handoff:window-action"[\s\S]*?\n\}\);/)?.[0] || "";
+  assert.match(handler, /if \(action !== "close" && controlPlaneWindows\.metadata\(targetWindow\)\?\.key\) \{\s*return \{ ok: false, code: "window-action-unsupported" \};/);
+  assert.match(mainSource, /ipcMain\.handle\("task-handoff:open-simple-window"[\s\S]*?isValidSimpleWindowIdentityKey\(key\)[\s\S]*?createControlPlaneWindow\(simpleWindowPathForKey\(key\)\)/);
+  assert.match(mainSource, /ipcMain\.handle\("task-handoff:switch-simple-window"[\s\S]*?controlPlaneWindows\.switchIdentity\(targetWindow, key\)/);
 });
 
 test("the main window and live theme changes keep the native surface aligned with the renderer", () => {
@@ -106,6 +145,8 @@ test("preload API delegates privileged desktop operations through IPC", async ()
   await api.openControlPlaneWindow("/repository-workspace");
   await api.openInstanceDetailWindow("instance-a");
   await api.switchInstanceDetailWindow("instance-b");
+  await api.openSimpleWindow("story");
+  await api.switchSimpleWindow("board");
   await api.getWindowAlwaysOnTop();
   await api.setWindowAlwaysOnTop(true);
   await api.setWindowChromeDensity("compact");
@@ -132,6 +173,8 @@ test("preload API delegates privileged desktop operations through IPC", async ()
     ["task-handoff:open-control-plane-window", "/repository-workspace"],
     ["task-handoff:open-instance-detail-window", "instance-a"],
     ["task-handoff:switch-instance-detail-window", "instance-b"],
+    ["task-handoff:open-simple-window", "story"],
+    ["task-handoff:switch-simple-window", "board"],
     ["task-handoff:get-window-always-on-top"],
     ["task-handoff:set-window-always-on-top", true],
     ["task-handoff:set-window-chrome-density", "compact"],

@@ -56,6 +56,8 @@ test("desktop closes windows into tray-backed service mode", () => {
   assert.match(main, /function openDesktopInstance\(instanceId, source\)[\s\S]*createControlPlaneWindow\(`\/instance-detail\/\$\{encodeURIComponent\(instanceId\)\}`\)/);
   assert.match(main, /createDesktopDockMenu\([\s\S]*onOpen: \(\) => desktopWindows\.open\(\)[\s\S]*onOpenInstance: \(instanceId\) => openDesktopInstance\(instanceId, "dock menu"\)/);
   assert.match(main, /createDesktopTray\([\s\S]*onOpenInstance: \(instanceId\) => openDesktopInstance\(instanceId, "tray"\)/);
+  assert.match(main, /onOpenStory: \(\) => openDesktopSimpleWindow\("story", "tray"\)/);
+  assert.match(main, /function openDesktopSimpleWindow\(identityKey, source\)[\s\S]*createControlPlaneWindow\(simpleWindowPathForKey\(identityKey\)\)/);
   assert.match(main, /onInstanceDirectoryChange: \(snapshot\) => desktopDockMenu\?\.update\(snapshot\)/);
   assert.match(main, /desktopWindows\?\.background\(\)/);
   assert.match(main, /Closing UI windows enters background service mode/);

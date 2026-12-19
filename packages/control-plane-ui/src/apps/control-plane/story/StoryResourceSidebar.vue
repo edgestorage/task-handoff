@@ -1,6 +1,7 @@
 <template>
-  <aside class="story-resource-sidebar" tabindex="-1" :aria-label="t('stories.resources.title')">
-    <header class="story-resource-header">
+  <aside class="story-resource-sidebar" tabindex="-1" :class="{ 'header-embedded': Boolean(headerTarget), 'panel-hidden': panelHidden }" :aria-label="t('stories.resources.title')">
+    <Teleport :to="headerTarget || 'body'" :disabled="!headerTarget">
+    <header class="story-resource-header" :class="{ 'in-titlebar': Boolean(headerTarget) }">
       <StoryResourceTabStrip
         :items="tabItems"
         :active-key="activeKey"
@@ -77,7 +78,9 @@
             </template>
       </StoryResourceAddMenu>
     </header>
+    </Teleport>
 
+    <div class="story-resource-body">
     <ScrollArea v-if="!activeResource && !resourceOpenBlocked" type="auto" :horizontal="false" class="story-resource-home-scroll">
       <div class="story-resource-home">
         <StoryBrowserQuickOpen
@@ -203,6 +206,7 @@
       :session-key="activeSession.key"
       @open-repository-workspace="openRepositoryFromContent"
     />
+    </div>
   </aside>
 </template>
 
@@ -253,6 +257,8 @@ const props = defineProps<{
   nodeLocalFoldersByNodeId?: Record<string, NodeLocalFolder[]>;
   renameResource?: (instanceId: string, sessionId: string, title: string) => Promise<void>;
   pendingKeys?: string[];
+  headerTarget?: string;
+  panelHidden?: boolean;
 }>();
 const emit = defineEmits<{
   select: [key: string];
@@ -630,7 +636,12 @@ const noSelectedAiSession = (_instance: InstanceBoardItem, _sessions?: AiSession
 
 <style scoped>
 .story-resource-sidebar { display:grid; grid-template-rows:auto minmax(0,1fr); width:100%; height:100%; min-width:0; min-height:0; overflow:hidden; background:var(--terminal-bg); color:var(--terminal-text); }
+.story-resource-sidebar.header-embedded { grid-template-rows:minmax(0,1fr); }
+.story-resource-sidebar.panel-hidden { display:none; }
+.story-resource-body { display:grid; grid-template-rows:minmax(0,1fr); min-width:0; min-height:0; overflow:hidden; }
 .story-resource-header { display:flex; min-width:0; height:40px; align-items:stretch; padding-inline:8px; border-bottom:1px solid var(--line); background:var(--surface-raised); color:var(--text-muted); }
+.story-resource-header.in-titlebar { flex:1 1 auto; height:var(--control-plane-titlebar-height, 42px); padding-inline:0 8px; border-bottom:0; background:transparent; }
+.story-resource-header.in-titlebar :deep(.session-tab-strip-frame) { flex:1 1 auto; min-width:0; }
 .story-resource-empty { display:grid; place-items:center; align-content:center; gap:8px; min-width:0; min-height:0; overflow:auto; padding:24px; background:var(--terminal-bg); color:var(--text-muted); text-align:center; }
 .story-resource-empty strong { color:var(--text); font-size:13px; font-weight:500; }
 .story-resource-empty-hint { max-width:280px; font-size:12px; }

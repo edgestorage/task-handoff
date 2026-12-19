@@ -675,6 +675,23 @@ export function useInstanceBoardQuery(instanceId: MaybeRefOrGetter<string> = "",
   };
 }
 
+export async function fetchControlPlaneAiSessionsSnapshot(signal: AbortSignal | undefined, instanceId = "") {
+  const scope = instanceId.trim();
+  const view = await sharedAiSessionsApi.list(signal, scope || undefined, { sideChats: true }) as ControlPlaneAiSessions;
+  return scope ? { ...view, instances: view.instances.filter((entry) => entry.instanceId === scope) } : view;
+}
+
+export function controlPlaneAiSessionsQueryOptions(instanceId: MaybeRefOrGetter<string> = "") {
+  return {
+    queryKey: computed(() => controlPlaneQueryKeys.aiSessions(toValue(instanceId))),
+    queryFn: ({ signal }: { signal: AbortSignal }) => fetchControlPlaneAiSessionsSnapshot(signal, toValue(instanceId)),
+    staleTime: Infinity,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
+    retry: false,
+  } as const;
+}
+
 export function getInstanceResourceMetrics(instanceId: string) {
   return getApiData<InstanceResourceMetrics>(`controlled-instances/${encodeURIComponent(instanceId)}/metrics`);
 }
@@ -714,19 +731,8 @@ export function useInstanceDirectoryQuery(
 
 export function useControlPlaneAiSessionsQuery(instanceId: MaybeRefOrGetter<string> = "", enabled: MaybeRefOrGetter<boolean> = true) {
   return useQuery({
-    queryKey: computed(() => controlPlaneQueryKeys.aiSessions(toValue(instanceId))),
-    queryFn: async ({ signal }) => {
-      const scope = toValue(instanceId);
-      const view = await sharedAiSessionsApi.list(signal, scope || undefined, { sideChats: true }) as ControlPlaneAiSessions;
-      return scope ? { ...view, instances: view.instances.filter((entry) => entry.instanceId === scope) } : view;
-    },
+    ...controlPlaneAiSessionsQueryOptions(instanceId),
     enabled: computed(() => toValue(enabled)),
-    // Summary state advances through the revisioned AI Session stream. Stream
-    // recovery performs HTTP reads only when the authoritative revision requires it.
-    staleTime: Infinity,
-    refetchOnWindowFocus: false,
-    refetchOnReconnect: false,
-    retry: false,
   });
 }
 
@@ -828,17 +834,25 @@ export function closeAiSession(instanceId: string, aiSessionId: string, clientRe
   return sharedAiSessionsApi.close(instanceId, aiSessionId, clientRequestId);
 }
 
-export function useControlPlaneAppSessionsQuery(instanceId: MaybeRefOrGetter<string> = "", enabled: MaybeRefOrGetter<boolean> = true) {
-  return useQuery({
+export async function fetchControlPlaneAppSessionsSnapshot(signal: AbortSignal | undefined, instanceId = "") {
+  const scope = instanceId.trim();
+  const view = await sharedControlPlaneClient.appSessions.list(signal, scope || undefined) as ControlPlaneAppSessions;
+  return scope ? { ...view, instances: view.instances.filter((entry) => entry.instanceId === scope) } : view;
+}
+
+export function controlPlaneAppSessionsQueryOptions(instanceId: MaybeRefOrGetter<string> = "") {
+  return {
     queryKey: computed(() => controlPlaneQueryKeys.appSessions(toValue(instanceId))),
-    queryFn: async ({ signal }) => {
-      const scope = toValue(instanceId);
-      const view = await sharedControlPlaneClient.appSessions.list(signal, scope || undefined) as ControlPlaneAppSessions;
-      return scope ? { ...view, instances: view.instances.filter((entry) => entry.instanceId === scope) } : view;
-    },
-    enabled: computed(() => toValue(enabled)),
+    queryFn: ({ signal }: { signal: AbortSignal }) => fetchControlPlaneAppSessionsSnapshot(signal, toValue(instanceId)),
     retry: false,
     structuralSharing: mergeAppSessionQueryData,
+  } as const;
+}
+
+export function useControlPlaneAppSessionsQuery(instanceId: MaybeRefOrGetter<string> = "", enabled: MaybeRefOrGetter<boolean> = true) {
+  return useQuery({
+    ...controlPlaneAppSessionsQueryOptions(instanceId),
+    enabled: computed(() => toValue(enabled)),
   });
 }
 

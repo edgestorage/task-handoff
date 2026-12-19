@@ -38,10 +38,12 @@ test("plain and payload hooks share one payload cache per resource", () => {
 });
 
 test("AI Session summaries recover through their revisioned stream instead of focus refetches", () => {
+  const options = source.match(/export function controlPlaneAiSessionsQueryOptions[\s\S]*?\n\}/)?.[0] || "";
+  assert.match(options, /staleTime: Infinity/);
+  assert.match(options, /refetchOnWindowFocus: false/);
+  assert.match(options, /refetchOnReconnect: false/);
   const query = source.match(/export function useControlPlaneAiSessionsQuery[\s\S]*?\n\}/)?.[0] || "";
-  assert.match(query, /staleTime: Infinity/);
-  assert.match(query, /refetchOnWindowFocus: false/);
-  assert.match(query, /refetchOnReconnect: false/);
+  assert.match(query, /\.\.\.controlPlaneAiSessionsQueryOptions\(instanceId\)/);
 });
 
 test("Story snapshots persist across view remounts and converge through events", () => {

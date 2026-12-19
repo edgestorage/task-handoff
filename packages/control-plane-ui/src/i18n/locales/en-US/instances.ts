@@ -208,13 +208,13 @@ export const instances = {
     openedSettings: "Opened control plane settings so you can add model providers.",
   },
   window: {
-    invalidRoute: "This instance detail link is invalid. Choose an instance from the switcher.",
+    invalidRoute: "This window link is invalid. Open the standalone window again.",
     instanceUnavailable: "This instance is unavailable. Choose another instance from the switcher.",
-    alreadyOpen: "This instance is already open in another detail window.",
-    focusedExisting: "Focused the existing instance window.",
-    switchFailed: "The instance window could not be switched. Try again.",
+    alreadyOpen: "This view is already open in another standalone window.",
+    focusedExisting: "Focused the existing standalone window.",
+    switchFailed: "The standalone window could not be switched. Try again.",
     popupBlocked: "The browser blocked the new window. Allow popups and try again.",
-    focusFailed: "The instance window exists, but the browser did not allow it to be focused.",
+    focusFailed: "The standalone window exists, but the browser did not allow it to be focused.",
     openInNewWindow: "Open in new window",
   },
   list: {

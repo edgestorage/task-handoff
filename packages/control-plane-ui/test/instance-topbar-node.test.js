@@ -6,6 +6,7 @@ const workbench = fs.readFileSync(new URL("../src/apps/control-plane/ControlPlan
 const styles = fs.readFileSync(new URL("../src/apps/control-plane/ControlPlaneWorkbench.css", import.meta.url), "utf8");
 const instanceDetail = fs.readFileSync(new URL("../src/apps/control-plane/instance-detail/InstanceDetail.vue", import.meta.url), "utf8");
 const sessionPreviewStyles = fs.readFileSync(new URL("../src/apps/control-plane/instance-detail/SessionPreview.css", import.meta.url), "utf8");
+const simpleWindowTitlebar = fs.readFileSync(new URL("../src/apps/control-plane/simple-window/SimpleWindowTitlebar.vue", import.meta.url), "utf8");
 
 test("instance title appends the authoritative node name as muted metadata", () => {
   assert.match(workbench, /const topbarNodeName = computed\(\(\) => \{\s*if \(standaloneMode\.value && activeInstance\.value\?\.id !== standaloneInstanceId\.value\) return "";\s*return activeInstance\.value\?\.node\?\.name \|\| "";\s*\}\);/);
@@ -20,7 +21,9 @@ test("instance title appends the authoritative node name as muted metadata", () 
   assert.match(workbench, /<ChevronDown class="control-plane-instance-switcher-chevron"/);
   assert.match(workbench, /function syncInstanceSwitcherOverflow\(\) \{[\s\S]*?trigger\.scrollWidth > trigger\.clientWidth \+ 1/);
   assert.match(workbench, /instanceSwitcherResizeObserver = new ResizeObserver\(syncInstanceSwitcherOverflow\);[\s\S]*?observe\(instanceSwitcherElement\.value\)[\s\S]*?observe\(instanceSwitcherTitleElement\.value\)/);
-  assert.match(workbench, /<span v-if="standaloneMode && sessionPreviewExpanded && !hasSessionSplit" class="instance-detail-titlebar-divider" aria-hidden="true" \/>\s*<div v-if="standaloneMode" id="instance-detail-titlebar-tabs"/);
+  assert.match(workbench, /<SimpleWindowTitlebar\s+v-else[\s\S]*?:show-tabs-divider="standaloneTabsDividerVisible"[\s\S]*?@select-view="setWorkbenchView"/);
+  assert.match(workbench, /const standaloneTabsDividerVisible = computed\(\(\) => standaloneMode\.value && \(storyMode\.value\s*\|\| \(instanceViewMode\.value && sessionPreviewExpanded\.value && !hasSessionSplit\)\)\);/);
+  assert.match(simpleWindowTitlebar, /<div id="instance-detail-titlebar-tabs" class="instance-detail-titlebar-tabs" \/>/);
   assert.match(workbench, /v-else-if="showNativeWindowControlSpace"[\s\S]*?macos-native-window-control-space[\s\S]*?<div v-if="settingsMode"/);
   assert.match(workbench, /v-else-if="showWindowsNativeWindowControlSpace"[\s\S]*?windows-native-window-control-space/);
   assert.match(styles, /\.control-plane-instance-switcher-shell > \.control-plane-kicker \{[\s\S]*?padding: 0 6px;/);
@@ -90,11 +93,13 @@ test("standalone window identity follows the selected directory entry while scop
   assert.match(workbench, /const standaloneDirectoryInstance = computed\(\(\) => standaloneMode\.value[\s\S]*?instance\.id === standaloneInstanceId\.value/);
   assert.match(workbench, /const selectedInstanceId = computed\(\(\) => standaloneMode\.value \? standaloneInstanceId\.value : activeInstanceId\.value\);/);
   assert.match(workbench, /const selectedDetail = !standaloneMode\.value \|\| activeInstance\.value\?\.id === standaloneInstanceId\.value[\s\S]*?return selectedDetail\?\.name \|\| standaloneDirectoryInstance\.value\?\.name/);
-  assert.match(workbench, /watch\(\s*\[topbarTitle, standaloneInstanceId\][\s\S]*?document\.title = `\$\{topbarTitle\.value\} · TaskHandoff`/);
+  assert.match(workbench, /const standaloneDocumentTitle = computed\(\(\) => \{[\s\S]*?if \(workbenchView\.value === "instance"\) return topbarTitle\.value;[\s\S]*?return workbenchViewOptions\.value\.find/);
+  assert.match(workbench, /watch\(\s*\[standaloneDocumentTitle, standaloneWindowKey\][\s\S]*?document\.title = `\$\{standaloneDocumentTitle\.value\} · TaskHandoff`/);
 });
 
 test("standalone switching warms an uncached target before changing the window identity", () => {
-  assert.match(workbench, /async function selectInstance\(id: string\)[\s\S]*?const switchSequence = beginInstanceSwitch\(\);\s*try \{\s*await queryClient\.ensureQueryData\(instanceBoardQueryOptions\(id\)\);[\s\S]*?const desktopResult = await switchDesktopInstanceDetailWindow\(id\);[\s\S]*?setActiveInstance\(id\);[\s\S]*?requestAnimationFrame\(\(\) => finishInstanceSwitch\(switchSequence\)\)/);
+  assert.match(workbench, /async function selectInstance\(id: string\)[\s\S]*?await switchStandaloneWindow\(\{\s*key: instanceIdentityKey\(id\),\s*view: "instance",\s*instanceId: id,\s*warmInstanceId: id,\s*\}\);/);
+  assert.match(workbench, /async function switchStandaloneWindow[\s\S]*?const switchSequence = beginInstanceSwitch\(\);[\s\S]*?await queryClient\.ensureQueryData\(instanceBoardQueryOptions\(params\.warmInstanceId\)\);[\s\S]*?const desktopResult = await switchDesktopWindowIdentity\(params\.key\);[\s\S]*?applyStandaloneWindowRoute\(params\.view, params\.key, params\.instanceId\);[\s\S]*?requestAnimationFrame\(\(\) => finishInstanceSwitch\(switchSequence\)\)/);
   assert.match(workbench, /instanceSwitchLoadingTimer = window\.setTimeout\([\s\S]*?instanceSwitchLoadingVisible\.value = true;[\s\S]*?\}, 90\);/);
   assert.match(workbench, /workbenchLoadingOverlayVisible = computed\(\(\) => initialWorkbenchLoadingVisible\.value[\s\S]*?standaloneMode\.value && instanceSwitchLoadingVisible\.value/);
   assert.equal((workbench.match(/showToast\(t\("instances\.window\.focusedExisting"\), "info"\)/g) || []).length, 3);

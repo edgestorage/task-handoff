@@ -4,7 +4,7 @@ export type WindowClaimResult = { action: "claimed" } | { action: "focused"; foc
 
 type WindowMessage = {
   type: "owner" | "claim" | "release" | "focus";
-  instanceId: string;
+  identityKey: string;
   windowId: string;
 };
 
@@ -13,17 +13,17 @@ export function createWebInstanceWindowCoordinator(options: {
   focus?: () => void;
   locks?: Pick<LockManager, "request"> | null;
   windowId?: string;
-  onOwnershipLost?: (instanceId: string) => void;
+  onOwnershipLost?: (identityKey: string) => void;
 } = {}) {
   const channel = options.channel || new BroadcastChannel("task-handoff.instance-detail-windows");
   const windowId = options.windowId || createBrowserUuid();
   const focus = options.focus || (() => window.focus());
   const locks = options.locks === undefined ? globalThis.navigator?.locks : options.locks || undefined;
-  let currentInstanceId = "";
+  let currentIdentityKey = "";
   let releaseCurrentLock: (() => Promise<void>) | undefined;
   const owners = new Map<string, { windowId: string; seenAt: number }>();
   const heartbeat = setInterval(() => {
-    if (currentInstanceId) send({ type: "owner", instanceId: currentInstanceId, windowId });
+    if (currentIdentityKey) send({ type: "owner", identityKey: currentIdentityKey, windowId });
   }, 1_000);
 
   function send(message: WindowMessage) {
@@ -32,48 +32,48 @@ export function createWebInstanceWindowCoordinator(options: {
 
   function handleMessage(event: MessageEvent<WindowMessage>) {
     const message = event.data;
-    if (!message?.instanceId || message.windowId === windowId) return;
+    if (!message?.identityKey || message.windowId === windowId) return;
     if (message.type === "release") {
-      if (owners.get(message.instanceId)?.windowId === message.windowId) owners.delete(message.instanceId);
+      if (owners.get(message.identityKey)?.windowId === message.windowId) owners.delete(message.identityKey);
       return;
     }
     if (message.type === "owner") {
-      if (currentInstanceId === message.instanceId && message.windowId < windowId && !locks) {
-        const lostInstanceId = currentInstanceId;
-        currentInstanceId = "";
-        owners.set(message.instanceId, { windowId: message.windowId, seenAt: Date.now() });
-        options.onOwnershipLost?.(lostInstanceId);
+      if (currentIdentityKey === message.identityKey && message.windowId < windowId && !locks) {
+        const lostIdentityKey = currentIdentityKey;
+        currentIdentityKey = "";
+        owners.set(message.identityKey, { windowId: message.windowId, seenAt: Date.now() });
+        options.onOwnershipLost?.(lostIdentityKey);
         return;
       }
-      owners.set(message.instanceId, { windowId: message.windowId, seenAt: Date.now() });
-      if (currentInstanceId === message.instanceId && message.windowId > windowId && !locks) {
-        send({ type: "owner", instanceId: message.instanceId, windowId });
+      owners.set(message.identityKey, { windowId: message.windowId, seenAt: Date.now() });
+      if (currentIdentityKey === message.identityKey && message.windowId > windowId && !locks) {
+        send({ type: "owner", identityKey: message.identityKey, windowId });
       }
       return;
     }
-    if (message.type === "claim" && currentInstanceId === message.instanceId) {
-      owners.set(message.instanceId, { windowId, seenAt: Date.now() });
-      send({ type: "owner", instanceId: message.instanceId, windowId });
+    if (message.type === "claim" && currentIdentityKey === message.identityKey) {
+      owners.set(message.identityKey, { windowId, seenAt: Date.now() });
+      send({ type: "owner", identityKey: message.identityKey, windowId });
       return;
     }
-    if (message.type === "focus" && currentInstanceId === message.instanceId) {
+    if (message.type === "focus" && currentIdentityKey === message.identityKey) {
       focus();
-      send({ type: "owner", instanceId: message.instanceId, windowId });
+      send({ type: "owner", identityKey: message.identityKey, windowId });
     }
   }
 
   channel.addEventListener("message", handleMessage as EventListener);
 
-  async function discover(instanceId: string) {
-    const known = owners.get(instanceId);
-    if (known && Date.now() - known.seenAt > 3_000) owners.delete(instanceId);
-    send({ type: "claim", instanceId, windowId });
+  async function discover(identityKey: string) {
+    const known = owners.get(identityKey);
+    if (known && Date.now() - known.seenAt > 3_000) owners.delete(identityKey);
+    send({ type: "claim", identityKey, windowId });
     await new Promise((resolve) => setTimeout(resolve, 50));
-    return owners.get(instanceId)?.windowId;
+    return owners.get(identityKey)?.windowId;
   }
 
-  async function claim(instanceId: string): Promise<WindowClaimResult> {
-    if (instanceId === currentInstanceId) return { action: "claimed" };
+  async function claim(identityKey: string): Promise<WindowClaimResult> {
+    if (identityKey === currentIdentityKey) return { action: "claimed" };
     let releaseTargetHold: (() => void) | undefined;
     let targetLockRequest: Promise<unknown> | undefined;
     let lockAcquired = false;
@@ -81,16 +81,16 @@ export function createWebInstanceWindowCoordinator(options: {
       let settleAcquired: (acquired: boolean) => void = () => undefined;
       const acquired = new Promise<boolean>((resolve) => { settleAcquired = resolve; });
       const held = new Promise<void>((resolve) => { releaseTargetHold = resolve; });
-      targetLockRequest = locks.request(`task-handoff.instance-detail:${instanceId}`, { ifAvailable: true }, async (lock) => {
+      targetLockRequest = locks.request(`task-handoff.instance-detail:${identityKey}`, { ifAvailable: true }, async (lock) => {
         lockAcquired = Boolean(lock);
         settleAcquired(lockAcquired);
         if (lock) await held;
       });
       await acquired;
     }
-    const owner = lockAcquired ? undefined : await discover(instanceId);
+    const owner = lockAcquired ? undefined : await discover(identityKey);
     if ((!lockAcquired && locks) || (owner && owner !== windowId)) {
-      send({ type: "focus", instanceId, windowId });
+      send({ type: "focus", identityKey, windowId });
       return { action: "focused", focused: true };
     }
     if (releaseCurrentLock) await releaseCurrentLock();
@@ -100,14 +100,14 @@ export function createWebInstanceWindowCoordinator(options: {
           await targetLockRequest;
         }
       : undefined;
-    if (currentInstanceId) send({ type: "release", instanceId: currentInstanceId, windowId });
-    currentInstanceId = instanceId;
-    owners.set(instanceId, { windowId, seenAt: Date.now() });
-    send({ type: "owner", instanceId, windowId });
+    if (currentIdentityKey) send({ type: "release", identityKey: currentIdentityKey, windowId });
+    currentIdentityKey = identityKey;
+    owners.set(identityKey, { windowId, seenAt: Date.now() });
+    send({ type: "owner", identityKey, windowId });
     if (!locks) {
       await new Promise((resolve) => setTimeout(resolve, 0));
-      if (currentInstanceId !== instanceId) {
-        send({ type: "focus", instanceId, windowId });
+      if (currentIdentityKey !== identityKey) {
+        send({ type: "focus", identityKey, windowId });
         return { action: "focused", focused: true };
       }
     }
@@ -118,10 +118,15 @@ export function createWebInstanceWindowCoordinator(options: {
     clearInterval(heartbeat);
     void releaseCurrentLock?.();
     releaseCurrentLock = undefined;
-    if (currentInstanceId) send({ type: "release", instanceId: currentInstanceId, windowId });
+    if (currentIdentityKey) send({ type: "release", identityKey: currentIdentityKey, windowId });
     channel.removeEventListener("message", handleMessage as EventListener);
     channel.close();
   }
 
-  return { claim, dispose, currentInstanceId: () => currentInstanceId };
+  return {
+    claim,
+    dispose,
+    currentIdentityKey: () => currentIdentityKey,
+    currentInstanceId: () => currentIdentityKey,
+  };
 }

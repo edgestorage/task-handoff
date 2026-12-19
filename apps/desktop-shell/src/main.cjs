@@ -47,6 +47,7 @@ const { loadDesktopInstanceDirectory } = require("./desktop-instance-directory.c
 const { createDesktopQuitCoordinator } = require("./desktop-quit-coordinator.cjs");
 const { claimBackgroundNotice } = require("./background-notice.cjs");
 const { createControlPlaneWindowRegistry } = require("./control-plane-window-registry.cjs");
+const { identityKeyFromPathname, isValidSimpleWindowIdentityKey, metadataForKey, simpleWindowPathForKey } = require("./control-plane-window-routes.cjs");
 const {
   DESKTOP_NODE_AGENT_FORCE_TIMEOUT_MS,
   DESKTOP_NODE_AGENT_GRACEFUL_TIMEOUT_MS,
@@ -889,16 +890,16 @@ function currentControlPlaneBaseUrl() {
 
 function createControlPlaneWindow(url) {
   const parsedUrl = resolveControlPlaneWindowUrl(url);
-  const instanceRoute = parsedUrl.pathname.match(/^\/instance-detail\/([^/]+)$/);
-  const instanceId = instanceRoute ? decodeURIComponent(instanceRoute[1]) : undefined;
-  if (instanceId) {
-    const existing = controlPlaneWindows.focusInstance(instanceId);
+  const identityKey = identityKeyFromPathname(parsedUrl.pathname);
+  const instanceId = identityKey?.startsWith("instance:") ? identityKey.slice("instance:".length) : undefined;
+  if (identityKey) {
+    const existing = controlPlaneWindows.focusIdentity(identityKey);
     if (existing) {
-      logInfo(`[desktop-shell] focused existing instance detail window instanceId=${instanceId}`);
+      logInfo(`[desktop-shell] focused existing control plane window identity=${identityKey}`);
       return existing;
     }
   }
-  logInfo(`[desktop-shell] creating control plane child window url=${parsedUrl.toString()} instanceId=${instanceId || ""}`);
+  logInfo(`[desktop-shell] creating control plane child window url=${parsedUrl.toString()} identity=${identityKey || ""}`);
   const initialSize = instanceId
     ? desktopWindowPreferences?.instanceDetailSize() || { width: 1280, height: 820 }
     : { width: 1280, height: 820 };
@@ -906,6 +907,7 @@ function createControlPlaneWindow(url) {
     ...initialSize,
     minWidth: instanceId ? 400 : 760,
     minHeight: 520,
+    ...(identityKey ? { minimizable: false, maximizable: false } : {}),
     ...compactTitleBarWindowOptions(),
     show: false,
     title: "TaskHandoff",
@@ -913,11 +915,13 @@ function createControlPlaneWindow(url) {
     backgroundColor: "#071013",
   }, 42, true);
   guardControlPlaneNavigation(controlPlaneWindow.webContents, parsedUrl.origin);
-  if (instanceId) {
+  if (identityKey) {
     let persistSizeTimer;
     const persistSize = () => {
       if (controlPlaneWindow.isDestroyed() || controlPlaneWindow.isMaximized() || controlPlaneWindow.isFullScreen()) return;
-      desktopWindowPreferences?.rememberInstanceDetailSize(controlPlaneWindow.getBounds());
+      if (controlPlaneWindows.metadata(controlPlaneWindow)?.kind === "instance-detail") {
+        desktopWindowPreferences?.rememberInstanceDetailSize(controlPlaneWindow.getBounds());
+      }
     };
     controlPlaneWindow.on("resize", () => {
       if (persistSizeTimer) clearTimeout(persistSizeTimer);
@@ -928,15 +932,15 @@ function createControlPlaneWindow(url) {
       if (persistSizeTimer) clearTimeout(persistSizeTimer);
     });
   }
-  const registered = controlPlaneWindows.register(controlPlaneWindow, instanceId
-    ? { kind: "instance-detail", instanceId }
+  const registered = controlPlaneWindows.register(controlPlaneWindow, identityKey
+    ? metadataForKey(identityKey)
     : { kind: "repository" });
   if (registered.action !== "registered") {
     controlPlaneWindow.destroy();
     return registered;
   }
   controlPlaneWindow.once("ready-to-show", () => {
-    logInfo(`[desktop-shell] control plane child window ready instanceId=${instanceId || ""}`);
+    logInfo(`[desktop-shell] control plane child window ready identity=${identityKey || ""}`);
     controlPlaneWindow.show();
   });
   controlPlaneWindow.webContents.on("did-fail-load", (_event, code, description, validatedUrl) => {
@@ -950,7 +954,7 @@ function createControlPlaneWindow(url) {
     logError(`[desktop-shell] control plane window loadURL failed ${detail}`);
     if (!controlPlaneWindow.isDestroyed()) controlPlaneWindow.close();
   });
-  return { action: "opened", instanceId, window: controlPlaneWindow };
+  return { action: "opened", instanceId, key: identityKey, window: controlPlaneWindow };
 }
 
 function createAppWindow(url) {
@@ -1844,6 +1848,38 @@ ipcMain.handle("task-handoff:switch-instance-detail-window", (event, instanceId)
   return { ok: result.action !== "error", ...result };
 });
 
+function applySimpleWindowMinimumWidth(window, identityKey) {
+  const minWidth = identityKey.startsWith("instance:") ? 400 : 760;
+  window.setMinimumSize(minWidth, 520);
+  if (window.isMaximized?.() || window.isFullScreen?.()) return;
+  const bounds = window.getBounds();
+  if (bounds.width < minWidth) window.setSize(minWidth, bounds.height);
+}
+
+ipcMain.handle("task-handoff:open-simple-window", (_event, identityKey) => {
+  const key = String(identityKey || "").trim();
+  if (!isValidSimpleWindowIdentityKey(key)) return { ok: false, action: "error", code: "invalid-window-key", key };
+  try {
+    logInfo(`[desktop-shell] open simple window requested identity=${key}`);
+    const result = createControlPlaneWindow(simpleWindowPathForKey(key));
+    return { ok: true, action: result.action, key };
+  } catch (error) {
+    const detail = error instanceof Error ? error.stack || error.message : String(error);
+    logError(`[desktop-shell] open simple window failed identity=${key} error=${detail}`);
+    return { ok: false, action: "error", code: "window-open-failed", key };
+  }
+});
+
+ipcMain.handle("task-handoff:switch-simple-window", (event, identityKey) => {
+  const key = String(identityKey || "").trim();
+  if (!isValidSimpleWindowIdentityKey(key)) return { ok: false, action: "error", code: "invalid-window-key", key };
+  const targetWindow = BrowserWindow.fromWebContents(event.sender);
+  if (!targetWindow || targetWindow.isDestroyed()) return { ok: false, action: "error", code: "invalid-window", key };
+  const result = controlPlaneWindows.switchIdentity(targetWindow, key);
+  if (result.action === "switched") applySimpleWindowMinimumWidth(targetWindow, key);
+  return { ok: result.action !== "error", ...result, key };
+});
+
 function senderInstanceDetailWindow(event) {
   const targetWindow = BrowserWindow.fromWebContents(event.sender);
   return targetWindow
@@ -1873,6 +1909,9 @@ ipcMain.handle("task-handoff:window-action", (_event, action) => {
   const targetWindow = BrowserWindow.fromWebContents(_event.sender) || mainWindow;
   if (!targetWindow || targetWindow.isDestroyed()) {
     return { ok: false };
+  }
+  if (action !== "close" && controlPlaneWindows.metadata(targetWindow)?.key) {
+    return { ok: false, code: "window-action-unsupported" };
   }
   if (action === "minimize") {
     targetWindow.minimize();
@@ -1981,6 +2020,14 @@ function openDesktopInstance(instanceId, source) {
   }
 }
 
+function openDesktopSimpleWindow(identityKey, source) {
+  try {
+    createControlPlaneWindow(simpleWindowPathForKey(identityKey));
+  } catch (error) {
+    logError(`[desktop-shell] ${source} failed to open simple window identity=${identityKey} error=${error instanceof Error ? error.stack || error.message : String(error)}`);
+  }
+}
+
 function activateExistingDesktopWindows() {
   return activateExistingDesktopWindow({
     windows: BrowserWindow.getAllWindows(),
@@ -2061,6 +2108,7 @@ if (!ownsDesktopInstanceLock) {
         fetch: (url, init) => electronNet.fetch(url, { ...init, useSessionCookies: true }),
       }),
       onOpenInstance: (instanceId) => openDesktopInstance(instanceId, "tray"),
+      onOpenStory: () => openDesktopSimpleWindow("story", "tray"),
       onInstanceDirectoryChange: (snapshot) => desktopDockMenu?.update(snapshot),
       onDirectoryError: (error) => logError(`[desktop-shell] tray failed to refresh instance directory ${error instanceof Error ? error.stack || error.message : String(error)}`),
       onQuit: () => app.quit(),

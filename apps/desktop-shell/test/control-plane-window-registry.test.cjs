@@ -40,6 +40,46 @@ test("switch focuses an existing owner without releasing current instance", () =
   assert.equal(second.focused, 1);
 });
 
+test("registry keeps one global owner for each static simple-window view", () => {
+  const registry = createControlPlaneWindowRegistry();
+  const first = fakeWindow();
+  const duplicate = fakeWindow();
+  assert.equal(registry.register(first, { kind: "simple-window", key: "story" }).action, "registered");
+  const result = registry.register(duplicate, { kind: "simple-window", key: "story" });
+  assert.equal(result.action, "focused");
+  assert.equal(result.window, first);
+  assert.equal(first.focused, 1);
+  assert.equal(registry.metadata(duplicate), undefined);
+});
+
+test("identity switching converts unowned views and focuses an existing target without changing the source", () => {
+  const registry = createControlPlaneWindowRegistry();
+  const instance = fakeWindow();
+  const story = fakeWindow();
+  const board = fakeWindow();
+  registry.register(instance, { kind: "instance-detail", instanceId: "a" });
+  registry.register(story, { kind: "simple-window", key: "story" });
+
+  assert.deepEqual(registry.switchIdentity(instance, "story"), {
+    action: "focused",
+    key: "story",
+    focused: true,
+  });
+  assert.equal(registry.metadata(instance).instanceId, "a");
+  assert.equal(story.focused, 1);
+
+  assert.deepEqual(registry.switchIdentity(instance, "board"), { action: "switched", key: "board" });
+  assert.equal(registry.metadata(instance).key, "board");
+  assert.equal(registry.focusIdentity("instance:a"), undefined);
+  assert.equal(registry.focusIdentity("board").window, instance);
+
+  assert.deepEqual(registry.switchInstance(story, "a"), { action: "switched", instanceId: "a" });
+  assert.equal(registry.metadata(story).key, "instance:a");
+  assert.equal(registry.focusIdentity("story"), undefined);
+  registry.register(board, { kind: "simple-window", key: "story" });
+  assert.equal(registry.focusIdentity("story").window, board);
+});
+
 test("switch rebinds an unowned instance and close releases ownership", () => {
   const registry = createControlPlaneWindowRegistry();
   const first = fakeWindow();
@@ -67,6 +107,9 @@ test("switch rejects unregistered and non-instance sender windows", () => {
   registry.register(repository, { kind: "repository" });
   assert.deepEqual(registry.switchInstance(unregistered, "a"), { action: "error", code: "not-instance-window" });
   assert.deepEqual(registry.switchInstance(repository, "a"), { action: "error", code: "not-instance-window" });
+  assert.deepEqual(registry.switchIdentity(repository, "story"), { action: "error", code: "not-simple-window" });
+  assert.deepEqual(registry.switchIdentity(unregistered, "story"), { action: "error", code: "not-simple-window" });
+  assert.deepEqual(registry.switchIdentity(unregistered, "bad/id"), { action: "error", code: "invalid-identity-key" });
 });
 
 test("explicit shutdown closes and releases every registered child window", () => {
@@ -80,4 +123,15 @@ test("explicit shutdown closes and releases every registered child window", () =
   assert.equal(detail.closed, 1);
   assert.equal(registry.windows().length, 0);
   assert.equal(registry.focusInstance("a"), undefined);
+});
+
+test("closing a static identity releases it for a later owner", () => {
+  const registry = createControlPlaneWindowRegistry();
+  const first = fakeWindow();
+  const second = fakeWindow();
+  registry.register(first, { kind: "simple-window", key: "ai" });
+  first.close();
+  assert.equal(registry.focusIdentity("ai"), undefined);
+  assert.equal(registry.register(second, { kind: "simple-window", key: "ai" }).action, "registered");
+  assert.equal(registry.focusIdentity("ai").window, second);
 });

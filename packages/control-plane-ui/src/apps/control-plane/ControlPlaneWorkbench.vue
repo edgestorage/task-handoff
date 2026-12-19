@@ -6,6 +6,7 @@
   >
     <ContextMenu>
       <ContextMenuTrigger as-child :disabled="standaloneMode">
+    <template v-if="!standaloneMode">
     <header class="control-plane-topbar" @dblclick="controlWindow('toggle-maximize')">
       <div class="topbar-left">
         <div
@@ -180,8 +181,6 @@
             </DropdownMenuContent>
           </DropdownMenu>
         </div>
-        <span v-if="standaloneMode && sessionPreviewExpanded && !hasSessionSplit" class="instance-detail-titlebar-divider" aria-hidden="true" />
-        <div v-if="standaloneMode" id="instance-detail-titlebar-tabs" class="instance-detail-titlebar-tabs" />
       </div>
       <div v-if="!standaloneMode" ref="workbenchActions" class="control-plane-actions" @dblclick.stop>
         <TooltipProvider v-if="updateIndicatorVisible" :delay-duration="120">
@@ -371,6 +370,188 @@
       @open-story="openActionInboxStory"
       @open-story-session="openActionInboxStoryDecisionSession"
     />
+    </template>
+    <SimpleWindowTitlebar
+      v-else
+      :views="workbenchViewOptions"
+      :current-view="workbenchView"
+      :show-custom-window-controls="showCustomWindowControls"
+      :show-native-window-control-space="showNativeWindowControlSpace"
+      :show-windows-native-window-control-space="showWindowsNativeWindowControlSpace"
+      :show-tabs-divider="standaloneTabsDividerVisible"
+      @window-action="controlWindow"
+      @select-view="setWorkbenchView"
+    >
+      <template #context>
+        <div v-if="storyMode || agentMode" class="control-plane-title control-plane-instance-switcher-shell">
+          <DropdownMenu :open="nodeFilterOpen" @update:open="nodeFilterOpen = $event">
+            <DropdownMenuTrigger as-child>
+              <button
+                type="button"
+                class="control-plane-instance-switcher"
+                :aria-label="t('navigation.nodes')"
+                @dblclick.stop
+              >
+                <span class="control-plane-instance-switcher-title">
+                  <strong>{{ nodeFilterTitle }}</strong>
+                  <ChevronDown class="control-plane-instance-switcher-chevron" :size="16" aria-hidden="true" />
+                </span>
+              </button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent class="control-plane-node-filter-menu" align="start" :collision-padding="12" :side-offset="8">
+              <ScrollArea
+                class="control-plane-node-filter-menu-scroll"
+                :horizontal="false"
+                :style="{ '--node-filter-menu-items': String(nodeFilterOptions.length + 1) }"
+              >
+                <div class="control-plane-node-filter-menu-list">
+                  <DropdownMenuItem
+                    class="control-plane-node-filter-menu-item control-plane-node-filter-menu-all"
+                    :class="{ selected: nodeFilter.kind === 'all' }"
+                    :aria-current="nodeFilter.kind === 'all' ? 'true' : undefined"
+                    @select="selectAllNodes"
+                  >
+                    <span class="status-dot" />
+                    <span class="control-plane-node-filter-menu-copy">
+                      <strong>{{ t("instances.board.allNodes") }}</strong>
+                    </span>
+                    <Check v-if="nodeFilter.kind === 'all'" class="control-plane-node-filter-menu-check" aria-hidden="true" />
+                  </DropdownMenuItem>
+                  <div
+                    v-for="node in nodeFilterOptions"
+                    :key="node.id"
+                    class="control-plane-node-filter-menu-item"
+                    :class="{ selected: nodeIsSelected(nodeFilter, node.id) }"
+                  >
+                    <button
+                      type="button"
+                      class="control-plane-node-filter-menu-main"
+                      :aria-current="nodeIsSelected(nodeFilter, node.id) ? 'true' : undefined"
+                      @click="selectNodeFilter(node.id, $event)"
+                    >
+                      <span class="status-dot" :data-state="visibleNodeLoadState(node.id) === 'paused' ? 'paused' : node.status" />
+                      <span class="control-plane-node-filter-menu-copy">
+                        <strong>{{ node.name }}</strong>
+                      </span>
+                    </button>
+                    <span v-if="visibleNodeLoadState(node.id) === 'paused'" class="control-plane-node-filter-menu-load" data-state="paused">
+                      <Pause :size="13" aria-hidden="true" />
+                      <span>{{ nodeLoadLabel.paused }}</span>
+                    </span>
+                    <span v-else-if="visibleNodeLoadState(node.id) === 'loading'" class="control-plane-node-filter-menu-load">
+                      <LoaderCircle class="control-plane-node-filter-menu-spin" :size="13" aria-hidden="true" />
+                      <span>{{ nodeLoadLabel.loading }}</span>
+                    </span>
+                    <button
+                      v-else-if="visibleNodeLoadState(node.id) === 'unavailable'"
+                      type="button"
+                      class="control-plane-node-filter-menu-load control-plane-node-filter-menu-retry"
+                      data-state="warning"
+                      :title="nodeLoadRetryTitle(node.name)"
+                      :aria-label="nodeLoadRetryTitle(node.name)"
+                      :disabled="reloadingNodeIds.has(node.id)"
+                      @click.stop="reloadNodeCatalog(node.id)"
+                    >
+                      <LoaderCircle v-if="reloadingNodeIds.has(node.id)" class="control-plane-node-filter-menu-spin" :size="13" aria-hidden="true" />
+                      <CircleAlert v-else :size="13" aria-hidden="true" />
+                      <span>{{ nodeLoadLabel.unavailable }}</span>
+                      <RefreshCw v-if="!reloadingNodeIds.has(node.id)" :size="12" aria-hidden="true" />
+                    </button>
+                    <Checkbox
+                      class="control-plane-node-filter-menu-checkbox"
+                      :aria-label="node.name"
+                      :model-value="nodeIsSelected(nodeFilter, node.id)"
+                      @update:model-value="toggleNodeFilter(node.id, $event === true)"
+                    />
+                  </div>
+                </div>
+              </ScrollArea>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </div>
+        <div v-else class="control-plane-title control-plane-instance-switcher-shell">
+          <DropdownMenu :open="instanceSwitcherOpen" @update:open="updateInstanceSwitcherOpen">
+            <DropdownMenuTrigger as-child>
+              <button
+                ref="instanceSwitcherElement"
+                type="button"
+                class="control-plane-instance-switcher"
+                :data-overflow="instanceSwitcherOverflow ? 'true' : undefined"
+                :aria-label="t('instances.list.switchInstance')"
+                @dblclick.stop
+              >
+              <span ref="instanceSwitcherTitleElement" class="control-plane-instance-switcher-title">
+                <span v-if="standaloneMode" class="control-plane-instance-switcher-icon" aria-hidden="true">
+                  <Laptop v-if="topbarRuntimeType === 'local'" :size="14" />
+                  <Container v-else-if="topbarRuntimeType === 'docker'" :size="14" />
+                  <Boxes v-else :size="14" />
+                </span>
+                <strong>{{ topbarTitle }}</strong>
+                <small v-if="topbarNodeName" class="control-plane-instance-node-name" :title="topbarNodeName">· {{ topbarNodeName }}</small>
+                <ChevronDown class="control-plane-instance-switcher-chevron" :size="16" aria-hidden="true" />
+              </span>
+              </button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent class="control-plane-instance-menu" align="start" :collision-padding="12" :side-offset="8">
+            <ScrollArea
+              class="control-plane-instance-menu-scroll"
+              :horizontal="false"
+              :style="{ '--instance-menu-rows': String(Math.max(switcherInstances.length, 1)), '--instance-menu-groups': String(switcherMenuGroupCount), '--instance-menu-row-height': switcherGroupedByNode ? 'var(--instance-menu-row-height-compact)' : undefined }"
+            >
+              <div class="control-plane-instance-menu-list">
+                <template v-for="group in switcherInstanceGroups" :key="group.key">
+                  <DropdownMenuLabel v-if="switcherGroupedByNode" class="control-plane-instance-menu-group">
+                    {{ group.label }}
+                  </DropdownMenuLabel>
+                  <DropdownMenuItem
+                    v-for="instance in group.instances"
+                    :key="instance.id"
+                    class="control-plane-instance-menu-item"
+                    :class="{ selected: instance.id === selectedInstanceId }"
+                    :aria-current="instance.id === selectedInstanceId ? 'true' : undefined"
+                    @select="selectInstance(instance.id)"
+                  >
+                    <span class="status-dot" :data-state="instance.connectionStatus" />
+                    <span class="control-plane-instance-menu-copy">
+                      <strong>{{ switcherInstanceName(instance) }}</strong>
+                      <small v-if="!switcherGroupedByNode">{{ switcherNodeName(instance) }}</small>
+                    </span>
+                    <Check v-if="instance.id === selectedInstanceId" class="control-plane-instance-menu-check" aria-hidden="true" />
+                  </DropdownMenuItem>
+                </template>
+                <DropdownMenuLabel v-if="!switcherInstances.length" class="control-plane-instance-menu-empty">
+                  {{ t("instances.list.noMatches") }}
+                </DropdownMenuLabel>
+              </div>
+            </ScrollArea>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </div>
+      </template>
+      <template #actions>
+        <TooltipProvider v-if="storyMode" :delay-duration="120">
+          <Tooltip>
+            <TooltipTrigger as-child>
+              <span class="story-resource-toggle-trigger">
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  class="control-plane-icon-button story-resource-toggle"
+                  :class="{ active: storyResourceSidebar.visible.value }"
+                  :disabled="!storyResourceTargetAiSessionId"
+                  :aria-label="t(storyResourceSidebar.visible.value ? 'stories.resources.collapse' : 'stories.resources.expand')"
+                  :aria-pressed="storyResourceSidebar.visible.value"
+                  @click="storyResourceSidebar.visible.value = !storyResourceSidebar.visible.value"
+                >
+                  <PanelRight :size="16" stroke-width="1.8" />
+                </Button>
+              </span>
+            </TooltipTrigger>
+            <TooltipContent side="bottom" :side-offset="8">{{ t(storyResourceSidebar.visible.value ? "stories.resources.collapse" : "stories.resources.expand") }}</TooltipContent>
+          </Tooltip>
+        </TooltipProvider>
+      </template>
+    </SimpleWindowTitlebar>
       </ContextMenuTrigger>
       <WorkbenchLayoutContextMenu
         :instance-sidebar-visible="instancesSidebarVisible"
@@ -434,7 +615,7 @@
       />
 
       <InstanceBoardView
-        v-if="!standaloneMode && boardMode && !settingsMode"
+        v-if="boardMode && !settingsMode"
         v-model:app-filter="boardBulkAppFilter"
         v-model:filter="boardFilter"
         v-model:group-by-node="groupInstancesByNode"
@@ -482,7 +663,7 @@
       />
 
       <div
-        v-if="!standaloneMode && storyMode && !settingsMode"
+        v-if="storyMode && !settingsMode"
         ref="storyResourceLayoutElement"
         class="story-resource-layout"
         :class="{ 'sidebar-visible': storyResourceSidebar.visible.value, 'overlay-mode': storyResourceOverlay, 'layout-animating': storyResourceLayoutAnimating, resizing: storyResourceResizing, 'context-changing': storyResourceContextChanging }"
@@ -535,6 +716,7 @@
         <Transition name="story-resource-scrim" :css="!storyResourceContextChanging">
           <button v-if="storyResourceSidebar.visible.value && storyResourceOverlay" type="button" class="story-resource-scrim" :aria-label="t('stories.resources.collapse')" @click="closeStoryResourceOverlay" />
         </Transition>
+        <template v-if="!standaloneMode">
         <Transition name="story-resource-panel" :css="!storyResourceContextChanging">
           <StoryResourceSidebar
             v-if="storyResourceSidebar.visible.value"
@@ -569,10 +751,45 @@
             @open-repository="openStoryRepositoryResource"
           />
         </Transition>
+        </template>
+        <StoryResourceSidebar
+          v-if="standaloneMode"
+          class="story-resource-panel"
+          header-target="#instance-detail-titlebar-tabs"
+          :panel-hidden="!storyResourceSidebar.visible.value"
+          :resources="storyResourceSidebar.resources.value"
+          :can-interact-remote-desktop="canInteractRemoteDesktop"
+          :active-key="storyResourceSidebar.activeKey.value"
+          :instances="boardInstancesWithAiSessions"
+          :th-mini-apps="thMiniAppCatalog.apps(storyResourceTargetInstanceId)"
+          :target-instance="storyResourceTargetInstance"
+          :target-ai-session-id="storyResourceTargetAiSessionId"
+          :favorite-owner-id="authSession.data.value?.user?.id"
+          :launching="storyResourceLaunching"
+          :closing-key="storyResourceClosingKey"
+          :node-local-folders-by-node-id="nodeLocalFoldersByNodeId"
+          :pending-keys="[...storyResourceSidebar.pendingSideChatKeys()]"
+          :rename-resource="renameStoryResource"
+          @select="storyResourceSidebar.activeKey.value = $event"
+          @close="closeStoryResource"
+          @collapse="storyResourceSidebar.visible.value = false"
+          @open-remote-desktop="(instanceId, sessionId) => routeStoryRemoteDesktop({ instanceId, sessionId })"
+          @reorder="storyResourceSidebar.reorder"
+          @launch-app="launchStoryResourceApp"
+          @open-th-mini-app="openStoryThMiniAppResource"
+          @open-th-mini-apps="openStoryThMiniAppsResource"
+          @open-browser="openStoryEmbeddedBrowser"
+          @open-browser-target="openBrowserTarget"
+          @open-app-session="openMentionAppSession"
+          @select-ai-session="selectAiSessionTarget"
+          @create-side-chat="createStorySideChat"
+          @focus-app-session="(instanceId, sessionId) => storyResourceSidebar.focusApp(instanceId, sessionId)"
+          @open-repository="openStoryRepositoryResource"
+        />
       </div>
 
       <AiSessionBoardView
-        v-if="!standaloneMode && aiBoardMode && !settingsMode"
+        v-if="aiBoardMode && !settingsMode"
         v-model:filter="aiBoardFilter"
         :approval-busy-key="aiApprovalBusyKey"
         :error="board.error.value ? errorText(board.error.value) : ''"
@@ -589,7 +806,7 @@
         @select-instance="selectInstance"
       />
 
-      <AgentView v-if="!standaloneMode && agentMode && !settingsMode" :node-filter="nodeFilter" />
+      <AgentView v-if="agentMode && !settingsMode" :node-filter="nodeFilter" />
 
       <SettingsModal
         v-if="!standaloneMode && settingsMode"
@@ -617,6 +834,15 @@
         :instance-display-name="instanceDisplayName"
         @select-instance="selectInstance"
         @new-instance="newInstanceOpen = true"
+      />
+
+      <InstanceSelectionEmpty
+        v-else-if="standaloneHomeSelectionVisible"
+        :instances="sortedInstances"
+        :loading="board.isLoading.value"
+        :instance-display-name="instanceDisplayName"
+        :show-new-instance="false"
+        @select-instance="selectInstance"
       />
 
       <InstanceDetail
@@ -671,7 +897,7 @@
         :ordered-session-tabs="orderedSessionTabs"
         :session-tabs="sessionTabs"
         :stopping-session-id="stoppingSessionId"
-        :session-toolbar-target="standaloneMode && sessionPreviewExpanded && !hasSessionSplit ? '#instance-detail-titlebar-tabs' : undefined"
+        :session-toolbar-target="standaloneMode && instanceViewMode && sessionPreviewExpanded && !hasSessionSplit ? '#instance-detail-titlebar-tabs' : undefined"
         @close-all-sessions="confirmCloseAllInstanceSessions"
         @copy-registration="copyRegistration"
         @instance-context-menu-command="handleInstanceContextMenuCommand"
@@ -713,7 +939,7 @@
         @close-browser-page="closeCombinedBrowserPage"
       />
       <RemoteDesktopSurfaceLayer
-        :active-instance-id="storyMode || settingsMode || agentMode || boardMode ? '' : activeInstanceId"
+        :active-instance-id="remoteDesktopLayerActiveInstanceId"
         :can-interact="canInteractRemoteDesktop"
         :can-manage="canManageRemoteDesktop"
         :instance-capabilities="remoteDesktopSurfaceCapabilities"
@@ -839,7 +1065,7 @@ import { useQueries, useQueryClient } from "@tanstack/vue-query";
 import { useEventListener } from "@vueuse/core";
 import { ArrowLeft, BookOpen, Bot, Boxes, Check, ChevronDown, CircleAlert, CircleHelp, ClipboardCheck, Container, Download, Globe, House, Laptop, LayoutGrid, LoaderCircle, LogOut, Maximize2, Minus, PanelRight, Pause, RefreshCw, Search, Settings, UserRound, X } from "@lucide/vue";
 import "@xterm/xterm/css/xterm.css";
-import { cancelStoryDecision, checkInstanceAppUpdate, controlPlaneQueryKeys, createAiSessionSideChat, decideNodeControlPlaneTrust, decideStoryDecision, deleteAiSessionSideChat, fetchInstanceBoardPayload, getInstanceAppManagement, getInstanceResourceMetrics, installInstanceApp, instanceBoardQueryOptions, launchAppSession, listAiSessionSideChats, listNodeControlPlaneTrust, logoutControlPlane, nodeLocalFoldersQueryOptions, renameAppSession, resolveAiSessionApproval, saveEnvironmentTemplate, sendAiSessionMessage, stopAppSession, uninstallInstanceApp, updateControlledInstance, updateInstanceApp, useAuthSessionQuery, useCloudAccountNodesQuery, useControlPlaneAiSessionsQuery, useControlPlaneAppSessionsQuery, useControlPlaneSettingsQuery, useControlPlaneStatusQuery, useCurrentAccessQuery, useInstanceBoardQuery, useInstanceDirectoryQuery, useModelsQuery, useNodesQuery } from "../../api/queries";
+import { cancelStoryDecision, checkInstanceAppUpdate, controlPlaneAiSessionsQueryOptions, controlPlaneAppSessionsQueryOptions, controlPlaneQueryKeys, createAiSessionSideChat, decideNodeControlPlaneTrust, decideStoryDecision, deleteAiSessionSideChat, fetchInstanceBoardPayload, getInstanceAppManagement, getInstanceResourceMetrics, installInstanceApp, instanceBoardQueryOptions, launchAppSession, listAiSessionSideChats, listNodeControlPlaneTrust, logoutControlPlane, nodeLocalFoldersQueryOptions, renameAppSession, resolveAiSessionApproval, saveEnvironmentTemplate, sendAiSessionMessage, stopAppSession, uninstallInstanceApp, updateControlledInstance, updateInstanceApp, useAuthSessionQuery, useCloudAccountNodesQuery, useControlPlaneAiSessionsQuery, useControlPlaneAppSessionsQuery, useControlPlaneSettingsQuery, useControlPlaneStatusQuery, useCurrentAccessQuery, useInstanceBoardQuery, useInstanceDirectoryQuery, useModelsQuery, useNodesQuery } from "../../api/queries";
 import { clearThMiniAppFrontendCache } from "./instance-detail/thMiniAppFrontendRuntime.ts";
 import { useThMiniAppWidgetStore } from "./instance-detail/useThMiniAppWidgetStore.ts";
 import { sharedControlPlaneClient } from "../../api/sharedClient";
@@ -942,9 +1168,11 @@ import { useThMiniAppCatalog } from "./useThMiniAppCatalog";
 import { showDelayedControlPlaneLoadingToast, useControlPlaneToasts } from "./useControlPlaneToasts";
 import { useImagePullProgress } from "./useImagePullProgress";
 import { useGitProvisioningProgress } from "./useGitProvisioningProgress";
-import { buildInstanceDetailPath, openInstanceDetailWindow, switchDesktopInstanceDetailWindow } from "./instance-detail/instanceDetailWindow";
+import { openInstanceDetailWindow, switchDesktopSimpleWindow, type SimpleWindowResult } from "./instance-detail/instanceDetailWindow";
 import { consumeInstanceDetailSelection, instanceDetailSelectionStorageKey, persistInstanceDetailSelection, type InstanceDetailSelection } from "./instance-detail/instanceDetailSelection";
 import { createWebInstanceWindowCoordinator } from "./instance-detail/instanceWindowCoordinator";
+import { identityKeyForView, instanceIdForIdentityKey, instanceIdentityKey, parseSimpleWindowIdentityKey, simpleWindowPath, type SimpleWindowIdentityKey, type WorkbenchView } from "./simple-window/simpleWindowIdentity";
+import SimpleWindowTitlebar from "./simple-window/SimpleWindowTitlebar.vue";
 import { canUseNativeProjectFolderPicker } from "./nodePath";
 import { canUseDesktopThMiniAppDebug, listDesktopBrowserTabs, onDesktopWorkbenchSearchOpen, openDesktopExternalUrl } from "../../lib/desktopBridge";
 import WorkbenchLayoutContextMenu from "./shared/WorkbenchLayoutContextMenu.vue";
@@ -961,6 +1189,8 @@ type DesktopBridge = {
   openControlPlaneWindow?: (url: string) => Promise<{ ok: boolean }>;
   openInstanceDetailWindow?: (instanceId: string) => Promise<{ ok: boolean; action?: string; code?: string }>;
   switchInstanceDetailWindow?: (instanceId: string) => Promise<{ ok: boolean; action?: "switched" | "focused" | "error"; code?: string }>;
+  openSimpleWindow?: (key: string) => Promise<SimpleWindowResult>;
+  switchSimpleWindow?: (key: string) => Promise<SimpleWindowResult>;
   onOpenSettings?: (listener: () => void) => () => void;
   onBrowserNewTab?: (listener: (input: { instanceId?: string; url?: string; title?: string; creationRef?: string; requesterSessionRef?: string }) => void) => () => void;
   ensureBrowserAgentControl?: (instanceId: string) => Promise<{ ok: boolean; code?: string; sourceRef?: string; ready?: boolean }>;
@@ -974,13 +1204,27 @@ type DesktopBridge = {
 const props = withDefaults(defineProps<{
   mode?: "workbench" | "standalone";
   initialInstanceId?: string;
+  initialView?: WorkbenchView;
+  initialWindowKey?: string;
 }>(), {
   mode: "workbench",
   initialInstanceId: "",
+  initialView: "instance",
+  initialWindowKey: "",
 });
 const standaloneMode = computed(() => props.mode === "standalone");
 const { headerDensity } = useWorkbenchLayoutPreferences();
-const standaloneInstanceId = ref(props.initialInstanceId);
+function initialStandaloneWindowKey(): SimpleWindowIdentityKey | "" {
+  if (!standaloneMode.value) return "";
+  const parsed = parseSimpleWindowIdentityKey(props.initialWindowKey);
+  if (parsed) return parsed;
+  const instanceId = props.initialInstanceId.trim();
+  return instanceId && !instanceId.includes("/") ? instanceIdentityKey(instanceId) : "";
+}
+const initialWindowKey = initialStandaloneWindowKey();
+const standaloneWindowKey = ref<SimpleWindowIdentityKey | "">(initialWindowKey);
+const workbenchView = ref<WorkbenchView>(props.initialView);
+const standaloneInstanceId = ref(initialWindowKey ? instanceIdForIdentityKey(initialWindowKey) : props.initialInstanceId);
 const pendingInstanceDetailSelection = ref<InstanceDetailSelection | undefined>(standaloneMode.value && props.initialInstanceId
   ? consumeInstanceDetailSelection(props.initialInstanceId)
   : undefined);
@@ -1015,7 +1259,6 @@ function observeInstanceSwitcherOverflow() {
 }
 
 type BoardSize = "small" | "medium" | "large";
-type WorkbenchView = "instance" | "board" | "ai" | "story" | "agent";
 const BOARD_SIZE_STORAGE_KEY = "task-handoff.control-plane.board-size";
 const BOARD_INTERACTIVE_STORAGE_KEY = "task-handoff.control-plane.board-interactive";
 const MAIN_SESSION_PREVIEW_EXPANDED_STORAGE_KEY = "task-handoff.control-plane.session-preview-expanded";
@@ -1055,7 +1298,7 @@ const CLOUD_DEVICE_TRUST_AUTO_APPROVE_ENV = "TASK_HANDOFF_CLOUD_DEVICE_TRUST_AUT
 const cloudDeviceTrustAutoApproveWarning = computed(() => controlPlane.data.value?.securityWarnings?.some(
   (warning) => warning.code === ControlPlaneSecurityWarningCode.CloudDeviceTrustAutoApprove,
 ) === true);
-const sessionQueryInstanceId = computed(() => standaloneMode.value ? standaloneInstanceId.value : "");
+const sessionQueryInstanceId = computed(() => standaloneMode.value && workbenchView.value === "instance" ? standaloneInstanceId.value : "");
 const sessionQueriesEnabled = computed(() => !standaloneMode.value || standaloneOwnershipReady.value);
 const board = useInstanceBoardQuery(sessionQueryInstanceId, sessionQueriesEnabled);
 const instanceDirectoryEventsAuthoritative = ref(false);
@@ -1068,12 +1311,58 @@ const instanceDirectoryComplete = computed(() => {
 const instanceDirectory = useInstanceDirectoryQuery(standaloneMode, instanceDirectoryEventsAuthoritative);
 const controlPlaneAiSessions = useControlPlaneAiSessionsQuery(sessionQueryInstanceId, sessionQueriesEnabled);
 const controlPlaneAppSessions = useControlPlaneAppSessionsQuery(sessionQueryInstanceId, sessionQueriesEnabled);
+const scopeSnapshotReady = ref(!standaloneMode.value);
+let scopeSnapshotGeneration = 0;
+
+async function recoverScopeSnapshot(scope: string, generation: number) {
+  try {
+    await Promise.allSettled([
+      queryClient.fetchQuery({
+        ...instanceBoardQueryOptions(scope),
+        queryKey: controlPlaneQueryKeys.scopedInstanceBoard(scope),
+        staleTime: 0,
+      }),
+      queryClient.fetchQuery({
+        ...controlPlaneAiSessionsQueryOptions(scope),
+        queryKey: controlPlaneQueryKeys.aiSessions(scope),
+        staleTime: 0,
+      }),
+      queryClient.fetchQuery({
+        ...controlPlaneAppSessionsQueryOptions(scope),
+        queryKey: controlPlaneQueryKeys.appSessions(scope),
+        staleTime: 0,
+      }),
+    ]);
+  } finally {
+    if (generation === scopeSnapshotGeneration && sessionQueriesEnabled.value && scope === sessionQueryInstanceId.value) {
+      scopeSnapshotReady.value = true;
+    }
+  }
+}
+
+watch([sessionQueriesEnabled, sessionQueryInstanceId], ([enabled, scope], previous) => {
+  if (!standaloneMode.value) {
+    scopeSnapshotReady.value = true;
+    return;
+  }
+  const generation = ++scopeSnapshotGeneration;
+  scopeSnapshotReady.value = false;
+  if (!enabled) return;
+  const previousScope = previous?.[1] ?? "";
+  if (scope !== previousScope) {
+    void queryClient.cancelQueries({ queryKey: controlPlaneQueryKeys.scopedInstanceBoard(previousScope), exact: true });
+    void queryClient.cancelQueries({ queryKey: controlPlaneQueryKeys.aiSessions(previousScope), exact: true });
+    void queryClient.cancelQueries({ queryKey: controlPlaneQueryKeys.appSessions(previousScope), exact: true });
+  }
+  void recoverScopeSnapshot(scope, generation);
+}, { immediate: true, flush: "sync" });
 // HTTP owns the initial authoritative snapshot. Opening the session stream
 // before both initial queries settle makes every hello descriptor race an
 // empty cache and issue a redundant per-instance recovery request.
 const sessionEventsEnabled = computed(() => sessionQueriesEnabled.value
   && !controlPlaneAiSessions.isPending.value
-  && !controlPlaneAppSessions.isPending.value);
+  && !controlPlaneAppSessions.isPending.value
+  && scopeSnapshotReady.value);
 // The standalone switcher uses the compact instance directory, so resolve node labels from the shared node directory.
 const nodes = useNodesQuery();
 let authorizationCacheEpoch = "";
@@ -1089,7 +1378,8 @@ watch(() => currentAccessEpoch(currentAccess.data.value), (epoch) => {
   });
 }, { immediate: true });
 const standaloneBoardPending = computed(() => standaloneMode.value
-  && !(board.data.value || []).some((instance) => instance.id === standaloneInstanceId.value)
+  && Boolean(sessionQueryInstanceId.value)
+  && !(board.data.value || []).some((instance) => instance.id === sessionQueryInstanceId.value)
   && board.nodeStates.value.some((state) => state.resource === "instances" && (state.phase === "uninitialized" || state.phase === "loading")));
 const workbenchLoadingOverlayVisible = computed(() => initialWorkbenchLoadingVisible.value
   || (standaloneMode.value && instanceSwitchLoadingVisible.value));
@@ -1108,7 +1398,6 @@ watch(
   { flush: "post", immediate: true },
 );
 
-const workbenchView = ref<WorkbenchView>("instance");
 const workbenchViewOptions = computed<Array<{ value: WorkbenchView; label: string; icon: typeof LayoutGrid }>>(() => [
   { value: "instance", label: t("navigation.home"), icon: House },
   { value: "story", label: t("navigation.story"), icon: BookOpen },
@@ -1127,11 +1416,14 @@ const workbenchViewSwitcherStyle = computed<Record<string, string>>(() => {
     "--workbench-view-active-offset": activeIndex === 0 ? "0px" : `calc(100% / ${count} * ${activeIndex})`,
   };
 });
+const currentWorkbenchViewOption = computed(() => workbenchViewOptions.value.find((option) => option.value === workbenchView.value) || workbenchViewOptions.value[0]);
 const instanceViewMode = computed(() => workbenchView.value === "instance");
 const boardMode = computed(() => workbenchView.value === "board");
 const aiBoardMode = computed(() => workbenchView.value === "ai");
 const storyMode = computed(() => workbenchView.value === "story");
 const agentMode = computed(() => workbenchView.value === "agent");
+const standaloneTabsDividerVisible = computed(() => standaloneMode.value && (storyMode.value
+  || (instanceViewMode.value && sessionPreviewExpanded.value && !hasSessionSplit)));
 // Story lists load per node; the node menu reflects which nodes are still answering.
 const storyCatalog = useStoryCatalog(storyMode);
 // Agent 视图的节点作用域取自它自己的权威目录；视图未打开时不发请求。
@@ -1359,10 +1651,11 @@ const userMenuLabel = computed(() => authSession.data.value?.user?.displayName
 const stopDesktopOpenSettings = desktopBridge?.onOpenSettings?.(() => {
   if (!standaloneMode.value) openSettings();
 });
-const webWindowCoordinator = standaloneMode.value && !desktopBridge?.switchInstanceDetailWindow
+const hasDesktopWindowSwitch = Boolean(desktopBridge?.switchSimpleWindow || desktopBridge?.switchInstanceDetailWindow);
+const webWindowCoordinator = standaloneMode.value && !hasDesktopWindowSwitch
   ? createWebInstanceWindowCoordinator({
-      onOwnershipLost: (instanceId) => {
-        if (standaloneInstanceId.value !== instanceId) return;
+      onOwnershipLost: (identityKey) => {
+        if (standaloneWindowKey.value !== identityKey) return;
         standaloneOwnershipResolved.value = true;
         standaloneOwnershipReady.value = false;
         standaloneOwnershipConflict.value = true;
@@ -1539,6 +1832,7 @@ const thctlConnectionInstances = computed(() => thctlConnectionInstancesForMode(
   boardInstancesWithAiSessions.value,
   standaloneMode.value,
   standaloneInstanceId.value,
+  workbenchView.value,
 ));
 const thctlConnections = useThctlInstanceConnections(() => thctlConnectionInstances.value);
 provide(thctlInstanceConnectionsContextKey, thctlConnections);
@@ -2034,7 +2328,7 @@ const selectedInstancePending = computed(() => !standaloneMode.value
   && !instanceDirectoryComplete.value);
 const nodeLocalFolderNodeIds = ref<string[]>([]);
 watch([sortedInstances, activeInstanceId], ([instances]) => {
-  const visibleInstances = standaloneMode.value && activeInstance.value ? [activeInstance.value] : instances;
+  const visibleInstances = standaloneMode.value && instanceViewMode.value && activeInstance.value ? [activeInstance.value] : instances;
   const next = [...new Set(visibleInstances.map((instance) => instance.nodeId).filter(Boolean))].sort();
   if (next.length === nodeLocalFolderNodeIds.value.length
     && next.every((nodeId, index) => nodeId === nodeLocalFolderNodeIds.value[index])) return;
@@ -2054,17 +2348,30 @@ const activeProjectFolderChooser = computed(() => {
 });
 const standaloneDetailError = computed(() => {
   if (!standaloneMode.value) return "";
-  if (!standaloneInstanceId.value) return t("instances.window.invalidRoute");
+  if (!standaloneWindowKey.value) return t("instances.window.invalidRoute");
   if (standaloneOwnershipConflict.value) return t("instances.window.alreadyOpen");
+  if (!instanceViewMode.value) return "";
+  if (!standaloneInstanceId.value) return "";
   if (standaloneBoardPending.value) return "";
   if (standaloneOwnershipResolved.value && !activeInstance.value) return t("instances.window.instanceUnavailable");
   return "";
 });
+const standaloneHomeSelectionVisible = computed(() => standaloneMode.value
+  && instanceViewMode.value
+  && !settingsMode.value
+  && standaloneOwnershipResolved.value
+  && Boolean(standaloneWindowKey.value)
+  && !standaloneOwnershipConflict.value
+  && !standaloneInstanceId.value
+  && !activeInstanceWithAiSessions.value
+  && !board.error.value);
 const resourceMetricsByInstanceId = reactive<Record<string, InstanceResourceMetrics>>({});
 const resourceMetricsErrorByInstanceId = reactive<Record<string, string>>({});
 const activeInstanceResourceMetrics = computed(() => activeInstance.value?.runtime?.type === "docker" ? resourceMetricsByInstanceId[activeInstance.value.id] : undefined);
 const activeInstanceResourceMetricsError = computed(() => activeInstance.value?.runtime?.type === "docker" ? resourceMetricsErrorByInstanceId[activeInstance.value.id] : undefined);
-const resourceMetricEventInstanceIds = computed(() => activeInstance.value?.runtime?.type === "docker" ? [activeInstance.value.id] : []);
+const resourceMetricEventInstanceIds = computed(() => instanceViewMode.value && activeInstance.value?.runtime?.type === "docker"
+  ? [activeInstance.value.id]
+  : []);
 const boardSizeOptions = computed<Array<{ value: BoardSize; label: string }>>(() => [
   { value: "small", label: t("instances.board.small") },
   { value: "medium", label: t("instances.board.medium") },
@@ -2141,6 +2448,9 @@ const topbarTitle = computed(() => {
     const selectedDetail = !standaloneMode.value || activeInstance.value?.id === standaloneInstanceId.value
       ? activeInstance.value
       : undefined;
+    if (standaloneMode.value && !standaloneInstanceId.value) {
+      return instanceViewMode.value ? t("navigation.home") : t("instances.list.switchInstance");
+    }
     return selectedDetail?.name || standaloneDirectoryInstance.value?.name || t("navigation.controlPlane");
   }
   return t("navigation.settings");
@@ -2313,16 +2623,16 @@ const {
 });
 async function launchBoardSelectedApp(instance: InstanceBoardItem, appId: string, cwdFolderId?: string, options?: Record<string, unknown>) {
   if (thMiniAppCatalog.app(instance.id, appId)) {
-    await selectInstance(instance.id);
-    workbenchView.value = "instance";
+    const switched = await openInstanceViewFor(instance.id);
+    if (!switched) return;
     await nextTick();
   }
   await launchSelectedApp(instance, appId, cwdFolderId, options);
 }
 
 async function openBoardThMiniAppsCatalog(instance: InstanceBoardItem) {
-  await selectInstance(instance.id);
-  workbenchView.value = "instance";
+  const switched = await openInstanceViewFor(instance.id);
+  if (!switched) return;
   await nextTick();
   openThMiniAppsTab(instance.id);
 }
@@ -2396,7 +2706,10 @@ const combinedBrowserSurfaceState = computed(() => {
 });
 const browserLayerActiveInstanceId = computed(() => storyMode.value
   ? activeStoryBrowserResource.value?.instanceId || ""
-  : activeInstanceId.value);
+  : instanceViewMode.value && !settingsMode.value ? activeInstanceId.value : "");
+const remoteDesktopLayerActiveInstanceId = computed(() => instanceViewMode.value && !settingsMode.value
+  ? activeInstanceId.value
+  : "");
 
 function updateCombinedBrowserTab(instanceId: string, sessionKey: string, patch: { title?: string; url?: string; status?: string; faviconUrl?: string }) {
   const storyResource = storyResourceSidebar.allBrowserResources.value.find((resource) => (
@@ -2463,19 +2776,14 @@ async function openCombinedBrowserPage(instanceId: string, page: { key: string; 
     desktopBridge?.logBrowserDiagnostic?.({ message: `browser page opened new story resource=${storyResourceKey(resource).slice(0, 160)} page=${pageKey.slice(0, 160)}`, instanceId });
     return;
   }
+  const switched = await openInstanceViewFor(instanceId);
+  if (!switched) return;
   const sessionKey = openBrowserPageTab(instanceId, metadata);
   if (!sessionKey) {
     desktopBridge?.logBrowserDiagnostic?.({ message: `browser page open failed page=${pageKey.slice(0, 160)}`, instanceId });
     return;
   }
-  const instanceChanged = activeInstanceId.value !== instanceId;
-  if (instanceChanged) {
-    setActiveInstance(instanceId);
-  }
-  if (instanceChanged || workbenchView.value !== "instance") {
-    workbenchView.value = "instance";
-    await nextTick();
-  }
+  await nextTick();
   selectSession(sessionKey);
   if (sourceStory) storyResourceSidebar.removeBrowser(sourceStory);
   desktopBridge?.logBrowserDiagnostic?.({ message: `browser page opened instance sessionKey=${sessionKey.slice(0, 160)} page=${pageKey.slice(0, 160)}`, instanceId });
@@ -2547,10 +2855,11 @@ const stopDesktopBrowserNewTab = desktopBridge?.onBrowserNewTab?.(({ instanceId:
     }
   }
   if (settingsMode.value) closeSettings();
-  if (activeInstanceId.value !== instanceId) setActiveInstance(instanceId);
-  workbenchView.value = "instance";
-  openBrowserTab(instanceId, url, { title, creationRef });
-  desktopBridge?.logBrowserDiagnostic?.({ message: `popup browser tab created url=${url.slice(0, 200)}`, instanceId });
+  void openInstanceViewFor(instanceId).then((switched) => {
+    if (!switched) return;
+    openBrowserTab(instanceId, url, { title, creationRef });
+    desktopBridge?.logBrowserDiagnostic?.({ message: `popup browser tab created url=${url.slice(0, 200)}`, instanceId });
+  });
 });
 
 const browserAgentControlInstanceIds = computed(() => [...new Set(sortedInstances.value
@@ -2623,12 +2932,18 @@ const { disposeBoardTerminalPreviews, disposeHiddenBoardTerminalPreviews, mountB
 let connectingRefreshTimer: ReturnType<typeof setInterval> | undefined;
 const connectingRefreshLoads = new Set<string>();
 
+const standaloneDocumentTitle = computed(() => {
+  if (!standaloneMode.value) return "";
+  if (workbenchView.value === "instance") return topbarTitle.value;
+  return workbenchViewOptions.value.find((option) => option.value === workbenchView.value)?.label || topbarTitle.value;
+});
+
 watch(
-  [topbarTitle, standaloneInstanceId],
+  [standaloneDocumentTitle, standaloneWindowKey],
   () => {
     closeFloatingLayers();
     if (standaloneMode.value) {
-      document.title = `${topbarTitle.value} · TaskHandoff`;
+      document.title = `${standaloneDocumentTitle.value} · TaskHandoff`;
     }
   },
   { immediate: true },
@@ -2852,15 +3167,15 @@ const workbenchHistoryStatus = computed(() => {
   return result.hits.length ? "" : t("navigation.search.noHistoryResults");
 });
 
-function openWorkbenchHistoryHit(hit: ControlPlaneAiSessionHistorySearchResult["hits"][number]) {
+async function openWorkbenchHistoryHit(hit: ControlPlaneAiSessionHistorySearchResult["hits"][number]) {
   const instance = boardInstancesWithAiSessions.value.find((candidate) => candidate.id === hit.instanceId);
   if (!instance) {
     showToast(t("navigation.search.historyUnavailable"), errorToast);
     return;
   }
   settingsMode.value = false;
-  setActiveInstance(hit.instanceId);
-  workbenchView.value = "instance";
+  const switched = await openInstanceViewFor(hit.instanceId);
+  if (!switched) return;
   closeFloatingLayers();
   if (!hit.archived) selectAiSession(hit.instanceId, hit.sessionId);
   selectSession("ai-sessions");
@@ -2952,8 +3267,9 @@ const workbenchSearchGroups = computed<SearchGroup[]>(() => {
       if (storyMode.value && searchStoryView.value?.canStartSelectedStorySession()) {
         actions.push({ id: "new-session", title: newTitle, run: () => searchStoryView.value?.startSelectedStorySession() });
       } else if (!storyMode.value && instance?.connectionStatus === "online" && sessionTabs.value.some((tab) => tab.key === "ai-sessions") && aiSessionLaunchableAppsForInstance(instance, t).length) {
-        actions.push({ id: JSON.stringify(["new-session", instance.id]), title: newTitle, run: () => {
-          workbenchView.value = "instance";
+        actions.push({ id: JSON.stringify(["new-session", instance.id]), title: newTitle, run: async () => {
+          const switched = await openInstanceViewFor(instance.id);
+          if (!switched) return;
           selectSession("ai-sessions");
           newWorkbenchSessionRequest.value = { instanceId: instance.id };
         } });
@@ -3061,8 +3377,9 @@ onMounted(async () => {
   if (!standaloneMode.value) return;
   await nextTick();
   observeInstanceSwitcherOverflow();
-  if (!standaloneInstanceId.value) {
+  if (!standaloneWindowKey.value) {
     standaloneOwnershipResolved.value = true;
+    standaloneOwnershipReady.value = false;
     return;
   }
   if (!webWindowCoordinator) {
@@ -3070,7 +3387,7 @@ onMounted(async () => {
     standaloneOwnershipReady.value = true;
     return;
   }
-  const result = await webWindowCoordinator.claim(standaloneInstanceId.value);
+  const result = await webWindowCoordinator.claim(standaloneWindowKey.value);
   standaloneOwnershipResolved.value = true;
   standaloneOwnershipReady.value = result.action === "claimed";
   standaloneOwnershipConflict.value = result.action === "focused";
@@ -3356,10 +3673,120 @@ watch(
 );
 
 // Profile 运行会话的唯一权威入口：切换实例视图并聚焦该会话，不发起新的启动请求。
+async function switchDesktopWindowIdentity(key: SimpleWindowIdentityKey): Promise<SimpleWindowResult | undefined> {
+  if (desktopBridge?.switchSimpleWindow || desktopBridge?.switchInstanceDetailWindow) {
+    return switchDesktopSimpleWindow(key);
+  }
+  return undefined;
+}
+
+function applyStandaloneWindowRoute(view: WorkbenchView, key: SimpleWindowIdentityKey, instanceId = "") {
+  standaloneWindowKey.value = key;
+  workbenchView.value = view;
+  if (key === "home") standaloneInstanceId.value = "";
+  else if (instanceIdForIdentityKey(key)) standaloneInstanceId.value = instanceId || instanceIdForIdentityKey(key);
+  else if (instanceId) standaloneInstanceId.value = instanceId;
+  standaloneOwnershipResolved.value = true;
+  standaloneOwnershipReady.value = true;
+  standaloneOwnershipConflict.value = false;
+  const nextPath = simpleWindowPath(key);
+  if (`${window.location.pathname}${window.location.search}${window.location.hash}` !== nextPath) {
+    window.history.replaceState(null, "", nextPath);
+  }
+  void nextTick(observeInstanceSwitcherOverflow);
+}
+
+async function switchStandaloneWindow(params: {
+  key: SimpleWindowIdentityKey;
+  view: WorkbenchView;
+  instanceId?: string;
+  warmInstanceId?: string;
+}): Promise<boolean> {
+  if (!standaloneMode.value) {
+    if (params.view === "instance" && params.instanceId) setActiveInstance(params.instanceId);
+    workbenchView.value = params.view;
+    settingsMode.value = false;
+    closeFloatingLayers();
+    return true;
+  }
+  if (!standaloneWindowKey.value) return false;
+  if (params.key === standaloneWindowKey.value) {
+    applyStandaloneWindowRoute(params.view, params.key, params.instanceId);
+    settingsMode.value = false;
+    closeFloatingLayers();
+    return true;
+  }
+  closeFloatingLayers();
+  const switchSequence = beginInstanceSwitch();
+  if (params.warmInstanceId) {
+    try {
+      await queryClient.ensureQueryData(instanceBoardQueryOptions(params.warmInstanceId));
+    } catch {
+      // The scoped query retains the authoritative error for the target detail view.
+    }
+    if (switchSequence !== instanceSwitchSequence) return false;
+  }
+  const desktopResult = await switchDesktopWindowIdentity(params.key);
+  if (switchSequence !== instanceSwitchSequence) return false;
+  if (desktopResult?.action === "focused") {
+    finishInstanceSwitch(switchSequence);
+    // i18n-audit-allow-next-line code-token: toast presentation variant
+    showToast(t("instances.window.focusedExisting"), "info");
+    return false;
+  }
+  if (desktopResult && desktopResult.action !== "switched") {
+    finishInstanceSwitch(switchSequence);
+    showToast(t("instances.window.switchFailed"), errorToast);
+    return false;
+  }
+  if (!desktopResult && webWindowCoordinator) {
+    const webResult = await webWindowCoordinator.claim(params.key);
+    if (switchSequence !== instanceSwitchSequence) return false;
+    if (webResult.action === "focused") {
+      finishInstanceSwitch(switchSequence);
+      // i18n-audit-allow-next-line code-token: toast presentation variant
+      showToast(t("instances.window.focusedExisting"), "info");
+      return false;
+    }
+  } else if (!desktopResult) {
+    finishInstanceSwitch(switchSequence);
+    showToast(t("instances.window.switchFailed"), errorToast);
+    return false;
+  }
+  if (switchSequence !== instanceSwitchSequence) return false;
+  applyStandaloneWindowRoute(params.view, params.key, params.instanceId);
+  settingsMode.value = false;
+  await nextTick();
+  window.requestAnimationFrame(() => finishInstanceSwitch(switchSequence));
+  return true;
+}
+
+async function openInstanceViewFor(instanceId: string): Promise<boolean> {
+  if (!standaloneMode.value) {
+    setActiveInstance(instanceId);
+    workbenchView.value = "instance";
+    settingsMode.value = false;
+    closeFloatingLayers();
+    return true;
+  }
+  if (!instanceId) return false;
+  return switchStandaloneWindow({
+    key: instanceIdentityKey(instanceId),
+    view: "instance",
+    instanceId,
+    warmInstanceId: instanceId,
+  });
+}
+
 async function focusAppSession(instance: InstanceBoardItem, sessionId: string) {
   const instanceChanged = activeInstanceId.value !== instance.id;
-  setActiveInstance(instance.id);
-  workbenchView.value = "instance";
+  if (standaloneMode.value) {
+    const switched = await openInstanceViewFor(instance.id);
+    if (!switched) return;
+  } else {
+    setActiveInstance(instance.id);
+    workbenchView.value = "instance";
+  }
   boardSessionKeys[instance.id] = sessionId;
   closeFloatingLayers();
   pendingFocusedAppSession.value = { instanceId: instance.id, sessionId };
@@ -3368,9 +3795,9 @@ async function focusAppSession(instance: InstanceBoardItem, sessionId: string) {
   void refresh();
 }
 
-function focusAppSessionById(instanceId: string, sessionId: string) {
+async function focusAppSessionById(instanceId: string, sessionId: string) {
   const instance = boardInstancesWithAppSessions.value.find((candidate) => candidate.id === instanceId);
-  if (instance) focusAppSession(instance, sessionId);
+  if (instance) await focusAppSession(instance, sessionId);
 }
 
 async function renameSession(instance: InstanceBoardItem, session: SessionTab, title: string) {
@@ -3424,49 +3851,16 @@ async function selectInstance(id: string) {
     closeFloatingLayers();
     return;
   }
-  if (id === activeInstanceId.value) {
+  if (workbenchView.value === "instance" && id === standaloneInstanceId.value) {
     closeFloatingLayers();
     return;
   }
-  closeFloatingLayers();
-  const switchSequence = beginInstanceSwitch();
-  try {
-    await queryClient.ensureQueryData(instanceBoardQueryOptions(id));
-  } catch {
-    // The scoped query retains the authoritative error for the target detail view.
-  }
-  if (switchSequence !== instanceSwitchSequence) return;
-  const desktopResult = await switchDesktopInstanceDetailWindow(id);
-  if (desktopResult?.action === "focused") {
-    finishInstanceSwitch(switchSequence);
-    // i18n-audit-allow-next-line code-token: toast presentation variant
-    showToast(t("instances.window.focusedExisting"), "info");
-    closeFloatingLayers();
-    return;
-  }
-  if (desktopResult && desktopResult.action !== "switched") {
-    finishInstanceSwitch(switchSequence);
-    showToast(t("instances.window.switchFailed"), errorToast);
-    closeFloatingLayers();
-    return;
-  }
-  if (!desktopResult && webWindowCoordinator) {
-    const webResult = await webWindowCoordinator.claim(id);
-    if (webResult.action === "focused") {
-      finishInstanceSwitch(switchSequence);
-      // i18n-audit-allow-next-line code-token: toast presentation variant
-      showToast(t("instances.window.focusedExisting"), "info");
-      closeFloatingLayers();
-      return;
-    }
-  }
-  standaloneOwnershipResolved.value = true;
-  standaloneOwnershipReady.value = true;
-  standaloneOwnershipConflict.value = false;
-  setActiveInstance(id);
-  window.history.replaceState(null, "", buildInstanceDetailPath(id));
-  await nextTick();
-  window.requestAnimationFrame(() => finishInstanceSwitch(switchSequence));
+  await switchStandaloneWindow({
+    key: instanceIdentityKey(id),
+    view: "instance",
+    instanceId: id,
+    warmInstanceId: id,
+  });
 }
 
 async function selectAiSessionTarget(instanceId: string, sessionId: string) {
@@ -3484,12 +3878,12 @@ async function selectAiSessionTarget(instanceId: string, sessionId: string) {
     const target = boardInstancesWithAiSessions.value
       .find((instance) => instance.id === instanceId)
       ?.aiSessions.sessions.some((session) => session.id === sessionId);
-    if (!target || standaloneMode.value) {
+    if (!target) {
       showToast(t("sessions.composer.aiSessionUnavailable"), errorToast);
       return;
     }
-    setActiveInstance(instanceId);
-    workbenchView.value = "instance";
+    const switched = await openInstanceViewFor(instanceId);
+    if (!switched) return;
     closeFloatingLayers();
   }
   selectAiSession(instanceId, sessionId);
@@ -3502,7 +3896,7 @@ function openMentionAppSession(instanceId: string, sessionId: string) {
     storyResourceSidebar.focusApp(instanceId, sessionId);
     return;
   }
-  focusAppSessionById(instanceId, sessionId);
+  void focusAppSessionById(instanceId, sessionId);
 }
 
 async function openBrowserTarget(instanceId: string, targetId: string) {
@@ -3524,7 +3918,8 @@ async function openBrowserTarget(instanceId: string, targetId: string) {
         nodeFilter.value = toggleNodeVisibility(nodeFilter.value, selection.ownerNodeId, true, nodeFilterOptions.value.map((node) => node.id));
       }
       storySelection.value = selection;
-      setWorkbenchView("story");
+      const switched = await setWorkbenchView("story");
+      if (!switched) return;
       await nextTick();
       storyResourceSidebar.visible.value = true;
       storyResourceSidebar.select(storyResource);
@@ -3537,12 +3932,9 @@ async function openBrowserTarget(instanceId: string, targetId: string) {
 
   const localTab = browserSessionTabs.value[instanceId]?.find((tab) => tab.source?.pageKey === pageKey);
   if (localTab) {
-    const instanceChanged = activeInstanceId.value !== instanceId;
-    if (instanceChanged) setActiveInstance(instanceId);
-    if (instanceChanged || workbenchView.value !== "instance") {
-      workbenchView.value = "instance";
-      await nextTick();
-    }
+    const switched = await openInstanceViewFor(instanceId);
+    if (!switched) return;
+    await nextTick();
     selectSession(localTab.key);
     desktopBridge?.logBrowserDiagnostic?.({ message: `browser mention selected instance sessionKey=${localTab.key.slice(0, 160)} page=${pageKey.slice(0, 160)}`, instanceId });
     return;
@@ -3579,17 +3971,17 @@ function finishInstanceSwitch(sequence: number) {
   instanceSwitchLoadingVisible.value = false;
 }
 
-function openAiSessionAppFromBoard(instance: InstanceBoardItemWithAppSessions, session?: AiSessionSummary) {
-  setActiveInstance(instance.id);
+async function openAiSessionAppFromBoard(instance: InstanceBoardItemWithAppSessions, session?: AiSessionSummary) {
+  const switched = await openInstanceViewFor(instance.id);
+  if (!switched) return;
   openAiSessionApp(instance, session);
-  workbenchView.value = "instance";
   closeFloatingLayers();
 }
 
-function openAiSessionFileFromBoard(instanceId: string, session: AiSessionSummary, filePath: string) {
-  setActiveInstance(instanceId);
+async function openAiSessionFileFromBoard(instanceId: string, session: AiSessionSummary, filePath: string) {
+  const switched = await openInstanceViewFor(instanceId);
+  if (!switched) return;
   openRepositoryWorkspace({ initialView: "files", filePath, cwdFolderId: session.cwdFolderId, sessionId: session.id, sessionKind: "ai-session" });
-  workbenchView.value = "instance";
   closeFloatingLayers();
 }
 
@@ -3809,10 +4201,21 @@ async function runStoryAction(story: Story, action: StoryAction, onCreated: (ins
   finally { loadingToast.dismiss(); }
 }
 
-function setWorkbenchView(view: WorkbenchView) {
-  workbenchView.value = view;
-  settingsMode.value = false;
-  closeFloatingLayers();
+function setWorkbenchView(view: WorkbenchView): boolean | Promise<boolean> {
+  if (!standaloneMode.value) {
+    workbenchView.value = view;
+    settingsMode.value = false;
+    closeFloatingLayers();
+    return true;
+  }
+  const key = view === "instance"
+    ? identityKeyForView("instance", standaloneInstanceId.value)
+    : view;
+  return switchStandaloneWindow({
+    key,
+    view,
+    ...(view === "instance" && standaloneInstanceId.value ? { instanceId: standaloneInstanceId.value } : {}),
+  });
 }
 
 async function signOut() {

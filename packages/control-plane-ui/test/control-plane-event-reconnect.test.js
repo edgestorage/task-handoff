@@ -179,8 +179,17 @@ test("instance process incarnation changes recover watched session triggers", ()
 });
 
 test("the session stream starts only after both initial authoritative snapshots settle", () => {
-  assert.match(workbench, /const sessionEventsEnabled = computed\(\(\) => sessionQueriesEnabled\.value[\s\S]*!controlPlaneAiSessions\.isPending\.value[\s\S]*!controlPlaneAppSessions\.isPending\.value\)/);
+  assert.match(workbench, /const sessionEventsEnabled = computed\(\(\) => sessionQueriesEnabled\.value[\s\S]*!controlPlaneAiSessions\.isPending\.value[\s\S]*!controlPlaneAppSessions\.isPending\.value[\s\S]*&& scopeSnapshotReady\.value\)/);
+  assert.match(workbench, /watch\(\[sessionQueriesEnabled, sessionQueryInstanceId\][\s\S]*?scopeSnapshotReady\.value = false;[\s\S]*?recoverScopeSnapshot\(scope, generation\)/);
   assert.match(workbench, /useControlPlaneEvents\(\{[\s\S]*enabled: sessionEventsEnabled/);
+});
+
+test("scope changes replace the socket generation and reconnect in the new scope", () => {
+  assert.match(source, /let socketGeneration = 0;/);
+  assert.match(source, /const generation = \+\+socketGeneration;/);
+  assert.match(source, /if \(socket !== current \|\| generation !== socketGeneration\) return;/);
+  assert.match(source, /function disconnect\(\) \{[\s\S]*?socketGeneration \+= 1;[\s\S]*?clearMessageSubscriptions\(\);[\s\S]*?stopAuthoritativeRecovery\(\);[\s\S]*?stopKeepalive\(\);[\s\S]*?if \(reconnectTimer\) \{[\s\S]*?clearTimeout\(reconnectTimer\);[\s\S]*?current\?\.close\(\);/);
+  assert.match(source, /watch\(\(\) => toValue\(input\.instanceId \|\| ""\), \(\) => \{[\s\S]*?disconnect\(\);[\s\S]*?connect\(\);[\s\S]*?\}\);/);
 });
 
 test("connecting fallback recovers each target instance without refetching the global board", () => {
