@@ -19,10 +19,11 @@ function deployment(sessionId: string, enabled: boolean) {
   };
 }
 
-function storedInstance(deployments: unknown[], activeSessionTriggerSessionIds?: unknown) {
+function storedInstance(deployments: unknown[], activeSessionTriggerSessionIds?: unknown, revision?: unknown) {
   return sanitizeStoredControlledInstance({
     id: "inst_presence",
     triggers: {
+      ...(revision === undefined ? {} : { revision }),
       enabledCount: 1,
       runningCount: 0,
       errorCount: 0,
@@ -43,7 +44,7 @@ function storedInstance(deployments: unknown[], activeSessionTriggerSessionIds?:
       recentRuns: [],
       ...(activeSessionTriggerSessionIds === undefined ? {} : { activeSessionTriggerSessionIds }),
     },
-  }) as { triggers?: { activeSessionTriggerSessionIds?: string[] } };
+  }) as { triggers?: { activeSessionTriggerSessionIds?: string[]; revision?: number } };
 }
 
 test("stored instance trigger presence derives from enabled deployments for legacy snapshots", () => {
@@ -61,6 +62,17 @@ test("stored instance trigger presence preserves and normalizes the explicit pro
     ["session-b", "session-a", "session-a", "", 42],
   );
   assert.deepEqual(sanitized.triggers?.activeSessionTriggerSessionIds, ["session-a", "session-b"]);
+});
+
+test("stored instance trigger presence preserves revision and defaults legacy snapshots to zero", () => {
+  const current = storedInstance([], ["session-a"], 7);
+  assert.equal(current.triggers?.revision, 7);
+
+  const legacy = storedInstance([]);
+  assert.equal(legacy.triggers?.revision, 0);
+
+  const invalid = storedInstance([], ["session-a"], -1);
+  assert.equal(invalid.triggers?.revision, 0);
 });
 
 test("template source availability follows the shared capability contract", () => {

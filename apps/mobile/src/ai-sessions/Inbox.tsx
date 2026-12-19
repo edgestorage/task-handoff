@@ -283,13 +283,11 @@ export function AiSessionInbox({
           testID="session-disclosure"
         ><Icon color={colors.textMuted} name={expandedSessionIds.has(item.session.id) ? 'chevron-down' : 'chevron-forward'} size={17} /></Pressable> : <View style={styles.listStatus} testID="session-status-leading"><SessionStatusIndicator group={statusGroup} hideIdle label={statusLabel} /></View>}
         <View style={styles.listCopy}>
-          <View style={styles.listTitleRow}>
-            <Text numberOfLines={1} style={[styles.listTitle, { color: colors.text }]}>{markdownPlainText(content.prompt)}</Text>
-            <AiSessionMarks pinned={item.session.pinned === true} tags={item.session.colorTags} triggered={triggerActive} unread={item.session.unread} />
-          </View>
+          <Text numberOfLines={1} style={[styles.listTitle, { color: colors.text }]}>{markdownPlainText(content.prompt)}</Text>
           <Text numberOfLines={1} style={[styles.listMeta, { color: colors.textMuted }]}>{instanceName} · {workspace}</Text>
         </View>
-        <Text style={[styles.listTime, { color: colors.textMuted }]}>{timeLabel}</Text>
+        <Text style={[styles.listTime, { color: colors.textMuted }]} testID="session-list-time">{timeLabel}</Text>
+        <AiSessionMarks pinned={item.session.pinned === true} tags={item.session.colorTags} triggered={triggerActive} unread={item.session.unread} />
       </Pressable>
     );
     return (
@@ -422,7 +420,6 @@ const styles = StyleSheet.create({
   listDisclosure: { alignItems: 'center', height: 24, justifyContent: 'center', width: LIST_LEADING_SLOT_WIDTH },
   listStatus: { alignItems: 'center', height: 24, justifyContent: 'center', width: LIST_LEADING_SLOT_WIDTH },
   listCopy: { flex: 1, gap: 1, minWidth: 0 },
-  listTitleRow: { alignItems: 'center', flexDirection: 'row', gap: 4, minWidth: 0 },
   listTitle: { flexShrink: 1, fontSize: 15, fontWeight: '500', lineHeight: 20, minWidth: 0 },
   listMeta: { fontSize: 12, lineHeight: 16 },
   listTime: { flexShrink: 0, fontSize: 12, lineHeight: 17 },

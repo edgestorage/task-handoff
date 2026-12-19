@@ -138,6 +138,10 @@ export type ControlPlaneTriggerCatalogTemplateChangeResult = {
   revision: number;
 };
 
+export type ControlPlaneTriggerPresenceChange =
+  | { kind: "directory"; activeSessionIds: readonly string[] }
+  | { kind: "session"; sessionId: string; active: boolean };
+
 export type ControlPlaneTriggerCatalogRepository = {
   getRevision(): Promise<number>;
   listTemplateMembers(): Promise<TriggerTemplateMemberRecord[]>;
@@ -147,6 +151,7 @@ export type ControlPlaneTriggerCatalogRepository = {
   putTemplateSnapshot(template: TriggerTemplate): Promise<TriggerTemplateSnapshotRecord>;
   recordTemplateChange(templateId: string): Promise<ControlPlaneTriggerCatalogTemplateChangeResult>;
   syncInstanceSnapshot(instanceId: string, snapshot: SessionTriggerMemberDirectorySnapshot): Promise<ControlPlaneTriggerCatalogSyncResult>;
+  syncInstancePresence(instanceId: string, change: ControlPlaneTriggerPresenceChange, instanceRevision: number): Promise<ControlPlaneTriggerCatalogSyncResult>;
   deleteInstance(instanceId: string): Promise<ControlPlaneTriggerCatalogDeleteResult>;
 };
 

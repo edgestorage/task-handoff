@@ -7,6 +7,17 @@ type ComposerInputLayoutElement = {
 
 const BOTTOM_SCROLL_TOLERANCE_PX = 1;
 
+export function composerInputOverflowsSingleRow(
+  element: Pick<ComposerInputLayoutElement, "clientHeight" | "scrollHeight">,
+  lineHeight: number,
+) {
+  if (element.clientHeight <= 0) return false;
+  const tolerance = Number.isFinite(lineHeight) && lineHeight > 0
+    ? Math.max(BOTTOM_SCROLL_TOLERANCE_PX, lineHeight / 2)
+    : BOTTOM_SCROLL_TOLERANCE_PX;
+  return element.scrollHeight > element.clientHeight + tolerance;
+}
+
 export function fitComposerInputHeight(element: ComposerInputLayoutElement, availableHeight: number) {
   const previousScrollTop = element.scrollTop;
   const previousMaxScrollTop = Math.max(0, element.scrollHeight - element.clientHeight);

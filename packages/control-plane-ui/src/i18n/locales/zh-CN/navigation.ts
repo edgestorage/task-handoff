@@ -32,6 +32,12 @@ export const navigation = {
   ai: "AI",
   story: "Story",
   settings: "设置",
+  help: "帮助",
+  helpLinks: {
+    website: "官网",
+    docs: "文档",
+    github: "GitHub",
+  },
   user: "用户",
   userMenu: "用户菜单",
   signedInAs: "当前登录",

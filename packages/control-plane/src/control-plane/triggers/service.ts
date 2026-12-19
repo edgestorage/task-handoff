@@ -32,6 +32,8 @@ import {
   TriggerPresenceDeltaSchema,
   TriggerPresenceSnapshotSchema,
   TriggerRuntimeStateSchema,
+  TriggerIndexSchema,
+  TriggerSessionChangedEventSchema,
   TriggerSourceSchema,
   TriggerTemplateCatalogDeltaSchema,
   TriggerTemplateCatalogSnapshotSchema,
@@ -46,7 +48,10 @@ import {
   type TriggerTemplate,
 } from "@task-handoff/protocol/triggers";
 import type { ControlPlaneDatabase } from "../persistence/database/index.ts";
-import type { ControlPlaneRecordCollection } from "../persistence/database/repository.ts";
+import type {
+  ControlPlaneRecordCollection,
+  ControlPlaneTriggerPresenceChange,
+} from "../persistence/database/repository.ts";
 import type {
   TriggerTemplateMemberRecord,
   TriggerTemplateSnapshotRecord,
@@ -73,6 +78,12 @@ type ControlPlaneTriggerMutationDirectory = {
   partialFailures: ControlPlaneTriggerMutationFailure[];
 };
 
+export type ControlPlaneTriggerEvent = {
+  type: string;
+  payload?: unknown;
+  scope?: { instanceId?: unknown; [key: string]: unknown };
+};
+
 export type ControlPlaneTriggerServiceOptions = {
   triggers: ControlPlaneRecordCollection<ControlPlaneTriggerTemplateRecord>;
   database?: ControlPlaneDatabase;
@@ -85,6 +96,7 @@ export type ControlPlaneTriggerServiceOptions = {
   }>;
   listMutationInstances?: (options?: { refresh?: boolean }) => Promise<ControlPlaneTriggerMutationDirectory>;
   requireInstance: (instanceId: string) => Promise<ControlledInstance>;
+  refreshInstance?: (instanceId: string) => Promise<ControlledInstance>;
   instanceRequest: (instance: ControlledInstance, route: string, init?: RequestInit) => Promise<unknown>;
 };
 
@@ -95,7 +107,13 @@ export class ControlPlaneTriggerService {
   private readonly listAiSessions: ControlPlaneTriggerServiceOptions["listAiSessions"];
   private readonly listMutationInstances: NonNullable<ControlPlaneTriggerServiceOptions["listMutationInstances"]>;
   private readonly requireInstance: ControlPlaneTriggerServiceOptions["requireInstance"];
+  private readonly refreshInstance: NonNullable<ControlPlaneTriggerServiceOptions["refreshInstance"]>;
   private readonly instanceRequest: ControlPlaneTriggerServiceOptions["instanceRequest"];
+  private presenceQueue: Promise<void> = Promise.resolve();
+  private readonly presenceRevisions = new Map<string, number>();
+  private readonly directoryPresenceRevisions = new Map<string, number>();
+  private readonly revisionedPresenceDirectories = new Set<string>();
+  private readonly presenceReconcileInFlight = new Map<string, Promise<void>>();
 
   constructor(options: ControlPlaneTriggerServiceOptions) {
     this.triggers = options.triggers;
@@ -105,6 +123,7 @@ export class ControlPlaneTriggerService {
     this.listMutationInstances = options.listMutationInstances
       ?? (async () => ({ items: await options.listInstances(), partialFailures: [] }));
     this.requireInstance = options.requireInstance;
+    this.refreshInstance = options.refreshInstance ?? options.requireInstance;
     this.instanceRequest = options.instanceRequest;
   }
 
@@ -117,7 +136,52 @@ export class ControlPlaneTriggerService {
   }
 
   async deleteInstanceTriggerCatalog(instanceId: string) {
-    return this.requireTriggerCatalog().deleteInstance(instanceId);
+    return this.enqueuePresence(async () => {
+      const result = await this.requireTriggerCatalog().deleteInstance(instanceId);
+      this.presenceRevisions.delete(instanceId);
+      this.directoryPresenceRevisions.delete(instanceId);
+      this.revisionedPresenceDirectories.delete(instanceId);
+      return result;
+    });
+  }
+
+  async syncInstanceTriggerPresence(
+    instanceId: string,
+    activeSessionIds: readonly string[],
+    instanceRevision: number,
+  ) {
+    const revision = normalizeTriggerRevision(instanceRevision);
+    return this.enqueuePresence(() => this.applyDirectoryPresence(instanceId, activeSessionIds, revision));
+  }
+
+  async reconcileInstanceTriggerPresence(instances: readonly ControlledInstance[]) {
+    const snapshots = instances.flatMap((instance) => instance.triggers ? [{
+      instanceId: instance.id,
+      activeSessionIds: instance.triggers.activeSessionTriggerSessionIds ?? [],
+      revision: normalizeTriggerRevision(instance.triggers.revision),
+    }] : []);
+    if (!snapshots.length) return;
+    await this.enqueuePresence(async () => {
+      for (const snapshot of snapshots) {
+        await this.applyDirectoryPresence(snapshot.instanceId, snapshot.activeSessionIds, snapshot.revision);
+      }
+    });
+  }
+
+  async applyTriggerEvent(event: ControlPlaneTriggerEvent) {
+    if (event.type === "instance.deleted") {
+      const instanceId = eventInstanceId(event);
+      if (!instanceId) return false;
+      await this.deleteInstanceTriggerCatalog(instanceId);
+      return true;
+    }
+    if (event.type === "trigger.session.changed") {
+      return this.applyTriggerSessionChangedEvent(event);
+    }
+    if (event.type === "trigger.updated") {
+      return this.applyTriggerIndexEvent(event);
+    }
+    return false;
   }
 
   async listTriggerTemplateCatalog(sinceRevision?: number) {
@@ -889,6 +953,143 @@ export class ControlPlaneTriggerService {
     return repository;
   }
 
+  private enqueuePresence<T>(operation: () => Promise<T>): Promise<T> {
+    const next = this.presenceQueue.then(operation, operation);
+    this.presenceQueue = next.then(() => undefined, () => undefined);
+    return next;
+  }
+
+  private async applyDirectoryPresence(
+    instanceId: string,
+    activeSessionIds: readonly string[],
+    revision: number,
+  ) {
+    const repository = this.requireTriggerCatalog();
+    if (revision > 0) this.revisionedPresenceDirectories.add(instanceId);
+    if (!this.shouldApplyDirectoryPresence(instanceId, revision)) {
+      return { applied: false, revision: await repository.getRevision() };
+    }
+    const result = await repository.syncInstancePresence(instanceId, {
+      kind: "directory",
+      activeSessionIds,
+    }, revision);
+    this.recordPresenceRevision(instanceId, revision);
+    this.directoryPresenceRevisions.set(instanceId, Math.max(this.directoryPresenceRevisions.get(instanceId) ?? 0, revision));
+    return result;
+  }
+
+  private async applySessionPresence(
+    instanceId: string,
+    sessionId: string,
+    active: boolean,
+    revision: number,
+  ) {
+    const repository = this.requireTriggerCatalog();
+    if (!this.shouldApplyInstanceEvent(instanceId, revision)) {
+      return { applied: false, revision: await repository.getRevision() };
+    }
+    const result = await repository.syncInstancePresence(instanceId, {
+      kind: "session",
+      sessionId,
+      active,
+    } satisfies ControlPlaneTriggerPresenceChange, revision);
+    this.recordPresenceRevision(instanceId, revision);
+    return result;
+  }
+
+  private async applyTriggerSessionChangedEvent(event: ControlPlaneTriggerEvent) {
+    const parsed = TriggerSessionChangedEventSchema.safeParse(event.payload);
+    if (!parsed.success) return false;
+    const payload = parsed.data;
+    const scopeInstanceId = normalizeOptionalIdentifier(event.scope?.instanceId);
+    if (scopeInstanceId && scopeInstanceId !== payload.instanceId) return false;
+    if (typeof payload.sessionActive !== "boolean") {
+      await this.reconcileInstancePresenceFromDirectory(payload.instanceId);
+      return true;
+    }
+    const sessionActive = payload.sessionActive;
+    await this.enqueuePresence(() => this.applySessionPresence(
+      payload.instanceId,
+      payload.sessionId,
+      sessionActive,
+      payload.revision,
+    ));
+    return true;
+  }
+
+  private async applyTriggerIndexEvent(event: ControlPlaneTriggerEvent) {
+    const instanceId = normalizeOptionalIdentifier(event.scope?.instanceId);
+    if (!instanceId) return false;
+    const payload = event.payload && typeof event.payload === "object" && !Array.isArray(event.payload)
+      ? event.payload as Record<string, unknown>
+      : undefined;
+    if (!payload) return false;
+    if (!Array.isArray(payload.activeSessionTriggerSessionIds)) {
+      await this.reconcileInstancePresenceFromDirectory(instanceId);
+      return true;
+    }
+    const parsed = TriggerIndexSchema.safeParse(payload);
+    if (!parsed.success) return false;
+    await this.enqueuePresence(async () => {
+      if (!this.shouldApplyInstanceEvent(instanceId, parsed.data.revision)) return;
+      const repository = this.requireTriggerCatalog();
+      await repository.syncInstancePresence(instanceId, {
+        kind: "directory",
+        activeSessionIds: parsed.data.activeSessionTriggerSessionIds,
+      } satisfies ControlPlaneTriggerPresenceChange, parsed.data.revision);
+      this.recordPresenceRevision(instanceId, parsed.data.revision);
+      this.directoryPresenceRevisions.set(instanceId, Math.max(this.directoryPresenceRevisions.get(instanceId) ?? 0, parsed.data.revision));
+    });
+    return true;
+  }
+
+  private reconcileInstancePresenceFromDirectory(instanceId: string) {
+    const existing = this.presenceReconcileInFlight.get(instanceId);
+    if (existing) return existing;
+    const operation = (async () => {
+      try {
+        const instance = await this.refreshInstance(instanceId);
+        if (!instance.triggers) return;
+        await this.syncInstanceTriggerPresence(
+          instance.id,
+          instance.triggers.activeSessionTriggerSessionIds ?? [],
+          normalizeTriggerRevision(instance.triggers.revision),
+        );
+      } finally {
+        this.presenceReconcileInFlight.delete(instanceId);
+      }
+    })();
+    this.presenceReconcileInFlight.set(instanceId, operation);
+    return operation;
+  }
+
+  private shouldApplyDirectoryPresence(instanceId: string, revision: number) {
+    const current = this.presenceRevisions.get(instanceId);
+    if (revision === 0) {
+      // Compatibility for v0.0.77: directory snapshots did not publish a
+      // trigger revision, so the protocol normalizes it to 0. Keep accepting
+      // those snapshots until the instance publishes a revisioned directory.
+      return !this.revisionedPresenceDirectories.has(instanceId);
+    }
+    if (current === undefined || revision > current) return true;
+    // A partial session event can advance the watermark before the first full
+    // directory snapshot at the same revision arrives. Apply that full snapshot
+    // once, then ignore duplicates at the same revision.
+    return revision === current && this.directoryPresenceRevisions.get(instanceId) !== revision;
+  }
+
+  private shouldApplyInstanceEvent(instanceId: string, revision: number) {
+    const current = this.presenceRevisions.get(instanceId);
+    if (current === undefined) return true;
+    if (revision < current) return false;
+    return revision !== 0 || current === 0;
+  }
+
+  private recordPresenceRevision(instanceId: string, revision: number) {
+    const current = this.presenceRevisions.get(instanceId);
+    this.presenceRevisions.set(instanceId, Math.max(current ?? 0, revision));
+  }
+
   private async recordTriggerTemplateChange(templateId: string) {
     if (!this.database) return undefined;
     return this.database.triggerCatalog.recordTemplateChange(templateId);
@@ -936,6 +1137,21 @@ function triggerRecordTemplateId(record: ControlPlaneTriggerTemplateRecord) {
 
 function triggerSessionKey(instanceId: string, sessionId: string) {
   return `${instanceId}\u0000${sessionId}`;
+}
+
+function normalizeTriggerRevision(value: unknown) {
+  return typeof value === "number" && Number.isInteger(value) && value >= 0 ? value : 0;
+}
+
+function normalizeOptionalIdentifier(value: unknown) {
+  if (typeof value !== "string") return undefined;
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : undefined;
+}
+
+function eventInstanceId(event: ControlPlaneTriggerEvent) {
+  const payload = event.payload && typeof event.payload === "object" ? event.payload as { instanceId?: unknown } : undefined;
+  return normalizeOptionalIdentifier(event.scope?.instanceId) ?? normalizeOptionalIdentifier(payload?.instanceId);
 }
 
 function publicTriggerConfig(record: ControlPlaneTriggerTemplateRecord): TriggerConfig | undefined {

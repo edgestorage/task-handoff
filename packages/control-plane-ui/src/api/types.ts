@@ -112,23 +112,6 @@ export type ControlPlaneSettings = {
   embeddedBrowser?: import("@task-handoff/protocol/embedded-browser-control").BrowserAutomationPolicy;
 };
 
-export type CloudConnectivity = {
-  version: 1;
-  serviceOrigin: string;
-  status: "unbound" | "pending-claim" | "active" | "pending-revocation" | "clone-conflict";
-  /** Account-device access. Node relay follows the active binding. */
-  scopes: { deviceAccess: boolean };
-  remoteAccessEnabled: boolean;
-  accountId?: string;
-  bindingId?: string;
-  bindingRevision?: number;
-  updatedAt: string;
-  identity: { controlPlaneId: string; algorithm: "Ed25519"; publicKey: string; fingerprint: string };
-  cloudControlPlaneId?: string;
-  hasBackgroundCredential: boolean;
-  remoteResult?: "confirmed" | "unknown";
-};
-
 /** Account node directory projection; the handle stays internal to the API layer. */
 export type CloudAccountNode = {
   nodeHandle: string;

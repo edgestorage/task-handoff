@@ -94,7 +94,11 @@ export function ActiveTriggersProvider({ children }: { children: ReactNode }) {
 }
 
 export function useActiveTriggers() {
-  const value = useContext(Context);
+  const value = useOptionalActiveTriggers();
   if (!value) throw new Error('useActiveTriggers must be used inside ActiveTriggersProvider.');
   return value;
+}
+
+export function useOptionalActiveTriggers() {
+  return useContext(Context);
 }

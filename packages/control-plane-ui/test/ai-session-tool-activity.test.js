@@ -287,8 +287,9 @@ test("floating detail context shows the agent as an icon without visible text", 
 
 test("detail context folder reuses the shared path menu for desktop-local open and copy path", () => {
   assert.match(panel, /<AiSessionPathContextMenu[\s\S]*:can-copy="canCopySelectedSessionFolderPath"[\s\S]*:can-open="canOpenSelectedSessionFolder"[\s\S]*:can-rename="false"[\s\S]*@copy="copySelectedSessionFolderPath"[\s\S]*@open="openSelectedSessionFolder"/);
-  assert.match(panel, /<button v-if="canOpenSelectedSessionFolder" type="button" class="session-ai-detail-folder" @click="openSelectedSessionFolder">[\s\S]*<TooltipTrigger as-child>[\s\S]*class="session-ai-detail-context-item"/);
+  assert.match(panel, /<button v-if="selectedSessionFolderMenuEnabled" type="button" class="session-ai-detail-folder" aria-haspopup="menu" @click="openContextMenuOnClick">[\s\S]*<TooltipTrigger as-child>[\s\S]*class="session-ai-detail-context-item"/);
   assert.match(panel, /<span v-else class="session-ai-detail-context-path">[\s\S]*<TooltipTrigger as-child>[\s\S]*class="session-ai-detail-context-item"/);
+  assert.match(panel, /selectedSessionFolderMenuEnabled = computed\(\(\) => canCopySelectedSessionFolderPath\.value \|\| canOpenSelectedSessionFolder\.value\)/);
   assert.match(panel, /desktopRuntimePathAccess\(props\.instance\) === "desktop-local"[\s\S]*canOpenDesktopLocalPath\(\)/);
   assert.match(panel, /openDesktopLocalPath\(selectedSessionRuntimePath\.value\)[\s\S]*openInFileManagerFailed/);
   assert.match(panel, /canCopySelectedSessionFolderPath = computed\(\(\) => selectedSessionRuntimePath\.value !== ""\)/);

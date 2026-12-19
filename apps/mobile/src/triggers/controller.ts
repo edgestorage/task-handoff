@@ -11,6 +11,7 @@ import {
   type ControlPlaneTriggerTemplateInput,
   type SessionTriggerApplyTemplateInput,
   type SessionTriggerCreateInput,
+  type SessionTriggerPresence,
   type SessionTriggerRunRequest,
   type TriggerScriptRuntimeChangedEvent,
   type TriggerPresenceSnapshot,
@@ -21,7 +22,7 @@ import { safeParseResponse } from '@task-handoff/protocol/response-validation';
 
 import type { MobileControlPlaneEvent } from '../control-plane/transport';
 import { MobileControlPlaneTransportError } from '../control-plane/transport';
-import { MobileTriggerStore } from './store';
+import { MobileTriggerStore, reconcilePresenceSnapshot } from './store';
 
 export class MobileTriggerController {
   private epoch = 0;
@@ -32,6 +33,10 @@ export class MobileTriggerController {
   private readonly generation: number;
   private readonly sessions = new Map<string, SessionWatch>();
   private readonly instanceProcessIncarnations = new Map<string, string>();
+  private presenceEventSequence = 0;
+  private readonly presenceEvents: { sequence: number; presence: SessionTriggerPresence }[] = [];
+  private readonly presenceSnapshots = new Set<number>();
+  private nextPresenceSnapshotId = 0;
 
   constructor(private readonly controlPlaneId: string, private readonly client: ControlPlaneClient, private readonly store: MobileTriggerStore) {
     this.generation = store.generation(controlPlaneId);
@@ -42,6 +47,7 @@ export class MobileTriggerController {
     this.signal = signal;
     const current = this.store.state(this.controlPlaneId);
     this.store.set(this.controlPlaneId, { phase: current.snapshot.triggers.length ? 'stale' : 'loading', error: undefined });
+    const presenceRequest = this.beginPresenceSnapshot();
     try {
       const [snapshot, templates, session, presence] = await Promise.all([
         this.client.triggers.list(signal),
@@ -51,9 +57,10 @@ export class MobileTriggerController {
       ]);
       const authorization = session.enabled ? await this.client.users.currentAuthorization(signal) : undefined;
       if (!this.live(epoch)) return false;
+      const nextPresence = this.presenceSnapshot(presence, presenceRequest);
       this.store.set(this.controlPlaneId, {
         snapshot,
-        ...(presence ? { presence } : {}),
+        ...(nextPresence ? { presence: nextPresence } : {}),
         ...(templates !== undefined ? { templates, templatesLoaded: true } : {}),
         canMutate: !session.enabled || authorization?.permissionIds.includes('triggers:manage') === true,
         phase: 'ready',
@@ -65,6 +72,8 @@ export class MobileTriggerController {
       if (!this.live(epoch)) return false;
       this.fail(cause);
       throw cause;
+    } finally {
+      this.endPresenceSnapshot(presenceRequest.id);
     }
   }
 
@@ -101,12 +110,14 @@ export class MobileTriggerController {
     const runtimeEvent = parseSessionTriggerRuntimeEvent(event.payload);
     if (runtimeEvent) {
       if (runtimeEvent.kind === 'session' && typeof runtimeEvent.payload.sessionActive === 'boolean') {
-        this.store.applyPresence(this.controlPlaneId, {
+        const presence: SessionTriggerPresence = {
           instanceId: runtimeEvent.payload.instanceId,
           sessionId: runtimeEvent.payload.sessionId,
           active: runtimeEvent.payload.sessionActive,
           revision: runtimeEvent.payload.revision,
-        });
+        };
+        this.recordPresenceEvent(presence);
+        this.store.applyPresence(this.controlPlaneId, presence);
       }
       if (runtimeEvent.kind === 'script-runtime') {
         const payload = runtimeEvent.payload;
@@ -254,10 +265,17 @@ export class MobileTriggerController {
       return this.refreshInFlight;
     }
     const epoch = this.epoch;
-    const request = Promise.all([this.client.triggers.list(this.signal), this.loadTemplates(this.signal)]).then(([snapshot, templates]) => {
+    const presenceRequest = this.beginPresenceSnapshot();
+    const request = Promise.all([
+      this.client.triggers.list(this.signal),
+      this.loadTemplates(this.signal),
+      this.loadPresence(this.signal),
+    ]).then(([snapshot, templates, presence]) => {
       if (!this.live(epoch)) return;
+      const nextPresence = this.presenceSnapshot(presence, presenceRequest);
       this.store.set(this.controlPlaneId, {
         snapshot,
+        ...(nextPresence ? { presence: nextPresence } : {}),
         ...(templates !== undefined ? { templates, templatesLoaded: true } : {}),
         phase: 'ready',
         error: undefined,
@@ -266,6 +284,7 @@ export class MobileTriggerController {
       if (this.live(epoch)) this.fail(cause);
       throw cause;
     }).finally(() => {
+      this.endPresenceSnapshot(presenceRequest.id);
       if (this.refreshInFlight !== request) return;
       this.refreshInFlight = undefined;
       if (!this.refreshQueued || !this.live(epoch)) return;
@@ -303,6 +322,30 @@ export class MobileTriggerController {
   private async refreshSessionIfWatched(instanceId: string, sessionId: string) {
     const session = this.sessions.get(sessionKey(instanceId, sessionId));
     if (session) await this.recoverSession(session, true);
+  }
+
+  private beginPresenceSnapshot() {
+    const id = this.nextPresenceSnapshotId++;
+    this.presenceSnapshots.add(id);
+    return { id, eventSequence: this.presenceEventSequence };
+  }
+
+  private endPresenceSnapshot(id: number) {
+    this.presenceSnapshots.delete(id);
+    if (this.presenceSnapshots.size === 0) this.presenceEvents.length = 0;
+  }
+
+  private recordPresenceEvent(presence: SessionTriggerPresence) {
+    this.presenceEventSequence += 1;
+    if (this.presenceSnapshots.size > 0) this.presenceEvents.push({ sequence: this.presenceEventSequence, presence });
+  }
+
+  private presenceSnapshot(snapshot: TriggerPresenceSnapshot | undefined, request: { eventSequence: number }) {
+    if (!snapshot) return undefined;
+    const replay = this.presenceEvents
+      .filter((event) => event.sequence > request.eventSequence)
+      .map((event) => event.presence);
+    return reconcilePresenceSnapshot(snapshot, replay);
   }
 
   private applyScriptRuntimeEvent(session: SessionWatch, payload: TriggerScriptRuntimeChangedEvent) {

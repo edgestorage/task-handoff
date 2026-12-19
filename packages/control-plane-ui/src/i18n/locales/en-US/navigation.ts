@@ -29,6 +29,12 @@ export const navigation = {
   ai: "AI",
   story: "Story",
   settings: "Settings",
+  help: "Help",
+  helpLinks: {
+    website: "Website",
+    docs: "Documentation",
+    github: "GitHub",
+  },
   user: "User",
   userMenu: "User menu",
   signedInAs: "Signed in as",

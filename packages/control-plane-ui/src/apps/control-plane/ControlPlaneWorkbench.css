@@ -865,6 +865,14 @@
   color: var(--status-danger);
 }
 
+:global(.control-plane-help-github-mark) {
+  background: currentColor;
+  flex-shrink: 0;
+  height: var(--control-plane-menu-icon-size);
+  width: var(--control-plane-menu-icon-size);
+  mask: url("../../assets/github-mark.svg") center / contain no-repeat;
+}
+
 .workbench-view-switcher {
   position: relative;
   isolation: isolate;

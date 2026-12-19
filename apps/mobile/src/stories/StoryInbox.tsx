@@ -36,6 +36,7 @@ import { useActiveDirectories } from '../directories/use-directories';
 import { nodeDisplayName } from '../directories/presentation';
 import { useI18n } from '../i18n';
 import { isMobileFeatureEnabled } from '../platform/build-variant';
+import { sessionTriggerPresenceKey } from '../triggers/presence';
 import { getExpandedStoryKeys, subscribeExpandedStoryKeys, toggleExpandedStoryKey } from './story-expansion-preferences';
 import {
   groupStoryTreeSessions,
@@ -61,6 +62,7 @@ import {
 import { useStoryNodeFilter } from './use-story-node-filter';
 
 type StoryInboxProps = {
+  activeSessionTriggerKeys?: ReadonlySet<string>;
   onOpen(story: Story): void;
   onOpenDocument(story: Story, document: StoryDocument): void;
   onOpenSession(story: Story, instanceId: string, sessionId: string): void;
@@ -79,7 +81,7 @@ const storyAttentionLabels = {
   unread: 'sessions.unread',
 } as const;
 
-export function StoryInbox({ onAddAction, onAddAutomation, onAddExisting, onEdit, onNewSession, onOpen, onOpenDocument, onOpenSession, selected }: StoryInboxProps) {
+export function StoryInbox({ activeSessionTriggerKeys, onAddAction, onAddAutomation, onAddExisting, onEdit, onNewSession, onOpen, onOpenDocument, onOpenSession, selected }: StoryInboxProps) {
   const { colors } = useMobileTheme();
   const { locale, t } = useI18n();
   const adaptive = useAdaptiveContentLayout();
@@ -471,6 +473,7 @@ export function StoryInbox({ onAddAction, onAddAutomation, onAddExisting, onEdit
               && selected.instanceId === entry.instanceId
               && selected.sessionId === entry.session.id,
             );
+            const triggerActive = activeSessionTriggerKeys?.has(sessionTriggerPresenceKey(entry.instanceId, entry.session.id)) ?? false;
             return <AiSessionActionsMenu
               actions={aiSessionRuntime.actions}
               instanceId={entry.instanceId}
@@ -498,7 +501,8 @@ export function StoryInbox({ onAddAction, onAddAutomation, onAddExisting, onEdit
                 ><Icon color={colors.textMuted} name={expandedSessionIds.has(entry.session.id) ? 'chevron-down' : 'chevron-forward'} size={18} /></Pressable> : entry.session.status === 'running'
                   ? <View style={styles.nodeIcon}><SessionStatusIndicator group={statusGroup} label={mobileAiSessionStatusLabel(entry.session, t)} size={18} /></View>
                   : <View style={styles.sessionIcon}><MessageSquare color={colors.textMuted} size={18} />{entry.session.status !== 'idle' ? <View style={styles.sessionIconStatus}><SessionStatusIndicator group={statusGroup} label={mobileAiSessionStatusLabel(entry.session, t)} size={16} /></View> : null}</View>}
-                <View style={styles.rowCopy}><View style={styles.sessionTitleRow}><Text numberOfLines={1} style={[styles.childTitle, { color: colors.text }]}>{entry.session.title || entry.session.userPrompt || entry.session.id}</Text><AiSessionMarks pinned={entry.session.pinned === true} tags={entry.session.colorTags} unread={entry.session.unread} /></View>{preferences.viewMode === 'detailed' ? <Text numberOfLines={1} style={[styles.meta, { color: colors.textMuted }]}>{entry.instanceName} · {mobileAiSessionStatusLabel(entry.session, t)}</Text> : null}</View>
+                <View style={styles.rowCopy} testID="story-session-copy"><Text numberOfLines={1} style={[styles.childTitle, { color: colors.text }]}>{entry.session.title || entry.session.userPrompt || entry.session.id}</Text>{preferences.viewMode === 'detailed' ? <Text numberOfLines={1} style={[styles.meta, { color: colors.textMuted }]}>{entry.instanceName} · {mobileAiSessionStatusLabel(entry.session, t)}</Text> : null}</View>
+                <AiSessionMarks pinned={entry.session.pinned === true} tags={entry.session.colorTags} triggered={triggerActive} unread={entry.session.unread} />
               </Pressable>
             </AiSessionActionsMenu>;
           })}
@@ -547,7 +551,6 @@ const styles = StyleSheet.create({
   nodeIcon: { alignItems: 'center', height: 22, justifyContent: 'center', width: 24 },
   rowCopy: { flex: 1, gap: 1, justifyContent: 'center', minWidth: 0 },
   titleRow: { alignItems: 'center', flexDirection: 'row', gap: 7 },
-  sessionTitleRow: { alignItems: 'center', flexDirection: 'row', gap: 7 },
   title: { flexShrink: 1, fontSize: 16, fontWeight: '400', lineHeight: 21 },
   childTitle: { flexShrink: 1, fontSize: 15, fontWeight: '500', lineHeight: 20 },
   archived: { borderRadius: 6, fontSize: 11, fontWeight: '600', overflow: 'hidden', paddingHorizontal: 6, paddingVertical: 2 },

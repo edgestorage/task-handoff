@@ -14,7 +14,10 @@ test("session header instance metadata opens the shared instance action menu", (
   const detail = read("apps/control-plane/instance-detail/InstanceDetail.vue");
   const workbench = read("apps/control-plane/ControlPlaneWorkbench.vue");
 
-  assert.match(stickyContext, /<AiSessionPathContextMenu[\s\S]*?@copy="emit\('copyFolderPath'\)"[\s\S]*?@open="emit\('openFolder'\)"[\s\S]*?<ContextMenu v-if="instanceContextMenuEnabled">[\s\S]*?<button type="button" class="ai-session-sticky-context-item ai-session-sticky-context-instance">[\s\S]*?<slot name="instance-context-menu" \/>/);
+  assert.match(stickyContext, /<AiSessionPathContextMenu[\s\S]*?@copy="emit\('copyFolderPath'\)"[\s\S]*?@open="emit\('openFolder'\)"[\s\S]*?<button v-if="folderContextMenuEnabled" type="button" class="ai-session-sticky-context-folder" aria-haspopup="menu" @click="openContextMenuOnClick">/);
+  assert.match(stickyContext, /<ContextMenu v-if="instanceContextMenuEnabled">[\s\S]*?<button type="button" class="ai-session-sticky-context-item ai-session-sticky-context-instance" aria-haspopup="menu" @click="openContextMenuOnClick">[\s\S]*?<slot name="instance-context-menu" \/>/);
+  assert.match(panel, /<button v-if="selectedSessionFolderMenuEnabled" type="button" class="session-ai-detail-folder" aria-haspopup="menu" @click="openContextMenuOnClick">/);
+  assert.match(panel, /<button v-if="instanceActionMenu" type="button" class="session-ai-detail-context-item session-ai-detail-instance" aria-haspopup="menu" @click="openContextMenuOnClick">/);
   assert.match(stickyContext, /\.ai-session-sticky-context:hover \.ai-session-sticky-context-surface,[\s\S]*?\.ai-session-sticky-context:focus-within \.ai-session-sticky-context-surface/);
   assert.match(stickyContext, /\.ai-session-sticky-context-instance:focus-visible \{[\s\S]*?outline: 2px solid var\(--focus-ring\);/);
   const stickyArticle = panel.match(/<article\s+v-if="stickyContextVisible"[^>]*>/)?.[0];

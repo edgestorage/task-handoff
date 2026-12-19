@@ -299,7 +299,7 @@
           <PanelRightClose v-if="hasSessionSplit" :size="15" />
           <Columns2 v-else :size="15" />
         </button>
-        <button type="button" class="preview-expand-button" :aria-label="previewExpanded ? t('sessions.tabs.restore') : t('sessions.tabs.expand')" :title="previewExpanded ? t('sessions.tabs.restoreShort') : t('sessions.tabs.expandShort')" @click="$emit('update:previewExpanded', !previewExpanded)">
+        <button v-if="!standalone" type="button" class="preview-expand-button" :aria-label="previewExpanded ? t('sessions.tabs.restore') : t('sessions.tabs.expand')" :title="previewExpanded ? t('sessions.tabs.restoreShort') : t('sessions.tabs.expandShort')" @click="$emit('update:previewExpanded', !previewExpanded)">
           <Minimize2 v-if="previewExpanded" :size="15" />
           <Maximize2 v-else :size="15" />
         </button>

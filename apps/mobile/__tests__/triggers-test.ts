@@ -203,6 +203,53 @@ describe('mobile triggers', () => {
     controller.stop();
   });
 
+  test('replays live presence events that arrive while the snapshot is in flight', async () => {
+    let resolvePresence!: (value: {
+      revision: number;
+      presences: Array<{ instanceId: string; sessionId: string; active: boolean; revision: number }>;
+    }) => void;
+    const presencePromise = new Promise<{
+      revision: number;
+      presences: Array<{ instanceId: string; sessionId: string; active: boolean; revision: number }>;
+    }>((resolve) => { resolvePresence = resolve; });
+    const client = {
+      auth: { session: async () => ({ mode: 'disabled', enabled: false, requiresBootstrap: false, authenticated: true }) },
+      triggers: {
+        list: async () => emptySnapshot(),
+        listTemplates: async () => ({ updatedAt: timestamp, templates: [] }),
+        listSessionTriggerPresence: async () => presencePromise,
+      },
+    } as unknown as ControlPlaneClient;
+    const store = new MobileTriggerStore();
+    const controller = new MobileTriggerController('cp-presence-race', client, store);
+
+    const start = controller.start();
+    await settle();
+    controller.applyEvent({
+      type: 'trigger.session.changed',
+      topic: 'triggers',
+      payload: {
+        instanceId: 'instance-a',
+        sessionId: 'session-a',
+        sessionTriggerId: 'stg_a',
+        revision: 4,
+        change: 'removed',
+        sessionActive: false,
+      },
+    });
+    resolvePresence({
+      revision: 3,
+      presences: [{ instanceId: 'instance-a', sessionId: 'session-a', active: true, revision: 3 }],
+    });
+    await start;
+
+    expect(store.state('cp-presence-race').presence).toEqual({
+      revision: 3,
+      presences: [{ instanceId: 'instance-a', sessionId: 'session-a', active: false, revision: 4 }],
+    });
+    controller.stop();
+  });
+
   test('allows trigger mutations when control plane authentication is disabled', async () => {
     const client = {
       auth: { session: async () => ({ mode: 'disabled', enabled: false, requiresBootstrap: false, authenticated: true }) },

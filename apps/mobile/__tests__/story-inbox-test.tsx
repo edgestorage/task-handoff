@@ -14,6 +14,7 @@ import { isMobileFeatureEnabled } from '../src/platform/build-variant';
 import { useStoryNodeFilter } from '../src/stories/use-story-node-filter';
 import { toggleExpandedStoryKey } from '../src/stories/story-expansion-preferences';
 import { updateStoryViewPreferences } from '../src/stories/story-view-preferences';
+import { sessionTriggerPresenceKey } from '../src/triggers/presence';
 
 jest.mock('../src/control-plane/use-mobile-control-plane-runtime', () => { const useMobileControlPlaneRuntime = jest.fn(); return { useMobileControlPlaneRuntime, useOptionalMobileControlPlaneRuntime: useMobileControlPlaneRuntime }; });
 jest.mock('../src/directories/use-directories', () => ({ useActiveDirectories: jest.fn() }));
@@ -338,6 +339,55 @@ describe('<StoryInbox />', () => {
       paddingLeft: 30,
       width: '100%',
     }));
+    await screen.unmount();
+  });
+
+  test('keeps pinned, trigger, color, and unread marks at the end of Story session rows', async () => {
+    const story: Story = {
+      id: 'story-marks', ownerNodeId: 'node-a', title: 'Marked Session Story', actions: [], documents: [],
+      createdAt: '2026-09-04T00:00:00.000Z', updatedAt: '2026-09-04T00:00:00.000Z',
+    };
+    mockRuntime.mockReturnValue({ api: { stories: { list: jest.fn().mockResolvedValue({ stories: [story], unavailableNodeIds: [] }) } } } as unknown as ReturnType<typeof useMobileControlPlaneRuntime>);
+    mockDirectories.mockReturnValue({ state: {
+      nodes: [{ id: 'node-a', name: 'Node A', status: 'online', health: 'ok' }],
+      instances: [{ id: 'instance-a', nodeId: 'node-a', name: 'Instance A' }],
+    } } as unknown as ReturnType<typeof useActiveDirectories>);
+    mockSessions.mockReturnValue(ControlPlaneAiSessionsSchema.parse({
+      updatedAt: '2026-09-04T00:00:00.000Z',
+      instances: [{ instanceId: 'instance-a', streamId: 'stream-a', aiSessions: {
+        updatedAt: '2026-09-04T00:00:00.000Z',
+        sessions: [{
+          id: 'session-a', agent: 'codex', storyId: story.id, title: 'Marked session', status: 'idle',
+          startedAt: '2026-09-04T00:00:00.000Z', updatedAt: '2026-09-04T00:00:00.000Z',
+          pinned: true, colorTags: ['red', 'green'], unread: true,
+        }],
+      } }],
+    }));
+
+    const screen = await render(<StoryInbox
+      activeSessionTriggerKeys={new Set([sessionTriggerPresenceKey('instance-a', 'session-a')])}
+      onEdit={jest.fn()}
+      onNewSession={jest.fn()}
+      onOpen={jest.fn()}
+      onOpenDocument={jest.fn()}
+      onOpenSession={jest.fn()}
+    />);
+
+    await waitFor(() => expect(screen.getByText('Marked Session Story')).toBeTruthy());
+    await fireEvent.press(screen.getByLabelText('Expand Marked Session Story'));
+    await waitFor(() => expect(screen.getByText('Marked session')).toBeTruthy());
+    const row = screen.getByTestId('story-session-node-a:story-marks:instance-a:session-a');
+    const order = row.queryAll((node) => node.props.testID === 'story-session-copy' || node.props.testID === 'session-marks')
+      .map((node) => node.props.testID);
+    expect(order).toEqual(['story-session-copy', 'session-marks']);
+    const lastChild = row.children[row.children.length - 1];
+    expect(typeof lastChild === 'string' ? undefined : lastChild.props.testID).toBe('session-marks');
+
+    const marks = within(row).getByTestId('session-marks');
+    expect(within(marks).getByTestId('session-pin-mark')).toBeTruthy();
+    expect(within(marks).getByTestId('session-trigger-mark')).toBeTruthy();
+    expect(within(marks).getByTestId('session-color-marks')).toBeTruthy();
+    expect(within(marks).getByTestId('session-unread-mark')).toBeTruthy();
     await screen.unmount();
   });
 

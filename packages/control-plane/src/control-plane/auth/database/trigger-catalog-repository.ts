@@ -11,6 +11,7 @@ import type {
   ControlPlaneTriggerCatalogRepository,
   ControlPlaneTriggerCatalogSyncResult,
   ControlPlaneTriggerCatalogTemplateChangeResult,
+  ControlPlaneTriggerPresenceChange,
 } from "../../persistence/database/repository.ts";
 import {
   TriggerCatalogChangeRecordSchema,
@@ -112,6 +113,10 @@ export function createTriggerCatalogRepository(
       return db.transaction((transaction: any) => syncInstanceSnapshot(transaction, tables, instanceId, snapshot));
     },
 
+    syncInstancePresence(instanceId, change, instanceRevision) {
+      return db.transaction((transaction: any) => syncInstancePresence(transaction, tables, instanceId, change, instanceRevision));
+    },
+
     deleteInstance(instanceId) {
       return db.transaction((transaction: any) => deleteInstanceCatalog(transaction, tables, instanceId));
     },
@@ -160,14 +165,9 @@ async function syncInstanceSnapshot(
   }
 
   const existingMemberRows = await db.select().from(tables.members).where(eq(tables.members.instanceId, instanceId));
-  const existingPresenceRows = await db.select().from(tables.presence).where(eq(tables.presence.instanceId, instanceId));
   const existingMembers = new Map<string, TriggerTemplateMemberRecord>(existingMemberRows.map((row: Record<string, unknown>) => {
     const record = TriggerTemplateMemberRecordSchema.parse(row);
     return [memberKey(record), record] as const;
-  }));
-  const existingPresence = new Map<string, TriggerSessionPresenceRecord>(existingPresenceRows.map((row: Record<string, unknown>) => {
-    const record = TriggerSessionPresenceRecordSchema.parse(row);
-    return [sessionKey(record), record] as const;
   }));
 
   const timestamp = new Date().toISOString();
@@ -191,28 +191,10 @@ async function syncInstanceSnapshot(
     }));
   }
 
-  const nextPresence = new Map<string, TriggerSessionPresenceRecord>();
-  for (const member of snapshot.members) {
-    if (member.state !== "active") continue;
-    const key = `${instanceId}\u0000${member.sessionId}`;
-    nextPresence.set(key, TriggerSessionPresenceRecordSchema.parse({
-      instanceId,
-      sessionId: member.sessionId,
-      active: true,
-      instanceRevision: snapshot.revision,
-      updatedAt: timestamp,
-    }));
-  }
-
-  const changeDrafts = [
-    ...diffMembers(existingMembers, nextMembers),
-    ...diffPresence(existingPresence, nextPresence),
-  ];
+  const changeDrafts = diffMembers(existingMembers, nextMembers);
 
   await db.delete(tables.members).where(eq(tables.members.instanceId, instanceId));
   if (nextMembers.size > 0) await db.insert(tables.members).values([...nextMembers.values()]);
-  await db.delete(tables.presence).where(eq(tables.presence.instanceId, instanceId));
-  if (nextPresence.size > 0) await db.insert(tables.presence).values([...nextPresence.values()]);
   await db.insert(tables.instanceRevisions).values({
     instanceId,
     revision: snapshot.revision,
@@ -225,6 +207,84 @@ async function syncInstanceSnapshot(
   if (changeDrafts.length === 0) {
     return { applied: true, revision: currentRevision };
   }
+  const revision = await advanceRevision(db, tables);
+  await appendChanges(db, tables, revision, timestamp, changeDrafts);
+  return { applied: true, revision };
+}
+
+async function syncInstancePresence(
+  db: any,
+  tables: TriggerCatalogTables,
+  instanceId: string,
+  change: ControlPlaneTriggerPresenceChange,
+  instanceRevision: number,
+): Promise<ControlPlaneTriggerCatalogSyncResult> {
+  const currentRevision = await readRevision(db, tables);
+  const nextInstanceRevision = Number.isInteger(instanceRevision) && instanceRevision >= 0 ? instanceRevision : 0;
+  const existingPresenceRows = await db.select().from(tables.presence).where(eq(tables.presence.instanceId, instanceId));
+  const existingPresence = new Map<string, TriggerSessionPresenceRecord>(existingPresenceRows.map((row: Record<string, unknown>) => {
+    const record = TriggerSessionPresenceRecordSchema.parse(row);
+    return [sessionKey(record), record] as const;
+  }));
+  const timestamp = new Date().toISOString();
+  const nextPresence = new Map<string, TriggerSessionPresenceRecord>();
+
+  if (change.kind === "directory") {
+    for (const sessionId of normalizeActiveSessionIds(change.activeSessionIds)) {
+      const key = `${instanceId}\u0000${sessionId}`;
+      const existing = existingPresence.get(key);
+      const rowRevision = Math.max(existing?.instanceRevision ?? 0, nextInstanceRevision);
+      const unchanged = existing?.active === true && existing.instanceRevision === rowRevision;
+      nextPresence.set(key, TriggerSessionPresenceRecordSchema.parse({
+        instanceId,
+        sessionId,
+        active: true,
+        instanceRevision: rowRevision,
+        updatedAt: unchanged ? existing.updatedAt : timestamp,
+      }));
+    }
+  } else {
+    const sessionId = normalizeSessionId(change.sessionId);
+    if (sessionId) {
+      for (const [key, presence] of existingPresence) {
+        if (key === `${instanceId}\u0000${sessionId}`) continue;
+        const rowRevision = Math.max(presence.instanceRevision, nextInstanceRevision);
+        const unchanged = presence.instanceRevision === rowRevision;
+        nextPresence.set(key, TriggerSessionPresenceRecordSchema.parse({
+          ...presence,
+          instanceRevision: rowRevision,
+          updatedAt: unchanged ? presence.updatedAt : timestamp,
+        }));
+      }
+      if (change.active) {
+        const key = `${instanceId}\u0000${sessionId}`;
+        const existing = existingPresence.get(key);
+        const rowRevision = Math.max(existing?.instanceRevision ?? 0, nextInstanceRevision);
+        const unchanged = existing?.active === true && existing.instanceRevision === rowRevision;
+        nextPresence.set(key, TriggerSessionPresenceRecordSchema.parse({
+          instanceId,
+          sessionId,
+          active: true,
+          instanceRevision: rowRevision,
+          updatedAt: unchanged ? existing.updatedAt : timestamp,
+        }));
+      }
+    } else {
+      for (const [key, presence] of existingPresence) nextPresence.set(key, presence);
+    }
+  }
+
+  const changeDrafts = diffPresence(existingPresence, nextPresence);
+  const rowsChanged = changeDrafts.length > 0 || [...nextPresence].some(([key, presence]) => {
+    const existing = existingPresence.get(key);
+    return !existing || existing.instanceRevision !== presence.instanceRevision || existing.updatedAt !== presence.updatedAt;
+  }) || existingPresence.size !== nextPresence.size;
+  if (rowsChanged) {
+    await db.delete(tables.presence).where(eq(tables.presence.instanceId, instanceId));
+    if (nextPresence.size > 0) await db.insert(tables.presence).values([...nextPresence.values()]);
+  }
+
+  if (changeDrafts.length === 0) return { applied: true, revision: currentRevision };
   const revision = await advanceRevision(db, tables);
   await appendChanges(db, tables, revision, timestamp, changeDrafts);
   return { applied: true, revision };
@@ -404,4 +464,17 @@ function memberKey(member: Pick<SessionTriggerMember, "sessionId" | "sessionTrig
 
 function sessionKey(record: Pick<TriggerSessionPresenceRecord, "instanceId" | "sessionId">) {
   return `${record.instanceId}\u0000${record.sessionId}`;
+}
+
+function normalizeActiveSessionIds(activeSessionIds: readonly string[]) {
+  return [...new Set(activeSessionIds
+    .filter((value): value is string => typeof value === "string")
+    .map((value) => value.trim())
+    .filter((value) => value.length > 0 && value.length <= 160))].sort();
+}
+
+function normalizeSessionId(sessionId: string) {
+  if (typeof sessionId !== "string") return undefined;
+  const normalized = sessionId.trim();
+  return normalized.length > 0 && normalized.length <= 160 ? normalized : undefined;
 }

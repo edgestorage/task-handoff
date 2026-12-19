@@ -1,5 +1,6 @@
-import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
+import { act, fireEvent, render, waitFor, within } from '@testing-library/react-native';
 import { Alert } from 'react-native';
+import { ControlPlaneAiSessionsSchema } from '@task-handoff/control-plane-client';
 import { AiSessionHistoryItemSchema } from '@task-handoff/protocol/ai-sessions';
 import { ControlPlaneInstanceDirectoryEntrySchema } from '@task-handoff/protocol/control-plane-directory';
 import { StoryAutomationStatusSchema, StoryDecisionSchema, StorySchema } from '@task-handoff/protocol/stories';
@@ -11,6 +12,7 @@ import type { MobileControlPlaneDomain } from '../src/control-plane/use-mobile-c
 import { useActiveDirectories } from '../src/directories/use-directories';
 import { useActiveAiSessions, useActiveAiSessionsSnapshot } from '../src/ai-sessions/use-active-sessions';
 import { useActiveStories } from '../src/stories/use-active-stories';
+import { sessionTriggerPresenceKey } from '../src/triggers/presence';
 
 jest.mock('expo-crypto', () => ({ randomUUID: () => 'action-request-1' }));
 jest.mock('@expo/ui/community/menu', () => ({
@@ -121,6 +123,75 @@ test('Story history loads on demand from owner instances and opens the archived 
   await fireEvent.press(screen.getByRole('tab', { name: 'Current Sessions' }));
   expect(screen.queryByText('Recovered archive')).toBeNull();
   expect(screen.getByText('No linked AI Sessions')).toBeTruthy();
+});
+
+test('keeps linked session marks at the right edge of Story current session rows', async () => {
+  mockRuntime.mockReturnValue({ api: {
+    stories: { get: jest.fn().mockResolvedValue(story), listAutomations: jest.fn().mockResolvedValue({ automations: [] }) },
+  } } as unknown as ReturnType<typeof useMobileControlPlaneRuntime>);
+  mockDirectories.mockReturnValue({ controlPlaneId: 'cp-1', state: { instances: [instance], nodes: [] } } as unknown as ReturnType<typeof useActiveDirectories>);
+  mockSessions.mockReturnValue(ControlPlaneAiSessionsSchema.parse({
+    updatedAt: '2026-09-05T00:00:00.000Z',
+    instances: [{ instanceId: instance.id, streamId: 'stream-1', aiSessions: {
+      updatedAt: '2026-09-05T00:00:00.000Z',
+      sessions: [{
+        id: 'session-linked', agent: 'codex', storyId: story.id, title: 'Linked marked session', status: 'idle',
+        startedAt: '2026-09-05T00:00:00.000Z', updatedAt: '2026-09-05T00:00:00.000Z',
+        pinned: true, colorTags: ['red', 'green'], unread: true,
+      }],
+    } }],
+  }));
+
+  const screen = await render(<StoryDetail
+    activeSessionTriggerKeys={new Set([sessionTriggerPresenceKey(instance.id, 'session-linked')])}
+    nodeId={story.ownerNodeId}
+    onOpenSession={jest.fn()}
+    storyId={story.id}
+  />);
+
+  expect(await screen.findByText('Linked marked session')).toBeTruthy();
+  const row = screen.getByRole('button', { name: /Linked marked session/ });
+  const order = row.queryAll((node) => node.props.testID === 'story-detail-session-copy' || node.props.testID === 'session-marks')
+    .map((node) => node.props.testID);
+  expect(order).toEqual(['story-detail-session-copy', 'session-marks']);
+  const lastChild = row.children[row.children.length - 1];
+  expect(typeof lastChild === 'string' ? undefined : lastChild.props.testID).toBe('session-marks');
+
+  const marks = within(row).getByTestId('session-marks');
+  expect(within(marks).getByTestId('session-pin-mark')).toBeTruthy();
+  expect(within(marks).getByTestId('session-trigger-mark')).toBeTruthy();
+  expect(within(marks).getByTestId('session-color-marks')).toBeTruthy();
+  expect(within(marks).getByTestId('session-unread-mark')).toBeTruthy();
+});
+
+test('keeps archived history marks at the right edge without a trailing chevron', async () => {
+  const archived = AiSessionHistoryItemSchema.parse({
+    id: 'archived-marks', title: 'History marked session', storyId: story.id, agent: 'codex', creationSource: 'ai-session', providerSessionId: 'archived-marks',
+    cwd: '/workspace', lastActiveAt: '2026-09-05T00:00:00.000Z', archivedAt: '2026-09-05T00:01:00.000Z',
+    pinned: true, colorTags: ['red', 'green'],
+  });
+  mockRuntime.mockReturnValue({ api: {
+    aiSessions: { history: jest.fn().mockResolvedValue({ items: [archived] }) },
+    stories: { get: jest.fn().mockResolvedValue(story), listAutomations: jest.fn().mockResolvedValue({ automations: [] }) },
+  } } as unknown as ReturnType<typeof useMobileControlPlaneRuntime>);
+  mockDirectories.mockReturnValue({ controlPlaneId: 'cp-1', state: { instances: [instance], nodes: [{ id: story.ownerNodeId, name: 'Owner node', status: 'online' }] } } as unknown as ReturnType<typeof useActiveDirectories>);
+  mockSessions.mockReturnValue(undefined);
+
+  const screen = await render(<StoryDetail nodeId={story.ownerNodeId} onOpenSession={jest.fn()} storyId={story.id} />);
+  await screen.findByText('No linked AI Sessions');
+  await fireEvent.press(screen.getByRole('tab', { name: 'Session History' }));
+  expect(await screen.findByText('History marked session')).toBeTruthy();
+
+  const row = screen.getByRole('button', { name: /History marked session/ });
+  const order = row.queryAll((node) => node.props.testID === 'story-history-session-copy' || node.props.testID === 'session-marks')
+    .map((node) => node.props.testID);
+  expect(order).toEqual(['story-history-session-copy', 'session-marks']);
+  const lastChild = row.children[row.children.length - 1];
+  expect(typeof lastChild === 'string' ? undefined : lastChild.props.testID).toBe('session-marks');
+  const marks = within(row).getByTestId('session-marks');
+  expect(within(marks).getByTestId('session-pin-mark')).toBeTruthy();
+  expect(within(marks).getByTestId('session-color-marks')).toBeTruthy();
+  expect(within(marks).queryByTestId('session-trigger-mark')).toBeNull();
 });
 
 test('Story history skips offline instances and ignores directory heartbeat updates', async () => {

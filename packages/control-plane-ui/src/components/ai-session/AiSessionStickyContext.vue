@@ -13,7 +13,7 @@
             @copy="emit('copyFolderPath')"
             @open="emit('openFolder')"
           >
-            <button v-if="canOpenFolder" type="button" class="ai-session-sticky-context-folder" @click="emit('openFolder')">
+            <button v-if="folderContextMenuEnabled" type="button" class="ai-session-sticky-context-folder" aria-haspopup="menu" @click="openContextMenuOnClick">
               <Tooltip>
                 <TooltipTrigger as-child>
                   <span class="ai-session-sticky-context-item">
@@ -39,7 +39,7 @@
           <span class="ai-session-sticky-context-separator" aria-hidden="true">·</span>
           <ContextMenu v-if="instanceContextMenuEnabled">
             <ContextMenuTrigger as-child>
-              <button type="button" class="ai-session-sticky-context-item ai-session-sticky-context-instance">
+              <button type="button" class="ai-session-sticky-context-item ai-session-sticky-context-instance" aria-haspopup="menu" @click="openContextMenuOnClick">
                 <Tooltip>
                   <TooltipTrigger as-child>
                     <span class="ai-session-sticky-context-item">
@@ -73,14 +73,15 @@
 </template>
 
 <script setup lang="ts">
+import { computed } from "vue";
 import { Boxes, Folder } from "@lucide/vue";
 import AiAgentIcon from "../AiAgentIcon.vue";
 import type { AiAgentId } from "../aiAgentIcon";
-import { ContextMenu, ContextMenuTrigger } from "../ui/context-menu";
+import { ContextMenu, ContextMenuTrigger, openContextMenuOnClick } from "../ui/context-menu";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "../ui/tooltip";
 import AiSessionPathContextMenu from "./AiSessionPathContextMenu.vue";
 
-withDefaults(defineProps<{
+const props = withDefaults(defineProps<{
   agent: AiAgentId;
   canCopyFolderPath?: boolean;
   canOpenFolder?: boolean;
@@ -95,6 +96,7 @@ withDefaults(defineProps<{
   canOpenFolder: false,
   instanceContextMenuEnabled: false,
 });
+const folderContextMenuEnabled = computed(() => props.canCopyFolderPath || props.canOpenFolder);
 const emit = defineEmits<{
   copyFolderPath: [];
   openFolder: [];

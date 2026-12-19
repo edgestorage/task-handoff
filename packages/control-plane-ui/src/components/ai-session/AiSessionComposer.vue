@@ -39,7 +39,7 @@ import AiSessionImagePreview from "./AiSessionImagePreview.vue";
 import AiSessionModelMenu from "./AiSessionModelMenu.vue";
 import AiSessionComposerInput from "./AiSessionComposerInput.vue";
 import type { composerDraft } from "./composerDocument";
-import { fitComposerInputHeight } from "./composerInputLayout";
+import { composerInputOverflowsSingleRow, fitComposerInputHeight } from "./composerInputLayout";
 import { composerHoverMentionSupported, hoverMentionListEntries, useComposerHoverMentionController } from "./hoverMention";
 import { composerMentionNavigationKey, type AiSessionMentionReferenceAction, type ComposerMentionNavigation } from "./resourceMentionNavigation";
 
@@ -151,6 +151,8 @@ const inputKey = computed(() => {
     context?.kind === "session" ? context.sessionId : context?.cwdFolderId]);
 });
 const { composerMinRows, compact, heightStep, minHeightStep, setHeightStep } = useAiSessionComposerMinRows(() => props.floating);
+const compactOverflowExpanded = ref(false);
+const compactLayout = computed(() => compact.value && !compactOverflowExpanded.value);
 const heightLabel = computed(() => compact.value
   ? t("sessions.composer.resizeCompactHeight")
   : t("sessions.composer.resizeMinimumHeight", { count: composerMinRows.value }));
@@ -455,15 +457,116 @@ function updateModelMenuOpen(open: boolean) {
   if (open) hideModelSummaryTooltip();
 }
 
+let composerInputResizeObserver: ResizeObserver | undefined;
+let observedComposerInput: HTMLElement | undefined;
+let observedComposerInputContentWidth: number | undefined;
+let measuredCompactToolWidth = 28;
+
+function observeComposerInputWidth(element: HTMLElement) {
+  if (typeof ResizeObserver === "undefined" || observedComposerInput === element) return;
+  composerInputResizeObserver?.disconnect();
+  observedComposerInput = element;
+  observedComposerInputContentWidth = undefined;
+  composerInputResizeObserver = new ResizeObserver((entries) => {
+    const entry = entries[entries.length - 1];
+    if (!entry) return;
+    const width = entry.contentRect.width;
+    if (observedComposerInputContentWidth !== undefined && Math.abs(width - observedComposerInputContentWidth) < 0.5) return;
+    observedComposerInputContentWidth = width;
+    resizeInput();
+  });
+  composerInputResizeObserver.observe(element);
+}
+
+function compactComposerInputContentWidth(composer: HTMLFormElement, element: HTMLElement) {
+  const composerWidth = composer.clientWidth;
+  if (composerWidth <= 0) return 0;
+  const measuredToolWidth = commandButton.value?.getBoundingClientRect().width
+    || composer.querySelector<HTMLElement>(".ai-session-composer__tool")?.getBoundingClientRect().width
+    || 0;
+  if (measuredToolWidth > 0) measuredCompactToolWidth = measuredToolWidth;
+  const toolWidth = measuredToolWidth || measuredCompactToolWidth;
+  const editing = composer.querySelector<HTMLElement>(".ai-session-composer__editing");
+  let leadingWidth = 6 + toolWidth;
+  if (editing) {
+    const labelWidth = editing.querySelector<HTMLElement>("span")?.scrollWidth ?? 0;
+    const editingContentWidth = 6 + 15 + 7 + labelWidth + 7 + 28;
+    leadingWidth = Math.min(editingContentWidth, Math.min(composerWidth * 0.35, 180));
+  }
+  const actions = composer.querySelector<HTMLElement>(".ai-session-composer__actions");
+  let actionsWidth = 0;
+  if (actions) {
+    const widths = Array.from(actions.children)
+      .filter((child): child is HTMLElement => child instanceof HTMLElement)
+      .filter((child) => !child.matches(".ai-session-composer__model-trigger, .ai-session-model-tooltip-anchor"))
+      .filter((child) => {
+        const position = getComputedStyle(child).position;
+        return position !== "absolute" && position !== "fixed";
+      })
+      .map((child) => child.getBoundingClientRect().width)
+      .filter((width) => width > 0);
+    widths.push(toolWidth);
+    actionsWidth = 6 + widths.reduce((sum, width) => sum + width, 0) + Math.max(0, widths.length - 1) * 4;
+  }
+  const inputPaddingRight = Number.parseFloat(getComputedStyle(element).getPropertyValue("--ai-composer-input-padding-right")) || 4;
+  return Math.max(0, composerWidth - leadingWidth - actionsWidth - 6 - inputPaddingRight);
+}
+
+function composerInputFitsCompactWidth(element: HTMLElement, width: number, lineHeight: number) {
+  if (width <= 0 || !Number.isFinite(lineHeight) || lineHeight <= 0) return false;
+  const parent = element.parentElement;
+  if (!parent) return false;
+  const probe = element.cloneNode(true) as HTMLElement;
+  probe.removeAttribute("id");
+  probe.removeAttribute("role");
+  probe.removeAttribute("aria-label");
+  probe.removeAttribute("aria-describedby");
+  probe.setAttribute("aria-hidden", "true");
+  probe.setAttribute("contenteditable", "false");
+  probe.style.position = "absolute";
+  probe.style.left = "0";
+  probe.style.top = "0";
+  probe.style.width = `${width}px`;
+  probe.style.height = `${lineHeight}px`;
+  probe.style.minHeight = "0";
+  probe.style.maxHeight = "none";
+  probe.style.padding = "0";
+  probe.style.border = "0";
+  probe.style.overflow = "hidden";
+  probe.style.visibility = "hidden";
+  probe.style.pointerEvents = "none";
+  probe.style.whiteSpace = "pre-wrap";
+  probe.style.overflowWrap = "anywhere";
+  parent.appendChild(probe);
+  try {
+    return !composerInputOverflowsSingleRow(probe, lineHeight);
+  } finally {
+    probe.remove();
+  }
+}
+
 function resizeInput() {
   const element = inputEl.value?.element();
   if (!element) {
     return;
   }
-  if (compact.value) {
+  observeComposerInputWidth(element);
+  const lineHeight = Number.parseFloat(getComputedStyle(element).lineHeight);
+  if (compact.value && !compactOverflowExpanded.value) {
     element.style.height = "1lh";
     element.style.overflowY = "auto";
+    if (composerInputOverflowsSingleRow(element, lineHeight)) {
+      compactOverflowExpanded.value = true;
+    }
     return;
+  }
+  if (compact.value) {
+    const composer = composerEl.value;
+    const compactWidth = composer ? compactComposerInputContentWidth(composer, element) : 0;
+    if (composerInputFitsCompactWidth(element, Math.max(0, compactWidth - 1), lineHeight)) {
+      compactOverflowExpanded.value = false;
+      return;
+    }
   }
   const minInputHeight = Number.parseFloat(getComputedStyle(element).minHeight) || 42;
   const composer = composerEl.value;
@@ -524,7 +627,12 @@ function handleComposerHeightKeydown(event: KeyboardEvent) {
   setHeightStep(heightStep.value + (event.key === "ArrowUp" ? 1 : -1));
 }
 
-onBeforeUnmount(() => stopComposerHeightResize?.());
+onBeforeUnmount(() => {
+  stopComposerHeightResize?.();
+  composerInputResizeObserver?.disconnect();
+  composerInputResizeObserver = undefined;
+  observedComposerInput = undefined;
+});
 
 function focus() {
   void nextTick(() => inputEl.value?.focus());
@@ -560,6 +668,13 @@ watch(() => props.modelValue, () => {
 }, { immediate: true });
 
 watch(heightStep, resizeInput, { flush: "post" });
+watch(compactLayout, resizeInput, { flush: "post" });
+watch(inputKey, () => {
+  compactOverflowExpanded.value = false;
+});
+watch(compact, (isCompact) => {
+  if (!isCompact) compactOverflowExpanded.value = false;
+});
 
 let buttonMotions: Animation[] = [];
 function cancelButtonMotions() {
@@ -1130,7 +1245,7 @@ watch(() => props.busy, (busy) => {
 </script>
 
 <template>
-  <form ref="composerEl" class="ai-session-composer" :class="{ 'is-compact': compact }" :style="{ '--ai-composer-min-rows': composerMinRows }" :aria-busy="busy" @drop="handleDrop" @dragover.prevent @submit.prevent="submit">
+  <form ref="composerEl" class="ai-session-composer" :class="{ 'is-compact': compactLayout }" :style="{ '--ai-composer-min-rows': composerMinRows }" :aria-busy="busy" @drop="handleDrop" @dragover.prevent @submit.prevent="submit">
     <div class="ai-session-composer__height-hover-zone">
       <button
         type="button"
@@ -1469,7 +1584,7 @@ watch(() => props.busy, (busy) => {
         :reasoning-effort="reasoningEffort"
         :reasoning-effort-enabled="reasoningEffortEnabled"
         :no-model-configured="noModelConfigured"
-        :submenu="compact"
+        :submenu="compactLayout"
         @select-model="emit('selectModel', $event)"
         @select-reasoning-effort="emit('selectReasoningEffort', $event)"
         @open-model-settings="emit('openModelSettings')"
@@ -1495,7 +1610,7 @@ watch(() => props.busy, (busy) => {
         >
           <Plus :size="18" />
         </button>
-        <template v-if="!compact">
+        <template v-if="!compactLayout">
           <DropdownMenu v-if="permissionOptions.length">
             <DropdownMenuTrigger as-child>
               <button
@@ -1546,7 +1661,7 @@ watch(() => props.busy, (busy) => {
         >
           <CornerDownRight :size="18" />
         </button>
-        <DropdownMenu v-if="compact">
+        <DropdownMenu v-if="compactLayout">
           <DropdownMenuTrigger as-child>
             <button
               type="button"

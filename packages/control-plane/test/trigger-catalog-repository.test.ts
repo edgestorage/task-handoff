@@ -36,7 +36,7 @@ async function withDatabase(run: (database: Awaited<ReturnType<typeof createCont
   }
 }
 
-test("template catalog persists template members only and keeps temporary triggers in presence", async () => {
+test("template catalog persists template members without deriving presence", async () => {
   await withDatabase(async (database) => {
     const result = await database.triggerCatalog.syncInstanceSnapshot("inst_one", {
       revision: 1,
@@ -57,14 +57,11 @@ test("template catalog persists template members only and keeps temporary trigge
     assert.equal(members[0].templateId, "tpl_one");
     assert.equal(members[0].sessionTriggerId, "stg_template");
 
-    const presence = await database.triggerCatalog.listPresence();
-    assert.deepEqual(presence.map((entry) => [entry.instanceId, entry.sessionId, entry.active]), [
-      ["inst_one", "session_one", true],
-    ]);
+    assert.deepEqual(await database.triggerCatalog.listPresence(), []);
   });
 });
 
-test("temporary triggers with the same definition hash remain independent and are never aggregated", async () => {
+test("temporary triggers never enter the template catalog or presence from member snapshots", async () => {
   await withDatabase(async (database) => {
     await database.triggerCatalog.syncInstanceSnapshot("inst_one", {
       revision: 1,
@@ -76,7 +73,7 @@ test("temporary triggers with the same definition hash remain independent and ar
     });
 
     assert.deepEqual(await database.triggerCatalog.listTemplateMembers(), []);
-    assert.deepEqual((await database.triggerCatalog.listPresence()).map((entry) => entry.sessionId), ["session_one", "session_two"]);
+    assert.deepEqual(await database.triggerCatalog.listPresence(), []);
   });
 });
 
@@ -129,6 +126,7 @@ test("deleting an instance clears members and presence and records removals", as
         member("session_two", "stg_temporary"),
       ],
     });
+    await database.triggerCatalog.syncInstancePresence("inst_one", { kind: "directory", activeSessionIds: ["session_one"] }, 1);
     const beforeDelete = await database.triggerCatalog.getRevision();
     const result = await database.triggerCatalog.deleteInstance("inst_one");
     assert.equal(result.deleted, true);
@@ -155,6 +153,134 @@ test("catalog snapshots reject duplicate member keys", async () => {
         member("session_one", "stg_one"),
       ],
     }), (error: any) => error.code === "TRIGGER_MEMBER_DUPLICATE");
+  });
+});
+
+test("directory presence sync adds, updates, and removes active sessions without changing members", async () => {
+  await withDatabase(async (database) => {
+    await database.triggerCatalog.syncInstanceSnapshot("inst_one", {
+      revision: 1,
+      members: [member("session_template", "stg_template", { templateId: "tpl_one", lifecycle: "template" })],
+    });
+    const beforePresence = await database.triggerCatalog.getRevision();
+    const first = await database.triggerCatalog.syncInstancePresence("inst_one", {
+      kind: "directory",
+      activeSessionIds: ["session_b", "session_a", "session_a"],
+    }, 2);
+    assert.equal(first.applied, true);
+    assert.ok(first.revision > beforePresence);
+
+    assert.deepEqual(
+      (await database.triggerCatalog.listPresence()).map((entry) => [entry.sessionId, entry.active, entry.instanceRevision]),
+      [["session_a", true, 2], ["session_b", true, 2]],
+    );
+    assert.deepEqual((await database.triggerCatalog.listTemplateMembers()).map((entry) => entry.sessionTriggerId), ["stg_template"]);
+    assert.deepEqual(
+      (await database.triggerCatalog.listChangesSince(beforePresence)).map((change) => [change.kind, change.action, change.sessionId]),
+      [["presence", "upsert", "session_a"], ["presence", "upsert", "session_b"]],
+    );
+
+    const replay = await database.triggerCatalog.syncInstancePresence("inst_one", {
+      kind: "directory",
+      activeSessionIds: ["session_a", "session_b"],
+    }, 2);
+    assert.equal(replay.applied, true);
+    assert.equal(replay.revision, first.revision);
+
+    const advancedWithoutChange = await database.triggerCatalog.syncInstancePresence("inst_one", {
+      kind: "directory",
+      activeSessionIds: ["session_a", "session_b"],
+    }, 3);
+    assert.equal(advancedWithoutChange.applied, true);
+    assert.equal(advancedWithoutChange.revision, first.revision);
+    assert.deepEqual((await database.triggerCatalog.listPresence()).map((entry) => entry.instanceRevision), [3, 3]);
+
+    const added = await database.triggerCatalog.syncInstancePresence("inst_one", {
+      kind: "session",
+      sessionId: "session_c",
+      active: true,
+    }, 4);
+    assert.equal(added.applied, true);
+    assert.ok(added.revision > first.revision);
+    assert.deepEqual(
+      (await database.triggerCatalog.listPresence()).map((entry) => [entry.sessionId, entry.instanceRevision]),
+      [["session_a", 4], ["session_b", 4], ["session_c", 4]],
+    );
+    assert.deepEqual(
+      (await database.triggerCatalog.listChangesSince(first.revision)).map((change) => [change.kind, change.action, change.sessionId]),
+      [["presence", "upsert", "session_c"]],
+    );
+
+    const removed = await database.triggerCatalog.syncInstancePresence("inst_one", {
+      kind: "session",
+      sessionId: "session_b",
+      active: false,
+    }, 5);
+    assert.equal(removed.applied, true);
+    assert.ok(removed.revision > added.revision);
+    assert.deepEqual(
+      (await database.triggerCatalog.listPresence()).map((entry) => [entry.sessionId, entry.instanceRevision]),
+      [["session_a", 5], ["session_c", 5]],
+    );
+
+    const unchangedSession = await database.triggerCatalog.syncInstancePresence("inst_one", {
+      kind: "session",
+      sessionId: "session_missing",
+      active: false,
+    }, 6);
+    assert.equal(unchangedSession.applied, true);
+    assert.equal(unchangedSession.revision, removed.revision);
+    assert.deepEqual(
+      (await database.triggerCatalog.listPresence()).map((entry) => [entry.sessionId, entry.instanceRevision]),
+      [["session_a", 6], ["session_c", 6]],
+    );
+  });
+});
+
+test("clearing directory presence removes rows and records removals", async () => {
+  await withDatabase(async (database) => {
+    await database.triggerCatalog.syncInstanceSnapshot("inst_one", {
+      revision: 1,
+      members: [member("session_a", "stg_template", { templateId: "tpl_one", lifecycle: "template" })],
+    });
+    const first = await database.triggerCatalog.syncInstancePresence("inst_one", {
+      kind: "directory",
+      activeSessionIds: ["session_a"],
+    }, 5);
+    const cleared = await database.triggerCatalog.syncInstancePresence("inst_one", {
+      kind: "directory",
+      activeSessionIds: [],
+    }, 6);
+    assert.equal(cleared.applied, true);
+    assert.ok(cleared.revision > first.revision);
+    assert.deepEqual(await database.triggerCatalog.listPresence(), []);
+    assert.deepEqual(
+      (await database.triggerCatalog.listChangesSince(first.revision)).map((change) => [change.kind, change.action, change.sessionId]),
+      [["presence", "remove", "session_a"]],
+    );
+
+    const deleted = await database.triggerCatalog.deleteInstance("inst_one");
+    assert.equal(deleted.deleted, true);
+    assert.ok(deleted.revision > cleared.revision);
+    assert.deepEqual(await database.triggerCatalog.deleteInstance("inst_one"), {
+      deleted: false,
+      revision: deleted.revision,
+    });
+  });
+});
+
+test("template member snapshots never overwrite presence", async () => {
+  await withDatabase(async (database) => {
+    await database.triggerCatalog.syncInstancePresence("inst_one", {
+      kind: "directory",
+      activeSessionIds: ["session_directory"],
+    }, 5);
+    await database.triggerCatalog.syncInstanceSnapshot("inst_one", {
+      revision: 4,
+      members: [member("session_catalog", "stg_template", { templateId: "tpl_one", lifecycle: "template" })],
+    });
+    assert.deepEqual((await database.triggerCatalog.listPresence()).map((entry) => entry.sessionId), ["session_directory"]);
+    assert.deepEqual((await database.triggerCatalog.listTemplateMembers()).map((entry) => entry.sessionTriggerId), ["stg_template"]);
   });
 });
 

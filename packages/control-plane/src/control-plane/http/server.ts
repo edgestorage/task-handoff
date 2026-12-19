@@ -591,6 +591,12 @@ export async function createControlPlaneApp(options: CreateControlPlaneAppOption
       });
     },
   });
+  const stopTriggerPresenceEvents = events.on((event) => {
+    if (event.type !== "trigger.session.changed" && event.type !== "trigger.updated" && event.type !== "instance.deleted") return;
+    void service.applyTriggerEvent(event).catch((error) => {
+      app.log.warn({ error, type: event.type, instanceId: event.scope?.instanceId }, "control plane trigger presence event failed");
+    });
+  });
   const updateCenter = process.env.TASK_HANDOFF_UPDATE_CENTER_ENABLED === "0" ? undefined : new ControlPlaneUpdateCenter(service, events, {
     desktopBundle: process.env.TASK_HANDOFF_DESKTOP_BUNDLED_RUNTIME === "1",
   });
@@ -605,6 +611,9 @@ export async function createControlPlaneApp(options: CreateControlPlaneAppOption
       connectedUpdateGenerations.set(observation.nodeId, observation.generation);
       updateCenter?.refreshNode(observation.nodeId, true);
       reconcileBrowserPolicy?.(observation.nodeId);
+      void service.refreshTriggerPresenceForNode(observation.nodeId).catch((error) => {
+        app.log.warn({ nodeId: observation.nodeId, error }, "control plane trigger presence refresh failed");
+      });
     } else if (observation.phase === "offline" || observation.phase === "reconnecting") updateCenter?.refreshNode(observation.nodeId);
     events.publish(
       "node.connection.updated",
@@ -1142,6 +1151,7 @@ export async function createControlPlaneApp(options: CreateControlPlaneAppOption
     proxyStateSubscriber.stop();
     nodeEventSubscriber.stop();
     triggerSourceRouter.stop();
+    stopTriggerPresenceEvents();
     stopAiSessionTransientDemand();
     stopResourceMetricDemand();
     chatGateway.stopAll();
@@ -1403,7 +1413,12 @@ export async function createControlPlaneApp(options: CreateControlPlaneAppOption
 
   app.get("/api/cloud-connectivity", async (request) => {
     await requireCloudConnectivityAdmin(request);
-    return { data: cloudConnectivity.snapshot() };
+    return {
+      data: {
+        ...cloudConnectivity.snapshot(),
+        activeOrigin: cloudDiscovery?.activeOrigin ?? cloudServiceOrigin,
+      },
+    };
   });
 
   app.get("/api/cloud-connectivity/access-settings", async (request) => {

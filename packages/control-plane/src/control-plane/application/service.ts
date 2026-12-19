@@ -206,7 +206,7 @@ import { ControlPlaneModelRepository } from "../models/repository.ts";
 import { ControlledInstanceGateway } from "../instances/gateway.ts";
 import { InstanceBoardReader } from "../instances/board-reader.ts";
 import { ControlledInstanceCreator } from "../instances/creator.ts";
-import { ControlPlaneTriggerService } from "../triggers/service.ts";
+import { ControlPlaneTriggerService, type ControlPlaneTriggerEvent } from "../triggers/service.ts";
 import { ControlPlaneCatalogService } from "../catalog/service.ts";
 import { EmbeddedMarketCatalogProvider, MarketCatalogService, embeddedMarketCatalogSnapshot } from "../catalog/market.ts";
 import {
@@ -588,6 +588,7 @@ export class ControlPlaneService {
       listAiSessions: (options) => this.listAiSessions(options),
       listMutationInstances: (options) => this.listTriggerMutationInstances(options),
       requireInstance: async (instanceId) => this.requireControlledInstance(instanceId, true) as Promise<ControlledInstance>,
+      refreshInstance: async (instanceId) => this.requireControlledInstance(instanceId, true, true) as Promise<ControlledInstance>,
       instanceRequest: (instance, route, init) => this.instanceRequest(instance, route, init),
     });
     this.appAccessService = new AppAccessService({
@@ -2657,6 +2658,25 @@ export class ControlPlaneService {
     return this.controlPlaneTriggerService.deleteInstanceTriggerCatalog(instanceId);
   }
 
+  async applyTriggerEvent(event: ControlPlaneTriggerEvent) {
+    return this.controlPlaneTriggerService.applyTriggerEvent(event);
+  }
+
+  async reconcileTriggerPresence(instances: readonly ControlledInstance[]) {
+    return this.controlPlaneTriggerService.reconcileInstanceTriggerPresence(instances);
+  }
+
+  async refreshTriggerPresenceForNode(nodeId: string) {
+    const node = this.nodes.get(nodeId);
+    if (!node) return;
+    const connection = this.projectNodeConnection(node);
+    await this.nodeAgentGateway.refreshFleetInstances([connection], {}, true);
+    const result = this.nodeAgentGateway.readFleetInstances([connection]);
+    const state = result.nodeStates.find((candidate) => candidate.nodeId === nodeId);
+    if (state?.phase !== "ready") return;
+    await this.controlPlaneTriggerService.reconcileInstanceTriggerPresence(result.items);
+  }
+
   async createTrigger(input: unknown) {
     return this.controlPlaneTriggerService.createTrigger(input);
   }
@@ -3617,7 +3637,17 @@ export class ControlPlaneService {
 
   private refreshCachedNodeInstances() {
     const nodes = this.listNodes().map((node) => this.projectNodeConnection(node));
-    void this.nodeAgentGateway.refreshFleetInstances(nodes).catch((error) => {
+    const previousRevisions = new Map(this.nodeAgentGateway.readFleetInstances(nodes).nodeStates.map((state) => [state.nodeId, state.revision]));
+    void this.nodeAgentGateway.refreshFleetInstances(nodes).then(() => {
+      const result = this.nodeAgentGateway.readFleetInstances(nodes);
+      const refreshedNodeIds = new Set(result.nodeStates
+        .filter((state) => state.phase === "ready" && previousRevisions.get(state.nodeId) !== state.revision)
+        .map((state) => state.nodeId));
+      if (!refreshedNodeIds.size) return;
+      return this.controlPlaneTriggerService.reconcileInstanceTriggerPresence(
+        result.items.filter((instance) => refreshedNodeIds.has(instance.nodeId)),
+      );
+    }).catch((error) => {
       this.logWarn({ error: errorMessage(error) }, "control plane instance directory refresh failed");
     });
   }

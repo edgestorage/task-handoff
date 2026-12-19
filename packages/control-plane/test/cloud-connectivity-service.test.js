@@ -13,6 +13,7 @@ import { CloudAccountSessionService } from "../src/control-plane/cloud-connectiv
 import { CloudConnectivityLifecycle } from "../src/control-plane/cloud-connectivity/lifecycle.ts";
 import { createControlPlaneApp, trustedCloudCoordinatorOrigins, trustedCloudServiceOrigin } from "../src/control-plane/http/server.ts";
 import { resolveCloudEnvironment } from "../../../shared/cloud-environments.cjs";
+import { CloudEndpointResolver } from "../../../shared/cloud-discovery.cjs";
 import { cloudClientTrustOutcomeSigningInput } from "@task-handoff/cloud-contracts";
 
 const PRODUCTION_ENVIRONMENT = resolveCloudEnvironment("production", undefined, {
@@ -438,6 +439,65 @@ test("cloud connectivity feature flag disables only cloud routes", async () => {
     assert.equal(cloud.json().error.code, "CONTROL_PLANE_INTERNAL_ERROR");
     assert.equal(health.statusCode, 200);
   } finally { await app.close(); }
+});
+
+test("cloud connectivity exposes the discovered Coordinator active origin", async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "cloud-connectivity-homepage-"));
+  const discovery = new CloudEndpointResolver({
+    config: { record: "_cloud.example.test", fallbackOrigin: "https://primary.example.test", allowedHostSuffixes: ["example.test"] },
+    fallbackOrigin: "https://primary.example.test",
+    cachePath: path.join(root, "cloud-discovery.json"),
+    fetchImpl: async (input) => {
+      const url = new URL(String(input));
+      if (url.hostname === "dns.alidns.com") {
+        return Response.json({ Answer: [{ type: 16, data: "v1 primary.example.test backup.example.test" }] });
+      }
+      if (url.pathname === "/api/v1/auth/providers") {
+        return new Response("", { status: url.hostname === "backup.example.test" ? 200 : 503 });
+      }
+      return new Response("", { status: 404 });
+    },
+  });
+  const app = await createControlPlaneApp({
+    dataDir: root,
+    staticDir: path.join(root, "missing-ui"),
+    logger: false,
+    auth: { mode: "disabled" },
+    cloudServiceOrigin: "https://primary.example.test",
+    allowNonProductionCloudOrigin: true,
+    cloudDiscovery: discovery,
+  });
+  try {
+    const response = await app.inject({ method: "GET", url: "/api/cloud-connectivity" });
+    assert.equal(response.statusCode, 200);
+    assert.equal(response.json().data.serviceOrigin, "https://primary.example.test");
+    assert.equal(response.json().data.activeOrigin, "https://backup.example.test");
+    const stored = JSON.parse(fs.readFileSync(path.join(root, "cloud-connectivity.json"), "utf8"));
+    assert.equal("activeOrigin" in stored, false);
+  } finally {
+    await app.close();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("cloud connectivity falls back to the configured origin when discovery is disabled", async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "cloud-connectivity-local-homepage-"));
+  const app = await createControlPlaneApp({
+    dataDir: root,
+    staticDir: path.join(root, "missing-ui"),
+    logger: false,
+    auth: { mode: "disabled" },
+    cloudServiceOrigin: "http://127.0.0.1",
+    allowNonProductionCloudOrigin: true,
+  });
+  try {
+    const response = await app.inject({ method: "GET", url: "/api/cloud-connectivity" });
+    assert.equal(response.statusCode, 200);
+    assert.equal(response.json().data.activeOrigin, "http://127.0.0.1");
+  } finally {
+    await app.close();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
 });
 
 test("Control Plane resolves the cloud service through TXT discovery before starting", async () => {

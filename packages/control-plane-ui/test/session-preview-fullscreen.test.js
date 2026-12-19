@@ -5,6 +5,7 @@ import test from "node:test";
 const workbench = fs.readFileSync(new URL("../src/apps/control-plane/ControlPlaneWorkbench.vue", import.meta.url), "utf8");
 const workbenchStyles = fs.readFileSync(new URL("../src/apps/control-plane/ControlPlaneWorkbench.css", import.meta.url), "utf8");
 const detailStyles = fs.readFileSync(new URL("../src/apps/control-plane/instance-detail/InstanceDetail.css", import.meta.url), "utf8");
+const preview = fs.readFileSync(new URL("../src/apps/control-plane/instance-detail/SessionPreview.vue", import.meta.url), "utf8");
 const previewStyles = fs.readFileSync(new URL("../src/apps/control-plane/instance-detail/SessionPreview.css", import.meta.url), "utf8");
 const tabViewport = fs.readFileSync(new URL("../src/apps/control-plane/shared/ResourceTabViewport.vue", import.meta.url), "utf8");
 const themeStyles = fs.readFileSync(new URL("../../web-theme/theme.css", import.meta.url), "utf8");
@@ -18,7 +19,7 @@ test("expanded instance preview removes only the detail gutter", () => {
   assert.match(detailStyles, /\.instance-detail\.preview-expanded\s*{[\s\S]*?padding: 0;/);
   assert.match(previewStyles, /\.session-preview\.expanded\s*{[\s\S]*?border: 0;[\s\S]*?border-radius: 0;[\s\S]*?box-shadow: none;/);
   assert.match(workbench, /:session-toolbar-target="standaloneMode && sessionPreviewExpanded && !hasSessionSplit \? '#instance-detail-titlebar-tabs' : undefined"/);
-  assert.match(fs.readFileSync(new URL("../src/apps/control-plane/instance-detail/SessionPreview.vue", import.meta.url), "utf8"), /'toolbar-in-titlebar': Boolean\(toolbarTarget\)/);
+  assert.match(preview, /'toolbar-in-titlebar': Boolean\(toolbarTarget\)/);
   assert.match(previewStyles, /\.session-preview\.toolbar-in-titlebar\s*{\s*grid-template-rows: minmax\(0, 1fr\) auto;/);
   assert.match(workbenchStyles, /\.instance-detail-titlebar-tabs\s*{[\s\S]*?-webkit-app-region: drag;/);
   assert.match(previewStyles, /\.session-preview-toolbar\.in-titlebar\s*{[\s\S]*?-webkit-app-region: drag;/);
@@ -34,12 +35,19 @@ test("expanded instance preview removes only the detail gutter", () => {
   assert.match(themeStyles, /:root\.dark,\s*:root\[data-theme="dark"\] \{[\s\S]*?--titlebar-overflow-fade: #0b1519;/);
 });
 
-test("main and standalone windows persist expanded preview independently", () => {
+test("main window persists expanded preview while standalone window stays expanded", () => {
   assert.match(workbench, /const MAIN_SESSION_PREVIEW_EXPANDED_STORAGE_KEY = "task-handoff\.control-plane\.session-preview-expanded";/);
-  assert.match(workbench, /const STANDALONE_SESSION_PREVIEW_EXPANDED_STORAGE_KEY = "task-handoff\.control-plane\.instance-window\.session-preview-expanded";/);
-  assert.match(workbench, /const stored = window\.localStorage\?\.getItem\(standaloneMode\.value\s*\? STANDALONE_SESSION_PREVIEW_EXPANDED_STORAGE_KEY\s*: MAIN_SESSION_PREVIEW_EXPANDED_STORAGE_KEY\);/);
+  assert.doesNotMatch(workbench, /STANDALONE_SESSION_PREVIEW_EXPANDED_STORAGE_KEY/);
+  assert.match(workbench, /const stored = window\.localStorage\?\.getItem\(MAIN_SESSION_PREVIEW_EXPANDED_STORAGE_KEY\);/);
   assert.match(workbench, /return stored === null \|\| stored === undefined \? true : stored === "true";/);
-  assert.match(workbench, /watch\(sessionPreviewExpanded, \(expanded\) => \{\s*window\.localStorage\?\.setItem\(standaloneMode\.value\s*\? STANDALONE_SESSION_PREVIEW_EXPANDED_STORAGE_KEY\s*: MAIN_SESSION_PREVIEW_EXPANDED_STORAGE_KEY, String\(expanded\)\);/);
+  assert.match(workbench, /const mainSessionPreviewExpanded = ref\(storedSessionPreviewExpanded\(\)\);/);
+  assert.match(workbench, /const sessionPreviewExpanded = computed\(\{\s*get: \(\) => standaloneMode\.value \|\| mainSessionPreviewExpanded\.value,\s*set: \(expanded: boolean\) => \{\s*if \(!standaloneMode\.value\) mainSessionPreviewExpanded\.value = expanded;\s*\},\s*\}\);/);
+  assert.match(workbench, /watch\(mainSessionPreviewExpanded, \(expanded\) => \{\s*window\.localStorage\?\.setItem\(MAIN_SESSION_PREVIEW_EXPANDED_STORAGE_KEY, String\(expanded\)\);/);
+});
+
+test("standalone window removes the expand/restore preview button", () => {
+  assert.match(preview, /<button v-if="!standalone" type="button" class="preview-expand-button" :aria-label="previewExpanded \? t\('sessions\.tabs\.restore'\) : t\('sessions\.tabs\.expand'\)"/);
+  assert.match(preview, /<Minimize2 v-if="previewExpanded" :size="15" \/>\s*<Maximize2 v-else :size="15" \/>/);
 });
 
 test("online session preview keeps the neutral line border instead of the brand accent", () => {

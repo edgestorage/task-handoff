@@ -3,6 +3,10 @@
     <div class="cloud-connectivity-page settings-content-page">
       <header class="cloud-page-head">
         <p>{{ t("settings.cloud.description") }}</p>
+        <Button v-if="activeOrigin?.startsWith('https://')" as="a" :href="activeOrigin" target="_blank" rel="noopener noreferrer" variant="outline" size="sm" class="cloud-website-link">
+          <ExternalLink :size="14" aria-hidden="true" />
+          <span>{{ t("settings.cloud.officialWebsite") }}</span>
+        </Button>
       </header>
       <Tabs v-model="tab" class="cloud-tabs">
         <TabsList class="cloud-tabs-list">
@@ -267,7 +271,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
-import { Cloud } from "@lucide/vue";
+import { Cloud, ExternalLink } from "@lucide/vue";
 import { CLOUD_ACCOUNT_NODE_HANDLE_LABEL } from "@task-handoff/protocol/control-plane";
 import { ApiError } from "../../../api/client";
 import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "../../../components/ui/alert-dialog";
@@ -303,6 +307,7 @@ const disconnectOpen = ref(false);
 const addingNodeId = ref("");
 const addedCloudNodeHandles = ref<Record<string, string>>({});
 const state = computed(() => query.data.value);
+const activeOrigin = computed(() => state.value?.activeOrigin);
 const originConflict = computed(() => state.value?.originConflict);
 const disconnectLabel = computed(() => t(originConflict.value ? "settings.cloud.resetBinding" : "settings.cloud.disconnect"));
 const accessSettings = useCloudAccessSettingsQuery({ enabled: () => state.value?.status === "active" && !originConflict.value });
@@ -821,6 +826,11 @@ async function retryRevocation() {
 
   .cloud-connection-actions {
     flex-shrink: 1;
+  }
+}
+@media (max-width: 720px) {
+  .cloud-website-link {
+    align-self: flex-start;
   }
 }
 </style>

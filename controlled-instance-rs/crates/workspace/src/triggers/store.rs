@@ -521,6 +521,7 @@ pub fn trigger_entry(index: &TriggerIndex, config_hash: &str) -> Option<TriggerE
 
 pub fn trigger_snapshot(index: TriggerIndex) -> TriggerSnapshot {
     TriggerSnapshot {
+        revision: index.revision,
         enabled_count: index
             .deployments
             .iter()

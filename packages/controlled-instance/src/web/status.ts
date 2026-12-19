@@ -331,6 +331,7 @@ export function triggerSnapshot(triggers: SessionTriggerStore) {
   const stored = triggers.list();
   const index = projectTriggerV1Index(stored, process.env.TASK_HANDOFF_INSTANCE_ID || "local");
   return {
+    revision: index.revision,
     enabledCount: index.deployments.filter((entry) => entry.enabled).length,
     runningCount: index.runtime.filter((entry) => entry.status === "running").length,
     errorCount: index.runtime.filter((entry) => entry.status === "error").length,

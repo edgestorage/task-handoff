@@ -29,6 +29,30 @@ function sessionKey(controlPlaneId: string, instanceId: string, sessionId: strin
   return JSON.stringify([controlPlaneId, instanceId, sessionId]);
 }
 
+function presenceKey(presence: Pick<SessionTriggerPresence, 'instanceId' | 'sessionId'>) {
+  return JSON.stringify([presence.instanceId, presence.sessionId]);
+}
+
+export function reconcilePresenceSnapshot(
+  snapshot: TriggerPresenceSnapshot,
+  replay: readonly SessionTriggerPresence[] = [],
+): TriggerPresenceSnapshot {
+  const presences = new Map<string, SessionTriggerPresence>();
+  for (const presence of snapshot.presences) presences.set(presenceKey(presence), presence);
+  for (const presence of replay) {
+    const key = presenceKey(presence);
+    const existing = presences.get(key);
+    if (existing && existing.revision > presence.revision) continue;
+    presences.set(key, presence);
+  }
+  return {
+    revision: snapshot.revision,
+    presences: [...presences.values()].sort((left, right) => (
+      left.instanceId.localeCompare(right.instanceId) || left.sessionId.localeCompare(right.sessionId)
+    )),
+  };
+}
+
 export class MobileTriggerStore {
   private readonly states = new Map<string, MobileTriggerState>();
   private readonly sessionStates = new Map<string, MobileSessionTriggerState>();

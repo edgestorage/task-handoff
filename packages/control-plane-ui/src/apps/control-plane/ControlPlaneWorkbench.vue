@@ -254,6 +254,26 @@
               <Settings />
               <span>{{ t("navigation.settings") }}</span>
             </DropdownMenuItem>
+            <DropdownMenuSub>
+              <DropdownMenuSubTrigger>
+                <CircleHelp />
+                <span>{{ t("navigation.help") }}</span>
+              </DropdownMenuSubTrigger>
+              <DropdownMenuSubContent class="control-plane-help-menu">
+                <DropdownMenuItem @select="openHelpLink(PRODUCT_WEBSITE_URL)">
+                  <Globe />
+                  <span>{{ t("navigation.helpLinks.website") }}</span>
+                </DropdownMenuItem>
+                <DropdownMenuItem @select="openHelpLink(productDocsUrl)">
+                  <BookOpen />
+                  <span>{{ t("navigation.helpLinks.docs") }}</span>
+                </DropdownMenuItem>
+                <DropdownMenuItem @select="openHelpLink(PRODUCT_REPOSITORY_URL)">
+                  <span class="control-plane-help-github-mark" aria-hidden="true" />
+                  <span>{{ t("navigation.helpLinks.github") }}</span>
+                </DropdownMenuItem>
+              </DropdownMenuSubContent>
+            </DropdownMenuSub>
             <DropdownMenuSeparator v-if="authSession.data.value?.enabled" />
             <DropdownMenuItem v-if="authSession.data.value?.enabled" :disabled="signingOut" class="control-plane-user-menu-sign-out" @select="signOut">
               <LogOut />
@@ -817,7 +837,7 @@ import type { SupportedLocale } from "../../i18n/locale";
 import { translateApiError } from "../../i18n/apiError";
 import { useQueries, useQueryClient } from "@tanstack/vue-query";
 import { useEventListener } from "@vueuse/core";
-import { ArrowLeft, BookOpen, Bot, Boxes, Check, ChevronDown, CircleAlert, ClipboardCheck, Container, Download, House, Laptop, LayoutGrid, LoaderCircle, LogOut, Maximize2, Minus, PanelRight, Pause, RefreshCw, Search, Settings, UserRound, X } from "@lucide/vue";
+import { ArrowLeft, BookOpen, Bot, Boxes, Check, ChevronDown, CircleAlert, CircleHelp, ClipboardCheck, Container, Download, Globe, House, Laptop, LayoutGrid, LoaderCircle, LogOut, Maximize2, Minus, PanelRight, Pause, RefreshCw, Search, Settings, UserRound, X } from "@lucide/vue";
 import "@xterm/xterm/css/xterm.css";
 import { cancelStoryDecision, checkInstanceAppUpdate, controlPlaneQueryKeys, createAiSessionSideChat, decideNodeControlPlaneTrust, decideStoryDecision, deleteAiSessionSideChat, fetchInstanceBoardPayload, getInstanceAppManagement, getInstanceResourceMetrics, installInstanceApp, instanceBoardQueryOptions, launchAppSession, listAiSessionSideChats, listNodeControlPlaneTrust, logoutControlPlane, nodeLocalFoldersQueryOptions, renameAppSession, resolveAiSessionApproval, saveEnvironmentTemplate, sendAiSessionMessage, stopAppSession, uninstallInstanceApp, updateControlledInstance, updateInstanceApp, useAuthSessionQuery, useCloudAccountNodesQuery, useControlPlaneAiSessionsQuery, useControlPlaneAppSessionsQuery, useControlPlaneSettingsQuery, useControlPlaneStatusQuery, useCurrentAccessQuery, useInstanceBoardQuery, useInstanceDirectoryQuery, useModelsQuery, useNodesQuery } from "../../api/queries";
 import { clearThMiniAppFrontendCache } from "./instance-detail/thMiniAppFrontendRuntime.ts";
@@ -830,10 +850,11 @@ import { type AiSessionSummary, type AppManagementOperation, type InstanceBoardI
 import { Button } from "../../components/ui/button";
 import { Checkbox } from "../../components/ui/checkbox";
 import { ContextMenu, ContextMenuTrigger } from "../../components/ui/context-menu";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "../../components/ui/dropdown-menu";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger } from "../../components/ui/dropdown-menu";
 import { ScrollArea } from "../../components/ui/scroll-area";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "../../components/ui/tooltip";
 import { isFeatureEnabled } from "../../lib/featureFlags";
+import { PRODUCT_REPOSITORY_URL, PRODUCT_WEBSITE_URL, productDocsUrl as productDocsUrlForLocale } from "../../lib/productLinks";
 import { createBrowserUuid } from "../../lib/random-id";
 import AiSessionBoardView from "./ai-board/AiSessionBoardView.vue";
 import ActionInbox from "./action-inbox/ActionInbox.vue";
@@ -925,7 +946,7 @@ import { buildInstanceDetailPath, openInstanceDetailWindow, switchDesktopInstanc
 import { consumeInstanceDetailSelection, instanceDetailSelectionStorageKey, persistInstanceDetailSelection, type InstanceDetailSelection } from "./instance-detail/instanceDetailSelection";
 import { createWebInstanceWindowCoordinator } from "./instance-detail/instanceWindowCoordinator";
 import { canUseNativeProjectFolderPicker } from "./nodePath";
-import { canUseDesktopThMiniAppDebug, listDesktopBrowserTabs, onDesktopWorkbenchSearchOpen } from "../../lib/desktopBridge";
+import { canUseDesktopThMiniAppDebug, listDesktopBrowserTabs, onDesktopWorkbenchSearchOpen, openDesktopExternalUrl } from "../../lib/desktopBridge";
 import WorkbenchLayoutContextMenu from "./shared/WorkbenchLayoutContextMenu.vue";
 import { closeAiSessionBatch } from "./closeAiSessionBatch";
 import type { InstanceContextMenuCommandEvent } from "./shared/instanceContextMenu";
@@ -998,7 +1019,6 @@ type WorkbenchView = "instance" | "board" | "ai" | "story" | "agent";
 const BOARD_SIZE_STORAGE_KEY = "task-handoff.control-plane.board-size";
 const BOARD_INTERACTIVE_STORAGE_KEY = "task-handoff.control-plane.board-interactive";
 const MAIN_SESSION_PREVIEW_EXPANDED_STORAGE_KEY = "task-handoff.control-plane.session-preview-expanded";
-const STANDALONE_SESSION_PREVIEW_EXPANDED_STORAGE_KEY = "task-handoff.control-plane.instance-window.session-preview-expanded";
 const ALL_BOARD_FILTER_VALUE = "__all__";
 const STORY_RESOURCE_LAYOUT_ANIMATION_MS = 200;
 const BOARD_SIZE_VALUES = new Set<BoardSize>(["small", "medium", "large"]);
@@ -1013,14 +1033,13 @@ function storedBoardInteractive() {
 }
 
 function storedSessionPreviewExpanded() {
-  const stored = window.localStorage?.getItem(standaloneMode.value
-    ? STANDALONE_SESSION_PREVIEW_EXPANDED_STORAGE_KEY
-    : MAIN_SESSION_PREVIEW_EXPANDED_STORAGE_KEY);
+  const stored = window.localStorage?.getItem(MAIN_SESSION_PREVIEW_EXPANDED_STORAGE_KEY);
   return stored === null || stored === undefined ? true : stored === "true";
 }
 
 const queryClient = useQueryClient();
 const { locale, t } = useI18n();
+const productDocsUrl = computed(() => productDocsUrlForLocale(locale.value));
 const sessionDesktopSurfaces = createSessionRemoteDesktopSurfaces();
 provide(sessionRemoteDesktopSurfacesKey, sessionDesktopSurfaces);
 provideComposerHoverMentionController();
@@ -1198,7 +1217,13 @@ const boardStatusFilter = ref(ALL_BOARD_FILTER_VALUE);
 const boardBulkAppFilter = ref(ALL_BOARD_FILTER_VALUE);
 const boardSize = ref<BoardSize>(storedBoardSize());
 const boardInteractive = ref(storedBoardInteractive());
-const sessionPreviewExpanded = ref(storedSessionPreviewExpanded());
+const mainSessionPreviewExpanded = ref(storedSessionPreviewExpanded());
+const sessionPreviewExpanded = computed({
+  get: () => standaloneMode.value || mainSessionPreviewExpanded.value,
+  set: (expanded: boolean) => {
+    if (!standaloneMode.value) mainSessionPreviewExpanded.value = expanded;
+  },
+});
 const newInstanceOpen = ref(false);
 const saveTemplateInstance = ref<InstanceBoardItem>();
 const savingEnvironmentTemplate = ref(false);
@@ -2637,10 +2662,8 @@ watch(boardBulkAppFilter, (appId) => {
   applyBoardAppSelection(appId);
 });
 
-watch(sessionPreviewExpanded, (expanded) => {
-  window.localStorage?.setItem(standaloneMode.value
-    ? STANDALONE_SESSION_PREVIEW_EXPANDED_STORAGE_KEY
-    : MAIN_SESSION_PREVIEW_EXPANDED_STORAGE_KEY, String(expanded));
+watch(mainSessionPreviewExpanded, (expanded) => {
+  window.localStorage?.setItem(MAIN_SESSION_PREVIEW_EXPANDED_STORAGE_KEY, String(expanded));
 });
 
 watch(boardInteractive, (interactive) => {
@@ -3249,6 +3272,11 @@ async function openControlPlaneRootWindow() {
 function openAccountSecurity() {
   accountSecurityOpen.value = true;
   closeFloatingLayers();
+}
+
+async function openHelpLink(url: string) {
+  const result = await openDesktopExternalUrl(url);
+  if (!result.ok && typeof window !== "undefined") window.open(url, "_blank", "noopener,noreferrer");
 }
 
 function toggleSettings() {

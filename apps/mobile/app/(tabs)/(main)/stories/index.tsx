@@ -16,6 +16,7 @@ import { StoryDetail } from '../../../../src/stories/StoryDetail';
 import { StoryNodeFilterHeaderButton } from '../../../../src/stories/StoryNodeFilterHeaderButton';
 import { StoryInbox } from '../../../../src/stories/StoryInbox';
 import { useStoryInboxHeaderActions } from '../../../../src/stories/use-story-inbox-header-actions';
+import { useOptionalActiveTriggers } from '../../../../src/triggers/use-active-triggers';
 
 export default function StoriesRoute() {
   const runtime = useMobileControlPlaneRuntime();
@@ -24,6 +25,7 @@ export default function StoriesRoute() {
   const { wide } = useMasterDetailLayout();
   const openDrawer = useOpenInstanceDrawer();
   const storyHeader = useStoryInboxHeaderActions();
+  const triggers = useOptionalActiveTriggers();
   const storedSelection = useDetailSelection(storyDetailSelection);
   const storedSession = useDetailSelection(storySessionDetailSelection);
   const selected = storedSelection?.controlPlaneId === runtime.controlPlaneId ? storedSelection : undefined;
@@ -82,6 +84,7 @@ export default function StoriesRoute() {
       pane
       sessionId={selectedSession.sessionId}
     /> : selected ? <StoryDetail
+      activeSessionTriggerKeys={triggers?.activeSessionTriggerKeys}
       embeddedHeader={Boolean(nativeSplitOptions)}
       key={`${selected.nodeId}:${selected.storyId}`}
       nodeId={selected.nodeId}
@@ -95,6 +98,7 @@ export default function StoriesRoute() {
     /> : undefined}
     emptyDetail={nativeSplitOptions ? <NativeSplitEmptyDetail icon="book-outline" message={t('masterDetail.selectStory')} testID="story-detail-empty" title={t('stories.singular')} /> : <MasterDetailEmptyState icon="book-outline" message={t('masterDetail.selectStory')} testID="story-detail-empty" />}
     list={!runtime.storyCapability ? unsupported : <StoryInbox
+      activeSessionTriggerKeys={triggers?.activeSessionTriggerKeys}
       onAddAction={(story) => router.push({ pathname: '/stories/[storyId]/actions/new' as never, params: { storyId: story.id, nodeId: story.ownerNodeId } })}
       onAddAutomation={(story) => router.push({ pathname: '/stories/[storyId]/automations/new' as never, params: { storyId: story.id, nodeId: story.ownerNodeId } })}
       onAddExisting={(story) => router.push({ pathname: '/stories/[storyId]/sessions/assign' as never, params: { storyId: story.id, nodeId: story.ownerNodeId } })}

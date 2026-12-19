@@ -77,11 +77,11 @@ export function StorySessionHistory({ instances, nodeOnline, readHistory, storyI
         style={({ pressed }) => [styles.row, { backgroundColor: colors.surface, borderColor: colors.border }, pressed && styles.pressed]}
       >
         <Icon color={colors.textMuted} name="time-outline" size={18} style={styles.icon} />
-        <View style={styles.copy}>
-          <View style={styles.sessionTitleRow}><Text numberOfLines={2} style={[styles.title, { color: colors.text }]}>{storySessionHistoryTitle(item) || t('sessions.untitled')}</Text><AiSessionMarks pinned={item.pinned === true} tags={item.colorTags} /></View>
+        <View style={styles.copy} testID="story-history-session-copy">
+          <Text numberOfLines={2} style={[styles.title, { color: colors.text }]}>{storySessionHistoryTitle(item) || t('sessions.untitled')}</Text>
           <Text style={[styles.meta, { color: colors.textMuted }]}>{[instance.name, agent, new Date(item.lastActiveAt).toLocaleString(locale), !online && t('status.offline')].filter(Boolean).join(' · ')}</Text>
         </View>
-        {online ? <Icon color={colors.textMuted} name="chevron-forward" size={17} /> : null}
+        <AiSessionMarks pinned={item.pinned === true} tags={item.colorTags} />
       </Pressable>;
     })}
     {visibleCount < entries.length ? <Pressable accessibilityRole="button" onPress={() => setVisibleCount((current) => current + PAGE_SIZE)} style={styles.button}>
@@ -94,7 +94,6 @@ const styles = StyleSheet.create({
   row: { alignItems: 'center', borderRadius: 12, borderWidth: StyleSheet.hairlineWidth, flexDirection: 'row', gap: 11, padding: 14 },
   icon: { textAlign: 'center', width: 28 },
   copy: { flex: 1, gap: 4 },
-  sessionTitleRow: { alignItems: 'center', flexDirection: 'row', gap: 4, minWidth: 0 },
   title: { flexShrink: 1, fontSize: 15, fontWeight: '500', minWidth: 0 },
   meta: { fontSize: 12, lineHeight: 17 },
   notice: { alignItems: 'center', borderRadius: 8, flexDirection: 'row', gap: 10, paddingHorizontal: 12 },

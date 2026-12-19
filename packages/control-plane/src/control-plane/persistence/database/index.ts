@@ -20,6 +20,7 @@ const collectionMutationMethods = new Set([
   "deleteIfCiphertext",
   "deleteForNode",
   "syncInstanceSnapshot",
+  "syncInstancePresence",
   "deleteInstance",
   "recordTemplateChange",
   "putTemplateSnapshot",

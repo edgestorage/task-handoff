@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { fitComposerInputHeight } from "../src/components/ai-session/composerInputLayout.ts";
+import { composerInputOverflowsSingleRow, fitComposerInputHeight } from "../src/components/ai-session/composerInputLayout.ts";
 
 class FakeComposerInput {
   constructor({ scrollHeight, clientHeight, scrollTop = 0 }) {
@@ -47,4 +47,11 @@ test("composer auto-height clamps a previous position after content shrinks", ()
   fitComposerInputHeight(input, 120);
   assert.equal(input.clientHeight, 120);
   assert.equal(input.scrollTop, 30);
+});
+
+test("compact composer detects content that wraps past one row", () => {
+  assert.equal(composerInputOverflowsSingleRow({ scrollHeight: 20, clientHeight: 20 }, 20.3), false);
+  assert.equal(composerInputOverflowsSingleRow({ scrollHeight: 21, clientHeight: 20 }, 20.3), false);
+  assert.equal(composerInputOverflowsSingleRow({ scrollHeight: 41, clientHeight: 20 }, 20.3), true);
+  assert.equal(composerInputOverflowsSingleRow({ scrollHeight: 0, clientHeight: 0 }, 20.3), false);
 });

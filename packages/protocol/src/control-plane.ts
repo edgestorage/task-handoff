@@ -3343,6 +3343,7 @@ export const ControlledInstanceSchema = z
     })),
     triggers: z
       .object({
+        revision: z.number().int().min(0).default(0),
         enabledCount: z.number().int().min(0).default(0),
         runningCount: z.number().int().min(0).default(0),
         errorCount: z.number().int().min(0).default(0),
@@ -3824,7 +3825,7 @@ function sanitizeStoredAiSessions(input: unknown, onWarning?: (warning: { instan
 function sanitizeStoredTriggers(input: unknown, onWarning?: (warning: { instanceId?: string; field: string }) => void, instanceId?: string) {
   if (!input || typeof input !== "object" || Array.isArray(input)) return undefined;
   const source = input as Record<string, unknown>;
-  if (Object.keys(source).some((key) => !["enabledCount", "runningCount", "errorCount", "configs", "recentRuns", "activeSessionTriggerSessionIds"].includes(key))) onWarning?.({ instanceId, field: "triggers" });
+  if (Object.keys(source).some((key) => !["revision", "enabledCount", "runningCount", "errorCount", "configs", "recentRuns", "activeSessionTriggerSessionIds"].includes(key))) onWarning?.({ instanceId, field: "triggers" });
   const sanitizeArray = <T>(value: unknown, schema: z.ZodType<T>, field: string) => Array.isArray(value)
     ? value.flatMap((entry, index) => {
       const parsed = sanitizeStoredStrictObject(schema, entry, `${field}.${index}`, onWarning, instanceId);
@@ -3853,6 +3854,7 @@ function sanitizeStoredTriggers(input: unknown, onWarning?: (warning: { instance
       .filter((deployment) => deployment.enabled && deployment.target.type === "ai-session")
       .map((deployment) => deployment.target.aiSessionId));
   return {
+    revision: typeof source.revision === "number" && Number.isInteger(source.revision) && source.revision >= 0 ? source.revision : 0,
     enabledCount: typeof source.enabledCount === "number" && Number.isInteger(source.enabledCount) && source.enabledCount >= 0 ? source.enabledCount : 0,
     runningCount: typeof source.runningCount === "number" && Number.isInteger(source.runningCount) && source.runningCount >= 0 ? source.runningCount : 0,
     errorCount: typeof source.errorCount === "number" && Number.isInteger(source.errorCount) && source.errorCount >= 0 ? source.errorCount : 0,

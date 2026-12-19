@@ -1066,7 +1066,7 @@
                     @copy="copySelectedSessionFolderPath"
                     @open="openSelectedSessionFolder"
                   >
-                    <button v-if="canOpenSelectedSessionFolder" type="button" class="session-ai-detail-folder" @click="openSelectedSessionFolder">
+                    <button v-if="selectedSessionFolderMenuEnabled" type="button" class="session-ai-detail-folder" aria-haspopup="menu" @click="openContextMenuOnClick">
                       <Tooltip>
                         <TooltipTrigger as-child>
                           <span class="session-ai-detail-context-item">
@@ -1092,7 +1092,18 @@
                   <span class="session-ai-detail-context-separator" aria-hidden="true">·</span>
                   <ContextMenu>
                     <ContextMenuTrigger as-child :disabled="!instanceActionMenu">
-                      <span class="session-ai-detail-context-item">
+                      <button v-if="instanceActionMenu" type="button" class="session-ai-detail-context-item session-ai-detail-instance" aria-haspopup="menu" @click="openContextMenuOnClick">
+                        <Tooltip>
+                          <TooltipTrigger as-child>
+                            <span class="session-ai-detail-context-item">
+                              <Boxes :size="14" aria-hidden="true" />
+                              <span>{{ selectedSessionInstanceName }}</span>
+                            </span>
+                          </TooltipTrigger>
+                          <TooltipContent class="ai-session-path-tooltip" side="top" :side-offset="8">{{ selectedSessionNodeName }}</TooltipContent>
+                        </Tooltip>
+                      </button>
+                      <span v-else class="session-ai-detail-context-item">
                         <Tooltip>
                           <TooltipTrigger as-child>
                             <span class="session-ai-detail-context-item">
@@ -1634,7 +1645,7 @@ import { aiSessionHoverMentionCandidate, composerHoverMentionKey, useComposerHov
 import AiSessionTurnNavigator from "../../../components/ai-session/AiSessionTurnNavigator.vue";
 import { Button } from "../../../components/ui/button";
 import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger } from "../../../components/ui/dropdown-menu";
-import { ContextMenu, ContextMenuTrigger } from "../../../components/ui/context-menu";
+import { ContextMenu, ContextMenuTrigger, openContextMenuOnClick } from "../../../components/ui/context-menu";
 import { ScrollArea } from "../../../components/ui/scroll-area";
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from "../../../components/ui/sheet";
 import { ToggleGroup, ToggleGroupItem } from "../../../components/ui/toggle-group";
@@ -2200,6 +2211,7 @@ const canOpenSelectedSessionFolder = computed(() => Boolean(
   && desktopRuntimePathAccess(props.instance) === "desktop-local"
   && canOpenDesktopLocalPath()
 ));
+const selectedSessionFolderMenuEnabled = computed(() => canCopySelectedSessionFolderPath.value || canOpenSelectedSessionFolder.value);
 
 async function copyRuntimePathToClipboard(path: string) {
   if (!path || !navigator.clipboard?.writeText) {

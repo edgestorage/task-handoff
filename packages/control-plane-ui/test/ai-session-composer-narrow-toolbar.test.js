@@ -163,10 +163,28 @@ test("only the board dock uses floating preferences, not history, creation or se
 test("the compact strip groups secondary options into nested menus", () => {
   assert.match(composer, /grid-template-areas: "files files files" "leading input actions"/);
   assert.match(composer, /\.is-compact \.ai-session-composer__toolbar \{\s*display: contents;/);
-  const options = composer.match(/<DropdownMenu v-if="compact">[\s\S]*?<\/DropdownMenu>/)[0];
+  const options = composer.match(/<DropdownMenu v-if="compactLayout">[\s\S]*?<\/DropdownMenu>/)[0];
   assert.match(options, /<DropdownMenuSub v-if="!editingLabel && sessionTriggers">[\s\S]*?<TriggerItems \/>/);
   assert.match(options, /<DropdownMenuSub v-if="!editingLabel && permissionOptions.length">[\s\S]*?<PermissionItems \/>/);
   assert.match(options, /<DropdownMenuSubTrigger :disabled="modelMenuDisabled">[\s\S]*?<ModelMenu \/>/);
+});
+
+test("the compact strip temporarily expands overflowing input and collapses when it fits again", () => {
+  assert.match(composer, /const compactOverflowExpanded = ref\(false\);/);
+  assert.match(composer, /const compactLayout = computed\(\(\) => compact\.value && !compactOverflowExpanded\.value\);/);
+  assert.match(composer, /:class="\{ 'is-compact': compactLayout \}"/);
+  assert.match(
+    composer,
+    /if \(compact\.value && !compactOverflowExpanded\.value\) \{[\s\S]*?element\.style\.height = "1lh";[\s\S]*?composerInputOverflowsSingleRow\(element, lineHeight\)[\s\S]*?compactOverflowExpanded\.value = true;[\s\S]*?return;/,
+  );
+  assert.match(
+    composer,
+    /if \(compact\.value\) \{[\s\S]*?compactComposerInputContentWidth\(composer, element\)[\s\S]*?composerInputFitsCompactWidth\(element, Math\.max\(0, compactWidth - 1\), lineHeight\)[\s\S]*?compactOverflowExpanded\.value = false;[\s\S]*?return;/,
+  );
+  assert.doesNotMatch(composer, /composerInputOverflowsSingleRow\(element, lineHeight\)\) \{\s*setHeightStep\(1\)/);
+  assert.match(composer, /watch\(inputKey, \(\) => \{\s*compactOverflowExpanded\.value = false;/);
+  assert.match(composer, /watch\(compact, \(isCompact\) => \{\s*if \(!isCompact\) compactOverflowExpanded\.value = false;/);
+  assert.match(composer, /new ResizeObserver\([\s\S]*?resizeInput\(\);/);
 });
 
 test("the height handle stays hidden until hovered and stays on the composer's top edge", () => {

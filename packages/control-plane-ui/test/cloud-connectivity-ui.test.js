@@ -106,6 +106,23 @@ test("Thandoff account follows the shared settings directory layout", () => {
   assert.doesNotMatch(component, /settings-panel-surface|modal-section/);
 });
 
+test("cloud settings link to the discovered official website when available", () => {
+  const component = read("src/apps/control-plane/settings/CloudConnectivitySettingsSection.vue");
+  const chinese = read("src/i18n/locales/zh-CN/settings.ts");
+  const english = read("src/i18n/locales/en-US/settings.ts");
+  const header = component.match(/<header class="cloud-page-head">[\s\S]*?<\/header>/)?.[0] || "";
+
+  assert.match(component, /const activeOrigin = computed\(\(\) => state\.value\?\.activeOrigin\)/);
+  assert.match(header, /<Button v-if="activeOrigin\?\.startsWith\('https:\/\/'\)" as="a" :href="activeOrigin" target="_blank" rel="noopener noreferrer"/);
+  assert.match(header, /<ExternalLink /);
+  assert.match(header, /settings\.cloud\.officialWebsite/);
+  assert.match(component, /@media \(max-width: 720px\) \{\s+\.cloud-website-link \{\s+align-self: flex-start;/);
+  assert.doesNotMatch(component, /homepageUrl/);
+  assert.doesNotMatch(component, /thandoff\.com|xpbox\.cn|aaasu\.com/);
+  assert.match(chinese, /officialWebsite: "官网"/);
+  assert.match(english, /officialWebsite: "Official website"/);
+});
+
 test("cloud nodes are published from an independent tab without a global relay switch", () => {
   const component = read("src/apps/control-plane/settings/CloudConnectivitySettingsSection.vue");
   const chinese = read("src/i18n/locales/zh-CN/settings.ts");

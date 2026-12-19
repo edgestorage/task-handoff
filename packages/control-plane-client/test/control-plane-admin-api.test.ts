@@ -111,6 +111,7 @@ test("control-plane admin cloud routes", async () => {
     } };
     return { data: cloud({
       futureCloudField: true,
+      activeOrigin: "https://cloud.example.com",
       identity: { controlPlaneId: "cp_1", algorithm: "Ed25519", publicKey: "key", fingerprint: "sha256:fp", futureIdentityField: true },
       catalogPublication: { status: "published", futureCatalogField: true },
     }) };
@@ -123,6 +124,7 @@ test("control-plane admin cloud routes", async () => {
 
   const connectivity = await api.cloudConnectivity();
   assert.equal(connectivity.version, 2);
+  assert.equal(connectivity.activeOrigin, "https://cloud.example.com");
   assert.equal("futureCloudField" in connectivity, false);
   assert.equal("futureIdentityField" in connectivity.identity, false);
   assert.equal("futureCatalogField" in (connectivity.catalogPublication ?? {}), false);
@@ -306,7 +308,9 @@ test("cloud origin diagnostics are optional for v0.0.46 and local reset has its 
   const { api, requests } = fixture((path) => ({ data: cloud(path === "/api/cloud-connectivity/reset-binding"
     ? { status: "unbound", hasBackgroundCredential: false, serviceOrigin: "https://new.example.com" }
     : conflict ? { originConflict: { configuredServiceOrigin: "https://new.example.com", futureField: true } } : {}) }));
-  assert.equal((await api.cloudConnectivity()).originConflict, undefined);
+  const initial = await api.cloudConnectivity();
+  assert.equal(initial.originConflict, undefined);
+  assert.equal(initial.activeOrigin, undefined);
   conflict = true;
   assert.deepEqual((await api.cloudConnectivity()).originConflict, { configuredServiceOrigin: "https://new.example.com" });
   assert.equal((await api.resetConflictingCloudBinding()).status, "unbound");

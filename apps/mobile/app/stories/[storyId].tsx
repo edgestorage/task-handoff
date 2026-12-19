@@ -4,11 +4,13 @@ import { useMobileControlPlaneRuntime } from '../../src/control-plane/use-mobile
 import { storyDetailSelection } from '../../src/master-detail/selection';
 import { useWideDetailRoute } from '../../src/master-detail/use-wide-detail-route';
 import { StoryDetail } from '../../src/stories/StoryDetail';
+import { useOptionalActiveTriggers } from '../../src/triggers/use-active-triggers';
 
 export default function StoryDetailRoute() {
   const { storyId, nodeId } = useLocalSearchParams<{ storyId: string; nodeId: string }>();
   const runtime = useMobileControlPlaneRuntime();
   const { wide } = useMasterDetailLayout();
+  const triggers = useOptionalActiveTriggers();
   useWideDetailRoute({
     href: '/(tabs)/(main)/stories',
     selectionKey: `${runtime.controlPlaneId || ''}:${nodeId || ''}:${storyId}`,
@@ -20,5 +22,5 @@ export default function StoryDetailRoute() {
   const openSession = (instanceId: string, sessionId: string) => {
     router.push({ pathname: '/sessions/[instanceId]/[sessionId]', params: { instanceId, sessionId } });
   };
-  return wide ? null : <StoryDetail storyId={storyId} nodeId={nodeId} onOpenSession={openSession} />;
+  return wide ? null : <StoryDetail activeSessionTriggerKeys={triggers?.activeSessionTriggerKeys} storyId={storyId} nodeId={nodeId} onOpenSession={openSession} />;
 }

@@ -504,6 +504,8 @@ pub struct TriggerSnapshotConfig {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct TriggerSnapshot {
+    #[serde(default)]
+    pub revision: u64,
     pub enabled_count: usize,
     pub running_count: usize,
     pub error_count: usize,
@@ -1342,6 +1344,30 @@ mod tests {
             encoded["activeSessionTriggerSessionIds"],
             json!(["ses_active"])
         );
+    }
+
+    #[test]
+    fn trigger_snapshot_revision_defaults_for_legacy_producers() {
+        let legacy: TriggerSnapshot = serde_json::from_value(json!({
+            "enabledCount": 0,
+            "runningCount": 0,
+            "errorCount": 0,
+            "configs": [],
+            "recentRuns": []
+        }))
+        .expect("legacy snapshot");
+        assert_eq!(legacy.revision, 0);
+
+        let current: TriggerSnapshot = serde_json::from_value(json!({
+            "revision": 5,
+            "enabledCount": 0,
+            "runningCount": 0,
+            "errorCount": 0,
+            "configs": [],
+            "recentRuns": []
+        }))
+        .expect("current snapshot");
+        assert_eq!(current.revision, 5);
     }
 
     #[test]

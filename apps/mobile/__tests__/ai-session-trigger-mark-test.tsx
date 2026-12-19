@@ -1,4 +1,4 @@
-import { render } from '@testing-library/react-native';
+import { render, within } from '@testing-library/react-native';
 import { ControlPlaneAiSessionsSchema } from '@task-handoff/control-plane-client';
 
 import { AiSessionInbox } from '../src/ai-sessions/Inbox';
@@ -20,7 +20,9 @@ const snapshot = ControlPlaneAiSessionsSchema.parse({
         title: 'Triggered session',
         startedAt: '2026-12-10T00:00:00.000Z',
         updatedAt: '2026-12-10T00:00:00.000Z',
-        unread: false,
+        pinned: true,
+        colorTags: ['red', 'green'],
+        unread: true,
       }],
     },
   }],
@@ -50,6 +52,24 @@ test('renders the active trigger mark in compact list rows', async () => {
 
   expect(screen.getByTestId('session-list-row')).toBeTruthy();
   expect(screen.getByTestId('session-trigger-mark')).toBeTruthy();
+});
+
+test('places compact list timestamps before the trailing marks container', async () => {
+  updateAiSessionInboxViewPreferences({ layout: 'list' });
+  const screen = await render(inbox(new Set([sessionTriggerPresenceKey('instance-1', 'session-1')])));
+
+  const row = screen.getByTestId('session-list-row');
+  const order = row.queryAll((node) => node.props.testID === 'session-list-time' || node.props.testID === 'session-marks')
+    .map((node) => node.props.testID);
+  expect(order).toEqual(['session-list-time', 'session-marks']);
+  const lastChild = row.children[row.children.length - 1];
+  expect(typeof lastChild === 'string' ? undefined : lastChild.props.testID).toBe('session-marks');
+
+  const marks = within(row).getByTestId('session-marks');
+  expect(within(marks).getByTestId('session-pin-mark')).toBeTruthy();
+  expect(within(marks).getByTestId('session-trigger-mark')).toBeTruthy();
+  expect(within(marks).getByTestId('session-color-marks')).toBeTruthy();
+  expect(within(marks).getByTestId('session-unread-mark')).toBeTruthy();
 });
 
 test('does not render a trigger mark without authoritative presence', async () => {

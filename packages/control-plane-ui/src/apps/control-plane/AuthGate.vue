@@ -14,7 +14,7 @@
         <p class="auth-tagline">{{ t("auth.brandTagline") }}</p>
         <ul class="auth-links">
           <li>
-            <a :href="productSiteUrl" target="_blank" rel="noopener noreferrer">
+            <a :href="PRODUCT_WEBSITE_URL" target="_blank" rel="noopener noreferrer">
               <Globe class="auth-link-icon" aria-hidden="true" />
               <span>{{ t("auth.linkWebsite") }}</span>
             </a>
@@ -97,15 +97,12 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { bootstrapAdmin, changeControlPlanePassword, loginControlPlane, useAuthSessionQuery } from "@/api/queries";
 import { translateApiError } from "@/i18n/apiError";
-
-const PRODUCT_SITE_ORIGIN = "https://docs.thandoff.com";
-const PRODUCT_REPOSITORY_URL = "https://github.com/edgestorage/task-handoff";
+import { PRODUCT_REPOSITORY_URL, PRODUCT_WEBSITE_URL, productDocsGuideUrl } from "@/lib/productLinks";
 
 const queryClient = useQueryClient();
 const { t, locale } = useI18n();
 const authSession = useAuthSessionQuery();
-const productSiteUrl = computed(() => `${PRODUCT_SITE_ORIGIN}/${locale.value === "zh-CN" ? "zh" : "en"}/`);
-const productDocsUrl = computed(() => `${productSiteUrl.value}guide/`);
+const productDocsUrl = computed(() => productDocsGuideUrl(locale.value));
 const username = ref("");
 const password = ref("");
 const currentPassword = ref("");
