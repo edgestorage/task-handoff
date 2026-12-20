@@ -353,11 +353,11 @@ test("mobile AI sessions keep detail visible and float the session list in a dis
   assert.match(panel, /const panelBounds = useElementBounding\(panelEl\);/);
   assert.match(panel, /overlayStyle: sessionListOverlayBackdropStyle/);
   assert.match(panel, /style: sessionListOverlayStyle/);
-  assert.match(panel, /:is="compactAiSessionLayout \? SheetContent : 'div'"/);
-  assert.match(panel, /'session-ai-sidebar-sheet': compactAiSessionLayout/);
+  assert.match(panel, /:is="sessionListInDrawer \? SheetContent : 'div'"/);
+  assert.match(panel, /'session-ai-sidebar-sheet': sessionListInDrawer/);
   assert.match(panel, /class="session-ai-mobile-list-button"[\s\S]*:data-open="sessionListOverlayOpen \? 'true' : undefined"[\s\S]*@click="sessionListOverlayOpen = true"[\s\S]*<PanelLeftOpen/);
-  assert.match(panel, /watch\(compactAiSessionLayout, \(compact\) => \{\s*if \(aiSessionListController\) aiSessionListController\.compact\.value = compact;\s*if \(!compact\) sessionListOverlayOpen\.value = false;\s*\}, \{ immediate: true \}\);/);
-  assert.match(panel, /watch\(\(\) => props\.instance\.id, \(\) => \{\s*sessionListOverlayOpen\.value = false;/);
+  assert.match(panel, /watch\(compactAiSessionLayout, \(compact\) => \{\s*if \(!compact\) sessionListOverlayOpen\.value = false;/);
+  assert.match(panel, /watch\(\(\) => props\.instance\.id, \(\) => \{\s*if \(aiSessionListController\) aiSessionListController\.dismiss\(\);\s*else sessionListOverlayOpen\.value = false;/);
   assert.doesNotMatch(panel, /if \(compact && !wasCompact\)[\s\S]*sessionListOverlayOpen\.value = true/);
   assert.match(panel, /<TooltipContent side="right" :side-offset="6">\{\{ t\("sessions\.panel\.sessionList"\) \}\}<\/TooltipContent>/);
   assert.match(panel, /function selectSession\(sessionId: string, instanceId = props\.instance\.id\) \{[\s\S]*sessionListOverlayOpen\.value = false;[\s\S]*emit\("selectAiSession"/);
@@ -365,7 +365,7 @@ test("mobile AI sessions keep detail visible and float the session list in a dis
   assert.match(styles, /:global\(\.session-ai-sidebar-overlay\) \{\s*background: rgb\(0 0 0 \/ 10%\);/);
   assert.match(panel, /top: `\$\{panelBounds\.top\.value\}px`[\s\S]*bottom: `calc\(100vh - \$\{panelBounds\.bottom\.value\}px\)`[\s\S]*left: `\$\{panelBounds\.left\.value\}px`[\s\S]*width: `\$\{Math\.min\(sidebarWidth\.value, Math\.max\(0, panelBounds\.width\.value - 40\)\)\}px`[\s\S]*padding: "0"/);
   assert.match(panel, /class="session-ai-drawer-resize-handle"[\s\S]*@pointerdown="startSidebarResize"/);
-  assert.match(panel, /const maximumWidth = compactAiSessionLayout\.value[\s\S]*panelBounds\.width\.value - 40[\s\S]*sidebarWidth\.value = Math\.min\(maximumWidth, Math\.max\(minimumWidth/);
+  assert.match(panel, /const maximumWidth = sessionListCompact\.value[\s\S]*panelBounds\.width\.value - 40[\s\S]*sidebarWidth\.value = Math\.min\(maximumWidth, Math\.max\(minimumWidth/);
   assert.match(styles, /:global\(\.session-ai-drawer-resize-handle\) \{[\s\S]*right: 0;[\s\S]*width: 10px;[\s\S]*cursor: col-resize;/);
   assert.match(styles, /:global\(\.session-ai-sidebar-sheet\) \{[\s\S]*border-right: 1px solid var\(--line-strong\);[\s\S]*border-radius: 0;[\s\S]*transition-duration: 200ms;/);
   assert.match(styles, /:global\(\.session-ai-sidebar-sheet \.session-ai-sidebar\) \{[\s\S]*--session-ai-list-left-inset: 12px;[\s\S]*--session-ai-list-right-inset: 12px;[\s\S]*--session-ai-list-bottom-inset: 12px;[\s\S]*padding: 12px 0 12px 12px;/);
@@ -429,7 +429,7 @@ test("an unselected AI session defaults to the new-session surface", () => {
   assert.doesNotMatch(activeSessions, /const initial = sortedAiSessionsByLastUserMessage\(available/);
   assert.match(panel, /:data-selected="selectedListSessionId === session\.id"/);
   assert.doesNotMatch(panel, /:data-selected="selectedSession\?\.id === session\.id"/);
-  assert.match(panel, /<section v-else-if="showNewSession" class="session-ai-detail session-ai-new-detail">/);
+  assert.match(panel, /<section v-else-if="showNewSession" class="session-ai-detail session-ai-new-detail"/);
   assert.match(panel, /<Transition name="session-ai-new-hero">\s*<div v-if="newSessionHeroMode === 'assistant'" key="assistant" class="session-ai-new-hero-item">\s*<slot name="new-session-portrait" \/>/);
   assert.match(panel, /<h1 v-else key="title" class="session-ai-new-hero-item session-ai-new-title">\{\{ t\("sessions\.panel\.startIdea"\) \}\}<\/h1>/);
   assert.match(panel, /watch\(newSessionHeroMode, async[\s\S]*target\.style\.height = `\$\{from\}px`[\s\S]*target\.style\.height = `\$\{to\}px`/);
@@ -457,10 +457,16 @@ test("new-session app choices follow provider create capabilities", () => {
   assert.doesNotMatch(panel, /filter\(\(app\) => app\.id === "codex"\)/);
 });
 
-test("new-session drafts persist in their instance or Story scope until creation succeeds", () => {
+test("only the creation dock flattens the project row below its header", () => {
+  assert.match(styles, /\.session-ai-panel\.creation-dock \.session-ai-new-pills \{\s*border-radius: 0;/);
+  assert.match(styles, /\.session-ai-new-pills \{[^}]*border-radius: 20px 20px 0 0;/);
+});
+
+test("new-session drafts persist in their App, instance or Story scope until creation succeeds", () => {
   assert.match(panel, /const newSessionDraftKey = computed\(\(\) => props\.creationOnly && props\.creationStoryId[\s\S]*?aiSessionStoryCreationDraftKey\(props\.creationStoryId\)[\s\S]*?aiSessionCreationDraftKey\(props\.instance\.id\)\)/);
   assert.match(panel, /activeNewSessionDraftKey = ref\(newSessionDraftKey\.value\)/);
-  assert.match(panel, /watch\(\[newSessionDraft, newSessionMentionBindings\],[\s\S]*persistAiSessionDraftPayload\(activeNewSessionDraftKey\.value, draft, bindings\)/);
+  assert.match(panel, /`new-app:\$\{props\.creationDock\.key\}`/);
+  assert.match(panel, /watch\(\[newSessionDraft, newSessionMentionBindings\],[\s\S]*creationMention\?\.userDraft\.value \?\? \{ value: draft, bindings \}[\s\S]*persistAiSessionDraftPayload\(activeNewSessionDraftKey\.value, payload\.value, payload\.bindings\)/);
   assert.match(panel, /watch\(newSessionDraftKey,[\s\S]*loadAiSessionDraftPayload\(activeNewSessionDraftKey\.value\)/);
   assert.match(panel, /newSessionAttachmentDraftKey = computed\(\(\) => props\.creationMode === "preset" \? "" : activeNewSessionDraftKey\.value\)/);
   assert.match(panel, /newSessionAttachments = useAiSessionAttachmentDraft\(newSessionAttachmentDraftKey\)/);
@@ -470,8 +476,7 @@ test("new-session drafts persist in their instance or Story scope until creation
   assert.doesNotMatch(panel, /watch\(\(\) => props\.instance\.id, \(\) => \{[\s\S]{0,160}messageAttachments\.value = \[\]/);
   assert.match(panel, /v-model="newSessionDraft"[\s\S]*v-model:mention-bindings="newSessionMentionBindings"/);
   assert.doesNotMatch(panel, /function openNewSession\(\)[\s\S]{0,400}newSessionDraft\.value = "";/);
-  assert.match(panel, /emit\("selectAiSession", props\.instance\.id, result\.aiSessionId\);\s*emit\("sessionCreated", props\.instance\.id, result\.aiSessionId\);\s*clearAiSessionDraft\(activeNewSessionDraftKey\.value\);\s*newSessionDraft\.value = "";\s*newSessionMentionBindings\.value = \[\];\s*newSessionAttachments\.value = \[\];/);
-  assert.doesNotMatch(panel, /clearAiSessionAttachmentDraft/);
+  assert.match(panel, /const draftKey = activeNewSessionDraftKey\.value;[\s\S]*emit\("sessionCreated", props\.instance\.id, result\.aiSessionId\);\s*clearAiSessionDraft\(draftKey\);\s*if \(finishDockCreation\) \{\s*void clearAiSessionAttachmentDraft\(draftKey\);\s*finishDockCreation\(result\.aiSessionId\);\s*\}\s*newSessionDraft\.value = "";\s*newSessionMentionBindings\.value = \[\];\s*newSessionAttachments\.value = \[\];/);
 });
 
 test("existing-session attachment drafts follow the selected session independently from creation drafts", () => {

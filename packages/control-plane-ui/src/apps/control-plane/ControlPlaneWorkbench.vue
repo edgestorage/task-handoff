@@ -325,27 +325,14 @@
           </DropdownMenuContent>
         </DropdownMenu>
         <Transition name="action-inbox-slot">
-          <div v-if="!standaloneMode && actionInboxCollapsed" class="action-inbox-slot">
+          <div v-if="actionInboxVisible && actionInboxCollapsed" class="action-inbox-slot">
             <span class="story-resource-toggle-divider" aria-hidden="true" />
-            <TooltipProvider :delay-duration="120">
-              <Tooltip>
-                <TooltipTrigger as-child>
-                  <Button variant="ghost" size="icon" class="control-plane-icon-button action-inbox-trigger" :aria-label="actionInboxItems.length ? `${t('navigation.expandApprovals')} · ${actionInboxItems.length}` : t('navigation.expandApprovals')" :title="t('navigation.expandApprovals')" :class="{ 'action-inbox-trigger-empty': !actionInboxItems.length }" @click="expandActionInbox">
-                    <ClipboardCheck :size="16" />
-                    <span v-if="actionInboxItems.length" class="action-inbox-trigger-count" aria-hidden="true">{{ actionInboxItems.length }}</span>
-                  </Button>
-                </TooltipTrigger>
-                <TooltipContent side="bottom" :side-offset="8">
-                  <template v-if="actionInboxItems.length">
-                    <span v-for="item in actionInboxItems.slice(0, 2)" :key="item.key" class="action-inbox-preview-line">
-                      {{ actionInboxPreview(item) }}
-                    </span>
-                    <span v-if="actionInboxItems.length > 2">{{ t('navigation.moreApprovals', { count: actionInboxItems.length - 2 }) }}</span>
-                  </template>
-                  <span v-else>{{ t('navigation.noApprovals') }}</span>
-                </TooltipContent>
-              </Tooltip>
-            </TooltipProvider>
+            <ActionInboxTrigger
+              :items="actionInboxItems"
+              :expanded="!actionInboxCollapsed"
+              :preview="actionInboxPreview"
+              @toggle="toggleActionInbox"
+            />
           </div>
         </Transition>
         <span class="story-resource-toggle-divider" aria-hidden="true" />
@@ -395,25 +382,6 @@
         aria-hidden="true"
       />
     </header>
-    <ActionInbox
-      v-if="!standaloneMode"
-      :items="actionInboxItems"
-      :collapsed="actionInboxCollapsed"
-      :busy-key="aiApprovalBusyKey || operationApprovalBusyKey || storyDecisionBusyKey || deviceTrustBusyKey || nodeControlPlaneTrustBusyKey || browserAccessBusyKey || thctlConnectionBusyKey || thMiniAppDebugBusyKey"
-      :error="actionInboxError"
-      @collapse="actionInboxCollapsed = true"
-      @resolve="resolveActionInboxApproval"
-      @decide="decideActionInboxOperation"
-      @decide-device="decideActionInboxDeviceTrust"
-      @decide-node-control-plane="decideActionInboxNodeControlPlaneTrust"
-      @decide-browser-access="decideActionInboxBrowserAccess"
-      @decide-thctl-connection="decideActionInboxThctlConnection"
-      @decide-th-mini-app-debug="decideActionInboxThMiniAppDebug"
-      @decide-story="decideActionInboxStoryDecision"
-      @cancel-story="cancelActionInboxStoryDecision"
-      @open-story="openActionInboxStory"
-      @open-story-session="openActionInboxStoryDecisionSession"
-    />
     </template>
     <SimpleWindowTitlebar
       v-else
@@ -633,47 +601,66 @@
       </template>
       <template #actions>
         <div id="workbench-floating-panel-actions" class="contents" />
-        <TooltipProvider v-if="storyMode && !settingsMode" :delay-duration="120">
-          <Tooltip v-if="storyResourceSidebar.visible.value">
-            <TooltipTrigger as-child>
-              <span class="story-resource-toggle-trigger">
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  class="control-plane-icon-button story-resource-fullscreen-toggle"
-                  :class="{ active: storyResourceExpanded }"
-                  :disabled="!storyResourceTargetAiSessionId"
-                  :aria-label="t(storyResourceExpanded ? 'stories.resources.restore' : 'stories.resources.fullscreen')"
-                  :aria-pressed="storyResourceExpanded"
-                  @click="toggleStoryResourceExpanded"
-                >
-                  <Minimize2 v-if="storyResourceExpanded" :size="16" stroke-width="1.8" />
-                  <Maximize2 v-else :size="16" stroke-width="1.8" />
-                </Button>
-              </span>
-            </TooltipTrigger>
-            <TooltipContent side="bottom" :side-offset="8">{{ t(storyResourceExpanded ? "stories.resources.restore" : "stories.resources.fullscreen") }}</TooltipContent>
-          </Tooltip>
-          <Tooltip>
-            <TooltipTrigger as-child>
-              <span class="story-resource-toggle-trigger">
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  class="control-plane-icon-button story-resource-toggle"
-                  :class="{ active: storyResourceSidebar.visible.value }"
-                  :disabled="!storyResourceTargetAiSessionId"
-                  :aria-label="t(storyResourceSidebar.visible.value ? 'stories.resources.collapse' : 'stories.resources.expand')"
-                  :aria-pressed="storyResourceSidebar.visible.value"
-                  @click="toggleStoryResourceSidebar"
-                >
-                  <PanelRight :size="16" stroke-width="1.8" />
-                </Button>
-              </span>
-            </TooltipTrigger>
-            <TooltipContent side="bottom" :side-offset="8">{{ t(storyResourceSidebar.visible.value ? "stories.resources.collapse" : "stories.resources.expand") }}</TooltipContent>
-          </Tooltip>
-        </TooltipProvider>
+        <template v-if="storyMode && !settingsMode">
+          <TooltipProvider :delay-duration="120">
+            <Tooltip v-if="storyResourceSidebar.visible.value">
+              <TooltipTrigger as-child>
+                <span class="story-resource-toggle-trigger">
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    class="control-plane-icon-button story-resource-fullscreen-toggle"
+                    :disabled="!storyResourceTargetAiSessionId"
+                    :aria-label="t(storyResourceExpanded ? 'stories.resources.restore' : 'stories.resources.fullscreen')"
+                    :aria-pressed="storyResourceExpanded"
+                    @click="toggleStoryResourceExpanded"
+                  >
+                    <Minimize2 v-if="storyResourceExpanded" :size="16" stroke-width="1.8" />
+                    <Maximize2 v-else :size="16" stroke-width="1.8" />
+                  </Button>
+                </span>
+              </TooltipTrigger>
+              <TooltipContent side="bottom" :side-offset="8">{{ t(storyResourceExpanded ? "stories.resources.restore" : "stories.resources.fullscreen") }}</TooltipContent>
+            </Tooltip>
+          </TooltipProvider>
+          <ActionInboxTrigger
+            v-if="actionInboxVisible"
+            titlebar
+            :items="actionInboxItems"
+            :expanded="!actionInboxCollapsed"
+            :preview="actionInboxPreview"
+            @toggle="toggleActionInbox"
+          />
+          <TooltipProvider :delay-duration="120">
+            <Tooltip>
+              <TooltipTrigger as-child>
+                <span class="story-resource-toggle-trigger">
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    class="control-plane-icon-button story-resource-toggle"
+                    :class="{ active: storyResourceSidebar.visible.value }"
+                    :disabled="!storyResourceTargetAiSessionId"
+                    :aria-label="t(storyResourceSidebar.visible.value ? 'stories.resources.collapse' : 'stories.resources.expand')"
+                    :aria-pressed="storyResourceSidebar.visible.value"
+                    @click="toggleStoryResourceSidebar"
+                  >
+                    <PanelRight :size="16" stroke-width="1.8" />
+                  </Button>
+                </span>
+              </TooltipTrigger>
+              <TooltipContent side="bottom" :side-offset="8">{{ t(storyResourceSidebar.visible.value ? "stories.resources.collapse" : "stories.resources.expand") }}</TooltipContent>
+            </Tooltip>
+          </TooltipProvider>
+        </template>
+        <ActionInboxTrigger
+          v-else-if="actionInboxVisible"
+          titlebar
+          :items="actionInboxItems"
+          :expanded="!actionInboxCollapsed"
+          :preview="actionInboxPreview"
+          @toggle="toggleActionInbox"
+        />
       </template>
     </SimpleWindowTitlebar>
       </ContextMenuTrigger>
@@ -684,6 +671,25 @@
         @update:instance-sidebar-visible="setInstancesSidebarVisible"
       />
     </ContextMenu>
+
+    <ActionInbox
+      :items="actionInboxItems"
+      :collapsed="actionInboxCollapsed"
+      :busy-key="aiApprovalBusyKey || operationApprovalBusyKey || storyDecisionBusyKey || deviceTrustBusyKey || nodeControlPlaneTrustBusyKey || browserAccessBusyKey || thctlConnectionBusyKey || thMiniAppDebugBusyKey"
+      :error="actionInboxError"
+      @collapse="actionInboxCollapsed = true"
+      @resolve="resolveActionInboxApproval"
+      @decide="decideActionInboxOperation"
+      @decide-device="decideActionInboxDeviceTrust"
+      @decide-node-control-plane="decideActionInboxNodeControlPlaneTrust"
+      @decide-browser-access="decideActionInboxBrowserAccess"
+      @decide-thctl-connection="decideActionInboxThctlConnection"
+      @decide-th-mini-app-debug="decideActionInboxThMiniAppDebug"
+      @decide-story="decideActionInboxStoryDecision"
+      @cancel-story="cancelActionInboxStoryDecision"
+      @open-story="openActionInboxStory"
+      @open-story-session="openActionInboxStoryDecisionSession"
+    />
 
     <div v-if="cloudDeviceTrustAutoApproveWarning" class="control-plane-security-warning" role="alert">
       <CircleAlert :size="16" aria-hidden="true" />
@@ -697,7 +703,7 @@
       </div>
     </div>
 
-    <main class="control-plane-workbench" :class="{ 'instances-collapsed': instancesCollapsed, 'instances-sidebar-hidden': !instancesSidebarVisible, 'board-mode': !instanceViewMode || settingsMode, 'standalone-detail-mode': standaloneMode, 'compact-shell-detail-mode': compactShellMode }" :style="compactShellMode ? undefined : workbenchStyle">
+    <main ref="workbenchElement" class="control-plane-workbench" :class="{ 'instances-collapsed': instancesCollapsed, 'instances-sidebar-hidden': !instancesSidebarVisible, 'board-mode': !instanceViewMode || settingsMode, 'standalone-detail-mode': standaloneMode, 'compact-shell-detail-mode': compactShellMode }" :style="compactShellMode ? undefined : workbenchStyle">
       <InstanceList
         v-if="!compactShellMode && instanceViewMode && !settingsMode && instancesSidebarVisible"
         v-model:filter="instanceFilter"
@@ -914,6 +920,7 @@
           v-if="storyResourceFloatingDockSession"
           dock-only
           :dock-session="storyResourceFloatingDockSession"
+          :dock-mention="storyResourceDockMention"
           filter=""
           :approval-busy-key="aiApprovalBusyKey"
           :error="board.error.value ? errorText(board.error.value) : ''"
@@ -1045,7 +1052,7 @@
           :ordered-session-tabs="orderedSessionTabs"
           :session-tabs="sessionTabs"
           :stopping-session-id="stoppingSessionId"
-          :session-toolbar-target="compactShellMode && instanceViewMode && sessionPreviewExpanded && !hasSessionSplit ? '#instance-detail-titlebar-tabs' : undefined"
+          :session-toolbar-target="compactSessionToolbarTarget"
           @close-all-sessions="confirmCloseAllInstanceSessions"
           @copy-registration="copyRegistration"
           @instance-context-menu-command="handleInstanceContextMenuCommand"
@@ -1076,8 +1083,65 @@
           @update:instance-sidebar-visible="setInstancesSidebarVisible"
         />
       </AiSessionListScope>
+      <template v-if="homeAppKey && activeInstanceWithAiSessions && activeSession">
+        <HomeAppSessionDrawer
+          v-model:open="homeDock.drawerOpen.value"
+          :top="workbenchTop"
+          :sessions="homeDock.sessions.value"
+          :session-id="homeDock.sessionId.value"
+          @select="selectHomeDockSession"
+        />
+        <AiSessionBoardView
+          ref="homeDockView"
+          :key="JSON.stringify([homeAppKey, homeDock.sessionId.value])"
+          dock-only
+          :app-dock-key="homeAppKey"
+          :dock-session="homeDock.sessionId.value ? { instanceId: activeInstanceWithAiSessions.id, sessionId: homeDock.sessionId.value } : undefined"
+          :dock-mention="homeDockMention"
+          filter=""
+          :approval-busy-key="aiApprovalBusyKey"
+          :instance-display-name="instanceDisplayName"
+          :instances="[activeInstanceWithAiSessions]"
+          :loading="false"
+          :node-local-folders-by-node-id="nodeLocalFoldersByNodeId"
+          @select-dock-session="selectHomeDockSession"
+          @open-ai-session-app="openAiSessionAppFromBoard"
+          @open-app-session="focusAppSessionById"
+          @open-browser-target="openBrowserTarget"
+          @open-session-file="openAiSessionFileFromBoard"
+          @open-instance-settings="openInstanceSettings"
+          @resolve-approval="resolveAiSessionApprovalAction"
+          @select-instance="selectInstance"
+        >
+          <template #creation="{ expanded, expand, focusHeader }">
+            <AiSessionPanel
+              creation-only
+              creation-embedded
+              :creation-dock="{ key: homeAppKey, expanded, expand, mention: homeDockMention, begin: beginHomeDockCreation }"
+              :creation-initial-cwd="homeDockMention?.kind === 'terminal' ? homeDockMention.cwd : undefined"
+              :creation-submitting="homeDock.pending.value"
+              :active-session="activeSession"
+              :instance="activeInstanceWithAiSessions"
+              :selected-ai-session="() => undefined"
+              :launchable-apps="launchableApps"
+              :node-local-folders="activeNodeLocalFolders"
+              :choose-project-folder="activeProjectFolderChooser"
+              @open-settings="openInstanceSettings"
+              @open-app-session="focusAppSessionById"
+              @open-browser-target="openBrowserTarget"
+            >
+              <template #dock-controls>
+                <Button variant="ghost" size="icon" class="size-7" :title="t('sessions.detail.showDockControls')" :aria-label="t('sessions.detail.showDockControls')" @click="focusHeader">
+                  <ChevronUp :size="16" />
+                </Button>
+              </template>
+            </AiSessionPanel>
+          </template>
+        </AiSessionBoardView>
+      </template>
 
       <EmbeddedBrowserSurfaceLayer
+        ref="browserSurfaceLayer"
         :active-instance-id="browserLayerActiveInstanceId"
         :browser-session-tabs="combinedBrowserSessionTabs"
         :browser-pages="combinedBrowserPages"
@@ -1210,8 +1274,8 @@ import { formatTime } from "../../i18n/presentation";
 import type { SupportedLocale } from "../../i18n/locale";
 import { translateApiError } from "../../i18n/apiError";
 import { useQueries, useQueryClient } from "@tanstack/vue-query";
-import { useEventListener } from "@vueuse/core";
-import { ArrowLeft, BookOpen, Bot, Boxes, Check, ChevronDown, CircleAlert, CircleHelp, ClipboardCheck, Container, Download, Globe, House, Laptop, LayoutGrid, LoaderCircle, LogOut, Maximize2, Minimize2, Minus, PanelLeftClose, PanelLeftOpen, PanelRight, Pause, RefreshCw, Search, Settings, UserRound, X } from "@lucide/vue";
+import { useElementBounding, useEventListener, useMediaQuery } from "@vueuse/core";
+import { ArrowLeft, BookOpen, Bot, Boxes, Check, ChevronDown, ChevronUp, CircleAlert, CircleHelp, Container, Download, Globe, House, Laptop, LayoutGrid, LoaderCircle, LogOut, Maximize2, Minimize2, Minus, PanelLeftClose, PanelLeftOpen, PanelRight, Pause, RefreshCw, Search, Settings, UserRound, X } from "@lucide/vue";
 import "@xterm/xterm/css/xterm.css";
 import { cancelStoryDecision, checkInstanceAppUpdate, controlPlaneAiSessionsQueryOptions, controlPlaneAppSessionsQueryOptions, controlPlaneQueryKeys, createAiSessionSideChat, decideNodeControlPlaneTrust, decideStoryDecision, deleteAiSessionSideChat, fetchInstanceBoardPayload, getInstanceAppManagement, getInstanceResourceMetrics, installInstanceApp, instanceBoardQueryOptions, launchAppSession, listAiSessionSideChats, listNodeControlPlaneTrust, logoutControlPlane, nodeLocalFoldersQueryOptions, renameAppSession, resolveAiSessionApproval, saveEnvironmentTemplate, sendAiSessionMessage, stopAppSession, uninstallInstanceApp, updateControlledInstance, updateInstanceApp, useAuthSessionQuery, useCloudAccountNodesQuery, useControlPlaneAiSessionsQuery, useControlPlaneAppSessionsQuery, useControlPlaneSettingsQuery, useControlPlaneStatusQuery, useCurrentAccessQuery, useInstanceBoardQuery, useInstanceDirectoryQuery, useModelsQuery, useNodesQuery } from "../../api/queries";
 import { clearThMiniAppFrontendCache } from "./instance-detail/thMiniAppFrontendRuntime.ts";
@@ -1231,8 +1295,12 @@ import { isFeatureEnabled } from "../../lib/featureFlags";
 import { PRODUCT_REPOSITORY_URL, PRODUCT_WEBSITE_URL, productDocsUrl as productDocsUrlForLocale } from "../../lib/productLinks";
 import { createBrowserUuid } from "../../lib/random-id";
 import AiSessionBoardView from "./ai-board/AiSessionBoardView.vue";
+import HomeAppSessionDrawer from "./ai-board/HomeAppSessionDrawer.vue";
+import { homeAppDockKey, useHomeAppDock } from "./ai-board/useHomeAppDock";
+import AiSessionPanel from "./instance-detail/AiSessionPanel.vue";
 import ActionInbox from "./action-inbox/ActionInbox.vue";
 import type { Item as ActionInboxItem } from "./action-inbox/ActionInbox.vue";
+import ActionInboxTrigger from "./action-inbox/ActionInboxTrigger.vue";
 import { aiSessionApprovalItems, type AiSessionApprovalDecision } from "./action-inbox/aiSessionApprovals";
 import { mergeActionInboxItems } from "./action-inbox/items";
 import { applyStoryDecisionUpdate, isStoryDecisionResumePending, storyDecisionItemsOutsideSessionDisplay, type StoryDecisionList } from "./action-inbox/storyDecisionItems";
@@ -1307,7 +1375,7 @@ import { useBoardTerminalPreviews } from "./board/useBoardTerminalPreviews";
 import { useInstanceActions } from "./useInstanceActions";
 import { useWorkbenchLayoutPreferences } from "./useWorkbenchLayoutPreferences";
 import { useInstanceBoardSessions, type BoardSessionTab } from "./board/useInstanceBoardSessions";
-import { aiSessionLaunchableAppsForInstance, appDisplayName, buildAppSessionTabs, EMBEDDED_BROWSER_APP_ID, type RepositoryWorkspaceTabTarget, type SessionTab } from "./useInstanceSessions";
+import { aiSessionAppTab, aiSessionLaunchableAppsForInstance, appDisplayName, buildAppSessionTabs, EMBEDDED_BROWSER_APP_ID, type RepositoryWorkspaceTabTarget, type SessionTab } from "./useInstanceSessions";
 import { isInstanceAppReady, needsInstanceBoardConnectionRefresh } from "./useInstanceStatus";
 import { applyInstanceBoardTargetSnapshot } from "./instanceBoardCache.ts";
 import { useResizableInstancesSidebar } from "./instance-list/useResizableInstancesSidebar";
@@ -1330,7 +1398,7 @@ import { dismissHostFloatingLayersForBrowserGuest } from "../../lib/browserGuest
 import WorkbenchLayoutContextMenu from "./shared/WorkbenchLayoutContextMenu.vue";
 import { closeAiSessionBatch } from "./closeAiSessionBatch";
 import type { InstanceContextMenuCommandEvent } from "./shared/instanceContextMenu";
-import { provideComposerHoverMentionController } from "../../components/ai-session/hoverMention";
+import { provideComposerHoverMentionController, terminalTabMentionCandidate } from "../../components/ai-session/hoverMention";
 import { aiSessionMentionInstancesKey } from "../../components/ai-session/useAiSessionMentions";
 
 type ProjectFolderSelection = string | { path: string; ownerNodeId?: string };
@@ -1453,8 +1521,9 @@ provide(sessionRemoteDesktopSurfacesKey, sessionDesktopSurfaces);
 provideComposerHoverMentionController();
 const authSession = useAuthSessionQuery();
 const currentAccess = useCurrentAccessQuery(computed(() => Boolean(authSession.data.value?.authenticated)));
-provide(canManageAiSessionsKey, computed(() => authSession.data.value?.enabled === false
-  || currentAccess.data.value?.permissionIds.includes("ai-sessions:manage") === true));
+const canManageAiSessions = computed(() => authSession.data.value?.enabled === false
+  || currentAccess.data.value?.permissionIds.includes("ai-sessions:manage") === true);
+provide(canManageAiSessionsKey, canManageAiSessions);
 const canManageSettings = computed(() => currentAccess.data.value?.permissionIds.includes("settings:manage") === true);
 const canManageRemoteDesktop = computed(() => currentAccess.data.value?.permissionIds.includes("instances:manage") === true);
 const canInteractRemoteDesktop = computed(() => currentAccess.data.value?.permissionIds.includes("instances:interactive") === true);
@@ -1971,10 +2040,10 @@ watch(() => [authSession.data.value?.user?.id, operationApprovalsAccessible.valu
   if (operationApprovals) void operationApprovalStore.recover().catch(() => undefined);
   if (userId && authSession.data.value?.enabled && manageSettings) void deviceTrustStore.recover().catch(() => undefined);
 }, { immediate: true });
-const storyDecisionInbox = useStoryDecisionInbox(() => !standaloneMode.value);
+const storyDecisionInbox = useStoryDecisionInbox();
 const browserAccessRequests = useBrowserAccessRequests(
   () => boardInstancesWithAiSessions.value,
-  () => !standaloneMode.value,
+  () => true,
   {
     currentControlPlaneId: () => currentControlPlaneId.value,
     automatic: () => {
@@ -1986,7 +2055,7 @@ const browserAccessRequests = useBrowserAccessRequests(
 provide(browserAccessKey, browserAccessRequests);
 const thMiniAppDebugRequests = useThMiniAppDebugRequests(
   () => boardInstancesWithAiSessions.value,
-  () => !standaloneMode.value && canUseDesktopThMiniAppDebug(),
+  () => canUseDesktopThMiniAppDebug(),
 );
 const browserAccessRequestItems = computed(() => browserAccessRequests.items.value.map((item) => {
   const instance = boardInstancesWithAiSessions.value.find((entry) => entry.id === item.instanceId);
@@ -2022,6 +2091,7 @@ const actionInboxItems = computed<ActionInboxItem[]>(() => mergeActionInboxItems
 ));
 const actionInboxCollapsed = ref(false);
 const actionInboxError = ref("");
+const actionInboxVisible = computed(() => actionInboxItems.value.length > 0 || Boolean(actionInboxError.value));
 const operationApprovalBusyKey = ref("");
 const storyDecisionBusyKey = ref("");
 const deviceTrustBusyKey = ref("");
@@ -2041,9 +2111,9 @@ function actionInboxPreview(item: ActionInboxItem) {
   return `${t("navigation.operationApproval")} · ${item.request.targetId}`;
 }
 
-function expandActionInbox() {
+function toggleActionInbox() {
   if (!actionInboxItems.value.length && !actionInboxError.value) return;
-  actionInboxCollapsed.value = false;
+  actionInboxCollapsed.value = !actionInboxCollapsed.value;
 }
 
 async function decideActionInboxOperation(item: Extract<ActionInboxItem, { type: "operation-approval" }>, decision: "approve" | "deny") {
@@ -2215,7 +2285,7 @@ watch([thMiniAppDebugRequestItems, currentControlPlaneId], ([items, controlPlane
   for (const attemptKey of autoClaimedThMiniAppDebugRequests) {
     if (!pendingAttempts.has(attemptKey)) autoClaimedThMiniAppDebugRequests.delete(attemptKey);
   }
-  if (!controlPlaneId || !canUseDesktopThMiniAppDebug()) return;
+  if (!controlPlaneId || !canUseDesktopThMiniAppDebug() || standaloneMode.value) return;
   for (const item of items) {
     const requestRef = item.request.requestRef;
     const attemptKey = thMiniAppDebugAutoClaimKey(item);
@@ -2340,6 +2410,17 @@ const storyResourceFloatingDockSession = computed(() => {
   if (!storyResourceFullscreen.value || storyResourceStoryTabActive.value || !resource || resource.kind === "side-chat") return undefined;
   if (!storyResourceTargetInstanceId.value || !storyResourceTargetAiSessionId.value) return undefined;
   return { instanceId: storyResourceTargetInstanceId.value, sessionId: storyResourceTargetAiSessionId.value };
+});
+const browserSurfaceLayer = ref<InstanceType<typeof EmbeddedBrowserSurfaceLayer>>();
+const storyResourceDockMention = computed(() => {
+  const resource = storyResourceSidebar.activeResource.value;
+  if (!resource || resource.instanceId !== storyResourceFloatingDockSession.value?.instanceId) return undefined;
+  if (resource.kind === "embedded-browser") {
+    return browserSurfaceLayer.value?.pageMentionCandidate(resource.instanceId, storyResourceSidebar.browserPageKeyOf(resource));
+  }
+  if (resource.kind !== "app-session") return undefined;
+  const tab = buildAppSessionTabs(storyResourceTargetInstance.value, t).find((item) => item.key === resource.sessionId);
+  return terminalTabMentionCandidate(resource.instanceId, tab);
 });
 const activeStoryBrowserResource = computed(() => (
   storyMode.value
@@ -2892,18 +2973,89 @@ const {
   sessionMenuOpen,
   t,
 });
+const compactSessionToolbarVisible = computed(() => compactShellMode.value
+  && instanceViewMode.value
+  && sessionPreviewExpanded.value
+  && !hasSessionSplit.value
+  && !settingsMode.value
+  && !workbenchLoadingOverlayVisible.value
+  && standaloneOwnershipReady.value
+  && Boolean(activeInstanceWithAiSessions.value)
+  && !standaloneDetailError.value
+  && !board.error.value);
+const compactSessionToolbarTarget = computed(() => compactSessionToolbarVisible.value
+  ? "#instance-detail-titlebar-tabs"
+  : undefined);
 const compactViewSelected = computed(() => {
   if (workbenchView.value === "story" && storyResourceFullscreen.value) return storyResourceStoryTabActive.value;
   if (!compactShellMode.value || workbenchView.value !== "instance") return true;
   return !compactContextInstanceId.value || activeSessionKey.value === "ai-sessions";
 });
-const aiSessionListVisible = aiSessionList.visible;
+const workbenchElement = ref<HTMLElement>();
+const { top: workbenchTop } = useElementBounding(workbenchElement);
+const homeDockView = ref<InstanceType<typeof AiSessionBoardView>>();
+const homeAppKey = computed(() => {
+  const instance = activeInstanceWithAiSessions.value;
+  if (!instanceViewMode.value || settingsMode.value || workbenchLoadingOverlayVisible.value
+    || !standaloneOwnershipReady.value || standaloneDetailError.value || board.error.value || !instance || !canManageAiSessions.value
+    || !controlPlaneAiSessions.data.value?.instances.some((entry) => entry.instanceId === instance.id)) return undefined;
+  return homeAppDockKey(authSession.data.value?.user?.id || "", instance.id, activeSession.value);
+});
+const homeDock = useHomeAppDock({
+  key: () => homeAppKey.value,
+  sessions: () => activeInstanceWithAiSessions.value?.aiSessions.sessions ?? [],
+  source: () => {
+    const instance = activeInstanceWithAiSessions.value;
+    const tab = activeSession.value;
+    if (!instance || !tab) return undefined;
+    return instance.aiSessions.sessions.find((session) => !isAiSessionSideChat(session) && session.appSessionId === tab.key)?.id
+      ?? instance.aiSessions.sessions.find((session) => !isAiSessionSideChat(session) && aiSessionAppTab(instance, session)?.key === tab.key)?.id;
+  },
+  storage: () => window.localStorage,
+});
+useEventListener(window, "storage", homeDock.onStorage);
+const homeDockMention = computed(() => {
+  const tab = activeSession.value;
+  const instanceId = activeInstanceWithAiSessions.value?.id;
+  if (!instanceId || !homeAppKey.value) return undefined;
+  if (tab?.kind === "embedded-browser" && typeof tab.source?.pageKey === "string") {
+    return browserSurfaceLayer.value?.pageMentionCandidate(instanceId, tab.source.pageKey);
+  }
+  return terminalTabMentionCandidate(instanceId, tab);
+});
+function selectHomeDockSession(sessionId?: string) {
+  homeDock.select(sessionId);
+  void nextTick(() => homeDockView.value?.expandDock());
+}
+function beginHomeDockCreation() {
+  const key = homeAppKey.value;
+  const instanceId = activeInstanceWithAiSessions.value?.id;
+  if (!key || !instanceId) return;
+  const finish = homeDock.beginCreation();
+  if (!finish) return;
+  return async (id?: string) => {
+    try {
+      if (id && !controlPlaneAiSessions.data.value?.instances.find((item) => item.instanceId === instanceId)
+        ?.aiSessions.sessions.some((session) => session.id === id)) await aiSessionStore.verifySnapshot(instanceId);
+    } catch (error) {
+      showToast(errorText(error), errorToast);
+    } finally {
+      finish(id);
+    }
+    if (id && key === homeAppKey.value && homeDock.sessionId.value === id) {
+      await nextTick();
+      homeDockView.value?.expandDock();
+    }
+  };
+}
+const aiSessionListVisible = computed(() => homeAppKey.value ? homeDock.drawerOpen.value : aiSessionList.visible.value);
 const aiSessionListToggleVisible = computed(() => instanceViewMode.value
   && !settingsMode.value
-  && activeSession.value?.kind === "ai"
+  && (activeSession.value?.kind === "ai" || Boolean(homeAppKey.value))
   && Boolean(activeInstanceWithAiSessions.value));
 function toggleAiSessionList() {
-  aiSessionList.toggle();
+  if (homeAppKey.value) homeDock.drawerOpen.value = !homeDock.drawerOpen.value;
+  else aiSessionList.toggle();
 }
 async function launchBoardSelectedApp(instance: InstanceBoardItem, appId: string, cwdFolderId?: string, options?: Record<string, unknown>) {
   if (thMiniAppCatalog.app(instance.id, appId)) {

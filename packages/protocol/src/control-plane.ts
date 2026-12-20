@@ -208,6 +208,7 @@ function defaultControlledInstanceFeatures() {
     aiSessionSendIdempotency: false,
     aiSessionMessageMentions: false,
     aiSessionResourceMentions: false,
+    appSessionTerminalInput: false,
     aiSessionBrowserTargetMentions: false,
     aiSessionQueuePause: false,
     aiSessionAttachmentOnlyMessages: false,
@@ -413,6 +414,7 @@ export const ControlledInstanceFeatureCapabilitiesSchema = z.object({
   aiSessionMessageMentions: z.boolean().optional(),
   // Additive capability: absence means resource mention discovery and spans are unsupported.
   aiSessionResourceMentions: z.boolean().optional(),
+  appSessionTerminalInput: z.boolean().optional(),
   // Additive capability: absence means browser target mention discovery and spans are unsupported.
   aiSessionBrowserTargetMentions: z.boolean().optional(),
   // Compatibility for v0.0.35: absence means the AI Session queue route does
@@ -502,6 +504,7 @@ type NormalizedControlledInstanceCapabilities = ControlledInstanceCapabilities &
     aiSessionSendIdempotency: boolean;
     aiSessionMessageMentions: boolean;
     aiSessionResourceMentions: boolean;
+    appSessionTerminalInput: boolean;
     aiSessionBrowserTargetMentions: boolean;
     aiSessionAttachmentOnlyMessages: boolean;
     privateModelCatalog: boolean;
@@ -559,6 +562,7 @@ export function normalizeControlledInstanceCapabilities(capabilities: unknown): 
     "aiSessionSendIdempotency",
     "aiSessionMessageMentions",
     "aiSessionResourceMentions",
+    "appSessionTerminalInput",
     "aiSessionBrowserTargetMentions",
     "aiSessionQueuePause",
     "aiSessionAttachmentOnlyMessages",
@@ -809,6 +813,10 @@ export function supportsAiSessionResourceMentions(capabilities: unknown) {
 
 export function supportsAiSessionBrowserTargetMentions(capabilities: unknown) {
   return normalizeControlledInstanceCapabilities(capabilities).features.aiSessionBrowserTargetMentions;
+}
+
+export function supportsAppSessionTerminalInput(capabilities: unknown) {
+  return normalizeControlledInstanceCapabilities(capabilities).features.appSessionTerminalInput;
 }
 
 /**

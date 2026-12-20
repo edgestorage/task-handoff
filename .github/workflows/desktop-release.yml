@@ -342,11 +342,13 @@ jobs:
         env:
           MAC_CSC_LINK: ${{ secrets.MAC_CSC_LINK }}
           MAC_CSC_KEY_PASSWORD: ${{ secrets.MAC_CSC_KEY_PASSWORD }}
+          MAC_PROVISIONING_PROFILE: ${{ secrets.MAC_PROVISIONING_PROFILE }}
           APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
           APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
           APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
         run: |
-          for name in MAC_CSC_LINK MAC_CSC_KEY_PASSWORD APPLE_API_KEY_P8 APPLE_API_KEY_ID APPLE_API_ISSUER; do
+          set -euo pipefail
+          for name in MAC_CSC_LINK MAC_CSC_KEY_PASSWORD MAC_PROVISIONING_PROFILE APPLE_API_KEY_P8 APPLE_API_KEY_ID APPLE_API_ISSUER; do
             if [[ -z "${!name:-}" ]]; then
               echo "::error::Missing required GitHub Actions secret: $name"
               exit 1
@@ -354,9 +356,31 @@ jobs:
           done
 
           key_path="$RUNNER_TEMP/AuthKey_${APPLE_API_KEY_ID}.p8"
+          profile_path="$RUNNER_TEMP/TaskHandoffDeveloperID.provisionprofile"
+          profile_plist="$RUNNER_TEMP/TaskHandoffDeveloperID.provisionprofile.plist"
           APPLE_API_KEY="$key_path" node -e 'require("node:fs").writeFileSync(process.env.APPLE_API_KEY, Buffer.from(process.env.APPLE_API_KEY_P8, "base64"))'
-          chmod 600 "$key_path"
+          MAC_PROVISIONING_PROFILE_PATH="$profile_path" node -e 'require("node:fs").writeFileSync(process.env.MAC_PROVISIONING_PROFILE_PATH, Buffer.from(process.env.MAC_PROVISIONING_PROFILE, "base64"))'
+          chmod 600 "$key_path" "$profile_path"
+          security cms -D -i "$profile_path" > "$profile_plist"
+          profile_team="$(/usr/libexec/PlistBuddy -c 'Print :TeamIdentifier:0' "$profile_plist")"
+          profile_platform="$(/usr/libexec/PlistBuddy -c 'Print :Platform:0' "$profile_plist")"
+          profile_application_identifier="$(/usr/libexec/PlistBuddy -c 'Print :Entitlements:com.apple.application-identifier' "$profile_plist")"
+          profile_keychain_groups="$(/usr/libexec/PlistBuddy -c 'Print :Entitlements:keychain-access-groups' "$profile_plist")"
+          if [[ "$profile_team" != "M75UTP47ZL" || ( "$profile_platform" != "OSX" && "$profile_platform" != "macOS" ) || "$profile_application_identifier" != "M75UTP47ZL.com.taskhandoff.desktop" ]]; then
+            echo "::error::macOS provisioning profile does not match Team M75UTP47ZL / com.taskhandoff.desktop"
+            exit 1
+          fi
+          if [[ "$(/usr/libexec/PlistBuddy -c 'Print :ProvisionsAllDevices' "$profile_plist" 2>/dev/null || true)" != "true" ]] || /usr/libexec/PlistBuddy -c 'Print :ProvisionedDevices' "$profile_plist" >/dev/null 2>&1; then
+            echo "::error::macOS provisioning profile must be a Developer ID distribution profile"
+            exit 1
+          fi
+          if ! grep -Eq '^[[:space:]]*(M75UTP47ZL\.com\.taskhandoff\.desktop\.webauthn|M75UTP47ZL\.\*)$' <<< "$profile_keychain_groups"; then
+            echo "::error::macOS provisioning profile does not allow M75UTP47ZL.com.taskhandoff.desktop.webauthn"
+            exit 1
+          fi
+          rm -f "$profile_plist"
           echo "APPLE_API_KEY=$key_path" >> "$GITHUB_ENV"
+          echo "MAC_PROVISIONING_PROFILE_PATH=$profile_path" >> "$GITHUB_ENV"
 
       - run: pnpm install --frozen-lockfile
 
@@ -385,12 +409,13 @@ jobs:
           CSC_KEY_PASSWORD: ${{ secrets.MAC_CSC_KEY_PASSWORD }}
           APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
           APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
-        run: node .release-helper/scripts/run-macos-desktop-release.mjs -- pnpm exec electron-builder --${{ matrix.target }} ${{ matrix.arch_args }} --publish never --config.extraMetadata.version=${{ steps.version.outputs.value }} --config.publish.channel=${{ steps.version.outputs.channel }}
+        run: node .release-helper/scripts/run-macos-desktop-release.mjs -- pnpm exec electron-builder --${{ matrix.target }} ${{ matrix.arch_args }} --publish never --config.extraMetadata.version=${{ steps.version.outputs.value }} --config.publish.channel=${{ steps.version.outputs.channel }} --config.mac.provisioningProfile="$MAC_PROVISIONING_PROFILE_PATH"
 
       - name: Verify macOS signing and notarization
         if: matrix.target == 'mac'
         shell: bash
         run: |
+          set -euo pipefail
           set -- release/mac*/TaskHandoff.app
           if [[ "$#" -ne 2 || ! -d "$1" || ! -d "$2" ]]; then
             echo "::error::Expected signed arm64 and x64 TaskHandoff.app bundles"
@@ -398,6 +423,41 @@ jobs:
           fi
           for app_path in "$@"; do
             codesign --verify --deep --strict --verbose=2 "$app_path"
+            entitlements="$(codesign -d --entitlements :- "$app_path" 2>/dev/null)"
+            if [[ "$entitlements" != *"<string>M75UTP47ZL.com.taskhandoff.desktop.webauthn</string>"* ]]; then
+              echo "::error::Signed TaskHandoff.app is missing the WebAuthn keychain-access-groups entitlement"
+              exit 1
+            fi
+            profile_path="$app_path/Contents/embedded.provisionprofile"
+            if [[ ! -f "$profile_path" ]]; then
+              echo "::error::Signed TaskHandoff.app is missing its embedded macOS provisioning profile"
+              exit 1
+            fi
+            profile_plist="$RUNNER_TEMP/embedded-taskhandoff.provisionprofile.plist"
+            security cms -D -i "$profile_path" > "$profile_plist"
+            profile_team="$(/usr/libexec/PlistBuddy -c 'Print :TeamIdentifier:0' "$profile_plist")"
+            profile_platform="$(/usr/libexec/PlistBuddy -c 'Print :Platform:0' "$profile_plist")"
+            profile_application_identifier="$(/usr/libexec/PlistBuddy -c 'Print :Entitlements:com.apple.application-identifier' "$profile_plist")"
+            profile_keychain_groups="$(/usr/libexec/PlistBuddy -c 'Print :Entitlements:keychain-access-groups' "$profile_plist")"
+            if [[ "$profile_team" != "M75UTP47ZL" || ( "$profile_platform" != "OSX" && "$profile_platform" != "macOS" ) || "$profile_application_identifier" != "M75UTP47ZL.com.taskhandoff.desktop" ]]; then
+              echo "::error::Embedded macOS provisioning profile does not match Team M75UTP47ZL / com.taskhandoff.desktop"
+              exit 1
+            fi
+            if [[ "$(/usr/libexec/PlistBuddy -c 'Print :ProvisionsAllDevices' "$profile_plist" 2>/dev/null || true)" != "true" ]] || /usr/libexec/PlistBuddy -c 'Print :ProvisionedDevices' "$profile_plist" >/dev/null 2>&1; then
+              echo "::error::Embedded macOS provisioning profile must be a Developer ID distribution profile"
+              exit 1
+            fi
+            if ! grep -Eq '^[[:space:]]*(M75UTP47ZL\.com\.taskhandoff\.desktop\.webauthn|M75UTP47ZL\.\*)$' <<< "$profile_keychain_groups"; then
+              echo "::error::Embedded macOS provisioning profile does not allow M75UTP47ZL.com.taskhandoff.desktop.webauthn"
+              exit 1
+            fi
+            rm -f "$profile_plist"
+            for helper_path in "$app_path"/Contents/Frameworks/*.app; do
+              if codesign -d --entitlements :- "$helper_path" 2>/dev/null | grep -q "<key>keychain-access-groups</key>"; then
+                echo "::error::$(basename "$helper_path") must not carry keychain-access-groups"
+                exit 1
+              fi
+            done
             xcrun stapler validate "$app_path"
             spctl --assess --type execute --verbose=4 "$app_path"
           done
@@ -409,10 +469,10 @@ jobs:
           CSC_IDENTITY_AUTO_DISCOVERY: "false"
         run: pnpm exec electron-builder --${{ matrix.target }} ${{ matrix.arch_args }} --publish never --config.extraMetadata.version=${{ steps.version.outputs.value }} --config.publish.channel=${{ steps.version.outputs.channel }}
 
-      - name: Remove App Store Connect API key
+      - name: Remove macOS signing temporaries
         if: always() && matrix.target == 'mac'
         shell: bash
-        run: rm -f "$APPLE_API_KEY"
+        run: rm -f "$APPLE_API_KEY" "$MAC_PROVISIONING_PROFILE_PATH"
 
       - uses: actions/upload-artifact@v7
         with:

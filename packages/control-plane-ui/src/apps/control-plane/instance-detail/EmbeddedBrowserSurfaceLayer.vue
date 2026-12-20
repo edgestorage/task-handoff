@@ -35,6 +35,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch, type CSSProperties } from "vue";
 import type { SessionTab } from "../useInstanceSessions";
 import EmbeddedBrowserTab from "./EmbeddedBrowserTab.vue";
+import { browserTargetHoverMentionCandidate } from "../../../components/ai-session/hoverMention";
 import type { BrowserPageSurface, SessionPaneId } from "./useActiveInstanceSessions";
 import {
   ackDesktopBrowserCaptureSurface,
@@ -260,6 +261,15 @@ async function refreshDesktopBrowserTabs() {
   }
   desktopBrowserTabs.value = grouped;
 }
+
+function pageMentionCandidate(instanceId: string, pageKey: string) {
+  const tab = desktopBrowserTabs.value[instanceId]?.find((item) => item.sessionKey === pageKey);
+  return tab && browserTargetHoverMentionCandidate({
+    instanceId, targetId: tab.tabRef, title: tab.title, url: tab.url, pageHost: tab.pageHost,
+  });
+}
+
+defineExpose({ pageMentionCandidate });
 
 function syncStablePages() {
   const next: Record<string, string[]> = {};

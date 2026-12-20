@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import test from "node:test";
+import { createRenderer } from "vue";
+import { useResizablePane } from "../src/apps/control-plane/shared/useResizablePane.ts";
 
 const read = (relativePath) => fs.readFileSync(new URL(`../src/${relativePath}`, import.meta.url), "utf8");
 const workbench = read("apps/control-plane/ControlPlaneWorkbench.vue");
@@ -9,6 +11,91 @@ const storyView = read("apps/control-plane/story/StoryView.vue");
 const resizablePane = read("apps/control-plane/shared/useResizablePane.ts");
 const zhStories = read("i18n/locales/zh-CN/stories.ts");
 const enStories = read("i18n/locales/en-US/stories.ts");
+
+function mountSidebar(context, width) {
+  const storage = new Map();
+  const previousWindow = globalThis.window;
+  const previousObserver = globalThis.ResizeObserver;
+  let measure;
+  globalThis.ResizeObserver = class {
+    constructor(callback) { measure = callback; }
+    observe() {}
+    disconnect() {}
+  };
+  globalThis.window = Object.assign(new EventTarget(), {
+    localStorage: { getItem: storage.get.bind(storage), setItem: storage.set.bind(storage) },
+    setTimeout, clearTimeout,
+  });
+  const renderer = createRenderer({ createComment: () => ({}), insert() {}, remove() {}, parentNode: () => null, nextSibling: () => null });
+  let pane;
+  const app = renderer.createApp({
+    setup() {
+      pane = useResizablePane({
+        widthStorageKey: "width", collapseStorageKey: "collapse", defaultWidth: 320,
+        minWidth: 240, maxWidth: 520, compactBreakpoint: 600, collapsedWidth: "0px", overlayCloseDelayMs: 0,
+      });
+      pane.paneEl.value = { getBoundingClientRect: () => ({ width }) };
+      return () => null;
+    },
+  });
+  context.after(() => {
+    app.unmount();
+    globalThis.window = previousWindow;
+    globalThis.ResizeObserver = previousObserver;
+  });
+  app.mount({});
+  return { pane, storage, resize(nextWidth) { width = nextWidth; measure(); } };
+}
+
+test("Story list stays accessible across session switches until content is clicked", async (context) => {
+  const { pane, resize, storage } = mountSidebar(context, 1000);
+  assert.equal(pane.paneLayoutWidth.value, "320px");
+  resize(520);
+  assert.equal(pane.paneLayoutWidth.value, "0px");
+  assert.equal(pane.paneVisible.value, true);
+  pane.openOverlay();
+  pane.scheduleOverlayClose();
+  resize(550);
+  await new Promise(resolve => setTimeout(resolve, 0));
+  assert.equal(pane.paneOverlayOpen.value, true);
+  assert.match(storyView, /<main class="story-content"[^>]*@click\.capture="closeSidebarOverlay"/);
+  pane.closeOverlay();
+  resize(0);
+  resize(520);
+  assert.equal(pane.paneVisible.value, false);
+  assert.equal(storage.has("collapse"), false);
+  resize(600);
+  assert.equal(pane.paneLayoutWidth.value, "320px");
+  assert.equal(pane.paneOverlayOpen.value, false);
+  resize(599);
+  assert.equal(pane.paneVisible.value, true);
+  pane.toggleVisibility();
+  assert.equal(pane.paneVisible.value, false);
+});
+
+test("initial compact layout does not open the list and edge hover still expires", async (context) => {
+  const { pane, resize } = mountSidebar(context, 0);
+  resize(520);
+  assert.equal(pane.paneVisible.value, false);
+  pane.openOverlay();
+  assert.equal(pane.paneVisible.value, true);
+  pane.scheduleOverlayClose();
+  await new Promise(resolve => setTimeout(resolve, 0));
+  assert.equal(pane.paneVisible.value, false);
+});
+
+test("a manually collapsed Story list stays collapsed through compact mode", (context) => {
+  const { pane, resize, storage } = mountSidebar(context, 1000);
+  pane.toggleVisibility();
+  resize(520);
+  assert.equal(pane.paneVisible.value, false);
+  pane.toggleVisibility();
+  assert.equal(pane.paneVisible.value, true);
+  resize(1000);
+  assert.equal(pane.paneVisible.value, false);
+  assert.equal(pane.paneOverlayOpen.value, false);
+  assert.equal(storage.get("collapse"), "collapsed");
+});
 
 test("Story sidebar is controlled from the shared titlebar in both window shells", () => {
   assert.match(workbench, /const storySidebarToggleVisible = computed\(\(\) => storyMode\.value && !settingsMode\.value\);/);
@@ -22,8 +109,6 @@ test("Story sidebar is controlled from the shared titlebar in both window shells
 });
 
 test("Story view toggles the effective sidebar visibility without reusing the drag guard", () => {
-  assert.match(resizablePane, /function setCollapsed\(collapsed: boolean\) \{[\s\S]*?window\.localStorage\?\.setItem\(collapseStorageKey, collapsed \? "collapsed" : "expanded"\)[\s\S]*?if \(!collapsed\) paneOverlayOpen\.value = false;/);
-  assert.match(resizablePane, /function toggleVisibility\(\) \{\s*if \(paneCompact\.value\) \{\s*if \(paneOverlayOpen\.value\) closeOverlay\(\);\s*else openOverlay\(\);\s*return;\s*\}\s*setCollapsed\(!paneCollapsed\.value\);\s*\}/);
   assert.match(resizablePane, /if \(resizeMoved\) \{ resizeMoved = false; return; \}\s*toggleVisibility\(\);/);
   assert.match(storyView, /toggleVisibility: toggleSidebarVisibility/);
   assert.match(storyView, /function toggleSidebarFromTitlebar\(\) \{\s*toggleSidebarVisibility\(\);\s*\}/);
@@ -34,13 +119,12 @@ test("Story view toggles the effective sidebar visibility without reusing the dr
   assert.match(storyView, /@click\.stop="toggleSidebarFromHandle"/);
 });
 
-test("Story sidebar auto-collapses from its own workspace width and only reopens as an overlay", () => {
+test("Story sidebar switches to an overlay based on its own workspace width", () => {
   assert.match(resizablePane, /compactBreakpoint\?: number;/);
   assert.match(resizablePane, /const paneCompact = ref\(false\);/);
   assert.match(resizablePane, /const paneEffectiveCollapsed = computed\(\(\) => paneCompact\.value \|\| paneCollapsed\.value\);/);
   assert.match(resizablePane, /const paneVisible = computed\(\(\) => \(paneCompact\.value \? paneOverlayOpen\.value : !paneCollapsed\.value\)\);/);
   assert.match(resizablePane, /const width = paneEl\.value\.getBoundingClientRect\(\)\.width;/);
-  assert.match(resizablePane, /const compact = width > 0 && width < options\.compactBreakpoint;/);
   assert.match(resizablePane, /paneResizeObserver = new ResizeObserver\(updateCompactState\);\s*paneResizeObserver\.observe\(paneEl\.value\);/);
   assert.match(resizablePane, /if \(compact\) stopResize\(\);/);
   assert.match(storyView, /const STORY_SIDEBAR_COMPACT_BREAKPOINT = 600;/);

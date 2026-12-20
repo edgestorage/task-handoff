@@ -3311,6 +3311,7 @@ fn controlled_instance_capabilities(
     capabilities.features.ai_session_send_idempotency = true;
     capabilities.features.ai_session_message_mentions = true;
     capabilities.features.ai_session_resource_mentions = true;
+    capabilities.features.app_session_terminal_input = true;
     capabilities.features.ai_session_browser_target_mentions = true;
     capabilities.features.ai_session_queue_pause = true;
     capabilities.features.ai_session_attachment_only_messages = true;

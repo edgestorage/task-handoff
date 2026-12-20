@@ -1578,6 +1578,25 @@ export class AppRuntimeManager extends EventEmitter {
     };
   }
 
+  terminalInput(id: string, data: string) {
+    const session = this.sessions.get(id);
+    if (!session && !this.getSession(id)) {
+      throw Object.assign(new Error("App session not found."), { code: "APP_SESSION_NOT_FOUND" });
+    }
+    this.writeTty(session, data);
+  }
+
+  private writeTty(session: RuntimeSession | undefined, data: string) {
+    if (!session?.pty || session.metadata.status !== "running" || session.metadata.kind !== "tty" || !session.metadata.tty) {
+      throw Object.assign(new Error("Terminal input is unavailable for this App session."), { code: "APP_TERMINAL_INPUT_UNAVAILABLE" });
+    }
+    try {
+      session.pty.write(data);
+    } catch {
+      throw Object.assign(new Error("Terminal write failed."), { code: "APP_TERMINAL_INPUT_FAILED" });
+    }
+  }
+
   attachTty(id: string, client: TtyClient) {
     const session = this.sessions.get(id);
     if (!session || session.metadata.status !== "running") {
@@ -1598,18 +1617,24 @@ export class AppRuntimeManager extends EventEmitter {
     }
     client.on("message", (value) => {
       const raw = Buffer.isBuffer(value) ? value.toString("utf8") : String(value || "");
+      let message;
       try {
-        const message = JSON.parse(raw);
-        if (message.type === "input" && typeof message.data === "string") {
-          session.pty?.write(message.data);
-        } else if (message.type === "resize" && Number.isInteger(message.cols) && Number.isInteger(message.rows)) {
-          const cols = message.cols;
-          const rows = message.rows;
-          if (session.ttyDimensions.cols === cols && session.ttyDimensions.rows === rows) {
-            return;
-          }
-          session.ttyDimensions = { cols, rows };
+        message = JSON.parse(raw);
+      } catch {
+        message = { type: "input", data: raw };
+      }
+      if (message?.type === "input" && typeof message.data === "string") {
+        try {
+          this.writeTty(session, message.data);
+        } catch {
+          client.send(JSON.stringify({ type: "error", message: "Terminal write failed." }));
+        }
+      } else if (message?.type === "resize" && Number.isInteger(message.cols) && Number.isInteger(message.rows)) {
+        const { cols, rows } = message;
+        if (session.ttyDimensions.cols === cols && session.ttyDimensions.rows === rows) return;
+        try {
           session.pty?.resize(cols, rows);
+          session.ttyDimensions = { cols, rows };
           session.terminalScreen?.resize(cols, rows);
           const resizedSnapshot = session.terminalScreen?.snapshot();
           if (resizedSnapshot) {
@@ -1620,9 +1645,9 @@ export class AppRuntimeManager extends EventEmitter {
               ttyClient.send(JSON.stringify({ type: "resize", cols, rows }));
             }
           }
+        } catch {
+          client.send(JSON.stringify({ type: "error", message: "Terminal resize failed." }));
         }
-      } catch {
-        session.pty?.write(raw);
       }
     });
     client.on("close", () => {

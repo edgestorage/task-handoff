@@ -34,6 +34,13 @@ export const AppSessionStatusSchema = z.enum([
 
 export const AppSessionAccessModeSchema = z.enum(["tty", "vnc", "web"]);
 
+export const APP_TERMINAL_INPUT_MAX_BYTES = 16 * 1024;
+export const AppTerminalInputSchema = z.object({
+  data: z.string().min(1).refine((data) => new TextEncoder().encode(data).byteLength <= APP_TERMINAL_INPUT_MAX_BYTES),
+});
+export const AppTerminalInputResultSchema = z.object({ accepted: z.literal(true) });
+export type AppTerminalInput = z.infer<typeof AppTerminalInputSchema>;
+
 export const AppSessionAccessLeaseSchema = z
   .object({
     mode: AppSessionAccessModeSchema,

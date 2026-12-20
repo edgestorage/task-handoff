@@ -190,6 +190,8 @@ pub struct FeatureCapabilities {
     pub ai_session_message_mentions: bool,
     #[serde(default)]
     pub ai_session_resource_mentions: bool,
+    #[serde(default, deserialize_with = "deserialize_resource_capability")]
+    pub app_session_terminal_input: bool,
     #[serde(default)]
     pub ai_session_browser_target_mentions: bool,
     pub ai_session_queue_pause: bool,

@@ -81,6 +81,7 @@
     </Teleport>
 
     <div class="story-resource-body">
+    <FileManagerTabCache :workspace-keys="workspaceKeys" :active-key="activeKey">
     <ScrollArea v-if="!activeResource && !resourceOpenBlocked" type="auto" :horizontal="false" class="story-resource-home-scroll">
       <div class="story-resource-home">
         <StoryBrowserQuickOpen
@@ -206,6 +207,7 @@
       :session-key="activeSession.key"
       @open-repository-workspace="openRepositoryFromContent"
     />
+    </FileManagerTabCache>
     </div>
   </aside>
 </template>
@@ -223,11 +225,12 @@ import type { AiSessionSummary, InstanceBoardItem, InstanceWithAiSessions, NodeL
 import { canUseDesktopBrowserContext } from "../../../lib/desktopBridge";
 import { DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator } from "../../../components/ui/dropdown-menu";
 import { ScrollArea } from "../../../components/ui/scroll-area";
-import { terminalHoverMentionCandidate } from "../../../components/ai-session/hoverMention";
+import { terminalTabMentionCandidate } from "../../../components/ai-session/hoverMention";
 import SessionRemoteDesktopSurface from "../../../components/remote-desktop/SessionRemoteDesktopSurface.vue";
 import { remoteDesktopAvailable } from "../remoteDesktopCapability";
 import { sessionRemoteDesktopLinkFor } from "../instance-detail/sessionRemoteDesktopLinks";
 import SessionPaneContent from "../instance-detail/SessionPaneContent.vue";
+import FileManagerTabCache from "../instance-detail/FileManagerTabCache";
 import AppLaunchIcon from "../shared/AppLaunchIcon.vue";
 import AppLaunchMenuItems from "../shared/AppLaunchMenuItems.vue";
 import AiSessionPanel from "../instance-detail/AiSessionPanel.vue";
@@ -439,6 +442,7 @@ const activeResource = computed(() => props.resources.find((resource) => storyRe
 const newTabVisible = computed(() => !resourceOpenBlocked.value && !activeResource.value);
 const RESOURCE_TAB_REPLACE_SEQUENCE_MS = 420;
 const resourceKeys = computed(() => props.resources.map(storyResourceKey));
+const workspaceKeys = computed(() => props.resources.filter((resource) => resource.kind === "repository" && resource.page === "files").map(storyResourceKey));
 const deferResourceTabEnter = ref(false);
 let deferResourceTabEnterTimer: ReturnType<typeof setTimeout> | undefined;
 function clearDeferResourceTabEnterTimer() {
@@ -551,17 +555,7 @@ const tabItems = computed<StoryResourceTabItem[]>(() => props.resources.map((res
     : resource.kind === "remote-desktop" ? t("instances.remoteDesktop.title")
     : app?.title || app?.label || resource.sessionId;
   const favorite = tabFavoriteOption(resource, label, app?.source?.appId);
-  const mentionCandidate = app?.kind === "terminal"
-    ? terminalHoverMentionCandidate({
-        instanceId: resource.instanceId,
-        sessionId: typeof app.source?.id === "string" ? app.source.id : app.key,
-        appId: typeof app.source?.appId === "string" ? app.source.appId : app.label,
-        label: app.label,
-        title: app.title,
-        status: app.status,
-        source: app.source,
-      })
-    : undefined;
+  const mentionCandidate = terminalTabMentionCandidate(resource.instanceId, app);
   return {
     key: storyResourceKey(resource), label, instanceLabel, description: `${label} · ${instanceLabel}`,
     closeLabel: resource.kind === "app-session" ? t("stories.resources.stopApp") : t("stories.resources.closeTab"),

@@ -42,11 +42,12 @@ export function useResizablePane(options: ResizablePaneOptions) {
   const paneWidth = ref(storedWidth());
   const paneCollapsed = ref(storedCollapsed());
   const paneCompact = ref(false);
+  const overlayMode = ref<"closed" | "hover" | "pinned">("closed");
+  const paneOverlayOpen = computed(() => overlayMode.value !== "closed");
   const paneEffectiveCollapsed = computed(() => paneCompact.value || paneCollapsed.value);
   const paneVisible = computed(() => (paneCompact.value ? paneOverlayOpen.value : !paneCollapsed.value));
   const paneLayoutWidth = computed(() => (paneEffectiveCollapsed.value ? collapsedWidth : `${paneWidth.value}px`));
   const paneResizing = ref(false);
-  const paneOverlayOpen = ref(false);
   const paneLayoutAnimating = ref(false);
 
   let resizingPointerId: number | undefined;
@@ -54,17 +55,18 @@ export function useResizablePane(options: ResizablePaneOptions) {
   let overlayCloseTimer: number | undefined;
   let layoutAnimationTimer: number | undefined;
   let paneResizeObserver: ResizeObserver | undefined;
+  let hasMeasuredWidth = false;
 
   function updateCompactState() {
-    if (options.compactBreakpoint === undefined || !paneEl.value) {
-      paneCompact.value = false;
-      return;
-    }
+    if (options.compactBreakpoint === undefined || !paneEl.value) return;
     const width = paneEl.value.getBoundingClientRect().width;
-    const compact = width > 0 && width < options.compactBreakpoint;
+    if (width <= 0) return;
+    const compact = width < options.compactBreakpoint;
+    const keepVisible = hasMeasuredWidth && compact && paneVisible.value;
+    hasMeasuredWidth = true;
     if (paneCompact.value === compact) return;
     paneCompact.value = compact;
-    paneOverlayOpen.value = false;
+    setOverlayMode(keepVisible ? "pinned" : "closed");
     if (compact) stopResize();
   }
 
@@ -96,47 +98,36 @@ export function useResizablePane(options: ResizablePaneOptions) {
   }
   function setCollapsed(collapsed: boolean) {
     if (paneCompact.value) {
-      if (collapsed) closeOverlay();
-      else openOverlay();
+      setOverlayMode(collapsed ? "closed" : "pinned");
       return;
     }
     paneCollapsed.value = collapsed;
     try { window.localStorage?.setItem(collapseStorageKey, collapsed ? "collapsed" : "expanded"); } catch { /* Local storage is optional. */ }
-    if (!collapsed) paneOverlayOpen.value = false;
+    if (!collapsed) closeOverlay();
   }
   function toggleVisibility() {
-    if (paneCompact.value) {
-      if (paneOverlayOpen.value) closeOverlay();
-      else openOverlay();
-      return;
-    }
-    setCollapsed(!paneCollapsed.value);
+    setCollapsed(paneVisible.value);
   }
   /** 折叠/展开列表栏；刚刚拖拽过时不切换，避免拖到底误触折叠。 */
   function toggleCollapsed() {
     if (resizeMoved) { resizeMoved = false; return; }
     toggleVisibility();
   }
-  function clearOverlayCloseTimer() {
+  function setOverlayMode(mode: typeof overlayMode.value) {
     if (overlayCloseTimer !== undefined) window.clearTimeout(overlayCloseTimer);
     overlayCloseTimer = undefined;
+    overlayMode.value = mode;
   }
   function openOverlay() {
-    if (!paneEffectiveCollapsed.value) return;
-    clearOverlayCloseTimer();
-    paneOverlayOpen.value = true;
+    if (!paneEffectiveCollapsed.value || overlayMode.value === "pinned") return;
+    setOverlayMode("hover");
   }
   function closeOverlay() {
-    clearOverlayCloseTimer();
-    paneOverlayOpen.value = false;
+    setOverlayMode("closed");
   }
   function scheduleOverlayClose() {
-    if (!paneEffectiveCollapsed.value) return;
-    if (overlayCloseTimer !== undefined) window.clearTimeout(overlayCloseTimer);
-    overlayCloseTimer = window.setTimeout(() => {
-      paneOverlayOpen.value = false;
-      overlayCloseTimer = undefined;
-    }, overlayCloseDelayMs);
+    if (overlayMode.value !== "hover" || overlayCloseTimer !== undefined) return;
+    overlayCloseTimer = window.setTimeout(closeOverlay, overlayCloseDelayMs);
   }
   function playLayoutAnimation() {
     if (layoutAnimationTimer !== undefined) window.clearTimeout(layoutAnimationTimer);

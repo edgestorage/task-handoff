@@ -47,7 +47,8 @@ test("resource toggle follows account controls and is separated as its own tool"
   assert.match(workbenchStyles, /\.standalone-instance-detail \.simple-window-titlebar-actions > \.story-resource-toggle-trigger:last-child\s*\{\s*margin-right:\s*12px;/);
   assert.match(workbenchStyles, /\.simple-window-titlebar-actions \.control-plane-icon-button\.inline-flex\s*\{[\s\S]*width:\s*30px;[\s\S]*height:\s*30px;/);
   assert.match(workbenchStyles, /\.control-plane-actions \.control-plane-icon-button\.inline-flex[\s\S]*?\{[\s\S]*?width:\s*30px;[\s\S]*?border-radius:\s*6px;/);
-  assert.doesNotMatch(workbench, /<template v-if="storyMode && !settingsMode">[\s\S]*story-resource-toggle/);
+  const standardTopbar = workbench.slice(0, workbench.indexOf("<SimpleWindowTitlebar"));
+  assert.doesNotMatch(standardTopbar, /<template v-if="storyMode && !settingsMode">[\s\S]*story-resource-toggle/);
   assert.match(workbench, /class="control-plane-icon-button story-resource-toggle"[\s\S]*:disabled="!storyResourceTargetAiSessionId"/);
   assert.match(workbenchStyles, /\.control-plane-actions \.control-plane-icon-button\.inline-flex:not\(\.active\):hover[\s\S]*?\{[\s\S]*?background: var\(--surface-hover\);/);
   assert.match(workbenchStyles, /\.control-plane-actions \.story-resource-toggle\.active[\s\S]*?\{[\s\S]*?background: var\(--surface-active\);[\s\S]*?color: var\(--workbench-view-selection-fg, hsl\(var\(--accent-foreground\)\)\);/);

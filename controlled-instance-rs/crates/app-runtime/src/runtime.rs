@@ -269,6 +269,10 @@ pub enum AppRuntimeError {
     AutomationUnavailable(String),
     #[error("{0}")]
     TerminalSnapshotUnavailable(String),
+    #[error("Terminal input is unavailable for this App session.")]
+    TerminalInputUnavailable,
+    #[error("Terminal write failed.")]
+    TerminalInputFailed,
     #[error("{0}")]
     ResourceExhausted(String),
     #[error("{0}")]
@@ -314,6 +318,8 @@ impl AppRuntimeError {
             Self::ScreenshotFailed(_) => "APP_SCREENSHOT_FAILED",
             Self::AutomationUnavailable(_) => "APP_AUTOMATION_UNAVAILABLE",
             Self::TerminalSnapshotUnavailable(_) => "APP_TERMINAL_SNAPSHOT_UNAVAILABLE",
+            Self::TerminalInputUnavailable => "APP_TERMINAL_INPUT_UNAVAILABLE",
+            Self::TerminalInputFailed => "APP_TERMINAL_INPUT_FAILED",
             Self::ResourceExhausted(_) => "APP_RESOURCE_EXHAUSTED",
             Self::ResumeInvalid(_) => "APP_RESUME_INVALID",
             Self::ResumeUnsupported(_) => "APP_RESUME_UNSUPPORTED",
@@ -414,19 +420,7 @@ impl TtyAttachment {
     }
 
     pub fn write(&self, data: &[u8]) -> Result<(), AppRuntimeError> {
-        if let Some(pty) = self
-            .entry
-            .pty
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .as_ref()
-        {
-            pty.write(data)
-        } else {
-            Err(AppRuntimeError::NotFound(
-                "TTY session is not running.".to_string(),
-            ))
-        }
+        self.entry.write_tty(data)
     }
 
     pub fn resize(
@@ -3563,6 +3557,25 @@ impl AppRuntime {
         })
     }
 
+    pub fn terminal_input(&self, id: &str, data: &[u8]) -> Result<(), AppRuntimeError> {
+        let entry = self
+            .inner
+            .sessions
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .get(id)
+            .cloned();
+        match entry {
+            Some(entry) => entry.write_tty(data),
+            None if self.get_session(id).is_some() => {
+                Err(AppRuntimeError::TerminalInputUnavailable)
+            }
+            None => Err(AppRuntimeError::SessionNotFound(
+                "App session not found.".to_string(),
+            )),
+        }
+    }
+
     pub fn terminal_snapshot(
         &self,
         id: &str,
@@ -4524,6 +4537,26 @@ fn capture_command(
 }
 
 impl SessionEntry {
+    fn write_tty(&self, data: &[u8]) -> Result<(), AppRuntimeError> {
+        let session = self
+            .metadata
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if session.status != "running" || session.kind != "tty" || session.tty.is_none() {
+            return Err(AppRuntimeError::TerminalInputUnavailable);
+        }
+        drop(session);
+        let pty = self
+            .pty
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone()
+            .filter(|pty| !pty.is_closed() && !self.stopping.load(Ordering::SeqCst))
+            .ok_or(AppRuntimeError::TerminalInputUnavailable)?;
+        pty.write(data)
+            .map_err(|_| AppRuntimeError::TerminalInputFailed)
+    }
+
     fn new(metadata: AppSession) -> Self {
         let (clients, _) = broadcast::channel(256);
         let (stop, stop_receiver) = oneshot::channel();

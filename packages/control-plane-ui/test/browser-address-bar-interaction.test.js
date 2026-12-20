@@ -67,6 +67,7 @@ test("the address bar portals local suggestions and keeps focus for keyboard sel
 
   const settle = async () => { await vue.nextTick(); await new Promise(resolve => setTimeout(resolve, 0)); await vue.nextTick(); };
   const input = document.querySelector('input[role="combobox"]');
+  assert.equal(input.form.hasAttribute("data-floating-dock-dismiss-focus"), true);
   const options = () => [...document.querySelectorAll('[role="option"]')];
   const keydown = key => input.dispatchEvent(new window.KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
   const submit = () => input.form.dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true }));

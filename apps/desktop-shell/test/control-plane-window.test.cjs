@@ -67,6 +67,7 @@ test("control plane child windows use the compact content-backed titlebar", () =
   assert.match(createWindowSource, /createDesktopBrowserWindow\(\{[\s\S]*?\.\.\.compactTitleBarWindowOptions\(\)/);
   assert.match(createWindowSource, /\}, 42, true\)/);
   assert.match(mainSource, /function createDesktopBrowserWindow\([\s\S]*?webPreferences: desktopWindowWebPreferences\(browserTabs\)[\s\S]*?openExternalWindowsOnly\(window\.webContents\)/);
+  assert.match(mainSource, /function createDesktopBrowserWindow\([\s\S]*?keepMacOSWindowControlsAnchored\(window\);[\s\S]*?openExternalWindowsOnly\(window\.webContents\)/);
   assert.match(createWindowSource, /minWidth: identityKey \? 400 : 760/);
   assert.match(createWindowSource, /minHeight: 520/);
   assert.match(createWindowSource, /\.\.\.\(identityKey \? \{ minimizable: false, maximizable: false \} : \{\}\)/);

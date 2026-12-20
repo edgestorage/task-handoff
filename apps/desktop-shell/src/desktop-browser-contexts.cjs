@@ -16,6 +16,7 @@ class DesktopBrowserContextManager {
     this.logInfo = options.logInfo;
     this.logError = options.logError;
     this.userAgent = options.userAgent;
+    this.configureWebAuthnSession = options.configureWebAuthnSession;
     this.onBrowserFailure = options.onBrowserFailure;
     this.onDownloadEvent = options.onDownloadEvent;
     this.now = options.now || Date.now;
@@ -168,6 +169,7 @@ class DesktopBrowserContextManager {
     });
     let socks;
     let browserSession;
+    let removeWebAuthnAccountSelection;
     try {
       await channel.connect();
       socks = new this.BrowserSocksServer(channel, {
@@ -179,6 +181,7 @@ class DesktopBrowserContextManager {
       const address = await socks.start();
       const partition = partitionName(input.controlPlaneId, input.instanceId);
       browserSession = this.session.fromPartition(partition, { cache: true });
+      removeWebAuthnAccountSelection = this.configureWebAuthnSession?.(browserSession);
       if (this.userAgent) browserSession.setUserAgent?.(this.userAgent);
       await browserSession.setProxy({
         mode: "fixed_servers",
@@ -192,6 +195,7 @@ class DesktopBrowserContextManager {
         controlPlaneUrl: input.origin,
         partition,
         browserSession,
+        removeWebAuthnAccountSelection,
         channel,
         socks,
         senderIds: new Set(),
@@ -218,6 +222,7 @@ class DesktopBrowserContextManager {
       browserSession.on("will-download", context.downloadHandler);
       return context;
     } catch (error) {
+      removeWebAuthnAccountSelection?.();
       channel.close();
       await socks?.close().catch(() => undefined);
       await browserSession?.closeAllConnections().catch(() => undefined);
@@ -483,6 +488,8 @@ class DesktopBrowserContextManager {
       }
       context.activeDownloads?.clear?.();
       context.channel.close();
+      context.removeWebAuthnAccountSelection?.();
+      context.removeWebAuthnAccountSelection = undefined;
       await context.socks.close();
       context.browserSession.removeListener?.("will-download", context.downloadHandler);
       context.browserSession.setPermissionCheckHandler?.(null);

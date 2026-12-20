@@ -1,7 +1,7 @@
 <template>
   <Popover :open="suggestionsOpen" @update:open="setSuggestionsOpen">
     <PopoverAnchor as-child>
-      <form ref="addressAnchor" class="browser-address-form" :data-home="home || undefined" :aria-label="t('sessions.browser.address')" @submit.prevent="submitAddress">
+      <form ref="addressAnchor" class="browser-address-form" data-floating-dock-dismiss-focus :data-home="home || undefined" :aria-label="t('sessions.browser.address')" @submit.prevent="submitAddress">
         <Globe2 class="browser-address-icon" :size="home ? 19 : 14" aria-hidden="true" />
         <Input
           :model-value="address"

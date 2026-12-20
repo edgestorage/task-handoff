@@ -47,6 +47,14 @@ test("dropdown and context menu items share 14px icons and a 6px horizontal gap"
   }
 });
 
+test("disabled dropdown items and submenu triggers share the same muted state", () => {
+  for (const path of actionMenuItems.filter((path) => path.startsWith("components/ui/dropdown-menu/"))) {
+    const source = read(path);
+    assert.match(source, /data-\[disabled\]:opacity-50/, path);
+    assert.match(source, /data-\[disabled\]:pointer-events-none/, path);
+  }
+});
+
 test("instance, settings and file menus leave icon spacing to the shared menu item", () => {
   for (const [path, selector] of [
     ["apps/control-plane/shared/InstanceActionMenu.css", ".instance-action-menu .instance-action-item {"],

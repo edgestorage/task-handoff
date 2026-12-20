@@ -217,7 +217,7 @@ async function renewSessionWhenExpiring(context: CliContext, connection: ThctlCo
   secrets.write(connection.profile.label, { ...credential, expiresAt: renewal.expiresAt, savedAt: new Date().toISOString() });
 }
 
-function missingConfirmation(commandId: string) {
+export function missingConfirmation(commandId: string) {
   return new ThctlError(
     "CLI_CONFIRMATION_REQUIRED",
     `\`${commandId}\` changes remote state. Re-run with --yes to confirm, or --dry-run to preview the request.`,

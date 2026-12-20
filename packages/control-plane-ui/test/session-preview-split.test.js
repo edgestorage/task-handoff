@@ -37,16 +37,15 @@ test("session preview splits the original tab row into pane-aligned tab groups",
     source("apps/control-plane/shared/ResourceTabViewport.vue"),
   ]);
 
-  assert.match(workbench, /:session-toolbar-target="compactShellMode && instanceViewMode && sessionPreviewExpanded && !hasSessionSplit \? '#instance-detail-titlebar-tabs' : undefined"/);
-  assert.match(preview, /:aria-label="hasSessionSplit \? t\('sessions\.tabs\.closeSplit'\) : t\('sessions\.tabs\.split'\)"/);
+  assert.match(workbench, /:session-toolbar-target="compactSessionToolbarTarget"/);
+  assert.doesNotMatch(preview, /sessions\.tabs\.(?:split|closeSplit)/);
   assert.match(preview, /v-for="pane in visiblePanes"/);
   assert.match(preview, /v-for="tabGroup in visibleTabGroups"/);
   assert.match(preview, /props\.hasSessionSplit[\s\S]*id: "left"[\s\S]*props\.leftSessionTabs[\s\S]*id: "right"[\s\S]*props\.rightSessionTabs/);
   assert.doesNotMatch(preview, /v-if="!hasSessionSplit" class="session-preview-selector"/);
   assert.doesNotMatch(preview, /class="session-pane-tabs"/);
   assert.doesNotMatch(styles, /\.session-pane-tabs|\.session-pane-tab/);
-  assert.match(preview, /t\("sessions\.tabs\.moveLeft"\)/);
-  assert.match(preview, /t\("sessions\.tabs\.moveRight"\)/);
+  assert.doesNotMatch(preview, /sessions\.tabs\.(?:moveLeft|moveRight)/);
   assert.match(preview, /session\.key === props\.leftSessionKey \|\| session\.key === props\.rightSessionKey/);
   assert.match(preview, /:data-pane="hasSessionSplit \? sessionPaneId\(session\) : undefined"/);
   assert.match(preview, /<div v-if="compactSessionToolbar \|\| !tabGroup\.statusTab" class="app-launcher" :class="\{ open: appLaunchMenuOpen && appLaunchMenuPane === tabGroup\.id \}"/);
@@ -79,7 +78,6 @@ test("session preview splits the original tab row into pane-aligned tab groups",
   assert.match(styles, /\.session-preview-toolbar \.app-launcher \.inline-flex:not\(\.session-tab-add-button\):hover/);
   assert.match(styles, /\.session-preview-toolbar \.app-launcher \.session-tab-add-button:hover\s*\{\s*background:\s*transparent;\s*color:\s*var\(--text-strong\);/);
   assert.match(styles, /\.app-launcher\.open \.session-tab-add-button\s*\{[\s\S]*background:\s*color-mix\(in srgb, var\(--surface-raised\) 92%, var\(--white\) 4%\)/);
-  assert.match(preview, /hasSessionSplit \? t\('sessions\.tabs\.closeSplit'\) : t\('sessions\.tabs\.split'\)/);
   assert.match(preview, /role="separator"/);
   assert.match(preview, /Math\.round\(sessionSplitRatio \* 100\)/);
   assert.doesNotMatch(pane, /v-for="terminalSession in terminalSessions"/);
@@ -95,6 +93,23 @@ test("session preview splits the original tab row into pane-aligned tab groups",
   assert.match(styles, /\.session-pane-layout\.split \.session-pane\[data-pane="right"\]\s*\{[\s\S]*border-left:\s*2px solid var\(--line\)/);
   assert.match(styles, /\.session-pane-layout\.split \.session-pane-resize-handle::after\s*\{[\s\S]*display:\s*none/);
   assert.match(styles, /body\.session-pane-resizing iframe/);
+});
+
+test("session split controls stay hidden in main, standalone, and compact windows", async () => {
+  const [workbench, detail, preview] = await Promise.all([
+    source("apps/control-plane/ControlPlaneWorkbench.vue"),
+    source("apps/control-plane/instance-detail/InstanceDetail.vue"),
+    source("apps/control-plane/instance-detail/SessionPreview.vue"),
+  ]);
+  const instanceDetailTag = workbench.match(/<InstanceDetail[\s\S]*?\/>/)?.[0] || "";
+  const sessionPreviewTag = detail.match(/<SessionPreview[\s\S]*?\/>/)?.[0] || "";
+
+  assert.match(instanceDetailTag, /:compact-shell="compactShellMode"/);
+  assert.match(instanceDetailTag, /:standalone="standaloneMode"/);
+  assert.match(sessionPreviewTag, /:compact-shell="compactShell"/);
+  assert.match(sessionPreviewTag, /:standalone="standalone"/);
+  assert.doesNotMatch(preview, /sessions\.tabs\.(?:split|closeSplit|moveLeft|moveRight)/);
+  assert.doesNotMatch(preview, /Columns2|PanelRightClose/);
 });
 
 test("session tab dragging follows the pointer, reorders live, and accepts pane whitespace", async () => {

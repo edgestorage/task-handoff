@@ -90,6 +90,7 @@ class DesktopThMiniAppDebugRegistry {
     this.logInfo = options.logInfo;
     this.logError = options.logError;
     this.sessionApi = options.sessionApi;
+    this.configureWebAuthnSession = options.configureWebAuthnSession;
     this.createWebSocket = options.createWebSocket || ((url, socketOptions) => new WebSocket(url, socketOptions));
     this.surfaces = new Map();
     this.surfacesByPartition = new Map();
@@ -104,6 +105,7 @@ class DesktopThMiniAppDebugRegistry {
     const partition = `${PARTITION_PREFIX}${crypto.randomBytes(18).toString("base64url")}`;
     const sessionApi = this.sessionApi || require("electron").session;
     const guestSession = sessionApi.fromPartition(partition);
+    const removeWebAuthnAccountSelection = this.configureWebAuthnSession?.(guestSession);
     const surfaceRef = randomRef("th_mini_app_debug_surface");
     const surface = {
       surfaceRef,
@@ -115,6 +117,7 @@ class DesktopThMiniAppDebugRegistry {
       entryDocumentUrl: String(entryDocumentUrl),
       partition,
       session: guestSession,
+      removeWebAuthnAccountSelection,
       guest: undefined,
       target: undefined,
       status: "preparing",
@@ -382,6 +385,8 @@ class DesktopThMiniAppDebugRegistry {
     this.surfaces.delete(surface.surfaceRef);
     this.surfacesByPartition.delete(`${surface.hostId}\0${surface.partition}`);
     this.surfacesBySession.delete(surface.session.id);
+    surface.removeWebAuthnAccountSelection?.();
+    surface.removeWebAuthnAccountSelection = undefined;
     surface.status = "closed";
     this.logInfo(`[desktop-shell] th-mini-app debug surface released surface=${surface.surfaceRef}`);
     return { ok: true };

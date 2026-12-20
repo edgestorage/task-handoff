@@ -37,7 +37,7 @@ test("session tab bar menus control persisted workbench visibility preferences",
   assert.equal((preview.match(/show-status-bar/g) || []).length, 3);
   assert.equal((preview.match(/@update:status-bar-visible="sessionStatusBarVisible = \$event"/g) || []).length, 3);
   assert.equal((preview.match(/@update:instance-sidebar-visible="\$emit\('update:instanceSidebarVisible', \$event\)"/g) || []).length, 3);
-  assert.match(preview, /sessions\.tabs\.moveRight[\s\S]*?<\/WorkbenchLayoutContextMenu>/);
+  assert.match(preview, /sessions\.tabs\.renameUnavailable[\s\S]*?<\/WorkbenchLayoutContextMenu>/);
   assert.match(layoutMenu, /t\("sessions\.tabs\.showStatusBar"\)/);
   assert.match(layoutMenu, /t\("sessions\.tabs\.showInstanceSidebar"\)/);
   assert.match(layoutMenu, /\.instance-action-item\.workbench-layout-menu-check\s*\{[\s\S]*?position: relative;[\s\S]*?padding: 0 8px 0 30px;/);

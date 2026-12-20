@@ -480,6 +480,14 @@ fn terminal_dispatch_block(
             "- read: thctl app-session terminal {instance_id} {} --tail {TERMINAL_DISPATCH_READ_TAIL_LINES}",
             target.id
         ),
+        format!(
+            "- input (only when authorized): thctl app-session terminal-input {instance_id} {} --text <text> --enter --yes",
+            target.id
+        ),
+        format!(
+            "- key (only when authorized): thctl app-session terminal-input {instance_id} {} --key <key> --yes",
+            target.id
+        ),
     ]
     .join("\n");
     if char_count(&block) > AI_SESSION_RESOURCE_DISPATCH_ITEM_MAX_LENGTH {
@@ -925,6 +933,11 @@ mod tests {
         assert!(context.contains(
             "- read: thctl app-session terminal ins_terminal_dispatch app_terminal_1 --tail 200"
         ));
+        assert!(context.contains(
+            "terminal-input ins_terminal_dispatch app_terminal_1 --text <text> --enter --yes"
+        ));
+        assert!(context
+            .contains("terminal-input ins_terminal_dispatch app_terminal_1 --key <key> --yes"));
         assert!(char_count(&context) <= AI_SESSION_TERMINAL_DISPATCH_CONTEXT_MAX_LENGTH);
         assert!(char_count(&context) <= AI_SESSION_TERMINAL_DISPATCH_ITEM_MAX_LENGTH);
     }

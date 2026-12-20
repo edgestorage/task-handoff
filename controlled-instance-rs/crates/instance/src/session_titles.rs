@@ -237,6 +237,10 @@ impl SessionTitleError {
         match self {
             Self::Provider(error) => &error.message,
             Self::App(error) => match error {
+                AppRuntimeError::TerminalInputUnavailable => {
+                    "Terminal input is unavailable for this App session."
+                }
+                AppRuntimeError::TerminalInputFailed => "Terminal write failed.",
                 AppRuntimeError::Invalid(message)
                 | AppRuntimeError::NotFound(message)
                 | AppRuntimeError::SessionNotFound(message)

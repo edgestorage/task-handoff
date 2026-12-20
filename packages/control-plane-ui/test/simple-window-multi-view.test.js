@@ -130,8 +130,28 @@ test("standalone renders Home, Story, Board, AI, and Agent without main workbenc
   assert.match(workbench, /<div\s+v-if="storyMode && !settingsMode"[\s\S]*?ref="storyResourceLayoutElement"/);
   assert.match(workbench, /<AiSessionBoardView\s+v-if="aiBoardMode && !settingsMode"/);
   assert.match(workbench, /<AgentView v-if="agentMode && !settingsMode" :node-filter="nodeFilter" \/>/);
-  assert.match(workbench, /:session-toolbar-target="compactShellMode && instanceViewMode && sessionPreviewExpanded && !hasSessionSplit \? '#instance-detail-titlebar-tabs' : undefined"/);
+  assert.match(workbench, /:session-toolbar-target="compactSessionToolbarTarget"/);
   assert.doesNotMatch(workbench, /<AgentView v-if="!standaloneMode/);
+});
+
+test("compact and standalone approvals sit left of the titlebar sidebar button or at the far right", () => {
+  assert.match(workbench, /const compactSessionToolbarVisible = computed\(\(\) => compactShellMode\.value[\s\S]*?instanceViewMode\.value[\s\S]*?sessionPreviewExpanded\.value[\s\S]*?!hasSessionSplit\.value[\s\S]*?!settingsMode\.value[\s\S]*?!workbenchLoadingOverlayVisible\.value[\s\S]*?standaloneOwnershipReady\.value[\s\S]*?activeInstanceWithAiSessions\.value[\s\S]*?!standaloneDetailError\.value[\s\S]*?!board\.error\.value\);/);
+  assert.match(workbench, /const compactSessionToolbarTarget = computed\(\(\) => compactSessionToolbarVisible\.value\s*\? "#instance-detail-titlebar-tabs"\s*: undefined\);/);
+  assert.match(workbench, /const actionInboxVisible = computed\(\(\) => actionInboxItems\.value\.length > 0 \|\| Boolean\(actionInboxError\.value\)\);/);
+  assert.doesNotMatch(workbench, /compactApprovalInSessionTools/);
+  assert.doesNotMatch(workbench, /<template #session-tools>/);
+  const actionsStart = workbench.indexOf('<template #actions>');
+  const actions = workbench.slice(actionsStart, workbench.indexOf('</SimpleWindowTitlebar>', actionsStart));
+  const fullscreenToggle = actions.indexOf('story-resource-fullscreen-toggle');
+  const storyTrigger = actions.indexOf('<ActionInboxTrigger');
+  const storyToggle = actions.indexOf('story-resource-toggle', storyTrigger);
+  const fallbackTrigger = actions.indexOf('<ActionInboxTrigger', storyToggle);
+  assert.ok(fullscreenToggle >= 0 && storyTrigger > fullscreenToggle && storyToggle > storyTrigger && fallbackTrigger > storyToggle);
+  assert.match(actions, /<ActionInboxTrigger\s+v-if="actionInboxVisible"\s+titlebar/);
+  assert.match(actions, /<ActionInboxTrigger\s+v-else-if="actionInboxVisible"\s+titlebar/);
+  const instanceDetail = read("apps/control-plane/instance-detail/InstanceDetail.vue");
+  assert.doesNotMatch(instanceDetail, /session-tools/);
+  assert.doesNotMatch(sessionPreview, /session-tools/);
 });
 
 test("Story moves its resource tabs into the titlebar and keeps only a sidebar toggle", () => {
@@ -145,12 +165,18 @@ test("Story moves its resource tabs into the titlebar and keeps only a sidebar t
   assert.match(titlebar, /<div class="simple-window-titlebar-trailing">[\s\S]*?<div id="instance-detail-titlebar-tabs"[\s\S]*?class="simple-window-titlebar-actions"/);
   assert.match(titlebar, /\.simple-window-titlebar\.story-resource-tabs-bound \.simple-window-titlebar-trailing \{[\s\S]*?flex: 0 0 var\(--story-resource-tabs-width\);[\s\S]*?width: var\(--story-resource-tabs-width\);/);
   assert.match(titlebar, /\.simple-window-titlebar\.story-resource-tabs-bound \.instance-detail-titlebar-divider \{[\s\S]*?margin-left: 0;/);
-  assert.match(workbench, /<template #actions>[\s\S]*?<TooltipProvider v-if="storyMode && !settingsMode"[\s\S]*?class="control-plane-icon-button story-resource-toggle"[\s\S]*?<PanelRight :size="16"/);
+  assert.match(workbench, /<template #actions>[\s\S]*?<template v-if="storyMode && !settingsMode">[\s\S]*?class="control-plane-icon-button story-resource-toggle"[\s\S]*?<PanelRight :size="16"/);
   const fullscreenToggle = workbench.indexOf("story-resource-fullscreen-toggle");
   const sidebarToggle = workbench.indexOf("story-resource-toggle", fullscreenToggle + 1);
   assert.ok(fullscreenToggle >= 0 && sidebarToggle > fullscreenToggle);
   assert.match(workbench, /<Tooltip v-if="storyResourceSidebar\.visible\.value">[\s\S]*?story-resource-fullscreen-toggle[\s\S]*?@click="toggleStoryResourceExpanded"/);
   assert.match(workbench, /:aria-label="t\(storyResourceExpanded \? 'stories\.resources\.restore' : 'stories\.resources\.fullscreen'\)"/);
+  const fullscreenButton = workbench.slice(
+    workbench.lastIndexOf("<Button", fullscreenToggle),
+    workbench.indexOf("</Button>", fullscreenToggle) + "</Button>".length,
+  );
+  assert.doesNotMatch(fullscreenButton, /:class="\{ active:/);
+  assert.match(fullscreenButton, /:aria-pressed="storyResourceExpanded"/);
   assert.match(workbench, /<Minimize2 v-if="storyResourceExpanded" :size="16" stroke-width="1\.8" \/>[\s\S]*?<Maximize2 v-else :size="16" stroke-width="1\.8" \/>/);
   assert.match(workbench, /@click="toggleStoryResourceSidebar"/);
   assert.match(workbench, /<StoryResourceSidebar[\s\S]*?:story-tab-active="storyResourceStoryTabActive"[\s\S]*?@select="selectStoryResourceKey"[\s\S]*?@collapse="closeStoryResourceSidebar"/);
@@ -188,7 +214,7 @@ test("Story fullscreen resources reuse the AI board floating dock except side ch
   assert.match(board, /watch\(\[\(\) => props\.dockOnly, dockSessionKey, allCards\], \(\[dockOnly, key\]\) => \{[\s\S]*?selectedCardKey\.value = key;[\s\S]*?if \(detailMode\.value !== "minimized"\) detailMode\.value = "composer";/);
   assert.match(board, /function closeBoardOverlays\(event: MouseEvent\) \{\s*if \(props\.dockOnly\) return;/);
   assert.match(board, /\.ai-board-view\.dock-only \{[\s\S]*?position: absolute;[\s\S]*?pointer-events: none;[\s\S]*?\.ai-board-view\.dock-only :deep\(\.ai-board-floating-dock\) \{\s*pointer-events: auto;/);
-  assert.match(workbench, /<SimpleWindowTitlebar[\s\S]*?<template #actions>\s*<div id="workbench-floating-panel-actions" class="contents" \/>\s*<TooltipProvider v-if="storyMode && !settingsMode"/);
+  assert.match(workbench, /<SimpleWindowTitlebar[\s\S]*?<template #actions>\s*<div id="workbench-floating-panel-actions" class="contents" \/>\s*<template v-if="storyMode && !settingsMode">\s*<TooltipProvider/);
 });
 
 test("Home without an instance context shows the existing selection empty state", () => {
@@ -207,6 +233,10 @@ test("standalone data scope follows the active view and restores snapshots befor
   assert.match(workbench, /const sessionQueryInstanceId = computed\(\(\) => standaloneMode\.value && workbenchView\.value === "instance" \? standaloneInstanceId\.value : ""\);/);
   assert.match(workbench, /async function recoverScopeSnapshot\(scope: string, generation: number\)[\s\S]*?instanceBoardQueryOptions\(scope\)[\s\S]*?controlPlaneAiSessionsQueryOptions\(scope\)[\s\S]*?controlPlaneAppSessionsQueryOptions\(scope\)/);
   assert.match(workbench, /const thctlConnectionInstances = computed\(\(\) => thctlConnectionInstancesForMode\([\s\S]*?workbenchView\.value,/);
+  assert.match(workbench, /const storyDecisionInbox = useStoryDecisionInbox\(\);/);
+  assert.match(workbench, /const browserAccessRequests = useBrowserAccessRequests\(\s*\(\) => boardInstancesWithAiSessions\.value,\s*\(\) => true,/);
+  assert.match(workbench, /const thMiniAppDebugRequests = useThMiniAppDebugRequests\(\s*\(\) => boardInstancesWithAiSessions\.value,\s*\(\) => canUseDesktopThMiniAppDebug\(\),/);
+  assert.match(workbench, /if \(!controlPlaneId \|\| !canUseDesktopThMiniAppDebug\(\) \|\| standaloneMode\.value\) return;/);
   assert.match(identity, /export const SIMPLE_WINDOW_VIEW_PATHS: Readonly<Record<Exclude<SimpleWindowIdentityKey, `instance:\$\{string\}`>, string>>/);
   assert.match(instanceDetailWindow, /parseSimpleWindowRoute\(location\)[\s\S]*?isInstanceIdentityKey\(route\.key\)/);
 });

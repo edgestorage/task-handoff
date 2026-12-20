@@ -81,7 +81,7 @@ test("local action availability follows session capabilities and Story context",
 });
 
 test("the composer and session panel wire local actions separately from provider commands", () => {
-  assert.match(composer, /parseComposerLocalCommand\(props\.modelValue, commandTrigger\.value, localActions\.value\)/);
+  assert.match(composer, /parseComposerLocalCommand\(userText\.value, commandTrigger\.value, localActions\.value\)/);
   assert.match(composer, /emit\("localCommand", localCommand\)/);
   assert.match(composer, /const commandLauncherDisabled = computed\([\s\S]*providerCommandsEnabled\.value \|\| localActions\.value\.length/);
   assert.match(panel, /:local-actions="selectedSessionLocalActions"/);

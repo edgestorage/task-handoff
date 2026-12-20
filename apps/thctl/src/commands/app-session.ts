@@ -2,8 +2,10 @@ import { z } from "zod";
 import fs from "node:fs";
 import path from "node:path";
 import { AI_SESSION_TERMINAL_SNAPSHOT_MAX_TAIL_LINES } from "@task-handoff/protocol/ai-sessions";
-import { ThctlError, usageError } from "../errors.ts";
-import { openConnection, performWrite, type CliContext, type CliInvocation } from "../runtime.ts";
+import { APP_TERMINAL_INPUT_MAX_BYTES, AppTerminalInputSchema } from "@task-handoff/protocol/app-sessions";
+import { capabilityMissingError, ThctlError, usageError } from "../errors.ts";
+import { REDACTED_SECRET, registerSecret } from "../redact.ts";
+import { missingConfirmation, openConnection, performWrite, type CliContext, type CliInvocation } from "../runtime.ts";
 import { optionString, parseWithSchema, readTokenFromStdin, requireArgument } from "./support.ts";
 
 const APP_SESSION_COLUMNS = [
@@ -222,6 +224,66 @@ export async function appSessionTerminal(context: CliContext, invocation: CliInv
     data: snapshot.content,
     message: `Terminal \`${snapshot.appSessionId}\` (${snapshot.status}): ${snapshot.lineCount} line(s), ${snapshot.columnCount} column(s), ${snapshot.byteCount} byte(s)${snapshot.truncated ? ", truncated" : ""}; requested ${snapshot.requestedLines} trailing line(s), captured at ${snapshot.capturedAt}.`,
   };
+}
+
+const terminalKeys = new Map(Object.entries({
+  enter: "\r", tab: "\t", escape: "\x1b", backspace: "\x7f", delete: "\x1b[3~",
+  up: "\x1b[A", down: "\x1b[B", right: "\x1b[C", left: "\x1b[D", home: "\x1b[H", end: "\x1b[F",
+  "page-up": "\x1b[5~", "page-down": "\x1b[6~", space: " ",
+}));
+
+function encodeTerminalKey(key: string) {
+  const name = key.toLowerCase();
+  if (/^ctrl-[a-z]$/.test(name)) return String.fromCharCode(name.charCodeAt(5) - 96);
+  const data = terminalKeys.get(name);
+  if (!data) throw usageError("CLI_INVALID_OPTION", "Unknown terminal key. See terminal-input --help.");
+  return data;
+}
+
+async function readTerminalStdin(context: CliContext) {
+  const chunks: Buffer[] = [];
+  let bytes = 0;
+  for await (const chunk of context.terminal.stdin) {
+    const buffer = Buffer.from(chunk);
+    bytes += buffer.length;
+    if (bytes > APP_TERMINAL_INPUT_MAX_BYTES) throw usageError("CLI_INVALID_INPUT", "Terminal input exceeds the byte limit.");
+    chunks.push(buffer);
+  }
+  try {
+    return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(Buffer.concat(chunks));
+  } catch {
+    throw usageError("CLI_INVALID_INPUT", "Terminal stdin must be UTF-8 text.");
+  }
+}
+
+export async function appSessionTerminalInput(context: CliContext, invocation: CliInvocation) {
+  const command = "app-session terminal-input";
+  const instanceId = requireArgument(invocation, "instanceId");
+  const appSessionId = requireArgument(invocation, "appSessionId");
+  const { text, stdin, key, enter } = invocation.options;
+  const keys = Array.isArray(key) ? key : [];
+  if (Number(typeof text === "string") + Number(stdin === true) + Number(keys.length > 0) > 1) {
+    throw usageError("CLI_INVALID_OPTION", "Use only one of --text, --stdin or repeated --key.");
+  }
+  if (!context.dryRun && !context.yes) throw missingConfirmation(command);
+  const value = stdin === true ? await readTerminalStdin(context) : typeof text === "string" ? text : keys.map(encodeTerminalKey).join("");
+  const input = parseWithSchema(AppTerminalInputSchema, { data: value + (enter === true ? "\r" : "") }, "Terminal input");
+  const result = await performWrite(context, command,
+    () => ({ method: "POST", path: `${appSessionRoute(instanceId, appSessionId)}/terminal-input`, body: { data: REDACTED_SECRET } }),
+    async () => {
+      const connection = await openConnection(context);
+      try {
+        return await connection.client.appSessions.terminalInput(instanceId, appSessionId, input, context.signal);
+      } catch (error) {
+        registerSecret(input.data);
+        if (error instanceof ThctlError && error.code === "APP_TERMINAL_INPUT_UNSUPPORTED") {
+          throw capabilityMissingError(command, "appSessionTerminalInput");
+        }
+        throw error;
+      }
+    },
+  );
+  if (result) return { data: result, columns: [{ key: "accepted", header: "accepted" }] };
 }
 
 const APP_SESSION_SCREENSHOT_COLUMNS = [

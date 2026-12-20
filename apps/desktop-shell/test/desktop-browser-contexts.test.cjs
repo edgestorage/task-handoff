@@ -79,6 +79,33 @@ test("desktop browser contexts share one instance partition and release by refer
   assert.equal(requests.filter((url) => url.endsWith("/browser-access")).length, 1);
 });
 
+test("desktop browser context configures webauthn account selection on its partition session", async () => {
+  const configured = [];
+  const cleanup = [];
+  const partitionSession = {
+    async setProxy() {},
+    setPermissionRequestHandler() {},
+    on() {},
+    async closeAllConnections() {},
+  };
+  const manager = managerForFailureTests({
+    configureWebAuthnSession(session) {
+      configured.push(session);
+      return () => cleanup.push(session);
+    },
+    session: {
+      fromPartition() {
+        return partitionSession;
+      },
+    },
+  });
+  const context = await manager.prepare({ controlPlaneUrl: "https://cp.example/", instanceId: "instance_1", senderId: 10 });
+  assert.deepEqual(configured, [partitionSession]);
+  assert.deepEqual(cleanup, []);
+  assert.equal(await manager.release(context.contextId, 10), true);
+  assert.deepEqual(cleanup, [partitionSession]);
+});
+
 test("desktop browser contexts retire a closed relay before recreating the partition", async () => {
   const channels = [];
   const sessions = [];

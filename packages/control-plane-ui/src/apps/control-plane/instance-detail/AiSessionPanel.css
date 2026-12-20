@@ -1,6 +1,7 @@
 .session-ai-panel {
   --session-ai-scrollbar-outset: 9px;
   display: grid;
+  min-width: 0;
   min-height: 0;
   overflow: visible;
   background: var(--workspace-bg);
@@ -54,6 +55,17 @@
 
 .session-ai-sidebar-shell {
   display: contents;
+}
+
+.session-ai-sidebar-floating {
+  position: absolute;
+  inset: 0 auto 0 0;
+  z-index: 30;
+  display: grid;
+  width: min(var(--session-ai-sidebar-width, 360px), 100% - 40px);
+  background: var(--workspace-bg);
+  border-right: 1px solid var(--line-strong);
+  box-shadow: 10px 0 24px rgb(0 0 0 / 18%);
 }
 
 :global(.session-ai-sidebar-overlay) {
@@ -127,6 +139,13 @@
   min-width: 0;
   min-height: 0;
   overflow: hidden;
+}
+
+.session-ai-sidebar-floating .session-ai-sidebar,
+:global(.session-ai-sidebar-sheet .session-ai-sidebar) {
+  width: 100%;
+  max-width: none;
+  height: 100%;
 }
 
 .session-ai-sidebar-resize-handle {
@@ -330,6 +349,23 @@
 .session-ai-new-dialog:focus-within {
   border-color: color-mix(in srgb, var(--focus-ring) 72%, var(--line-strong));
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--focus-ring) 16%, transparent), var(--shadow-soft);
+}
+
+.session-ai-panel.creation-dock .session-ai-new-dialog {
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+.session-ai-panel.creation-dock .session-ai-new-pills {
+  border-radius: 0;
+}
+
+.session-ai-panel.creation-dock .session-ai-new-composer {
+  --ai-composer-bg: transparent;
+  --ai-composer-radius: 0;
+  border-radius: 0;
 }
 
 .session-ai-new-dialog-empty {
@@ -2594,12 +2630,6 @@
   .session-ai-workspace {
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: minmax(0, 1fr);
-  }
-
-  .session-ai-sidebar {
-    height: 100%;
-    width: 100%;
-    max-width: none;
   }
 
   .session-ai-mobile-list-button {

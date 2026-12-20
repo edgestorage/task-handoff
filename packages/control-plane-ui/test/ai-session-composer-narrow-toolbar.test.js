@@ -149,14 +149,15 @@ test("floating resize steps preserve the original bar and a separate one-row too
   }
 });
 
-test("only the board dock uses floating preferences, not history, creation or session details", () => {
+test("only floating chat and dock creation use floating preferences", () => {
   function composerModes(node) {
     if (node.tag === "AiSessionComposer") {
       return [node.props.some((prop) => prop.name === "floating" || prop.arg?.content === "floating")];
     }
     return node.children?.flatMap(composerModes) ?? [];
   }
-  assert.deepEqual(composerModes(parse(panel).descriptor.template.ast), [false, false, false]);
+  assert.deepEqual(composerModes(parse(panel).descriptor.template.ast), [false, true, false]);
+  assert.match(panel, /ref="newSessionComposerEl"[\s\S]*?:floating="Boolean\(creationDock\)"/);
   assert.deepEqual(composerModes(parse(floatingDock).descriptor.template.ast), [true]);
 });
 

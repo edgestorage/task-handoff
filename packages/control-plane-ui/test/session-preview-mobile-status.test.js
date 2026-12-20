@@ -18,10 +18,10 @@ test("narrow desktop windows and mobile keep only AI, launch, and session menu c
   assert.match(preview, /v-if="tabGroup\.statusTab && !compactSessionToolbar"/);
   assert.match(preview, /<ResourceTabStrip\s+v-if="!compactSessionToolbar"[\s\S]*?:items="previewSessionTabs\(tabGroup\.id, tabGroup\.appTabs\)"/);
   assert.equal((preview.match(/v-if="compactSessionToolbar \|\| !tabGroup\.statusTab"/g) || []).length, 2);
-  assert.match(preview, /<button v-if="sessionSplitAvailable" type="button" class="preview-expand-button"[^>]*closeSessionSplit/);
+  assert.doesNotMatch(preview, /<button[^>]*class="preview-expand-button"[^>]*(?:openSessionSplit|closeSessionSplit)/);
   assert.match(preview, /watch\(\[sessionSplitAvailable, \(\) => props\.hasSessionSplit\],[\s\S]*if \(!available && split\) emit\("closeSessionSplit"\);/);
-  assert.match(preview, /v-if="sessionSplitAvailable && sessionPaneId\(session\) === 'right'"/);
-  assert.match(preview, /v-else-if="sessionSplitAvailable" class="instance-action-item"/);
+  assert.doesNotMatch(preview, /v-if="sessionSplitAvailable && sessionPaneId\(session\) === 'right'"/);
+  assert.doesNotMatch(preview, /v-else-if="sessionSplitAvailable" class="instance-action-item"/);
 });
 
 test("mobile session tabs require a long press before dragging", () => {

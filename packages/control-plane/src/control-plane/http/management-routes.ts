@@ -74,7 +74,7 @@ export function registerControlPlaneManagementRoutes(options: RegisterControlPla
   registerNodeRoutes({ app, service, events, nodeAgentTunnel, nodeEventSubscriber, errorPayload, operationApprovals, auth, releaseCloudRelayNode });
   registerInstanceRoutes({ app, service, events, onInstanceDeleted, operationApprovals, auth });
   registerEnvironmentTemplateRoutes(app, service, events);
-  registerSessionRoutes({ app, service, events, appSessionAggregator, aiSessionAggregator, aiSessionAttachments, aiSessionAttachmentCache });
+  registerSessionRoutes({ app, service, events, auth, appSessionAggregator, aiSessionAggregator, aiSessionAttachments, aiSessionAttachmentCache });
   registerTriggerRoutes({ app, service, events, auth });
   registerChatGatewayRoutes({ app, service, chatGateway });
   registerStoryRoutes(app, service);

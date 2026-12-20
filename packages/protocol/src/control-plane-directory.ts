@@ -66,6 +66,7 @@ export const ControlPlaneInstanceDirectoryCapabilitiesSchema = z.object({
   // Compatibility for the resource mention rollout: absence keeps Terminal and
   // AI Session discovery disabled without affecting legacy mentions.
   aiSessionResourceMentions: z.preprocess((value) => typeof value === 'boolean' ? value : undefined, z.boolean().optional()),
+  appSessionTerminalInput: z.preprocess((value) => typeof value === 'boolean' ? value : undefined, z.boolean().optional()),
   // Compatibility for the browser target mention rollout: absence keeps browser
   // tab discovery and spans disabled without affecting resource mentions.
   aiSessionBrowserTargetMentions: z.preprocess((value) => typeof value === 'boolean' ? value : undefined, z.boolean().optional()),
@@ -163,6 +164,11 @@ export function supportsDirectoryAiSessionSendIdempotency(capabilities: unknown)
 export function supportsDirectoryAiSessionMessageMentions(capabilities: unknown) {
   const parsed = ControlPlaneInstanceDirectoryCapabilitiesSchema.safeParse(capabilities);
   return parsed.success && parsed.data.aiSessionMessageMentions === true;
+}
+
+export function supportsDirectoryAppSessionTerminalInput(capabilities: unknown) {
+  const parsed = ControlPlaneInstanceDirectoryCapabilitiesSchema.safeParse(capabilities);
+  return parsed.success && parsed.data.appSessionTerminalInput === true;
 }
 
 export function supportsDirectoryAiSessionResourceMentions(capabilities: unknown) {

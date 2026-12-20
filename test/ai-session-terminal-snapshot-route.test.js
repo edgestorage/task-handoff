@@ -84,6 +84,44 @@ async function createHarness() {
   return { app, appRuntime, restore, root };
 }
 
+test("terminal input writes once without attaching, resizing, or echoing its payload", async (context) => {
+  const { app, appRuntime, restore, root } = await createHarness();
+  context.after(async () => {
+    await app.close();
+    restore();
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+  const pty = fakePty();
+  const writes = [];
+  pty.write = (data) => writes.push(data);
+  pty.resize = () => assert.fail("unexpected resize");
+  appRuntime.hasCommand = () => true;
+  appRuntime.spawnTerminalPty = () => pty;
+  const session = appRuntime.start("terminal-tty");
+  const entry = appRuntime.sessions.get(session.id);
+  const send = (data, id = session.id) => app.inject({ method: "POST", url: `/api/apps/sessions/${id}/terminal-input`, payload: { data, future: true } });
+  for (const data of [undefined, 1, "", "界".repeat(5500)]) assert.equal((await send(data)).statusCode, 400);
+  assert.equal((await send("hi", "missing")).statusCode, 404);
+  const input = "  中文\r\x03";
+  assert.deepEqual((await send(input)).json(), { data: { accepted: true } });
+  assert.deepEqual(writes, [input]);
+  assert.equal(entry.clients.size, 0);
+  entry.metadata.kind = "web";
+  assert.equal((await send(input)).statusCode, 409);
+  entry.metadata.kind = "tty";
+  pty.write = (data) => { writes.push(data); throw new Error(data); };
+  const failure = await send("secret");
+  assert.equal(failure.statusCode, 500);
+  assert.doesNotMatch(failure.body, /secret/);
+  const client = new EventEmitter();
+  client.send = () => {};
+  appRuntime.attachTty(session.id, client);
+  client.emit("message", JSON.stringify({ type: "input", data: "ws" }));
+  assert.deepEqual(writes, [input, "secret", "ws"]);
+  appRuntime.stop(session.id);
+  assert.equal((await send(input)).statusCode, 409);
+});
+
 test("terminal snapshot route returns bounded plain text without opening a TTY client", async () => {
   const { app, appRuntime, restore, root } = await createHarness();
   const pty = fakePty();

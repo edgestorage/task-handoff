@@ -187,7 +187,7 @@ import GitProvisioningStatus from "./GitProvisioningStatus.vue";
 import type { NativeNodeFolderPicker } from "../nodePath";
 import type { InstanceActionMenuBindings, InstanceContextMenuCommandEvent } from "../shared/instanceContextMenu";
 import type { SessionPaneId } from "./useActiveInstanceSessions";
-import { composerHoverMentionKey, terminalHoverMentionCandidate, useComposerHoverMentionController } from "../../../components/ai-session/hoverMention";
+import { composerHoverMentionKey, terminalTabMentionCandidate, useComposerHoverMentionController } from "../../../components/ai-session/hoverMention";
 import { desktopRuntimePathAccess } from "../../../components/ai-session/useAiSessionMentions";
 
 const { locale, t } = useI18n();
@@ -245,19 +245,7 @@ function cancelTerminalHoverMention() {
 }
 
 function syncTerminalHoverMention() {
-  if (!contentHovered.value || props.session?.kind !== "terminal") {
-    cancelTerminalHoverMention();
-    return;
-  }
-  const candidate = terminalHoverMentionCandidate({
-    instanceId: props.instance.id,
-    sessionId: typeof props.session.source?.id === "string" ? props.session.source.id : props.session.key,
-    appId: typeof props.session.source?.appId === "string" ? props.session.source.appId : props.session.label,
-    label: props.session.label,
-    title: props.session.title,
-    status: props.session.status,
-    source: props.session.source,
-  });
+  const candidate = contentHovered.value ? terminalTabMentionCandidate(props.instance.id, props.session) : undefined;
   if (!candidate) {
     cancelTerminalHoverMention();
     return;

@@ -208,7 +208,7 @@ export function useAiSessionStore(input: {
     });
   }
 
-  provide(verifyAiSessionSnapshotKey, async (instanceId) => {
+  async function verifySnapshot(instanceId: string) {
     const queryKey = input.queryKey();
     const getEntry = () => queryClient.getQueryData<ControlPlaneAiSessions>(queryKey)
       ?.instances.find((entry) => entry.instanceId === instanceId);
@@ -222,9 +222,12 @@ export function useAiSessionStore(input: {
       ? (current.revision ?? 0) >= (snapshot.revision ?? 0)
       : current.streamId !== before?.streamId)) return;
     applyRecoveredSnapshot(snapshot);
-  });
+  }
+
+  provide(verifyAiSessionSnapshotKey, verifySnapshot);
 
   return {
+    verifySnapshot,
     boardInstancesWithAiSessions,
     instanceWithAiSessions,
     applySnapshotEvent,

@@ -514,6 +514,8 @@ function terminalDispatchBlock(target: TerminalResourceTarget, instanceId: strin
     `- updatedAt: ${updatedAt}`,
     `- reference: ${path}`,
     `- read: thctl app-session terminal ${instanceId} ${target.id} --tail ${TERMINAL_DISPATCH_READ_TAIL_LINES}`,
+    `- input (only when authorized): thctl app-session terminal-input ${instanceId} ${target.id} --text <text> --enter --yes`,
+    `- key (only when authorized): thctl app-session terminal-input ${instanceId} ${target.id} --key <key> --yes`,
   ].join("\n");
   if (codePointLength(block) > AI_SESSION_RESOURCE_DISPATCH_ITEM_MAX_LENGTH) {
     throw aiSessionControlError(

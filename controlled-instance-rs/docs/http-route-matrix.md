@@ -1,6 +1,6 @@
 # Controlled Instance HTTP and WebSocket Route Matrix
 
-This matrix separates the frozen 202-route `v0.0.47` release snapshot from 113 target-current Node additions. The snapshot includes the instance-shell WebSocket route introduced in `v0.0.47`. This is static registration evidence, not per-route behavioral parity; the earlier release comparison remains tracked in `baseline-v0.0.47.md`.
+This matrix separates the frozen 202-route `v0.0.47` release snapshot from 116 target-current Node additions. The snapshot includes the instance-shell WebSocket route introduced in `v0.0.47`. This is static registration evidence, not per-route behavioral parity; the earlier release comparison remains tracked in `baseline-v0.0.47.md`.
 
 ## Authority and scope
 
@@ -303,6 +303,7 @@ These 112 registrations are outside the pinned `v0.0.47` release snapshot.
 | `POST` | `/api/apps/sessions/:id/runtime-files/files/rename` | Web | JSON | 200 |
 | `GET` | `/api/apps/sessions/:id/runtime-files/files/search` | Web | JSON | 200 |
 | `GET` | `/api/apps/sessions/:id/terminal-snapshot` | Web | JSON | 200 |
+| `POST` | `/api/apps/sessions/:id/terminal-input` | Web | JSON | 200 |
 | `GET` | `/api/ai-sessions/:id/mentions/browser-targets` | Web | JSON | 200 |
 | `GET` | `/api/ai-sessions/:id/mentions/resources` | Web | JSON | 200 |
 | `GET` | `/api/ai-sessions/:id/turns/:turnId/tool-activity` | Web | JSON | 200 |

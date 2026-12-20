@@ -78,7 +78,7 @@ test("the inbox reuses the shared Story snapshots recovered by node events", () 
 
 test("the workbench merges Story decisions into the approval center with a dedicated busy key", () => {
   const workbench = read("ControlPlaneWorkbench.vue");
-  assert.match(workbench, /useStoryDecisionInbox\(\(\) => !standaloneMode\.value\)/);
+  assert.match(workbench, /useStoryDecisionInbox\(\)/);
   assert.match(workbench, /mergeActionInboxItems\(\s*aiSessionApprovalItems\(boardInstancesWithAiSessions\.value\),\s*operationApprovalStore\.snapshot\.value\.requests,\s*storyDecisionItemsOutsideSessionDisplay\(storyDecisionInbox\.items\.value, inSessionDisplayedDecisionIds\(\)\.value\),/);
   assert.match(workbench, /:busy-key="aiApprovalBusyKey \|\| operationApprovalBusyKey \|\| storyDecisionBusyKey \|\| deviceTrustBusyKey \|\| nodeControlPlaneTrustBusyKey \|\| browserAccessBusyKey \|\| thctlConnectionBusyKey \|\| thMiniAppDebugBusyKey"/);
   assert.match(workbench, /@decide-story="decideActionInboxStoryDecision"/);

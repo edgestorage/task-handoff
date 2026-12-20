@@ -313,9 +313,9 @@ test("floating user prompts collapse to three lines and become compact when stic
   assert.match(floatingDock, /\.ai-board-floating-block-user \{\s*position: relative;/);
   assert.match(floatingDock, /ai-board-floating-detail\.is-scrolled \.ai-board-floating-block-user \{[\s\S]*?position: sticky;[\s\S]*?top: 0;/);
   assert.match(floatingDock, /ai-board-floating-detail\.is-scrolled \.ai-board-floating-block-user \{[\s\S]*?background: var\(--ai-board-column-head-bg\);/);
-  assert.match(floatingDock, /ai-board-floating-detail\.is-scrolled :deep\(\.ai-session-user-prompt-content\) \{\s*max-height: 1\.55em;/);
-  assert.match(floatingDock, /ai-board-floating-detail\.is-scrolled :deep\(\.ai-session-user-prompt-content\) \{[\s\S]*-webkit-mask-image: none;[\s\S]*mask-image: none;/);
-  assert.match(floatingDock, /ai-board-floating-detail\.is-scrolled :deep\(\.ai-session-user-prompt-toggle\) \{\s*display: none;/);
+  assert.match(floatingDock, /ai-board-floating-detail\.is-scrolled \.ai-board-floating-block-user :deep\(\.ai-session-user-prompt-content\) \{\s*max-height: 1\.55em;/);
+  assert.match(floatingDock, /ai-board-floating-detail\.is-scrolled \.ai-board-floating-block-user :deep\(\.ai-session-user-prompt-content\) \{[\s\S]*-webkit-mask-image: none;[\s\S]*mask-image: none;/);
+  assert.match(floatingDock, /ai-board-floating-detail\.is-scrolled \.ai-board-floating-block-user :deep\(\.ai-session-user-prompt-toggle\) \{\s*display: none;/);
 });
 
 test("detail sticky thresholds follow the complete user prompt height", () => {

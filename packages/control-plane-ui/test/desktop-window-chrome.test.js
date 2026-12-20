@@ -30,6 +30,17 @@ test("macOS positions its traffic lights explicitly and reserves the system safe
   assert.match(styles, /\.topbar-left > \.desktop-window-controls:not\(\.macos-native-window-control-space\) \{\s*margin-right: 12px;/);
 });
 
+test("macOS titlebar toggles tuck closer to window controls without crowding the title", () => {
+  assert.match(
+    styles,
+    /\.control-plane-topbar \.topbar-left > \.macos-native-window-control-space \+ \.ai-session-list-toggle,\s*\.control-plane-topbar \.topbar-left > \.macos-native-window-control-space \+ \.story-sidebar-toggle \{\s*margin-left: -8px;/,
+  );
+  assert.match(
+    styles,
+    /\.control-plane-topbar \.topbar-left > \.ai-session-list-toggle,\s*\.control-plane-topbar \.topbar-left > \.story-sidebar-toggle \{\s*margin-right: 4px;/,
+  );
+});
+
 test("Windows overlay mirrors the macOS flex spacer inside the titlebar", () => {
   assert.match(workbench, /class="desktop-window-controls native-window-control-space windows-native-window-control-space"/);
   assert.match(appStyles, /--native-titlebar-controls-right-width:[\s\S]*?calc\(100vw - env\(titlebar-area-x, 0px\) - env\(titlebar-area-width, 100vw\)\)/);

@@ -155,6 +155,17 @@ test("macOS updater metadata is generated from one dual-architecture build", () 
   assert.match(workflow, /Expected signed arm64 and x64 TaskHandoff\.app bundles/);
 });
 
+test("macOS desktop releases embed the Developer ID provisioning profile required by WebAuthn", () => {
+  assert.match(workflow, /MAC_PROVISIONING_PROFILE: \$\{\{ secrets\.MAC_PROVISIONING_PROFILE \}\}/);
+  assert.match(workflow, /for name in MAC_CSC_LINK MAC_CSC_KEY_PASSWORD MAC_PROVISIONING_PROFILE APPLE_API_KEY_P8/);
+  assert.match(workflow, /TaskHandoffDeveloperID\.provisionprofile/);
+  assert.match(workflow, /Print :Entitlements:com\.apple\.application-identifier/);
+  assert.match(workflow, /M75UTP47ZL\.com\.taskhandoff\.desktop\.webauthn/);
+  assert.match(workflow, /--config\.mac\.provisioningProfile="\$MAC_PROVISIONING_PROFILE_PATH"/);
+  assert.match(workflow, /Signed TaskHandoff\.app is missing its embedded macOS provisioning profile/);
+  assert.match(workflow, /must not carry keychain-access-groups/);
+});
+
 test("Windows updater metadata is generated from one dual-architecture build", () => {
   // Two separate Windows jobs would each write `latest.yml` and the merged release
   // assets would silently drop one architecture, so both arches build together.

@@ -115,6 +115,19 @@ export function insertMentionCandidate(input: {
   };
 }
 
+export function withoutAutomaticMention(value: string, bindings: AiSessionMentionBinding[], automaticId?: string) {
+  const automatic = automaticId && bindings.find((binding) => binding.id === automaticId);
+  if (!automatic) return { value, bindings };
+  const end = automatic.end + Number(value[automatic.end] === " ");
+  const length = end - automatic.start;
+  return {
+    value: value.slice(0, automatic.start) + value.slice(end),
+    bindings: bindings.filter((binding) => binding !== automatic).map((binding) => binding.start < end
+      ? binding
+      : { ...binding, start: binding.start - length, end: binding.end - length }),
+  };
+}
+
 export function mentionMessageForBindings(value: string, bindings: AiSessionMentionBinding[]) {
   return aiSessionMessageForMentionSpans(value, reconcileMentionBindings(value, bindings));
 }

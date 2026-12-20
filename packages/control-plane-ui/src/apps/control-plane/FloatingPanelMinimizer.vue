@@ -1,5 +1,5 @@
 <template>
-  <Teleport to="#workbench-floating-panel-actions">
+  <Teleport :to="target">
     <Transition name="floating-panel-slot">
       <span v-if="minimized" ref="slot" class="floating-panel-slot" :class="{ 'has-label': labelVisible }">
         <span ref="anchor" class="floating-panel-anchor">
@@ -30,7 +30,7 @@ import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "../../
 import { floatingPanelFrames } from "./floatingPanelMotion";
 import { floatingPanelLabelFits } from "./floatingPanelLabel";
 
-const props = defineProps<{ panel?: HTMLElement; minimized: boolean; label: string; title?: string; busy?: boolean }>();
+const props = defineProps<{ target: string; panel?: HTMLElement; minimized: boolean; label: string; title?: string; busy?: boolean }>();
 const emit = defineEmits<{ restore: []; restored: [] }>();
 const anchor = ref<HTMLElement>();
 const slot = ref<HTMLElement>();
@@ -58,6 +58,11 @@ function titlebarTabContentWidth(tabs: HTMLElement) {
   return width;
 }
 
+function tabStrip() {
+  return anchor.value?.closest<HTMLElement>(".session-preview-toolbar")
+    ?? anchor.value?.closest(".simple-window-titlebar")?.querySelector<HTMLElement>("#instance-detail-titlebar-tabs");
+}
+
 function measureLabel() {
   measureFrame = 0;
   const anchorElement = anchor.value;
@@ -66,9 +71,8 @@ function measureLabel() {
     labelVisible.value = false;
     return;
   }
-  const titlebar = anchorElement.closest<HTMLElement>(".simple-window-titlebar");
-  const tabs = titlebar?.querySelector<HTMLElement>("#instance-detail-titlebar-tabs");
-  if (!tabs) {
+  const tabs = tabStrip();
+  if (!tabs || tabs.classList.contains("split")) {
     labelVisible.value = false;
     return;
   }
@@ -91,17 +95,18 @@ function observeLabelSpace() {
   labelMutationObserver?.disconnect();
   labelObserver = undefined;
   labelMutationObserver = undefined;
-  const titlebar = anchor.value?.closest<HTMLElement>(".simple-window-titlebar");
-  if (!titlebar || typeof ResizeObserver === "undefined") return;
+  const tabs = tabStrip();
+  if (!tabs || typeof ResizeObserver === "undefined") return;
   labelObserver = new ResizeObserver(scheduleLabelMeasure);
-  labelObserver.observe(titlebar);
-  const tabs = titlebar.querySelector<HTMLElement>("#instance-detail-titlebar-tabs");
-  if (tabs) labelObserver.observe(tabs);
+  labelObserver.observe(tabs);
   const actions = anchor.value?.closest<HTMLElement>(".simple-window-titlebar-actions");
   if (actions) labelObserver.observe(actions);
-  if (tabs && typeof MutationObserver !== "undefined") {
+  if (typeof MutationObserver !== "undefined") {
     labelMutationObserver = new MutationObserver(scheduleLabelMeasure);
-    labelMutationObserver.observe(tabs, { childList: true, subtree: true, characterData: true });
+    labelMutationObserver.observe(tabs, {
+      childList: true, subtree: true, characterData: true,
+      ...(tabs.matches(".session-preview-toolbar") ? { attributeFilter: ["class"] } : {}),
+    });
   }
 }
 

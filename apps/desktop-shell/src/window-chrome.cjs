@@ -75,12 +75,23 @@ function applyMainWindowChromeDensity(targetWindow, {
   return metrics;
 }
 
+function keepMacOSWindowControlsAnchored(targetWindow, platform = process.platform) {
+  if (platform !== "darwin") return;
+  targetWindow.on("resize", () => {
+    if (targetWindow.isDestroyed?.() || targetWindow.isFullScreen?.()) return;
+    const position = targetWindow.getWindowButtonPosition?.();
+    if (!position) return;
+    targetWindow.setWindowButtonPosition?.(position);
+  });
+}
+
 module.exports = {
   applyMainWindowChromeDensity,
   applyWindowsTitleBarTheme,
   desktopTitleBarOptions,
   desktopWindowBackgroundColor,
   desktopWindowChromeMode,
+  keepMacOSWindowControlsAnchored,
   mainWindowChromeMetrics,
   resolveWindowChromeTheme,
   windowsTitleBarOverlayOptions,

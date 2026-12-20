@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { Readable } from "node:stream";
 import test from "node:test";
 import { CliProfileStore } from "../src/config.ts";
 import { runCli } from "../src/program.ts";
@@ -102,6 +103,54 @@ test("app-session terminal prints a bounded plain-text snapshot and keeps the wi
   const invalidLarge = await run(fake, store, ["app-session", "terminal", "instance_fake001", "appsess_fake001", "--tail", "2001"]);
   assert.equal(invalidLarge.code, 2);
   assert.match(invalidLarge.stderr(), /1 and 2000/);
+});
+
+test("terminal-input preserves text, UTF-8 stdin and ordered keys in one confirmed write", async () => {
+  const { store, fake } = await signedIn();
+  const args = ["app-session", "terminal-input", "instance_fake001", "appsess_fake001"];
+  const writes = [];
+  const fetchImpl = async (input, init) => {
+    if (!new URL(String(input)).pathname.endsWith("/terminal-input")) return fake.fetchImpl(input, init);
+    assert.equal(new URL(String(input)).pathname, "/api/controlled-instances/instance_fake001/apps/sessions/appsess_fake001/terminal-input");
+    assert.equal(init.method, "POST");
+    writes.push(JSON.parse(init.body));
+    return Response.json({ data: { accepted: true, future: true } });
+  };
+  const send = (flags, options = {}) => run(fake, store, [...args, ...flags], { fetchImpl, ...options });
+  assert.equal((await send(["--text", "secret"], { isTty: true, confirm: () => assert.fail("must require --yes") })).code, 4);
+  const preview = await send(["--text", "secret", "--dry-run"]);
+  assert.equal(preview.code, 0);
+  assert.deepEqual(JSON.parse(preview.stdout()).body, { data: "***" });
+  for (const flags of [[], ["--key", "unexpected"], ["--text", "a", "--stdin"], ["--key", "up", "--text", "a"], ["--text", "界".repeat(5500)]]) {
+    assert.equal((await send([...flags, "--yes"])).code, 2);
+  }
+  assert.equal(writes.length, 0);
+  const text = await send(["--text", "  echo test  ", "--enter", "--yes"]);
+  assert.equal(text.code, 0, text.stderr());
+  assert.deepEqual(JSON.parse(text.stdout()), { accepted: true });
+  assert.equal((await send(["--key", "down", "--key", "enter", "--key", "ctrl-c", "--yes"])).code, 0);
+  const bytes = Buffer.from("文本\n");
+  const terminal = { stdin: Readable.from([bytes.subarray(0, 1), bytes.subarray(1)]), stdout: process.stdout };
+  assert.equal((await send(["--stdin", "--yes"], { terminal })).code, 0);
+  assert.deepEqual(writes, [{ data: "  echo test  \r" }, { data: "\x1b[B\r\x03" }, { data: "文本\n" }]);
+});
+
+test("terminal-input never replays an ambiguous failure and handles unsupported instances", async () => {
+  const { store, fake } = await signedIn();
+  const args = ["app-session", "terminal-input", "instance_fake001", "appsess_fake001", "--text", "private-input", "--yes"];
+  let attempts = 0;
+  const fetchImpl = async (input, init) => {
+    if (!new URL(String(input)).pathname.endsWith("/terminal-input")) return fake.fetchImpl(input, init);
+    attempts++;
+    if (attempts === 1) throw new Error("connection lost: private-input");
+    return Response.json({ error: { code: "APP_TERMINAL_INPUT_UNSUPPORTED", message: "unavailable" } }, { status: 409 });
+  };
+  const failed = await run(fake, store, args, { fetchImpl });
+  assert.equal(attempts, 1);
+  assert.equal(failed.code, 10);
+  assert.doesNotMatch(failed.stderr(), /private-input/);
+  assert.equal((await run(fake, store, args, { fetchImpl })).code, 14);
+  assert.equal(attempts, 2);
 });
 
 test("app-session terminal normalizes a missing route to a capability error", async () => {

@@ -6,6 +6,9 @@ import { z } from "zod";
 import { PROXY_HOP_BY_HOP_HEADERS } from "@task-handoff/core/core/http-proxy";
 import { AI_SESSION_ATTACHMENT_DRAFT_STREAM_BODY_LIMIT, AI_SESSION_ATTACHMENT_DRAFT_STREAM_CHUNK_BYTES, AI_SESSION_ATTACHMENT_UPLOAD_BODY_LIMIT, AI_SESSION_DEFAULT_MAX_FILE_ATTACHMENT_BYTES, AiSessionApprovalInputSchema, AiSessionAttachmentDraftSchema, AiSessionAttachmentDraftStreamCreateInputSchema, AiSessionAttachmentDraftStreamIdSchema, AiSessionAttachmentDraftStreamOffsetQuerySchema, AiSessionAttachmentDraftStreamOffsetSchema, AiSessionAttachmentDraftUploadQuerySchema, AiSessionCloseInputSchema, AiSessionCommandInputSchema, AiSessionCreateRefInputSchema, AiSessionForkInputSchema, AiSessionMentionFileSearchInputSchema, AiSessionMessageRefInputSchema, AiSessionModelSelectionInputSchema, AiSessionOpenAppInputSchema, AiSessionQueueEditInputSchema, AiSessionQueuePauseInputSchema, AiSessionQueueReorderInputSchema, AiSessionReasoningEffortInputSchema, AiSessionRenameInputSchema, AiSessionResumeInputSchema, AiSessionResourceMentionQuerySchema, AiSessionSideChatCreateInputSchema, AiSessionTimelineSyncInputSchema, AiSessionWorkspaceCheckoutInputSchema, AiSessionsSyncRequestSchema, isAiSessionInlineImageMime, projectAiSessionDeltaForConsumer, projectAiSessionHistoryItemForConsumer, projectAiSessionsSnapshotForConsumer, type AiSessionsSyncResponse } from "@task-handoff/protocol/ai-sessions";
 import type { ControlPlaneService } from "../application/service.ts";
+import type { ControlPlaneAuth } from "../auth/service.ts";
+import { createId } from "@task-handoff/runtime-shared/persistence/store";
+import { AppTerminalInputSchema } from "@task-handoff/protocol/app-sessions";
 import { AiSessionSetColorTagInputSchema, AiSessionSetPinnedInputSchema, AiSessionTagColorSchema } from "@task-handoff/protocol/ai-sessions";
 import { AppProfileCreateInputSchema, AppProfileRenameInputSchema } from "@task-handoff/protocol/app-profiles";
 import type { ControlPlaneEventBus } from "../events/bus.ts";
@@ -64,6 +67,7 @@ function replyInstanceStream(reply: FastifyReply, response: StreamingProxyRespon
 }
 
 export type RegisterSessionRoutesOptions = {
+  auth: ControlPlaneAuth;
   app: FastifyInstance;
   service: ControlPlaneService;
   events: ControlPlaneEventBus;
@@ -168,6 +172,7 @@ function requestCachedVisibleInstanceIds(service: ControlPlaneService, request: 
 }
 
 export function registerSessionRoutes({
+  auth,
   app,
   service,
   events,
@@ -280,6 +285,29 @@ export function registerSessionRoutes({
       });
     }
     return { data: await service.appSessionTerminalSnapshot(params.id, params.sessionId, parsed.data.tail) };
+  });
+  app.post("/api/controlled-instances/:id/apps/sessions/:sessionId/terminal-input", async (request) => {
+    const { id: instanceId, sessionId } = InstanceSessionParamsSchema.parse(request.params);
+    const input = AppTerminalInputSchema.safeParse(request.body);
+    if (!input.success) throw Object.assign(new Error("Invalid terminal input."), { statusCode: 400, code: "APP_TERMINAL_INPUT_INVALID" });
+    const actor = controlPlaneRequestActor(request);
+    let accepted = false;
+    try {
+      const data = await service.appSessionTerminalInput(instanceId, sessionId, input.data);
+      accepted = data.accepted;
+      return { data };
+    } finally {
+      await auth.users.store.audit.put({
+        id: createId("uaudit"), action: "app-session.terminal-input", targetType: "app-session", targetId: sessionId,
+        ...(actor?.type === "user" || actor?.type === "chat-bridge" ? { actorUserId: actor.userId } : {}),
+        details: {
+          instanceId, actorType: actor?.type, result: accepted ? "accepted" : "unconfirmed",
+          ...(actor?.type === "cloud-account" ? { accountId: actor.accountId, deviceSessionId: actor.deviceSessionId } : {}),
+          ...(actor?.type === "chat-bridge" ? { bridgeId: actor.bridgeId } : {}),
+        },
+        createdAt: new Date().toISOString(),
+      }).catch(() => request.log.error({ instanceId, sessionId }, "Terminal input audit failed"));
+    }
   });
   app.get("/api/controlled-instances/:id/apps/sessions/:sessionId/screenshot", async (request, reply) => {
     const params = InstanceSessionParamsSchema.parse(request.params);

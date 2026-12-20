@@ -57,12 +57,13 @@ const {
   stopExistingDesktopNodeAgent,
 } = require("./node-agent-handoff.cjs");
 const { applyDesktopDockIcon, desktopIconPath: resolveDesktopIconPath, desktopTrayIconPath: resolveDesktopTrayIconPath } = require("./icon.cjs");
-const { applyMainWindowChromeDensity, applyWindowsTitleBarTheme, desktopTitleBarOptions, desktopWindowBackgroundColor, desktopWindowChromeMode, mainWindowChromeMetrics, resolveWindowChromeTheme } = require("./window-chrome.cjs");
+const { applyMainWindowChromeDensity, applyWindowsTitleBarTheme, desktopTitleBarOptions, desktopWindowBackgroundColor, desktopWindowChromeMode, keepMacOSWindowControlsAnchored, mainWindowChromeMetrics, resolveWindowChromeTheme } = require("./window-chrome.cjs");
 const { appendRotatingLog } = require("./rotating-log.cjs");
 const { markLogStreamUnavailable, writeLogLine } = require("./log-sink.cjs");
 const { DesktopBrowserContextManager } = require("./desktop-browser-contexts.cjs");
 const { DesktopBrowserGuestRegistry } = require("./desktop-browser-guest-registry.cjs");
 const { DesktopThMiniAppDebugRegistry } = require("./desktop-th-mini-app-debug-registry.cjs");
+const { attachWebAuthnAccountSelection, configureDesktopWebAuthn } = require("./desktop-webauthn.cjs");
 const { DesktopEmbeddedBrowserChannelManager } = require("./desktop-embedded-browser-channel-manager.cjs");
 const { resolveDesktopBrowserPublisherId } = require("./desktop-browser-publisher-id.cjs");
 const { buildEmbeddedBrowserContextMenuTemplate } = require("./embedded-browser-context-menu.cjs");
@@ -202,6 +203,16 @@ function logInfo(message) {
 function logError(message) {
   writeLogLine(process.stderr, message);
   writeDesktopFileLog(message);
+}
+
+function configureDesktopWebAuthnSession(guestSession) {
+  return attachWebAuthnAccountSelection(guestSession, {
+    Menu,
+    BrowserWindow,
+    webContents,
+    logInfo,
+    logError,
+  });
 }
 
 function logStartupDiagnostic(message) {
@@ -451,6 +462,7 @@ function guardControlPlaneNavigation(webContents, trustedOrigin) {
 
 function createDesktopBrowserWindow(options, windowsOverlayHeight, browserTabs = false) {
   const window = new BrowserWindow({ ...options, webPreferences: desktopWindowWebPreferences(browserTabs) });
+  keepMacOSWindowControlsAnchored(window);
   if (process.platform === "win32") windowsTitleBarOverlayHeights.set(window, windowsOverlayHeight);
   openExternalWindowsOnly(window.webContents);
   if (browserTabs) configureBrowserTabGuests(window.webContents);
@@ -2076,6 +2088,8 @@ if (!ownsDesktopInstanceLock) {
   app.whenReady().then(() => {
     desktopClipboard.start();
     configureEmbeddedBrowserUserAgent({ app, defaultSession: session.defaultSession });
+    configureDesktopWebAuthn({ app, platform: process.platform, logInfo, logError });
+    configureDesktopWebAuthnSession(session.defaultSession);
     installDesktopApplicationMenu({
       Menu,
       platform: process.platform,
@@ -2087,6 +2101,7 @@ if (!ownsDesktopInstanceLock) {
     thMiniAppDebugPreloadPath = path.join(__dirname, "th-mini-app-debug-preload.cjs");
     desktopThMiniAppDebugRegistry = new DesktopThMiniAppDebugRegistry({
       preloadPath: thMiniAppDebugPreloadPath,
+      configureWebAuthnSession: configureDesktopWebAuthnSession,
       logInfo,
       logError,
     });
@@ -2097,6 +2112,7 @@ if (!ownsDesktopInstanceLock) {
       userAgent: embeddedBrowserUserAgent(),
       logInfo,
       logError,
+      configureWebAuthnSession: configureDesktopWebAuthnSession,
       onBrowserFailure: (failure) => broadcastBrowserLoadFailure(failure),
       onDownloadEvent: (event) => desktopBrowserChannelManager?.handleDownloadEvent(event),
       defaultDownloadPath: app.getPath("downloads"),

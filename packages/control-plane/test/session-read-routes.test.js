@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import Fastify from "fastify";
 import { registerSessionRoutes } from "../src/control-plane/http/session-routes.ts";
+import { setControlPlaneRequestActor } from "../src/control-plane/http/request-actor.ts";
 
 const PNG_BYTES = Buffer.from("89504e470d0a1a0a0000000d49484452", "hex");
 
@@ -40,8 +41,10 @@ function createApp(overrides = {}) {
     ...overrides.service,
   };
   const app = Fastify();
+  if (overrides.actor) app.addHook("preHandler", async (request) => setControlPlaneRequestActor(request, overrides.actor));
   registerSessionRoutes({
     app,
+    auth: { users: { store: { audit: { put: async (event) => calls.push(event) } } } },
     service,
     events: { publish: () => {} },
     appSessionAggregator: { list: async () => ({ instances: [] }) },
@@ -53,6 +56,23 @@ function createApp(overrides = {}) {
   });
   return { app, calls, service };
 }
+
+test("terminal input audit identifies the actual cloud actor without recording terminal data", async (context) => {
+  const { app, calls } = createApp({
+    actor: { type: "cloud-account", accountId: "account_shared", ownerUserId: "local_owner", deviceSessionId: "device_one" },
+    service: { appSessionTerminalInput: async () => ({ accepted: true }) },
+  });
+  context.after(() => app.close());
+  const response = await app.inject({ method: "POST", url: "/api/controlled-instances/instance_fake001/apps/sessions/appsess_fake001/terminal-input", payload: { data: "private-input" } });
+  assert.equal(response.statusCode, 200);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].action, "app-session.terminal-input");
+  assert.equal(calls[0].targetId, "appsess_fake001");
+  assert.equal(calls[0].details.instanceId, "instance_fake001");
+  assert.equal(calls[0].details.accountId, "account_shared");
+  assert.equal(calls[0].details.result, "accepted");
+  assert.doesNotMatch(JSON.stringify(calls), /private-input|local_owner/);
+});
 
 test("AI session transcript and app session logs are relayed through the instance gateway", async () => {
   const { app, calls } = createApp();

@@ -36,8 +36,19 @@ import {
   directoryAiSessionComposerMentionCapabilities,
   supportsDirectoryAiSessionBrowserTargetMentions,
   supportsDirectoryAiSessionResourceMentions,
+  projectControlPlaneDirectoryCapabilities,
+  supportsDirectoryAppSessionTerminalInput,
 } from "../src/control-plane-directory.ts";
-import { supportsAiSessionBrowserTargetMentions, supportsAiSessionResourceMentions, supportsAiSessionTerminalSnapshot } from "../src/control-plane.ts";
+import { supportsAiSessionBrowserTargetMentions, supportsAiSessionResourceMentions, supportsAiSessionTerminalSnapshot, supportsAppSessionTerminalInput } from "../src/control-plane.ts";
+
+test("v0.0.77 snapshot support never implies terminal input; directory and full capabilities agree", () => {
+  for (const value of [undefined, false, "yes", true]) {
+    const features = { aiSessionResourceMentions: true, appSessionTerminalInput: value, future: true };
+    assert.equal(supportsAiSessionTerminalSnapshot({ features }), true);
+    assert.equal(supportsAppSessionTerminalInput({ features }), value === true);
+    assert.equal(supportsDirectoryAppSessionTerminalInput(projectControlPlaneDirectoryCapabilities(features)), value === true);
+  }
+});
 
 const terminalReference = {
   kind: "terminal" as const,

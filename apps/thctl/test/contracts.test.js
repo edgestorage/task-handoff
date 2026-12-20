@@ -25,7 +25,7 @@ const DECLARED_COMMANDS = [
   "ai-session checkout", "ai-session transcript", "ai-session story-content", "ai-session story-content read",
   "app-session list",
   "app-session show", "app-session start", "app-session stop", "app-session rename", "app-session access",
-  "app-session revoke-access", "app-session restart", "app-session logs", "app-session terminal", "app-session screenshot",
+  "app-session revoke-access", "app-session restart", "app-session logs", "app-session terminal", "app-session terminal-input", "app-session screenshot",
   "app-profile list", "app-profile create",
   "app-profile rename", "app-profile set-default", "app-profile remove", "node list", "node show",
   "node rename", "node create", "node remove", "node check",

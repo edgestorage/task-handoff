@@ -187,11 +187,26 @@
         </div>
       </ScrollArea>
 
+      <FloatingDockFrame
+        v-if="appDockKey && !dockSession"
+        v-model:mode="detailMode"
+        creation
+        app-dock
+        :target-key="appDockKey"
+        :label="t('sessions.panel.newSession')"
+        :minimized-title="t('sessions.panel.newSession')"
+      >
+        <template #context>{{ t("sessions.panel.newSession") }}</template>
+        <template #default="{ focusHeader }">
+          <slot name="creation" :expanded="detailMode === 'expanded'" :expand="expandDock" :focus-header="focusHeader" />
+        </template>
+      </FloatingDockFrame>
       <Transition name="ai-board-floating-dock-fade" type="animation">
         <AiSessionFloatingDock
           ref="floatingDockEl"
           v-if="selectedCard"
           v-model:mode="detailMode"
+          :app-dock="Boolean(appDockKey)"
           :busy="aiSessionActionBusy"
           :can-interrupt="canInterrupt(selectedCard.session)"
           :can-pause-queue="canPauseQueue(selectedCard.instance)"
@@ -206,6 +221,7 @@
           :editing-label="queueComposerEdit ? t('sessions.composer.editingQueuedMessage') : goalComposerEdit ? t('sessions.composer.editingGoal') : undefined"
           :folder-name="aiBoardCardPath(selectedCard).label"
           :mention-bindings="messageMentionBindings"
+          :automatic-mention-id="automaticId"
           :mention-context="mentionContext"
           :mention-trigger="mentionTrigger"
           :command-trigger="commandTrigger"
@@ -299,7 +315,8 @@ import type { AiSessionSummary, InstanceBoardItem, InstanceWithAiSessions, NodeL
 import { supportsAiSessionAttachmentOnlyMessages, supportsAiSessionMessageMentions, supportsAiSessionQueuePause } from "@task-handoff/protocol/control-plane";
 import type { AiSessionComposerAttachment } from "../../../components/ai-session/AiSessionComposer.vue";
 import { prepareQueuedMessageEditAttachments, queuedMessageComposerAttachments, uploadAiSessionComposerAttachment } from "../../../components/ai-session/attachmentUpload";
-import { mentionMessageForBindings, type AiSessionMentionBinding } from "../../../components/ai-session/mentions";
+import { mentionMessageForBindings, type AiSessionMentionBinding, type ComposerMentionCandidate } from "../../../components/ai-session/mentions";
+import { useDockMention } from "./useDockMention";
 import { aiSessionSessionMentionContext, desktopRuntimePathAccess } from "../../../components/ai-session/useAiSessionMentions";
 import { Button } from "../../../components/ui/button";
 import AiSessionForkConfirmDialog from "../../../components/ai-session/AiSessionForkConfirmDialog.vue";
@@ -338,6 +355,7 @@ import AiSessionCard from "./AiSessionCard.vue";
 import AiSessionBoardColumnCards from "./AiSessionBoardColumnCards.vue";
 import AiSessionRenameDialog from "../../../components/ai-session/AiSessionRenameDialog.vue";
 import AiSessionFloatingDock from "./AiSessionFloatingDock.vue";
+import FloatingDockFrame from "./FloatingDockFrame.vue";
 import type { FloatingPanelMode } from "../floatingPanelMotion";
 import { initialFloatingDockMode, initialFloatingDockOnlyMode, persistFloatingDockMinimized } from "./floatingDockMode";
 import { AI_BOARD_CARD_HEIGHT, type AiBoardCard, type AiBoardColumnKey } from "./aiBoardTypes";
@@ -365,6 +383,8 @@ type AiBoardGridGroup = {
 const props = defineProps<{
   dockOnly?: boolean;
   dockSession?: { instanceId: string; sessionId: string };
+  appDockKey?: string;
+  dockMention?: ComposerMentionCandidate;
   error?: string;
   filter: string;
   approvalBusyKey?: string;
@@ -375,6 +395,7 @@ const props = defineProps<{
 }>();
 
 const emit = defineEmits<{
+  selectDockSession: [sessionId: string];
   openAiSessionApp: [instance: InstanceWithAiSessions, session?: AiSessionSummary];
   openAppSession: [instanceId: string, sessionId: string];
   openBrowserTarget: [instanceId: string, targetId: string];
@@ -397,6 +418,10 @@ const detailMode = ref<FloatingPanelMode>(
   props.dockOnly ? initialFloatingDockOnlyMode() : initialFloatingDockMode(),
 );
 watch(detailMode, (mode) => persistFloatingDockMinimized(mode === "minimized"), { flush: "sync" });
+function expandDock() {
+  detailMode.value = "expanded";
+}
+defineExpose({ expandDock });
 const selectedCardAtLatest = ref(false);
 const messageDraft = ref("");
 const messageMentionBindings = ref<AiSessionMentionBinding[]>([]);
@@ -467,10 +492,10 @@ function onStoryAssignFailed(_card: AiBoardCard, _target: StoryTarget, error: un
 
 const allCards = computed<AiBoardCard[]>(() => {
   const cards: AiBoardCard[] = [];
-  for (const root of boardSessionForest.value.roots) {
-    const instance = props.instances.find((candidate) => candidate.id === root.session.instanceId);
+  const records = props.appDockKey ? boardSessionRecords.value : boardSessionForest.value.roots.map((root) => root.session);
+  for (const session of records) {
+    const instance = props.instances.find((candidate) => candidate.id === session.instanceId);
     if (!instance) continue;
-    const session = root.session;
     const appTab = aiSessionAppTab(instance, session);
     cards.push({
       appTab: appTab || { key: "ai-sessions", label: t("sessions.title"), status: session.status, kind: "ai" },
@@ -968,6 +993,11 @@ function canPauseQueue(instance: InstanceWithAiSessions) {
 }
 
 function selectCard(key: string) {
+  if (props.appDockKey) {
+    const card = allCards.value.find((candidate) => candidate.key === key);
+    if (card) emit("selectDockSession", card.session.id);
+    return;
+  }
   if (selectedCardKey.value === key || detailMode.value === "minimized") {
     detailMode.value = "expanded";
   }
@@ -1014,7 +1044,7 @@ async function refreshBoard() {
 
 async function runSelectedSessionAction(permissionMode?: AiSessionPermissionMode) {
   const card = selectedCard.value;
-  if (!card || aiSessionActionBusy.value || (!messageDraft.value.trim() && !messageAttachments.value.length && !canInterrupt(card.session))) {
+  if (!card || aiSessionActionBusy.value || (!hasUserText.value && !messageAttachments.value.length && !canInterrupt(card.session))) {
     return;
   }
   if (queueComposerEdit.value) {
@@ -1025,7 +1055,7 @@ async function runSelectedSessionAction(permissionMode?: AiSessionPermissionMode
     await saveSelectedGoal();
     return;
   }
-  if (messageDraft.value.trim() || messageAttachments.value.length) {
+  if (hasUserText.value || messageAttachments.value.length) {
     await sendSelectedSessionMessage(permissionMode);
     return;
   }
@@ -1076,23 +1106,23 @@ async function uploadMessageAttachments(instanceId: string, sessionId: string) {
   }));
 }
 
-async function sendSelectedSessionMessage(permissionMode?: AiSessionPermissionMode) {
+async function sendSelectedSessionMessage(permissionMode?: AiSessionPermissionMode, mode?: "steer") {
   const card = selectedCard.value;
-  const message = messageDraft.value.trim();
-  if (!card || (!message && !messageAttachments.value.length) || aiSessionActionBusy.value) {
+  if (!card || (!hasUserText.value && !messageAttachments.value.length) || aiSessionActionBusy.value) {
     return;
   }
+  const { message, references, mentions } = mentionMessageForBindings(messageDraft.value, messageMentionBindings.value);
   aiSessionActionBusy.value = true;
   try {
     const attachments = await uploadMessageAttachments(card.instance.id, card.session.id);
-    const { references, mentions } = mentionMessageForBindings(messageDraft.value, messageMentionBindings.value);
-    await sendAiSessionMessage(card.instance.id, card.session.id, aiSessionMessageText(message, supportsAiSessionAttachmentOnlyMessages(card.instance.capabilities)), undefined, attachments, references, permissionMode, supportsAiSessionMessageMentions(card.instance.capabilities) ? mentions : undefined);
+    await sendAiSessionMessage(card.instance.id, card.session.id, aiSessionMessageText(message, supportsAiSessionAttachmentOnlyMessages(card.instance.capabilities)), mode, attachments, references, permissionMode, supportsAiSessionMessageMentions(card.instance.capabilities) ? mentions : undefined);
     clearAiSessionDraft(card.session.id);
-    messageDraft.value = "";
-    messageMentionBindings.value = [];
-    messageAttachments.value = [];
+    if (selectedCard.value?.key === card.key) {
+      resetMessageDraft();
+      messageAttachments.value = [];
+    }
   } catch (error) {
-    showControlPlaneToast(translateApiError(error, t, t("sessions.panel.sendFailed")), "error");
+    showControlPlaneToast(translateApiError(error, t, t(mode === "steer" ? "sessions.panel.steerFailed" : "sessions.panel.sendFailed")), "error");
   } finally {
     aiSessionActionBusy.value = false;
     floatingDockEl.value?.focusComposer();
@@ -1104,8 +1134,7 @@ async function executeSelectedSessionCommand(input: AiSessionCommandInput) {
   if (!card || aiSessionActionBusy.value) return;
   if (input.command === "rename" && !input.argument) {
     clearAiSessionDraft(card.session.id);
-    messageDraft.value = "";
-    messageMentionBindings.value = [];
+    resetMessageDraft();
     if (card.session.actions?.rename === true) renameSessionTarget.value = card;
     return;
   }
@@ -1113,8 +1142,7 @@ async function executeSelectedSessionCommand(input: AiSessionCommandInput) {
   try {
     const result = await executeAiSessionCommand(card.instance.id, card.session.id, input);
     clearAiSessionDraft(card.session.id);
-    messageDraft.value = "";
-    messageMentionBindings.value = [];
+    if (selectedCard.value?.key === card.key) resetMessageDraft();
     if (input.command === "goal" && !input.argument) showControlPlaneToast(result.value || t("sessions.panel.noGoal"), "info");
   } catch (error) {
     showControlPlaneToast(translateApiError(error, t, t("sessions.panel.commandFailed")), "error");
@@ -1123,31 +1151,13 @@ async function executeSelectedSessionCommand(input: AiSessionCommandInput) {
   }
 }
 
-async function steerMessageDraft() {
-  const card = selectedCard.value;
-  const message = messageDraft.value.trim();
-  if (!card || (!message && !messageAttachments.value.length) || aiSessionActionBusy.value) {
-    return;
-  }
-  aiSessionActionBusy.value = true;
-  try {
-    const attachments = await uploadMessageAttachments(card.instance.id, card.session.id);
-    const { references, mentions } = mentionMessageForBindings(messageDraft.value, messageMentionBindings.value);
-    await sendAiSessionMessage(card.instance.id, card.session.id, aiSessionMessageText(message, supportsAiSessionAttachmentOnlyMessages(card.instance.capabilities)), "steer", attachments, references, undefined, supportsAiSessionMessageMentions(card.instance.capabilities) ? mentions : undefined);
-    clearAiSessionDraft(card.session.id);
-    messageDraft.value = "";
-    messageMentionBindings.value = [];
-    messageAttachments.value = [];
-  } catch (error) {
-    showControlPlaneToast(translateApiError(error, t, t("sessions.panel.steerFailed")), "error");
-  } finally {
-    aiSessionActionBusy.value = false;
-  }
+function steerMessageDraft() {
+  return sendSelectedSessionMessage(undefined, "steer");
 }
 
 async function interruptSelectedSession() {
   const card = selectedCard.value;
-  if (!card || !canInterrupt(card.session) || aiSessionActionBusy.value || messageDraft.value.trim() || messageAttachments.value.length) {
+  if (!card || !canInterrupt(card.session) || aiSessionActionBusy.value || hasUserText.value || messageAttachments.value.length) {
     return;
   }
   aiSessionActionBusy.value = true;
@@ -1423,6 +1433,7 @@ watch(() => props.instances, (instances) => {
 });
 
 watch(visibleColumnKeysSignature, () => {
+  if (props.dockOnly) return;
   const card = selectedCard.value;
   if (card && !visibleColumnKeys.value.has(cardColumnKey(card))) {
     clearSelectedCard();
@@ -1439,6 +1450,15 @@ watch(() => selectedCard.value?.session.id, (sessionId) => {
   messageMentionBindings.value = draft.bindings;
   if (sessionId && !props.dockOnly) void nextTick(() => floatingDockEl.value?.focusComposer());
 }, { immediate: true });
+
+const { automaticId, userDraft, hasUserText, reset: resetMessageDraft } = useDockMention({
+  value: messageDraft,
+  bindings: messageMentionBindings,
+  candidate: () => props.dockOnly && selectedCard.value?.key === dockSessionKey.value ? props.dockMention : undefined,
+  context: () => mentionContext.value,
+  trigger: () => mentionTrigger.value,
+  editing: () => Boolean(queueComposerEdit.value || goalComposerEdit.value),
+});
 
 watch(
   () => {
@@ -1475,9 +1495,9 @@ watch(() => ({
   });
 }, { immediate: true });
 
-watch([() => selectedCard.value?.session.id, messageDraft, messageMentionBindings], ([sessionId, draft, bindings]) => {
+watch([() => selectedCard.value?.session.id, userDraft], ([sessionId, draft]) => {
   if (sessionId && !queueComposerEdit.value && !goalComposerEdit.value) {
-    persistAiSessionDraftPayload(sessionId, draft, bindings);
+    persistAiSessionDraftPayload(sessionId, draft.value, draft.bindings);
   }
 }, { deep: true });
 </script>

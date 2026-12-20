@@ -262,6 +262,7 @@ import {
   APP_SESSION_DELTA_RETENTION_MS,
   AppSessionDeltaResponseSchema,
   AppSessionEventType,
+  AppTerminalInputSchema,
   AppSessionRecordSchema,
   activeAppSessionsSnapshotFromRecords,
   appSessionsSnapshotFromRecords,
@@ -4720,6 +4721,21 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
       const code = error && typeof error === "object" && "code" in error ? String(error.code) : "APP_TERMINAL_SNAPSHOT_FAILED";
       const statusCode = code === "APP_SESSION_NOT_FOUND" ? 404 : code === "APP_TERMINAL_SNAPSHOT_UNAVAILABLE" ? 409 : 400;
       return reply.code(statusCode).send({ error: { code, message: error instanceof Error ? error.message : String(error) } });
+    }
+  });
+
+  app.post<{ Params: { id: string } }>("/api/apps/sessions/:id/terminal-input", async (request, reply) => {
+    const input = AppTerminalInputSchema.safeParse(request.body);
+    if (!input.success) return reply.code(400).send({ error: { code: "APP_TERMINAL_INPUT_INVALID", message: "Invalid terminal input." } });
+    try {
+      appRuntime.terminalInput(request.params.id, input.data.data);
+      return { data: { accepted: true } };
+    } catch (error) {
+      const code = error && typeof error === "object" && "code" in error ? error.code : undefined;
+      if (code === "APP_SESSION_NOT_FOUND" || code === "APP_TERMINAL_INPUT_UNAVAILABLE") {
+        return reply.code(code === "APP_SESSION_NOT_FOUND" ? 404 : 409).send({ error: { code, message: error instanceof Error ? error.message : "Terminal unavailable." } });
+      }
+      return reply.code(500).send({ error: { code: "APP_TERMINAL_INPUT_FAILED", message: "Terminal write failed." } });
     }
   });
 

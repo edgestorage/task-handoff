@@ -6,6 +6,9 @@ import {
   AppSessionLogsSchema,
   AppSessionRecordSchema,
   AppSessionsSnapshotSchema,
+  AppTerminalInputSchema,
+  AppTerminalInputResultSchema,
+  type AppTerminalInput,
 } from "@task-handoff/protocol/app-sessions";
 import { AiSessionTerminalSnapshotQuerySchema, AiSessionTerminalSnapshotSchema } from "@task-handoff/protocol/ai-sessions";
 import type { ControlPlaneClientTransport } from "./transport.ts";
@@ -98,6 +101,13 @@ export function createControlPlaneAppSessionsApi(transport: ControlPlaneClientTr
         `/api/controlled-instances/${encodeURIComponent(instanceId)}/apps/sessions/${encodeURIComponent(sessionId)}/logs${query}`,
         AppSessionLogsSchema,
         { signal },
+      );
+    },
+    terminalInput(instanceId: string, sessionId: string, input: AppTerminalInput, signal?: AbortSignal) {
+      return requestData(
+        `/api/controlled-instances/${encodeURIComponent(instanceId)}/apps/sessions/${encodeURIComponent(sessionId)}/terminal-input`,
+        AppTerminalInputResultSchema,
+        { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(AppTerminalInputSchema.parse(input)), signal },
       );
     },
     terminalSnapshot(instanceId: string, sessionId: string, tail?: number, signal?: AbortSignal) {

@@ -37,7 +37,8 @@ test("command parsing is disabled for non-Codex sessions", () => {
 });
 
 test("the composer plus button opens the same command menu as the command trigger", () => {
-  assert.match(composer, /function openCommandMenu\(\)[\s\S]*replaceRange\(0, props\.modelValue\.length, trigger\)[\s\S]*commandOpen\.value = true/);
+  assert.match(composer, /function openCommandMenu\(\)[\s\S]*replaceRange\(props\.modelValue\.length, props\.modelValue\.length, trigger\)[\s\S]*commandOpen\.value = true/);
+  assert.match(composer, /parseAiSessionCommand\(userText\.value, commandTrigger\.value/);
   assert.match(composer, /:aria-label="t\('sessions\.composer\.openCommands'\)"[\s\S]*@click="openCommandMenu"/);
   assert.doesNotMatch(composer, /add-context/);
 });

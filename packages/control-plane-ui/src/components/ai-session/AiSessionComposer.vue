@@ -17,7 +17,7 @@ import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger } 
 import { Popover, PopoverContent } from "../ui/popover";
 import { ScrollArea } from "../ui/scroll-area";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "../ui/tooltip";
-import { insertMentionCandidate, mentionCandidateKey, mentionTokenAt, replaceMentionToken, type AiSessionMentionBinding, type ComposerMentionCandidate } from "./mentions";
+import { insertMentionCandidate, mentionCandidateKey, mentionTokenAt, replaceMentionToken, withoutAutomaticMention, type AiSessionMentionBinding, type ComposerMentionCandidate } from "./mentions";
 import { parseAiSessionCommand } from "@task-handoff/control-plane-client";
 import { commandTokenAt } from "@task-handoff/control-plane-client";
 import {
@@ -71,6 +71,7 @@ const props = defineProps<{
   canInterrupt?: boolean;
   placeholder?: string;
   mentionBindings?: AiSessionMentionBinding[];
+  automaticMentionId?: string;
   mentionContext?: AiSessionMentionContext;
   maxFileAttachmentBytes?: number;
   mentionTrigger?: string;
@@ -161,6 +162,8 @@ const [DefineTriggers, TriggerItems] = createReusableTemplate();
 const [DefineModels, ModelMenu] = createReusableTemplate();
 const attachments = computed(() => props.attachments || []);
 const mentionBindings = computed(() => props.mentionBindings || []);
+const automaticMention = computed(() => mentionBindings.value.find((binding) => binding.id === props.automaticMentionId));
+const userText = computed(() => withoutAutomaticMention(props.modelValue, mentionBindings.value, props.automaticMentionId).value);
 const mentionTrigger = computed(() => props.mentionTrigger || "@");
 const commandTrigger = computed(() => props.commandTrigger || "/");
 const mentions = useAiSessionMentions(() => props.mentionContext, t);
@@ -195,6 +198,7 @@ const hoverMentionEntry = computed(() => mentionListEntries.value.find((entry) =
 const hoverMentionVisible = computed(() => Boolean(
   inputFocused.value
   && hoverMentionCandidate.value
+  && hoverMentionCandidate.value.path !== automaticMention.value?.reference.path
   && !props.busy
   && !overlayOpen.value
   && composerHoverMentionSupported(hoverMentionCandidate.value, props.mentionContext),
@@ -358,7 +362,7 @@ const overlayListHeight = computed(() => {
     height + 30 + group.candidates.length * 36 + group.diagnostics.length * 40
   ), 0);
 });
-const hasDraft = computed(() => props.modelValue.trim().length > 0 || attachments.value.length > 0);
+const hasDraft = computed(() => userText.value.trim().length > 0 || attachments.value.length > 0);
 const actionKind = computed(() => editing.value || props.submitKind === "save" ? "save" : hasDraft.value || !props.canInterrupt ? "send" : "stop");
 const canRun = computed(() => !props.disabled && (editing.value ? props.modelValue.trim().length > 0 : hasDraft.value || (!props.busy && props.canInterrupt)));
 const canSteer = computed(() => !editing.value && props.sessionBusy && hasDraft.value);
@@ -380,7 +384,7 @@ const actionTitle = computed(() => {
 const commandLauncherDisabled = computed(() => Boolean(
   editing.value
   || props.busy
-  || props.modelValue.length
+  || userText.value.length
   || (!providerCommandsEnabled.value && !localActions.value.length)
 ));
 const permissionProvider = computed(() => props.provider || props.mentionContext?.provider);
@@ -938,13 +942,13 @@ function handleDrop(event: DragEvent) {
 function submit() {
   if (props.submitHidden) return;
   if (!props.busy && canRun.value) {
-    const localCommand = editing.value ? undefined : parseComposerLocalCommand(props.modelValue, commandTrigger.value, localActions.value);
+    const localCommand = editing.value ? undefined : parseComposerLocalCommand(userText.value, commandTrigger.value, localActions.value);
     if (localCommand) {
       emit("localCommand", localCommand);
       retainFocusAfterAction();
       return;
     }
-    const command = editing.value ? undefined : parseAiSessionCommand(props.modelValue, commandTrigger.value, props.mentionContext?.provider);
+    const command = editing.value ? undefined : parseAiSessionCommand(userText.value, commandTrigger.value, props.mentionContext?.provider);
     if (command) {
       emit("command", command);
     } else {
@@ -957,6 +961,15 @@ function submit() {
 function handleInputKeydown(event: KeyboardEvent) {
   if (props.busy) return;
   if (event.isComposing) return;
+  const automatic = automaticMention.value;
+  if (automatic && event.key === "Backspace" && !event.altKey && !event.ctrlKey && !event.metaKey) {
+    const cursor = inputEl.value?.read()?.cursor;
+    if (cursor === automatic.end || (cursor === automatic.end + 1 && props.modelValue[automatic.end] === " ")) {
+      event.preventDefault();
+      inputEl.value?.replaceRange(automatic.start, cursor, "");
+      return;
+    }
+  }
   if (
     event.key === "Enter"
     && event.ctrlKey
@@ -1115,7 +1128,8 @@ function updateOverlayMenu({ value, cursor, bindings }: ReturnType<typeof compos
     commandOpen.value = false;
     return;
   }
-  const commandToken = commandTokenAt(value, cursor, commandTrigger.value);
+  const commandText = withoutAutomaticMention(value, bindings, props.automaticMentionId).value;
+  const commandToken = commandTokenAt(commandText, cursor - (value.length - commandText.length), commandTrigger.value);
   if (commandToken && (providerCommandsEnabled.value || localActions.value.length > 0)) {
     mentions.close();
     if (!commandOpen.value || commandQuery.value !== commandToken.query) activeCommandIndex.value = 0;
@@ -1136,7 +1150,7 @@ function updateOverlayMenu({ value, cursor, bindings }: ReturnType<typeof compos
 function openCommandMenu() {
   if (commandLauncherDisabled.value) return;
   const trigger = commandTrigger.value;
-  inputEl.value?.replaceRange(0, props.modelValue.length, trigger);
+  inputEl.value?.replaceRange(props.modelValue.length, props.modelValue.length, trigger);
   mentions.close();
   commandOpen.value = true;
   commandQuery.value = "";
@@ -1673,6 +1687,7 @@ watch(() => props.busy, (busy) => {
             </button>
           </DropdownMenuTrigger>
           <DropdownMenuContent class="ai-session-composer-options" side="top" align="end" :side-offset="8" :collision-padding="12">
+            <slot name="options" />
             <DropdownMenuSub v-if="!editingLabel && sessionTriggers">
               <DropdownMenuSubTrigger>
                 <Zap />

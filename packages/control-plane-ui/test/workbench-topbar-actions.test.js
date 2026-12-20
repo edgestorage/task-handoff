@@ -4,6 +4,20 @@ import test from "node:test";
 
 const source = async (path) => fs.readFile(new URL(`../src/${path}`, import.meta.url), "utf8");
 
+test("Home restores the minimized App dock before the session tools in both window layouts", async () => {
+  const [preview, frame, minimizer, styles] = await Promise.all([
+    source("apps/control-plane/instance-detail/SessionPreview.vue"),
+    source("apps/control-plane/ai-board/FloatingDockFrame.vue"),
+    source("apps/control-plane/FloatingPanelMinimizer.vue"),
+    source("apps/control-plane/instance-detail/SessionPreview.css"),
+  ]);
+  assert.match(preview, /<div class="session-preview-tools">\s*<div id="session-preview-floating-panel-actions" class="contents" \/>\s*<RepositoryEnvironment/);
+  assert.match(frame, /:target="appDock \? '#session-preview-floating-panel-actions' : '#workbench-floating-panel-actions'"/);
+  assert.match(minimizer, /<Teleport :to="target">/);
+  assert.match(minimizer, /!tabs \|\| tabs\.classList\.contains\("split"\)/);
+  assert.match(styles, /\.session-preview-toolbar\.split:has\(#session-preview-floating-panel-actions > \*\)/);
+});
+
 test("update and floating panel share one trailing divider and a fixed flight target during width transitions", async () => {
   const [workbench, styles, minimizer] = await Promise.all([
     source("apps/control-plane/ControlPlaneWorkbench.vue"),

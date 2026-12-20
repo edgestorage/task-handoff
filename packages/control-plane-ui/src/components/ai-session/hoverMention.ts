@@ -15,6 +15,7 @@ import {
 import { supportsAiSessionMentionReferenceKind } from "@task-handoff/protocol/ai-session-provider-capabilities";
 import { normalizeAppSessionStatus } from "@task-handoff/protocol/app-sessions";
 import type { AiSessionSummary, InstanceWithAiSessions } from "../../api/types";
+import type { SessionTab } from "../../apps/control-plane/useInstanceSessions";
 import type { AiSessionMentionContext } from "./useAiSessionMentions";
 
 export type ComposerHoverMentionController = {
@@ -219,6 +220,19 @@ export function searchAiSessionMentionCandidates(
     || Number(right.currentInstance) - Number(left.currentInstance)
     || left.candidate.path.localeCompare(right.candidate.path)
   )).slice(0, search ? AI_SESSION_RESOURCE_MENTION_MAX_CANDIDATES : 5).map(({ candidate }) => candidate);
+}
+
+export function terminalTabMentionCandidate(instanceId: string, tab: SessionTab | undefined) {
+  if (tab?.kind !== "terminal") return undefined;
+  return terminalHoverMentionCandidate({
+    instanceId,
+    sessionId: typeof tab.source?.id === "string" ? tab.source.id : tab.key,
+    appId: typeof tab.source?.appId === "string" ? tab.source.appId : tab.label,
+    label: tab.label,
+    title: tab.title,
+    status: tab.status,
+    source: tab.source,
+  });
 }
 
 export function terminalHoverMentionCandidate(input: {

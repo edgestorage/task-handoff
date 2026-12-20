@@ -45,6 +45,20 @@ test("creation composer opens session mentions without a materialized workspace 
     }] } }],
   };
   const creation = aiSessionCreationMentionContext(input);
+  const dockInput = {
+    ...input,
+    capabilities: { features: {
+      ...input.capabilities.features, aiSessionBrowserTargetMentions: true,
+      aiSessionProviders: [{ ...provider, mentions: {
+        terminal: true, browserTabs: true, references: { terminal: true, browserTabs: true },
+      } }],
+    } },
+  };
+  assert.equal(aiSessionCreationMentionContext(dockInput), undefined);
+  const dock = aiSessionCreationMentionContext({ ...dockInput, includeAppResources: true });
+  assert.equal(dock.mentions.references.terminal, true);
+  assert.equal(dock.mentions.references.browserTabs, true);
+  assert.equal(aiSessionCreationMentionContext({ ...input, includeAppResources: true }).mentions.references.terminal, false);
   assert.equal(creation?.mentions.aiSessions, true);
   assert.equal(creation.mentions.files, false);
   assert.equal(aiSessionCreationMentionContext({ ...input, includeAiSessions: false }), undefined);

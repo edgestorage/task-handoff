@@ -39,3 +39,12 @@ test("session app launcher exposes the file manager action for the active worksp
   assert.match(preview, /function openFileManager\(target: RepositoryWorkspaceTabTarget \| undefined\)[\s\S]*?emit\("update:appLaunchMenuOpen", false\);[\s\S]*?emit\("openRepositoryWorkspace", target\);/);
   assert.match(preview, /fileManagerTarget: fileManagerTargetForActiveSession\(activeSession, selectedAiSessionSummary\.value\)/);
 });
+
+test("instance panes and Story cache only open file managers by their tab identities", async () => {
+  const preview = await readFile(previewUrl, "utf8");
+  const sidebar = await readFile(new URL("../story/StoryResourceSidebar.vue", previewUrl), "utf8");
+  assert.match(preview, /<FileManagerTabCache :key="instance.id" :workspace-keys="pane.workspaceKeys" :active-key="pane.session\?\.key">\s*<SessionPaneContent/);
+  assert.match(preview, /tabs\.filter\(\(tab\) => tab.kind === "repository" && tab.source\?\.page === "workspace"\)\.map\(\(tab\) => tab.key\)/);
+  assert.match(sidebar, /<FileManagerTabCache :workspace-keys="workspaceKeys" :active-key="activeKey">[\s\S]*?<SessionPaneContent[\s\S]*?<\/FileManagerTabCache>/);
+  assert.match(sidebar, /resource.kind === "repository" && resource.page === "files"\)\.map\(storyResourceKey\)/);
+});

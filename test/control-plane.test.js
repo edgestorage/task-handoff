@@ -749,6 +749,7 @@ test("app inventory protocol ignores unknown fields and discards stored legacy a
     // Compatibility for v0.0.66: stored instances without inline or resource mention support normalize them to unsupported.
     aiSessionMessageMentions: false,
     aiSessionResourceMentions: false,
+    appSessionTerminalInput: false,
     aiSessionTimeline: { sessionReadAgents: [], turnReadAgents: [], liveItemAgents: [], toolActivityAgents: [] },
     aiSessionConversationAttachments: { metadataAgents: [], contentAgents: [], uploadAgents: [], retentionSettings: false, fileSizeLimitSettings: false },
     aiSessionProviders: [],
@@ -2978,6 +2979,13 @@ test("control plane mutation route policies never degrade privileged operations 
   assert.equal(proxiedTerminalSnapshot.action, "read");
   assert.equal(proxiedTerminalSnapshot.resource.type, "app-session");
   assert.equal(proxiedTerminalSnapshot.resource.instanceId, "instance-1");
+  for (const path of ["/api/controlled-instances/:id/apps/sessions/:sessionId/terminal-input", "/instances/instance-1/api/apps/sessions/session-1/terminal-input"]) {
+    const input = routeAuthorization("POST", path);
+    assert.equal(input.action, "interactive-access");
+    assert.equal(input.resource.type, "app-session");
+    assert.equal(can({ ...viewer, permissionIds: ["app-sessions:read"] }, input.action, input.resource), false);
+    assert.equal(can({ ...operator, permissionIds: ["app-sessions:interactive"] }, input.action, input.resource), true);
+  }
 
   const triggerTemplateUpdate = routeAuthorization("PUT", "/api/triggers/:configHash");
   assert.equal(triggerTemplateUpdate.resource.type, "trigger-template");
@@ -21151,6 +21159,9 @@ test("control plane aggregates ai session pending routes and proxies ai session 
           }],
         } }), { status: 200, headers: { "content-type": "application/json" } });
       }
+      if (body?.path === "/api/apps/sessions/app_waiting/terminal-input" && body.method === "POST") {
+        return Response.json({ data: { accepted: true, future: true } });
+      }
       if (body?.path === "/api/apps/sessions/app_waiting/terminal-snapshot?tail=2" && body.method === "GET") {
         return new Response(JSON.stringify({ data: {
           instanceId: instance.id,
@@ -21321,6 +21332,7 @@ test("control plane aggregates ai session pending routes and proxies ai session 
       connectionStatus: "online",
       capabilities: { features: {
         aiSessionResourceMentions: true,
+        appSessionTerminalInput: true,
         aiSessionTimeline: {
           sessionReadAgents: ["codex"],
           turnReadAgents: ["codex"],
@@ -21411,6 +21423,21 @@ test("control plane aggregates ai session pending routes and proxies ai session 
     instanceReadsBeforeAiActions,
   );
   const snapshotCapableInstance = mock.instances.get(created.body.data.id);
+  const inputPath = `/api/controlled-instances/${created.body.data.id}/apps/sessions/app_waiting/terminal-input`;
+  const inputForwards = () => requests.filter((request) => request.body.path.endsWith("/terminal-input"));
+  const invalidInput = await json(app, "POST", inputPath, { data: "" });
+  assert.equal(invalidInput.statusCode, 400);
+  assert.equal(invalidInput.body.error.code, "APP_TERMINAL_INPUT_INVALID");
+  const input = await json(app, "POST", inputPath, { data: " hello\r", future: true });
+  assert.equal(input.statusCode, 200, JSON.stringify(input.body));
+  assert.deepEqual(input.body.data, { accepted: true });
+  assert.deepEqual(inputForwards().map(({ body }) => JSON.parse(body.body)), [{ data: " hello\r" }]);
+  mock.instances.set(created.body.data.id, { ...snapshotCapableInstance, capabilities: { features: { aiSessionResourceMentions: true } } });
+  await json(app, "GET", `/api/controlled-instances/${created.body.data.id}`);
+  const unsupportedInput = await json(app, "POST", inputPath, { data: "hello" });
+  assert.equal(unsupportedInput.statusCode, 409);
+  assert.equal(unsupportedInput.body.error.code, "APP_TERMINAL_INPUT_UNSUPPORTED");
+  assert.equal(inputForwards().length, 1);
   mock.instances.set(created.body.data.id, { ...snapshotCapableInstance, capabilities: { features: {} } });
   await json(app, "GET", `/api/controlled-instances/${created.body.data.id}`);
   const unsupportedTerminal = await json(app, "GET", `/api/controlled-instances/${created.body.data.id}/apps/sessions/app_waiting/terminal-snapshot`);

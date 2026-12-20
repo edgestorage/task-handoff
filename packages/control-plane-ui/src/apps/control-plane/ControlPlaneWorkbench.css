@@ -8,8 +8,6 @@
   color: var(--text);
 }
 
-.action-inbox-preview-line { display: block; max-width: 280px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-
 .control-plane-shell[data-header-density="normal"] {
   --control-plane-titlebar-height: 56px;
 }
@@ -493,6 +491,16 @@
   --macos-native-window-control-width: var(--native-titlebar-controls-left-width);
   width: var(--macos-native-window-control-width);
   flex: 0 0 var(--macos-native-window-control-width);
+}
+
+.control-plane-topbar .topbar-left > .macos-native-window-control-space + .ai-session-list-toggle,
+.control-plane-topbar .topbar-left > .macos-native-window-control-space + .story-sidebar-toggle {
+  margin-left: -8px;
+}
+
+.control-plane-topbar .topbar-left > .ai-session-list-toggle,
+.control-plane-topbar .topbar-left > .story-sidebar-toggle {
+  margin-right: 4px;
 }
 
 .window-control {
@@ -1245,7 +1253,7 @@
   margin-right: 12px;
 }
 
-#workbench-floating-panel-actions :deep(.control-plane-icon-button.inline-flex),
+.control-plane-shell :deep(.floating-panel-restore.control-plane-icon-button.inline-flex),
 .control-plane-actions .control-plane-icon-button.inline-flex,
 .simple-window-titlebar-actions .control-plane-icon-button.inline-flex {
   position: relative;
@@ -1261,14 +1269,14 @@
   transition: background-color 0.15s ease, color 0.15s ease;
 }
 
-#workbench-floating-panel-actions :deep(.control-plane-icon-button.inline-flex:not(.active):hover),
+.control-plane-shell :deep(.floating-panel-restore.control-plane-icon-button.inline-flex:not(.active):hover),
 .control-plane-actions .control-plane-icon-button.inline-flex:not(.active):hover,
 .simple-window-titlebar-actions .control-plane-icon-button.inline-flex:not(.active):hover {
   background: var(--surface-hover);
   color: hsl(var(--accent-foreground));
 }
 
-#workbench-floating-panel-actions :deep(.control-plane-icon-button.inline-flex:focus-visible),
+.control-plane-shell :deep(.floating-panel-restore.control-plane-icon-button.inline-flex:focus-visible),
 .control-plane-actions .control-plane-icon-button.inline-flex:focus-visible,
 .simple-window-titlebar-actions .control-plane-icon-button.inline-flex:focus-visible {
   outline: var(--focus-ring-width) solid var(--focus-ring-color);
@@ -1289,27 +1297,6 @@
 .simple-window-titlebar-actions .story-resource-toggle.active {
   background: var(--surface-active);
   color: var(--workbench-view-selection-fg, hsl(var(--accent-foreground)));
-}
-
-.control-plane-actions .action-inbox-trigger-empty.inline-flex {
-  color: var(--text-muted);
-  opacity: 0.55;
-}
-
-.action-inbox-trigger-count {
-  position: absolute;
-  top: -3px;
-  right: -3px;
-  min-width: 15px;
-  height: 15px;
-  padding: 0 4px;
-  border-radius: 999px;
-  background: var(--status-warning-bg);
-  color: var(--text-strong);
-  font-size: 10px;
-  font-weight: 500;
-  line-height: 15px;
-  text-align: center;
 }
 
 .story-resource-toggle-divider {

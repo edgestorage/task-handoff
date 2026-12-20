@@ -101,6 +101,8 @@ test("Terminal dispatch context is bounded metadata with the exact thctl command
   assert.match(context, /- updatedAt: 2026-12-03T00:00:00\.000Z/);
   assert.match(context, /- reference: terminal:\/\/ins_terminal_dispatch\/app_terminal_1/);
   assert.match(context, /- read: thctl app-session terminal ins_terminal_dispatch app_terminal_1 --tail 200$/m);
+  assert.match(context, /terminal-input ins_terminal_dispatch app_terminal_1 --text <text> --enter --yes/);
+  assert.match(context, /terminal-input ins_terminal_dispatch app_terminal_1 --key <key> --yes/);
   assert.doesNotMatch(context, /screen snapshot|stdout|stderr/i);
   assert.ok(context.length <= AI_SESSION_TERMINAL_DISPATCH_CONTEXT_MAX_LENGTH);
   assert.ok(context.split("\n").length < 20);

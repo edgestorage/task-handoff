@@ -6,6 +6,7 @@ const {
   desktopTitleBarOptions,
   desktopWindowBackgroundColor,
   desktopWindowChromeMode,
+  keepMacOSWindowControlsAnchored,
   mainWindowChromeMetrics,
   windowsTitleBarOverlayOptions,
 } = require("../src/window-chrome.cjs");
@@ -28,6 +29,42 @@ test("compact density repositions macOS traffic lights", () => {
   }, { density: "compact", platform: "darwin" });
   assert.equal(metrics.height, 44);
   assert.deepEqual(positions, [{ x: 16, y: 15 }]);
+});
+
+test("macOS re-applies the configured traffic light position after window resizes", () => {
+  const listeners = new Map();
+  const positions = [];
+  const targetWindow = {
+    on: (event, listener) => listeners.set(event, listener),
+    isDestroyed: () => false,
+    isFullScreen: () => false,
+    getWindowButtonPosition: () => ({ x: 16, y: 15 }),
+    setWindowButtonPosition: (position) => positions.push(position),
+  };
+  keepMacOSWindowControlsAnchored(targetWindow, "darwin");
+  listeners.get("resize")();
+  assert.deepEqual(positions, [{ x: 16, y: 15 }]);
+});
+
+test("macOS resize anchoring skips fullscreen windows and non-macOS platforms", () => {
+  const listeners = new Map();
+  const positions = [];
+  const targetWindow = {
+    on: (event, listener) => listeners.set(event, listener),
+    isDestroyed: () => false,
+    isFullScreen: () => true,
+    getWindowButtonPosition: () => ({ x: 16, y: 15 }),
+    setWindowButtonPosition: (position) => positions.push(position),
+  };
+  keepMacOSWindowControlsAnchored(targetWindow, "darwin");
+  listeners.get("resize")();
+  assert.deepEqual(positions, []);
+
+  const windowsListeners = new Map();
+  keepMacOSWindowControlsAnchored({
+    on: (event, listener) => windowsListeners.set(event, listener),
+  }, "win32");
+  assert.equal(windowsListeners.size, 0);
 });
 
 test("compact density resizes Windows native caption controls", () => {

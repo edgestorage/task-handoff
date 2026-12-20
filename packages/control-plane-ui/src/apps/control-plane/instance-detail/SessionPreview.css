@@ -43,8 +43,12 @@
 .session-preview-primary-tools.split .session-preview-selector[data-pane="right"] {
   grid-column: 2;
   grid-row: 1;
-  padding-right: 116px;
+  padding-right: calc(116px + var(--session-dock-reserve, 0px));
   padding-left: 8px;
+}
+
+.session-preview-toolbar.split:has(#session-preview-floating-panel-actions > *) {
+  --session-dock-reserve: 38px;
 }
 
 .session-preview-primary-tools.split .session-preview-selector .app-launcher,

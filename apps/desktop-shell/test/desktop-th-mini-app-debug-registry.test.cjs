@@ -257,6 +257,37 @@ test("guest destruction detaches the debugger and removes the opaque target", as
   assert.equal(harness.registry.surfaceForPartition(harness.host, harness.prepared.partition), undefined);
 });
 
+test("debug surface configures webauthn account selection on its isolated session", () => {
+  const configured = [];
+  const cleanup = [];
+  const registry = new DesktopThMiniAppDebugRegistry({
+    sessionApi: {
+      fromPartition(partition) {
+        return { id: `session_${partition}`, partition };
+      },
+    },
+    configureWebAuthnSession(guestSession) {
+      configured.push(guestSession);
+      return () => cleanup.push(guestSession);
+    },
+    logInfo() {},
+    logError() {},
+  });
+  const host = fakeHost();
+  const prepared = registry.prepareSurface({
+    host,
+    instanceId: "instance_1",
+    appId: "th_mini_app_1",
+    entryDocumentUrl: "https://control-plane.example.com/th-mini-apps/th_mini_app_1/entry",
+  });
+  assert.equal(prepared.ok, true);
+  assert.equal(configured.length, 1);
+  assert.equal(configured[0].partition, prepared.partition);
+  assert.deepEqual(cleanup, []);
+  assert.deepEqual(registry.releaseSurface(prepared.surfaceRef), { ok: true });
+  assert.deepEqual(cleanup, [configured[0]]);
+});
+
 test("oversized host messages revoke the target instead of being parsed", async () => {
   const harness = await registerSurface();
   harness.socket.emit("message", Buffer.alloc(2 * 1024 * 1024 + 1, 0x20));

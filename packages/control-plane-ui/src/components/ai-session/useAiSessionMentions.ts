@@ -81,6 +81,7 @@ export function aiSessionCreationMentionContext(input: {
   capabilities: unknown;
   instances: readonly InstanceWithAiSessions[];
   includeAiSessions: boolean;
+  includeAppResources?: boolean;
   cwdFolderId?: string;
   workspaceSelection?: AiSessionWorkspaceSelection;
   runtimeType?: "docker" | "kubernetes" | "local" | "wsl";
@@ -90,16 +91,18 @@ export function aiSessionCreationMentionContext(input: {
   const providerMentions = directoryAiSessionComposerMentionCapabilities(features, input.provider);
   const workspaceFiles = Boolean(input.cwd) && supportsAiSessionCreationMentions(input.capabilities);
   const aiSessions = input.includeAiSessions && providerMentions.aiSessions;
+  const terminal = Boolean(input.includeAppResources && providerMentions.terminal);
+  const browserTabs = Boolean(input.includeAppResources && providerMentions.browserTabs);
   const mentions = {
     files: workspaceFiles && providerMentions.files,
     directories: workspaceFiles && providerMentions.directories,
     skills: false,
     plugins: false,
     apps: false,
-    terminal: false,
+    terminal,
     aiSessions,
-    browserTabs: false,
-    references: { ...providerMentions.references, terminal: false, aiSessions, browserTabs: false },
+    browserTabs,
+    references: { ...providerMentions.references, terminal, aiSessions, browserTabs },
   };
   if (!hasAiSessionMentions(mentions)) return undefined;
   return {

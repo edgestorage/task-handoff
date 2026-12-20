@@ -17,12 +17,55 @@ test("AI session list controller toggles wide collapse and compact overlay indep
   assert.equal(controller.collapsed.value, true);
   assert.equal(controller.visible.value, false);
 
-  controller.compact.value = true;
+  controller.updateWidth(600);
   assert.equal(controller.visible.value, false);
   controller.toggle();
-  assert.equal(controller.overlayOpen.value, true);
+  assert.equal(controller.drawerOpen.value, true);
   assert.equal(controller.visible.value, true);
   assert.equal(controller.collapsed.value, true);
+  controller.updateWidth(1000);
+  assert.equal(controller.visible.value, false);
+  controller.updateWidth(600);
+  assert.equal(controller.visible.value, false);
+});
+
+test("an inline AI session list floats through selections until explicitly dismissed", () => {
+  const controller = createAiSessionListController();
+  controller.updateWidth(1000);
+  controller.updateWidth(920);
+  assert.equal(controller.floating.value, true);
+  assert.equal(controller.visible.value, true);
+  assert.equal(controller.drawerOpen.value, false);
+  controller.drawerOpen.value = false;
+  controller.updateWidth(520);
+  controller.drawerOpen.value = false;
+  assert.equal(controller.floating.value, true);
+  controller.dismiss();
+  controller.updateWidth(0);
+  controller.updateWidth(550);
+  assert.equal(controller.visible.value, false);
+  controller.updateWidth(921);
+  assert.equal(controller.visible.value, true);
+  assert.equal(controller.compact.value, false);
+  controller.updateWidth(600);
+  controller.toggle();
+  assert.equal(controller.visible.value, false);
+  assert.equal(controller.collapsed.value, false);
+});
+
+test("first narrow measurement and remount keep the manual AI session drawer closed", () => {
+  const controller = createAiSessionListController();
+  controller.updateWidth(0);
+  controller.updateWidth(520);
+  assert.equal(controller.visible.value, false);
+  controller.toggle();
+  assert.equal(controller.drawerOpen.value, true);
+  controller.drawerOpen.value = false;
+  assert.equal(controller.visible.value, false);
+  controller.updateWidth(1000);
+  controller.resetLayout();
+  controller.updateWidth(520);
+  assert.equal(controller.visible.value, false);
 });
 
 test("main and standalone titlebars own the shared AI session list toggle", () => {
@@ -30,17 +73,21 @@ test("main and standalone titlebars own the shared AI session list toggle", () =
   assert.match(workbench, /<template #context>\s*<TooltipProvider v-if="aiSessionListToggleVisible"[\s\S]*?class="ai-session-list-toggle"[\s\S]*?@click\.stop="toggleAiSessionList"[\s\S]*?<PanelLeftClose v-if="aiSessionListVisible"[\s\S]*?<PanelLeftOpen v-else[\s\S]*?<div v-if="storyMode \|\| agentMode"/);
   assert.match(workbench, /<AiSessionListScope\s+v-else-if="instanceViewMode && !settingsMode && !workbenchLoadingOverlayVisible"[\s\S]*?:controller="aiSessionList"[\s\S]*?<InstanceDetail/);
   assert.doesNotMatch(workbench, /:controller="aiSessionList"\s*:enabled=/);
-  assert.match(workbench, /const aiSessionListToggleVisible = computed\(\(\) => instanceViewMode\.value\s*&& !settingsMode\.value\s*&& activeSession\.value\?\.kind === "ai"\s*&& Boolean\(activeInstanceWithAiSessions\.value\)\);/);
+  assert.match(workbench, /const aiSessionListToggleVisible = computed\(\(\) => instanceViewMode\.value\s*&& !settingsMode\.value\s*&& \(activeSession\.value\?\.kind === "ai" \|\| Boolean\(homeAppKey\.value\)\)\s*&& Boolean\(activeInstanceWithAiSessions\.value\)\);/);
+  assert.match(workbench, /if \(homeAppKey\.value\) homeDock\.drawerOpen\.value = !homeDock\.drawerOpen\.value;\s*else aiSessionList\.toggle\(\)/);
   assert.doesNotMatch(workbench, /:class="\{ active: aiSessionListVisible \}"/);
   assert.doesNotMatch(workbenchStyles, /\.ai-session-list-toggle\.active/);
 });
 
 test("AI session panel consumes the shared controller while retaining the detail fallback only without one", () => {
   assert.match(aiSessionPanel, /const aiSessionListController = inject\(aiSessionListKey, undefined\);/);
-  assert.match(aiSessionPanel, /const sessionListOverlayOpen = aiSessionListController\?\.overlayOpen \?\? ref\(false\);/);
-  assert.match(aiSessionPanel, /const sessionListCollapsed = computed\(\(\) => !compactAiSessionLayout\.value && aiSessionListController\?\.collapsed\.value === true\);/);
-  assert.match(aiSessionPanel, /if \(aiSessionListController\) aiSessionListController\.compact\.value = compact;/);
-  assert.match(aiSessionPanel, /onBeforeUnmount\(\(\) => \{\s*if \(aiSessionListController\) aiSessionListController\.overlayOpen\.value = false;\s*\}\);/);
+  assert.match(aiSessionPanel, /const sessionListOverlayOpen = aiSessionListController\?\.drawerOpen \?\? ref\(false\);/);
+  assert.match(aiSessionPanel, /watch\(panelBounds.width, aiSessionListController.updateWidth, \{ immediate: true \}\)/);
+  assert.match(aiSessionPanel, /onBeforeUnmount\(aiSessionListController.resetLayout\)/);
+  assert.match(aiSessionPanel, /'session-ai-sidebar-floating': sessionListFloating/);
+  assert.match(aiSessionPanel, /class="session-ai-detail"[^>]*@click\.capture="aiSessionListController\?\.dismiss\(\)"/);
+  assert.match(aiSessionPanel, /if \(!sessionListFloating.value\) composerEl.value\?\.focus\(\)/);
+  assert.match(aiSessionPanelCss, /\.session-ai-sidebar-floating \{\s*position: absolute;/);
   assert.match(aiSessionPanel, /'list-collapsed': sessionListCollapsed/);
   assert.match(aiSessionPanel, /v-if="!creationOnly && !detailOnly && !sessionListCollapsed"/);
   assert.match(aiSessionPanel, /v-if="!creationOnly && !detailOnly && !aiSessionListController"[\s\S]*?class="session-ai-mobile-list-button"/);

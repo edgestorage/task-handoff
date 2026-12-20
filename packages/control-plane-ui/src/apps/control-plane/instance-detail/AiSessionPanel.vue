@@ -1,13 +1,13 @@
 <template>
-  <div ref="panelEl" class="session-ai-panel" :class="{ 'creation-embedded': creationEmbedded, 'has-detail-list-button': !creationOnly && !detailOnly && !aiSessionListController }" :style="workspaceStyle">
+  <div ref="panelEl" class="session-ai-panel" :class="{ 'creation-embedded': creationEmbedded, 'creation-dock': creationDock, 'has-detail-list-button': !creationOnly && !detailOnly && !aiSessionListController }" :style="workspaceStyle">
     <Sheet v-model:open="sessionListOverlayOpen">
-    <div class="session-ai-workspace" :class="{ 'creation-only': creationOnly, 'detail-only': detailOnly, 'list-collapsed': sessionListCollapsed }">
+    <div class="session-ai-workspace" :class="{ 'creation-only': creationOnly, 'detail-only': detailOnly, 'list-collapsed': sessionListCollapsed || sessionListCompact }">
       <component
         v-if="!creationOnly && !detailOnly && !sessionListCollapsed"
-        :is="compactAiSessionLayout ? SheetContent : 'div'"
+        :is="sessionListInDrawer ? SheetContent : 'div'"
         class="session-ai-sidebar-shell"
-        :class="{ 'session-ai-sidebar-sheet': compactAiSessionLayout }"
-        v-bind="compactAiSessionLayout ? {
+        :class="{ 'session-ai-sidebar-sheet': sessionListInDrawer, 'session-ai-sidebar-floating': sessionListFloating }"
+        v-bind="sessionListInDrawer ? {
           overlayClass: 'session-ai-sidebar-overlay',
           overlayStyle: sessionListOverlayBackdropStyle,
           showClose: false,
@@ -15,8 +15,8 @@
           style: sessionListOverlayStyle,
         } : {}"
       >
-        <SheetTitle v-if="compactAiSessionLayout" class="sr-only">{{ t("sessions.panel.sessionList") }}</SheetTitle>
-        <SheetDescription v-if="compactAiSessionLayout" class="sr-only">{{ t("sessions.panel.sessionListDescription") }}</SheetDescription>
+        <SheetTitle v-if="sessionListInDrawer" class="sr-only">{{ t("sessions.panel.sessionList") }}</SheetTitle>
+        <SheetDescription v-if="sessionListInDrawer" class="sr-only">{{ t("sessions.panel.sessionListDescription") }}</SheetDescription>
         <aside ref="sidebarEl" class="session-ai-sidebar" :class="{ 'has-history-entry': !historyMode }">
         <div class="session-ai-sidebar-head">
           <div v-if="historyMode" class="session-ai-history-head">
@@ -495,7 +495,7 @@
         </Button>
         </aside>
         <button
-          v-if="compactAiSessionLayout"
+          v-if="sessionListCompact"
           type="button"
           class="session-ai-drawer-resize-handle"
           :aria-label="t('sessions.panel.resizeList')"
@@ -504,7 +504,7 @@
         />
       </component>
       <button
-        v-if="!creationOnly && !detailOnly && !sessionListCollapsed"
+        v-if="!creationOnly && !detailOnly && !sessionListCollapsed && !sessionListCompact"
         type="button"
         class="session-ai-sidebar-resize-handle"
         :aria-label="t('sessions.panel.resizeList')"
@@ -528,7 +528,7 @@
           <TooltipContent side="right" :side-offset="6">{{ t("sessions.panel.sessionList") }}</TooltipContent>
         </Tooltip>
       </TooltipProvider>
-      <section v-if="historyMode" ref="detailEl" class="session-ai-detail session-ai-history-detail">
+      <section v-if="historyMode" ref="detailEl" class="session-ai-detail session-ai-history-detail" @click.capture="aiSessionListController?.dismiss()">
         <ScrollArea class="session-ai-detail-scroll">
           <div v-if="!selectedHistoryId" class="session-ai-history-detail-state">
             <History :size="20" />
@@ -618,7 +618,7 @@
           />
         </template>
       </section>
-      <section v-else-if="showNewSession" class="session-ai-detail session-ai-new-detail">
+      <section v-else-if="showNewSession" class="session-ai-detail session-ai-new-detail" @click.capture="aiSessionListController?.dismiss()">
         <div class="session-ai-new-start">
           <div
             v-if="!creationEmbedded"
@@ -652,6 +652,7 @@
           </div>
           <div v-else class="session-ai-new-dialog" role="group" :aria-label="t('sessions.panel.newSession')">
             <div
+              v-show="!creationDock || creationDock.expanded"
               v-horizontal-overflow
               class="session-ai-new-pills"
               @scroll="updateHorizontalOverflowFromEvent"
@@ -820,6 +821,8 @@
               v-model="newSessionDraft"
               v-model:attachments="newSessionAttachments"
               v-model:mention-bindings="newSessionMentionBindings"
+              :floating="Boolean(creationDock)"
+              :automatic-mention-id="creationMention?.automaticId.value"
               class="session-ai-compose session-ai-new-composer"
               :class="{ 'is-loading': creationComposerBusy }"
               :aria-busy="creationComposerBusy"
@@ -847,7 +850,16 @@
               @open-model-settings="emit('openSettings', instance.id, 'models')"
               @select-reasoning-effort="selectNewSessionReasoningEffort"
               @run="createNewSession"
-            />
+            >
+              <template v-if="creationDock && !creationDock.expanded" #before-actions>
+                <slot name="dock-controls" />
+              </template>
+              <template v-if="creationDock && !creationDock.expanded" #options>
+                <DropdownMenuItem @select="creationDock.expand()">
+                  <Folder />{{ t('sessions.panel.chooseProject') }} · {{ agentDisplayName(newSessionApp) }}
+                </DropdownMenuItem>
+              </template>
+            </AiSessionComposer>
           </div>
         </div>
       </section>
@@ -857,6 +869,7 @@
         class="session-ai-detail"
         :class="{ 'is-scrolled': detailScrolled }"
         :data-conversation-width="conversationWidth"
+        @click.capture="aiSessionListController?.dismiss()"
         @wheel.capture="handleCompactTurnWheel"
       >
         <ScrollArea class="session-ai-detail-scroll">
@@ -1648,7 +1661,8 @@ import { useAiSessionMessageDeltaDemand, useAiSessionTimelineDemand } from "../u
 import AiSessionTimelineView from "../../../components/ai-session/AiSessionTimelineView.vue";
 import { aiSessionMentionNavigationTarget, aiSessionMentionSessionId, browserTabMentionNavigationTarget, terminalMentionAppSessionId, type AiSessionMentionReferenceAction } from "../../../components/ai-session/resourceMentionNavigation";
 import StoryPresetActionDialog from "../story/StoryPresetActionDialog.vue";
-import { mentionMessageForBindings, type AiSessionMentionBinding } from "../../../components/ai-session/mentions";
+import { mentionMessageForBindings, type AiSessionMentionBinding, type ComposerMentionCandidate } from "../../../components/ai-session/mentions";
+import { useDockMention } from "../ai-board/useDockMention";
 import { aiSessionCreationMentionContext, aiSessionMentionInstancesKey, aiSessionSessionMentionContext, desktopRuntimePathAccess } from "../../../components/ai-session/useAiSessionMentions";
 import { aiSessionHoverMentionCandidate, composerHoverMentionKey, useComposerHoverMentionController } from "../../../components/ai-session/hoverMention";
 import AiSessionTurnNavigator from "../../../components/ai-session/AiSessionTurnNavigator.vue";
@@ -1693,7 +1707,7 @@ import { remoteDesktopAvailable } from "../remoteDesktopCapability";
 import { useSessionRemoteDesktopPreviewPresentation } from "./sessionRemoteDesktopPreviewPresentation.ts";
 import { loadAiSessionCreationPreferences, persistAiSessionCreationAgent, persistAiSessionCreationPreferences, preferredAiSessionCreationAgent } from "./aiSessionCreationPreferences";
 import { aiSessionCreationDraftKey, aiSessionMessageText, aiSessionStoryCreationDraftKey, clearAiSessionDraft, loadAiSessionDraftPayload, persistAiSessionDraftPayload } from "../useAiSessionDraft";
-import { useAiSessionAttachmentDraft } from "../useAiSessionAttachmentDraft";
+import { clearAiSessionAttachmentDraft, useAiSessionAttachmentDraft } from "../useAiSessionAttachmentDraft";
 import { appendRepositoryInput, repositoryComposerKey } from "../repositoryComposer";
 import {
   aiSessionPermissionKey,
@@ -1826,6 +1840,13 @@ const props = defineProps<{
   creationInitialPreset?: StorySessionPreset;
   creationInitialPrompt?: string;
   creationEmbedded?: boolean;
+  creationDock?: {
+    key: string;
+    expanded: boolean;
+    expand: () => void;
+    mention?: ComposerMentionCandidate;
+    begin: () => ((id?: string) => void) | undefined;
+  };
   creationMode?: "session" | "preset";
   creationOnly?: boolean;
   creationPinnedFolderIds?: readonly string[];
@@ -1880,7 +1901,7 @@ const visibleAiSessions = computed(() => props.instance.aiSessions?.sessions || 
 const supportsRuntimeFiles = computed(() => supportsControlledInstanceRuntimeFiles(props.instance.capabilities));
 const remoteDesktopAvailableForInstance = computed(() => props.canInteractRemoteDesktop === true && remoteDesktopAvailable(props.instance));
 const aiSessionListController = inject(aiSessionListKey, undefined);
-const sessionListOverlayOpen = aiSessionListController?.overlayOpen ?? ref(false);
+const sessionListOverlayOpen = aiSessionListController?.drawerOpen ?? ref(false);
 const panelEl = ref<HTMLElement | null>(null);
 const panelBounds = useElementBounding(panelEl);
 const sidebarWidth = ref(storedSidebarWidth());
@@ -2288,19 +2309,23 @@ const repositoryAiAgent = computed<"codex" | "claude" | "opencode" | undefined>(
   return agent === "codex" || agent === "claude" || agent === "opencode" ? agent : undefined;
 });
 const compactAiSessionLayout = useMediaQuery("(max-width: 920px)");
-const sessionListCollapsed = computed(() => !compactAiSessionLayout.value && aiSessionListController?.collapsed.value === true);
+const sessionListCompact = computed(() => !props.creationOnly && !props.detailOnly && (aiSessionListController?.compact.value ?? compactAiSessionLayout.value));
+const sessionListFloating = computed(() => aiSessionListController?.floating.value === true);
+const sessionListInDrawer = computed(() => sessionListCompact.value && !sessionListFloating.value);
+const sessionListCollapsed = computed(() => !sessionListCompact.value && aiSessionListController?.collapsed.value === true);
 const detailHeadActionsOverflow = ref<DetailHeadActionsOverflow>({ collapsed: false, expandedActionsWidth: 0 });
 // The head actions live in the same row cell as the session context, so they move into the "..."
 // menu whenever the pane can no longer show the context next to them.
 const detailHeadActionsInMenu = computed(() => compactAiSessionLayout.value || detailHeadActionsOverflow.value.collapsed);
 const supportsSessionListHoverPreview = useMediaQuery("(hover: hover) and (pointer: fine)");
-watch(compactAiSessionLayout, (compact) => {
-  if (aiSessionListController) aiSessionListController.compact.value = compact;
-  if (!compact) sessionListOverlayOpen.value = false;
-}, { immediate: true });
-onBeforeUnmount(() => {
-  if (aiSessionListController) aiSessionListController.overlayOpen.value = false;
-});
+if (aiSessionListController) {
+  watch(panelBounds.width, aiSessionListController.updateWidth, { immediate: true });
+  onBeforeUnmount(aiSessionListController.resetLayout);
+} else {
+  watch(compactAiSessionLayout, (compact) => {
+    if (!compact) sessionListOverlayOpen.value = false;
+  });
+}
 function keepCompactActionsMenuOpenForRepository(event: Event) {
   const originalEvent = (event as CustomEvent<{ originalEvent?: Event }>).detail?.originalEvent;
   const target = originalEvent?.target;
@@ -2406,7 +2431,7 @@ const selectedSessionReasoningEffortCapability = computed(() => reasoningEffortC
 const newSessionFolderId = ref("");
 const newSessionDraftKey = computed(() => props.creationOnly && props.creationStoryId
   ? aiSessionStoryCreationDraftKey(props.creationStoryId)
-  : aiSessionCreationDraftKey(props.instance.id));
+  : props.creationDock ? `new-app:${props.creationDock.key}` : aiSessionCreationDraftKey(props.instance.id));
 const activeNewSessionDraftKey = ref(newSessionDraftKey.value);
 const newSessionAttachmentDraftKey = computed(() => props.creationMode === "preset" ? "" : activeNewSessionDraftKey.value);
 const initialNewSessionDraft = props.creationMode === "preset"
@@ -2856,12 +2881,21 @@ const newSessionMentionContext = computed(() => {
     capabilities: props.instance.capabilities,
     instances: mentionInstances.value,
     includeAiSessions: props.creationMode !== "preset",
+    includeAppResources: Boolean(props.creationDock),
     ...(folder?.cwdFolderId ? { cwdFolderId: folder.cwdFolderId } : {}),
     ...(workspaceSelection ? { workspaceSelection } : {}),
     runtimeType: props.instance.runtime?.type,
     runtimePathAccess: cwd ? desktopRuntimePathAccess(props.instance) : undefined,
   });
 });
+const creationMention = props.creationDock ? useDockMention({
+  value: newSessionDraft,
+  bindings: newSessionMentionBindings,
+  candidate: () => props.creationDock?.mention,
+  context: () => newSessionMentionContext.value,
+  trigger: () => mentionTrigger.value,
+  editing: () => false,
+}) : undefined;
 const detailEl = ref<HTMLElement>();
 const composerEl = ref<InstanceType<typeof AiSessionComposer>>();
 const newSessionComposerEl = ref<InstanceType<typeof AiSessionComposer>>();
@@ -3263,7 +3297,8 @@ watch(newSessionDraftKey, (draftKey) => {
 
 watch([newSessionDraft, newSessionMentionBindings], ([draft, bindings]) => {
   if (props.creationMode === "preset") return;
-  persistAiSessionDraftPayload(activeNewSessionDraftKey.value, draft, bindings);
+  const payload = creationMention?.userDraft.value ?? { value: draft, bindings };
+  persistAiSessionDraftPayload(activeNewSessionDraftKey.value, payload.value, payload.bindings);
 }, { deep: true });
 
 watch(
@@ -3447,7 +3482,7 @@ function startSidebarResize(event: PointerEvent) {
   stopSidebarResize();
   const startX = event.clientX;
   const startWidth = sidebarWidth.value;
-  const maximumWidth = compactAiSessionLayout.value
+  const maximumWidth = sessionListCompact.value
     ? Math.min(SIDEBAR_WIDTH_MAX, Math.max(0, panelBounds.width.value - 40))
     : SIDEBAR_WIDTH_MAX;
   const minimumWidth = Math.min(SIDEBAR_WIDTH_MIN, maximumWidth);
@@ -3657,7 +3692,7 @@ function selectSession(sessionId: string, instanceId = props.instance.id) {
   sessionListOverlayOpen.value = false;
   closeSessionListPreview();
   emit("selectAiSession", instanceId, sessionId);
-  void nextTick(() => composerEl.value?.focus());
+  void nextTick(() => { if (!sessionListFloating.value) composerEl.value?.focus(); });
 }
 
 function sessionTreeStyle(depth: number): CSSProperties {
@@ -3865,7 +3900,8 @@ function beginNewSession(storyId?: string) {
   const wasVisible = showNewSession.value;
   newSessionStoryId.value = storyId || "";
   newSessionOpen.value = true;
-  sessionListOverlayOpen.value = false;
+  if (aiSessionListController) aiSessionListController.dismiss();
+  else sessionListOverlayOpen.value = false;
   void nextTick(() => newSessionComposerEl.value?.focus());
   if (wasVisible) {
     return;
@@ -4266,6 +4302,7 @@ async function confirmNewProject() {
 }
 
 async function createNewSession(permissionMode?: AiSessionPermissionMode) {
+  if (creationMention && !creationMention.hasUserText.value && !newSessionAttachments.value.length) return;
   const message = newSessionDraft.value.trim();
   const cwdFolderId = newSessionFolder.value?.cwdFolderId;
   if (!newSessionApp.value || !newSessionFolder.value || (!message && !newSessionAttachments.value.length) || creationComposerBusy.value || (newSessionWorkspaceLoading.value && !newSessionWorkspace.value)) return;
@@ -4339,6 +4376,9 @@ async function createNewSession(permissionMode?: AiSessionPermissionMode) {
     newSessionCreateAttempt.value = { clientRequestId: createBrowserUuid(), fingerprint };
   }
   const attempt = newSessionCreateAttempt.value;
+  const finishDockCreation = props.creationDock?.begin();
+  if (props.creationDock && !finishDockCreation) return;
+  const draftKey = activeNewSessionDraftKey.value;
   launchingNewSession.value = true;
   try {
     const attachments = attempt.uploadedAttachments
@@ -4366,13 +4406,18 @@ async function createNewSession(permissionMode?: AiSessionPermissionMode) {
     }
     if (!props.creationOnly) emit("selectAiSession", props.instance.id, result.aiSessionId);
     emit("sessionCreated", props.instance.id, result.aiSessionId);
-    clearAiSessionDraft(activeNewSessionDraftKey.value);
+    clearAiSessionDraft(draftKey);
+    if (finishDockCreation) {
+      void clearAiSessionAttachmentDraft(draftKey);
+      finishDockCreation(result.aiSessionId);
+    }
     newSessionDraft.value = "";
     newSessionMentionBindings.value = [];
     newSessionAttachments.value = [];
     newSessionCreateAttempt.value = undefined;
     newSessionOpen.value = false;
   } catch (error) {
+    finishDockCreation?.();
     showControlPlaneToast(translateApiError(error, t, t("sessions.panel.startFailed")), "error");
   } finally {
     launchingNewSession.value = false;
@@ -5278,8 +5323,10 @@ watch(() => selectedSession.value?.goal, (goal) => {
 watch(
   [() => props.instance.id, showNewSession, () => selectedSession.value?.id, historyMode],
   ([, creating, sessionId, showingHistory]) => {
-    if (props.creationMode === "preset" || showingHistory || (!creating && !sessionId)) return;
-    void nextTick(() => (creating ? newSessionComposerEl.value : composerEl.value)?.focus());
+    if (props.creationDock || props.creationMode === "preset" || showingHistory || (!creating && !sessionId)) return;
+    void nextTick(() => {
+      if (!sessionListFloating.value) (creating ? newSessionComposerEl.value : composerEl.value)?.focus();
+    });
   },
   { immediate: true, flush: "post" },
 );
@@ -5314,7 +5361,8 @@ watch(
   { immediate: true },
 );
 watch(() => props.instance.id, () => {
-  sessionListOverlayOpen.value = false;
+  if (aiSessionListController) aiSessionListController.dismiss();
+  else sessionListOverlayOpen.value = false;
 });
 onBeforeUnmount(() => {
   cancelAnimationFrame(detailPresentationFrame);

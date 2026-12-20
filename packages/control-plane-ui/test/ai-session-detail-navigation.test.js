@@ -7,7 +7,7 @@ import { floatingPanelFrames } from "../src/apps/control-plane/floatingPanelMoti
 const navigator = fs.readFileSync(new URL("../src/components/ai-session/AiSessionTurnNavigator.vue", import.meta.url), "utf8");
 const panel = fs.readFileSync(new URL("../src/apps/control-plane/instance-detail/AiSessionPanel.vue", import.meta.url), "utf8");
 const panelCss = fs.readFileSync(new URL("../src/apps/control-plane/instance-detail/AiSessionPanel.css", import.meta.url), "utf8");
-const floatingDock = fs.readFileSync(new URL("../src/apps/control-plane/ai-board/AiSessionFloatingDock.vue", import.meta.url), "utf8");
+const floatingDock = ["AiSessionFloatingDock", "FloatingDockFrame"].map((name) => fs.readFileSync(new URL(`../src/apps/control-plane/ai-board/${name}.vue`, import.meta.url), "utf8")).join("\n");
 const compactPrompt = fs.readFileSync(new URL("../src/components/ai-session/AiSessionCompactPrompt.vue", import.meta.url), "utf8");
 const userMessageBlock = fs.readFileSync(new URL("../src/components/ai-session/AiSessionUserMessageBlock.vue", import.meta.url), "utf8");
 const board = fs.readFileSync(new URL("../src/apps/control-plane/ai-board/AiSessionBoardView.vue", import.meta.url), "utf8");
@@ -43,7 +43,8 @@ test("turn navigation stays in the sticky top-right actions before Environment",
   assert.match(panel, /class="session-ai-detail-fixed-actions session-ai-detail-head-actions">[\s\S]*?<AiSessionTurnNavigator[\s\S]*?<template v-if="!detailHeadActionsInMenu">[\s\S]*?<RepositoryEnvironment/);
   assert.match(panelCss, /\.session-ai-detail-fixed-actions \{[\s\S]*?position: sticky;[\s\S]*?top: 0;[\s\S]*?justify-self: end;/);
   assert.doesNotMatch(panel, /session-ai-timeline-sticky-turn-navigator|has-turn-navigation/);
-  assert.match(floatingDock, /class="ai-board-floating-head-actions" @pointerdown\.stop>[\s\S]*?<AiSessionTurnNavigator[\s\S]*?<CircleHelp/);
+  assert.match(floatingDock, /class="ai-board-floating-head-actions" @pointerdown\.stop>\s*<slot name="actions"/);
+  assert.match(floatingDock, /<template #actions>\s*<AiSessionTurnNavigator[\s\S]*?<CircleHelp/);
   assert.doesNotMatch(floatingDock, /ai-board-floating-turn-navigator|has-turn-navigator/);
   assert.equal((floatingDock.match(/<AiSessionTurnNavigator/g) || []).length, 1);
 });
@@ -247,12 +248,15 @@ test("the collapsed dock only reveals its header for hover or keyboard and touch
   assert.match(floatingDock, /const beforeRadius = renderedDockRadius\(dock, before\);[\s\S]*?const afterRadius = renderedDockRadius\(dock, after\);[\s\S]*?borderRadius: \[`\$\{beforeRadius\}px`, `\$\{afterRadius\}px`\]/);
 });
 
-test("composer focus expands the dock and only leaving its interaction boundary collapses it", () => {
+test("composer focus expands the dock while pointer dismissal and marked focus targets collapse it", () => {
   assert.match(floatingDock, /const showsComposeQueue = computed\(\(\) => \(\s*!collapsed\.value\s*&& \(props\.timelineMode === "full" \|\| queuePlacement\.value === "composer"\)\s*&& props\.conversationSession\.queue\.items\.length > 0\s*\)\);/);
   assert.match(floatingDock, /\.ai-board-floating-dock\[data-mode="composer"\]\s*\{\s*border-radius: 999px;\s*\}/);
-  assert.match(floatingDock, /@focusin="handleDockFocusIn"[\s\S]*?@focusout="handleDockFocusOut"[\s\S]*?@pointerdown\.capture="markDockPointerDown"/);
+  assert.match(floatingDock, /@focusin="handleDockFocusIn"[\s\S]*?@focusout="handleDockFocusOut"/);
+  assert.doesNotMatch(floatingDock, /markDockPointerDown|DOCK_POINTER_FOCUS_GRACE_MS|lastDockPointerDownAt/);
   assert.match(floatingDock, /function handleDockFocusIn\(event: FocusEvent\) \{\s*if \(props\.mode !== "composer"\) return;\s*if \(targetElement\(event\.target\)\?\.closest\("\.ai-session-composer__input"\)\) \{\s*emit\("update:mode", "expanded"\);/);
-  assert.match(floatingDock, /function handleDockFocusOut\(event: FocusEvent\) \{[\s\S]*?event\.relatedTarget && isDockInteractionTarget\(event\.relatedTarget\)[\s\S]*?performance\.now\(\) - lastDockPointerDownAt < DOCK_POINTER_FOCUS_GRACE_MS[\s\S]*?emit\("update:mode", "composer"\);/);
+  assert.match(floatingDock, /const DOCK_DISMISS_FOCUS_SELECTOR = "\[data-floating-dock-dismiss-focus\]";/);
+  assert.match(floatingDock, /function isDockDismissFocusTarget\(target: EventTarget \| null\) \{\s*return Boolean\(targetElement\(target\)\?\.closest\(DOCK_DISMISS_FOCUS_SELECTOR\)\);\s*\}/);
+  assert.match(floatingDock, /function handleDockFocusOut\(event: FocusEvent\) \{\s*if \(props\.mode !== "expanded"\) return;\s*if \(!isDockDismissFocusTarget\(event\.relatedTarget\)\) return;\s*emit\("update:mode", "composer"\);\s*\}/);
   assert.match(floatingDock, /DOCK_INTERACTION_OVERLAY_SELECTOR = \[[\s\S]*?"\[data-ai-session-composer-overlay\]"[\s\S]*?"\.ai-session-model-menu"[\s\S]*?"\.ai-session-permission-menu"[\s\S]*?"\.ai-session-composer-options"[\s\S]*?"\.ai-session-image-preview"/);
   assert.match(floatingDock, /useEventListener\(document, "pointerdown", handleDocumentPointerDown, \{ capture: true \}\);/);
   assert.match(floatingDock, /function handleDocumentPointerDown\(event: PointerEvent\) \{\s*if \(props\.mode !== "expanded" \|\| isDockInteractionTarget\(event\.target\)\) return;\s*emit\("update:mode", "composer"\);/);

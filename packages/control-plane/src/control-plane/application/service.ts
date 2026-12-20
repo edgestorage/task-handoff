@@ -25,6 +25,7 @@ import {
   supportsAiSessionFileSizeLimitSettings,
   supportsAiSessionPersistenceSettings,
   supportsAiSessionTerminalSnapshot,
+  supportsAppSessionTerminalInput,
   supportsAiSessionNextInputSuggestion,
   supportsAiSessionNextInputSuggestionModelSelection,
   supportsAiSessionNextInputSuggestionReasoningEffort,
@@ -110,7 +111,7 @@ import {
   type AiSessionSendMode,
   type AiSessionsSnapshot,
 } from "@task-handoff/protocol/ai-sessions";
-import { AppSessionDeltaResponseSchema, AppSessionLogsSchema, AppSessionsStateSchema, emptyAppSessionsSnapshot, type AppSessionDeltaResponse, type AppSessionsSnapshot } from "@task-handoff/protocol/app-sessions";
+import { AppSessionDeltaResponseSchema, AppSessionLogsSchema, AppSessionsStateSchema, AppTerminalInputResultSchema, emptyAppSessionsSnapshot, type AppSessionDeltaResponse, type AppSessionsSnapshot, type AppTerminalInput } from "@task-handoff/protocol/app-sessions";
 import type { ControlPlaneTriggerMutationFailure } from "@task-handoff/protocol/triggers";
 import {
   RepositoryBranchesSchema,
@@ -3293,6 +3294,20 @@ export class ControlPlaneService {
     const instance = await this.requireOnlineControlledInstance(instanceId, "reading app session logs");
     const query = maxBytes === undefined ? "" : `?maxBytes=${encodeURIComponent(String(maxBytes))}`;
     return parseResponse(AppSessionLogsSchema, await this.instanceRequest(instance, `/apps/sessions/${encodeURIComponent(sessionId)}/logs${query}`));
+  }
+
+  async appSessionTerminalInput(instanceId: string, sessionId: string, input: AppTerminalInput) {
+    const instance = await this.requireOnlineControlledInstance(instanceId, "writing terminal input");
+    if (!supportsAppSessionTerminalInput(instance.capabilities)) {
+      throw Object.assign(new Error("This controlled instance does not support terminal input."), {
+        statusCode: 409, code: "APP_TERMINAL_INPUT_UNSUPPORTED",
+      });
+    }
+    return parseResponse(AppTerminalInputResultSchema, await this.instanceRequest(
+      instance, `/apps/sessions/${encodeURIComponent(sessionId)}/terminal-input`, {
+        method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(input),
+      },
+    ));
   }
 
   async appSessionTerminalSnapshot(instanceId: string, sessionId: string, tail: number) {

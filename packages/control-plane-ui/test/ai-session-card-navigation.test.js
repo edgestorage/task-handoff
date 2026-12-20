@@ -4,7 +4,7 @@ import test from "node:test";
 
 const card = fs.readFileSync(new URL("../src/apps/control-plane/ai-board/AiSessionCard.vue", import.meta.url), "utf8");
 const board = fs.readFileSync(new URL("../src/apps/control-plane/ai-board/AiSessionBoardView.vue", import.meta.url), "utf8");
-const dock = fs.readFileSync(new URL("../src/apps/control-plane/ai-board/AiSessionFloatingDock.vue", import.meta.url), "utf8");
+const dock = ["AiSessionFloatingDock", "FloatingDockFrame"].map((name) => fs.readFileSync(new URL(`../src/apps/control-plane/ai-board/${name}.vue`, import.meta.url), "utf8")).join("\n");
 const panel = fs.readFileSync(new URL("../src/apps/control-plane/instance-detail/AiSessionPanel.vue", import.meta.url), "utf8");
 const panelStyles = fs.readFileSync(new URL("../src/apps/control-plane/instance-detail/AiSessionPanel.css", import.meta.url), "utf8");
 const autoScroll = fs.readFileSync(new URL("../src/components/ai-session/aiSessionCardAutoScroll.ts", import.meta.url), "utf8");
@@ -66,7 +66,7 @@ test("ai session board cards omit context already supplied by the grid group", (
 });
 
 test("reselecting the selected AI session card restores collapsed details", () => {
-  assert.match(board, /function selectCard\(key: string\) \{\s*if \(selectedCardKey\.value === key \|\| detailMode\.value === "minimized"\) \{\s*detailMode\.value = "expanded";/);
+  assert.match(board, /function selectCard\(key: string\) \{[\s\S]*?if \(selectedCardKey\.value === key \|\| detailMode\.value === "minimized"\) \{\s*detailMode\.value = "expanded";/);
   assert.match(board, /function closeBoardOverlays\(event: MouseEvent\) \{\s*if \(props\.dockOnly\) return;\s*if \(detailMode\.value === "minimized"\) return;/);
 });
 

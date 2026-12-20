@@ -134,14 +134,6 @@
                         <Pencil :size="14" />
                         <span>{{ t("sessions.tabs.rename") }}</span>
                       </ContextMenuItem>
-                      <ContextMenuItem v-if="sessionSplitAvailable && sessionPaneId(session) === 'right'" class="instance-action-item" @select="$emit('moveSessionToPane', session.key, 'left')">
-                        <PanelLeft :size="14" />
-                        <span>{{ t("sessions.tabs.moveLeft") }}</span>
-                      </ContextMenuItem>
-                      <ContextMenuItem v-else-if="sessionSplitAvailable" class="instance-action-item" @select="$emit('moveSessionToPane', session.key, 'right')">
-                        <PanelRight :size="14" />
-                        <span>{{ t("sessions.tabs.moveRight") }}</span>
-                      </ContextMenuItem>
                     </WorkbenchLayoutContextMenu>
                   </ContextMenu>
                 </span>
@@ -287,6 +279,7 @@
         <span v-if="hasSessionSplit" class="session-toolbar-split-divider" aria-hidden="true" />
       </div>
       <div class="session-preview-tools">
+        <div id="session-preview-floating-panel-actions" class="contents" />
         <RepositoryEnvironment
           v-if="activeRepositorySessionId"
           :connection-status="instance.connectionStatus"
@@ -295,10 +288,6 @@
           session-kind="app-session"
           @open-workspace="$emit('openRepositoryWorkspace', $event)"
         />
-        <button v-if="sessionSplitAvailable" type="button" class="preview-expand-button" :disabled="!hasSessionSplit && !canOpenSessionSplit" :aria-label="hasSessionSplit ? t('sessions.tabs.closeSplit') : t('sessions.tabs.split')" :title="hasSessionSplit ? t('sessions.tabs.closeSplit') : t('sessions.tabs.split')" @click="hasSessionSplit ? $emit('closeSessionSplit') : $emit('openSessionSplit')">
-          <PanelRightClose v-if="hasSessionSplit" :size="15" />
-          <Columns2 v-else :size="15" />
-        </button>
         <button v-if="!standalone" type="button" class="preview-expand-button" :aria-label="previewExpanded ? t('sessions.tabs.restore') : t('sessions.tabs.expand')" :title="previewExpanded ? t('sessions.tabs.restoreShort') : t('sessions.tabs.expandShort')" @click="$emit('update:previewExpanded', !previewExpanded)">
           <Minimize2 v-if="previewExpanded" :size="15" />
           <Maximize2 v-else :size="15" />
@@ -352,6 +341,7 @@
         :data-pane="pane.id"
         @pointerdown.capture="$emit('focusSessionPane', pane.id)"
       >
+        <FileManagerTabCache :key="instance.id" :workspace-keys="pane.workspaceKeys" :active-key="pane.session?.key">
         <SessionPaneContent
           :active-action-label="activeActionLabel"
           :app-launch-button-title="appLaunchButtonTitle"
@@ -384,6 +374,7 @@
           @run-action="(action, target) => $emit('runAction', action, target)"
           @select-ai-session="(instanceId, sessionId) => $emit('selectAiSession', instanceId, sessionId)"
         />
+        </FileManagerTabCache>
       </section>
       <div v-if="hasSessionSplit" class="session-pane-resize-handle" role="separator" :aria-label="t('sessions.tabs.resizePanes')" aria-orientation="vertical" :aria-valuenow="Math.round(sessionSplitRatio * 100)" tabindex="0" @pointerdown="startSplitResize" @dblclick="$emit('setSessionSplitRatio', 0.5)" @keydown.left.prevent="$emit('setSessionSplitRatio', sessionSplitRatio - 0.02)" @keydown.right.prevent="$emit('setSessionSplitRatio', sessionSplitRatio + 0.02)" />
     </div>
@@ -445,7 +436,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch, type ComponentPublicInstance } from "vue";
 import { useI18n } from "vue-i18n";
 import { useMediaQuery, useNow, useStorage } from "@vueuse/core";
-import { Activity, AppWindow, Bot, Boxes, ChevronDown, Columns2, Folder, FolderGit2, FolderTree, LoaderCircle, Maximize2, Minimize2, Monitor, PanelLeft, PanelRight, PanelRightClose, Pencil, Plus, X } from "@lucide/vue";
+import { Activity, AppWindow, Bot, Boxes, ChevronDown, Folder, FolderGit2, FolderTree, LoaderCircle, Maximize2, Minimize2, Monitor, Pencil, Plus, X } from "@lucide/vue";
 import type { ThMiniAppRecord } from "@task-handoff/protocol/th-mini-apps";
 import type { AiSessionSummary, InstanceBoardItem, InstanceResourceMetrics, InstanceWithAiSessions, NodeLocalFolder } from "../../../api/types";
 import { Button } from "../../../components/ui/button";
@@ -456,6 +447,7 @@ import { useControlPlaneLocale, type SupportedLocale } from "../../../i18n/index
 import { formatBytes, formatPercent, formatTime } from "../../../i18n/presentation.ts";
 import { translateApiError } from "../../../i18n/apiError";
 import SessionPaneContent from "./SessionPaneContent.vue";
+import FileManagerTabCache from "./FileManagerTabCache";
 import AppLaunchMenuItems from "../shared/AppLaunchMenuItems.vue";
 import ProjectFolderPicker from "../shared/ProjectFolderPicker.vue";
 import RepositoryEnvironment from "./RepositoryEnvironment.vue";
@@ -784,11 +776,12 @@ const visibleTabGroups = computed(() => {
     };
   });
 });
-const visiblePanes = computed(() => [
-  { id: "left" as const, tabs: props.leftSessionTabs, session: props.leftSession, sessionKey: props.leftSessionKey },
-  ...(props.hasSessionSplit ? [{ id: "right" as const, tabs: props.rightSessionTabs, session: props.rightSession, sessionKey: props.rightSessionKey }] : []),
-]);
-const canOpenSessionSplit = computed(() => props.leftSessionTabs.some((session) => session.kind !== "ai" && session.kind !== "status"));
+const visiblePanes = computed(() => visibleTabGroups.value.map(({ id, tabs }) => ({
+  id,
+  session: id === "left" ? props.leftSession : props.rightSession,
+  sessionKey: id === "left" ? props.leftSessionKey : props.rightSessionKey,
+  workspaceKeys: tabs.filter((tab) => tab.kind === "repository" && tab.source?.page === "workspace").map((tab) => tab.key),
+})));
 const sessionPaneLayout = ref<HTMLElement>();
 const splitResizing = ref(false);
 let stopSplitResize: (() => void) | undefined;

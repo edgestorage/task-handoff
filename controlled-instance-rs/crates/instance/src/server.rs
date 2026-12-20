@@ -377,6 +377,10 @@ pub fn router(state: AppState) -> Router {
             "/api/apps/sessions/{id}/terminal-snapshot",
             get(app_session_terminal_snapshot),
         )
+        .route(
+            "/api/apps/sessions/{id}/terminal-input",
+            post(app_session_terminal_input),
+        )
         .route("/api/apps/sessions/{id}/tty", get(app_session_tty))
         .route("/api/apps/sessions/{id}/vnc", get(app_session_vnc))
         .route(
@@ -7703,6 +7707,37 @@ async fn app_session_terminal_snapshot(
     Json(ApiEnvelope { data }).into_response()
 }
 
+async fn app_session_terminal_input(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    body: Result<RawJsonValueBody, JsonRejection>,
+) -> Response {
+    const MAX_INPUT_BYTES: usize = 16 * 1024;
+    let data = body
+        .as_ref()
+        .ok()
+        .and_then(|body| body.0.get("data")?.as_str());
+    let Some(data) = data.filter(|data| !data.is_empty() && data.len() <= MAX_INPUT_BYTES) else {
+        return api_error(
+            StatusCode::BAD_REQUEST,
+            "APP_TERMINAL_INPUT_INVALID",
+            "Invalid terminal input.",
+        );
+    };
+    let data = data.to_owned();
+    match tokio::task::spawn_blocking(move || {
+        state.app_runtime.terminal_input(&id, data.as_bytes())
+    })
+    .await
+    {
+        Ok(Ok(())) => Json(json!({ "data": { "accepted": true } })).into_response(),
+        Ok(Err(error)) => app_runtime_error(error),
+        Err(_) => {
+            app_runtime_error(controlled_instance_app_runtime::AppRuntimeError::TerminalInputFailed)
+        }
+    }
+}
+
 async fn app_session_snapshot(State(state): State<AppState>, Path(id): Path<String>) -> Response {
     app_session_png(&state, &id).await
 }
@@ -9460,7 +9495,9 @@ fn app_runtime_error(error: controlled_instance_app_runtime::AppRuntimeError) ->
         | "BROWSER_PROFILE_DEFAULT_PROTECTED" => StatusCode::CONFLICT,
         "APP_SCREENSHOT_UNAVAILABLE"
         | "APP_AUTOMATION_UNAVAILABLE"
+        | "APP_TERMINAL_INPUT_UNAVAILABLE"
         | "APP_TERMINAL_SNAPSHOT_UNAVAILABLE" => StatusCode::CONFLICT,
+        "APP_TERMINAL_INPUT_FAILED" => StatusCode::INTERNAL_SERVER_ERROR,
         _ => StatusCode::BAD_REQUEST,
     };
     let mut payload = json!({
@@ -23341,6 +23378,77 @@ mod tests {
         ] {
             assert_eq!(app_runtime_error(error).status(), expected);
         }
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn app_session_terminal_input_writes_to_the_existing_pty() {
+        let (state, _root) = test_state();
+        let app = router(state.clone());
+        let session = state
+            .app_runtime
+            .start(
+                "terminal-tty",
+                AppLaunchOptions {
+                    env: BTreeMap::from([("SHELL".to_string(), "/bin/sh".to_string())]),
+                    args: vec![
+                        "-c".to_string(),
+                        "read line; printf 'received:%s\\n' \"$line\"; sleep 5".to_string(),
+                    ],
+                    ..AppLaunchOptions::default()
+                },
+            )
+            .await
+            .expect("tty session");
+        let path = format!("/api/apps/sessions/{}/terminal-input", session.id);
+        for invalid in [
+            json!({}),
+            json!({"data": 1}),
+            json!({"data": ""}),
+            json!({"data": "界".repeat(5500)}),
+        ] {
+            let response = post_json(&app, &path, invalid).await;
+            assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+            assert_eq!(
+                body_json(response).await["error"]["code"],
+                "APP_TERMINAL_INPUT_INVALID"
+            );
+        }
+        let input = json!({"data": "hello\r", "future": true});
+        let missing = post_json(
+            &app,
+            "/api/apps/sessions/missing/terminal-input",
+            input.clone(),
+        )
+        .await;
+        assert_eq!(missing.status(), StatusCode::NOT_FOUND);
+        let response = post_json(&app, &path, input.clone()).await;
+        assert_eq!(body_json(response).await, json!({"data":{"accepted":true}}));
+        tokio::time::timeout(std::time::Duration::from_secs(3), async {
+            loop {
+                let screen = state
+                    .app_runtime
+                    .terminal_snapshot(&session.id, 20, 4096)
+                    .unwrap();
+                if screen.content.contains("received:hello") {
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("shell received input");
+        state
+            .app_runtime
+            .stop_session(&session.id)
+            .await
+            .expect("stop tty");
+        let stopped = post_json(&app, &path, input).await;
+        assert_eq!(stopped.status(), StatusCode::CONFLICT);
+        assert_eq!(
+            body_json(stopped).await["error"]["code"],
+            "APP_TERMINAL_INPUT_UNAVAILABLE"
+        );
     }
 
     #[cfg(unix)]

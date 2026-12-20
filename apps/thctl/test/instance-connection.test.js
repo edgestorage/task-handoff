@@ -224,6 +224,27 @@ test("mutating requests require --yes and forward the verified control plane and
   assert.match(body.path, /^\/api\/controlled-instances\/instance_one\/thctl-instance-connections\/requests\//);
 });
 
+test("terminal input uses the managed HTTP broker once with explicit confirmation", async () => {
+  const forwarded = [];
+  const context = contextWith(createFakeControlPlane(), [], {
+    broker: async (request) => {
+      forwarded.push(request);
+      return Response.json({ data: { accepted: true } });
+    },
+  });
+  const output = capture();
+  const args = ["node", "thctl", "app-session", "terminal-input", "instance_one", "app_one", "--key", "ctrl-c"];
+  const options = { env: context.env, store: context.store, fetchImpl: context.fetchImpl, streams: output.streams, isTty: false };
+  assert.equal(await runCli(args, options), 4);
+  assert.equal(forwarded.length, 0);
+  assert.equal(await runCli([...args, "--yes"], options), 0, output.stderr());
+  assert.equal(forwarded.length, 1);
+  assert.equal(forwarded[0].writeConfirmed, true);
+  assert.equal(forwarded[0].method, "POST");
+  assert.equal(forwarded[0].path, "/api/controlled-instances/instance_one/apps/sessions/app_one/terminal-input");
+  assert.deepEqual(JSON.parse(Buffer.from(forwarded[0].bodyBase64, "base64").toString()), { data: "\x03" });
+});
+
 test("managed writes wait for Web approval and retry the same request", async () => {
   const fake = createFakeControlPlane();
   const requests = [];

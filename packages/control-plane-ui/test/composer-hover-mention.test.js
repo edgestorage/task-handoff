@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import test from "node:test";
+import { nextTick, ref } from "vue";
+import { useDockMention } from "../src/apps/control-plane/ai-board/useDockMention.ts";
 import {
   COMPOSER_HOVER_MENTION_HOLD_MS,
   aiSessionHoverMentionCandidate,
@@ -10,6 +12,7 @@ import {
   hoverMentionListEntries,
   searchAiSessionMentionCandidates,
   terminalHoverMentionCandidate,
+  terminalTabMentionCandidate,
 } from "../src/components/ai-session/hoverMention.ts";
 import { mentionMessageForBindings, replaceMentionToken } from "../src/components/ai-session/mentions.ts";
 
@@ -227,8 +230,8 @@ test("composer renders the hovered mention as a separate leading item without ch
   assert.match(composer, /candidates: mentions\.candidates\.value\.filter\(\(candidate\) => candidate\.kind === group\.kind\)/);
 });
 
-test("hover mention eligibility rejects unsupported and out-of-scope resources", () => {
-  const context = {
+function mentionContext() {
+  return {
     kind: "session",
     instanceId: "inst_0000000000001",
     sessionId: "ais_current",
@@ -246,6 +249,10 @@ test("hover mention eligibility rejects unsupported and out-of-scope resources",
       references: { files: false, directories: false, terminal: true, aiSessions: true, browserTabs: true },
     },
   };
+}
+
+test("hover mention eligibility rejects unsupported and out-of-scope resources", () => {
+  const context = mentionContext();
   assert.equal(composerHoverMentionSupported(aiSessionCandidate, context), true);
   assert.equal(composerHoverMentionSupported({
     ...aiSessionCandidate,
@@ -265,6 +272,78 @@ test("hover mention eligibility rejects unsupported and out-of-scope resources",
     ...context,
     mentions: { ...context.mentions, references: { ...context.mentions.references, aiSessions: false } },
   }), false);
+});
+
+test("fullscreen dock follows the active resource without persisting its mention or moving manual references", async () => {
+  const manual = replaceMentionToken({ value: "check @", cursor: 7, trigger: "@", candidate: aiSessionCandidate, bindings: [] });
+  const value = ref(manual.value);
+  const bindings = ref(manual.bindings);
+  const candidate = ref(terminalTabMentionCandidate("inst_0000000000001", {
+    key: "app_0000000000001", kind: "terminal", label: "terminal-tty", title: "Build shell",
+    status: "running", source: { workspace: { cwd: "/workspace" } },
+  }));
+  const dock = useDockMention({ value, bindings, candidate: () => candidate.value, context: mentionContext, trigger: () => "#", editing: () => false });
+  assert.equal(value.value, `#Build-shell ${manual.value}`);
+  assert.deepEqual(dock.userDraft.value, { value: manual.value, bindings: manual.bindings });
+  candidate.value = browserTargetCandidate;
+  await nextTick();
+  const sent = mentionMessageForBindings(value.value, bindings.value);
+  assert.equal(sent.message, `#API-docs ${manual.value.trim()}`);
+  assert.deepEqual(sent.mentions.map((item) => item.reference.path), [browserTargetCandidate.path, aiSessionCandidate.path]);
+  assert.equal(sent.message.slice(sent.mentions[1].start, sent.mentions[1].end), manual.bindings[0].token);
+  candidate.value = undefined;
+  await nextTick();
+  assert.equal(value.value, manual.value);
+  assert.deepEqual(bindings.value, manual.bindings);
+});
+
+test("fullscreen dock respects deletion until a new draft, skips edits and rejects foreign resources", async () => {
+  const value = ref("");
+  const bindings = ref([]);
+  const candidate = ref(undefined);
+  const editing = ref(false);
+  const dock = useDockMention({ value, bindings, candidate: () => candidate.value, context: mentionContext, trigger: () => "@", editing: () => editing.value });
+  candidate.value = browserTargetCandidate;
+  await nextTick();
+  assert.equal(value.value, "@API-docs ");
+  assert.equal(dock.hasUserText.value, false);
+  candidate.value = { ...browserTargetCandidate, name: "Loaded title" };
+  await nextTick();
+  assert.equal(value.value, "@Loaded-title ");
+  value.value = "";
+  bindings.value = [];
+  candidate.value = { ...browserTargetCandidate, name: "Updated title" };
+  await nextTick();
+  assert.equal(value.value, "");
+  assert.deepEqual(mentionMessageForBindings(value.value, bindings.value).references, []);
+  dock.reset();
+  assert.equal(value.value, "@Updated-title ");
+  editing.value = true;
+  value.value = "goal";
+  bindings.value = [];
+  candidate.value = terminalCandidate;
+  await nextTick();
+  assert.equal(value.value, "goal");
+  editing.value = false;
+  value.value = "restored";
+  await nextTick();
+  assert.equal(value.value, "@Build-shell restored");
+  candidate.value = { ...terminalCandidate, path: "terminal://inst_0000000000002/app_0000000000001" };
+  await nextTick();
+  assert.equal(value.value, "restored");
+});
+
+test("fullscreen dock does not take ownership of an existing manual mention", async () => {
+  const manual = replaceMentionToken({ value: "@", cursor: 1, trigger: "@", candidate: terminalCandidate, bindings: [] });
+  const value = ref(manual.value);
+  const bindings = ref(manual.bindings);
+  const candidate = ref(terminalCandidate);
+  const dock = useDockMention({ value, bindings, candidate: () => candidate.value, context: mentionContext, trigger: () => "@", editing: () => false });
+  assert.equal(dock.automaticId.value, undefined);
+  assert.equal(value.value, manual.value);
+  candidate.value = browserTargetCandidate;
+  await nextTick();
+  assert.deepEqual(dock.userDraft.value.bindings, manual.bindings);
 });
 
 test("composer exposes focused hover mentions with a Tab insertion shortcut", () => {
@@ -318,7 +397,7 @@ test("resource surfaces publish hover mention intents through one workbench cont
   assert.match(storyView, /const composerHoverMentions = useComposerHoverMentionController\(\)/);
   assert.match(storyView, /@pointerenter="scheduleSessionHoverMention\(entry\)"[\s\S]*@pointerleave="cancelSessionHoverMention\(entry\)"/);
   assert.match(storyView, /aiSessionHoverMentionCandidate\([\s\S]*session: entry\.session/);
-  assert.match(resourceSidebar, /terminalHoverMentionCandidate\([\s\S]*instanceId: resource\.instanceId/);
+  assert.match(resourceSidebar, /terminalTabMentionCandidate\(resource\.instanceId, app\)/);
   assert.match(resourceSidebar, /\.\.\.\(mentionCandidate \? \{ mentionCandidate \} : \{\}\)/);
   assert.match(resourceTabStrip, /@mouseenter="enterTab\(\$event, item\)"[\s\S]*@mouseleave="leaveTab\(item\)"/);
   assert.match(resourceTabStrip, /hoverMentions\?\.schedule\(tabMentionKey\(item\), item\.mentionCandidate\)/);
@@ -327,7 +406,7 @@ test("resource surfaces publish hover mention intents through one workbench cont
   assert.match(sessionPreview, /@mouseenter="enterSessionTab\(\$event, session\)"[\s\S]*@mouseleave="leaveSessionTab\(session\)"/);
   assert.doesNotMatch(sessionPreview, /terminalHoverMentionCandidate/);
   assert.match(sessionPaneContent, /@mouseenter="enterTerminalMentionZone"[\s\S]*@mouseleave="leaveTerminalMentionZone"/);
-  assert.match(sessionPaneContent, /terminalHoverMentionCandidate\(\{[\s\S]*instanceId: props\.instance\.id/);
+  assert.match(sessionPaneContent, /terminalTabMentionCandidate\(props\.instance\.id, props\.session\)/);
   assert.match(sessionPaneContent, /hoverMentions\?\.schedule\(activeTerminalMentionKey, candidate\)/);
   assert.match(embeddedBrowser, /@mouseenter="enterBrowserMentionZone"[\s\S]*@mouseleave="leaveBrowserMentionZone"/);
   assert.match(embeddedBrowser, /browserTargetHoverMentionCandidate\(\{[\s\S]*instanceId: props\.instanceId,[\s\S]*targetId: currentBrowserTargetId\.value/);

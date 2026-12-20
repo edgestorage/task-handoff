@@ -49,7 +49,7 @@ import {
   AiSessionTurnIndexReadSchema,
   AiSessionTurnTimelineSchema,
 } from "@task-handoff/protocol/ai-sessions";
-import { AppSessionAccessLeaseSchema, AppSessionAccessRevocationSchema, AppSessionLogsSchema, AppSessionRecordSchema } from "@task-handoff/protocol/app-sessions";
+import { APP_TERMINAL_INPUT_MAX_BYTES, AppSessionAccessLeaseSchema, AppSessionAccessRevocationSchema, AppSessionLogsSchema, AppSessionRecordSchema, AppTerminalInputResultSchema } from "@task-handoff/protocol/app-sessions";
 import { AppProfileListSchema, AppProfileSchema } from "@task-handoff/protocol/app-profiles";
 import { CustomAppCatalogSchema, InstanceAppCatalogSchema } from "@task-handoff/protocol/app-catalog";
 import { RepositoryAiSessionWorkspaceSchema } from "@task-handoff/protocol/repository";
@@ -118,7 +118,7 @@ import {
   aiSessionTranscript,
   aiSessionWorkspace,
 } from "./commands/ai-session.ts";
-import { appSessionAccess, appSessionList, appSessionLogs, appSessionRename, appSessionRestart, appSessionRevokeAccess, appSessionScreenshot, appSessionShow, appSessionStart, appSessionStop, appSessionTerminal } from "./commands/app-session.ts";
+import { appSessionAccess, appSessionList, appSessionLogs, appSessionRename, appSessionRestart, appSessionRevokeAccess, appSessionScreenshot, appSessionShow, appSessionStart, appSessionStop, appSessionTerminal, appSessionTerminalInput } from "./commands/app-session.ts";
 import { appProfileCreate, appProfileList, appProfileRemove, appProfileRename, appProfileSetDefault } from "./commands/app-profile.ts";
 import { eventsCommand } from "./commands/events.ts";
 import { instanceAppCatalog, instanceAppCatalogCustom, instanceAppCatalogCustomUpdate, instanceAppCheckUpdate, instanceAppInstall, instanceAppJob, instanceAppList, instanceAppUninstall, instanceAppUpdate, instanceCreate, instanceDelete, instanceList, instanceRename, instanceRestart, instanceShow, instanceStart, instanceStop, instanceUpdate } from "./commands/instance.ts";
@@ -1092,6 +1092,30 @@ const appSessionGroup = group("app-session", "Inspect and control app sessions",
     output: AiSessionTerminalSnapshotSchema,
     examples: ["thctl app-session terminal <instanceId> <appSessionId> --tail 200"],
     handler: appSessionTerminal,
+  },
+  {
+    id: "app-session terminal-input", group: "app-session", name: "terminal-input", stage: "B", write: true,
+    summary: `Send up to ${APP_TERMINAL_INPUT_MAX_BYTES} UTF-8 bytes to a running TTY with --yes; acceptance does not imply command completion`,
+    args: [
+      { name: "instanceId", description: "Controlled instance ID", required: true },
+      { name: "appSessionId", description: "App session ID", required: true },
+    ],
+    options: [
+      { flags: "--text <text>", description: "Send literal text (choose one of --text, --stdin, --key)" },
+      { flags: "--stdin", description: "Read UTF-8 input to EOF, including trailing newlines" },
+      { flags: "--key <key>", description: "Repeatable: ctrl-a..ctrl-z, enter, tab, escape, backspace, delete, up, down, left, right, home, end, page-up, page-down, space", repeatable: true },
+      { flags: "--enter", description: "Append a carriage return (also works alone)" },
+    ],
+    input: inputOf({
+      instanceId: z.string(), appSessionId: z.string(), text: z.string().optional(), stdin: z.boolean().optional(),
+      key: z.array(z.string()).optional(), enter: z.boolean().optional(),
+    }),
+    output: AppTerminalInputResultSchema,
+    examples: [
+      "thctl app-session terminal-input <instanceId> <appSessionId> --text 'git status' --enter --yes",
+      "thctl app-session terminal-input <instanceId> <appSessionId> --key down --key enter --yes",
+    ],
+    handler: appSessionTerminalInput,
   },
   {
     id: "app-session screenshot", group: "app-session", name: "screenshot", stage: "B",

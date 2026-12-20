@@ -36,7 +36,7 @@ This entry point holds the shared rules. Before working in a feature area, read 
 | Instances | `thctl instance list --json`, `thctl instance show <instanceId> --json` | `instance start/stop/restart/rename/create/delete` |
 | AI sessions | `thctl ai-session list --instance <instanceId> --json`, `ai-session show <instanceId> <sessionId> --json` | `ai-session create/send/interrupt/approval/resume/fork/close` |
 | Routing project work to an instance and session | [references/orchestration.md](./references/orchestration.md) | `ai-session create`, `ai-session send`, `ai-session resume`, `ai-session fork`; use a user-specified Story first; otherwise create or reuse the owning Story, using the node's shared one-off-task Story when no goal Story exists |
-| Apps | `thctl app-session list --json` | `app-session start/stop/restart` |
+| Apps | `thctl app-session list --json`, `app-session terminal` | `app-session start/stop/restart/terminal-input` |
 | Integrations | `thctl chat status --json`, `thctl cloud show --json`, `thctl cloud account show --json`, `thctl cloud account-nodes list --json` | `chat bridges ...`; `cloud account sign-in/sign-out`, `cloud bind`, `cloud scopes set`, `cloud disconnect`, `cloud account-nodes claim/release` |
 | Story | `thctl story list --json` | `story create/update/archive/restore/remove`, `story document ...` |
 | Automation | `thctl story automation list --json`, `thctl trigger list --json` | `story automation ...`, `trigger ...` |

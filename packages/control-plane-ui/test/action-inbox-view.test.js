@@ -5,31 +5,52 @@ import test from "node:test";
 const workbench = fs.readFileSync(new URL("../src/apps/control-plane/ControlPlaneWorkbench.vue", import.meta.url), "utf8");
 const workbenchStyles = fs.readFileSync(new URL("../src/apps/control-plane/ControlPlaneWorkbench.css", import.meta.url), "utf8");
 const inbox = fs.readFileSync(new URL("../src/apps/control-plane/action-inbox/ActionInbox.vue", import.meta.url), "utf8");
+const trigger = fs.readFileSync(new URL("../src/apps/control-plane/action-inbox/ActionInboxTrigger.vue", import.meta.url), "utf8");
 
 test("collapsed entry appears between the user/settings control and the right sidebar", () => {
   const userMenu = workbench.indexOf('<DropdownMenu v-else>');
-  const collapsedIcon = workbench.indexOf('v-if="!standaloneMode && actionInboxCollapsed"');
+  const collapsedIcon = workbench.indexOf('v-if="actionInboxVisible && actionInboxCollapsed" class="action-inbox-slot"');
   const sidebar = workbench.indexOf('<PanelRight :size="16"');
   assert.ok(userMenu < collapsedIcon && collapsedIcon < sidebar);
-  assert.match(workbench, /class="control-plane-icon-button action-inbox-trigger"[\s\S]*:class="\{ 'action-inbox-trigger-empty': !actionInboxItems\.length \}"/);
-  assert.match(workbench, /@click="expandActionInbox"/);
-  assert.match(workbench, /function expandActionInbox\(\) \{\s*if \(!actionInboxItems\.value\.length && !actionInboxError\.value\) return;/);
+  assert.match(workbench, /const actionInboxVisible = computed\(\(\) => actionInboxItems\.value\.length > 0 \|\| Boolean\(actionInboxError\.value\)\);/);
+  assert.match(workbench, /<div v-if="actionInboxVisible && actionInboxCollapsed" class="action-inbox-slot">[\s\S]*?<ActionInboxTrigger[\s\S]*?:items="actionInboxItems"[\s\S]*?:preview="actionInboxPreview"[\s\S]*?@toggle="toggleActionInbox"/);
+  assert.match(trigger, /class="control-plane-icon-button action-inbox-trigger"[\s\S]*'action-inbox-trigger-empty': !items\.length/);
+  assert.match(trigger, /@click="emit\('toggle'\)"/);
+  assert.match(workbench, /function toggleActionInbox\(\) \{\s*if \(!actionInboxItems\.value\.length && !actionInboxError\.value\) return;\s*actionInboxCollapsed\.value = !actionInboxCollapsed\.value;\s*\}/);
   assert.match(workbenchStyles, /\.control-plane-actions \.control-plane-icon-button\.inline-flex,[\s\S]*?\.simple-window-titlebar-actions \.control-plane-icon-button\.inline-flex \{[\s\S]*?border:\s*1px solid transparent;/);
-  assert.match(workbenchStyles, /\.action-inbox-trigger-count\s*\{[\s\S]*position:\s*absolute;[\s\S]*border-radius:\s*999px;/);
-  assert.match(workbench, /<ActionInbox\s+v-if="!standaloneMode"[\s\S]*?@collapse="actionInboxCollapsed = true"/);
+  assert.match(trigger, /\.action-inbox-trigger-count\s*\{[\s\S]*position:\s*absolute;[\s\S]*border-radius:\s*999px;/);
+  assert.match(workbench, /<ActionInbox\s+:items="actionInboxItems"[\s\S]*?@collapse="actionInboxCollapsed = true"/);
 });
 
 test("collapsed entry animates its own divider slot so the left controls slide left", () => {
-  const slot = workbench.indexOf('<div v-if="!standaloneMode && actionInboxCollapsed" class="action-inbox-slot">');
+  const slot = workbench.indexOf('<div v-if="actionInboxVisible && actionInboxCollapsed" class="action-inbox-slot">');
   const slotDivider = workbench.indexOf('<span class="story-resource-toggle-divider" aria-hidden="true" />', slot);
-  const trigger = workbench.indexOf('class="control-plane-icon-button action-inbox-trigger"', slot);
-  assert.ok(slot < slotDivider && slotDivider < trigger);
+  const slotTrigger = workbench.indexOf('<ActionInboxTrigger', slot);
+  assert.ok(slot < slotDivider && slotDivider < slotTrigger);
   assert.match(workbench, /<Transition name="action-inbox-slot">/);
   assert.match(workbenchStyles, /\.action-inbox-slot\s*\{[\s\S]*?justify-content:\s*flex-end;[\s\S]*?width:\s*39px;/);
   assert.match(workbenchStyles, /\.action-inbox-slot-enter-active,\s*\.action-inbox-slot-leave-active\s*\{[\s\S]*?overflow:\s*hidden;[\s\S]*?transition:[^;]*width/);
   assert.match(workbenchStyles, /\.action-inbox-slot-enter-from,\s*\.action-inbox-slot-leave-to\s*\{\s*width:\s*0;/);
   assert.match(workbenchStyles, /\.action-inbox-slot-enter-from,\s*\.action-inbox-slot-leave-to\s*\{\s*width:\s*0;\s*margin-left:\s*-8px;/);
   assert.match(workbenchStyles, /transition:[^;]*margin-left 180ms/);
+});
+
+test("compact and standalone shells reuse one approval panel and place the trigger left of the titlebar sidebar button", () => {
+  assert.equal((workbench.match(/<ActionInbox\b/g) ?? []).length, 1);
+  assert.doesNotMatch(workbench, /<ActionInbox\s+v-if="!standaloneMode"/);
+  assert.doesNotMatch(workbench, /v-if="!standaloneMode && actionInboxCollapsed"/);
+  assert.doesNotMatch(workbench, /compactApprovalInSessionTools/);
+  assert.doesNotMatch(workbench, /<template #session-tools>/);
+  assert.match(trigger, /\.action-inbox-trigger\.inline-flex\.action-inbox-trigger-titlebar:last-child\s*\{\s*margin-right:\s*12px;/);
+  const actionsStart = workbench.indexOf('<template #actions>');
+  const actions = workbench.slice(actionsStart, workbench.indexOf('</SimpleWindowTitlebar>', actionsStart));
+  const fullscreenToggle = actions.indexOf('story-resource-fullscreen-toggle');
+  const storyTrigger = actions.indexOf('<ActionInboxTrigger');
+  const sidebarToggle = actions.indexOf('story-resource-toggle', storyTrigger);
+  const fallbackTrigger = actions.indexOf('<ActionInboxTrigger', sidebarToggle);
+  assert.ok(fullscreenToggle >= 0 && storyTrigger > fullscreenToggle && sidebarToggle > storyTrigger && fallbackTrigger > sidebarToggle);
+  assert.match(actions, /<ActionInboxTrigger\s+v-if="actionInboxVisible"\s+titlebar[\s\S]*?:items="actionInboxItems"[\s\S]*?@toggle="toggleActionInbox"/);
+  assert.match(actions, /<ActionInboxTrigger\s+v-else-if="actionInboxVisible"\s+titlebar[\s\S]*?:items="actionInboxItems"[\s\S]*?@toggle="toggleActionInbox"/);
 });
 
 test("expanded inbox renders one panel with the collapse tab jutting out of its top border", () => {
