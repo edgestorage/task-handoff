@@ -3466,6 +3466,7 @@ test("process lock allows exactly one concurrent child-process owner", async () 
   const modulePath = path.resolve(__dirname, "../packages/runtime-shared/src/process/singleton-lock.ts");
   const script = String.raw`
     const fs = require("node:fs");
+    const path = require("node:path");
     const { acquireProcessSingletonLock } = require(process.argv[1]);
     const lockPath = process.argv[2];
     const gatePath = process.argv[3];
@@ -3473,8 +3474,16 @@ test("process lock allows exactly one concurrent child-process owner", async () 
     try {
       const lock = acquireProcessSingletonLock(lockPath, { component: "control-plane" });
       process.stdout.write(JSON.stringify({ acquired: true, pid: process.pid }));
-      setTimeout(() => { lock.release(); process.exit(0); }, 300);
+      const deadline = Date.now() + 10_000;
+      while (Date.now() < deadline) {
+        const finished = fs.readdirSync(path.dirname(lockPath)).filter((name) => name.endsWith(".contender-done")).length;
+        if (finished >= 7) break;
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5);
+      }
+      lock.release();
+      process.exit(0);
     } catch (error) {
+      fs.writeFileSync(path.join(path.dirname(lockPath), "." + process.pid + ".contender-done"), "");
       process.stdout.write(JSON.stringify({ acquired: false, code: error.code }));
     }
   `;
