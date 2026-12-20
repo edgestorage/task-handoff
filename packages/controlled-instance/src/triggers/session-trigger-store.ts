@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
+import { z } from "zod";
 import { createEntityId } from "@task-handoff/protocol/control-plane";
 import {
   SessionTriggerSchema,
@@ -25,6 +26,35 @@ const MAX_RUNS = 500;
 const MAX_SESSION_TRIGGER_CHANGES = 2_000;
 const MAX_REQUEST_RECEIPTS = 5_000;
 const MAX_SOURCE_RECEIPTS = 5_000;
+
+const PendingEventSchema = z.object({
+  pendingId: z.string().min(1).max(160),
+  since: z.string().min(1).max(80),
+  updatedAt: z.string().min(1).max(80),
+  definitionHash: z.string().min(1).max(80),
+  targetSessionId: z.string().min(1).max(160),
+  automatic: z.boolean().default(false),
+  eventType: z.enum(["manual", "schedule", "file-change", "ai-session", "script"]),
+  eventKey: z.string().min(1).max(600).optional(),
+  sourceEventId: z.string().min(1).max(240).optional(),
+  sourceCursor: z.string().min(1).max(500).optional(),
+  eventSummary: z.string().max(1000).optional(),
+  promptOverride: z.string().min(1).max(20_000).optional(),
+  scriptFailure: z.string().max(4000).optional(),
+  dedupeKeys: z.array(z.string().min(1).max(600)).max(MAX_SOURCE_RECEIPTS).default([]),
+}).strip();
+
+const SessionTriggerSchedulingSchema = z.object({
+  pending: z.record(z.string(), PendingEventSchema).default({}),
+  cooldownAnchors: z.record(z.string(), z.string().min(1).max(80)).default({}),
+}).strip();
+
+const StoredTriggerV2IndexSchema = TriggerV2IndexSchema.extend({
+  scheduling: SessionTriggerSchedulingSchema.default({ pending: {}, cooldownAnchors: {} }),
+});
+
+export type SessionTriggerPendingEvent = z.infer<typeof PendingEventSchema>;
+type StoredTriggerV2Index = z.infer<typeof StoredTriggerV2IndexSchema>;
 
 type TemplateInput = {
   templateId?: string;
@@ -72,6 +102,33 @@ type ReserveRunInput = {
   sourceEventId?: string;
   sourceCursor?: string;
   eventSummary?: string;
+  /** Automatically triggered starts advance the persisted cooldown anchor. */
+  automatic?: boolean;
+};
+
+export type DispatchPendingRunResult = {
+  trigger: SessionTrigger;
+  run: SessionTriggerRun;
+  pending: SessionTriggerPendingEvent;
+};
+
+type SchedulePendingInput = {
+  sessionTriggerId: string;
+  eventType: SessionTriggerRun["eventType"];
+  eventKey?: string;
+  sourceEventId?: string;
+  sourceCursor?: string;
+  eventSummary?: string;
+  promptOverride?: string;
+  scriptFailure?: string;
+  automatic?: boolean;
+};
+
+export type PendingScheduleResult = {
+  trigger: SessionTrigger;
+  pending: SessionTriggerPendingEvent;
+  merged: boolean;
+  duplicate: boolean;
 };
 
 type SettleRunInput = {
@@ -108,16 +165,16 @@ type SkipRunInput = {
 };
 
 export class SessionTriggerStore {
-  private readonly indexStore: DomainStore<TriggerV2Index>;
+  private readonly indexStore: DomainStore<StoredTriggerV2Index>;
   private readonly instanceId: string;
   private readonly workspaceRoot: string;
-  private cachedIndex?: { index: TriggerV2Index; mtimeMs: number; size: number };
+  private cachedIndex?: { index: StoredTriggerV2Index; mtimeMs: number; size: number };
 
   constructor(paths: TaskHandoffStoragePaths, options: SessionTriggerStoreOptions = {}) {
     this.instanceId = options.instanceId ?? process.env.TASK_HANDOFF_INSTANCE_ID ?? "local";
     this.workspaceRoot = options.workspaceRoot ?? process.env.TASK_HANDOFF_WORKSPACE ?? process.env.WORKSPACE ?? "/workspace";
-    this.indexStore = new DomainStore<TriggerV2Index>(path.join(paths.triggersDir, "session-triggers.json"), {
-      schema: TriggerV2IndexSchema,
+    this.indexStore = new DomainStore<StoredTriggerV2Index>(path.join(paths.triggersDir, "session-triggers.json"), {
+      schema: StoredTriggerV2IndexSchema,
       defaultValue: emptyIndex,
     });
     if (!fs.existsSync(this.indexStore.path()) && options.legacyIndex) {
@@ -125,7 +182,7 @@ export class SessionTriggerStore {
       const migrated = isV2Index(legacy)
         ? TriggerV2IndexSchema.parse(legacy)
         : migrateLegacyTriggerIndex(legacy, this.instanceId);
-      this.commit({ ...migrated, revision: 0 });
+      this.commit({ ...migrated, revision: 0, scheduling: emptyScheduling() });
       if (options.legacyPath && fs.existsSync(options.legacyPath)) {
         const backupPath = path.join(path.dirname(options.legacyPath), "index.v1-migrated.json");
         fs.rmSync(backupPath, { force: true });
@@ -141,7 +198,21 @@ export class SessionTriggerStore {
     return this.indexStore.path();
   }
 
-  list() {
+  list(): TriggerV2Index {
+    const index = this.readIndex();
+    return {
+      schemaVersion: index.schemaVersion,
+      revision: index.revision,
+      templates: index.templates.map((template) => ({ ...template, source: normalizeStoredSource(template.source, this.workspaceRoot) })),
+      sessionTriggers: index.sessionTriggers.map((trigger) => ({ ...trigger, source: normalizeStoredSource(trigger.source, this.workspaceRoot) })),
+      runs: index.runs,
+      sessionTriggerChanges: index.sessionTriggerChanges,
+      requestReceipts: index.requestReceipts,
+      sourceReceipts: index.sourceReceipts,
+    };
+  }
+
+  private readIndex(): StoredTriggerV2Index {
     const index = this.loadIndex();
     return {
       ...index,
@@ -155,7 +226,7 @@ export class SessionTriggerStore {
   }
 
   revision() {
-    return this.loadIndex().revision;
+    return this.readIndex().revision;
   }
 
   private loadIndex() {
@@ -166,19 +237,19 @@ export class SessionTriggerStore {
     } catch (error: unknown) {
       if (!(error && typeof error === "object" && "code" in error && error.code === "ENOENT")) throw error;
     }
-    if (!signature) return this.indexStore.load();
+    if (!signature) return normalizeStoredIndex(this.indexStore.load());
     if (this.cachedIndex
       && this.cachedIndex.mtimeMs === signature.mtimeMs
       && this.cachedIndex.size === signature.size) {
       return this.cachedIndex.index;
     }
-    const index = this.indexStore.load();
+    const index = normalizeStoredIndex(this.indexStore.load());
     this.cachedIndex = { index, ...signature };
     return index;
   }
 
-  private saveIndex(index: TriggerV2Index) {
-    const parsed = TriggerV2IndexSchema.parse(index);
+  private saveIndex(index: StoredTriggerV2Index) {
+    const parsed = StoredTriggerV2IndexSchema.parse(index);
     this.indexStore.save(parsed);
     try {
       const stat = fs.statSync(this.indexStore.path());
@@ -193,12 +264,12 @@ export class SessionTriggerStore {
   }
 
   templateSnapshot() {
-    const index = this.list();
+    const index = this.readIndex();
     return { revision: index.revision, templates: index.templates };
   }
 
   sessionSnapshot(sessionId: string) {
-    const index = this.list();
+    const index = this.readIndex();
     return {
       revision: index.revision,
       sessionId,
@@ -207,7 +278,7 @@ export class SessionTriggerStore {
   }
 
   sessionDelta(sessionId: string, sinceRevision: number) {
-    const index = this.list();
+    const index = this.readIndex();
     const revision = index.revision;
     const snapshot = () => ({
       revision,
@@ -264,14 +335,14 @@ export class SessionTriggerStore {
   }
 
   templateCandidates(templateId: string, includeForked = true): SessionTriggerCandidate[] {
-    return this.list().sessionTriggers
+    return this.readIndex().sessionTriggers
       .filter((trigger) => trigger.templateRef?.templateId === templateId)
       .filter((trigger) => includeForked || !isForked(trigger))
       .map((trigger) => candidateSummary(trigger));
   }
 
   saveTemplate(input: TemplateInput) {
-    const index = this.list();
+    const index = this.readIndex();
     const timestamp = nowIso();
     const existing = input.templateId
       ? index.templates.find((template) => template.templateId === input.templateId)
@@ -300,7 +371,7 @@ export class SessionTriggerStore {
   }
 
   deleteTemplate(templateId: string) {
-    const index = this.list();
+    const index = this.readIndex();
     if (!index.templates.some((template) => template.templateId === templateId)) {
       return false;
     }
@@ -358,7 +429,7 @@ export class SessionTriggerStore {
   }
 
   createSessionTrigger(input: SessionTriggerInput) {
-    const index = this.list();
+    const index = this.readIndex();
     if (input.clientRequestId) {
       const existing = index.sessionTriggers.find((trigger) => trigger.target.aiSessionId === input.target.aiSessionId
         && trigger.clientRequestId === input.clientRequestId);
@@ -439,7 +510,7 @@ export class SessionTriggerStore {
     commitUnchanged: boolean,
     expected?: SessionTrigger,
   ): SessionTriggerUpdateResult | undefined {
-    const index = this.list();
+    const index = this.readIndex();
     const existing = index.sessionTriggers.find((trigger) => trigger.sessionTriggerId === sessionTriggerId);
     if (!existing || (expected && existing.target.aiSessionId !== expected.target.aiSessionId)) {
       return undefined;
@@ -483,7 +554,7 @@ export class SessionTriggerStore {
   }
 
   removeSessionTrigger(sessionTriggerId: string) {
-    const index = this.list();
+    const index = this.readIndex();
     if (!index.sessionTriggers.some((trigger) => trigger.sessionTriggerId === sessionTriggerId)) {
       return false;
     }
@@ -496,7 +567,7 @@ export class SessionTriggerStore {
   }
 
   interruptSessionRuns(sessionId: string) {
-    const index = this.list();
+    const index = this.readIndex();
     const triggers = index.sessionTriggers.filter((trigger) => trigger.target.aiSessionId === sessionId);
     if (!triggers.length) return [];
     const timestamp = nowIso();
@@ -531,7 +602,7 @@ export class SessionTriggerStore {
   }
 
   sessionRemoved(sessionId: string) {
-    const index = this.list();
+    const index = this.readIndex();
     const removedIds = new Set(index.sessionTriggers
       .filter((trigger) => trigger.target.aiSessionId === sessionId)
       .map((trigger) => trigger.sessionTriggerId));
@@ -547,7 +618,7 @@ export class SessionTriggerStore {
   }
 
   reconcile() {
-    const index = this.list();
+    const index = this.readIndex();
     const timestamp = nowIso();
     const expires = new Set(index.sessionTriggers
       .filter((trigger) => trigger.expiresAt && Date.parse(trigger.expiresAt) <= Date.parse(timestamp))
@@ -572,7 +643,7 @@ export class SessionTriggerStore {
   }
 
   cleanupTemporary(sessionId?: string) {
-    const index = this.list();
+    const index = this.readIndex();
     const removed = index.sessionTriggers.filter((trigger) => trigger.lifecycle === "temporary"
       && (sessionId === undefined || trigger.target.aiSessionId === sessionId)
       && terminal(trigger)
@@ -607,7 +678,7 @@ export class SessionTriggerStore {
   }
 
   reconcileDelivery(runId: string, state: Extract<DeliveryState, "queued" | "written">) {
-    const index = this.list();
+    const index = this.readIndex();
     const run = index.runs.find((entry) => entry.runId === runId);
     if (!run?.delivery?.messageId || run.status !== "unknown") return undefined;
     const trigger = index.sessionTriggers.find((entry) => entry.sessionTriggerId === run.sessionTriggerId);
@@ -623,8 +694,213 @@ export class SessionTriggerStore {
     return { run: updatedRun, trigger };
   }
 
+  getPending(sessionTriggerId: string) {
+    return this.readIndex().scheduling.pending[sessionTriggerId];
+  }
+
+  hasPending(sessionTriggerId: string) {
+    return this.getPending(sessionTriggerId) !== undefined;
+  }
+
+  cooldownAnchor(sessionTriggerId: string) {
+    return this.readIndex().scheduling.cooldownAnchors[sessionTriggerId];
+  }
+
+  pendingSessionTriggerIds() {
+    return Object.keys(this.readIndex().scheduling.pending);
+  }
+
+  requireAdmissibleTrigger(sessionTriggerId: string) {
+    const index = this.readIndex();
+    const trigger = index.sessionTriggers.find((entry) => entry.sessionTriggerId === sessionTriggerId);
+    if (!trigger) {
+      throw storeError("TRIGGER_SESSION_TRIGGER_NOT_FOUND", `Session trigger ${sessionTriggerId} was not found.`, 404);
+    }
+    const timestamp = nowIso();
+    if (trigger.expiresAt && Date.parse(trigger.expiresAt) <= Date.parse(timestamp)) {
+      if (trigger.state !== "expired" && trigger.state !== "cancelled") {
+        this.commit({
+          ...index,
+          sessionTriggers: index.sessionTriggers.map((entry) => entry.sessionTriggerId === trigger.sessionTriggerId
+            ? { ...entry, state: "expired", updatedAt: timestamp }
+            : entry),
+        });
+      }
+      throw storeError("TRIGGER_SESSION_TRIGGER_EXPIRED", `Session trigger ${sessionTriggerId} has expired.`, 409);
+    }
+    if (!isActive(trigger)) {
+      throw storeError("TRIGGER_SESSION_TRIGGER_INACTIVE", `Session trigger ${sessionTriggerId} is ${trigger.state}.`, 409);
+    }
+    if (trigger.maxRuns !== undefined && trigger.runsAccepted >= trigger.maxRuns) {
+      if (!trigger.activeRunIds.length) {
+        this.commit({
+          ...index,
+          sessionTriggers: index.sessionTriggers.map((entry) => entry.sessionTriggerId === trigger.sessionTriggerId
+            ? { ...entry, state: "exhausted", updatedAt: timestamp }
+            : entry),
+        });
+      }
+      throw storeError("TRIGGER_SESSION_TRIGGER_EXHAUSTED", `Session trigger ${sessionTriggerId} has no remaining runs.`, 409);
+    }
+    return trigger;
+  }
+
+  schedulePending(input: SchedulePendingInput): PendingScheduleResult {
+    const index = this.readIndex();
+    const trigger = index.sessionTriggers.find((entry) => entry.sessionTriggerId === input.sessionTriggerId);
+    if (!trigger) {
+      throw storeError("TRIGGER_SESSION_TRIGGER_NOT_FOUND", `Session trigger ${input.sessionTriggerId} was not found.`, 404);
+    }
+    const existingPending = index.scheduling.pending[trigger.sessionTriggerId];
+    const dedupeKey = sourceDedupeKey(input);
+    if (dedupeKey && (existingPending?.dedupeKeys.includes(dedupeKey)
+      || hasSourceReceipt(index, trigger.sessionTriggerId, dedupeKey))) {
+      if (existingPending) {
+        return { trigger, pending: existingPending, merged: false, duplicate: true };
+      }
+      throw storeError(
+        "TRIGGER_SOURCE_EVENT_DUPLICATE",
+        "This source event already produced a run for the SessionTrigger.",
+        409,
+      );
+    }
+    const timestamp = nowIso();
+    if (trigger.expiresAt && Date.parse(trigger.expiresAt) <= Date.parse(timestamp)) {
+      const scheduling = withoutPending(index.scheduling, trigger.sessionTriggerId);
+      this.commit({
+        ...index,
+        sessionTriggers: index.sessionTriggers.map((entry) => entry.sessionTriggerId === trigger.sessionTriggerId
+          ? { ...entry, state: "expired", updatedAt: timestamp }
+          : entry),
+        scheduling,
+      });
+      throw storeError("TRIGGER_SESSION_TRIGGER_EXPIRED", `Session trigger ${input.sessionTriggerId} has expired.`, 409);
+    }
+    if (!isActive(trigger)) {
+      throw storeError("TRIGGER_SESSION_TRIGGER_INACTIVE", `Session trigger ${input.sessionTriggerId} is ${trigger.state}.`, 409);
+    }
+    if (trigger.maxRuns !== undefined && trigger.runsAccepted >= trigger.maxRuns) {
+      const scheduling = withoutPending(index.scheduling, trigger.sessionTriggerId);
+      if (!trigger.activeRunIds.length) {
+        this.commit({
+          ...index,
+          sessionTriggers: index.sessionTriggers.map((entry) => entry.sessionTriggerId === trigger.sessionTriggerId
+            ? { ...entry, state: "exhausted", updatedAt: timestamp }
+            : entry),
+          scheduling,
+        });
+      } else if (scheduling !== index.scheduling) {
+        this.commit({ ...index, scheduling });
+      }
+      throw storeError("TRIGGER_SESSION_TRIGGER_EXHAUSTED", `Session trigger ${input.sessionTriggerId} has no remaining runs.`, 409);
+    }
+    const compatible = existingPending
+      && existingPending.definitionHash === trigger.definitionHash
+      && existingPending.targetSessionId === trigger.target.aiSessionId;
+    const pending: SessionTriggerPendingEvent = compatible
+      ? {
+          ...existingPending,
+          updatedAt: timestamp,
+          automatic: existingPending.automatic || input.automatic === true,
+          eventType: input.eventType,
+          eventKey: input.eventKey,
+          sourceEventId: input.sourceEventId,
+          sourceCursor: input.sourceCursor,
+          eventSummary: input.eventSummary,
+          promptOverride: input.promptOverride,
+          scriptFailure: input.scriptFailure,
+          dedupeKeys: dedupeKey && !existingPending.dedupeKeys.includes(dedupeKey)
+            ? [...existingPending.dedupeKeys, dedupeKey]
+            : existingPending.dedupeKeys,
+        }
+      : {
+          pendingId: createEntityId("pend"),
+          since: timestamp,
+          updatedAt: timestamp,
+          definitionHash: trigger.definitionHash,
+          targetSessionId: trigger.target.aiSessionId,
+          automatic: input.automatic === true,
+          eventType: input.eventType,
+          eventKey: input.eventKey,
+          sourceEventId: input.sourceEventId,
+          sourceCursor: input.sourceCursor,
+          eventSummary: input.eventSummary,
+          promptOverride: input.promptOverride,
+          scriptFailure: input.scriptFailure,
+          dedupeKeys: dedupeKey ? [dedupeKey] : [],
+        };
+    this.commit({
+      ...index,
+      scheduling: {
+        ...index.scheduling,
+        pending: { ...index.scheduling.pending, [trigger.sessionTriggerId]: pending },
+      },
+      sourceReceipts: rememberSourceReceipt(index, trigger.sessionTriggerId, dedupeKey, timestamp),
+    });
+    return { trigger, pending, merged: compatible === true, duplicate: false };
+  }
+
+  dispatchPendingToRun(sessionTriggerId: string): DispatchPendingRunResult | undefined {
+    const index = this.readIndex();
+    const pending = index.scheduling.pending[sessionTriggerId];
+    if (!pending) return undefined;
+    const trigger = index.sessionTriggers.find((entry) => entry.sessionTriggerId === sessionTriggerId);
+    const timestamp = nowIso();
+    const expired = Boolean(trigger?.expiresAt && Date.parse(trigger.expiresAt) <= Date.parse(timestamp));
+    const exhausted = trigger !== undefined && trigger.maxRuns !== undefined && trigger.runsAccepted >= trigger.maxRuns;
+    if (!trigger || !isActive(trigger) || expired || exhausted
+      || trigger.definitionHash !== pending.definitionHash
+      || trigger.target.aiSessionId !== pending.targetSessionId) {
+      this.commit({
+        ...index,
+        sessionTriggers: trigger && (expired || exhausted)
+          ? index.sessionTriggers.map((entry) => entry.sessionTriggerId === trigger.sessionTriggerId
+            ? { ...entry, state: expired ? "expired" : "exhausted", updatedAt: timestamp }
+            : entry)
+          : index.sessionTriggers,
+        scheduling: withoutPending(index.scheduling, sessionTriggerId),
+      });
+      return undefined;
+    }
+    const run: SessionTriggerRun = {
+      runId: createEntityId("run"),
+      sessionTriggerId: trigger.sessionTriggerId,
+      instanceId: this.instanceId,
+      eventType: pending.eventType,
+      status: "reserved",
+      eventKey: pending.eventKey,
+      sourceEventId: pending.sourceEventId,
+      sourceCursor: pending.sourceCursor,
+      target: trigger.target,
+      promptPreview: promptPreview(trigger.action.promptTemplate),
+      eventSummary: pending.eventSummary,
+      delivery: { requestId: createEntityId("trq"), messageId: createEntityId("msg"), state: "none" },
+      quotaConsumed: false,
+      startedAt: timestamp,
+    };
+    const updated = SessionTriggerSchema.parse({
+      ...trigger,
+      runsAccepted: trigger.runsAccepted + 1,
+      activeRunIds: [...trigger.activeRunIds, run.runId],
+      updatedAt: timestamp,
+    });
+    const scheduling = withoutPending(index.scheduling, sessionTriggerId);
+    this.commit({
+      ...index,
+      sessionTriggers: index.sessionTriggers.map((entry) => entry.sessionTriggerId === trigger.sessionTriggerId ? updated : entry),
+      runs: [run, ...index.runs].slice(0, MAX_RUNS),
+      scheduling: pending.automatic
+        ? {
+            ...scheduling,
+            cooldownAnchors: { ...scheduling.cooldownAnchors, [sessionTriggerId]: timestamp },
+          }
+        : scheduling,
+    });
+    return { trigger: updated, run, pending };
+  }
+
   startRun(runId: string) {
-    const index = this.list();
+    const index = this.readIndex();
     const run = index.runs.find((entry) => entry.runId === runId);
     if (!run) {
       throw storeError("TRIGGER_RUN_NOT_FOUND", `Trigger run ${runId} was not found.`, 404);
@@ -634,8 +910,8 @@ export class SessionTriggerStore {
       ...run,
       status: "running",
       delivery: run.delivery
-        ? { ...run.delivery, state: "queued" }
-        : { requestId: createEntityId("trq"), messageId: createEntityId("msg"), state: "queued" },
+        ? { ...run.delivery, state: "none" }
+        : { requestId: createEntityId("trq"), messageId: createEntityId("msg"), state: "none" },
     };
     this.commit({
       ...index,
@@ -645,7 +921,7 @@ export class SessionTriggerStore {
   }
 
   reserveRun(input: ReserveRunInput) {
-    const index = this.list();
+    const index = this.readIndex();
     const trigger = index.sessionTriggers.find((entry) => entry.sessionTriggerId === input.sessionTriggerId);
     if (!trigger) {
       throw storeError("TRIGGER_SESSION_TRIGGER_NOT_FOUND", `Session trigger ${input.sessionTriggerId} was not found.`, 404);
@@ -705,12 +981,18 @@ export class SessionTriggerStore {
       sessionTriggers: index.sessionTriggers.map((entry) => entry.sessionTriggerId === trigger.sessionTriggerId ? updated : entry),
       runs: [run, ...index.runs].slice(0, MAX_RUNS),
       sourceReceipts: rememberSourceReceipt(index, trigger.sessionTriggerId, dedupeKey, timestamp),
+      scheduling: input.automatic
+        ? {
+            ...index.scheduling,
+            cooldownAnchors: { ...index.scheduling.cooldownAnchors, [trigger.sessionTriggerId]: timestamp },
+          }
+        : index.scheduling,
     });
     return { run, trigger: updated };
   }
 
   settleRun(input: SettleRunInput) {
-    const index = this.list();
+    const index = this.readIndex();
     const run = index.runs.find((entry) => entry.runId === input.runId);
     if (!run) {
       throw storeError("TRIGGER_RUN_NOT_FOUND", `Trigger run ${input.runId} was not found.`, 404);
@@ -751,7 +1033,7 @@ export class SessionTriggerStore {
   }
 
   skipRun(input: SkipRunInput) {
-    const index = this.list();
+    const index = this.readIndex();
     const trigger = index.sessionTriggers.find((entry) => entry.sessionTriggerId === input.sessionTriggerId);
     if (!trigger) {
       throw storeError("TRIGGER_SESSION_TRIGGER_NOT_FOUND", `Session trigger ${input.sessionTriggerId} was not found.`, 404);
@@ -776,7 +1058,8 @@ export class SessionTriggerStore {
       sourceCursor: input.sourceCursor,
       target: trigger.target,
       promptPreview: promptPreview(trigger.action.promptTemplate),
-      eventSummary: input.eventSummary ?? input.reason,
+      eventSummary: input.eventSummary,
+      error: input.reason,
       quotaConsumed: false,
       startedAt: timestamp,
       completedAt: timestamp,
@@ -796,7 +1079,7 @@ export class SessionTriggerStore {
   }
 
   propagateTemplate(templateId: string, input: SessionTriggerPropagationInput) {
-    const index = this.list();
+    const index = this.readIndex();
     const timestamp = nowIso();
     const results = input.items.map((item) => {
       const trigger = index.sessionTriggers.find((entry) => entry.sessionTriggerId === item.sessionTriggerId);
@@ -866,8 +1149,8 @@ export class SessionTriggerStore {
     };
   }
 
-  private commit(index: TriggerV2Index) {
-    const previous = this.list();
+  private commit(index: TriggerV2Index & Partial<Pick<StoredTriggerV2Index, "scheduling">>) {
+    const previous = this.readIndex();
     const revision = index.revision + 1;
     const previousById = new Map(previous.sessionTriggers.map((trigger) => [trigger.sessionTriggerId, trigger]));
     const nextById = new Map(index.sessionTriggers.map((trigger) => [trigger.sessionTriggerId, trigger]));
@@ -910,17 +1193,59 @@ export class SessionTriggerStore {
     for (const trigger of previousById.values()) {
       if (!nextById.has(trigger.sessionTriggerId)) rememberRequest(trigger);
     }
+    const scheduling = reconcileScheduling(index.scheduling ?? previous.scheduling, nextById);
+    const protectedDedupeKeys = new Set(Object.values(scheduling.pending).flatMap((pending) => pending.dedupeKeys));
     this.saveIndex({
-      ...index,
+      schemaVersion: index.schemaVersion,
       revision,
+      templates: index.templates,
+      sessionTriggers: index.sessionTriggers,
+      runs: index.runs,
       sessionTriggerChanges: [...index.sessionTriggerChanges, ...changes].slice(-MAX_SESSION_TRIGGER_CHANGES),
       requestReceipts: requestReceipts.slice(-MAX_REQUEST_RECEIPTS),
-      sourceReceipts: index.sourceReceipts.slice(-MAX_SOURCE_RECEIPTS),
+      sourceReceipts: trimSourceReceipts(index.sourceReceipts, protectedDedupeKeys),
+      scheduling,
     });
   }
 }
 
-function emptyIndex(): TriggerV2Index {
+function emptyScheduling(): StoredTriggerV2Index["scheduling"] {
+  return { pending: {}, cooldownAnchors: {} };
+}
+
+function withoutPending(
+  scheduling: StoredTriggerV2Index["scheduling"],
+  sessionTriggerId: string,
+): StoredTriggerV2Index["scheduling"] {
+  if (!(sessionTriggerId in scheduling.pending)) return scheduling;
+  const pending = { ...scheduling.pending };
+  delete pending[sessionTriggerId];
+  return { ...scheduling, pending };
+}
+
+function reconcileScheduling(
+  scheduling: StoredTriggerV2Index["scheduling"],
+  triggers: ReadonlyMap<string, SessionTrigger>,
+): StoredTriggerV2Index["scheduling"] {
+  const now = Date.parse(nowIso());
+  const pending: StoredTriggerV2Index["scheduling"]["pending"] = {};
+  for (const [sessionTriggerId, event] of Object.entries(scheduling.pending)) {
+    const trigger = triggers.get(sessionTriggerId);
+    if (!trigger || !isActive(trigger)) continue;
+    if (event.definitionHash !== trigger.definitionHash) continue;
+    if (event.targetSessionId !== trigger.target.aiSessionId) continue;
+    if (trigger.expiresAt && Date.parse(trigger.expiresAt) <= now) continue;
+    if (trigger.maxRuns !== undefined && trigger.runsAccepted >= trigger.maxRuns) continue;
+    pending[sessionTriggerId] = event;
+  }
+  const cooldownAnchors: StoredTriggerV2Index["scheduling"]["cooldownAnchors"] = {};
+  for (const [sessionTriggerId, anchor] of Object.entries(scheduling.cooldownAnchors)) {
+    if (triggers.has(sessionTriggerId)) cooldownAnchors[sessionTriggerId] = anchor;
+  }
+  return { pending, cooldownAnchors };
+}
+
+function emptyIndex(): StoredTriggerV2Index {
   return {
     schemaVersion: 2,
     revision: 0,
@@ -930,7 +1255,12 @@ function emptyIndex(): TriggerV2Index {
     sessionTriggerChanges: [],
     requestReceipts: [],
     sourceReceipts: [],
+    scheduling: emptyScheduling(),
   };
+}
+
+function normalizeStoredIndex(index: unknown): StoredTriggerV2Index {
+  return StoredTriggerV2IndexSchema.parse(index);
 }
 
 function sourceDedupeKey(input: Pick<ReserveRunInput, "eventKey" | "sourceEventId">) {
@@ -951,7 +1281,24 @@ function rememberSourceReceipt(
   createdAt: string,
 ) {
   if (!dedupeKey || hasSourceReceipt(index, sessionTriggerId, dedupeKey)) return index.sourceReceipts;
-  return [...index.sourceReceipts, { sessionTriggerId, dedupeKey, createdAt }].slice(-MAX_SOURCE_RECEIPTS);
+  return [...index.sourceReceipts, { sessionTriggerId, dedupeKey, createdAt }];
+}
+
+function trimSourceReceipts<T extends TriggerV2Index["sourceReceipts"][number]>(
+  receipts: readonly T[],
+  protectedDedupeKeys: ReadonlySet<string>,
+): T[] {
+  let remaining = MAX_SOURCE_RECEIPTS;
+  const kept: T[] = [];
+  for (let index = receipts.length - 1; index >= 0; index -= 1) {
+    const receipt = receipts[index];
+    if (!protectedDedupeKeys.has(receipt.dedupeKey)) {
+      if (remaining <= 0) continue;
+      remaining -= 1;
+    }
+    kept.push(receipt);
+  }
+  return kept.reverse();
 }
 
 function requestReceipt(index: TriggerV2Index, sessionId: string, clientRequestId: string) {

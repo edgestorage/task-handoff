@@ -421,7 +421,7 @@ test("AI session queue retains staged uploads across a failed automatic dispatch
   await assert.rejects(controller.sendNextQueuedMessage(session.id), /transient provider failure/);
   assert.equal(registry.get(session.id).queue.items[0].status, "failed");
 
-  controller.retryQueuedMessage(session.id, queued.session.queue.items[0].id);
+  await controller.retryQueuedMessage(session.id, queued.session.queue.items[0].id);
   await controller.sendNextQueuedMessage(session.id);
 
   assert.equal(starts.length, 2);

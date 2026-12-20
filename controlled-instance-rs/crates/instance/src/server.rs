@@ -6,8 +6,8 @@ use trigger_routes::{
     apply_template, cancel_session_trigger, create_session_trigger, create_template,
     delete_session_trigger, delete_template, list_session_runs, list_session_triggers,
     list_source_bindings, list_template_candidates, list_templates, propagate_template,
-    publish_run_change, publish_session_change, publish_template_change, receive_source_event,
-    run_session_trigger, update_session_trigger, update_template,
+    publish_session_change, publish_template_change, receive_source_event, run_session_trigger,
+    update_session_trigger, update_template,
 };
 
 use axum::{
@@ -5452,39 +5452,18 @@ async fn trigger_run(
             "Trigger not found.",
         );
     };
-    match state
-        .trigger_executor
-        .execute_session_trigger(
-            &trigger.session_trigger_id,
-            controlled_instance_protocol::SessionTriggerEventType::Manual,
-            input.event_summary,
-            input.prompt_override,
-            None,
-            None,
-        )
+    let request = controlled_instance_protocol::SessionTriggerRunRequest {
+        prompt_override: input.prompt_override,
+        event_summary: input.event_summary,
+        source_event_id: None,
+        source_cursor: None,
+        defer_while_busy: None,
+    };
+    match trigger_routes::execute_manual_session_trigger(&state, trigger, request, false, true)
         .await
     {
-        Ok(result) => {
-            publish_run_change(&state, &result.trigger, &result.run);
-            Json(ApiEnvelope {
-                data: json!({
-                    "trigger": result.trigger,
-                    "run": result.run,
-                    "result": result.result,
-                }),
-            })
-            .into_response()
-        }
-        Err(error) => {
-            if let (Some(trigger), Some(run)) = (error.trigger.as_ref(), error.run.as_ref()) {
-                publish_run_change(&state, trigger, run);
-            }
-            api_error(
-                StatusCode::from_u16(error.status_code).unwrap_or(StatusCode::BAD_REQUEST),
-                &error.code,
-                &error.message,
-            )
-        }
+        Ok(data) => Json(ApiEnvelope { data }).into_response(),
+        Err(response) => response,
     }
 }
 
@@ -15288,181 +15267,186 @@ async fn edit_ai_session_queue_item(
         Ok(request) => request,
         Err(error) => return ai_session_deserialize_error(error),
     };
-    let result = if let Some(attachments) = request.attachments {
-        let Some(session) = state.ai_sessions.get(&id) else {
-            return ai_session_not_found();
-        };
-        let Some(queue_item) = session
-            .queue
-            .items
-            .iter()
-            .find(|item| item.get("id").and_then(Value::as_str) == Some(queue_id.as_str()))
-        else {
-            return api_error(
-                StatusCode::NOT_FOUND,
-                "AI_SESSION_QUEUE_ITEM_NOT_FOUND",
-                "Queued message not found.",
-            );
-        };
-        let existing_ids = queue_item
-            .get("attachments")
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-            .filter_map(|attachment| attachment.get("id").and_then(Value::as_str))
-            .collect::<std::collections::HashSet<_>>();
-        let mut retained_ids = Vec::new();
-        let mut draft_ids = Vec::new();
-        let mut runtime_attachments = Vec::new();
-        for attachment in attachments {
-            match attachment.source.source_type.as_str() {
-                "retained" => {
-                    if attachment.source.path.is_some()
-                        || !existing_ids.contains(attachment.id.as_str())
-                    {
-                        return api_error(
-                            StatusCode::CONFLICT,
-                            "AI_SESSION_QUEUE_ATTACHMENT_INVALID",
-                            "Queued message attachment was not found.",
-                        );
-                    }
-                    retained_ids.push(attachment.id);
-                }
-                "upload-ref" => {
-                    if attachment.source.path.is_some() {
-                        return api_error(
-                            StatusCode::BAD_REQUEST,
-                            "AI_SESSION_CONTROL_INVALID",
-                            "upload-ref attachments cannot include a runtime path.",
-                        );
-                    }
-                    draft_ids.push(attachment.id);
-                }
-                "runtime-path" => {
-                    let (Some(kind), Some(name), Some(mime), Some(size), Some(path)) = (
-                        attachment.kind,
-                        attachment.name,
-                        attachment.mime,
-                        attachment.size,
-                        attachment.source.path,
-                    ) else {
-                        return api_error(
-                            StatusCode::BAD_REQUEST,
-                            "AI_SESSION_CONTROL_INVALID",
-                            "runtime-path attachments require kind, name, mime and path.",
-                        );
-                    };
-                    runtime_attachments.push(
-                        controlled_instance_ai_session::AiSessionMessageAttachmentInput::RuntimePath {
-                            id: attachment.id,
-                            kind,
-                            name,
-                            mime,
-                            size,
-                            path: PathBuf::from(path),
-                        },
-                    );
-                }
-                _ => {
+    state
+        .ai_session_controller
+        .with_session_gate(&id, || async {
+            let result = if let Some(attachments) = request.attachments {
+                let Some(session) = state.ai_sessions.get(&id) else {
+                    return ai_session_not_found();
+                };
+                let Some(queue_item) = session
+                    .queue
+                    .items
+                    .iter()
+                    .find(|item| item.get("id").and_then(Value::as_str) == Some(queue_id.as_str()))
+                else {
                     return api_error(
-                        StatusCode::BAD_REQUEST,
-                        "AI_SESSION_CONTROL_INVALID",
-                        "attachment source type is invalid.",
+                        StatusCode::NOT_FOUND,
+                        "AI_SESSION_QUEUE_ITEM_NOT_FOUND",
+                        "Queued message not found.",
                     );
-                }
-            }
-        }
-        let replacement_message_id =
-            format!("msg_{}", &uuid::Uuid::new_v4().simple().to_string()[..24]);
-        let staged = match state.ai_session_attachments.stage_message(
-            controlled_instance_ai_session::StageMessageAttachmentsInput {
-                session_id: id.clone(),
-                message_id: replacement_message_id.clone(),
-                attachments: runtime_attachments,
-                retained_attachment_ids: retained_ids,
-                runtime_path_root: session.cwd.clone().map(PathBuf::from),
-                draft_scope_type: Some(
-                    controlled_instance_protocol::AiSessionAttachmentScopeType::Session,
-                ),
-                draft_scope_id: Some(id.clone()),
-                draft_attachment_ids: draft_ids,
-            },
-        ) {
-            Ok(staged) => staged,
-            Err(error) => return ai_session_attachment_error(error),
-        };
-        let queue_attachments = staged
-            .provider_attachments
-            .iter()
-            .map(|attachment| {
-                serde_json::to_value(&attachment.meta)
-                    .unwrap_or_else(|_| json!({ "id": attachment.meta.id }))
-            })
-            .collect::<Vec<_>>();
-        let previous_message_id = queue_item
-            .get("messageId")
-            .and_then(Value::as_str)
-            .map(ToString::to_string)
-            .or_else(|| {
-                let ids = queue_item
+                };
+                let existing_ids = queue_item
                     .get("attachments")
                     .and_then(Value::as_array)
                     .into_iter()
                     .flatten()
-                    .filter_map(|attachment| {
-                        attachment
-                            .get("id")
-                            .and_then(Value::as_str)
-                            .map(ToString::to_string)
+                    .filter_map(|attachment| attachment.get("id").and_then(Value::as_str))
+                    .collect::<std::collections::HashSet<_>>();
+                let mut retained_ids = Vec::new();
+                let mut draft_ids = Vec::new();
+                let mut runtime_attachments = Vec::new();
+                for attachment in attachments {
+                    match attachment.source.source_type.as_str() {
+                        "retained" => {
+                            if attachment.source.path.is_some()
+                                || !existing_ids.contains(attachment.id.as_str())
+                            {
+                                return api_error(
+                                    StatusCode::CONFLICT,
+                                    "AI_SESSION_QUEUE_ATTACHMENT_INVALID",
+                                    "Queued message attachment was not found.",
+                                );
+                            }
+                            retained_ids.push(attachment.id);
+                        }
+                        "upload-ref" => {
+                            if attachment.source.path.is_some() {
+                                return api_error(
+                                    StatusCode::BAD_REQUEST,
+                                    "AI_SESSION_CONTROL_INVALID",
+                                    "upload-ref attachments cannot include a runtime path.",
+                                );
+                            }
+                            draft_ids.push(attachment.id);
+                        }
+                        "runtime-path" => {
+                            let (Some(kind), Some(name), Some(mime), Some(size), Some(path)) = (
+                                attachment.kind,
+                                attachment.name,
+                                attachment.mime,
+                                attachment.size,
+                                attachment.source.path,
+                            ) else {
+                                return api_error(
+                                    StatusCode::BAD_REQUEST,
+                                    "AI_SESSION_CONTROL_INVALID",
+                                    "runtime-path attachments require kind, name, mime and path.",
+                                );
+                            };
+                            runtime_attachments.push(
+                                controlled_instance_ai_session::AiSessionMessageAttachmentInput::RuntimePath {
+                                    id: attachment.id,
+                                    kind,
+                                    name,
+                                    mime,
+                                    size,
+                                    path: PathBuf::from(path),
+                                },
+                            );
+                        }
+                        _ => {
+                            return api_error(
+                                StatusCode::BAD_REQUEST,
+                                "AI_SESSION_CONTROL_INVALID",
+                                "attachment source type is invalid.",
+                            );
+                        }
+                    }
+                }
+                let replacement_message_id =
+                    format!("msg_{}", &uuid::Uuid::new_v4().simple().to_string()[..24]);
+                let staged = match state.ai_session_attachments.stage_message(
+                    controlled_instance_ai_session::StageMessageAttachmentsInput {
+                        session_id: id.clone(),
+                        message_id: replacement_message_id.clone(),
+                        attachments: runtime_attachments,
+                        retained_attachment_ids: retained_ids,
+                        runtime_path_root: session.cwd.clone().map(PathBuf::from),
+                        draft_scope_type: Some(
+                            controlled_instance_protocol::AiSessionAttachmentScopeType::Session,
+                        ),
+                        draft_scope_id: Some(id.clone()),
+                        draft_attachment_ids: draft_ids,
+                    },
+                ) {
+                    Ok(staged) => staged,
+                    Err(error) => return ai_session_attachment_error(error),
+                };
+                let queue_attachments = staged
+                    .provider_attachments
+                    .iter()
+                    .map(|attachment| {
+                        serde_json::to_value(&attachment.meta)
+                            .unwrap_or_else(|_| json!({ "id": attachment.meta.id }))
                     })
                     .collect::<Vec<_>>();
-                state
-                    .ai_session_attachments
-                    .message_id_for_attachments(&id, &ids)
-            });
-        let edited = state.ai_sessions.edit_queue_item_details(
-            &id,
-            &queue_id,
-            request.expected_revision,
-            &request.message,
-            Some(&replacement_message_id),
-            Some(queue_attachments),
-        );
-        if edited.is_err() {
-            if let Err(error) = state
-                .ai_session_attachments
-                .rollback_message(&id, &replacement_message_id)
-            {
-                return ai_session_attachment_error(error);
-            }
-        }
-        if let (Ok(_), Some(previous_message_id)) = (&edited, previous_message_id) {
-            if previous_message_id != replacement_message_id {
-                if let Err(error) = state
-                    .ai_session_attachments
-                    .rollback_message(&id, &previous_message_id)
-                {
-                    state.publish_ai_session_snapshot("control-action");
-                    return ai_session_attachment_error(error);
+                let previous_message_id = queue_item
+                    .get("messageId")
+                    .and_then(Value::as_str)
+                    .map(ToString::to_string)
+                    .or_else(|| {
+                        let ids = queue_item
+                            .get("attachments")
+                            .and_then(Value::as_array)
+                            .into_iter()
+                            .flatten()
+                            .filter_map(|attachment| {
+                                attachment
+                                    .get("id")
+                                    .and_then(Value::as_str)
+                                    .map(ToString::to_string)
+                            })
+                            .collect::<Vec<_>>();
+                        state
+                            .ai_session_attachments
+                            .message_id_for_attachments(&id, &ids)
+                    });
+                let edited = state.ai_sessions.edit_queue_item_details(
+                    &id,
+                    &queue_id,
+                    request.expected_revision,
+                    &request.message,
+                    Some(&replacement_message_id),
+                    Some(queue_attachments),
+                );
+                if edited.is_err() {
+                    if let Err(error) = state
+                        .ai_session_attachments
+                        .rollback_message(&id, &replacement_message_id)
+                    {
+                        return ai_session_attachment_error(error);
+                    }
                 }
+                if let (Ok(_), Some(previous_message_id)) = (&edited, previous_message_id) {
+                    if previous_message_id != replacement_message_id {
+                        if let Err(error) = state
+                            .ai_session_attachments
+                            .rollback_message(&id, &previous_message_id)
+                        {
+                            state.publish_ai_session_snapshot("control-action");
+                            return ai_session_attachment_error(error);
+                        }
+                    }
+                }
+                edited
+            } else {
+                state.ai_sessions.edit_queue_item(
+                    &id,
+                    &queue_id,
+                    request.expected_revision,
+                    &request.message,
+                )
+            };
+            match result {
+                Ok(session) => {
+                    state.publish_ai_session_snapshot("control-action");
+                    queue_mutation_response(&session, "edit", Some(&queue_id))
+                }
+                Err(error) => ai_session_store_error(error),
             }
-        }
-        edited
-    } else {
-        state.ai_sessions.edit_queue_item(
-            &id,
-            &queue_id,
-            request.expected_revision,
-            &request.message,
-        )
-    };
-    match result {
-        Ok(session) => {
-            state.publish_ai_session_snapshot("control-action");
-            queue_mutation_response(&session, "edit", Some(&queue_id))
-        }
-        Err(error) => ai_session_store_error(error),
-    }
+        })
+        .await
 }
 
 #[derive(Debug, serde::Deserialize)]
@@ -15489,16 +15473,22 @@ async fn reorder_ai_session_queue(
         Ok(request) => request,
         Err(error) => return ai_session_deserialize_error(error),
     };
-    match state
-        .ai_sessions
-        .reorder_queue_items(&id, request.expected_revision, &request.queue_ids)
-    {
-        Ok(session) => {
-            state.publish_ai_session_snapshot("control-action");
-            queue_mutation_response(&session, "reorder", None)
-        }
-        Err(error) => ai_session_store_error(error),
-    }
+    state
+        .ai_session_controller
+        .with_session_gate(&id, || async {
+            match state.ai_sessions.reorder_queue_items(
+                &id,
+                request.expected_revision,
+                &request.queue_ids,
+            ) {
+                Ok(session) => {
+                    state.publish_ai_session_snapshot("control-action");
+                    queue_mutation_response(&session, "reorder", None)
+                }
+                Err(error) => ai_session_store_error(error),
+            }
+        })
+        .await
 }
 
 #[derive(Debug, serde::Deserialize)]
@@ -15521,86 +15511,105 @@ async fn pause_ai_session_queue(
             );
         }
     };
-    match state.ai_sessions.set_queue_paused(&id, request.paused) {
-        Ok(session) => {
-            state.publish_ai_session_snapshot("control-action");
-            if !request.paused {
-                let drain_state = state.clone();
-                let session_id = session.id.clone();
-                tokio::spawn(async move {
-                    drain_state
-                        .ai_session_controller
-                        .drain_queue(&session_id)
-                        .await;
-                    drain_state.publish_ai_session_snapshot("control-action");
-                });
+    state
+        .ai_session_controller
+        .with_session_gate(&id, || async {
+            match state.ai_sessions.set_queue_paused(&id, request.paused) {
+                Ok(session) => {
+                    state.publish_ai_session_snapshot("control-action");
+                    if !request.paused {
+                        let drain_state = state.clone();
+                        let session_id = session.id.clone();
+                        tokio::spawn(async move {
+                            drain_state
+                                .ai_session_controller
+                                .drain_queue(&session_id)
+                                .await;
+                            drain_state.publish_ai_session_snapshot("control-action");
+                            drain_state
+                                .trigger_manager
+                                .dispatch_pending_for_session(&session_id)
+                                .await;
+                        });
+                    }
+                    queue_mutation_response(&session, "pause", None)
+                }
+                Err(error) => ai_session_store_error(error),
             }
-            queue_mutation_response(&session, "pause", None)
-        }
-        Err(error) => ai_session_store_error(error),
-    }
+        })
+        .await
 }
 
 async fn retry_ai_session_queue_item(
     State(state): State<AppState>,
     Path((id, queue_id)): Path<(String, String)>,
 ) -> Response {
-    match state.ai_sessions.retry_queue_item(&id, &queue_id) {
-        Ok(session) => {
-            state.publish_ai_session_snapshot("control-action");
-            queue_mutation_response(&session, "retry", Some(&queue_id))
-        }
-        Err(error) => ai_session_store_error(error),
-    }
+    state
+        .ai_session_controller
+        .with_session_gate(&id, || async {
+            match state.ai_sessions.retry_queue_item(&id, &queue_id) {
+                Ok(session) => {
+                    state.publish_ai_session_snapshot("control-action");
+                    queue_mutation_response(&session, "retry", Some(&queue_id))
+                }
+                Err(error) => ai_session_store_error(error),
+            }
+        })
+        .await
 }
 
 async fn remove_ai_session_queue_item(
     State(state): State<AppState>,
     Path((id, queue_id)): Path<(String, String)>,
 ) -> Response {
-    let queued = state.ai_sessions.queue(&id).and_then(|queue| {
-        queue
-            .items
-            .into_iter()
-            .find(|item| item.get("id").and_then(Value::as_str) == Some(queue_id.as_str()))
-    });
-    let attachment_ids = queued
-        .as_ref()
-        .and_then(|item| item.get("attachments"))
-        .and_then(Value::as_array)
-        .map(|items| {
-            items
-                .iter()
-                .filter_map(|item| item.get("id").and_then(Value::as_str))
+    state
+        .ai_session_controller
+        .with_session_gate(&id, || async {
+            let queued = state.ai_sessions.queue(&id).and_then(|queue| {
+                queue
+                    .items
+                    .into_iter()
+                    .find(|item| item.get("id").and_then(Value::as_str) == Some(queue_id.as_str()))
+            });
+            let attachment_ids = queued
+                .as_ref()
+                .and_then(|item| item.get("attachments"))
+                .and_then(Value::as_array)
+                .map(|items| {
+                    items
+                        .iter()
+                        .filter_map(|item| item.get("id").and_then(Value::as_str))
+                        .map(ToString::to_string)
+                        .collect::<Vec<_>>()
+                })
+                .unwrap_or_default();
+            let message_id = queued
+                .as_ref()
+                .and_then(|item| item.get("messageId"))
+                .and_then(Value::as_str)
                 .map(ToString::to_string)
-                .collect::<Vec<_>>()
+                .or_else(|| {
+                    state
+                        .ai_session_attachments
+                        .message_id_for_attachments(&id, &attachment_ids)
+                });
+            if let Some(message_id) = message_id.as_deref() {
+                if let Err(error) = state
+                    .ai_session_attachments
+                    .rollback_message(&id, message_id)
+                {
+                    return ai_session_attachment_error(error);
+                }
+            }
+            match state.ai_sessions.remove_queue_item(&id, &queue_id) {
+                Ok(session) => {
+                    state.publish_ai_session_snapshot("control-action");
+                    queue_mutation_response(&session, "remove", Some(&queue_id))
+                }
+                Err(error) => ai_session_store_error(error),
+            }
         })
-        .unwrap_or_default();
-    let message_id = queued
-        .as_ref()
-        .and_then(|item| item.get("messageId"))
-        .and_then(Value::as_str)
-        .map(ToString::to_string)
-        .or_else(|| {
-            state
-                .ai_session_attachments
-                .message_id_for_attachments(&id, &attachment_ids)
-        });
-    if let Some(message_id) = message_id.as_deref() {
-        if let Err(error) = state
-            .ai_session_attachments
-            .rollback_message(&id, message_id)
-        {
-            return ai_session_attachment_error(error);
-        }
-    }
-    match state.ai_sessions.remove_queue_item(&id, &queue_id) {
-        Ok(session) => {
-            state.publish_ai_session_snapshot("control-action");
-            queue_mutation_response(&session, "remove", Some(&queue_id))
-        }
-        Err(error) => ai_session_store_error(error),
-    }
+        .await
 }
 
 async fn steer_ai_session_queue_item(
@@ -21995,6 +22004,7 @@ mod tests {
             .trigger_manager
             .start()
             .expect("start trigger manager");
+        state.publish_ai_session_snapshot("test");
         let app = router(state.clone());
 
         let created = post_json(

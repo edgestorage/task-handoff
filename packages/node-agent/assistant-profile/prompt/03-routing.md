@@ -58,7 +58,7 @@ Dispatch the task to the target Story session like a subagent.
 After dispatch, do not wait synchronously, poll, or keep a stream open. Use session triggers to follow the dispatched session:
 
 - Use `set_session_trigger` to attach a temporary rule to the current session with `sourceRef` pointing to the dispatched session. Observe meaningful `ai-session` status changes such as `waiting`, `idle`, and `failed`.
-- Set `policy.whenBusy` to `steer` so trigger messages enter the active turn or start a new turn when idle, and use them to collect the result promptly.
+- `policy.whenBusy` applies to the target AI Session, where busy means `running` or `waiting`. Use `steer` only when the provider truly supports steering into the active turn; otherwise use `queue`, which merges events into one trigger-side pending follow-up and starts one turn after the target and user queue are idle. Queue never writes to the AI Session message queue. `skip` records a busy skip without consuming `maxRuns`.
 - Keep trigger prompts idempotent and bounded with `maxRuns` or `expiresAt`; remove temporary rules with `remove_session_trigger` after handling the result.
 - On each trigger, read the authoritative session, Story, files, and changes before reporting. The trigger summary or agent prose is not completion evidence; use test output, file changes, application behavior, or another observable result.
 - If source authorization rejects the subscription, state the exact blocker instead of falling back to polling.

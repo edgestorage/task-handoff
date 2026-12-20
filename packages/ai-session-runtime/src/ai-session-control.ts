@@ -30,6 +30,7 @@ import type {
 import type { AiSessionTimelineCapabilities } from "@task-handoff/protocol/control-plane";
 import { aiSessionToolActivityWindow } from "./ai-session-tool-activity-window.ts";
 import type { AiSessionAgentToolName } from "@task-handoff/protocol/ai-session-agent-tools";
+import { TRIGGER_SESSION_QUEUE_FORBIDDEN } from "@task-handoff/protocol/triggers";
 import type { AiSessionRegistry } from "./ai-session-registry";
 import { aiSessionAttachmentMetas } from "./ai-session/persistence";
 import { buildResourceDispatchContext } from "./ai-session-resource-mentions";
@@ -60,6 +61,21 @@ export type AiSessionSendInput = {
   storyAgentTools?: AiSessionAgentToolName[];
   /** Internal Control Plane provenance; never accepted from public wire input. */
   senderControlPlaneId?: string;
+};
+
+export type AiSessionDispatchIntent = "start-if-idle" | "steer-if-busy-or-start";
+
+export type AiSessionDispatchResult =
+  | { accepted: true; result: AiSessionActionResult }
+  | { accepted: false; reason: "session-busy" | "user-queue" };
+
+export type AiSessionDispatchGate = {
+  readonly session: AiSessionStatus;
+  readonly busy: boolean;
+  readonly hasPendingUserQueue: boolean;
+  readonly steerSupported: boolean;
+  start(input: AiSessionSendInput): Promise<AiSessionActionResult>;
+  steer(input: AiSessionSendInput): Promise<AiSessionActionResult>;
 };
 
 export function acceptedAiSessionUserMessage(input: AiSessionSendInput, id = input.messageId) {
@@ -169,6 +185,11 @@ export type AiSessionControllerOptions = {
   browserPages?: () => readonly unknown[];
 };
 
+export type AiSessionControllerRegisterOptions = {
+  /** Authoritative provider capability resolver; defaults to method presence for test providers. */
+  steerSupported?: () => boolean;
+};
+
 export interface AiSessionControlProvider {
   readonly agent: string;
   createSession?(input: AiSessionProviderCreateInput): Promise<AiSessionProviderCreateResult>;
@@ -245,11 +266,13 @@ export class PendingAiSessionApprovalStore {
 
 export class AiSessionController {
   private readonly providers = new Map<string, AiSessionControlProvider>();
+  private readonly providerSteerSupport = new Map<string, () => boolean>();
   private readonly timelineItemListeners = new Set<AiSessionProviderTimelineItemListener>();
   private readonly providerTimelineSubscriptions = new Map<string, () => void>();
   private readonly pendingSettings = new Set<string>();
   private readonly completedSendOperations = new Map<string, { fingerprint: string; result: AiSessionActionResult }>();
-  private readonly pendingSendOperations = new Map<string, { fingerprint: string; promise: Promise<AiSessionActionResult> }>();
+  private readonly sessionGates = new Map<string, { tail: Promise<void>; pending: number }>();
+  private readonly queuedDrains = new Map<string, Promise<AiSessionActionResult | undefined>>();
 
   constructor(
     private readonly registry: AiSessionRegistry,
@@ -257,9 +280,10 @@ export class AiSessionController {
     private readonly options: AiSessionControllerOptions = {},
   ) {}
 
-  register(provider: AiSessionControlProvider) {
+  register(provider: AiSessionControlProvider, options: AiSessionControllerRegisterOptions = {}) {
     this.providerTimelineSubscriptions.get(provider.agent)?.();
     this.providers.set(provider.agent, provider);
+    this.providerSteerSupport.set(provider.agent, options.steerSupported || (() => Boolean(provider.steerMessage)));
     if (provider.subscribeTimelineItems) {
       this.providerTimelineSubscriptions.set(
         provider.agent,
@@ -350,52 +374,64 @@ export class AiSessionController {
   }
 
   async updateModelSelection(sessionId: string, selection: AiSessionModelSelection) {
-    const session = this.requireSession(sessionId);
-    if (session.creationSource !== "ai-session") {
-      throw aiSessionControlError("AI_SESSION_MODEL_SELECTION_UNSUPPORTED", "Only Direct AI Sessions support model switching.", 409);
-    }
-    if (isSessionBusy(session)) {
-      throw aiSessionControlError("AI_SESSION_MODEL_SELECTION_CONFLICT", "The model cannot be changed while a turn is active.", 409);
-    }
-    if (session.modelSelection && sameAiSessionModelSelection(session.modelSelection, selection)) {
-      return selection;
-    }
-    const provider = this.requireProvider(session);
-    if (!provider.updateModelSelection) {
-      throw aiSessionControlError("AI_SESSION_MODEL_SELECTION_UNSUPPORTED", `${session.agent} does not support model switching.`, 409);
-    }
-    if (this.pendingSettings.has(session.id)) {
-      throw aiSessionControlError("AI_SESSION_MODEL_SELECTION_CONFLICT", "A session setting change is already pending.", 409);
-    }
-    this.pendingSettings.add(session.id);
+    let apply: (() => Promise<AiSessionModelSelection>) | undefined;
+    const immediate = await this.withSessionGate(sessionId, async () => {
+      const session = this.requireSession(sessionId);
+      if (session.creationSource !== "ai-session") {
+        throw aiSessionControlError("AI_SESSION_MODEL_SELECTION_UNSUPPORTED", "Only Direct AI Sessions support model switching.", 409);
+      }
+      if (isSessionBusy(session)) {
+        throw aiSessionControlError("AI_SESSION_MODEL_SELECTION_CONFLICT", "The model cannot be changed while a turn is active.", 409);
+      }
+      if (session.modelSelection && sameAiSessionModelSelection(session.modelSelection, selection)) {
+        return { done: true as const, value: selection };
+      }
+      const provider = this.requireProvider(session);
+      if (!provider.updateModelSelection) {
+        throw aiSessionControlError("AI_SESSION_MODEL_SELECTION_UNSUPPORTED", `${session.agent} does not support model switching.`, 409);
+      }
+      if (this.pendingSettings.has(session.id)) {
+        throw aiSessionControlError("AI_SESSION_MODEL_SELECTION_CONFLICT", "A session setting change is already pending.", 409);
+      }
+      this.pendingSettings.add(session.id);
+      apply = () => provider.updateModelSelection!(session, selection);
+      return { done: false as const };
+    });
+    if (immediate.done) return immediate.value;
     try {
-      return await provider.updateModelSelection(session, selection);
+      return await apply!();
     } finally {
-      this.pendingSettings.delete(session.id);
+      this.pendingSettings.delete(sessionId);
     }
   }
 
   async updateReasoningEffort(sessionId: string, effort: AiSessionReasoningEffort) {
-    const session = this.requireSession(sessionId);
-    if (session.creationSource !== "ai-session") {
-      throw aiSessionControlError("AI_SESSION_REASONING_EFFORT_UNSUPPORTED", "Only Direct AI Sessions support reasoning effort changes.", 409);
-    }
-    if (isSessionBusy(session)) {
-      throw aiSessionControlError("AI_SESSION_REASONING_EFFORT_CONFLICT", "Reasoning effort cannot be changed while a turn is active.", 409);
-    }
-    if (session.reasoningEffort === effort) return effort;
-    const provider = this.requireProvider(session);
-    if (!provider.updateReasoningEffort) {
-      throw aiSessionControlError("AI_SESSION_REASONING_EFFORT_UNSUPPORTED", `${session.agent} does not support reasoning effort changes.`, 409);
-    }
-    if (this.pendingSettings.has(session.id)) {
-      throw aiSessionControlError("AI_SESSION_REASONING_EFFORT_CONFLICT", "A session setting change is already pending.", 409);
-    }
-    this.pendingSettings.add(session.id);
+    let apply: (() => Promise<AiSessionReasoningEffort>) | undefined;
+    const immediate = await this.withSessionGate(sessionId, async () => {
+      const session = this.requireSession(sessionId);
+      if (session.creationSource !== "ai-session") {
+        throw aiSessionControlError("AI_SESSION_REASONING_EFFORT_UNSUPPORTED", "Only Direct AI Sessions support reasoning effort changes.", 409);
+      }
+      if (isSessionBusy(session)) {
+        throw aiSessionControlError("AI_SESSION_REASONING_EFFORT_CONFLICT", "Reasoning effort cannot be changed while a turn is active.", 409);
+      }
+      if (session.reasoningEffort === effort) return { done: true as const, value: effort };
+      const provider = this.requireProvider(session);
+      if (!provider.updateReasoningEffort) {
+        throw aiSessionControlError("AI_SESSION_REASONING_EFFORT_UNSUPPORTED", `${session.agent} does not support reasoning effort changes.`, 409);
+      }
+      if (this.pendingSettings.has(session.id)) {
+        throw aiSessionControlError("AI_SESSION_REASONING_EFFORT_CONFLICT", "A session setting change is already pending.", 409);
+      }
+      this.pendingSettings.add(session.id);
+      apply = () => provider.updateReasoningEffort!(session, effort);
+      return { done: false as const };
+    });
+    if (immediate.done) return immediate.value;
     try {
-      return await provider.updateReasoningEffort(session, effort);
+      return await apply!();
     } finally {
-      this.pendingSettings.delete(session.id);
+      this.pendingSettings.delete(sessionId);
     }
   }
 
@@ -410,30 +446,23 @@ export class AiSessionController {
 
   async sendMessage(sessionId: string, input: AiSessionSendInput) {
     const clientRequestId = input.clientRequestId;
-    if (!clientRequestId) return this.sendMessageOnce(sessionId, input);
-    const fingerprint = sendOperationFingerprint(sessionId, input);
-    const completed = this.completedSendOperations.get(clientRequestId);
-    if (completed) {
-      if (completed.fingerprint !== fingerprint) {
-        throw aiSessionControlError("AI_SESSION_SEND_REQUEST_CONFLICT", "The clientRequestId was already used for a different message.", 409);
+    const fingerprint = clientRequestId ? sendOperationFingerprint(sessionId, input) : undefined;
+    return this.withSessionGate(sessionId, async () => {
+      if (clientRequestId && fingerprint) {
+        const completed = this.completedSendOperations.get(clientRequestId);
+        if (completed) {
+          if (completed.fingerprint !== fingerprint) {
+            throw aiSessionControlError("AI_SESSION_SEND_REQUEST_CONFLICT", "The clientRequestId was already used for a different message.", 409);
+          }
+          return completed.result;
+        }
       }
-      return completed.result;
-    }
-    const active = this.pendingSendOperations.get(clientRequestId);
-    if (active) {
-      if (active.fingerprint !== fingerprint) {
-        throw aiSessionControlError("AI_SESSION_SEND_REQUEST_CONFLICT", "The clientRequestId was already used for a different message.", 409);
+      const result = await this.sendMessageOnce(sessionId, input);
+      if (clientRequestId && fingerprint) {
+        this.completedSendOperations.set(clientRequestId, { fingerprint, result });
       }
-      return active.promise;
-    }
-    const promise = this.sendMessageOnce(sessionId, input).then((result) => {
-      this.completedSendOperations.set(clientRequestId, { fingerprint, result });
       return result;
-    }).finally(() => {
-      if (this.pendingSendOperations.get(clientRequestId)?.promise === promise) this.pendingSendOperations.delete(clientRequestId);
     });
-    this.pendingSendOperations.set(clientRequestId, { fingerprint, promise });
-    return promise;
   }
 
   private async sendMessageOnce(sessionId: string, input: AiSessionSendInput) {
@@ -460,20 +489,77 @@ export class AiSessionController {
   }
 
   async startMessage(sessionId: string, input: AiSessionSendInput) {
-    const session = this.requireSession(sessionId);
-    this.assertNoSettingsUpdate(session.id);
-    const normalized = { ...input, message: input.message.trim() };
-    this.assertMessageContent(normalized);
-    if (isSessionBusy(session)) {
-      throw aiSessionControlError("AI_SESSION_BUSY", "AI session is busy. Queue the message or steer it into the running turn.", 409);
-    }
-    return this.startPreparedMessage(session, this.prepareMessage(session, normalized));
+    return this.withSessionGate(sessionId, async () => {
+      const session = this.requireSession(sessionId);
+      this.assertNoSettingsUpdate(session.id);
+      const normalized = { ...input, message: input.message.trim() };
+      this.assertMessageContent(normalized);
+      if (isSessionBusy(session)) {
+        throw aiSessionControlError("AI_SESSION_BUSY", "AI session is busy. Queue the message or steer it into the running turn.", 409);
+      }
+      return this.startPreparedMessage(session, this.prepareMessage(session, normalized));
+    });
+  }
+
+  async dispatchMessage(
+    sessionId: string,
+    input: AiSessionSendInput,
+    intent: AiSessionDispatchIntent,
+  ): Promise<AiSessionDispatchResult> {
+    return this.withDispatchGate(sessionId, async (gate) => {
+      if (gate.busy) {
+        if (intent === "start-if-idle") return { accepted: false, reason: "session-busy" };
+        if (!gate.steerSupported) this.throwSteerUnsupported(gate.session);
+        return { accepted: true, result: await gate.steer(input) };
+      }
+      if (gate.hasPendingUserQueue) {
+        return { accepted: false, reason: "user-queue" };
+      }
+      return { accepted: true, result: await gate.start(input) };
+    });
+  }
+
+  async withDispatchGate<T>(sessionId: string, operation: (gate: AiSessionDispatchGate) => Promise<T>): Promise<T> {
+    return this.withSessionGate(sessionId, async () => {
+      const session = this.requireSession(sessionId);
+      this.assertNoSettingsUpdate(session.id);
+      const busy = isSessionBusy(session);
+      const steerSupported = this.providerSupportsSteer(this.requireProvider(session));
+      let dispatched = false;
+      const normalize = (input: AiSessionSendInput) => {
+        const normalized = { ...input, message: input.message.trim() };
+        this.assertMessageContent(normalized);
+        return normalized;
+      };
+      const gate: AiSessionDispatchGate = {
+        session,
+        busy,
+        hasPendingUserQueue: hasPendingUserQueue(session),
+        steerSupported,
+        start: async (input) => {
+          if (dispatched) throw new Error("The AI Session dispatch gate already started or steered a turn.");
+          if (busy) throw aiSessionControlError("AI_SESSION_BUSY", "AI session is busy. Queue the message or steer it into the running turn.", 409);
+          dispatched = true;
+          const prepared = this.prepareMessage(session, normalize(input));
+          return this.startPreparedMessage(session, prepared, { forbidQueuedResult: true });
+        },
+        steer: async (input) => {
+          if (dispatched) throw new Error("The AI Session dispatch gate already started or steered a turn.");
+          if (!busy) throw aiSessionControlError("AI_SESSION_NOT_ACTIVE", "AI session is not active.", 409);
+          if (!steerSupported) this.throwSteerUnsupported(session);
+          dispatched = true;
+          const prepared = this.prepareMessage(session, normalize(input));
+          return this.steerPreparedMessage(session, prepared, { forbidQueuedResult: true });
+        },
+      };
+      return operation(gate);
+    });
   }
 
   private async startPreparedMessage(
     session: AiSessionStatus,
     input: AiSessionSendInput,
-    options: { rollbackAttachmentsOnError?: boolean } = {},
+    options: { rollbackAttachmentsOnError?: boolean; forbidQueuedResult?: boolean } = {},
   ) {
     const provider = this.requireProvider(session);
     const start = provider.startMessage || provider.sendMessage;
@@ -491,6 +577,7 @@ export class AiSessionController {
         ...providerInput,
         ...(storyAgentTools !== undefined ? { storyAgentTools } : {}),
       });
+      if (options.forbidQueuedResult) this.assertTriggerDispatchResult(result);
       const updated = this.registry.recordAcceptedMessageSender(session.id, input.senderControlPlaneId);
       if (input.messageId) this.registry.commitMessageAttachments(session.id, input.messageId, result?.turnId);
       return updated ? { ...result, session: updated } : result;
@@ -503,14 +590,17 @@ export class AiSessionController {
   }
 
   async steerMessage(sessionId: string, input: string | AiSessionSendInput) {
-    const session = this.requireSession(sessionId);
-    this.assertNoSettingsUpdate(session.id);
-    const normalized = typeof input === "string" ? { message: input.trim() } : { ...input, message: input.message.trim() };
-    this.assertMessageContent(normalized);
-    if (!isSessionBusy(session)) {
-      throw aiSessionControlError("AI_SESSION_NOT_ACTIVE", "AI session is not active.", 409);
-    }
-    return this.steerPreparedMessage(session, this.prepareMessage(session, normalized));
+    return this.withSessionGate(sessionId, async () => {
+      const session = this.requireSession(sessionId);
+      this.assertNoSettingsUpdate(session.id);
+      const normalized = typeof input === "string" ? { message: input.trim() } : { ...input, message: input.message.trim() };
+      this.assertMessageContent(normalized);
+      if (!isSessionBusy(session)) {
+        throw aiSessionControlError("AI_SESSION_NOT_ACTIVE", "AI session is not active.", 409);
+      }
+      this.requireSteerProvider(session);
+      return this.steerPreparedMessage(session, this.prepareMessage(session, normalized));
+    });
   }
 
   private assertMessageContent(input: AiSessionSendInput) {
@@ -522,15 +612,13 @@ export class AiSessionController {
   private async steerPreparedMessage(
     session: AiSessionStatus,
     input: AiSessionSendInput,
-    options: { rollbackAttachmentsOnError?: boolean } = {},
+    options: { rollbackAttachmentsOnError?: boolean; forbidQueuedResult?: boolean } = {},
   ) {
     const provider = this.requireProvider(session);
-    const steer = provider.steerMessage || (input.steerWhenBusy ? undefined : provider.sendMessage);
-    if (!steer) {
-      throw aiSessionControlError("AI_SESSION_STEER_UNSUPPORTED", `${session.agent} sessions do not support turn steering.`, 400);
-    }
+    const steer = this.requireSteerProvider(session);
     try {
       const result = await steer.call(provider, session, this.prepareProviderDispatch(session, input));
+      if (options.forbidQueuedResult) this.assertTriggerDispatchResult(result);
       const updated = this.registry.recordAcceptedMessageSender(session.id, input.senderControlPlaneId);
       if (input.messageId) this.registry.commitMessageAttachments(session.id, input.messageId, result?.turnId || session.activeTurnId);
       return updated ? { ...result, session: updated } : result;
@@ -588,8 +676,22 @@ export class AiSessionController {
   }
 
   async sendNextQueuedMessage(sessionId: string) {
+    return this.withSessionGate(sessionId, () => this.sendNextQueuedMessageLocked(sessionId));
+  }
+
+  async drainQueuedMessages(sessionId: string) {
+    const active = this.queuedDrains.get(sessionId);
+    if (active) return active;
+    const promise = this.withSessionGate(sessionId, () => this.sendNextQueuedMessageLocked(sessionId)).finally(() => {
+      if (this.queuedDrains.get(sessionId) === promise) this.queuedDrains.delete(sessionId);
+    });
+    this.queuedDrains.set(sessionId, promise);
+    return promise;
+  }
+
+  private async sendNextQueuedMessageLocked(sessionId: string) {
     const session = this.requireSession(sessionId);
-    if (isSessionBusy(session)) {
+    if (isSessionBusy(session) || session.queue.paused === true) {
       return undefined;
     }
     const item = this.registry.nextQueuedMessage(session.id);
@@ -619,44 +721,54 @@ export class AiSessionController {
   }
 
   async steerQueuedMessage(sessionId: string, queueId: string) {
-    const session = this.requireSession(sessionId);
-    const item = session.queue.items.find((entry) => entry.id === queueId);
-    if (!item) {
-      throw aiSessionControlError("AI_SESSION_QUEUE_ITEM_NOT_FOUND", "Queued message not found.", 404);
-    }
-    const dispatch = this.registry.queuedMessageDispatch(item.id);
-    const result = await this.steerPreparedMessage(session, {
-      message: item.message,
-      messageId: dispatch.messageId,
-      attachments: dispatch.attachments,
-      userMessageAttachments: queuedConversationAttachments(item.attachments),
-      references: item.references,
-      mentions: item.mentions,
-      trigger: item.trigger,
-      senderControlPlaneId: item.senderControlPlaneId,
-    }, { rollbackAttachmentsOnError: false });
-    const updated = this.registry.removeQueuedMessage(session.id, item.id);
-    return { ...result, session: updated || result.session, action: "steer" as const, queueId: item.id };
+    return this.withSessionGate(sessionId, async () => {
+      const session = this.requireSession(sessionId);
+      const item = session.queue.items.find((entry) => entry.id === queueId);
+      if (!item) {
+        throw aiSessionControlError("AI_SESSION_QUEUE_ITEM_NOT_FOUND", "Queued message not found.", 404);
+      }
+      const dispatch = this.registry.queuedMessageDispatch(item.id);
+      const result = await this.steerPreparedMessage(session, {
+        message: item.message,
+        messageId: dispatch.messageId,
+        attachments: dispatch.attachments,
+        userMessageAttachments: queuedConversationAttachments(item.attachments),
+        references: item.references,
+        mentions: item.mentions,
+        trigger: item.trigger,
+        senderControlPlaneId: item.senderControlPlaneId,
+      }, { rollbackAttachmentsOnError: false });
+      const updated = this.registry.removeQueuedMessage(session.id, item.id);
+      return { ...result, session: updated || result.session, action: "steer" as const, queueId: item.id };
+    });
   }
 
-  retryQueuedMessage(sessionId: string, queueId: string) {
-    const session = this.registry.retryQueuedMessage(sessionId, queueId);
-    if (!session) {
-      throw aiSessionControlError("AI_SESSION_QUEUE_ITEM_NOT_FOUND", "Queued message not found.", 404);
-    }
-    return session;
+  async retryQueuedMessage(sessionId: string, queueId: string) {
+    return this.withSessionGate(sessionId, async () => {
+      const session = this.registry.retryQueuedMessage(sessionId, queueId);
+      if (!session) {
+        throw aiSessionControlError("AI_SESSION_QUEUE_ITEM_NOT_FOUND", "Queued message not found.", 404);
+      }
+      return session;
+    });
   }
 
-  removeQueuedMessage(sessionId: string, queueId: string) {
-    this.requireSession(sessionId);
-    const session = this.registry.removeQueuedMessage(sessionId, queueId);
-    if (!session) {
-      throw aiSessionControlError("AI_SESSION_QUEUE_ITEM_NOT_FOUND", "Queued message not found.", 404);
-    }
-    return session;
+  async removeQueuedMessage(sessionId: string, queueId: string) {
+    return this.withSessionGate(sessionId, async () => {
+      this.requireSession(sessionId);
+      const session = this.registry.removeQueuedMessage(sessionId, queueId);
+      if (!session) {
+        throw aiSessionControlError("AI_SESSION_QUEUE_ITEM_NOT_FOUND", "Queued message not found.", 404);
+      }
+      return session;
+    });
   }
 
-  editQueuedMessage(sessionId: string, queueId: string, expectedRevision: number, message: string, attachmentEdit?: AiSessionQueueAttachmentEdit) {
+  async editQueuedMessage(sessionId: string, queueId: string, expectedRevision: number, message: string, attachmentEdit?: AiSessionQueueAttachmentEdit) {
+    return this.withSessionGate(sessionId, async () => this.editQueuedMessageLocked(sessionId, queueId, expectedRevision, message, attachmentEdit));
+  }
+
+  private editQueuedMessageLocked(sessionId: string, queueId: string, expectedRevision: number, message: string, attachmentEdit?: AiSessionQueueAttachmentEdit) {
     const session = this.requireSession(sessionId);
     const item = session.queue.items.find((entry) => entry.id === queueId);
     if (!item) throw aiSessionControlError("AI_SESSION_QUEUE_ITEM_NOT_FOUND", "Queued message not found.", 404);
@@ -715,23 +827,27 @@ export class AiSessionController {
     return result.session;
   }
 
-  reorderQueuedMessages(sessionId: string, expectedRevision: number, queueIds: string[]) {
-    const result = this.registry.reorderQueuedMessages(sessionId, expectedRevision, queueIds);
-    if (!result) {
-      throw aiSessionControlError("AI_SESSION_NOT_FOUND", "AI session not found.", 404);
-    }
-    if (result.kind === "revision-conflict") {
-      throw aiSessionControlError("AI_SESSION_QUEUE_REVISION_CONFLICT", `AI session queue changed at revision ${result.currentRevision}.`, 409);
-    }
-    if (result.kind === "order-invalid") {
-      throw aiSessionControlError("AI_SESSION_QUEUE_ORDER_INVALID", "Queue order must contain every currently queued message exactly once.", 409);
-    }
-    return result.session;
+  async reorderQueuedMessages(sessionId: string, expectedRevision: number, queueIds: string[]) {
+    return this.withSessionGate(sessionId, async () => {
+      const result = this.registry.reorderQueuedMessages(sessionId, expectedRevision, queueIds);
+      if (!result) {
+        throw aiSessionControlError("AI_SESSION_NOT_FOUND", "AI session not found.", 404);
+      }
+      if (result.kind === "revision-conflict") {
+        throw aiSessionControlError("AI_SESSION_QUEUE_REVISION_CONFLICT", `AI session queue changed at revision ${result.currentRevision}.`, 409);
+      }
+      if (result.kind === "order-invalid") {
+        throw aiSessionControlError("AI_SESSION_QUEUE_ORDER_INVALID", "Queue order must contain every currently queued message exactly once.", 409);
+      }
+      return result.session;
+    });
   }
 
-  setQueuePaused(sessionId: string, paused: boolean) {
-    const session = this.requireSession(sessionId);
-    return this.registry.setQueuePaused(session.id, paused) || session;
+  async setQueuePaused(sessionId: string, paused: boolean) {
+    return this.withSessionGate(sessionId, async () => {
+      const session = this.requireSession(sessionId);
+      return this.registry.setQueuePaused(session.id, paused) || session;
+    });
   }
 
   async interrupt(sessionId: string) {
@@ -823,10 +939,63 @@ export class AiSessionController {
   private requireProvider(session: AiSessionStatus) {
     return this.provider(session.agent);
   }
+
+  private providerSupportsSteer(provider: AiSessionControlProvider) {
+    const resolver = this.providerSteerSupport.get(provider.agent);
+    return resolver ? resolver() : Boolean(provider.steerMessage);
+  }
+
+  private requireSteerProvider(session: AiSessionStatus) {
+    const provider = this.requireProvider(session);
+    if (!provider.steerMessage || !this.providerSupportsSteer(provider)) {
+      this.throwSteerUnsupported(session);
+    }
+    return provider.steerMessage.bind(provider);
+  }
+
+  private throwSteerUnsupported(session: AiSessionStatus): never {
+    throw aiSessionControlError("AI_SESSION_STEER_UNSUPPORTED", `${session.agent} sessions do not support turn steering.`, 400);
+  }
+
+  private assertTriggerDispatchResult(result: AiSessionActionResult) {
+    if (result.action === "queue") {
+      throw aiSessionControlError(
+        TRIGGER_SESSION_QUEUE_FORBIDDEN,
+        "Session trigger dispatch must start or steer a turn and cannot enter the AI session queue.",
+        409,
+      );
+    }
+    return result;
+  }
+
+  private async withSessionGate<T>(sessionId: string, operation: () => Promise<T>): Promise<T> {
+    const gate = this.sessionGates.get(sessionId) || { tail: Promise.resolve(), pending: 0 };
+    gate.pending += 1;
+    this.sessionGates.set(sessionId, gate);
+    const ready = gate.tail;
+    let release!: () => void;
+    gate.tail = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await ready;
+    try {
+      return await operation();
+    } finally {
+      release();
+      gate.pending -= 1;
+      if (gate.pending === 0 && this.sessionGates.get(sessionId) === gate) {
+        this.sessionGates.delete(sessionId);
+      }
+    }
+  }
 }
 
 function isSessionBusy(session: AiSessionStatus) {
   return session.status === "running" || session.status === "waiting";
+}
+
+function hasPendingUserQueue(session: AiSessionStatus) {
+  return session.queue.paused !== true && session.queue.items.some((item) => item.status === "queued");
 }
 
 function sendOperationFingerprint(sessionId: string, input: AiSessionSendInput) {

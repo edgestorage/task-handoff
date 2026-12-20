@@ -39,7 +39,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
 use std::{
-    collections::{BTreeMap, HashSet},
+    collections::{BTreeMap, BTreeSet, HashSet},
     path::{Path, PathBuf},
     sync::{
         atomic::{AtomicU64, Ordering},
@@ -100,7 +100,7 @@ pub use provider::{
     AiSessionSendMode, AiSessionStoryAgentToolResolver, ProviderAction, ProviderApprovalObserver,
     ProviderApprovalUpdate, ProviderAttachment, ProviderCreateInput, ProviderCreateResult,
     ProviderError, ProviderEvent, ProviderForkCreation, ProviderForkInput, ProviderMessage,
-    ProviderMessageInput, ProviderResumeResult, ProviderSideChatForkInput,
+    ProviderMessageInput, ProviderResumeResult, ProviderSideChatForkInput, TriggerDispatchGate,
 };
 pub use provider_snapshot::ProviderSessionSnapshot;
 pub use references::is_workspace_reference_path;
@@ -671,6 +671,7 @@ pub struct AiSessionRuntime {
     mutation: Mutex<()>,
     color_tag_freezes: Mutex<BTreeMap<String, usize>>,
     pin_freezes: Mutex<BTreeMap<String, usize>>,
+    pending_removed_ids: Mutex<BTreeSet<String>>,
     conversation_attachments: RwLock<Option<std::sync::Arc<AiSessionConversationAttachmentStore>>>,
 }
 
@@ -759,6 +760,7 @@ impl AiSessionRuntime {
             mutation: Mutex::new(()),
             color_tag_freezes: Mutex::new(BTreeMap::new()),
             pin_freezes: Mutex::new(BTreeMap::new()),
+            pending_removed_ids: Mutex::new(BTreeSet::new()),
             conversation_attachments: RwLock::new(None),
         };
         if let Some(directory) = runtime.persistence_dir.as_deref() {
@@ -895,7 +897,12 @@ impl AiSessionRuntime {
         } else {
             normalize_ai_session_pin(&mut session, None);
         }
-        self.save_locked(&mut session)
+        let saved = self.save_locked(&mut session)?;
+        self.pending_removed_ids
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .remove(&saved.id);
+        Ok(saved)
     }
 
     fn save_locked(&self, session: &mut AiSession) -> Result<AiSession, AiSessionStoreError> {
@@ -933,22 +940,44 @@ impl AiSessionRuntime {
         if !is_safe_session_id(id) {
             return Ok(None);
         }
+        let exists = self
+            .sessions
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .contains_key(id);
+        if !exists {
+            return Ok(None);
+        }
+        if let Some(directory) = self.persistence_dir.as_deref() {
+            match std::fs::remove_file(directory.join(format!("{id}.json"))) {
+                Ok(()) => {}
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => return Err(AiSessionStoreError::Io(error)),
+            }
+        }
         let removed = self
             .sessions
             .write()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .remove(id);
         if removed.is_some() {
-            if let Some(directory) = self.persistence_dir.as_deref() {
-                match std::fs::remove_file(directory.join(format!("{id}.json"))) {
-                    Ok(()) => {}
-                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-                    Err(error) => return Err(AiSessionStoreError::Io(error)),
-                }
-            }
             self.bump_revision();
+            self.pending_removed_ids
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .insert(id.to_string());
         }
         Ok(removed)
+    }
+
+    pub fn take_removed_session_ids(&self) -> Vec<String> {
+        let mut removed = self
+            .pending_removed_ids
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let ids = removed.iter().cloned().collect();
+        removed.clear();
+        ids
     }
 
     pub fn rename(
@@ -1569,6 +1598,34 @@ impl AiSessionRuntime {
             .filter(|session| session.is_bound(&running))
             .take(limit)
             .collect::<Vec<_>>();
+        self.snapshot_from_sessions(sessions)
+    }
+
+    pub fn bound_and_authority_snapshots(
+        &self,
+        running_app_session_ids: &[String],
+    ) -> (AiSessionsSnapshot, AiSessionsSnapshot) {
+        let running = running_app_session_ids
+            .iter()
+            .cloned()
+            .collect::<HashSet<_>>();
+        let sessions = self.list();
+        let bound = sessions
+            .iter()
+            .filter(|session| session.is_bound(&running))
+            .take(AI_SESSION_SNAPSHOT_LIMIT)
+            .cloned()
+            .collect::<Vec<_>>();
+        let authority = self.snapshot_from_sessions(sessions);
+        let bound = self.snapshot_from_sessions(bound);
+        (bound, authority)
+    }
+
+    pub fn authority_snapshot(&self) -> AiSessionsSnapshot {
+        self.snapshot_from_sessions(self.list())
+    }
+
+    fn snapshot_from_sessions(&self, sessions: Vec<AiSession>) -> AiSessionsSnapshot {
         AiSessionsSnapshot {
             running_count: sessions
                 .iter()
@@ -2508,5 +2565,57 @@ mod tests {
             runtime.mark_unread("ses_missing"),
             Err(AiSessionStoreError::NotFound)
         ));
+    }
+
+    #[test]
+    fn explicit_remove_tracks_session_ids_until_taken_or_resaved() {
+        let runtime = AiSessionRuntime::default();
+        runtime
+            .save(session("ses_0000000000008", None, "idle"))
+            .expect("save");
+        assert!(runtime.take_removed_session_ids().is_empty());
+
+        assert!(runtime
+            .remove("ses_0000000000008")
+            .expect("remove")
+            .is_some());
+        assert_eq!(
+            runtime.take_removed_session_ids(),
+            vec!["ses_0000000000008".to_string()]
+        );
+        assert!(runtime.take_removed_session_ids().is_empty());
+
+        runtime
+            .save(session("ses_0000000000008", None, "idle"))
+            .expect("resave");
+        assert!(runtime
+            .remove("ses_0000000000008")
+            .expect("remove again")
+            .is_some());
+        runtime
+            .save(session("ses_0000000000008", None, "idle"))
+            .expect("save after removal before take");
+        assert!(runtime.take_removed_session_ids().is_empty());
+    }
+
+    #[test]
+    fn failed_remove_preserves_memory_and_revision_without_tracking_removal() {
+        let directory = tempfile::tempdir().expect("tempdir");
+        let runtime = AiSessionRuntime::new("test", Some(directory.path().to_path_buf()));
+        runtime
+            .save(session("ses_0000000000009", None, "idle"))
+            .expect("save");
+        let revision = runtime.revision();
+        let persisted = directory.path().join("ses_0000000000009.json");
+        std::fs::remove_file(&persisted).expect("remove persisted file");
+        std::fs::create_dir(&persisted).expect("replace file with directory");
+
+        assert!(matches!(
+            runtime.remove("ses_0000000000009"),
+            Err(AiSessionStoreError::Io(_))
+        ));
+        assert!(runtime.get("ses_0000000000009").is_some());
+        assert_eq!(runtime.revision(), revision);
+        assert!(runtime.take_removed_session_ids().is_empty());
     }
 }

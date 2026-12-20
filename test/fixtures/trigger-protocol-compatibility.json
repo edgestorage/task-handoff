@@ -64,6 +64,22 @@
     "schemaVersion": 2,
     "revision": 12,
     "futureRootField": "ignored",
+    "scheduling": {
+      "pending": {
+        "stg_fixture_compat": {
+          "pendingId": "pend_fixture_compat",
+          "since": "2026-02-02T00:00:00.000Z",
+          "updatedAt": "2026-02-02T00:01:00.000Z",
+          "definitionHash": "trg_current_fixture_0001",
+          "targetSessionId": "session-current",
+          "automatic": true,
+          "eventType": "schedule",
+          "sourceEventId": "private-source",
+          "dedupeKeys": ["source:private-source"]
+        }
+      },
+      "cooldownAnchors": { "stg_fixture_compat": "2026-02-02T00:00:00.000Z" }
+    },
     "templates": [
       {
         "templateId": "tpl_fixture_compat",
@@ -117,6 +133,18 @@
         "startedAt": "2026-02-02T00:00:00.000Z",
         "completedAt": "2026-02-02T00:01:00.000Z",
         "futureRunField": true
+      },
+      {
+        "runId": "run_fixture_legacy_queued",
+        "sessionTriggerId": "stg_fixture_compat",
+        "instanceId": "inst_compat",
+        "eventType": "schedule",
+        "status": "unknown",
+        "target": { "type": "ai-session", "aiSessionId": "session-current" },
+        "promptPreview": "Historical queued delivery",
+        "delivery": { "requestId": "trq_legacy_queued", "messageId": "msg_legacy_queued", "state": "queued" },
+        "quotaConsumed": true,
+        "startedAt": "2026-02-02T00:02:00.000Z"
       }
     ]
   },
@@ -125,6 +153,7 @@
       "triggers": {
         "sessionTriggers": true,
         "revisionedEvents": true,
+        "sessionBusyPolicy": true,
         "futureTriggerCapability": true
       }
     }
@@ -132,7 +161,7 @@
   "expected": {
     "legacyV1": { "configs": 1, "deployments": 1, "runtime": 1, "recentRuns": 1 },
     "migratedV1": { "templates": 1, "sessionTriggers": 1, "runs": 1, "runsAccepted": 2 },
-    "currentV2": { "revision": 12, "templates": 1, "sessionTriggers": 1, "runs": 1 },
-    "futureCapabilities": { "sessionTriggers": true, "revisionedEvents": true, "script": false }
+    "currentV2": { "revision": 12, "templates": 1, "sessionTriggers": 1, "runs": 2 },
+    "futureCapabilities": { "sessionTriggers": true, "revisionedEvents": true, "sessionBusyPolicy": true, "script": false }
   }
 }

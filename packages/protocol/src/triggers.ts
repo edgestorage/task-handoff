@@ -54,11 +54,23 @@ export const TriggerActionSchema = z.object({
   promptTemplate: NonEmptyTrimmedTextSchema.max(20_000).describe("Prompt delivered as a user message. Supports {{trigger.sessionTriggerId}}, {{trigger.name}}, {{trigger.configHash}}, {{event.type}}, and {{event.summary}}. Make it idempotent and state whether the agent should reply or stay quiet."),
 }).describe("Action prompt for the receiving Session.");
 
-const TriggerMaxConcurrentRunsSchema = z.number().int().min(1).max(20).describe("Maximum concurrent runs, 1-20. Default 1.");
-const TriggerWhenBusySchema = z.enum(["skip", "queue", "steer"]).describe("skip drops a run while the trigger concurrency limit is reached; queue preserves it for the next slot. steer sends the prompt into the receiving Session's active turn or starts a new turn if idle. steer still skips when all trigger execution slots are full and fails without queueing if the active provider cannot steer. Default skip.");
+// Compatibility window from the first stable release containing target-session
+// busy semantics (V, v0.0.78): the UI and new requests stop reading or sending
+// maxConcurrentRuns immediately, while protocol/storage/hash readers keep the
+// field through at least V+1 to avoid drifting old definitions. Remove it no
+// earlier than V+2 (v0.0.80), or the first stable release after the support
+// matrix drops the last legacy-semantics instance/client, together with a
+// one-time definition-hash migration for stored templates and applied triggers.
+// It remains part of triggerDefinitionHash until that explicit migration.
+const TriggerMaxConcurrentRunsSchema = z.number().int().min(1).max(20).describe("Deprecated compatibility field, 1-20. Default 1. It no longer affects execution or busy detection. Clients stop displaying and submitting it immediately; protocol retention ends no earlier than V+2 (v0.0.80) and requires a definition-hash migration.");
+const TriggerWhenBusySchema = z.enum(["skip", "queue", "steer"]).describe("Policy when the target AI Session is busy (status running or waiting). skip records a session-busy skip without consuming maxRuns or queueing; queue keeps one merged pending event on the trigger side and starts one new turn after the target and higher-priority user queue are idle, and never writes to the AI Session message queue; steer injects into the active turn when the provider truly supports steer, or starts a new turn when idle, and fails without queueing or fallback when steering is unsupported. Default skip.");
+
+export const TRIGGER_SKIP_REASON_SESSION_BUSY = "session-busy" as const;
+export const TRIGGER_SESSION_RUN_BUSY = "TRIGGER_SESSION_RUN_BUSY" as const;
+export const TRIGGER_SESSION_QUEUE_FORBIDDEN = "TRIGGER_SESSION_QUEUE_FORBIDDEN" as const;
 
 export const TriggerPolicyInputSchema = z.object({
-  cooldownMs: z.number().int().min(0).max(86_400_000).optional().describe("Minimum interval between accepted runs in milliseconds, up to 86400000."),
+  cooldownMs: z.number().int().min(0).max(86_400_000).optional().describe("Minimum interval between automatically started runs in milliseconds, up to 86400000. Cooldown is inbound admission before whenBusy; it is not a wait timer."),
   maxConcurrentRuns: TriggerMaxConcurrentRunsSchema.optional(),
   whenBusy: TriggerWhenBusySchema.optional(),
 }).describe("Run gating and delivery policy.");
@@ -120,6 +132,7 @@ export const TriggerTemplateRefSchema = z.object({
 export const TriggerCapabilitiesSchema = z.object({
   templates: z.boolean().default(false),
   sessionTriggers: z.boolean().default(false),
+  sessionBusyPolicy: z.boolean().default(false),
   maxRuns: z.boolean().default(false),
   expiry: z.boolean().default(false),
   sourceSession: z.boolean().default(false),
@@ -484,7 +497,7 @@ export const SessionTriggerCreateInputSchema = z.object({
   description: TriggerConfigSchema.shape.description.describe("Optional rule description, at most 1000 characters."),
   source: TriggerSourceV2Schema.describe("What event fires the rule. Provide exactly one source."),
   action: TriggerActionSchema,
-  policy: TriggerPolicyInputSchema.optional().describe("Run gating and delivery policy. Use whenBusy=queue to preserve events when the trigger has no free execution slots."),
+  policy: TriggerPolicyInputSchema.optional().describe("Run gating and delivery policy. whenBusy applies to the target AI Session: skip on a busy target, merge one pending event on the trigger side for queue, or steer into the active turn when truly supported."),
   target: TriggerTargetSchema,
   sourceRef: TriggerSourceRefSchema.optional().describe("Only valid for ai-session sources. Omit to observe this Session, or select another Session in the same Story that this Session may read."),
   maxRuns: SessionTriggerSchema.shape.maxRuns.describe("Optional cap on accepted runs, 1-1000000. Busy, cooldown, and terminal skips do not consume it."),
@@ -518,6 +531,7 @@ export const SessionTriggerRunRequestSchema = z.object({
   eventSummary: TrimmedTextSchema.max(1000).optional(),
   sourceEventId: NonEmptyTrimmedTextSchema.max(240).optional(),
   sourceCursor: NonEmptyTrimmedTextSchema.max(500).optional(),
+  deferWhileBusy: z.boolean().optional().describe("Explicit opt-in for a queue-policy manual run to merge into the trigger's private pending event when the target AI Session is busy. Return a deferred acknowledgement instead of a synchronous run. Only send after confirming instance capability sessionBusyPolicy=true."),
 }).strip();
 
 export const SessionTriggerMutationResultSchema = z.object({
@@ -544,6 +558,23 @@ export const SessionTriggerRunResultSchema = z.object({
   trigger: SessionTriggerSchema,
   run: SessionTriggerRunSchema,
 }).strip();
+
+// Deferred admission is additive and only returned when the caller explicitly
+// requests deferWhileBusy against a sessionBusyPolicy-capable instance. The
+// pending event and its identifiers remain instance-private; this wire result
+// exposes only the authoritative trigger projection and its merge timestamps.
+export const SessionTriggerRunDeferredResultSchema = z.object({
+  trigger: SessionTriggerSchema,
+  deferred: z.object({
+    since: DateTimeStringSchema,
+    updatedAt: DateTimeStringSchema,
+  }).strip(),
+}).strip();
+
+export const SessionTriggerRunAdmissionResultSchema = z.union([
+  SessionTriggerRunResultSchema,
+  SessionTriggerRunDeferredResultSchema,
+]);
 
 // Compatibility for v0.0.69: instance-level manual runs projected the legacy
 // TriggerRun and did not include a SessionTrigger. New instances return the
@@ -877,6 +908,8 @@ export type SessionTriggerMutationResult = z.infer<typeof SessionTriggerMutation
 export type SessionTriggerDeleteResult = z.infer<typeof SessionTriggerDeleteResultSchema>;
 export type SessionTriggerUnbindResult = z.infer<typeof SessionTriggerUnbindResultSchema>;
 export type SessionTriggerRunResult = z.infer<typeof SessionTriggerRunResultSchema>;
+export type SessionTriggerRunDeferredResult = z.infer<typeof SessionTriggerRunDeferredResultSchema>;
+export type SessionTriggerRunAdmissionResult = z.infer<typeof SessionTriggerRunAdmissionResultSchema>;
 export type InstanceTriggerRunResult = z.infer<typeof InstanceTriggerRunResultSchema>;
 export type ControlPlaneTriggerRunResult = z.infer<typeof ControlPlaneTriggerRunResultSchema>;
 export type TriggerTemplateMutationResult = z.infer<typeof TriggerTemplateMutationResultSchema>;

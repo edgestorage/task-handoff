@@ -29,7 +29,12 @@ export class AiSessionProviderRegistry {
       throw new Error(`Duplicate AI Session provider descriptor: ${descriptor.agent}`);
     }
     this.descriptors.set(descriptor.agent, descriptor);
-    this.controller.register(descriptor.controlProvider);
+    this.controller.register(descriptor.controlProvider, {
+      steerSupported: () => {
+        const capability = typeof descriptor.capability === "function" ? descriptor.capability() : descriptor.capability;
+        return capability.actions.steer === true;
+      },
+    });
     if (descriptor.discoveryProvider) this.discovery.register(descriptor.discoveryProvider);
     return descriptor;
   }

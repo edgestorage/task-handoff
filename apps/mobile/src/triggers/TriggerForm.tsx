@@ -24,7 +24,7 @@ export function TriggerForm({ initial = emptyTriggerDraft(), submitLabel, onSubm
   const [draft, setDraft] = useState(initial);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
-  const [advancedOpen, setAdvancedOpen] = useState(() => initial.cooldownMs !== '0' || initial.whenBusy !== 'skip' || initial.maxConcurrentRuns !== '1');
+  const [advancedOpen, setAdvancedOpen] = useState(() => initial.cooldownMs !== '0' || initial.whenBusy !== 'skip');
   const set = <K extends keyof TriggerFormDraft>(key: K, value: TriggerFormDraft[K]) => setDraft((current) => ({ ...current, [key]: value }));
   const canSubmit = triggerDraftCanSubmit(draft) && !saving;
   const submit = async () => {
@@ -153,7 +153,6 @@ export function TriggerForm({ initial = emptyTriggerDraft(), submitLabel, onSubm
           {advancedOpen ? <View style={[styles.advancedFields, { borderTopColor: colors.border }]}>
             <Field keyboard="number-pad" label={t('triggers.form.cooldown')} onChange={(value) => set('cooldownMs', value)} value={draft.cooldownMs} />
             <SegmentedChoices label={t('triggers.form.whenBusy')} onSelect={(value) => set('whenBusy', value as TriggerFormDraft['whenBusy'])} options={busyOptions(t)} selected={draft.whenBusy} />
-            <Field keyboard="number-pad" label={t('triggers.form.concurrency')} onChange={(value) => set('maxConcurrentRuns', value)} value={draft.maxConcurrentRuns} />
           </View> : null}
         </View>
       </Screen>

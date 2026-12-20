@@ -159,11 +159,6 @@ export class ClaudeControlSockSessionBridge implements AiSessionControlProvider,
     return { session: updated, provider: this.agent, action: "send", turnId: updated.activeTurnId };
   }
 
-  async steerMessage(session: AiSessionStatus, input: AiSessionSendInput): Promise<AiSessionActionResult> {
-    const result = await this.startMessage(session, input);
-    return { ...result, action: "steer" };
-  }
-
   async interrupt(session: AiSessionStatus): Promise<AiSessionActionResult> {
     const short = this.requireShort(session);
     const response = await this.client.kill(short, "SIGTERM", {

@@ -85,7 +85,8 @@ describe('mobile triggers', () => {
   test('round trips the Steer busy policy when editing a trigger', () => {
     const draft = triggerDraft({ ...template('tpl_steer'), policy: { maxConcurrentRuns: 2, whenBusy: 'steer' } });
     expect(draft.whenBusy).toBe('steer');
-    expect(ControlPlaneTriggerTemplateInputSchema.parse(triggerInput(draft)).policy).toEqual({ cooldownMs: 0, maxConcurrentRuns: 2, whenBusy: 'steer' });
+    expect('maxConcurrentRuns' in draft).toBe(false);
+    expect(ControlPlaneTriggerTemplateInputSchema.parse(triggerInput(draft)).policy).toEqual({ cooldownMs: 0, whenBusy: 'steer' });
   });
 
   test('builds the directory from templates while retaining v1 deployment summaries', () => {

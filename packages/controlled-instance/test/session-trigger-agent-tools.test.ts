@@ -7,6 +7,7 @@ import type { AiSessionStatus } from "@task-handoff/protocol/ai-sessions";
 import type { TriggerSourceRef, TriggerSourceV2 } from "@task-handoff/protocol/triggers";
 import { SessionTriggerStore } from "../src/triggers/session-trigger-store.ts";
 import { SessionTriggerAgentToolService } from "../src/web/session-trigger-agent-tools.ts";
+import { SESSION_TRIGGER_AGENT_TOOL_DESCRIPTIONS } from "@task-handoff/protocol/session-trigger-agent-tools";
 
 function paths() {
   const triggersDir = fs.mkdtempSync(path.join(os.tmpdir(), "task-handoff-session-trigger-tools-"));
@@ -143,7 +144,7 @@ test("new inline MCP script triggers default to running with the instance and ac
   assert.equal(oneShot?.source.type === "script" && oneShot.source.runWithInstance, false);
 });
 
-test("MCP can change the busy policy to Steer without replacing execution limits", async () => {
+test("MCP can change the busy policy to Steer while preserving the compatibility field", async () => {
   const { service } = fixture();
   const current = session("session-a", "story-1");
   const { sessionTriggerId } = await service.set(current, {
@@ -155,6 +156,15 @@ test("MCP can change the busy policy to Steer without replacing execution limits
     assert.equal(result.updated, true);
     assert.deepEqual(result.snapshot.triggers[0].policy, { whenBusy, cooldownMs: 3000, maxConcurrentRuns: 2 });
   }
+});
+
+test("set_session_trigger describes target-session busy semantics without trigger queueing", () => {
+  const description = SESSION_TRIGGER_AGENT_TOOL_DESCRIPTIONS.set_session_trigger;
+  assert.match(description, /target AI Session \(busy means running or waiting\)/);
+  assert.match(description, /one merged pending event on the trigger side/);
+  assert.match(description, /never writes to the AI Session queue/);
+  assert.match(description, /fails without queueing or fallback/);
+  assert.doesNotMatch(description, /concurrency limits|execution slot/);
 });
 
 test("session trigger tool creation is idempotent even after temporary cleanup", async () => {

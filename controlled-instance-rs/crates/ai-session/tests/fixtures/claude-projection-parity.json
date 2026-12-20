@@ -327,8 +327,8 @@
         "error": ""
       },
       "expected": {
-        "code": "AI_SESSION_SEND_FAILED",
-        "message": "Claude reply failed: ENOENT"
+        "code": "AI_SESSION_STEER_UNSUPPORTED",
+        "message": "claude sessions do not support turn steering."
       }
     },
     {
@@ -338,8 +338,8 @@
         "error": "missing worker"
       },
       "expected": {
-        "code": "AI_SESSION_SEND_FAILED",
-        "message": "missing worker"
+        "code": "AI_SESSION_STEER_UNSUPPORTED",
+        "message": "claude sessions do not support turn steering."
       }
     },
     {
@@ -385,8 +385,8 @@
         "error": ""
       },
       "expected": {
-        "code": "AI_SESSION_SEND_FAILED",
-        "message": "Claude reply failed: unknown"
+        "code": "AI_SESSION_STEER_UNSUPPORTED",
+        "message": "claude sessions do not support turn steering."
       }
     },
     {

@@ -48,7 +48,12 @@ impl AiSessionControlProvider for HttpProvider {
     fn capability(&self) -> AiSessionProviderCapability {
         AiSessionProviderCapability {
             agent: "codex".into(),
-            actions: AiSessionProviderActions::default(),
+            actions: AiSessionProviderActions {
+                send: true,
+                queue: true,
+                steer: true,
+                ..AiSessionProviderActions::default()
+            },
             permission_modes: Vec::new(),
             timeline: AiSessionProviderTimelineCapabilities::default(),
             model_selection: None,

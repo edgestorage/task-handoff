@@ -95,6 +95,11 @@ type AiSessionStartInput = {
 
 type AiSessionUpdateInput = AiSessionPatch;
 
+export type AiSessionRegistryChangeDetail = {
+  changedSessionIds?: readonly string[];
+  removedSessionIds?: readonly string[];
+};
+
 type RegistryOptions = {
   dir?: string;
   retentionMs?: number;
@@ -447,6 +452,8 @@ export class AiSessionRegistry {
   private persistenceStatus: AiSessionPersistenceStatus = { degraded: false, failureCount: 0 };
   private changeBatchDepth = 0;
   private pendingChangeReason: string | undefined;
+  private readonly pendingChangedSessionIds = new Set<string>();
+  private readonly pendingRemovedSessionIds = new Set<string>();
 
   constructor(options: RegistryOptions = {}) {
     this.dir = options.dir || aiSessionDir();
@@ -480,7 +487,7 @@ export class AiSessionRegistry {
     return this.store.sessionPath(id);
   }
 
-  onChange(listener: (reason: string) => void) {
+  onChange(listener: (reason: string, detail?: AiSessionRegistryChangeDetail) => void) {
     this.changes.on("change", listener);
     return () => {
       this.changes.off("change", listener);
@@ -495,8 +502,15 @@ export class AiSessionRegistry {
       this.changeBatchDepth -= 1;
       if (this.changeBatchDepth === 0 && this.pendingChangeReason) {
         const reason = this.pendingChangeReason;
+        const changedSessionIds = [...this.pendingChangedSessionIds];
+        const removedSessionIds = [...this.pendingRemovedSessionIds];
         this.pendingChangeReason = undefined;
-        this.changes.emit("change", reason);
+        this.pendingChangedSessionIds.clear();
+        this.pendingRemovedSessionIds.clear();
+        this.changes.emit("change", reason, {
+          ...(changedSessionIds.length ? { changedSessionIds } : {}),
+          ...(removedSessionIds.length ? { removedSessionIds } : {}),
+        });
       }
     }
   }
@@ -698,7 +712,7 @@ export class AiSessionRegistry {
     if (current) {
       this.reportCompletedAtChanges(current, committed, context);
     }
-    this.emitChange("write");
+    this.emitChange("write", [committed.id]);
     return committed;
   }
 
@@ -791,7 +805,7 @@ export class AiSessionRegistry {
   private removeStoredSession(id: string) {
     const removed = this.store.remove(id);
     this.reconciliation.forgetSession(id);
-    if (removed) this.emitChange("delete");
+    if (removed) this.emitChange("delete", [], [id]);
     return removed;
   }
 
@@ -1230,6 +1244,15 @@ export class AiSessionRegistry {
     return this.snapshotFromSessions(sessions);
   }
 
+  authoritySummary(id: string): AiSessionSummary | undefined {
+    const session = this.get(id);
+    return session ? summaryForHeartbeat(this.projectConversationAttachments(session, false)) : undefined;
+  }
+
+  authoritySnapshot(): AiSessionsSnapshot {
+    return this.snapshotFromSessions(this.all());
+  }
+
   private snapshotFromSessions(sessions: AiSessionStatus[]): AiSessionsSnapshot {
     return {
       runningCount: sessions.filter((session) => session.status === "running").length,
@@ -1253,12 +1276,17 @@ export class AiSessionRegistry {
     return this.transcriptService.createFromTranscript(this, agent, transcriptPath, options);
   }
 
-  private emitChange(reason: string) {
+  private emitChange(reason: string, changedSessionIds: readonly string[] = [], removedSessionIds: readonly string[] = []) {
     if (this.changeBatchDepth > 0) {
       this.pendingChangeReason ||= reason;
+      for (const id of changedSessionIds) this.pendingChangedSessionIds.add(id);
+      for (const id of removedSessionIds) this.pendingRemovedSessionIds.add(id);
       return;
     }
-    this.changes.emit("change", reason);
+    this.changes.emit("change", reason, {
+      ...(changedSessionIds.length ? { changedSessionIds: [...new Set(changedSessionIds)] } : {}),
+      ...(removedSessionIds.length ? { removedSessionIds: [...new Set(removedSessionIds)] } : {}),
+    });
   }
 
   reconcileActiveProcesses(activeProcesses: ActiveAiProcessSnapshot[]) {

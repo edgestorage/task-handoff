@@ -7,8 +7,7 @@ const view = fs.readFileSync(new URL("../src/apps/control-plane/triggers/Control
 test("trigger editor round-trips every optional behavior and display field", () => {
   assert.match(view, /createForm\.description = config\.description \|\| "";/);
   assert.match(view, /description: createForm\.description\.trim\(\) \|\| undefined/);
-  assert.match(view, /createForm\.maxConcurrentRuns = String\(config\.policy\.maxConcurrentRuns\);/);
-  assert.match(view, /maxConcurrentRuns: boundedInteger\(createForm\.maxConcurrentRuns, 1, 1, 20\)/);
+  assert.doesNotMatch(view, /maxConcurrentRuns/);
   assert.match(view, /createForm\.agent = config\.source\.agent \|\| "";/);
   assert.match(view, /agent: createForm\.agent\.trim\(\) \|\| undefined/);
 });
@@ -16,9 +15,21 @@ test("trigger editor round-trips every optional behavior and display field", () 
 test("trigger editor exposes the round-tripped fields instead of hiding preserved state", () => {
   assert.match(view, /<Textarea v-model="createForm\.description"/);
   assert.match(view, /<Input v-model="createForm\.agent"/);
-  assert.match(view, /<Input v-model="createForm\.maxConcurrentRuns"[^>]*max="20"/);
+  assert.doesNotMatch(view, /createForm\.maxConcurrentRuns/);
   assert.match(view, /<ControlPlaneTimePicker[^>]+v-model="createForm\.timeOfDay"/);
   assert.doesNotMatch(view, /type="time"/);
+});
+
+test("trigger busy policy targets the AI session and warns for legacy instances", () => {
+  assert.match(view, /controlledInstanceTriggerCapabilities\(instance\.capabilities\)\.sessionBusyPolicy/);
+  assert.match(view, /triggers\.create\.busyPolicyLegacyHint/);
+  assert.match(view, /triggers\.create\.busyPolicyHint/);
+});
+
+test("manual V2 runs request deferred admission only for session-busy-policy instances", () => {
+  assert.match(view, /const supportsSessionBusyPolicy = Boolean\(instance && controlledInstanceTriggerCapabilities\(instance\.capabilities\)\.sessionBusyPolicy\);/);
+  assert.match(view, /supportsSessionBusyPolicy \? \{ deferWhileBusy: true \} : \{\}/);
+  assert.match(view, /if \("deferred" in result\)[\s\S]*?triggers\.feedback\.runDeferred/);
 });
 
 test("editing a different source starts from clean defaults before populating its config", () => {

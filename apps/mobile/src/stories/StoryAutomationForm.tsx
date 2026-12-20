@@ -106,7 +106,7 @@ export function StoryAutomationForm({ automationId, nodeId, onSaved, storyId }: 
 
       <FormSection title={t('triggers.form.policy')}>
         <SegmentedChoices label={t('triggers.form.whenBusy')} onSelect={(value) => set('whenBusy', value as StoryAutomationDraft['whenBusy'])} options={busyOptions(t)} selected={draft.whenBusy} />
-        <Field keyboard="number-pad" label={t('triggers.form.concurrency')} onChange={(value) => set('maxConcurrentRuns', value)} value={draft.maxConcurrentRuns} />
+        <Field keyboard="number-pad" label={t('stories.automationConcurrency')} onChange={(value) => set('maxConcurrentRuns', value)} value={draft.maxConcurrentRuns} />
         <Field keyboard="number-pad" label={t('stories.cooldownMinutes')} onChange={(value) => set('cooldownMinutes', value)} suffix={t('triggers.form.unit.minute')} value={draft.cooldownMinutes} />
         <View style={styles.switchRow}><Text style={[styles.label, { color: colors.text }]}>{t('stories.automationEnabled')}</Text><Switch onValueChange={(value) => set('enabled', value)} trackColor={{ false: colors.border, true: colors.primary }} value={draft.enabled} /></View>
       </FormSection>

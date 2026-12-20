@@ -11,8 +11,8 @@ mod store;
 
 pub use executor::{
     render_prompt, render_session_prompt, session_trigger_event_type_name, trigger_event_type_name,
-    SessionTriggerExecutionError, SessionTriggerExecutionResult, TriggerExecuteInput,
-    TriggerExecutionError, TriggerExecutor,
+    SessionTriggerExecutionError, SessionTriggerExecutionInput, SessionTriggerExecutionResult,
+    SessionTriggerManualOutcome, TriggerExecuteInput, TriggerExecutionError, TriggerExecutor,
 };
 pub use manager::{TriggerExecutionEvent, TriggerManager, TriggerPublisher};
 pub use matcher::{

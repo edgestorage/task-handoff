@@ -16,8 +16,8 @@ import {
   SessionTriggerMemberDirectorySnapshotSchema,
   SessionTriggerMutationResultSchema,
   SessionTriggerPropagationResultSchema,
+  SessionTriggerRunAdmissionResultSchema,
   SessionTriggerRunRequestSchema,
-  SessionTriggerRunResultSchema,
   SessionTriggerRunSchema,
   SessionTriggerSourceBindingListSchema,
   SessionTriggerSchema,
@@ -560,7 +560,7 @@ export class ControlPlaneTriggerService {
   async runSessionTrigger(instanceId: string, sessionId: string, sessionTriggerId: string, input: unknown) {
     const parsed = SessionTriggerRunRequestSchema.parse(input || {});
     const instance = await this.requireInstance(instanceId);
-    return SessionTriggerRunResultSchema.parse(await this.trustedInstanceRequest(
+    return SessionTriggerRunAdmissionResultSchema.parse(await this.trustedInstanceRequest(
       instance,
       `/ai-sessions/${encodeURIComponent(sessionId)}/triggers/${encodeURIComponent(sessionTriggerId)}/run`,
       jsonRequest("POST", parsed),

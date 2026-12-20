@@ -2486,19 +2486,19 @@ test("pausing an AI session queue persists the flag without disturbing the conte
 
   await controller.sendMessage(session.id, { message: "queued while running" });
   const revisionBeforePause = registry.get(session.id).queue.revision;
-  const paused = controller.setQueuePaused(session.id, true);
+  const paused = await controller.setQueuePaused(session.id, true);
   assert.equal(paused.queue.paused, true);
   assert.equal(registry.get(session.id).queue.paused, true);
   // 暂停不改变队列内容，因此不递增 revision，避免打断并发的编辑/重排校验。
   assert.equal(registry.get(session.id).queue.revision, revisionBeforePause);
-  assert.equal(controller.setQueuePaused(session.id, true).queue.paused, true);
+  assert.equal((await controller.setQueuePaused(session.id, true)).queue.paused, true);
 
   // 后续入队/重排等队列变更必须保留暂停状态。
   await controller.sendMessage(session.id, { message: "second queued message" });
   assert.equal(registry.get(session.id).queue.paused, true);
   assert.equal(registry.get(session.id).queue.pendingCount, 2);
 
-  const resumed = controller.setQueuePaused(session.id, false);
+  const resumed = await controller.setQueuePaused(session.id, false);
   assert.equal(resumed.queue.paused, undefined);
   assert.equal(registry.get(session.id).queue.paused, undefined);
 });
@@ -2773,7 +2773,7 @@ test("AI session Turn normalization removes internal attachment fields", () => {
   }]);
 });
 
-test("AI session queue edits and reorders use an exact revisioned queued-message permutation", () => {
+test("AI session queue edits and reorders use an exact revisioned queued-message permutation", async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "task-handoff-ai-session-queue-order-"));
   const registry = createAiSessionRegistry({ dir: path.join(root, "ai-sessions") });
   const session = registry.start({ agent: "codex", appSessionId: "app-order", status: "running", phase: "thinking" });
@@ -2783,25 +2783,25 @@ test("AI session queue edits and reorders use an exact revisioned queued-message
   const controller = new AiSessionController(registry);
 
   assert.equal(registry.get(session.id).queue.revision, 3);
-  const edited = controller.editQueuedMessage(session.id, second.id, 3, "edited second");
+  const edited = await controller.editQueuedMessage(session.id, second.id, 3, "edited second");
   assert.equal(edited.queue.revision, 4);
   assert.equal(edited.queue.items.find((item) => item.id === second.id).message, "edited second");
-  assert.throws(
+  await assert.rejects(
     () => controller.editQueuedMessage(session.id, second.id, 3, "stale edit"),
     (error) => error?.code === "AI_SESSION_QUEUE_REVISION_CONFLICT" && error?.statusCode === 409,
   );
 
-  const reordered = controller.reorderQueuedMessages(session.id, 4, [third.id, first.id, second.id]);
+  const reordered = await controller.reorderQueuedMessages(session.id, 4, [third.id, first.id, second.id]);
   assert.equal(reordered.queue.revision, 5);
   assert.deepEqual(reordered.queue.items.map((item) => item.id), [third.id, first.id, second.id]);
-  assert.throws(
+  await assert.rejects(
     () => controller.reorderQueuedMessages(session.id, 5, [third.id, third.id, second.id]),
     (error) => error?.code === "AI_SESSION_QUEUE_ORDER_INVALID" && error?.statusCode === 409,
   );
   assert.equal(registry.get(session.id).queue.revision, 5);
 
   registry.markQueuedMessageFailed(session.id, first.id, new Error("temporary"));
-  const retried = controller.retryQueuedMessage(session.id, first.id);
+  const retried = await controller.retryQueuedMessage(session.id, first.id);
   assert.deepEqual(retried.queue.items.filter((item) => item.status === "queued").map((item) => item.id), [third.id, second.id, first.id]);
 });
 
@@ -6719,7 +6719,7 @@ test("AI session queue preserves references through steer and retry", async () =
   const queued = await controller.sendMessage(session.id, { message: "Review this", references: [reference] });
   assert.deepEqual(registry.get(session.id).queue.items[0].references, [reference]);
   registry.markQueuedMessageFailed(session.id, queued.queueId, new Error("temporary"));
-  controller.retryQueuedMessage(session.id, queued.queueId);
+  await controller.retryQueuedMessage(session.id, queued.queueId);
   assert.deepEqual(registry.get(session.id).queue.items[0].references, [reference]);
   await controller.steerQueuedMessage(session.id, queued.queueId);
   assert.deepEqual(calls[0].references, [reference]);

@@ -564,6 +564,7 @@ dependencies = [
  "icu_locale_core",
  "percent-encoding",
  "rand 0.9.5",
+ "semver",
  "serde",
  "serde_json",
  "thiserror 2.0.21",

@@ -48,7 +48,7 @@ test("queued message editing retains, adds, and removes image and file attachmen
   });
   const original = registry.get(session.id).queue.items.find((item) => item.id === queued.queueId);
 
-  const edited = controller.editQueuedMessage(session.id, original.id, 1, "inspect both", {
+  const edited = await controller.editQueuedMessage(session.id, original.id, 1, "inspect both", {
     retainedAttachmentIds: [original.attachments[0].id],
     attachments: [inlineAttachment("file-input", "file", "notes.txt", "text/plain", "notes")],
     draftAttachmentIds: [],
@@ -60,7 +60,7 @@ test("queued message editing retains, adds, and removes image and file attachmen
   assert.deepEqual(editedItem.attachments.map((attachment) => attachment.kind), ["image", "file"]);
   assert.equal(registry.queuedMessageDispatch(original.id).attachments.length, 2);
 
-  const cleared = controller.editQueuedMessage(session.id, original.id, 2, "text only", {
+  const cleared = await controller.editQueuedMessage(session.id, original.id, 2, "text only", {
     retainedAttachmentIds: [],
     attachments: [],
     draftAttachmentIds: [],
@@ -86,13 +86,13 @@ test("queue removal preserves its revision and attachments when draft recovery f
   const draftDir = path.join(dataDir, "ai-session-attachments", "drafts");
   fs.rmdirSync(draftDir);
   fs.writeFileSync(draftDir, "blocked");
-  assert.throws(() => controller.removeQueuedMessage(session.id, queued.queueId));
+  await assert.rejects(() => controller.removeQueuedMessage(session.id, queued.queueId));
   assert.deepEqual(registry.get(session.id).queue, before);
   assert.equal(store.content(session.id, item.messageId, draft.id).attachment.contentState, "available");
   assert.ok(fs.existsSync(path.join(dataDir, "ai-session-attachments", "manifests", `${draft.id}.json`)));
   fs.unlinkSync(draftDir);
   fs.mkdirSync(draftDir);
-  controller.removeQueuedMessage(session.id, queued.queueId);
+  await controller.removeQueuedMessage(session.id, queued.queueId);
   assert.equal(registry.get(session.id).queue.items.length, 0);
   assert.equal(registry.get(session.id).queue.revision, before.revision + 1);
   assert.equal(store.cancelDraft("session", session.id, draft.id), true);
@@ -112,8 +112,8 @@ test("queued references survive restart but a plain-text edit cannot accidentall
   assert.deepEqual(queue.items[0].mentions, mentions);
   assert.deepEqual(queue.items[0].references, [reference]);
   const restoredController = new AiSessionController(restored);
-  assert.throws(() => restoredController.editQueuedMessage(session.id, queued.queueId, queue.revision, ""), { code: "AI_SESSION_MESSAGE_EMPTY" });
-  const edited = restoredController.editQueuedMessage(session.id, queued.queueId, queue.revision, "@README.md @README.md");
+  await assert.rejects(() => restoredController.editQueuedMessage(session.id, queued.queueId, queue.revision, ""), { code: "AI_SESSION_MESSAGE_EMPTY" });
+  const edited = await restoredController.editQueuedMessage(session.id, queued.queueId, queue.revision, "@README.md @README.md");
   assert.equal("mentions" in edited.queue.items[0], false);
   assert.deepEqual(edited.queue.items[0].references, []);
 });

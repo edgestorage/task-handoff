@@ -287,7 +287,7 @@ test("queued AI Session references fail retryably and resolve again after the ta
     assert.equal(item.status, "failed");
     assert.match(item.error, /not available/);
 
-    harness.controller.retryQueuedMessage(current.id, queued.queueId);
+    await harness.controller.retryQueuedMessage(current.id, queued.queueId);
     harness.registry.restoreAuthority(authority);
     const result = await harness.controller.sendNextQueuedMessage(current.id);
     assert.equal(result.queueId, queued.queueId);
@@ -325,7 +325,7 @@ test("paused queues retain AI Session references across a registry restart", asy
     phase: "thinking",
   });
   try {
-    controller.setQueuePaused(current.id, true);
+    await controller.setQueuePaused(current.id, true);
     const queued = await controller.sendMessage(current.id, {
       message: "Inspect after restart",
       mode: "queue",
@@ -347,7 +347,7 @@ test("paused queues retain AI Session references across a registry restart", asy
     assert.deepEqual(restored.queue.items[0].references, [reference(target.id)]);
 
     registry.patch(current.id, { status: "idle", phase: "unknown" });
-    controller.setQueuePaused(current.id, false);
+    await controller.setQueuePaused(current.id, false);
     const result = await controller.sendNextQueuedMessage(current.id);
     assert.equal(result.queueId, queued.queueId);
     assert.match(calls[0].input.providerMessage, /AI Session: Planner/);

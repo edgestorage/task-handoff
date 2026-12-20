@@ -9,13 +9,16 @@ use axum::{
 use controlled_instance_protocol::{
     SessionTrigger, SessionTriggerApplyTemplateInput, SessionTriggerCreateInput,
     SessionTriggerDelta, SessionTriggerEventType, SessionTriggerLifecycle,
-    SessionTriggerPropagationInput, SessionTriggerRun, SessionTriggerRunRequest,
-    SessionTriggerSnapshot, SessionTriggerSourceBinding, SessionTriggerSourceBindingList,
-    SessionTriggerState, SessionTriggerUpdateInput, SessionTriggerView, TriggerRunChangedEvent,
-    TriggerSessionChange, TriggerSessionChangedEvent, TriggerSourceEvent, TriggerSourceV2,
-    TriggerTemplate, TriggerTemplateChange, TriggerTemplateChangedEvent, TriggerTemplateInput,
+    SessionTriggerPropagationInput, SessionTriggerRunRequest, SessionTriggerSnapshot,
+    SessionTriggerSourceBinding, SessionTriggerSourceBindingList, SessionTriggerState,
+    SessionTriggerUpdateInput, SessionTriggerView, TriggerSessionChange,
+    TriggerSessionChangedEvent, TriggerSourceEvent, TriggerSourceV2, TriggerTemplate,
+    TriggerTemplateChange, TriggerTemplateChangedEvent, TriggerTemplateInput,
 };
-use controlled_instance_workspace::triggers::{project_trigger_v1_index, SessionTriggerStoreError};
+use controlled_instance_workspace::triggers::{
+    project_trigger_v1_index, SessionTriggerExecutionError, SessionTriggerExecutionInput,
+    SessionTriggerManualOutcome, SessionTriggerStoreError,
+};
 use serde::de::DeserializeOwned;
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -710,9 +713,10 @@ pub(super) async fn run_session_trigger(
     Path((session_id, session_trigger_id)): Path<(String, String)>,
     payload: Result<JsonValueBody, JsonRejection>,
 ) -> Response {
-    if let Err(response) = session_trigger_for_route(&state, &session_id, &session_trigger_id) {
-        return response;
-    }
+    let trigger = match session_trigger_for_route(&state, &session_id, &session_trigger_id) {
+        Ok(trigger) => trigger,
+        Err(response) => return response,
+    };
     let body = match request_body(payload) {
         Ok(body) => body,
         Err(response) => return response,
@@ -721,40 +725,68 @@ pub(super) async fn run_session_trigger(
         Ok(input) => input,
         Err(response) => return response,
     };
-    match state
-        .trigger_executor
-        .execute_session_trigger(
-            &session_trigger_id,
-            SessionTriggerEventType::Manual,
-            input.event_summary,
-            input.prompt_override,
-            input.source_event_id,
-            input.source_cursor,
-        )
-        .await
-    {
-        Ok(result) => {
-            publish_run_change(&state, &result.trigger, &result.run);
-            Json(ApiEnvelope {
-                data: json!({
-                    "trigger": result.trigger,
-                    "run": result.run,
-                    "result": result.result,
-                }),
-            })
-            .into_response()
-        }
-        Err(error) => {
-            if let (Some(trigger), Some(run)) = (error.trigger.as_ref(), error.run.as_ref()) {
-                publish_run_change(&state, trigger, run);
-            }
-            api_error(
-                StatusCode::from_u16(error.status_code).unwrap_or(StatusCode::BAD_REQUEST),
-                &error.code,
-                &error.message,
-            )
-        }
+    let defer_while_busy = input.defer_while_busy.unwrap_or(false);
+    match execute_manual_session_trigger(&state, trigger, input, defer_while_busy, false).await {
+        Ok(data) => Json(ApiEnvelope { data }).into_response(),
+        Err(response) => response,
     }
+}
+
+pub(super) async fn execute_manual_session_trigger(
+    state: &AppState,
+    trigger: SessionTrigger,
+    input: SessionTriggerRunRequest,
+    defer_while_busy: bool,
+    legacy_v1: bool,
+) -> Result<Value, Response> {
+    let result = state
+        .trigger_manager
+        .execute_session_trigger_manual(
+            SessionTriggerExecutionInput {
+                trigger,
+                event_type: SessionTriggerEventType::Manual,
+                event_key: None,
+                event_summary: input.event_summary,
+                prompt_override: input.prompt_override,
+                source_event_id: input.source_event_id,
+                source_cursor: input.source_cursor,
+            },
+            defer_while_busy,
+            legacy_v1,
+        )
+        .await;
+    match result {
+        Ok(SessionTriggerManualOutcome::Run(result)) => Ok(json!({
+            "trigger": result.trigger,
+            "run": result.run,
+            "result": result.result,
+        })),
+        Ok(SessionTriggerManualOutcome::Skipped { trigger, run }) => Ok(json!({
+            "trigger": trigger,
+            "run": run,
+            "result": Value::Null,
+        })),
+        Ok(SessionTriggerManualOutcome::Deferred {
+            trigger,
+            since,
+            updated_at,
+        }) => Ok(json!({
+            "trigger": trigger,
+            "deferred": {
+                "since": since,
+                "updatedAt": updated_at,
+            },
+        })),
+        Err(error) => Err(session_trigger_execution_error_response(error)),
+    }
+}
+
+fn session_trigger_execution_error_response(error: SessionTriggerExecutionError) -> Response {
+    api_error(
+        StatusCode::from_u16(error.status_code).unwrap_or(StatusCode::BAD_REQUEST),
+        &error.code,
+        &error.message,
+    )
 }
 
 fn request_body(payload: Result<JsonValueBody, JsonRejection>) -> Result<Value, Response> {
@@ -931,27 +963,6 @@ fn publish_session_event(state: &AppState, trigger: &SessionTrigger, change: Tri
         "trigger.session.changed",
         serde_json::to_value(event).unwrap_or(Value::Null),
     );
-}
-
-pub(super) fn publish_run_change(
-    state: &AppState,
-    trigger: &SessionTrigger,
-    run: &SessionTriggerRun,
-) {
-    let event = TriggerRunChangedEvent {
-        instance_id: run.instance_id.clone(),
-        session_id: trigger.target.ai_session_id.clone(),
-        session_trigger_id: trigger.session_trigger_id.clone(),
-        run_id: run.run_id.clone(),
-        revision: state.session_trigger_store.revision().unwrap_or_default(),
-        status: run.status,
-        delivery_state: run.delivery.as_ref().map(|delivery| delivery.state),
-    };
-    state.events.publish(
-        "trigger.run.changed",
-        serde_json::to_value(event).unwrap_or(Value::Null),
-    );
-    publish_session_event(state, trigger, TriggerSessionChange::Updated);
 }
 
 pub(super) fn publish_legacy_snapshot(state: &AppState) {

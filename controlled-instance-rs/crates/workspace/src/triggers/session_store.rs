@@ -16,6 +16,7 @@ use controlled_instance_protocol::{
     TriggerTemplateMutationResult, TriggerTemplateRef, TriggerTemplateSnapshot, TriggerV2Index,
     TriggerWhenBusy, MAX_TRIGGER_RECENT_RUNS,
 };
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
@@ -29,6 +30,79 @@ const MAX_SESSION_RUNS: usize = 500;
 const MAX_REQUEST_RECEIPTS: usize = 5_000;
 const MAX_SOURCE_RECEIPTS: usize = 5_000;
 const MAX_SESSION_TRIGGER_CHANGES: usize = 2_000;
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionTriggerPendingEvent {
+    pub pending_id: String,
+    pub since: String,
+    pub updated_at: String,
+    pub definition_hash: String,
+    pub target_session_id: String,
+    #[serde(default)]
+    pub automatic: bool,
+    pub event_type: SessionTriggerEventType,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub event_key: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_event_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_cursor: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub event_summary: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prompt_override: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub script_failure: Option<String>,
+    #[serde(default)]
+    pub dedupe_keys: Vec<String>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+struct SessionTriggerScheduling {
+    #[serde(default)]
+    pending: BTreeMap<String, SessionTriggerPendingEvent>,
+    #[serde(default)]
+    cooldown_anchors: BTreeMap<String, String>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct StoredTriggerV2Index {
+    #[serde(flatten)]
+    index: TriggerV2Index,
+    #[serde(default)]
+    scheduling: SessionTriggerScheduling,
+}
+
+#[derive(Debug, Clone)]
+pub struct SchedulePendingInput {
+    pub session_trigger_id: String,
+    pub event_type: SessionTriggerEventType,
+    pub event_key: Option<String>,
+    pub source_event_id: Option<String>,
+    pub source_cursor: Option<String>,
+    pub event_summary: Option<String>,
+    pub prompt_override: Option<String>,
+    pub script_failure: Option<String>,
+    pub automatic: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PendingScheduleResult {
+    pub trigger: SessionTrigger,
+    pub pending: SessionTriggerPendingEvent,
+    pub merged: bool,
+    pub duplicate: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DispatchPendingRunResult {
+    pub trigger: SessionTrigger,
+    pub run: SessionTriggerRun,
+    pub pending: SessionTriggerPendingEvent,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SessionTriggerUpdateOutcome {
@@ -121,7 +195,7 @@ type RestartHook = Arc<dyn Fn() + Send + Sync>;
 struct CachedTriggerIndex {
     modified: Option<SystemTime>,
     len: u64,
-    index: TriggerV2Index,
+    index: StoredTriggerV2Index,
 }
 
 fn session_trigger_view(trigger: SessionTrigger) -> SessionTriggerView {
@@ -188,8 +262,8 @@ impl SessionTriggerStore {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         if self.path.exists() {
-            let index = self.load()?;
-            self.project_runtime(&index)?;
+            let stored = self.load_stored()?;
+            self.project_runtime(&stored.index)?;
             return Ok(());
         }
         let legacy = self.runtime_store.load()?;
@@ -202,26 +276,48 @@ impl SessionTriggerStore {
             std::fs::copy(self.runtime_store.path(), &backup)?;
         }
         let migrated = migrate_legacy_trigger_index(&legacy, self.instance_id.as_str());
-        write_json_atomic(self.path.as_path(), &migrated, Some(0o600))?;
-        self.project_runtime(&migrated)?;
+        let stored = StoredTriggerV2Index {
+            index: migrated,
+            scheduling: SessionTriggerScheduling::default(),
+        };
+        write_json_atomic(self.path.as_path(), &stored, Some(0o600))?;
+        self.cache_index(&stored);
+        self.project_runtime(&stored.index)?;
         Ok(())
     }
 
     pub fn load(&self) -> Result<TriggerV2Index, SessionTriggerStoreError> {
+        Ok(self.load_stored()?.index)
+    }
+
+    fn load_stored(&self) -> Result<StoredTriggerV2Index, SessionTriggerStoreError> {
+        if self.path.exists() {
+            return self.load_stored_locked();
+        }
+        let _guard = self
+            .mutation
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        self.load_stored_locked()
+    }
+
+    fn load_locked(&self) -> Result<TriggerV2Index, SessionTriggerStoreError> {
+        Ok(self.load_stored_locked()?.index)
+    }
+
+    fn load_stored_locked(&self) -> Result<StoredTriggerV2Index, SessionTriggerStoreError> {
         if !self.path.exists() {
-            let _guard = self
-                .mutation
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
-            if !self.path.exists() {
-                let legacy = self.runtime_store.load()?;
-                let migrated = migrate_legacy_trigger_index(&legacy, self.instance_id.as_str());
-                write_json_atomic(self.path.as_path(), &migrated, Some(0o600))?;
-                self.project_runtime(&migrated)?;
-                let mut migrated = migrated;
-                self.normalize_script_sources(&mut migrated);
-                return Ok(migrated);
-            }
+            let legacy = self.runtime_store.load()?;
+            let migrated = migrate_legacy_trigger_index(&legacy, self.instance_id.as_str());
+            let mut stored = StoredTriggerV2Index {
+                index: migrated,
+                scheduling: SessionTriggerScheduling::default(),
+            };
+            write_json_atomic(self.path.as_path(), &stored, Some(0o600))?;
+            self.normalize_script_sources(&mut stored.index);
+            self.cache_index(&stored);
+            self.project_runtime(&stored.index)?;
+            return Ok(stored);
         }
         let metadata = std::fs::metadata(self.path.as_path())?;
         let modified = metadata.modified().ok();
@@ -236,10 +332,11 @@ impl SessionTriggerStore {
         {
             return Ok(cached.index);
         }
-        let mut index = serde_json::from_slice(&std::fs::read(self.path.as_path())?)?;
-        self.normalize_script_sources(&mut index);
-        self.cache_index(&index);
-        Ok(index)
+        let mut stored =
+            serde_json::from_slice::<StoredTriggerV2Index>(&std::fs::read(self.path.as_path())?)?;
+        self.normalize_script_sources(&mut stored.index);
+        self.cache_index(&stored);
+        Ok(stored)
     }
 
     fn normalize_script_sources(&self, index: &mut TriggerV2Index) {
@@ -450,7 +547,7 @@ impl SessionTriggerStore {
             .mutation
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let mut index = self.load()?;
+        let mut index = self.load_locked()?;
         let timestamp = now_iso();
         let existing = template_id.and_then(|template_id| {
             index
@@ -507,7 +604,7 @@ impl SessionTriggerStore {
             .mutation
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let mut index = self.load()?;
+        let mut index = self.load_locked()?;
         let Some(template) = index
             .templates
             .iter()
@@ -565,7 +662,7 @@ impl SessionTriggerStore {
             .mutation
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let mut index = self.load()?;
+        let mut index = self.load_locked()?;
         if let Some(client_request_id) = input.client_request_id.as_deref() {
             if let Some(existing) = index
                 .session_triggers
@@ -688,7 +785,7 @@ impl SessionTriggerStore {
             .mutation
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let mut index = self.load()?;
+        let mut index = self.load_locked()?;
         let Some(existing) = index
             .session_triggers
             .iter()
@@ -811,7 +908,7 @@ impl SessionTriggerStore {
             .mutation
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let mut index = self.load()?;
+        let mut index = self.load_locked()?;
         let Some(existing) = index
             .session_triggers
             .iter()
@@ -851,7 +948,7 @@ impl SessionTriggerStore {
             .mutation
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let mut index = self.load()?;
+        let mut index = self.load_locked()?;
         let Some(trigger) = index
             .session_triggers
             .iter()
@@ -880,7 +977,7 @@ impl SessionTriggerStore {
             .mutation
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let mut index = self.load()?;
+        let mut index = self.load_locked()?;
         let removed = index
             .session_triggers
             .iter()
@@ -914,7 +1011,7 @@ impl SessionTriggerStore {
             .mutation
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let mut index = self.load()?;
+        let mut index = self.load_locked()?;
         let trigger_ids = index
             .session_triggers
             .iter()
@@ -1010,7 +1107,7 @@ impl SessionTriggerStore {
             .mutation
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let mut index = self.load()?;
+        let mut index = self.load_locked()?;
         let timestamp = now_iso();
         let now = chrono::DateTime::parse_from_rfc3339(&timestamp)
             .map(|value| value.timestamp_millis())
@@ -1060,7 +1157,7 @@ impl SessionTriggerStore {
             .mutation
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let mut index = self.load()?;
+        let mut index = self.load_locked()?;
         let removed = index
             .session_triggers
             .iter()
@@ -1150,7 +1247,7 @@ impl SessionTriggerStore {
             .mutation
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let mut index = self.load()?;
+        let mut index = self.load_locked()?;
         let Some(run) = index.runs.iter().find(|run| run.run_id == run_id).cloned() else {
             return Ok(None);
         };
@@ -1190,20 +1287,59 @@ impl SessionTriggerStore {
         Ok(Some((trigger, updated)))
     }
 
-    pub fn reserve_run(
+    pub fn get_pending(
         &self,
         session_trigger_id: &str,
-        event_type: SessionTriggerEventType,
-        event_summary: Option<String>,
-        source_event_id: Option<String>,
-        source_cursor: Option<String>,
-    ) -> Result<(SessionTrigger, SessionTriggerRun), SessionTriggerStoreError> {
+    ) -> Result<Option<SessionTriggerPendingEvent>, SessionTriggerStoreError> {
+        Ok(self
+            .load_stored()?
+            .scheduling
+            .pending
+            .get(session_trigger_id)
+            .cloned())
+    }
+
+    pub fn has_pending(&self, session_trigger_id: &str) -> Result<bool, SessionTriggerStoreError> {
+        Ok(self
+            .load_stored()?
+            .scheduling
+            .pending
+            .contains_key(session_trigger_id))
+    }
+
+    pub fn pending_session_trigger_ids(&self) -> Result<Vec<String>, SessionTriggerStoreError> {
+        Ok(self
+            .load_stored()?
+            .scheduling
+            .pending
+            .keys()
+            .cloned()
+            .collect())
+    }
+
+    pub fn cooldown_anchor(
+        &self,
+        session_trigger_id: &str,
+    ) -> Result<Option<String>, SessionTriggerStoreError> {
+        Ok(self
+            .load_stored()?
+            .scheduling
+            .cooldown_anchors
+            .get(session_trigger_id)
+            .cloned())
+    }
+
+    pub fn require_admissible_trigger(
+        &self,
+        session_trigger_id: &str,
+    ) -> Result<SessionTrigger, SessionTriggerStoreError> {
         let _guard = self
             .mutation
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let mut index = self.load()?;
-        let Some(trigger) = index
+        let mut stored = self.load_stored_locked()?;
+        let Some(trigger) = stored
+            .index
             .session_triggers
             .iter()
             .find(|trigger| trigger.session_trigger_id == session_trigger_id)
@@ -1213,11 +1349,421 @@ impl SessionTriggerStore {
                 "Session trigger not found.".to_string(),
             ));
         };
-        let source_dedupe_key = source_event_id
+        let timestamp = now_iso();
+        let now_ms = chrono::Utc::now().timestamp_millis();
+        if trigger
+            .expires_at
             .as_deref()
-            .map(|source_event_id| format!("source:{source_event_id}"));
+            .and_then(|value| chrono::DateTime::parse_from_rfc3339(value).ok())
+            .is_some_and(|value| value.timestamp_millis() <= now_ms)
+        {
+            if !matches!(
+                trigger.state,
+                SessionTriggerState::Expired | SessionTriggerState::Cancelled
+            ) {
+                if let Some(entry) = stored
+                    .index
+                    .session_triggers
+                    .iter_mut()
+                    .find(|entry| entry.session_trigger_id == session_trigger_id)
+                {
+                    entry.state = SessionTriggerState::Expired;
+                    entry.updated_at = timestamp;
+                }
+                self.commit_stored(stored)?;
+            }
+            return Err(SessionTriggerStoreError::Conflict(
+                "Session trigger expired.".to_string(),
+            ));
+        }
+        if !trigger.is_runnable() {
+            return Err(SessionTriggerStoreError::Conflict(format!(
+                "Session trigger is inactive: {:?}.",
+                trigger.state
+            )));
+        }
+        if trigger
+            .max_runs
+            .is_some_and(|max_runs| trigger.runs_accepted >= max_runs)
+        {
+            if trigger.active_run_ids.is_empty() {
+                if let Some(entry) = stored
+                    .index
+                    .session_triggers
+                    .iter_mut()
+                    .find(|entry| entry.session_trigger_id == session_trigger_id)
+                {
+                    entry.state = SessionTriggerState::Exhausted;
+                    entry.updated_at = timestamp;
+                }
+                self.commit_stored(stored)?;
+            }
+            return Err(SessionTriggerStoreError::Conflict(
+                "Session trigger exhausted.".to_string(),
+            ));
+        }
+        Ok(trigger)
+    }
+
+    pub fn schedule_pending(
+        &self,
+        input: SchedulePendingInput,
+    ) -> Result<PendingScheduleResult, SessionTriggerStoreError> {
+        let _guard = self
+            .mutation
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut stored = self.load_stored_locked()?;
+        let Some(trigger) = stored
+            .index
+            .session_triggers
+            .iter()
+            .find(|trigger| trigger.session_trigger_id == input.session_trigger_id)
+            .cloned()
+        else {
+            return Err(SessionTriggerStoreError::NotFound(
+                "Session trigger not found.".to_string(),
+            ));
+        };
+        let existing_pending = stored
+            .scheduling
+            .pending
+            .get(&trigger.session_trigger_id)
+            .cloned();
+        let dedupe_key =
+            source_dedupe_key(input.event_key.as_deref(), input.source_event_id.as_deref());
+        if dedupe_key.as_deref().is_some_and(|dedupe_key| {
+            existing_pending
+                .as_ref()
+                .is_some_and(|pending| pending.dedupe_keys.iter().any(|key| key == dedupe_key))
+                || stored.index.source_receipts.iter().any(|receipt| {
+                    receipt.session_trigger_id == trigger.session_trigger_id
+                        && receipt.dedupe_key == dedupe_key
+                })
+        }) {
+            if let Some(pending) = existing_pending {
+                return Ok(PendingScheduleResult {
+                    trigger,
+                    pending,
+                    merged: false,
+                    duplicate: true,
+                });
+            }
+            return Err(SessionTriggerStoreError::DuplicateSourceEvent(
+                "This source event already produced a run for the SessionTrigger.".to_string(),
+            ));
+        }
+        let timestamp = now_iso();
+        let now_ms = chrono::Utc::now().timestamp_millis();
+        if trigger
+            .expires_at
+            .as_deref()
+            .and_then(|value| chrono::DateTime::parse_from_rfc3339(value).ok())
+            .is_some_and(|value| value.timestamp_millis() <= now_ms)
+        {
+            stored
+                .scheduling
+                .pending
+                .remove(&trigger.session_trigger_id);
+            if !matches!(
+                trigger.state,
+                SessionTriggerState::Expired | SessionTriggerState::Cancelled
+            ) {
+                if let Some(entry) = stored
+                    .index
+                    .session_triggers
+                    .iter_mut()
+                    .find(|entry| entry.session_trigger_id == trigger.session_trigger_id)
+                {
+                    entry.state = SessionTriggerState::Expired;
+                    entry.updated_at = timestamp;
+                }
+            }
+            self.commit_stored(stored)?;
+            return Err(SessionTriggerStoreError::Conflict(
+                "Session trigger expired.".to_string(),
+            ));
+        }
+        if !trigger.is_runnable() {
+            return Err(SessionTriggerStoreError::Conflict(format!(
+                "Session trigger is inactive: {:?}.",
+                trigger.state
+            )));
+        }
+        if trigger
+            .max_runs
+            .is_some_and(|max_runs| trigger.runs_accepted >= max_runs)
+        {
+            let removed = stored
+                .scheduling
+                .pending
+                .remove(&trigger.session_trigger_id)
+                .is_some();
+            let mut changed = removed;
+            if trigger.active_run_ids.is_empty() {
+                if let Some(entry) = stored
+                    .index
+                    .session_triggers
+                    .iter_mut()
+                    .find(|entry| entry.session_trigger_id == trigger.session_trigger_id)
+                {
+                    entry.state = SessionTriggerState::Exhausted;
+                    entry.updated_at = timestamp;
+                }
+                changed = true;
+            }
+            if changed {
+                self.commit_stored(stored)?;
+            }
+            return Err(SessionTriggerStoreError::Conflict(
+                "Session trigger exhausted.".to_string(),
+            ));
+        }
+        let compatible = existing_pending.as_ref().is_some_and(|pending| {
+            pending.definition_hash == trigger.definition_hash
+                && pending.target_session_id == trigger.target.ai_session_id
+        });
+        let pending = if compatible {
+            let existing = existing_pending.expect("compatible pending");
+            let mut dedupe_keys = existing.dedupe_keys;
+            if let Some(dedupe_key) = dedupe_key.as_ref() {
+                if !dedupe_keys.contains(dedupe_key) {
+                    dedupe_keys.push(dedupe_key.clone());
+                }
+            }
+            SessionTriggerPendingEvent {
+                updated_at: timestamp.clone(),
+                automatic: existing.automatic || input.automatic,
+                event_type: input.event_type,
+                event_key: input.event_key,
+                source_event_id: input.source_event_id,
+                source_cursor: input.source_cursor,
+                event_summary: input.event_summary,
+                prompt_override: input.prompt_override,
+                script_failure: input.script_failure,
+                dedupe_keys,
+                ..existing
+            }
+        } else {
+            SessionTriggerPendingEvent {
+                pending_id: mint_entity_id("pend"),
+                since: timestamp.clone(),
+                updated_at: timestamp.clone(),
+                definition_hash: trigger.definition_hash.clone(),
+                target_session_id: trigger.target.ai_session_id.clone(),
+                automatic: input.automatic,
+                event_type: input.event_type,
+                event_key: input.event_key,
+                source_event_id: input.source_event_id,
+                source_cursor: input.source_cursor,
+                event_summary: input.event_summary,
+                prompt_override: input.prompt_override,
+                script_failure: input.script_failure,
+                dedupe_keys: dedupe_key.clone().into_iter().collect(),
+            }
+        };
+        stored
+            .scheduling
+            .pending
+            .insert(trigger.session_trigger_id.clone(), pending.clone());
+        if let Some(dedupe_key) = dedupe_key {
+            if !stored.index.source_receipts.iter().any(|receipt| {
+                receipt.session_trigger_id == trigger.session_trigger_id
+                    && receipt.dedupe_key == dedupe_key
+            }) {
+                stored
+                    .index
+                    .source_receipts
+                    .push(SessionTriggerSourceReceipt {
+                        session_trigger_id: trigger.session_trigger_id.clone(),
+                        dedupe_key,
+                        created_at: timestamp,
+                    });
+            }
+        }
+        self.commit_stored(stored)?;
+        Ok(PendingScheduleResult {
+            trigger,
+            pending,
+            merged: compatible,
+            duplicate: false,
+        })
+    }
+
+    pub fn dispatch_pending_to_run(
+        &self,
+        session_trigger_id: &str,
+    ) -> Result<Option<DispatchPendingRunResult>, SessionTriggerStoreError> {
+        let _guard = self
+            .mutation
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut stored = self.load_stored_locked()?;
+        let Some(pending) = stored.scheduling.pending.get(session_trigger_id).cloned() else {
+            return Ok(None);
+        };
+        let trigger = stored
+            .index
+            .session_triggers
+            .iter()
+            .find(|entry| entry.session_trigger_id == session_trigger_id)
+            .cloned();
+        let timestamp = now_iso();
+        let now_ms = chrono::Utc::now().timestamp_millis();
+        let expired = trigger.as_ref().is_some_and(|trigger| {
+            trigger
+                .expires_at
+                .as_deref()
+                .and_then(|value| chrono::DateTime::parse_from_rfc3339(value).ok())
+                .is_some_and(|value| value.timestamp_millis() <= now_ms)
+        });
+        let exhausted = trigger.as_ref().is_some_and(|trigger| {
+            trigger
+                .max_runs
+                .is_some_and(|max_runs| trigger.runs_accepted >= max_runs)
+        });
+        let valid = trigger.as_ref().is_some_and(|trigger| {
+            trigger.is_runnable()
+                && !expired
+                && !exhausted
+                && trigger.definition_hash == pending.definition_hash
+                && trigger.target.ai_session_id == pending.target_session_id
+        });
+        if !valid {
+            stored.scheduling.pending.remove(session_trigger_id);
+            if let Some(trigger) = trigger.as_ref() {
+                if expired || exhausted {
+                    if let Some(entry) = stored
+                        .index
+                        .session_triggers
+                        .iter_mut()
+                        .find(|entry| entry.session_trigger_id == session_trigger_id)
+                    {
+                        entry.state = if expired {
+                            SessionTriggerState::Expired
+                        } else {
+                            SessionTriggerState::Exhausted
+                        };
+                        entry.updated_at = timestamp;
+                    }
+                }
+                let _ = trigger;
+            }
+            self.commit_stored(stored)?;
+            return Ok(None);
+        }
+        let trigger = trigger.expect("valid trigger");
+        let run = SessionTriggerRun {
+            run_id: mint_entity_id("run"),
+            session_trigger_id: trigger.session_trigger_id.clone(),
+            instance_id: self.instance_id.as_ref().clone(),
+            event_type: pending.event_type,
+            status: SessionTriggerRunStatus::Reserved,
+            event_key: pending.event_key.clone(),
+            source_event_id: pending.source_event_id.clone(),
+            source_cursor: pending.source_cursor.clone(),
+            target: trigger.target.clone(),
+            prompt_preview: prompt_preview(&trigger.action.prompt_template),
+            event_summary: pending.event_summary.clone(),
+            error: None,
+            delivery: Some(TriggerDelivery {
+                request_id: mint_entity_id("trq"),
+                message_id: Some(mint_entity_id("msg")),
+                state: TriggerDeliveryState::None,
+            }),
+            quota_consumed: false,
+            started_at: timestamp.clone(),
+            completed_at: None,
+        };
+        let updated = SessionTrigger {
+            runs_accepted: trigger.runs_accepted + 1,
+            active_run_ids: trigger
+                .active_run_ids
+                .iter()
+                .cloned()
+                .chain(std::iter::once(run.run_id.clone()))
+                .collect(),
+            updated_at: timestamp.clone(),
+            ..trigger.clone()
+        };
+        stored.index.session_triggers = stored
+            .index
+            .session_triggers
+            .into_iter()
+            .map(|entry| {
+                if entry.session_trigger_id == updated.session_trigger_id {
+                    updated.clone()
+                } else {
+                    entry
+                }
+            })
+            .collect();
+        stored.index.runs.insert(0, run.clone());
+        stored.index.runs.truncate(MAX_SESSION_RUNS);
+        stored.scheduling.pending.remove(session_trigger_id);
+        if pending.automatic {
+            stored
+                .scheduling
+                .cooldown_anchors
+                .insert(session_trigger_id.to_string(), timestamp);
+        }
+        self.commit_stored(stored)?;
+        Ok(Some(DispatchPendingRunResult {
+            trigger: updated,
+            run,
+            pending,
+        }))
+    }
+
+    pub fn reserve_run(
+        &self,
+        session_trigger_id: &str,
+        event_type: SessionTriggerEventType,
+        event_summary: Option<String>,
+        source_event_id: Option<String>,
+        source_cursor: Option<String>,
+    ) -> Result<(SessionTrigger, SessionTriggerRun), SessionTriggerStoreError> {
+        self.reserve_run_with(
+            session_trigger_id,
+            event_type,
+            event_summary,
+            source_event_id,
+            source_cursor,
+            None,
+            false,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn reserve_run_with(
+        &self,
+        session_trigger_id: &str,
+        event_type: SessionTriggerEventType,
+        event_summary: Option<String>,
+        source_event_id: Option<String>,
+        source_cursor: Option<String>,
+        event_key: Option<String>,
+        automatic: bool,
+    ) -> Result<(SessionTrigger, SessionTriggerRun), SessionTriggerStoreError> {
+        let _guard = self
+            .mutation
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut stored = self.load_stored_locked()?;
+        let Some(trigger) = stored
+            .index
+            .session_triggers
+            .iter()
+            .find(|trigger| trigger.session_trigger_id == session_trigger_id)
+            .cloned()
+        else {
+            return Err(SessionTriggerStoreError::NotFound(
+                "Session trigger not found.".to_string(),
+            ));
+        };
+        let source_dedupe_key = source_dedupe_key(event_key.as_deref(), source_event_id.as_deref());
         if source_dedupe_key.as_deref().is_some_and(|dedupe_key| {
-            index.source_receipts.iter().any(|receipt| {
+            stored.index.source_receipts.iter().any(|receipt| {
                 receipt.session_trigger_id == session_trigger_id && receipt.dedupe_key == dedupe_key
             })
         }) {
@@ -1232,7 +1778,8 @@ impl SessionTriggerStore {
             .and_then(|value| chrono::DateTime::parse_from_rfc3339(value).ok())
             .is_some_and(|value| value.timestamp_millis() <= chrono::Utc::now().timestamp_millis())
         {
-            if let Some(entry) = index
+            if let Some(entry) = stored
+                .index
                 .session_triggers
                 .iter_mut()
                 .find(|entry| entry.session_trigger_id == session_trigger_id)
@@ -1240,7 +1787,7 @@ impl SessionTriggerStore {
                 entry.state = SessionTriggerState::Expired;
                 entry.updated_at = timestamp;
             }
-            self.commit(index)?;
+            self.commit_stored(stored)?;
             return Err(SessionTriggerStoreError::Conflict(
                 "Session trigger expired.".to_string(),
             ));
@@ -1256,7 +1803,8 @@ impl SessionTriggerStore {
             .is_some_and(|max_runs| trigger.runs_accepted >= max_runs)
         {
             if trigger.active_run_ids.is_empty() {
-                if let Some(entry) = index
+                if let Some(entry) = stored
+                    .index
                     .session_triggers
                     .iter_mut()
                     .find(|entry| entry.session_trigger_id == session_trigger_id)
@@ -1264,7 +1812,7 @@ impl SessionTriggerStore {
                     entry.state = SessionTriggerState::Exhausted;
                     entry.updated_at = timestamp;
                 }
-                self.commit(index)?;
+                self.commit_stored(stored)?;
             }
             return Err(SessionTriggerStoreError::Conflict(
                 "Session trigger exhausted.".to_string(),
@@ -1276,7 +1824,7 @@ impl SessionTriggerStore {
             instance_id: self.instance_id.as_ref().clone(),
             event_type,
             status: SessionTriggerRunStatus::Reserved,
-            event_key: None,
+            event_key,
             source_event_id,
             source_cursor,
             target: trigger.target.clone(),
@@ -1303,7 +1851,8 @@ impl SessionTriggerStore {
             updated_at: timestamp,
             ..trigger
         };
-        index.session_triggers = index
+        stored.index.session_triggers = stored
+            .index
             .session_triggers
             .into_iter()
             .map(|entry| {
@@ -1314,27 +1863,29 @@ impl SessionTriggerStore {
                 }
             })
             .collect();
-        index.runs.insert(0, run.clone());
-        index.runs.truncate(MAX_SESSION_RUNS);
+        stored.index.runs.insert(0, run.clone());
+        stored.index.runs.truncate(MAX_SESSION_RUNS);
         if let Some(dedupe_key) = source_dedupe_key {
-            if !index.source_receipts.iter().any(|receipt| {
+            if !stored.index.source_receipts.iter().any(|receipt| {
                 receipt.session_trigger_id == session_trigger_id && receipt.dedupe_key == dedupe_key
             }) {
-                index.source_receipts.push(SessionTriggerSourceReceipt {
-                    session_trigger_id: session_trigger_id.to_string(),
-                    dedupe_key,
-                    created_at: run.started_at.clone(),
-                });
-                let excess = index
+                stored
+                    .index
                     .source_receipts
-                    .len()
-                    .saturating_sub(MAX_SOURCE_RECEIPTS);
-                if excess > 0 {
-                    index.source_receipts.drain(0..excess);
-                }
+                    .push(SessionTriggerSourceReceipt {
+                        session_trigger_id: session_trigger_id.to_string(),
+                        dedupe_key,
+                        created_at: run.started_at.clone(),
+                    });
             }
         }
-        self.commit(index)?;
+        if automatic {
+            stored
+                .scheduling
+                .cooldown_anchors
+                .insert(session_trigger_id.to_string(), run.started_at.clone());
+        }
+        self.commit_stored(stored)?;
         Ok((updated, run))
     }
 
@@ -1343,7 +1894,7 @@ impl SessionTriggerStore {
             .mutation
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let mut index = self.load()?;
+        let mut index = self.load_locked()?;
         let Some(run) = index.runs.iter().find(|run| run.run_id == run_id).cloned() else {
             return Err(SessionTriggerStoreError::RunNotFound(
                 "Trigger run not found.".to_string(),
@@ -1356,13 +1907,13 @@ impl SessionTriggerStore {
             status: SessionTriggerRunStatus::Running,
             delivery: Some(match run.delivery {
                 Some(delivery) => TriggerDelivery {
-                    state: TriggerDeliveryState::Queued,
+                    state: TriggerDeliveryState::None,
                     ..delivery
                 },
                 None => TriggerDelivery {
                     request_id: mint_entity_id("trq"),
                     message_id: Some(mint_entity_id("msg")),
-                    state: TriggerDeliveryState::Queued,
+                    state: TriggerDeliveryState::None,
                 },
             }),
             ..run
@@ -1393,7 +1944,7 @@ impl SessionTriggerStore {
             .mutation
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let mut index = self.load()?;
+        let mut index = self.load_locked()?;
         let Some(run) = index.runs.iter().find(|run| run.run_id == run_id).cloned() else {
             return Err(SessionTriggerStoreError::RunNotFound(
                 "Trigger run not found.".to_string(),
@@ -1492,11 +2043,33 @@ impl SessionTriggerStore {
         source_cursor: Option<String>,
         reason: &str,
     ) -> Result<(SessionTrigger, SessionTriggerRun), SessionTriggerStoreError> {
+        self.skip_run_with_key(
+            session_trigger_id,
+            event_type,
+            event_summary,
+            source_event_id,
+            source_cursor,
+            None,
+            reason,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn skip_run_with_key(
+        &self,
+        session_trigger_id: &str,
+        event_type: SessionTriggerEventType,
+        event_summary: Option<String>,
+        source_event_id: Option<String>,
+        source_cursor: Option<String>,
+        event_key: Option<String>,
+        reason: &str,
+    ) -> Result<(SessionTrigger, SessionTriggerRun), SessionTriggerStoreError> {
         let _guard = self
             .mutation
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let mut index = self.load()?;
+        let mut index = self.load_locked()?;
         let Some(trigger) = index
             .session_triggers
             .iter()
@@ -1507,9 +2080,7 @@ impl SessionTriggerStore {
                 "Session trigger not found.".to_string(),
             ));
         };
-        let source_dedupe_key = source_event_id
-            .as_deref()
-            .map(|source_event_id| format!("source:{source_event_id}"));
+        let source_dedupe_key = source_dedupe_key(event_key.as_deref(), source_event_id.as_deref());
         if source_dedupe_key.as_deref().is_some_and(|dedupe_key| {
             index.source_receipts.iter().any(|receipt| {
                 receipt.session_trigger_id == session_trigger_id && receipt.dedupe_key == dedupe_key
@@ -1526,13 +2097,13 @@ impl SessionTriggerStore {
             instance_id: self.instance_id.as_ref().clone(),
             event_type,
             status: SessionTriggerRunStatus::Skipped,
-            event_key: None,
+            event_key,
             source_event_id,
             source_cursor,
             target: trigger.target.clone(),
             prompt_preview: prompt_preview(&trigger.action.prompt_template),
-            event_summary: event_summary.or_else(|| Some(reason.to_string())),
-            error: None,
+            event_summary,
+            error: Some(reason.to_string()),
             delivery: None,
             quota_consumed: false,
             started_at: timestamp.clone(),
@@ -1562,13 +2133,6 @@ impl SessionTriggerStore {
                 dedupe_key,
                 created_at: run.started_at.clone(),
             });
-            let excess = index
-                .source_receipts
-                .len()
-                .saturating_sub(MAX_SOURCE_RECEIPTS);
-            if excess > 0 {
-                index.source_receipts.drain(0..excess);
-            }
         }
         self.commit(index)?;
         Ok((updated, run))
@@ -1583,7 +2147,7 @@ impl SessionTriggerStore {
             .mutation
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let mut index = self.load()?;
+        let mut index = self.load_locked()?;
         let input_source = super::script_source::normalize_stored_source(
             &input.source,
             self.workspace_root.as_path(),
@@ -1691,7 +2255,7 @@ impl SessionTriggerStore {
                 .collect();
             self.commit(index)?;
         }
-        let revision = self.load()?.revision;
+        let revision = self.load_locked()?.revision;
         drop(guard);
         if changed {
             self.notify_restart();
@@ -1704,15 +2268,28 @@ impl SessionTriggerStore {
         })
     }
 
-    fn commit(&self, mut index: TriggerV2Index) -> Result<(), SessionTriggerStoreError> {
+    fn commit(&self, index: TriggerV2Index) -> Result<(), SessionTriggerStoreError> {
+        let previous = std::fs::read(self.path.as_path())
+            .ok()
+            .and_then(|bytes| serde_json::from_slice::<StoredTriggerV2Index>(&bytes).ok())
+            .unwrap_or_default();
+        self.commit_stored(StoredTriggerV2Index {
+            index,
+            scheduling: previous.scheduling,
+        })
+    }
+
+    fn commit_stored(&self, stored: StoredTriggerV2Index) -> Result<(), SessionTriggerStoreError> {
+        let mut index = stored.index;
         index.schema_version = 2;
         let previous = std::fs::read(self.path.as_path())
             .ok()
-            .and_then(|bytes| serde_json::from_slice::<TriggerV2Index>(&bytes).ok())
+            .and_then(|bytes| serde_json::from_slice::<StoredTriggerV2Index>(&bytes).ok())
             .unwrap_or_default();
         let revision = index.revision.saturating_add(1);
         index.revision = revision;
         let previous_by_id = previous
+            .index
             .session_triggers
             .into_iter()
             .map(|trigger| (trigger.session_trigger_id.clone(), trigger))
@@ -1781,26 +2358,27 @@ impl SessionTriggerStore {
         if request_receipt_excess > 0 {
             index.request_receipts.drain(0..request_receipt_excess);
         }
-        let source_receipt_excess = index
-            .source_receipts
-            .len()
-            .saturating_sub(MAX_SOURCE_RECEIPTS);
-        if source_receipt_excess > 0 {
-            index.source_receipts.drain(0..source_receipt_excess);
-        }
+        let scheduling = reconcile_scheduling(stored.scheduling, &next_by_id);
+        let protected_dedupe_keys = scheduling
+            .pending
+            .values()
+            .flat_map(|pending| pending.dedupe_keys.iter().cloned())
+            .collect::<HashSet<_>>();
+        index.source_receipts = trim_source_receipts(index.source_receipts, &protected_dedupe_keys);
         index.session_trigger_changes.extend(changes);
         if index.session_trigger_changes.len() > MAX_SESSION_TRIGGER_CHANGES {
             let excess = index.session_trigger_changes.len() - MAX_SESSION_TRIGGER_CHANGES;
             index.session_trigger_changes.drain(0..excess);
         }
         index.runs.truncate(MAX_SESSION_RUNS);
-        write_json_atomic(self.path.as_path(), &index, Some(0o600))?;
-        self.cache_index(&index);
-        self.project_runtime(&index)?;
+        let stored = StoredTriggerV2Index { index, scheduling };
+        write_json_atomic(self.path.as_path(), &stored, Some(0o600))?;
+        self.cache_index(&stored);
+        self.project_runtime(&stored.index)?;
         Ok(())
     }
 
-    fn cache_index(&self, index: &TriggerV2Index) {
+    fn cache_index(&self, index: &StoredTriggerV2Index) {
         let Ok(metadata) = std::fs::metadata(self.path.as_path()) else {
             return;
         };
@@ -2364,7 +2942,7 @@ mod tests {
         assert_eq!(current.revision, 12);
         assert_eq!(current.templates.len(), 1);
         assert_eq!(current.session_triggers.len(), 1);
-        assert_eq!(current.runs.len(), 1);
+        assert_eq!(current.runs.len(), 2);
         assert_eq!(
             current.runs[0]
                 .delivery
@@ -2372,6 +2950,16 @@ mod tests {
                 .map(|delivery| delivery.state),
             Some(TriggerDeliveryState::Written)
         );
+        assert_eq!(
+            current.runs[1]
+                .delivery
+                .as_ref()
+                .map(|delivery| delivery.state),
+            Some(TriggerDeliveryState::Queued)
+        );
+        assert_eq!(current.session_triggers[0].policy.max_concurrent_runs, 1);
+        let reserialized = serde_json::to_value(&current).expect("reserialize current v2 index");
+        assert!(reserialized.get("scheduling").is_none());
     }
 
     #[test]
@@ -3369,6 +3957,74 @@ mod tests {
             Some("legacy-deployment")
         );
     }
+}
+
+fn reconcile_scheduling(
+    mut scheduling: SessionTriggerScheduling,
+    triggers: &HashMap<String, SessionTrigger>,
+) -> SessionTriggerScheduling {
+    let now_ms = chrono::Utc::now().timestamp_millis();
+    scheduling.pending.retain(|session_trigger_id, event| {
+        let Some(trigger) = triggers.get(session_trigger_id) else {
+            return false;
+        };
+        if !trigger.is_runnable() {
+            return false;
+        }
+        if event.definition_hash != trigger.definition_hash {
+            return false;
+        }
+        if event.target_session_id != trigger.target.ai_session_id {
+            return false;
+        }
+        if trigger
+            .expires_at
+            .as_deref()
+            .and_then(|value| chrono::DateTime::parse_from_rfc3339(value).ok())
+            .is_some_and(|value| value.timestamp_millis() <= now_ms)
+        {
+            return false;
+        }
+        if trigger
+            .max_runs
+            .is_some_and(|max_runs| trigger.runs_accepted >= max_runs)
+        {
+            return false;
+        }
+        true
+    });
+    scheduling
+        .cooldown_anchors
+        .retain(|session_trigger_id, _| triggers.contains_key(session_trigger_id));
+    scheduling
+}
+
+fn trim_source_receipts(
+    receipts: Vec<SessionTriggerSourceReceipt>,
+    protected_dedupe_keys: &HashSet<String>,
+) -> Vec<SessionTriggerSourceReceipt> {
+    let mut remaining = MAX_SOURCE_RECEIPTS;
+    let mut kept = Vec::new();
+    for receipt in receipts.into_iter().rev() {
+        if protected_dedupe_keys.contains(&receipt.dedupe_key) {
+            kept.push(receipt);
+            continue;
+        }
+        if remaining == 0 {
+            continue;
+        }
+        remaining -= 1;
+        kept.push(receipt);
+    }
+    kept.reverse();
+    kept
+}
+
+fn source_dedupe_key(event_key: Option<&str>, source_event_id: Option<&str>) -> Option<String> {
+    if let Some(source_event_id) = source_event_id {
+        return Some(format!("source:{source_event_id}"));
+    }
+    event_key.map(|event_key| format!("event:{event_key}"))
 }
 
 fn preserve_script_lifetime(source: &mut TriggerSourceV2, previous: Option<&TriggerSourceV2>) {

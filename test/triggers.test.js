@@ -263,6 +263,24 @@ test("trigger config hash stays byte-compatible with SHA-256 identities", () => 
   }), expected);
 });
 
+test("maxConcurrentRuns remains hash-stable during the finite compatibility window", () => {
+  const base = {
+    source: { type: "schedule", intervalMs: 1000 },
+    action: { promptTemplate: "Hello" },
+    policy: { whenBusy: "skip" },
+  };
+  assert.equal(
+    triggerConfigHash(base),
+    triggerConfigHash({ ...base, policy: { whenBusy: "skip", maxConcurrentRuns: 1 } }),
+    "omitted and explicit default values keep the legacy definition hash",
+  );
+  assert.notEqual(
+    triggerConfigHash(base),
+    triggerConfigHash({ ...base, policy: { whenBusy: "skip", maxConcurrentRuns: 2 } }),
+    "the compatibility field still participates in the hash until the V+2 migration",
+  );
+});
+
 test("editing a control-plane trigger keeps stable template identity", async () => {
   const records = new Map();
   const collection = {
@@ -286,7 +304,9 @@ test("editing a control-plane trigger keeps stable template identity", async () 
     name: "Hourly",
     source: { type: "schedule", scheduleKind: "interval", intervalMs: 3_600_000 },
     action: { promptTemplate: "Continue" },
+    policy: { maxConcurrentRuns: 7, whenBusy: "skip" },
   });
+  assert.equal(created.policy.maxConcurrentRuns, 7);
   const result = await service.updateTrigger(created.configHash, {
     name: "Every two hours",
     source: { type: "schedule", scheduleKind: "interval", intervalMs: 7_200_000 },
@@ -300,6 +320,7 @@ test("editing a control-plane trigger keeps stable template identity", async () 
   assert.equal(records.has(created.configHash), false);
   assert.equal(records.get(created.templateId).configHash, result.trigger.configHash);
   assert.equal(records.get(created.templateId).name, "Every two hours");
+  assert.equal(result.trigger.policy.maxConcurrentRuns, 7, "omitting the compatibility field preserves the stored value");
   assert.deepEqual(requests, []);
 });
 
@@ -1234,6 +1255,7 @@ test("trigger capabilities are additive and missing fields disable only their fe
     revisionedEvents: false,
     memberCatalog: false,
     sessionPresence: false,
+    sessionBusyPolicy: false,
   });
   const capabilities = controlledInstanceTriggerCapabilities({
     features: { triggers: { sessionTriggers: true, script: true, futureTriggerCapability: true } },
@@ -1273,12 +1295,25 @@ test("trigger v1/v2 protocol fixtures ignore additive fields and preserve featur
   }, fixture.expected.currentV2);
   assert.equal(current.templates[0].futureTemplateField, undefined);
   assert.equal(current.runs[0].delivery.state, "written");
+  assert.equal(current.runs[1].delivery.state, "queued");
+  assert.equal("scheduling" in current, false);
+  assert.equal(current.templates[0].policy.maxConcurrentRuns, 1);
 
   const capabilities = controlledInstanceTriggerCapabilities(fixture.futureCapabilities);
   assert.equal(capabilities.sessionTriggers, fixture.expected.futureCapabilities.sessionTriggers);
   assert.equal(capabilities.revisionedEvents, fixture.expected.futureCapabilities.revisionedEvents);
+  assert.equal(capabilities.sessionBusyPolicy, fixture.expected.futureCapabilities.sessionBusyPolicy);
   assert.equal(capabilities.script, fixture.expected.futureCapabilities.script);
   assert.equal(capabilities.futureTriggerCapability, true);
+
+  const paths = temporaryTriggerPaths();
+  fs.mkdirSync(paths.triggersDir, { recursive: true });
+  fs.writeFileSync(path.join(paths.triggersDir, "session-triggers.json"), JSON.stringify(fixture.currentV2));
+  const store = new SessionTriggerStore(paths, { instanceId: "inst_compat" });
+  assert.equal(store.getPending("stg_fixture_compat")?.sourceEventId, "private-source");
+  assert.equal(store.cooldownAnchor("stg_fixture_compat"), "2026-02-02T00:00:00.000Z");
+  assert.equal("scheduling" in store.list(), false);
+  fs.rmSync(paths.triggersDir, { recursive: true, force: true });
 });
 
 const { SessionTriggerStore, migrateLegacyTriggerIndex } = require("../packages/controlled-instance/src/triggers/session-trigger-store.ts");
@@ -1307,6 +1342,18 @@ async function waitFor(predicate, message, timeoutMs = 5_000) {
   }
 }
 
+function markAuthorityReady(manager) {
+  manager.handleAiSessions({
+    revision: 1,
+    streamId: "stream",
+    updatedAt: new Date().toISOString(),
+    sessions: [],
+    runningCount: 0,
+    waitingCount: 0,
+    staleCount: 0,
+  });
+}
+
 const triggerSource = {
   type: "schedule",
   scheduleKind: "interval",
@@ -1314,6 +1361,81 @@ const triggerSource = {
 };
 const triggerAction = { promptTemplate: "Check {{trigger.name}}" };
 const triggerTarget = (sessionId) => ({ type: "ai-session", aiSessionId: sessionId });
+
+function createDispatchController(options = {}) {
+  const sessionId = options.sessionId ?? "session-a";
+  const state = {
+    status: options.status ?? "idle",
+    queueItems: options.queueItems ?? [],
+    queuePaused: options.queuePaused ?? false,
+    steerSupported: options.steerSupported ?? false,
+  };
+  const calls = [];
+  const busy = () => state.status === "running" || state.status === "waiting";
+  const controller = {
+    state,
+    calls,
+    async withDispatchGate(targetSessionId, operation) {
+      if (targetSessionId !== sessionId) {
+        throw Object.assign(new Error("AI session not found."), { code: "AI_SESSION_NOT_FOUND", statusCode: 404 });
+      }
+      const gate = {
+        get session() {
+          return { id: sessionId, status: state.status, queue: { paused: state.queuePaused, items: state.queueItems } };
+        },
+        get busy() {
+          return busy();
+        },
+        get hasPendingUserQueue() {
+          return !state.queuePaused && state.queueItems.some((item) => item.status === "queued");
+        },
+        get steerSupported() {
+          return state.steerSupported;
+        },
+        async start(input) {
+          calls.push({ mode: "start", sessionId, input });
+          if (busy()) throw Object.assign(new Error("busy"), { code: "AI_SESSION_BUSY", statusCode: 409 });
+          if (options.onStart) return options.onStart(input, state);
+          state.status = "running";
+          return {
+            provider: "test",
+            action: "send",
+            session: {
+              id: sessionId,
+              status: "running",
+              turns: [{ userMessages: [{ id: input.messageId, text: input.message, attachments: [] }] }],
+            },
+          };
+        },
+        async steer(input) {
+          calls.push({ mode: "steer", sessionId, input });
+          if (!state.steerSupported) {
+            throw Object.assign(new Error("unsupported"), { code: "AI_SESSION_STEER_UNSUPPORTED", statusCode: 400 });
+          }
+          if (!busy()) throw Object.assign(new Error("not active"), { code: "AI_SESSION_NOT_ACTIVE", statusCode: 409 });
+          if (options.onSteer) return options.onSteer(input, state);
+          return {
+            provider: "test",
+            action: "steer",
+            session: {
+              id: sessionId,
+              status: "running",
+              turns: [{ userMessages: [{ id: input.messageId, text: input.message, attachments: [] }] }],
+            },
+          };
+        },
+      };
+      return operation(gate);
+    },
+    async sendMessage() {
+      throw new Error("Session triggers must use the dispatch gate, not the general send path.");
+    },
+    async messageDeliveryState() {
+      return options.deliveryState;
+    },
+  };
+  return controller;
+}
 
 test("session trigger store applies template copies that stay independent from later template edits", () => {
   const paths = temporaryTriggerPaths();
@@ -1564,18 +1686,12 @@ test("session trigger execution preassigns the durable message identity", async 
     action: triggerAction,
     target: triggerTarget("session-a"),
   });
-  let sent;
-  const executor = new SessionTriggerExecutor(store, {
-    async sendMessage(sessionId, input) {
-      sent = { sessionId, input };
-      return {
-        provider: "test",
-        action: "send",
-        session: { turns: [{ userMessages: [{ id: input.messageId, text: input.message, attachments: [] }] }] },
-      };
-    },
-  });
+  const controller = createDispatchController();
+  const executor = new SessionTriggerExecutor(store, controller);
   const executed = await executor.execute({ trigger, eventType: "schedule" });
+  const sent = controller.calls[0];
+  assert.equal(sent.mode, "start");
+  assert.equal(sent.sessionId, "session-a");
   assert.match(sent.input.messageId, /^msg_/);
   assert.equal(sent.input.clientRequestId, executed.run.delivery.requestId);
   assert.deepEqual(sent.input.trigger, {
@@ -1690,13 +1806,13 @@ test("session trigger message listeners consume only new complete replies once w
   const executed = [];
   const executor = {
     async execute(event) {
-      executed.push(event);
       const reservation = store.reserveRun({
         sessionTriggerId: event.trigger.sessionTriggerId,
         eventType: event.eventType,
         sourceEventId: event.sourceEventId,
         sourceCursor: event.sourceCursor,
       });
+      executed.push(event);
       const settled = store.settleRun({ runId: reservation.run.runId, status: "completed" });
       return { trigger: settled.trigger, run: settled.run };
     },
@@ -1791,13 +1907,13 @@ test("session trigger message listener fixture matches Node and Rust behavior", 
   const executed = [];
   const executor = {
     async execute(event) {
-      executed.push(event);
       const reservation = store.reserveRun({
         sessionTriggerId: event.trigger.sessionTriggerId,
         eventType: event.eventType,
         sourceEventId: event.sourceEventId,
         sourceCursor: event.sourceCursor,
       });
+      executed.push(event);
       const settled = store.settleRun({ runId: reservation.run.runId, status: "completed" });
       return { trigger: settled.trigger, run: settled.run };
     },
@@ -1899,6 +2015,7 @@ test("session trigger manager replays a due schedule occurrence and keeps interv
     "inst_test",
   );
   manager.start();
+  markAuthorityReady(manager);
   await new Promise((resolve, reject) => {
     const deadline = Date.now() + 2_000;
     const check = () => {
@@ -1940,6 +2057,7 @@ test("one-shot session schedules replay after restart, execute once, and never s
   const createManager = () => new SessionTriggerManager(store, executor, { triggersDir: paths.triggersDir }, () => {}, "inst_test");
   const first = createManager();
   first.start();
+  markAuthorityReady(first);
   await new Promise((resolve, reject) => {
     const deadline = Date.now() + 2_000;
     const check = () => {
@@ -2061,11 +2179,15 @@ test("session file watchers deliver repeated changes to the same file from a wor
   const previousWorkspace = process.env.TASK_HANDOFF_WORKSPACE;
   process.env.TASK_HANDOFF_WORKSPACE = workspace;
   const store = new SessionTriggerStore(paths, { instanceId: "inst_test", workspaceRoot: workspace });
-  const executor = new SessionTriggerExecutor(store, {
-    async sendMessage(sessionId, input) {
-      return { provider: "test", action: "send", session: { turns: [{ userMessages: [{ id: input.messageId }] }] } };
+  const executor = new SessionTriggerExecutor(store, createDispatchController({
+    onStart(input) {
+      return {
+        provider: "test",
+        action: "send",
+        session: { turns: [{ userMessages: [{ id: input.messageId }] }] },
+      };
     },
-  }, { workspaceRoot: workspace });
+  }), { workspaceRoot: workspace });
   const manager = new SessionTriggerManager(store, executor, paths, undefined, "inst_test");
   context.after(() => {
     manager.stop();
@@ -2083,6 +2205,7 @@ test("session file watchers deliver repeated changes to the same file from a wor
     target: triggerTarget("session-a"),
   });
   manager.start();
+  markAuthorityReady(manager);
   const watchState = manager.watches.get(trigger.sessionTriggerId);
   assert.ok(watchState, "the relative root should resolve inside the workspace");
   await once(watchState.watcher, "ready");
@@ -2109,23 +2232,20 @@ test("script triggers run once immediately after creation", async () => {
     lifecycle: "temporary",
   });
   assert.equal(trigger.state, "active");
-  const sent = [];
-  const executor = new SessionTriggerExecutor(store, {
-    async sendMessage(sessionId, input) {
-      sent.push({ sessionId, input });
-      return { provider: "test", action: "send", session: { turns: [{ userMessages: [{ id: input.messageId }] }] } };
-    },
-  }, { workspaceRoot: workspace });
+  const controller = createDispatchController();
+  const executor = new SessionTriggerExecutor(store, controller, { workspaceRoot: workspace });
   const manager = new SessionTriggerManager(store, executor, { triggersDir: paths.triggersDir }, () => {}, "inst_test");
   manager.start();
-  await waitFor(() => sent.length === 1, "script trigger did not run after creation");
-  assert.match(sent[0].input.message, /Script exited with code 0/);
-  assert.match(sent[0].input.message, /hello from script/);
-  assert.equal(sent[0].input.trigger?.name, "Release check");
-  assert.equal(sent[0].input.trigger?.triggerId, trigger.sessionTriggerId);
-  assert.equal(sent[0].input.trigger?.sourceType, "script");
-  assert.match(sent[0].input.trigger?.eventSummary ?? "", /Script exited with code 0/);
-  assert.match(sent[0].input.trigger?.eventSummary ?? "", /hello from script/);
+  markAuthorityReady(manager);
+  await waitFor(() => controller.calls.length === 1, "script trigger did not run after creation");
+  const sentMessage = controller.calls[0].input;
+  assert.match(sentMessage.message, /Script exited with code 0/);
+  assert.match(sentMessage.message, /hello from script/);
+  assert.equal(sentMessage.trigger?.name, "Release check");
+  assert.equal(sentMessage.trigger?.triggerId, trigger.sessionTriggerId);
+  assert.equal(sentMessage.trigger?.sourceType, "script");
+  assert.match(sentMessage.trigger?.eventSummary ?? "", /Script exited with code 0/);
+  assert.match(sentMessage.trigger?.eventSummary ?? "", /hello from script/);
   const current = store.getSessionTrigger(trigger.sessionTriggerId);
   assert.equal(current.runsAccepted, 1);
   assert.equal(current.state, "active");
@@ -2141,7 +2261,7 @@ test("script triggers run once immediately after creation", async () => {
   assert.equal(edited.updated, true);
   manager.restart();
   await new Promise((resolve) => setTimeout(resolve, 150));
-  assert.equal(sent.length, 1);
+  assert.equal(controller.calls.length, 1);
   assert.equal(store.getSessionTrigger(trigger.sessionTriggerId).runsAccepted, 1);
   manager.stop();
 });
@@ -2156,12 +2276,12 @@ test("instance-lifetime scripts stop silently and relaunch after reopening persi
   const runtimes = [];
   const createRuntime = () => {
     const store = new SessionTriggerStore(paths, { instanceId: "inst_test", workspaceRoot: workspace });
-    const executor = new SessionTriggerExecutor(store, {
-      async sendMessage(_sessionId, input) {
+    const executor = new SessionTriggerExecutor(store, createDispatchController({
+      onStart(input) {
         sent.push(input.message);
         return { action: "send", session: { turns: [{ userMessages: [{ id: input.messageId }] }] } };
       },
-    }, { workspaceRoot: workspace });
+    }), { workspaceRoot: workspace });
     const manager = new SessionTriggerManager(store, executor, paths, () => {}, "inst_test");
     const close = async () => {
       executor.beginDrain();
@@ -2186,6 +2306,7 @@ test("instance-lifetime scripts stop silently and relaunch after reopening persi
     maxRuns: 3,
   });
   first.manager.start();
+  markAuthorityReady(first.manager);
   await waitFor(() => launched().length === 1, "first runtime must launch the script");
   first.manager.restart();
   await first.close();
@@ -2196,6 +2317,7 @@ test("instance-lifetime scripts stop silently and relaunch after reopening persi
 
   const second = createRuntime();
   second.manager.start();
+  markAuthorityReady(second.manager);
   await waitFor(() => launched().length === 2, "second runtime must relaunch the script");
   fs.writeFileSync(path.join(workspace, "finish"), "");
   await waitFor(() => second.store.list().runs.some((run) => run.status === "completed"), "natural exit must deliver the action");
@@ -2208,6 +2330,7 @@ test("instance-lifetime scripts stop silently and relaunch after reopening persi
   await second.close();
   const third = createRuntime();
   third.manager.start();
+  markAuthorityReady(third.manager);
   await waitFor(() => third.store.getSessionTrigger(trigger.sessionTriggerId)?.runsAccepted === 2, "the next runtime must launch even after a prior natural exit");
   assert.equal(launched().length, 3);
 });
@@ -2216,12 +2339,12 @@ test("script exit code 2 completes silently and is not rerun", async () => {
   const { workspace, paths } = scriptWorkspace("#!/bin/sh\necho silent output >&2\nexit 2\n");
   const store = new SessionTriggerStore(paths, { instanceId: "inst_test", workspaceRoot: workspace });
   const sent = [];
-  const executor = new SessionTriggerExecutor(store, {
-    async sendMessage(sessionId, input) {
+  const executor = new SessionTriggerExecutor(store, createDispatchController({
+    onStart(input) {
       sent.push(input.message);
       return { provider: "test", action: "send", session: { turns: [{ userMessages: [{ id: input.messageId }] }] } };
     },
-  }, { workspaceRoot: workspace });
+  }), { workspaceRoot: workspace });
   const manager = new SessionTriggerManager(store, executor, { triggersDir: paths.triggersDir }, () => {}, "inst_test");
   const { trigger } = store.createSessionTrigger({
     name: "Silent",
@@ -2231,6 +2354,7 @@ test("script exit code 2 completes silently and is not rerun", async () => {
     lifecycle: "temporary",
   });
   manager.start();
+  markAuthorityReady(manager);
   await waitFor(
     () => store.list().runs.some((run) => run.status === "skipped"),
     "silent script did not settle",
@@ -2255,12 +2379,12 @@ test("script failures notify the session and still settle the run as failed", as
   const nonZero = scriptWorkspace("#!/bin/sh\necho failed output >&2\nexit 7\n");
   const store = new SessionTriggerStore(nonZero.paths, { instanceId: "inst_test", workspaceRoot: nonZero.workspace });
   const sent = [];
-  const executor = new SessionTriggerExecutor(store, {
-    async sendMessage(sessionId, input) {
+  const executor = new SessionTriggerExecutor(store, createDispatchController({
+    onStart(input) {
       sent.push(input.message);
       return { provider: "test", action: "send", session: { turns: [{ userMessages: [{ id: input.messageId }] }] } };
     },
-  }, { workspaceRoot: nonZero.workspace });
+  }), { workspaceRoot: nonZero.workspace });
   const manager = new SessionTriggerManager(store, executor, { triggersDir: nonZero.paths.triggersDir }, () => {}, "inst_test");
   store.createSessionTrigger({
     name: "Non-zero",
@@ -2271,6 +2395,7 @@ test("script failures notify the session and still settle the run as failed", as
     state: "active",
   });
   manager.start();
+  markAuthorityReady(manager);
   await waitFor(() => sent.length === 1, "non-zero script did not deliver");
   assert.match(sent[0], /Script exited with code 7/);
   assert.match(sent[0], /failed output/);
@@ -2283,12 +2408,12 @@ test("script failures notify the session and still settle the run as failed", as
   const timeout = scriptWorkspace("#!/bin/sh\nsleep 30\n");
   const timeoutStore = new SessionTriggerStore(timeout.paths, { instanceId: "inst_test", workspaceRoot: timeout.workspace });
   const timeoutSent = [];
-  const timeoutExecutor = new SessionTriggerExecutor(timeoutStore, {
-    async sendMessage(sessionId, input) {
+  const timeoutExecutor = new SessionTriggerExecutor(timeoutStore, createDispatchController({
+    onStart(input) {
       timeoutSent.push(input.message);
       return { provider: "test", action: "send", session: { turns: [{ userMessages: [{ id: input.messageId }] }] } };
     },
-  }, { workspaceRoot: timeout.workspace });
+  }), { workspaceRoot: timeout.workspace });
   const timeoutManager = new SessionTriggerManager(timeoutStore, timeoutExecutor, { triggersDir: timeout.paths.triggersDir }, () => {}, "inst_test");
   timeoutStore.createSessionTrigger({
     name: "Timeout",
@@ -2299,6 +2424,7 @@ test("script failures notify the session and still settle the run as failed", as
     state: "active",
   });
   timeoutManager.start();
+  markAuthorityReady(timeoutManager);
   await waitFor(
     () => timeoutStore.list().runs.some((run) => run.status === "failed") && timeoutSent.length === 1,
     "timed-out script did not notify and settle",
@@ -2314,12 +2440,12 @@ test("script failures notify the session and still settle the run as failed", as
   fs.chmodSync(startFailure.scriptPath, 0o644);
   const startFailureStore = new SessionTriggerStore(startFailure.paths, { instanceId: "inst_test", workspaceRoot: startFailure.workspace });
   const startFailureSent = [];
-  const startFailureExecutor = new SessionTriggerExecutor(startFailureStore, {
-    async sendMessage(sessionId, input) {
+  const startFailureExecutor = new SessionTriggerExecutor(startFailureStore, createDispatchController({
+    onStart(input) {
       startFailureSent.push(input.message);
       return { provider: "test", action: "send", session: { turns: [{ userMessages: [{ id: input.messageId }] }] } };
     },
-  }, { workspaceRoot: startFailure.workspace });
+  }), { workspaceRoot: startFailure.workspace });
   const startFailureManager = new SessionTriggerManager(startFailureStore, startFailureExecutor, { triggersDir: startFailure.paths.triggersDir }, () => {}, "inst_test");
   startFailureStore.createSessionTrigger({
     name: "Non-executable script",
@@ -2330,6 +2456,7 @@ test("script failures notify the session and still settle the run as failed", as
     state: "active",
   });
   startFailureManager.start();
+  markAuthorityReady(startFailureManager);
   await waitFor(
     () => startFailureStore.list().runs.some((run) => run.status === "failed") && startFailureSent.length === 1,
     "start-failed script did not notify and settle",
@@ -2341,11 +2468,11 @@ test("script failures notify the session and still settle the run as failed", as
 test("cancelling a session trigger kills its script process tree", async () => {
   const { workspace, paths } = scriptWorkspace("#!/bin/sh\nsleep 30\n");
   const store = new SessionTriggerStore(paths, { instanceId: "inst_test", workspaceRoot: workspace });
-  const executor = new SessionTriggerExecutor(store, {
-    async sendMessage() {
+  const executor = new SessionTriggerExecutor(store, createDispatchController({
+    onStart() {
       throw new Error("cancelled script must not deliver");
     },
-  }, { workspaceRoot: workspace });
+  }), { workspaceRoot: workspace });
   const manager = new SessionTriggerManager(store, executor, { triggersDir: paths.triggersDir }, () => {}, "inst_test");
   const { trigger } = store.createSessionTrigger({
     name: "Cancel me",
@@ -2356,7 +2483,8 @@ test("cancelling a session trigger kills its script process tree", async () => {
     state: "active",
   });
   manager.start();
-  await waitFor(() => store.list().runs.some((run) => run.status === "running"), "script did not start");
+  markAuthorityReady(manager);
+  await waitFor(() => executor.scriptRuntimeSnapshot(trigger.sessionTriggerId)?.status === "running", "script did not start");
   const startedAt = Date.now();
   store.cancelSessionTrigger(trigger.sessionTriggerId);
   manager.restart();

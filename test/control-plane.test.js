@@ -767,6 +767,7 @@ test("app inventory protocol ignores unknown fields and discards stored legacy a
       crossInstance: false,
       revisionedEvents: false,
       memberCatalog: false,
+      sessionBusyPolicy: false,
       sessionPresence: false,
     },
     // Compatibility for v0.0.46: stored instances without the additive Instance Shell capability normalize it to unsupported.

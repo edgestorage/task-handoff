@@ -21,6 +21,9 @@ require.extensions[".ts"] = (module, filename) => {
 
 const { createAiSessionRegistry } = require("../../packages/ai-session-runtime/src/ai-session-registry.ts");
 const { AiSessionController } = require("../../packages/ai-session-runtime/src/ai-session-control.ts");
+const { SessionTriggerExecutor } = require("../../packages/controlled-instance/src/triggers/executor.ts");
+const { SessionTriggerManager } = require("../../packages/controlled-instance/src/triggers/manager.ts");
+const { SessionTriggerStore } = require("../../packages/controlled-instance/src/triggers/session-trigger-store.ts");
 const { TriggerExecutor } = require("../../packages/controlled-instance/src/triggers/executor.ts");
 const { TriggerManager } = require("../../packages/controlled-instance/src/triggers/manager.ts");
 const { TriggerStore } = require("../../packages/controlled-instance/src/triggers/store.ts");
@@ -277,7 +280,7 @@ async function executeFileWatcherScenario(scenario, store, workspaceDir, events)
   }
 }
 
-async function observe(scenario) {
+async function observeLegacyScenario(scenario) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), `trigger-parity-${scenario.id}-`));
   const previousInstanceId = process.env.TASK_HANDOFF_INSTANCE_ID;
   const previousWorkspace = process.env.TASK_HANDOFF_WORKSPACE;
@@ -509,6 +512,515 @@ async function observe(scenario) {
     global.setTimeout = originalSetTimeout;
     fs.rmSync(root, { recursive: true, force: true });
   }
+}
+
+const SESSION_V2_BASE_TIME = Date.parse("2026-11-20T00:00:00.000Z");
+
+function sessionV2Timestamp(stepIndex) {
+  return new Date(SESSION_V2_BASE_TIME + stepIndex * 1_000).toISOString();
+}
+
+function sessionV2Snapshot(states) {
+  const sessions = [...states.values()].map((state) => ({
+    id: state.id,
+    agent: state.agent,
+    creationSource: "ai-session",
+    providerSessionId: state.providerSessionId,
+    title: state.title,
+    cwd: "{{workspace}}",
+    ...(state.storyId ? { storyId: state.storyId } : {}),
+    status: state.status,
+    phase: state.phase,
+    startedAt: sessionV2Timestamp(0),
+    updatedAt: state.updatedAt,
+  }));
+  return {
+    runningCount: sessions.filter((session) => session.status === "running").length,
+    waitingCount: sessions.filter((session) => session.status === "waiting").length,
+    staleCount: 0,
+    sessions,
+    updatedAt: [...states.values()].reduce((latest, state) => (
+      Date.parse(state.updatedAt) > Date.parse(latest) ? state.updatedAt : latest
+    ), sessionV2Timestamp(0)),
+  };
+}
+
+function createSessionV2Stabilizer(workspaceDir, aliases) {
+  const replacements = [
+    ...aliases.trigger.entries(),
+    ...aliases.run.entries(),
+    ...aliases.hash.entries(),
+  ].sort(([left], [right]) => right.length - left.length);
+  const stabilize = (value) => {
+    if (typeof value === "string") {
+      let normalized = value.replaceAll(workspaceDir, "{{workspace}}");
+      for (const [raw, alias] of replacements) normalized = normalized.replaceAll(raw, alias);
+      return normalized;
+    }
+    if (Array.isArray(value)) return value.map(stabilize);
+    if (!value || typeof value !== "object") return value;
+    return Object.fromEntries(Object.entries(value).map(([key, child]) => [key, stabilize(child)]));
+  };
+  return stabilize;
+}
+
+function normalizeSessionV2Trigger(trigger, stabilize) {
+  if (!trigger) return null;
+  return {
+    sessionTriggerId: stabilize(trigger.sessionTriggerId),
+    definitionHash: stabilize(trigger.definitionHash),
+    name: trigger.name,
+    description: trigger.description ?? null,
+    source: stabilize(trigger.source),
+    action: stabilize(trigger.action),
+    policy: {
+      cooldownMs: trigger.policy.cooldownMs ?? null,
+      whenBusy: trigger.policy.whenBusy,
+      maxConcurrentRuns: trigger.policy.maxConcurrentRuns ?? null,
+    },
+    target: { type: trigger.target.type, aiSessionId: trigger.target.aiSessionId },
+    sourceRef: trigger.sourceRef ? stabilize(trigger.sourceRef) : null,
+    lifecycle: trigger.lifecycle,
+    state: trigger.state,
+    maxRuns: trigger.maxRuns ?? null,
+    runsAccepted: trigger.runsAccepted,
+    runsSkipped: trigger.runsSkipped,
+    activeRunIds: trigger.activeRunIds.map(stabilize),
+    hasExpiresAt: Boolean(trigger.expiresAt),
+    hasScheduleAnchorAt: Boolean(trigger.scheduleAnchorAt),
+    hasNextRunAt: Boolean(trigger.nextRunAt),
+  };
+}
+
+function normalizeSessionV2Run(run, stabilize) {
+  return {
+    runId: stabilize(run.runId),
+    sessionTriggerId: stabilize(run.sessionTriggerId),
+    instanceId: run.instanceId,
+    eventType: run.eventType,
+    status: run.status,
+    eventKey: run.eventKey ?? null,
+    sourceEventId: run.sourceEventId ?? null,
+    sourceCursor: run.sourceCursor ?? null,
+    target: { type: run.target.type, aiSessionId: run.target.aiSessionId },
+    promptPreview: stabilize(run.promptPreview),
+    eventSummary: run.eventSummary ?? null,
+    error: run.error ?? null,
+    deliveryState: run.delivery?.state ?? null,
+    quotaConsumed: Boolean(run.quotaConsumed),
+    hasStartedAt: Boolean(run.startedAt),
+    hasCompletedAt: Boolean(run.completedAt),
+    completedNotBeforeStarted: run.completedAt ? Date.parse(run.completedAt) >= Date.parse(run.startedAt) : null,
+  };
+}
+
+function normalizeSessionV2Pending(pending) {
+  if (!pending) return null;
+  return {
+    automatic: Boolean(pending.automatic),
+    eventType: pending.eventType,
+    eventKey: pending.eventKey ?? null,
+    sourceEventId: pending.sourceEventId ?? null,
+    sourceCursor: pending.sourceCursor ?? null,
+    eventSummary: pending.eventSummary ?? null,
+    promptOverride: pending.promptOverride ?? null,
+    scriptFailure: pending.scriptFailure ?? null,
+    dedupeKeys: [...pending.dedupeKeys],
+    targetSessionId: pending.targetSessionId,
+    hasDefinitionHash: Boolean(pending.definitionHash),
+  };
+}
+
+function normalizeSessionV2Event(event, stabilize) {
+  const data = event.data ?? {};
+  if (event.type === "trigger.session.changed") {
+    return {
+      type: event.type,
+      sessionId: data.sessionId,
+      sessionTriggerId: stabilize(data.sessionTriggerId),
+      change: data.change,
+      state: data.state ?? null,
+      lifecycle: data.lifecycle ?? null,
+      sessionActive: data.sessionActive ?? null,
+      maxRuns: data.maxRuns ?? null,
+      runsAccepted: data.runsAccepted ?? null,
+      hasTemplate: Boolean(data.templateId),
+      sourceRef: data.sourceRef ? stabilize(data.sourceRef) : null,
+    };
+  }
+  if (event.type === "trigger.run.changed") {
+    return {
+      type: event.type,
+      sessionId: data.sessionId,
+      sessionTriggerId: stabilize(data.sessionTriggerId),
+      runId: stabilize(data.runId),
+      status: data.status,
+      deliveryState: data.deliveryState ?? null,
+    };
+  }
+  return { type: event.type };
+}
+
+function sessionV2ErrorCode(error) {
+  return error && typeof error === "object" && "code" in error ? String(error.code) : null;
+}
+
+async function observeSessionV2(scenario) {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), `trigger-parity-${scenario.id}-`));
+  const previousInstanceId = process.env.TASK_HANDOFF_INSTANCE_ID;
+  const previousWorkspace = process.env.TASK_HANDOFF_WORKSPACE;
+  process.env.TASK_HANDOFF_INSTANCE_ID = "instance";
+  const workspaceDir = path.join(root, "workspace");
+  const triggersDir = path.join(root, "triggers");
+  fs.mkdirSync(workspaceDir, { recursive: true });
+  const events = [];
+  const providerCalls = [];
+  const stepResults = [];
+  let manager;
+  try {
+    const registry = createAiSessionRegistry({ dir: path.join(root, "ai-sessions") });
+    const controller = new AiSessionController(registry);
+    const providerOptions = scenario.provider ?? {};
+    const steerSupported = providerOptions.steerSupported === true;
+    const queueResult = providerOptions.queueResult === true;
+    controller.register({
+      agent: "codex",
+      async startMessage(session, input) {
+        providerCalls.push({
+          mode: "start",
+          message: input.providerMessage ?? input.message,
+          hasMessageId: Boolean(input.messageId),
+        });
+        if (queueResult) {
+          return { session, provider: "codex", action: "queue", queueId: "q_forbidden" };
+        }
+        const updated = registry.patch(session.id, {
+          status: "running",
+          phase: "thinking",
+          activeTurnId: "active-turn",
+        }) ?? session;
+        return { session: updated, provider: "codex", action: "send", turnId: "active-turn", providerTurnId: "provider-turn" };
+      },
+      async steerMessage(session, input) {
+        providerCalls.push({
+          mode: "steer",
+          message: input.providerMessage ?? input.message,
+          hasMessageId: Boolean(input.messageId),
+        });
+        if (!steerSupported) {
+          throw Object.assign(new Error("codex does not support turn steering."), {
+            code: "AI_SESSION_STEER_UNSUPPORTED",
+            statusCode: 400,
+          });
+        }
+        if (queueResult) {
+          return { session, provider: "codex", action: "queue", queueId: "q_forbidden" };
+        }
+        return {
+          session: registry.get(session.id) ?? session,
+          provider: "codex",
+          action: "steer",
+          turnId: session.activeTurnId ?? "active-turn",
+          providerTurnId: "provider-turn",
+        };
+      },
+    }, { steerSupported: () => steerSupported });
+
+    const states = new Map();
+    const providerSessionExists = scenario.providerSessionExists !== false;
+    for (const seed of scenario.sessions ?? []) {
+      const status = seed.status ?? "idle";
+      const phase = seed.phase ?? "responding";
+      states.set(seed.id, {
+        id: seed.id,
+        agent: seed.agent ?? "codex",
+        providerSessionId: seed.providerSessionId ?? `provider-${seed.id}`,
+        title: seed.title ?? "Parity session",
+        storyId: seed.storyId,
+        status,
+        phase,
+        updatedAt: sessionV2Timestamp(0),
+      });
+      if (!providerSessionExists) continue;
+      const started = registry.start({
+        agent: seed.agent ?? "codex",
+        providerSessionId: seed.providerSessionId ?? `provider-${seed.id}`,
+        cwd: workspaceDir,
+        title: seed.title ?? "Parity session",
+        status: "idle",
+        phase: "unknown",
+        ...(seed.storyId ? { storyId: seed.storyId } : {}),
+      }, { timestamp: sessionV2Timestamp(0), suppressPromptTurn: true });
+      registry.restoreAuthority({
+        ...started,
+        id: seed.id,
+        status,
+        phase,
+        ...(status === "running" || status === "waiting" ? { activeTurnId: "active-turn" } : {}),
+        startedAt: sessionV2Timestamp(0),
+        updatedAt: sessionV2Timestamp(0),
+      });
+    }
+
+    let store = new SessionTriggerStore({ triggersDir }, { instanceId: "instance" });
+    const created = store.createSessionTrigger(scenario.trigger);
+    const triggerId = created.trigger.sessionTriggerId;
+    const targetSessionId = created.trigger.target.aiSessionId;
+    const aliases = {
+      trigger: new Map([[triggerId, "trigger_1"]]),
+      run: new Map(),
+      hash: new Map([[created.trigger.definitionHash, "hash_1"]]),
+    };
+    let executor = new SessionTriggerExecutor(store, controller, { workspaceRoot: workspaceDir });
+    manager = new SessionTriggerManager(
+      store,
+      executor,
+      { triggersDir },
+      (type, data) => events.push({ type, data: clone(data) }),
+      "instance",
+    );
+    manager.start();
+
+    let firstPendingSince;
+    let pendingSinceStable = true;
+    const observePending = () => {
+      const pending = store.getPending(triggerId);
+      if (pending) {
+        if (firstPendingSince === undefined) firstPendingSince = pending.since;
+        else if (firstPendingSince !== pending.since) pendingSinceStable = false;
+      }
+      return pending;
+    };
+    const queuedUserMessages = () => {
+      if (!providerSessionExists) return 0;
+      const session = registry.get(targetSessionId);
+      return session?.queue?.items?.filter((item) => item.status === "queued").length ?? 0;
+    };
+    const stateSummary = () => {
+      const current = store.getSessionTrigger(triggerId);
+      const pending = observePending();
+      return {
+        pendingPresent: Boolean(pending),
+        pendingDedupeCount: pending?.dedupeKeys.length ?? 0,
+        runsAccepted: current?.runsAccepted ?? null,
+        runCount: store.list().runs.length,
+        providerCallCount: providerCalls.length,
+        queuedUserMessages: queuedUserMessages(),
+      };
+    };
+    const waitForStep = async (step) => {
+      const deadline = Date.now() + 5_000;
+      const pendingCheck = step.waitForPendingPresent;
+      const checks = [
+        step.waitForProviderCalls !== undefined ? () => providerCalls.length >= step.waitForProviderCalls : null,
+        pendingCheck !== undefined ? () => store.hasPending(triggerId) === pendingCheck : null,
+        step.waitForRuns !== undefined ? () => store.list().runs.length >= step.waitForRuns : null,
+        step.waitForCompletedRuns !== undefined ? () => store.list().runs.filter((run) => run.status === "completed").length >= step.waitForCompletedRuns : null,
+        step.waitForSkippedRuns !== undefined ? () => store.list().runs.filter((run) => run.status === "skipped").length >= step.waitForSkippedRuns : null,
+        step.waitForFailedRuns !== undefined ? () => store.list().runs.filter((run) => run.status === "failed").length >= step.waitForFailedRuns : null,
+        step.waitForEventType !== undefined ? () => events.some((event) => event.type === step.waitForEventType) : null,
+        step.waitForPendingDedupeCount !== undefined
+          ? () => (store.getPending(triggerId)?.dedupeKeys.length ?? 0) >= step.waitForPendingDedupeCount
+          : null,
+      ].filter(Boolean);
+      while (checks.length && !checks.every((check) => check())) {
+        if (Date.now() >= deadline) throw new Error(`${scenario.id}: step ${step.name ?? step.action} timed out`);
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+      await new Promise((resolve) => setTimeout(resolve, step.settleMs ?? 70));
+    };
+
+    for (const [stepIndex, step] of (scenario.steps ?? []).entries()) {
+      const timestamp = sessionV2Timestamp(stepIndex + 1);
+      let result = { action: step.action, name: step.name ?? null };
+      if (step.action === "restart") {
+        manager.stop();
+        const before = providerCalls.length;
+        store = new SessionTriggerStore({ triggersDir }, { instanceId: "instance" });
+        executor = new SessionTriggerExecutor(store, controller, { workspaceRoot: workspaceDir });
+        manager = new SessionTriggerManager(
+          store,
+          executor,
+          { triggersDir },
+          (type, data) => events.push({ type, data: clone(data) }),
+          "instance",
+        );
+        manager.start();
+        result = {
+          ...result,
+          ok: true,
+          pendingPresent: store.hasPending(triggerId),
+          callsDuringStart: providerCalls.length - before,
+        };
+      } else if (step.action === "setDrain") {
+        if (step.draining) executor.beginDrain();
+        else executor.endDrain();
+        result.ok = true;
+      } else if (step.action === "session") {
+        const state = states.get(step.sessionId ?? targetSessionId);
+        if (!state) throw new Error(`${scenario.id}: unknown session ${step.sessionId ?? targetSessionId}`);
+        if (step.status !== undefined) state.status = step.status;
+        if (step.phase !== undefined) state.phase = step.phase;
+        state.updatedAt = timestamp;
+        if (providerSessionExists && registry.get(state.id)) {
+          registry.patch(state.id, {
+            ...(step.status !== undefined ? { status: step.status } : {}),
+            ...(step.phase !== undefined ? { phase: step.phase } : {}),
+            ...(step.status === "running" || step.status === "waiting" ? { activeTurnId: "active-turn" } : {}),
+          });
+        }
+        if (step.publish !== false) {
+          manager.handleAiSessions(sessionV2Snapshot(states));
+          await waitForStep(step);
+        }
+        result.ok = true;
+      } else if (step.action === "publish") {
+        manager.handleAiSessions(sessionV2Snapshot(states));
+        await waitForStep(step);
+        result.ok = true;
+      } else if (step.action === "enqueueUser") {
+        try {
+          const outcome = await controller.sendMessage(step.sessionId ?? targetSessionId, {
+            message: step.message,
+            mode: "queue",
+          });
+          result = { ...result, ok: true, kind: outcome.action };
+        } catch (error) {
+          result = { ...result, ok: false, code: sessionV2ErrorCode(error) };
+        }
+      } else if (step.action === "setQueuePaused") {
+        await controller.setQueuePaused(step.sessionId ?? targetSessionId, Boolean(step.paused));
+        result.ok = true;
+      } else if (step.action === "drainUserQueue") {
+        await controller.drainQueuedMessages(step.sessionId ?? targetSessionId);
+        result.ok = true;
+      } else if (step.action === "automatic") {
+        const trigger = store.getSessionTrigger(triggerId);
+        try {
+          const outcome = await executor.executeAutomatic({
+            trigger,
+            eventType: step.eventType ?? "schedule",
+            eventKey: step.eventKey ?? step.sourceEventId,
+            eventSummary: step.eventSummary,
+            sourceEventId: step.sourceEventId,
+            sourceCursor: step.sourceCursor ?? step.sourceEventId,
+            promptOverride: step.promptOverride,
+          });
+          result = {
+            ...result,
+            ok: true,
+            kind: outcome.kind,
+            ...(outcome.kind === "run" ? { runStatus: outcome.run.status, runError: outcome.run.error ?? null } : {}),
+            ...(outcome.kind === "skipped" ? { runStatus: outcome.run.status, runError: outcome.run.error ?? null } : {}),
+            ...(outcome.kind === "pending" ? { merged: outcome.merged } : {}),
+          };
+        } catch (error) {
+          result = {
+            ...result,
+            ok: false,
+            code: sessionV2ErrorCode(error),
+            runStatus: error?.run?.status ?? null,
+            runError: error?.run?.error ?? null,
+          };
+        }
+      } else if (step.action === "manual") {
+        const trigger = store.getSessionTrigger(triggerId);
+        try {
+          const outcome = await manager.executeManual({
+            trigger,
+            eventType: "manual",
+            eventKey: step.eventKey ?? step.sourceEventId,
+            eventSummary: step.eventSummary,
+            sourceEventId: step.sourceEventId,
+            sourceCursor: step.sourceCursor ?? step.sourceEventId,
+            promptOverride: step.promptOverride,
+          }, {
+            deferWhileBusy: Boolean(step.deferWhileBusy),
+            legacyV1: Boolean(step.legacyV1),
+          });
+          if (outcome.deferred) {
+            const pending = store.getPending(triggerId);
+            result = {
+              ...result,
+              ok: true,
+              kind: "deferred",
+              deferredSinceMatchesPending: Boolean(pending && pending.since === outcome.deferred.since),
+            };
+          } else {
+            result = {
+              ...result,
+              ok: true,
+              kind: outcome.run.status === "skipped" ? "skipped" : "run",
+              runStatus: outcome.run.status,
+              runError: outcome.run.error ?? null,
+            };
+          }
+        } catch (error) {
+          result = {
+            ...result,
+            ok: false,
+            code: sessionV2ErrorCode(error),
+          };
+        }
+      } else if (step.action === "settle") {
+        await new Promise((resolve) => setTimeout(resolve, step.ms ?? 100));
+        result.ok = true;
+      } else {
+        throw new Error(`${scenario.id}: unknown step action ${step.action}`);
+      }
+      observePending();
+      result.stateAfter = stateSummary();
+      stepResults.push(result);
+    }
+
+    manager.stop();
+    manager = undefined;
+    const finalIndex = store.list();
+    for (const event of events) {
+      if (event.type === "trigger.run.changed" && event.data?.runId && !aliases.run.has(event.data.runId)) {
+        aliases.run.set(event.data.runId, `run_${aliases.run.size + 1}`);
+      }
+    }
+    for (const run of finalIndex.runs) {
+      if (run.runId && !aliases.run.has(run.runId)) {
+        aliases.run.set(run.runId, `run_${aliases.run.size + 1}`);
+      }
+    }
+    const stabilize = createSessionV2Stabilizer(workspaceDir, aliases);
+    const finalTrigger = finalIndex.sessionTriggers.find((trigger) => trigger.sessionTriggerId === triggerId) ?? null;
+    const finalPending = observePending();
+    const target = providerSessionExists ? registry.get(targetSessionId) : undefined;
+    return {
+      id: scenario.id,
+      steps: stepResults,
+      providerCalls: providerCalls.map((call) => ({
+        mode: call.mode,
+        message: stabilize(call.message),
+        hasMessageId: call.hasMessageId,
+      })),
+      events: events.map((event) => normalizeSessionV2Event(event, stabilize)),
+      trigger: normalizeSessionV2Trigger(finalTrigger, stabilize),
+      runs: finalIndex.runs.map((run) => normalizeSessionV2Run(run, stabilize)),
+      pending: normalizeSessionV2Pending(finalPending),
+      pendingSinceStable,
+      aiQueue: {
+        itemCount: target?.queue?.items?.length ?? 0,
+        queuedCount: target?.queue?.items?.filter((item) => item.status === "queued").length ?? 0,
+        paused: Boolean(target?.queue?.paused),
+      },
+    };
+  } finally {
+    manager?.stop();
+    if (previousInstanceId === undefined) delete process.env.TASK_HANDOFF_INSTANCE_ID;
+    else process.env.TASK_HANDOFF_INSTANCE_ID = previousInstanceId;
+    if (previousWorkspace === undefined) delete process.env.TASK_HANDOFF_WORKSPACE;
+    else process.env.TASK_HANDOFF_WORKSPACE = previousWorkspace;
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+}
+
+async function observe(scenario) {
+  return scenario.engine === "session-v2" ? observeSessionV2(scenario) : observeLegacyScenario(scenario);
 }
 
 module.exports = { fixturePath, observe };

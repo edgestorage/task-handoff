@@ -101,6 +101,7 @@ async function observe(action, name) {
       }) });
       return { aiSessionRegistry: registry, codexAppServer: {
         id: 'http-parity', agent: 'codex', refresh() {}, stop() {}, async ensureReady() {},
+        supportsEphemeralSideChat: () => false,
         supportsThreadSettingsUpdate: () => true, supportsProviderReload: () => false,
         startMessage: control.startMessage.bind(control), steerMessage: control.steerMessage.bind(control),
       } };

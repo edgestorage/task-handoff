@@ -4,8 +4,16 @@ import picomatch from "picomatch";
 import { SchedulerExecutionRuntime, nextSchedulerTime, type SchedulerPolicy, type SchedulerSkipReason } from "@task-handoff/core/core/scheduler-runtime";
 import type { AiSessionsSnapshot, AiSessionSummary, AiSessionTimelineItem } from "@task-handoff/protocol/ai-sessions";
 import type { SessionTrigger, SessionTriggerRun, TriggerConfig, TriggerDeployment, TriggerPolicy, TriggerRun, TriggerSourceEvent } from "@task-handoff/protocol/triggers";
+import { TRIGGER_SESSION_RUN_BUSY } from "@task-handoff/protocol/triggers";
 import type { TaskHandoffStoragePaths } from "@task-handoff/core/storage/paths";
-import type { SessionTriggerExecutor, TriggerExecutor } from "./executor.ts";
+import type {
+  SessionTriggerAutomaticOutcome,
+  SessionTriggerExecuteInput,
+  SessionTriggerExecutor,
+  SessionTriggerManualOptions,
+  SessionTriggerPendingOutcome,
+  TriggerExecutor,
+} from "./executor.ts";
 import type { TriggerStore } from "./store.ts";
 import type { SessionTriggerStore } from "./session-trigger-store.ts";
 import { runChangedEvent, sessionChangedEvent } from "./trigger-events.ts";
@@ -232,6 +240,7 @@ type SessionWatchState = {
 type SessionTriggerExecutionEvent = {
   trigger: SessionTrigger;
   eventType: SessionTriggerRun["eventType"];
+  eventKey?: string;
   eventSummary?: string;
   sourceEventId?: string;
   sourceCursor?: string;
@@ -239,15 +248,21 @@ type SessionTriggerExecutionEvent = {
 
 export class SessionTriggerManager {
   private readonly watches = new Map<string, SessionWatchState>();
-  private readonly scheduler: SchedulerExecutionRuntime<SessionTriggerExecutionEvent>;
+  private readonly timers = new Map<string, ReturnType<typeof setTimeout>>();
   private readonly store: SessionTriggerStore;
   private readonly executor: SessionTriggerExecutor;
   private readonly paths: TaskHandoffStoragePaths;
   private readonly publish?: (type: string, payload: unknown) => void;
   private readonly instanceId: string;
   private previousAiSessions = new Map<string, AiSessionSummary>();
+  private readonly bufferedCrossInstanceEvents: TriggerSourceEvent[] = [];
+  private readonly bufferedAutomaticEvents: Array<{
+    sessionTriggerId: string;
+    input: Omit<SessionTriggerExecutionEvent, "trigger">;
+    resolve: (outcome: SessionTriggerAutomaticOutcome["kind"] | "failed") => void;
+  }> = [];
   private recovered = false;
-  private recoveringSchedule = new Set<string>();
+  private authorityReady = false;
   private readonly scriptStarts = new Set<string>();
 
   constructor(
@@ -262,10 +277,6 @@ export class SessionTriggerManager {
     this.paths = paths;
     this.publish = publish;
     this.instanceId = instanceId;
-    this.scheduler = new SchedulerExecutionRuntime({
-      execute: (event) => this.executeNow(event),
-      skipped: (event, reason) => this.skip(event, reason),
-    });
     this.executor.setScriptRuntimePublisher?.((event) => {
       this.publish?.("trigger.script-runtime.changed", event);
     });
@@ -273,7 +284,6 @@ export class SessionTriggerManager {
 
   start() {
     this.stop();
-    this.scheduler.start();
     if (!this.recovered) {
       this.recovered = true;
       this.store.recoverInterruptedRuns();
@@ -303,7 +313,9 @@ export class SessionTriggerManager {
   }
 
   stop() {
-    this.scheduler.stop();
+    for (const entry of this.bufferedAutomaticEvents.splice(0)) entry.resolve("ignored");
+    for (const timer of this.timers.values()) clearTimeout(timer);
+    this.timers.clear();
     for (const state of this.watches.values()) {
       void state.watcher.close();
       if (state.debounce) clearTimeout(state.debounce);
@@ -323,11 +335,14 @@ export class SessionTriggerManager {
       for (const trigger of removedTriggers.filter((entry) => removedIds.includes(entry.sessionTriggerId))) {
         this.publishSession(trigger, "removed");
       }
+      this.previousAiSessions.delete(sessionId);
     }
+    this.authorityReady = true;
     this.reconcile();
     this.pauseUnauthorizedSources(next, new Set(removedSessionIds));
     this.syncScriptRuntimes(this.store.list().sessionTriggers);
 
+    const events: Array<{ trigger: SessionTrigger; event: Omit<SessionTriggerExecutionEvent, "trigger"> }> = [];
     for (const trigger of this.store.list().sessionTriggers.filter((entry) => isRunnable(entry) && entry.source.type === "ai-session" && observesAiSessionStatus(entry.source))) {
       if (trigger.source.type !== "ai-session") continue;
       for (const sourceSession of this.sourceSessions(trigger, snapshot)) {
@@ -337,16 +352,23 @@ export class SessionTriggerManager {
         const phaseChanged = previous.phase !== sourceSession.phase;
         if (!statusChanged && !phaseChanged) continue;
         const summary = `AI session ${sourceSession.id}: ${previous.status}/${previous.phase} -> ${sourceSession.status}/${sourceSession.phase}`;
-        this.execute(
+        events.push({
           trigger,
-          "ai-session",
-          summary,
-          `${sourceSession.id}:${sourceSession.status}:${sourceSession.phase}:${snapshot.updatedAt}`,
-          snapshot.updatedAt,
-        );
+          event: {
+            eventType: "ai-session",
+            eventSummary: summary,
+            eventKey: `${sourceSession.id}:${sourceSession.status}:${sourceSession.phase}:${snapshot.updatedAt}`,
+            sourceEventId: `${sourceSession.id}:${sourceSession.status}:${sourceSession.phase}:${snapshot.updatedAt}`,
+            sourceCursor: snapshot.updatedAt,
+          },
+        });
       }
     }
     this.previousAiSessions = next;
+    this.flushBufferedAutomaticEvents();
+    for (const entry of events) void this.executeAutomaticEvent(entry.trigger, entry.event);
+    this.wakePendingSessions(snapshot);
+    this.flushCrossInstanceSourceEvents();
   }
 
   handleAiSessionTimelineItem(input: {
@@ -372,18 +394,32 @@ export class SessionTriggerManager {
       }
       if (eventTime < Date.parse(trigger.createdAt)) continue;
       const summary = `AI session ${source.id} completed reply ${input.item.id} in turn ${input.item.turnId}`;
-      this.execute(
-        trigger,
-        "ai-session",
-        summary,
-        `${source.id}:${input.item.turnId}:${input.item.id}`,
-        `${input.item.turnId}:${input.item.id}`,
-      );
+      void this.executeAutomaticEvent(trigger, {
+        eventType: "ai-session",
+        eventSummary: summary,
+        eventKey: `${source.id}:${input.item.turnId}:${input.item.id}`,
+        sourceEventId: `${source.id}:${input.item.turnId}:${input.item.id}`,
+        sourceCursor: `${input.item.turnId}:${input.item.id}`,
+      });
     }
   }
 
   handleCrossInstanceSourceEvent(input: TriggerSourceEvent) {
     if (input.sourceRef.instanceId === this.instanceId) return;
+    if (!this.authorityReady) {
+      this.bufferedCrossInstanceEvents.push(input);
+      return;
+    }
+    this.processCrossInstanceSourceEvent(input);
+  }
+
+  private flushCrossInstanceSourceEvents() {
+    if (!this.authorityReady || !this.bufferedCrossInstanceEvents.length) return;
+    const buffered = this.bufferedCrossInstanceEvents.splice(0);
+    for (const input of buffered) this.processCrossInstanceSourceEvent(input);
+  }
+
+  private processCrossInstanceSourceEvent(input: TriggerSourceEvent) {
     const matching = this.store.list().sessionTriggers.filter((trigger) => (
       isRunnable(trigger)
       && trigger.source.type === "ai-session"
@@ -416,13 +452,25 @@ export class SessionTriggerManager {
         if (trigger.source.statuses?.length && !trigger.source.statuses.includes(input.status)) continue;
         if (trigger.source.phases?.length && !trigger.source.phases.includes(input.phase)) continue;
         const summary = `AI session ${input.sourceRef.instanceId}/${input.sourceRef.sessionId}: ${input.previousStatus}/${input.previousPhase} -> ${input.status}/${input.phase}`;
-        this.execute(trigger, "ai-session", summary, input.eventId, input.cursor);
+        void this.executeAutomaticEvent(trigger, {
+          eventType: "ai-session",
+          eventSummary: summary,
+          eventKey: input.eventId,
+          sourceEventId: input.eventId,
+          sourceCursor: input.cursor,
+        });
         continue;
       }
       if (!observesAiSessionMessage(trigger.source) || !input.turnId || !input.itemId) continue;
       if (trigger.source.agent && trigger.source.agent !== input.sourceAgent) continue;
       const summary = `AI session ${input.sourceRef.instanceId}/${input.sourceRef.sessionId} completed reply ${input.itemId} in turn ${input.turnId}`;
-      this.execute(trigger, "ai-session", summary, input.eventId, input.cursor);
+      void this.executeAutomaticEvent(trigger, {
+        eventType: "ai-session",
+        eventSummary: summary,
+        eventKey: input.eventId,
+        sourceEventId: input.eventId,
+        sourceCursor: input.cursor,
+      });
     }
   }
 
@@ -442,7 +490,24 @@ export class SessionTriggerManager {
         this.publishSession(trigger, "removed");
       }
     }
-    this.syncScriptRuntimes(this.store.list().sessionTriggers);
+    const triggers = this.store.list().sessionTriggers;
+    this.pruneRuntimeBindings(triggers);
+    this.syncScriptRuntimes(triggers);
+  }
+
+  private pruneRuntimeBindings(triggers: readonly SessionTrigger[]) {
+    const runnableIds = new Set(triggers.filter(isRunnable).map((trigger) => trigger.sessionTriggerId));
+    for (const [sessionTriggerId, timer] of this.timers) {
+      if (runnableIds.has(sessionTriggerId)) continue;
+      clearTimeout(timer);
+      this.timers.delete(sessionTriggerId);
+    }
+    for (const [sessionTriggerId, state] of this.watches) {
+      if (runnableIds.has(sessionTriggerId)) continue;
+      void state.watcher.close();
+      if (state.debounce) clearTimeout(state.debounce);
+      this.watches.delete(sessionTriggerId);
+    }
   }
 
   private syncScriptRuntimes(triggers: readonly SessionTrigger[]) {
@@ -456,58 +521,92 @@ export class SessionTriggerManager {
 
   private startSchedule(trigger: SessionTrigger) {
     if (trigger.source.type !== "schedule") return;
-    const due = trigger.nextRunAt && Date.parse(trigger.nextRunAt) <= Date.now();
-    if (due && !this.recoveringSchedule.has(trigger.sessionTriggerId)) {
-      this.recoveringSchedule.add(trigger.sessionTriggerId);
-      const decision = this.execute(trigger, "schedule", scheduleSummary(trigger.source), trigger.nextRunAt, trigger.nextRunAt);
-      this.recoveringSchedule.delete(trigger.sessionTriggerId);
-      if (decision === "skipped") this.retryOneShotSchedule(trigger.sessionTriggerId);
-      if (!isOneShotSchedule(trigger.source) || decision === "skipped") this.scheduleNext(trigger.sessionTriggerId);
+    const sessionTriggerId = trigger.sessionTriggerId;
+    const nextRunAt = trigger.nextRunAt;
+    const due = Boolean(nextRunAt && Date.parse(nextRunAt) <= Date.now());
+    if (isOneShotSchedule(trigger.source)) {
+      if (trigger.runsAccepted > 0 || this.store.hasPending(sessionTriggerId)) return;
+      if (due && nextRunAt) {
+        void this.fireSchedule(trigger, nextRunAt, true);
+        return;
+      }
+      if (nextRunAt) {
+        this.setSessionTimer(sessionTriggerId, new Date(nextRunAt), () => {
+          const current = this.store.getSessionTrigger(sessionTriggerId);
+          if (!current || !isRunnable(current) || !isOneShotSchedule(current.source)) return;
+          if (current.runsAccepted > 0 || this.store.hasPending(sessionTriggerId)) return;
+          void this.fireSchedule(current, current.nextRunAt ?? nextRunAt, true);
+        });
+        return;
+      }
+      this.scheduleNext(sessionTriggerId, trigger);
       return;
     }
-    this.scheduleNext(trigger.sessionTriggerId);
+    if (due && nextRunAt) void this.fireSchedule(trigger, nextRunAt, false);
+    this.scheduleNext(sessionTriggerId, trigger);
   }
 
   private startScript(trigger: SessionTrigger) {
     if (trigger.source.type !== "script") return;
-    if ((!trigger.source.runWithInstance && trigger.runsAccepted > 0) || trigger.activeRunIds.length) return;
+    const oneShot = !trigger.source.runWithInstance;
+    if ((oneShot && (trigger.runsAccepted > 0 || this.store.hasPending(trigger.sessionTriggerId))) || trigger.activeRunIds.length) return;
     if (this.scriptStarts.has(trigger.sessionTriggerId)) return;
     this.scriptStarts.add(trigger.sessionTriggerId);
-    const decision = this.execute(trigger, "script", `Script execution for ${trigger.name}`);
-    if (decision === "skipped") this.scriptStarts.delete(trigger.sessionTriggerId);
+    void this.executeAutomaticEvent(trigger, {
+      eventType: "script",
+      eventSummary: `Script execution for ${trigger.name}`,
+    });
   }
 
-  private scheduleNext(sessionTriggerId: string) {
-    const trigger = this.store.getSessionTrigger(sessionTriggerId);
+  private scheduleNext(sessionTriggerId: string, currentTrigger?: SessionTrigger) {
+    const trigger = currentTrigger ?? this.store.getSessionTrigger(sessionTriggerId);
     if (!trigger || !isRunnable(trigger) || trigger.source.type !== "schedule") return;
-    if (isOneShotSchedule(trigger.source) && trigger.runsAccepted > 0) return;
+    if (isOneShotSchedule(trigger.source)) return;
     const next = nextSessionScheduleTime(trigger.source, new Date(), trigger.scheduleAnchorAt ? new Date(trigger.scheduleAnchorAt) : new Date(trigger.createdAt));
     const nextIso = next.toISOString();
     if (trigger.nextRunAt !== nextIso) {
       const updated = this.store.updateSessionTrigger(sessionTriggerId, { nextRunAt: nextIso });
       if (updated) this.publishSession(updated, "updated");
     }
-    const oneShot = isOneShotSchedule(trigger.source);
     const wait = next.getTime() - Date.now();
-    const delay = oneShot && wait <= 0 ? 5_000 : Math.max(1_000, wait);
-    const timer = setTimeout(() => {
+    this.setSessionTimer(sessionTriggerId, next, () => {
       const current = this.store.getSessionTrigger(sessionTriggerId);
       if (!current || !isRunnable(current) || current.source.type !== "schedule") return;
-      const decision = this.execute(current, "schedule", scheduleSummary(current.source), nextIso, nextIso);
-      if (oneShot) {
-        if (decision === "skipped") this.scheduleNext(sessionTriggerId);
-      } else {
-        this.scheduleNext(sessionTriggerId);
-      }
-    }, delay);
-    this.scheduler.setTimer(sessionTriggerId, timer);
+      void this.fireSchedule(current, nextIso, false);
+      this.scheduleNext(sessionTriggerId, current);
+    }, Math.max(100, wait));
   }
 
   private retryOneShotSchedule(sessionTriggerId: string) {
     const trigger = this.store.getSessionTrigger(sessionTriggerId);
     if (!trigger || !isRunnable(trigger) || !isOneShotSchedule(trigger.source)) return;
-    const timer = setTimeout(() => this.scheduleNext(sessionTriggerId), 5_000);
-    this.scheduler.setTimer(sessionTriggerId, timer);
+    this.setSessionTimer(sessionTriggerId, new Date(Date.now() + 5_000), () => {
+      const current = this.store.getSessionTrigger(sessionTriggerId);
+      if (current && isRunnable(current)) this.startSchedule(current);
+    });
+  }
+
+  private setSessionTimer(sessionTriggerId: string, target: Date, callback: () => void, delayOverride?: number) {
+    const existing = this.timers.get(sessionTriggerId);
+    if (existing) clearTimeout(existing);
+    const delay = delayOverride ?? Math.max(100, target.getTime() - Date.now());
+    const timer = setTimeout(() => {
+      if (this.timers.get(sessionTriggerId) === timer) this.timers.delete(sessionTriggerId);
+      callback();
+    }, delay);
+    this.timers.set(sessionTriggerId, timer);
+  }
+
+  private async fireSchedule(trigger: SessionTrigger, scheduledFor: string, oneShot: boolean) {
+    if (trigger.source.type !== "schedule") return;
+    const outcome = await this.executeAutomaticEvent(trigger, {
+      eventType: "schedule",
+      eventSummary: scheduleSummary(trigger.source),
+      eventKey: scheduledFor,
+      sourceEventId: scheduledFor,
+      sourceCursor: scheduledFor,
+    });
+    if (oneShot && outcome === "skipped") this.retryOneShotSchedule(trigger.sessionTriggerId);
   }
 
   private startFileWatch(trigger: SessionTrigger) {
@@ -540,7 +639,10 @@ export class SessionTriggerManager {
         state.changed.clear();
         const current = this.store.getSessionTrigger(trigger.sessionTriggerId);
         if (!current || !isRunnable(current)) return;
-        this.execute(current, "file-change", `Changed files:\n${files.join("\n")}`);
+        void this.executeAutomaticEvent(current, {
+          eventType: "file-change",
+          eventSummary: `Changed files:\n${files.join("\n")}`,
+        });
       }, source.debounceMs);
     });
     watcher.on("error", (error) => {
@@ -579,7 +681,7 @@ export class SessionTriggerManager {
   private pauseSource(trigger: SessionTrigger, reason: string) {
     const updated = this.store.updateSessionTrigger(trigger.sessionTriggerId, { state: "paused" });
     if (!updated) return;
-    this.syncScriptRuntimes(this.store.list().sessionTriggers);
+    this.reconcile();
     this.publishSession(updated, "updated");
     this.publish?.( "trigger.source.unavailable", {
       instanceId: this.instanceId,
@@ -596,52 +698,179 @@ export class SessionTriggerManager {
     return true;
   }
 
-  private execute(
+  private async executeAutomaticEvent(
     trigger: SessionTrigger,
-    eventType: SessionTriggerRun["eventType"],
-    eventSummary?: string,
-    sourceEventId?: string,
-    sourceCursor?: string,
-  ) {
-    return this.scheduler.submit(trigger.sessionTriggerId, { trigger, eventType, eventSummary, sourceEventId, sourceCursor }, triggerSchedulerPolicy(trigger.policy));
-  }
-
-  private async executeNow(input: SessionTriggerExecutionEvent) {
-    const trigger = this.store.getSessionTrigger(input.trigger.sessionTriggerId);
-    if (!trigger || !isRunnable(trigger)) return;
-    try {
-      const result = await this.executor.execute({ ...input, trigger });
-      this.publishRun(trigger, result.run);
-      if (result.trigger) this.publishSession(result.trigger, "updated");
-    } catch (error) {
-      const code = error && typeof error === "object" && "code" in error ? String(error.code) : "";
-      if (code === "TRIGGER_SOURCE_EVENT_DUPLICATE") return;
-      if (code === "TRIGGER_SCRIPT_CANCELLED" && input.trigger.source.type === "script" && input.trigger.source.runWithInstance) {
-        this.scriptStarts.delete(input.trigger.sessionTriggerId);
-        return;
-      }
-      if (["TRIGGER_SESSION_TRIGGER_EXHAUSTED", "TRIGGER_SESSION_TRIGGER_EXPIRED", "TRIGGER_SESSION_TRIGGER_INACTIVE"].includes(code)) {
-        this.recordSkip(trigger, input.eventType, reasonForStoreError(code), input);
-        return;
-      }
-      const run = error && typeof error === "object" && "run" in error ? error.run as SessionTriggerRun : undefined;
-      if (run) this.publishRun(trigger, run);
-      const current = this.store.getSessionTrigger(trigger.sessionTriggerId);
-      if (current) this.publishSession(current, "updated");
-      this.publish?.("trigger.run.failed", {
-        instanceId: this.instanceId,
-        sessionId: trigger.target.aiSessionId,
-        sessionTriggerId: trigger.sessionTriggerId,
-        error: error instanceof Error ? error.message : String(error),
+    input: Omit<SessionTriggerExecutionEvent, "trigger">,
+  ): Promise<SessionTriggerAutomaticOutcome["kind"] | "failed"> {
+    const sessionTriggerId = trigger.sessionTriggerId;
+    const current = this.store.getSessionTrigger(sessionTriggerId);
+    if (!current || !isRunnable(current)) return "ignored";
+    if (!this.authorityReady) {
+      return new Promise((resolve) => {
+        this.bufferedAutomaticEvents.push({ sessionTriggerId, input, resolve });
       });
+    }
+    const event: SessionTriggerExecuteInput = { trigger: current, ...input };
+    try {
+      if (typeof this.executor.executeAutomatic === "function") {
+        const outcome = await this.executor.executeAutomatic(event, { allowPendingDispatch: this.authorityReady });
+        this.publishAutomaticOutcome(outcome);
+        return outcome.kind;
+      }
+      const legacy = await this.executor.execute(event);
+      const publishedTrigger = legacy.trigger ?? current;
+      this.publishRun(publishedTrigger, legacy.run);
+      if (legacy.trigger) this.publishSession(legacy.trigger, "updated");
+      return legacy.run.status === "skipped" ? "skipped" : "run";
+    } catch (error) {
+      return this.handleExecutionError(current, input, error);
     } finally {
-      if (input.trigger.source.type === "script" && !input.trigger.source.runWithInstance) this.scriptStarts.delete(input.trigger.sessionTriggerId);
+      if (input.eventType === "script" && current.source.type === "script" && !current.source.runWithInstance) {
+        this.scriptStarts.delete(sessionTriggerId);
+      }
       this.reconcile();
     }
   }
 
-  private skip(event: SessionTriggerExecutionEvent, reason: SchedulerSkipReason) {
-    this.recordSkip(event.trigger, event.eventType, reason, event);
+  async executeManual(
+    input: SessionTriggerExecuteInput,
+    options: SessionTriggerManualOptions = {},
+  ): Promise<
+    | { trigger: SessionTrigger; run: SessionTriggerRun }
+    | { trigger: SessionTrigger; deferred: { since: string; updatedAt: string } }
+  > {
+    try {
+      if (typeof this.executor.executeManual === "function") {
+        const outcome = await this.executor.executeManual(input, options);
+        if (outcome.kind === "deferred") {
+          return { trigger: outcome.trigger, deferred: outcome.deferred };
+        }
+        this.publishRun(outcome.trigger, outcome.run);
+        this.publishSession(outcome.trigger, "updated");
+        return { trigger: outcome.trigger, run: outcome.run };
+      }
+      const legacy = await this.executor.execute(input);
+      this.publishRun(legacy.trigger ?? input.trigger, legacy.run);
+      if (legacy.trigger) this.publishSession(legacy.trigger, "updated");
+      return { trigger: legacy.trigger ?? input.trigger, run: legacy.run };
+    } catch (error) {
+      this.handleExecutionError(input.trigger, { eventType: input.eventType }, error);
+      throw error;
+    } finally {
+      this.reconcile();
+    }
+  }
+
+  async dispatchPendingForSession(sessionId: string) {
+    if (!this.authorityReady) return [];
+    const target = this.previousAiSessions.get(sessionId);
+    if (!target || isAiSessionBusy(target)) return [];
+    const ids = this.store.listSessionTriggers(sessionId)
+      .filter((trigger) => isRunnable(trigger) && this.store.hasPending(trigger.sessionTriggerId))
+      .map((trigger) => trigger.sessionTriggerId);
+    return Promise.all(ids.map((sessionTriggerId) => this.dispatchPendingTrigger(sessionTriggerId)));
+  }
+
+  private flushBufferedAutomaticEvents() {
+    if (!this.authorityReady || !this.bufferedAutomaticEvents.length) return;
+    const buffered = this.bufferedAutomaticEvents.splice(0);
+    for (const entry of buffered) {
+      const trigger = this.store.getSessionTrigger(entry.sessionTriggerId);
+      if (!trigger || !isRunnable(trigger)) {
+        entry.resolve("ignored");
+        continue;
+      }
+      void this.executeAutomaticEvent(trigger, entry.input).then(entry.resolve, () => entry.resolve("failed"));
+    }
+  }
+
+  private wakePendingSessions(snapshot: AiSessionsSnapshot) {
+    if (!this.authorityReady) return;
+    for (const trigger of this.store.list().sessionTriggers) {
+      if (!isRunnable(trigger) || !this.store.hasPending(trigger.sessionTriggerId)) continue;
+      const target = snapshot.sessions.find((session) => session.id === trigger.target.aiSessionId);
+      if (!target || isAiSessionBusy(target)) continue;
+      void this.dispatchPendingTrigger(trigger.sessionTriggerId);
+    }
+  }
+
+  private async dispatchPendingTrigger(sessionTriggerId: string): Promise<SessionTriggerAutomaticOutcome["kind"] | "failed"> {
+    const trigger = this.store.getSessionTrigger(sessionTriggerId);
+    if (!trigger || !isRunnable(trigger) || !this.store.hasPending(sessionTriggerId)) return "ignored";
+    if (typeof this.executor.dispatchPending !== "function") return "ignored";
+    const pending = this.store.getPending(sessionTriggerId);
+    try {
+      const outcome = await this.executor.dispatchPending(sessionTriggerId);
+      if (outcome.kind === "run") {
+        this.publishRun(outcome.trigger, outcome.run);
+        this.publishSession(outcome.trigger, "updated");
+      }
+      return outcome.kind;
+    } catch (error) {
+      return this.handleExecutionError(trigger, { eventType: pending?.eventType ?? "manual" }, error);
+    } finally {
+      this.reconcile();
+    }
+  }
+
+  private publishAutomaticOutcome(outcome: SessionTriggerAutomaticOutcome) {
+    if (outcome.kind !== "run" && outcome.kind !== "skipped") return;
+    this.publishRun(outcome.trigger, outcome.run);
+    this.publishSession(outcome.trigger, "updated");
+  }
+
+  private handleExecutionError(
+    trigger: SessionTrigger,
+    input: Partial<SessionTriggerExecutionEvent>,
+    error: unknown,
+  ): SessionTriggerAutomaticOutcome["kind"] | "failed" {
+    const record = error && typeof error === "object" ? error as {
+      code?: unknown;
+      run?: SessionTriggerRun;
+      trigger?: SessionTrigger;
+      removedTriggers?: SessionTrigger[];
+      interruptedRuns?: Array<{ trigger: SessionTrigger; run: SessionTriggerRun }>;
+    } : undefined;
+    const code = typeof record?.code === "string" ? record.code : "";
+    if (code === TRIGGER_SESSION_RUN_BUSY) return "ignored";
+    if (code === "TRIGGER_SOURCE_EVENT_DUPLICATE") return "duplicate";
+    if (code === "TRIGGER_SESSION_TRIGGER_NOT_FOUND") {
+      if (!this.store.getSessionTrigger(trigger.sessionTriggerId)) this.publishSession(trigger, "removed");
+      return "ignored";
+    }
+    if (code === "TRIGGER_SCRIPT_CANCELLED" && trigger.source.type === "script" && trigger.source.runWithInstance) {
+      this.scriptStarts.delete(trigger.sessionTriggerId);
+      return "ignored";
+    }
+    if (record?.interruptedRuns?.length) {
+      for (const interrupted of record.interruptedRuns) {
+        this.publishRun(interrupted.trigger, interrupted.run);
+      }
+    }
+    if (record?.removedTriggers?.length) {
+      for (const removed of record.removedTriggers) this.publishSession(removed, "removed");
+      return "ignored";
+    }
+    if (["TRIGGER_SESSION_TRIGGER_EXHAUSTED", "TRIGGER_SESSION_TRIGGER_EXPIRED", "TRIGGER_SESSION_TRIGGER_INACTIVE"].includes(code)) {
+      this.recordSkip(trigger, input.eventType ?? "manual", reasonForStoreError(code), input);
+      return "skipped";
+    }
+    if (record?.run) {
+      const updatedTrigger = record.trigger ?? this.store.getSessionTrigger(trigger.sessionTriggerId) ?? trigger;
+      this.publishRun(updatedTrigger, record.run);
+      const current = this.store.getSessionTrigger(trigger.sessionTriggerId);
+      if (current) this.publishSession(current, "updated");
+    }
+    const current = this.store.getSessionTrigger(trigger.sessionTriggerId);
+    if (current) this.publishSession(current, "updated");
+    else if (!record?.removedTriggers?.length) this.publishSession(trigger, "removed");
+    this.publish?.("trigger.run.failed", {
+      instanceId: this.instanceId,
+      sessionId: trigger.target.aiSessionId,
+      sessionTriggerId: trigger.sessionTriggerId,
+      error: error instanceof Error ? error.message : String(error),
+    });
+    return "failed";
   }
 
   private recordSkip(trigger: SessionTrigger, eventType: SessionTriggerRun["eventType"], reason: string, event: Partial<SessionTriggerExecutionEvent>) {
@@ -739,6 +968,10 @@ function relativeWorkspacePath(workspace: string, file: string) {
 
 function isRunnable(trigger: SessionTrigger) {
   return trigger.state === "active";
+}
+
+function isAiSessionBusy(session: Pick<AiSessionSummary, "status">) {
+  return session.status === "running" || session.status === "waiting";
 }
 
 function isOneShotSchedule(source: SessionTrigger["source"]): source is Extract<SessionTrigger["source"], { type: "schedule"; scheduleKind: "once" }> {

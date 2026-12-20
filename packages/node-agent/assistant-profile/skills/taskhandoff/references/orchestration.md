@@ -64,7 +64,7 @@ Story 属于单个节点，因此共享的一次性任务 Story 也按节点各�
 ## 跟踪、审批与完成
 
 - 派发后不要同步等待、轮询或保持流式等待。用 `set_session_trigger` 在当前协调会话上创建临时会话触发器，把 `sourceRef` 指向被派发的 Session，并监听有意义的 `ai-session` 状态变化（如 `waiting`、`idle`、`failed`）。
-- 将触发器的 `policy.whenBusy` 设为 `"steer"`，让触发器消息进入当前回合，或在空闲时启动新回合，以及时拿到执行进度和结果。
+- 触发器的 `policy.whenBusy` 检查目标 AI 会话是否繁忙（`running` 或 `waiting`）。仅在 provider 真正支持 steer 时使用 `"steer"` 插入当前回合；否则使用 `"queue"`，它在触发器侧合并为一个待执行事件，等目标会话和用户队列都空闲后再启动一个新回合，绝不会写入 AI 会话消息队列。`"skip"` 记录繁忙跳过且不消耗 `maxRuns`。
 - 触发器提示词要幂等，并用 `maxRuns` 或 `expiresAt` 限定生命周期；处理完结果后按 `sessionTriggerId` 用 `remove_session_trigger` 清理临时规则。`list_session_triggers` 可用于确认现有规则、避免重复创建或在结束时找到 ID。
 - 当前来源授权要求接收 Session 与来源 Session 属于同一个 Story；跨 Story 订阅会被拒绝。遇到这个限制时直接说明，不要改为轮询。
 - 收到触发器消息后，再读取权威 Session、Story、文件和变更状态，不凭触发器摘要或上次报告猜测。

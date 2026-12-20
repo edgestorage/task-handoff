@@ -276,6 +276,7 @@ import { AppProfileCreateInputSchema, AppProfileListSchema, AppProfileRenameInpu
 import {
   SessionTriggerApplyTemplateInputSchema,
   SessionTriggerCreateInputSchema,
+  SessionTriggerRunAdmissionResultSchema,
   SessionTriggerRunRequestSchema,
   SessionTriggerSourceBindingListSchema,
   SessionTriggerUpdateInputSchema,
@@ -288,6 +289,7 @@ import {
   TriggerTemplateSchema,
   SessionTriggerPropagationInputSchema,
   type SessionTrigger,
+  type SessionTriggerRun,
 } from "@task-handoff/protocol/triggers";
 import { bridgeWebSockets, TASK_HANDOFF_WEBSOCKET_SERVER_OPTIONS } from "@task-handoff/protocol/websocket-bridge";
 import { SESSION_STREAM_PROTOCOL_VERSION, SessionStreamsHelloEventType } from "@task-handoff/protocol/events";
@@ -845,24 +847,29 @@ function withoutAgentRunMemberSessions(snapshot: AiSessionsSnapshot, bindings: A
 
 async function runSessionTriggerOnce(
   triggers: SessionTriggerStore,
-  executor: SessionTriggerExecutor,
+  triggerManager: SessionTriggerManager,
   sessionId: string,
   sessionTriggerId: string,
   input: unknown = {},
+  options: { legacyV1?: boolean } = {},
 ) {
   const parsed = SessionTriggerRunRequestSchema.parse(input || {});
   const trigger = triggers.getSessionTrigger(sessionTriggerId);
   if (!trigger || trigger.target.aiSessionId !== sessionId) {
     throw Object.assign(new Error("Session trigger not found."), { code: "TRIGGER_SESSION_TRIGGER_NOT_FOUND", statusCode: 404 });
   }
-  return executor.execute({
+  const result = await triggerManager.executeManual({
     trigger,
     eventType: "manual",
     eventSummary: parsed.eventSummary,
     promptOverride: parsed.promptOverride,
     sourceEventId: parsed.sourceEventId,
     sourceCursor: parsed.sourceCursor,
+  }, {
+    deferWhileBusy: parsed.deferWhileBusy,
+    legacyV1: options.legacyV1,
   });
+  return SessionTriggerRunAdmissionResultSchema.parse(result);
 }
 
 function withScriptRuntime<T extends SessionTrigger>(trigger: T, executor: SessionTriggerExecutor) {
@@ -1153,9 +1160,10 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
     publishSessionEvent(trigger, change);
     publishLegacyTriggerSnapshot();
   };
-  const publishRunChange = (run: Awaited<ReturnType<SessionTriggerExecutor["execute"]>>) => {
-    events.publish("trigger.run.changed", runChangedEvent(run.trigger!, run.run, triggers.revision()));
-    publishSessionEvent(run.trigger!, "updated");
+  const publishRunChange = (result: { trigger: SessionTrigger; run?: SessionTriggerRun }) => {
+    if (!result.run) return;
+    events.publish("trigger.run.changed", runChangedEvent(result.trigger, result.run, triggers.revision()));
+    publishSessionEvent(result.trigger, "updated");
   };
   nodeAgentClient = new NodeAgentRegistrationClient(nodeAgentRegistrationConfigFromEnv(), async () => ({
     ...(await controlledInstanceSnapshot(
@@ -1368,10 +1376,10 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
     | { type: typeof AiSessionEventType.Patch; payload: AiSessionPatchEvent }
     | { type: typeof AiSessionEventType.Removed; payload: AiSessionRemovedEvent };
   const aiSessionEventHistory: Array<AiSessionRuntimeEvent & { createdAtMs: number }> = [];
-  const drainingAiSessionIds = new Set<string>();
   const aiSessionLifecycleById = new Map<string, string>();
   let aiSessionTimer: ReturnType<typeof setInterval> | undefined;
   let startupAiSessionTask: ReturnType<typeof setImmediate> | undefined;
+  const pendingRemovedAiSessionIds = new Set<string>();
   let appSessionsFingerprint = "";
   let appSessionSnapshotRevision = 0;
   const streamDiagnostics = { aiDiscoveryUnchanged: 0, aiDiscoveryCorrections: 0, appUnchanged: 0 };
@@ -1728,7 +1736,7 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
       // Claude Story creation is intentionally unavailable. Do not fake it by
       // appending Story context to a user message: if creation is added later,
       // use the CLI's native --append-system-prompt(-file) channel.
-      actions: { create: false, send: true, queue: true, steer: true, interrupt: true, archive: true, delete: false, fork: false, rename: false, approvalDecisions: [] },
+      actions: { create: false, send: true, queue: true, steer: false, interrupt: true, archive: true, delete: false, fork: false, rename: false, approvalDecisions: [] },
       permissionModes: [],
       timeline: { sessionRead: false, turnRead: false, liveItems: false },
       modelSelection: {
@@ -1774,7 +1782,7 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
     },
     capability: {
       agent: "opencode",
-      actions: { create: true, send: true, queue: true, steer: true, interrupt: true, archive: true, delete: true, fork: true, rename: true, approvalDecisions: ["allow", "deny"] },
+      actions: { create: true, send: true, queue: true, steer: false, interrupt: true, archive: true, delete: true, fork: true, rename: true, approvalDecisions: ["allow", "deny"] },
       permissionModes: ["ask", "auto-review", "full-access"],
       timeline: { sessionRead: true, turnRead: true, liveItems: true },
       modelSelection: {
@@ -2131,7 +2139,6 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
         : { type: AiSessionEventType.Patch, payload: createAiSessionPatchEvent(change, reason) };
       publishAiSessionEvent(event, snapshot, reason);
       lastAiSessionSnapshot = snapshot;
-      triggerManager.handleAiSessions(snapshot, change.kind === "patch" ? change.removed : []);
       if (reason === "discovery-scan") {
         streamDiagnostics.aiDiscoveryCorrections += 1;
         app.log.info({ instanceId, streamId: aiSessionStreamId, revision: aiSessionSnapshotRevision, correctionCount: streamDiagnostics.aiDiscoveryCorrections }, "ai-session.discovery.corrected");
@@ -2140,6 +2147,9 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
       streamDiagnostics.aiDiscoveryUnchanged += 1;
       app.log.info({ instanceId, streamId: aiSessionStreamId, revision: aiSessionSnapshotRevision, unchangedCount: streamDiagnostics.aiDiscoveryUnchanged }, "ai-session.discovery.unchanged");
     }
+    const removedSessionIds = [...pendingRemovedAiSessionIds];
+    triggerManager.handleAiSessions(aiSessions.authoritySnapshot(), removedSessionIds);
+    for (const sessionId of removedSessionIds) pendingRemovedAiSessionIds.delete(sessionId);
   };
   const createAppSessionSnapshotEvent = (snapshot: ReturnType<typeof appSessionsSnapshotFromRecords>, reason: AppSessionEventReason): AppSessionSnapshotEvent => ({
     meta: {
@@ -2309,21 +2319,15 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
     });
   };
   const drainAiSessionQueue = async (sessionId: string) => {
-    if (drainingAiSessionIds.has(sessionId)) {
-      return;
-    }
-    const session = aiSessions.get(sessionId);
-    if (!session || session.queue.paused === true || session.status !== "idle" || !aiSessions.nextQueuedMessage(sessionId)) {
-      return;
-    }
-    drainingAiSessionIds.add(sessionId);
     try {
-      await aiSessionController.sendNextQueuedMessage(sessionId);
+      await aiSessionController.drainQueuedMessages(sessionId);
     } catch (error) {
       app.log.warn({ err: error, sessionId }, "failed to drain AI session message queue");
     } finally {
-      drainingAiSessionIds.delete(sessionId);
       publishAiSessionSnapshot("control-action");
+      void triggerManager.dispatchPendingForSession(sessionId).catch((error) => {
+        app.log.warn({ err: error, sessionId }, "failed to dispatch pending session triggers after queue drain");
+      });
     }
   };
   let scheduledAiSessionPublish: ReturnType<typeof setTimeout> | undefined;
@@ -2337,14 +2341,17 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
     }, Number(process.env.TASK_HANDOFF_AI_SESSION_PUBLISH_DEBOUNCE_MS) || 50);
   };
   const stopAttachmentContentListener = aiSessionConversationAttachments.onContentChange(scheduleAiSessionPublish);
-  const stopAiSessionChangeListener = aiSessions.onChange((changeReason) => {
+  const stopAiSessionChangeListener = aiSessions.onChange((changeReason, detail) => {
     if (changeReason === "delete") retainCodexTimelineHistory();
+    for (const sessionId of detail?.removedSessionIds ?? []) pendingRemovedAiSessionIds.add(sessionId);
     scheduleAiSessionPublish();
     const sessions = aiSessions.list();
     aiSessionNextInputSuggestions?.retainSessions(new Set(sessions.map((session) => session.id)));
     for (const session of sessions) {
       aiSessionNextInputSuggestions?.reconcileSession(session.id);
       void sessionTitles.observeProviderTitle(session.id);
+    }
+    for (const session of aiSessions.all()) {
       const previousStatus = aiSessionLifecycleById.get(session.id);
       aiSessionLifecycleById.set(session.id, session.status);
       if (previousStatus && previousStatus !== "idle" && session.status === "idle" && session.queue.pendingCount > 0) {
@@ -3171,7 +3178,7 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
 
   app.post<{ Params: { sessionId: string; sessionTriggerId: string }; Body: unknown }>("/api/ai-sessions/:sessionId/triggers/:sessionTriggerId/run", async (request, reply) => {
     try {
-      const result = await runSessionTriggerOnce(triggers, triggerExecutor, request.params.sessionId, request.params.sessionTriggerId, request.body || {});
+      const result = await runSessionTriggerOnce(triggers, triggerManager, request.params.sessionId, request.params.sessionTriggerId, request.body || {});
       publishRunChange(result);
       return { data: result };
     } catch (error) {
@@ -3336,7 +3343,7 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
       if (!trigger) {
         return reply.code(404).send({ error: { code: "TRIGGER_NOT_FOUND", message: "Trigger not found." } });
       }
-      const result = await runSessionTriggerOnce(triggers, triggerExecutor, trigger.target.aiSessionId, trigger.sessionTriggerId, request.body || {});
+      const result = await runSessionTriggerOnce(triggers, triggerManager, trigger.target.aiSessionId, trigger.sessionTriggerId, request.body || {}, { legacyV1: true });
       publishRunChange(result);
       return { data: result };
     } catch (error) {
@@ -4117,7 +4124,7 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
 
   app.post<{ Params: { id: string; queueId: string } }>("/api/ai-sessions/:id/queue/:queueId/retry", async (request, reply) => {
     try {
-      const session = aiSessionController.retryQueuedMessage(request.params.id, request.params.queueId);
+      const session = await aiSessionController.retryQueuedMessage(request.params.id, request.params.queueId);
       publishAiSessionSnapshot("control-action");
       return { data: AiSessionQueueMutationResponseSchema.parse({ sessionId: session.id, queueRevision: session.queue.revision, action: "retry", queueId: request.params.queueId }) };
     } catch (error: unknown) {
@@ -4127,7 +4134,7 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
 
   app.delete<{ Params: { id: string; queueId: string } }>("/api/ai-sessions/:id/queue/:queueId", async (request, reply) => {
     try {
-      const session = aiSessionController.removeQueuedMessage(request.params.id, request.params.queueId);
+      const session = await aiSessionController.removeQueuedMessage(request.params.id, request.params.queueId);
       publishAiSessionSnapshot("control-action");
       return { data: AiSessionQueueMutationResponseSchema.parse({ sessionId: session.id, queueRevision: session.queue.revision, action: "remove", queueId: request.params.queueId }) };
     } catch (error: unknown) {
@@ -4143,7 +4150,7 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
       const attachments = body.attachments?.flatMap((attachment) => attachment.source.type === "runtime-path"
         ? [AiSessionMessageAttachmentSchema.parse(attachment)]
         : []) || [];
-      const session = aiSessionController.editQueuedMessage(
+      const session = await aiSessionController.editQueuedMessage(
         request.params.id,
         request.params.queueId,
         body.expectedRevision,
@@ -4166,7 +4173,7 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
   app.patch<{ Params: { id: string }; Body: unknown }>("/api/ai-sessions/:id/queue/reorder", async (request, reply) => {
     try {
       const body = AiSessionQueueReorderInputSchema.parse(request.body || {});
-      const session = aiSessionController.reorderQueuedMessages(request.params.id, body.expectedRevision, body.queueIds);
+      const session = await aiSessionController.reorderQueuedMessages(request.params.id, body.expectedRevision, body.queueIds);
       publishAiSessionSnapshot("control-action");
       return { data: AiSessionQueueMutationResponseSchema.parse({ sessionId: session.id, queueRevision: session.queue.revision, action: "reorder" }) };
     } catch (error: unknown) {
@@ -4177,7 +4184,7 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
   app.post<{ Params: { id: string }; Body: unknown }>("/api/ai-sessions/:id/queue/pause", async (request, reply) => {
     try {
       const body = AiSessionQueuePauseInputSchema.parse(request.body || {});
-      const session = aiSessionController.setQueuePaused(request.params.id, body.paused);
+      const session = await aiSessionController.setQueuePaused(request.params.id, body.paused);
       publishAiSessionSnapshot("control-action");
       if (!body.paused) void drainAiSessionQueue(session.id);
       return { data: AiSessionQueueMutationResponseSchema.parse({ sessionId: session.id, queueRevision: session.queue.revision, action: "pause" }) };

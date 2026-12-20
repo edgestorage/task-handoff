@@ -29,7 +29,6 @@ export type TriggerFormDraft = {
   scriptMaxOutputBytes: string;
   cooldownMs: string;
   whenBusy: TriggerDefinition['policy']['whenBusy'];
-  maxConcurrentRuns: string;
   promptTemplate: string;
 };
 
@@ -41,7 +40,7 @@ export function emptyTriggerDraft(): TriggerFormDraft {
     onceAt: '', timeOfDay: '09:00', timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC', weekdays: [1, 2, 3, 4, 5],
     roots: '/workspace', globs: '**/*', ignore: 'node_modules/**, .git/**', debounceMs: '1500', agent: '', statuses: ['idle', 'failed'], phases: [],
     events: ['status'], scriptPath: '', scriptArgs: '', scriptRunWithInstance: true, scriptTimeoutMs: '', scriptMaxOutputBytes: '65536',
-    cooldownMs: '0', whenBusy: 'skip', maxConcurrentRuns: '1', promptTemplate: 'Please review the current context and continue with the next useful step.',
+    cooldownMs: '0', whenBusy: 'skip', promptTemplate: 'Please review the current context and continue with the next useful step.',
   };
 }
 
@@ -52,7 +51,6 @@ export function triggerDraft(config: TriggerDefinition | ControlPlaneTrigger['co
   draft.sourceType = config.source.type;
   draft.cooldownMs = String(config.policy.cooldownMs || 0);
   draft.whenBusy = config.policy.whenBusy;
-  draft.maxConcurrentRuns = String(config.policy.maxConcurrentRuns);
   draft.promptTemplate = config.action.promptTemplate;
   if (config.source.type === 'file-change') {
     draft.roots = config.source.roots.join(', ');
@@ -97,7 +95,6 @@ export function triggerInput(draft: TriggerFormDraft): ControlPlaneTriggerTempla
     action: { promptTemplate: draft.promptTemplate.trim() },
     policy: {
       cooldownMs: integer(draft.cooldownMs, 0, 0, 86_400_000),
-      maxConcurrentRuns: integer(draft.maxConcurrentRuns, 1, 1, 20),
       whenBusy: draft.whenBusy,
     },
   };

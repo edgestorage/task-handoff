@@ -9,13 +9,13 @@
     "prompt/03-routing.md",
     "prompt/04-skills.md"
   ],
-  "promptSha256": "22cbff9168197f310fe263197cc0e7a57c85b8c8bf0a073a9075015881192696",
+  "promptSha256": "bdb1011e8f9b597b484788a8b33efd2cad9bcb3acb45ca23c5f85318b4144de8",
   "skills": [
     {
       "name": "taskhandoff",
       "version": "20261217-b67f5521c5e1",
       "path": "skills/taskhandoff",
-      "sha256": "b67f5521c5e1150fc80f20dfe30d65a602dc1059116b0a507a04c6462a08a117"
+      "sha256": "5d7c0abba2a8b38d92a4022d7e0f5e176688872d07ac4fe11da5c9dc3cec1677"
     }
   ]
 }

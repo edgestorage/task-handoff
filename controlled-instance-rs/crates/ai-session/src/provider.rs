@@ -31,7 +31,7 @@ use std::{
     pin::Pin,
     sync::{Arc, RwLock},
 };
-use tokio::sync::{broadcast, Mutex};
+use tokio::sync::{broadcast, Mutex, OwnedMutexGuard};
 use uuid::Uuid;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -401,6 +401,107 @@ pub struct AiSessionActionResult {
     pub action: ProviderAction,
 }
 
+/// Serialized dispatch handle for session trigger delivery. The underlying
+/// per-session mutex stays held for the entire closure so the caller can make
+/// trigger-side reservations and provider dispatch decisions atomically
+/// against the latest authoritative AI Session state.
+pub struct TriggerDispatchGate {
+    controller: Arc<AiSessionController>,
+    _guard: OwnedMutexGuard<()>,
+    session: AiSession,
+    busy: bool,
+    has_pending_user_queue: bool,
+    steer_supported: bool,
+    dispatched: bool,
+}
+
+impl TriggerDispatchGate {
+    pub fn session(&self) -> &AiSession {
+        &self.session
+    }
+
+    pub fn busy(&self) -> bool {
+        self.busy
+    }
+
+    pub fn has_pending_user_queue(&self) -> bool {
+        self.has_pending_user_queue
+    }
+
+    pub fn steer_supported(&self) -> bool {
+        self.steer_supported
+    }
+
+    pub async fn start(
+        &mut self,
+        input: ProviderMessageInput,
+    ) -> Result<AiSessionActionResult, ProviderError> {
+        if self.dispatched {
+            return Err(ProviderError::conflict(
+                "AI_SESSION_DISPATCH_ALREADY_USED",
+                "The AI Session dispatch gate already started or steered a turn.",
+            ));
+        }
+        if self.busy {
+            return Err(ProviderError::conflict(
+                "AI_SESSION_BUSY",
+                "AI session is busy. Queue the message or steer it into the running turn.",
+            ));
+        }
+        self.dispatched = true;
+        let session = self.session.clone();
+        let input = self.controller.normalize_dispatch_input(&session, input)?;
+        let staged =
+            self.controller
+                .stage_message(&session, &input.message, input.message_id.as_deref())?;
+        self.controller
+            .start(
+                &session,
+                &input,
+                &staged,
+                AttachmentFailurePolicy::Rollback,
+                true,
+            )
+            .await
+    }
+
+    pub async fn steer(
+        &mut self,
+        input: ProviderMessageInput,
+    ) -> Result<AiSessionActionResult, ProviderError> {
+        if self.dispatched {
+            return Err(ProviderError::conflict(
+                "AI_SESSION_DISPATCH_ALREADY_USED",
+                "The AI Session dispatch gate already started or steered a turn.",
+            ));
+        }
+        if !self.busy {
+            return Err(ProviderError::conflict(
+                "AI_SESSION_NOT_ACTIVE",
+                "AI session is not active.",
+            ));
+        }
+        if !self.steer_supported {
+            return Err(steer_unsupported(&self.session.agent));
+        }
+        self.dispatched = true;
+        let session = self.session.clone();
+        let input = self.controller.normalize_dispatch_input(&session, input)?;
+        let staged =
+            self.controller
+                .stage_message(&session, &input.message, input.message_id.as_deref())?;
+        self.controller
+            .steer(
+                &session,
+                &input,
+                &staged,
+                AttachmentFailurePolicy::Rollback,
+                true,
+            )
+            .await
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct AiSessionCreateResult {
@@ -677,10 +778,7 @@ pub trait AiSessionControlProvider: Send + Sync {
         _session: &AiSession,
         _input: ProviderMessage,
     ) -> Result<ProviderAction, ProviderError> {
-        Err(ProviderError::unsupported(format!(
-            "{} sessions do not support turn steering.",
-            self.agent()
-        )))
+        Err(steer_unsupported(self.agent()))
     }
 
     async fn interrupt(&self, _session: &AiSession) -> Result<ProviderAction, ProviderError> {
@@ -1779,19 +1877,19 @@ impl AiSessionController {
         input: ProviderMessageInput,
         steer_when_busy: bool,
     ) -> Result<AiSessionActionResult, ProviderError> {
-        let session = self.require_session(session_id)?;
         let Some(client_request_id) = input.message.client_request_id.clone() else {
             let controller = self.clone();
             let operation_session_id = session_id.to_string();
             let operation = async move {
                 let session_lock = controller.lock_for_session(&operation_session_id).await;
                 let _guard = session_lock.lock().await;
+                let session = controller.require_session(&operation_session_id)?;
                 let previous_revision = controller.runtime.revision();
                 let result = controller
                     .send_prepared(&session, input, true, steer_when_busy)
                     .await;
                 controller.notify_if_runtime_changed(previous_revision);
-                result
+                Ok(result?)
             }
             .boxed()
             .shared();
@@ -1802,17 +1900,6 @@ impl AiSessionController {
         };
         let fingerprint = send_fingerprint(session_id, &input, steer_when_busy);
         let mut pending_sends = self.pending_sends.lock().await;
-        if let Some((known_fingerprint, result)) = self
-            .completed_sends
-            .lock()
-            .await
-            .get(client_request_id.as_str())
-        {
-            if known_fingerprint != &fingerprint {
-                return Err(send_request_conflict());
-            }
-            return Ok(result.clone());
-        }
         if let Some((known_fingerprint, operation)) =
             pending_sends.get(client_request_id.as_str()).cloned()
         {
@@ -1824,16 +1911,43 @@ impl AiSessionController {
         }
         let controller = self.clone();
         let operation_session_id = session_id.to_string();
-        let current_session = session.clone();
         let operation_client_request_id = client_request_id.clone();
         let operation_fingerprint = fingerprint.clone();
         let owned_input = input;
         let operation = async move {
             let session_lock = controller.lock_for_session(&operation_session_id).await;
             let _guard = session_lock.lock().await;
+            if let Some((known_fingerprint, result)) = controller
+                .completed_sends
+                .lock()
+                .await
+                .get(operation_client_request_id.as_str())
+                .cloned()
+            {
+                controller
+                    .pending_sends
+                    .lock()
+                    .await
+                    .remove(&operation_client_request_id);
+                if known_fingerprint != operation_fingerprint {
+                    return Err(send_request_conflict());
+                }
+                return Ok(result);
+            }
+            let session = match controller.require_session(&operation_session_id) {
+                Ok(session) => session,
+                Err(error) => {
+                    controller
+                        .pending_sends
+                        .lock()
+                        .await
+                        .remove(&operation_client_request_id);
+                    return Err(error);
+                }
+            };
             let previous_revision = controller.runtime.revision();
             let result = controller
-                .send_prepared(&current_session, owned_input, true, steer_when_busy)
+                .send_prepared(&session, owned_input, true, steer_when_busy)
                 .await;
             if let Ok(sent) = &result {
                 controller.completed_sends.lock().await.insert(
@@ -1857,6 +1971,46 @@ impl AiSessionController {
         // lock even if every HTTP waiter disconnects, as for owned creation.
         tokio::spawn(operation.clone());
         operation.await
+    }
+
+    pub async fn with_trigger_dispatch_gate<T, E, F, Fut>(
+        self: &Arc<Self>,
+        session_id: &str,
+        operation: F,
+    ) -> Result<Result<T, E>, ProviderError>
+    where
+        F: FnOnce(TriggerDispatchGate) -> Fut + Send,
+        Fut: Future<Output = Result<T, E>> + Send,
+        T: Send,
+        E: Send,
+    {
+        let session_lock = self.lock_for_session(session_id).await;
+        let guard = session_lock.lock_owned().await;
+        let session = self.require_session(session_id)?;
+        self.assert_no_pending_settings(&session.id).await?;
+        let busy = is_session_busy(&session);
+        let steer_supported = self.provider(&session.agent)?.capability().actions.steer;
+        let gate = TriggerDispatchGate {
+            controller: self.clone(),
+            _guard: guard,
+            has_pending_user_queue: has_pending_user_queue(&session),
+            session,
+            busy,
+            steer_supported,
+            dispatched: false,
+        };
+        Ok(operation(gate).await)
+    }
+
+    pub async fn with_session_gate<T, F, Fut>(self: &Arc<Self>, session_id: &str, operation: F) -> T
+    where
+        F: FnOnce() -> Fut + Send,
+        Fut: Future<Output = T> + Send,
+        T: Send,
+    {
+        let session_lock = self.lock_for_session(session_id).await;
+        let _guard = session_lock.lock().await;
+        operation().await
     }
 
     pub async fn read_session(
@@ -2440,6 +2594,8 @@ impl AiSessionController {
         session_id: &str,
         selection: AiSessionModelSelection,
     ) -> Result<(), ProviderError> {
+        let session_lock = self.lock_for_session(session_id).await;
+        let _guard = session_lock.lock().await;
         let session = self.require_session(session_id)?;
         if session.creation_source != "ai-session" {
             return Err(ProviderError::conflict(
@@ -2511,6 +2667,8 @@ impl AiSessionController {
         session_id: &str,
         reasoning_effort: &str,
     ) -> Result<(), ProviderError> {
+        let session_lock = self.lock_for_session(session_id).await;
+        let _guard = session_lock.lock().await;
         let session = self.require_session(session_id)?;
         if session.creation_source != "ai-session" {
             return Err(ProviderError::conflict(
@@ -2580,10 +2738,6 @@ impl AiSessionController {
         steer_when_busy: bool,
     ) -> Result<AiSessionActionResult, ProviderError> {
         self.assert_no_pending_settings(&session.id).await?;
-        let current_session = steer_when_busy
-            .then(|| self.require_session(&session.id))
-            .transpose()?;
-        let session = current_session.as_ref().unwrap_or(session);
         let message = input
             .message
             .message
@@ -2619,7 +2773,13 @@ impl AiSessionController {
             }
             if mode == AiSessionSendMode::Steer {
                 return self
-                    .steer(session, &input, &staged, AttachmentFailurePolicy::Rollback)
+                    .steer(
+                        session,
+                        &input,
+                        &staged,
+                        AttachmentFailurePolicy::Rollback,
+                        false,
+                    )
                     .await;
             }
             if is_session_busy(session) {
@@ -2629,8 +2789,39 @@ impl AiSessionController {
                 ));
             }
         }
-        self.start(session, &input, &staged, AttachmentFailurePolicy::Rollback)
-            .await
+        self.start(
+            session,
+            &input,
+            &staged,
+            AttachmentFailurePolicy::Rollback,
+            false,
+        )
+        .await
+    }
+
+    fn normalize_dispatch_input(
+        &self,
+        _session: &AiSession,
+        mut input: ProviderMessageInput,
+    ) -> Result<ProviderMessageInput, ProviderError> {
+        let message = input
+            .message
+            .message
+            .trim_matches(controlled_instance_core::text::is_js_whitespace)
+            .to_string();
+        if !message_has_content(
+            &message,
+            &input.message.attachments,
+            &input.message.references,
+        ) {
+            return Err(ProviderError::new(
+                "AI_SESSION_MESSAGE_EMPTY",
+                "A message, attachment, or reference is required.",
+                400,
+            ));
+        }
+        input.message.message = message;
+        Ok(input)
     }
 
     fn stage_message(
@@ -2771,6 +2962,7 @@ impl AiSessionController {
         input: &ProviderMessageInput,
         staged: &StagedAiSessionMessageAttachments,
         failure_policy: AttachmentFailurePolicy,
+        forbid_queued_result: bool,
     ) -> Result<AiSessionActionResult, ProviderError> {
         // Provider lookup/admission is outside the attempted operation, as
         // in the source controller. Only an attempted send owns compensation.
@@ -2803,6 +2995,9 @@ impl AiSessionController {
             apply_provider_dispatch_context(&mut provider_input, dispatch.context.as_deref());
             let message = provider_message(&provider_input, staged);
             let action = provider.start_message(session, message).await?;
+            if forbid_queued_result && action.action == "queue" {
+                return Err(trigger_queue_forbidden());
+            }
             let updated = self.apply_action_ack(
                 session,
                 &action,
@@ -2838,11 +3033,15 @@ impl AiSessionController {
         input: &ProviderMessageInput,
         staged: &StagedAiSessionMessageAttachments,
         failure_policy: AttachmentFailurePolicy,
+        forbid_queued_result: bool,
     ) -> Result<AiSessionActionResult, ProviderError> {
         // Provider lookup/admission is outside the attempted operation, as
         // in the source controller. Only an attempted send owns compensation.
         let provider = self.provider(&session.agent)?;
         let result = async {
+            if !provider.capability().actions.steer {
+                return Err(steer_unsupported(&session.agent));
+            }
             let dispatch =
                 self.prepare_provider_dispatch(&session.id, &input.message.references)?;
             let references = self
@@ -2853,6 +3052,9 @@ impl AiSessionController {
             apply_provider_dispatch_context(&mut provider_input, dispatch.context.as_deref());
             let message = provider_message(&provider_input, staged);
             let action = provider.steer_message(session, message).await?;
+            if forbid_queued_result && action.action == "queue" {
+                return Err(trigger_queue_forbidden());
+            }
             let updated = self.apply_action_ack(
                 session,
                 &action,
@@ -2956,6 +3158,8 @@ impl AiSessionController {
         session_id: &str,
         queue_id: &str,
     ) -> Result<AiSessionActionResult, ProviderError> {
+        let session_lock = self.lock_for_session(session_id).await;
+        let _guard = session_lock.lock().await;
         let previous_revision = self.runtime.revision();
         let result = self.steer_queued_message_inner(session_id, queue_id).await;
         self.notify_if_runtime_changed(previous_revision);
@@ -2972,7 +3176,13 @@ impl AiSessionController {
         let input = ProviderMessageInput::from_queue_item(&item)?;
         let staged = self.stage_queued_message(&session, &input)?;
         let result = self
-            .steer(&session, &input, &staged, AttachmentFailurePolicy::Preserve)
+            .steer(
+                &session,
+                &input,
+                &staged,
+                AttachmentFailurePolicy::Preserve,
+                false,
+            )
             .await?;
         let updated = self.runtime.remove_queue_item(&session.id, queue_id)?;
         Ok(AiSessionActionResult {
@@ -2990,6 +3200,8 @@ impl AiSessionController {
         self: &Arc<Self>,
         session_id: &str,
     ) -> Result<Option<AiSessionActionResult>, ProviderError> {
+        let session_lock = self.lock_for_session(session_id).await;
+        let _guard = session_lock.lock().await;
         let previous_revision = self.runtime.revision();
         let result = self.send_next_queued_message_inner(session_id).await;
         self.notify_if_runtime_changed(previous_revision);
@@ -3041,7 +3253,13 @@ impl AiSessionController {
             }
         };
         match self
-            .start(&session, &input, &staged, AttachmentFailurePolicy::Preserve)
+            .start(
+                &session,
+                &input,
+                &staged,
+                AttachmentFailurePolicy::Preserve,
+                false,
+            )
             .await
         {
             Ok(result) => {
@@ -3104,56 +3322,63 @@ impl AiSessionController {
         &self,
         session_id: &str,
     ) -> Result<AiSessionActionResult, ProviderError> {
-        let session = self.require_session(session_id)?;
-        self.assert_no_pending_settings(&session.id).await?;
-        if !is_session_busy(&session) {
-            return Err(ProviderError::new(
-                "AI_SESSION_NOT_ACTIVE",
-                "AI session is not active.",
-                400,
-            ));
-        }
-        if session.queue.pending_count > 0 {
-            let _ = self.runtime.set_queue_paused(&session.id, true);
-        }
-        let provider = self.provider(&session.agent)?;
-        let action = provider.interrupt(&session).await?;
-        let preserves_turn = provider.interrupt_preserves_turn();
-        let updated = self.runtime.update(&session.id, |session| {
-            let turn_id = session.active_turn_id.clone();
-            if preserves_turn {
-                if !is_session_busy(session)
-                    || action
-                        .turn_id
-                        .as_ref()
-                        .is_some_and(|turn| turn_id.as_ref() != Some(turn))
-                {
-                    return Ok(false);
-                }
-                session.status = "running".to_string();
-                session.phase = "unknown".to_string();
-                session.actions = Some(self.session_actions_for(session, Some("running")));
-                return Ok(true);
+        let session_lock = self.lock_for_session(session_id).await;
+        let _guard = session_lock.lock().await;
+        let previous_revision = self.runtime.revision();
+        let result = async {
+            let session = self.require_session(session_id)?;
+            self.assert_no_pending_settings(&session.id).await?;
+            if !is_session_busy(&session) {
+                return Err(ProviderError::new(
+                    "AI_SESSION_NOT_ACTIVE",
+                    "AI session is not active.",
+                    400,
+                ));
             }
-            complete_session_turn(
-                session,
-                turn_id.as_deref(),
-                action.provider_turn_id.as_deref(),
-                "completed",
-                &now_iso(),
-                action.completion_text.as_deref(),
-                provider.acknowledgement_source(),
-            );
-            session.error = None;
-            session.actions = Some(self.session_actions_for(session, None));
-            Ok(true)
-        })?;
-        self.notify_change();
-        Ok(AiSessionActionResult {
-            session: updated,
-            provider: session.agent,
-            action,
-        })
+            if session.queue.pending_count > 0 {
+                let _ = self.runtime.set_queue_paused(&session.id, true);
+            }
+            let provider = self.provider(&session.agent)?;
+            let action = provider.interrupt(&session).await?;
+            let preserves_turn = provider.interrupt_preserves_turn();
+            let updated = self.runtime.update(&session.id, |session| {
+                let turn_id = session.active_turn_id.clone();
+                if preserves_turn {
+                    if !is_session_busy(session)
+                        || action
+                            .turn_id
+                            .as_ref()
+                            .is_some_and(|turn| turn_id.as_ref() != Some(turn))
+                    {
+                        return Ok(false);
+                    }
+                    session.status = "running".to_string();
+                    session.phase = "unknown".to_string();
+                    session.actions = Some(self.session_actions_for(session, Some("running")));
+                    return Ok(true);
+                }
+                complete_session_turn(
+                    session,
+                    turn_id.as_deref(),
+                    action.provider_turn_id.as_deref(),
+                    "completed",
+                    &now_iso(),
+                    action.completion_text.as_deref(),
+                    provider.acknowledgement_source(),
+                );
+                session.error = None;
+                session.actions = Some(self.session_actions_for(session, None));
+                Ok(true)
+            })?;
+            Ok(AiSessionActionResult {
+                session: updated,
+                provider: session.agent,
+                action,
+            })
+        }
+        .await;
+        self.notify_if_runtime_changed(previous_revision);
+        result
     }
 
     pub async fn resolve_approval(
@@ -3393,12 +3618,6 @@ impl AiSessionController {
     }
 
     pub async fn drain_queue(self: &Arc<Self>, session_id: &str) {
-        let Some(session) = self.runtime.get(session_id) else {
-            return;
-        };
-        if session.status != "idle" || session.queue.paused.unwrap_or(false) {
-            return;
-        }
         {
             let mut draining = self.draining_queues.lock().await;
             if !draining.insert(session_id.to_string()) {
@@ -3413,6 +3632,10 @@ impl AiSessionController {
             }
         }
         self.draining_queues.lock().await.remove(session_id);
+        // Publish the final authoritative state even when the queue is empty or
+        // an item fails without changing the runtime revision. Trigger pending
+        // dispatch is expected to wake from this change notification.
+        self.notify_change();
     }
 
     fn require_session(&self, session_id: &str) -> Result<AiSession, ProviderError> {
@@ -4680,6 +4903,30 @@ fn is_session_busy(session: &AiSession) -> bool {
     matches!(session.status.as_str(), "running" | "waiting")
 }
 
+fn has_pending_user_queue(session: &AiSession) -> bool {
+    session.queue.paused != Some(true)
+        && session
+            .queue
+            .items
+            .iter()
+            .any(|item| item.get("status").and_then(Value::as_str) == Some("queued"))
+}
+
+fn steer_unsupported(agent: &str) -> ProviderError {
+    ProviderError::new(
+        "AI_SESSION_STEER_UNSUPPORTED",
+        format!("{agent} sessions do not support turn steering."),
+        400,
+    )
+}
+
+fn trigger_queue_forbidden() -> ProviderError {
+    ProviderError::conflict(
+        "TRIGGER_SESSION_QUEUE_FORBIDDEN",
+        "Session trigger dispatch must start or steer a turn and cannot enter the AI session queue.",
+    )
+}
+
 fn has_active_codex_descendants(session: &AiSession, sessions: &[AiSession]) -> bool {
     let provider_session_id = session.provider_session_id.as_deref();
     session
@@ -5172,7 +5419,10 @@ mod tests {
         fn capability(&self) -> AiSessionProviderCapability {
             AiSessionProviderCapability {
                 agent: "codex".to_string(),
-                actions: AiSessionProviderActions::default(),
+                actions: AiSessionProviderActions {
+                    steer: true,
+                    ..AiSessionProviderActions::default()
+                },
                 permission_modes: Vec::new(),
                 timeline: AiSessionProviderTimelineCapabilities::default(),
                 model_selection: None,

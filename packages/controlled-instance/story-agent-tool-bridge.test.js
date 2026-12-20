@@ -358,7 +358,7 @@ test("session trigger tool descriptions and input schemas stay aligned across No
     "matching files change",
     "IANA timezone",
     "Exit 0",
-    "while the trigger concurrency limit is reached",
+    "never writes to the AI Session message queue",
   ]) {
     assert.ok([...setSchema.values()].some((description) => description.includes(expected)), `Missing trigger input guidance: ${expected}`);
   }

@@ -216,10 +216,10 @@
                       <ControlPlaneSelectItem value="queue">{{ t("triggers.busyPolicy.queue") }}</ControlPlaneSelectItem>
                       <ControlPlaneSelectItem value="steer">{{ t("triggers.busyPolicy.steer") }}</ControlPlaneSelectItem>
                     </ControlPlaneSelect>
-                  </label>
-                  <label>
-                    <span>{{ t("triggers.create.maxConcurrentRuns") }}</span>
-                    <Input v-model="createForm.maxConcurrentRuns" type="number" min="1" max="20" step="1" inputmode="numeric" placeholder="1" />
+                    <small class="trigger-field-hint">{{ t("triggers.create.busyPolicyHint") }}</small>
+                    <small v-if="legacyBusyPolicyInstances.length" class="trigger-field-hint trigger-field-warning">
+                      {{ t("triggers.create.busyPolicyLegacyHint", { count: legacyBusyPolicyInstances.length }) }}
+                    </small>
                   </label>
                   <label v-if="createForm.cooldownPreset === 'custom'" class="trigger-interval-field">
                     <span>{{ t("triggers.create.customCooldown") }}</span>
@@ -504,6 +504,7 @@
 <script setup lang="ts">
 import { computed, reactive, ref } from "vue";
 import { isAiSessionSideChat } from "@task-handoff/protocol/ai-sessions";
+import { controlledInstanceTriggerCapabilities } from "@task-handoff/protocol/control-plane";
 import { useQueryClient } from "@tanstack/vue-query";
 import { useI18n } from "vue-i18n";
 import type {
@@ -604,7 +605,6 @@ const createForm = reactive({
   customCooldownValue: "5",
   customCooldownUnit: "minute" as CooldownUnit,
   whenBusy: "skip" as TriggerTemplate["policy"]["whenBusy"],
-  maxConcurrentRuns: "1",
   promptTemplate: "Please review the current context and continue with the next useful step.",
 });
 
@@ -622,6 +622,9 @@ const intervalUnitMs: Record<IntervalUnit, number> = {
 };
 
 const timezoneOptions = computed(() => buildTimezoneOptions(createForm.timezone));
+const legacyBusyPolicyInstances = computed(() => props.instances.filter((instance) => (
+  !controlledInstanceTriggerCapabilities(instance.capabilities).sessionBusyPolicy
+)));
 
 const weekdayOptions = computed(() => [
   { value: 1, label: t("triggers.weekday.monday") },
@@ -833,7 +836,17 @@ async function unbind(trigger: TriggerBoardItem, entry: TriggerBoardItem["deploy
 async function run(instanceId: string, sessionId: string, configHash: string, deploymentId?: string) {
   try {
     if (deploymentId) {
-      await sharedControlPlaneClient.triggers.runSessionTrigger(instanceId, sessionId, deploymentId);
+      const instance = props.instances.find((candidate) => candidate.id === instanceId);
+      const supportsSessionBusyPolicy = Boolean(instance && controlledInstanceTriggerCapabilities(instance.capabilities).sessionBusyPolicy);
+      const result = await sharedControlPlaneClient.triggers.runSessionTrigger(
+        instanceId,
+        sessionId,
+        deploymentId,
+        supportsSessionBusyPolicy ? { deferWhileBusy: true } : {},
+      );
+      if ("deferred" in result) {
+        showControlPlaneToast(t("triggers.feedback.runDeferred"), "info");
+      }
     } else {
       await runControlledInstanceTrigger(instanceId, configHash);
     }
@@ -883,7 +896,6 @@ function resetCreateForm() {
     customCooldownValue: "5",
     customCooldownUnit: "minute",
     whenBusy: "skip",
-    maxConcurrentRuns: "1",
     promptTemplate: "Please review the current context and continue with the next useful step.",
   });
 }
@@ -907,7 +919,6 @@ async function saveTemplate() {
       action: { promptTemplate: createForm.promptTemplate },
       policy: {
         cooldownMs: cooldownMsFromForm(),
-        maxConcurrentRuns: boundedInteger(createForm.maxConcurrentRuns, 1, 1, 20),
         whenBusy: createForm.whenBusy,
       },
     };
@@ -992,7 +1003,6 @@ function populateForm(config: TriggerTemplate) {
   createForm.sourceType = config.source.type;
   createForm.promptTemplate = config.action.promptTemplate;
   createForm.whenBusy = config.policy.whenBusy;
-  createForm.maxConcurrentRuns = String(config.policy.maxConcurrentRuns);
   setCooldown(config.policy.cooldownMs || 0);
   if (config.source.type === "file-change") {
     createForm.roots = config.source.roots.join(", ");

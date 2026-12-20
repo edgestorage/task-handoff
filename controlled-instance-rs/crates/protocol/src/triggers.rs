@@ -263,6 +263,13 @@ pub enum TriggerWhenBusy {
 pub struct TriggerPolicy {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cooldown_ms: Option<u64>,
+    // Compatibility window from the first stable release containing
+    // target-session busy semantics (V, v0.0.78): the UI and new requests stop
+    // reading/sending maxConcurrentRuns immediately, while protocol, storage,
+    // and definition-hash inputs keep it through at least V+1. Remove no
+    // earlier than V+2 (v0.0.80), or the first stable release after the support
+    // matrix drops the last legacy-semantics instance/client, together with a
+    // one-time definition-hash migration. It must not be treated as permanent.
     #[serde(default = "default_max_concurrent_runs")]
     pub max_concurrent_runs: u8,
     #[serde(default = "default_when_busy")]
@@ -765,11 +772,17 @@ pub enum TriggerDeliveryState {
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "lowercase")]
+#[serde(rename_all = "kebab-case")]
 pub enum SessionTriggerEventType {
     Manual,
     Schedule,
+    // Compatibility for v0.0.77: the Rust protocol enum previously used
+    // lowercase serialization and could persist or emit "filechange" /
+    // "aisession". Kebab-case matches the public protocol; keep aliases so
+    // existing run records and older wire payloads remain readable.
+    #[serde(alias = "filechange")]
     FileChange,
+    #[serde(alias = "aisession")]
     AiSession,
     Script,
 }
@@ -1120,6 +1133,39 @@ pub struct SessionTriggerRunRequest {
     pub source_event_id: Option<String>,
     #[serde(default)]
     pub source_cursor: Option<String>,
+    // Explicit opt-in for queue-policy manual runs to merge into the private
+    // pending event when the target AI Session is busy. Callers send it only
+    // after confirming sessionBusyPolicy=true on the instance.
+    #[serde(default)]
+    pub defer_while_busy: Option<bool>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionTriggerRunResult {
+    pub trigger: SessionTrigger,
+    pub run: SessionTriggerRun,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionTriggerRunDeferredSummary {
+    pub since: String,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionTriggerRunDeferredResult {
+    pub trigger: SessionTrigger,
+    pub deferred: SessionTriggerRunDeferredSummary,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(untagged)]
+pub enum SessionTriggerRunAdmissionResult {
+    Immediate(SessionTriggerRunResult),
+    Deferred(SessionTriggerRunDeferredResult),
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -1405,5 +1451,39 @@ mod tests {
         let updated: TriggerPatchInput =
             serde_json::from_value(json!({ "description": "updated" })).expect("update patch");
         assert_eq!(updated.description, Some(Some("updated".to_string())));
+    }
+
+    #[test]
+    fn session_trigger_event_type_serializes_kebab_and_reads_legacy_lowercase() {
+        for (legacy, parsed, encoded) in [
+            (
+                "filechange",
+                SessionTriggerEventType::FileChange,
+                "file-change",
+            ),
+            (
+                "aisession",
+                SessionTriggerEventType::AiSession,
+                "ai-session",
+            ),
+            (
+                "file-change",
+                SessionTriggerEventType::FileChange,
+                "file-change",
+            ),
+            (
+                "ai-session",
+                SessionTriggerEventType::AiSession,
+                "ai-session",
+            ),
+        ] {
+            let value: SessionTriggerEventType =
+                serde_json::from_value(json!(legacy)).expect("compatible event type");
+            assert_eq!(value, parsed);
+            assert_eq!(
+                serde_json::to_value(parsed).expect("event type json"),
+                json!(encoded)
+            );
+        }
     }
 }

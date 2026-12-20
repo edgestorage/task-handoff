@@ -450,7 +450,8 @@
                     "items": []
                   },
                   "startedAt": "2026-11-06T00:00:00.000Z",
-                  "updatedAt": "2026-11-06T00:00:00.000Z"
+                  "updatedAt": "2026-11-06T00:00:00.000Z",
+                  "userPrompt": "Read"
                 }
               ],
               "updatedAt": "<snapshot-time>"
@@ -580,7 +581,8 @@
                   "items": []
                 },
                 "startedAt": "2026-11-06T00:00:00.000Z",
-                "updatedAt": "2026-11-06T00:00:00.000Z"
+                "updatedAt": "2026-11-06T00:00:00.000Z",
+                "userPrompt": "Read"
               }
             ],
             "updatedAt": "<snapshot-time>"
@@ -716,7 +718,8 @@
               },
               "turnCount": 1,
               "subAgentCount": 0,
-              "lastUserMessageAt": "2026-11-06T00:00:00.000Z"
+              "lastUserMessageAt": "2026-11-06T00:00:00.000Z",
+              "userPrompt": "Read"
             }
           ],
           "removed": []
@@ -773,7 +776,8 @@
                     "items": []
                   },
                   "startedAt": "2026-11-06T00:00:00.000Z",
-                  "updatedAt": "2026-11-06T00:00:00.000Z"
+                  "updatedAt": "2026-11-06T00:00:00.000Z",
+                  "userPrompt": "Read"
                 }
               ],
               "updatedAt": "<snapshot-time>"
@@ -825,7 +829,8 @@
               "items": []
             },
             "startedAt": "2026-11-06T00:00:00.000Z",
-            "updatedAt": "2026-11-06T00:00:00.000Z"
+            "updatedAt": "2026-11-06T00:00:00.000Z",
+            "userPrompt": "Read"
           }
         ],
         "updatedAt": "<snapshot-time>"
@@ -956,7 +961,8 @@
                     "items": []
                   },
                   "startedAt": "2026-11-06T00:00:00.000Z",
-                  "updatedAt": "2026-11-06T00:00:00.000Z"
+                  "updatedAt": "2026-11-06T00:00:00.000Z",
+                  "userPrompt": "Read"
                 }
               ],
               "updatedAt": "<snapshot-time>"
@@ -1079,7 +1085,8 @@
                       },
                       "turnCount": 1,
                       "subAgentCount": 0,
-                      "lastUserMessageAt": "2026-11-06T00:00:00.000Z"
+                      "lastUserMessageAt": "2026-11-06T00:00:00.000Z",
+                      "userPrompt": "Read"
                     }
                   ],
                   "removed": []
@@ -1145,7 +1152,8 @@
                   "items": []
                 },
                 "startedAt": "2026-11-06T00:00:00.000Z",
-                "updatedAt": "2026-11-06T00:00:00.000Z"
+                "updatedAt": "2026-11-06T00:00:00.000Z",
+                "userPrompt": "Read"
               }
             ],
             "updatedAt": "<snapshot-time>"
@@ -1212,7 +1220,8 @@
                     "items": []
                   },
                   "startedAt": "2026-11-06T00:00:00.000Z",
-                  "updatedAt": "2026-11-06T00:00:00.000Z"
+                  "updatedAt": "2026-11-06T00:00:00.000Z",
+                  "userPrompt": "Read"
                 }
               ],
               "updatedAt": "<snapshot-time>"
@@ -1342,7 +1351,8 @@
                   "items": []
                 },
                 "startedAt": "2026-11-06T00:00:00.000Z",
-                "updatedAt": "2026-11-06T00:00:00.000Z"
+                "updatedAt": "2026-11-06T00:00:00.000Z",
+                "userPrompt": "Read"
               }
             ],
             "updatedAt": "<snapshot-time>"
@@ -1460,7 +1470,8 @@
                     "items": []
                   },
                   "startedAt": "2026-11-06T00:00:00.000Z",
-                  "updatedAt": "2026-11-06T00:00:00.000Z"
+                  "updatedAt": "2026-11-06T00:00:00.000Z",
+                  "userPrompt": "Read"
                 }
               ],
               "updatedAt": "<snapshot-time>"
@@ -1563,7 +1574,8 @@
               "items": []
             },
             "startedAt": "2026-11-06T00:00:00.000Z",
-            "updatedAt": "2026-11-06T00:00:00.000Z"
+            "updatedAt": "2026-11-06T00:00:00.000Z",
+            "userPrompt": "Read"
           }
         ],
         "updatedAt": "<snapshot-time>"
@@ -1646,7 +1658,8 @@
               },
               "turnCount": 1,
               "subAgentCount": 0,
-              "lastUserMessageAt": "2026-11-06T00:00:00.000Z"
+              "lastUserMessageAt": "2026-11-06T00:00:00.000Z",
+              "userPrompt": "Read"
             }
           ],
           "removed": []
@@ -1703,7 +1716,8 @@
                     "items": []
                   },
                   "startedAt": "2026-11-06T00:00:00.000Z",
-                  "updatedAt": "2026-11-06T00:00:00.000Z"
+                  "updatedAt": "2026-11-06T00:00:00.000Z",
+                  "userPrompt": "Read"
                 }
               ],
               "updatedAt": "<snapshot-time>"
@@ -1755,7 +1769,8 @@
               "items": []
             },
             "startedAt": "2026-11-06T00:00:00.000Z",
-            "updatedAt": "2026-11-06T00:00:00.000Z"
+            "updatedAt": "2026-11-06T00:00:00.000Z",
+            "userPrompt": "Read"
           }
         ],
         "updatedAt": "<snapshot-time>"
@@ -1886,7 +1901,8 @@
                     "items": []
                   },
                   "startedAt": "2026-11-06T00:00:00.000Z",
-                  "updatedAt": "2026-11-06T00:00:00.000Z"
+                  "updatedAt": "2026-11-06T00:00:00.000Z",
+                  "userPrompt": "Read"
                 }
               ],
               "updatedAt": "<snapshot-time>"
@@ -2009,7 +2025,8 @@
                       },
                       "turnCount": 1,
                       "subAgentCount": 0,
-                      "lastUserMessageAt": "2026-11-06T00:00:00.000Z"
+                      "lastUserMessageAt": "2026-11-06T00:00:00.000Z",
+                      "userPrompt": "Read"
                     }
                   ],
                   "removed": []
@@ -2075,7 +2092,8 @@
                   "items": []
                 },
                 "startedAt": "2026-11-06T00:00:00.000Z",
-                "updatedAt": "2026-11-06T00:00:00.000Z"
+                "updatedAt": "2026-11-06T00:00:00.000Z",
+                "userPrompt": "Read"
               }
             ],
             "updatedAt": "<snapshot-time>"

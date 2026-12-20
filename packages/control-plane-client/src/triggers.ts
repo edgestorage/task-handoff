@@ -12,7 +12,7 @@ import {
   SessionTriggerDeltaSchema,
   SessionTriggerDeleteResultSchema,
   SessionTriggerMutationResultSchema,
-  SessionTriggerRunResultSchema,
+  SessionTriggerRunAdmissionResultSchema,
   SessionTriggerRunSchema,
   SessionTriggerSchema,
   SessionTriggerSnapshotSchema,
@@ -203,7 +203,7 @@ export function createControlPlaneTriggersApi(transport: ControlPlaneClientTrans
     runSessionTrigger(instanceId: string, sessionId: string, sessionTriggerId: string, input: SessionTriggerRunRequest = {}) {
       return requestData(
         `/api/controlled-instances/${encodeURIComponent(instanceId)}/ai-sessions/${encodeURIComponent(sessionId)}/triggers/${encodeURIComponent(sessionTriggerId)}/run`,
-        SessionTriggerRunResultSchema,
+        SessionTriggerRunAdmissionResultSchema,
         jsonRequest("POST", input),
       );
     },

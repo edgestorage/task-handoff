@@ -16,6 +16,7 @@ require.extensions[".ts"] = (module, filename) => {
 };
 
 const { createAiSessionRegistry } = require("../packages/ai-session-runtime/src/ai-session-registry.ts");
+const { AiSessionController } = require("../packages/ai-session-runtime/src/ai-session-control.ts");
 const { ClaudeControlSockSessionBridge } = require("../packages/ai-session-runtime/src/claude-control-sock.ts");
 const { appendAttachmentPaths } = require("../packages/ai-session-runtime/src/ai-session-attachments.ts");
 const { hasClaudeDaemonJob, replyClaudeDaemonJob, killClaudeDaemonJob, subscribeClaudeDaemonJob } = require("../packages/core/src/core/claude-control-sock.ts");
@@ -64,14 +65,27 @@ test("Claude control operations validate worker short before connecting", () => 
 
 test("Claude control failures match shared Node/Rust error fixtures", async () => {
   for (const fixture of fixtures.errors) {
-    const bridge = new ClaudeControlSockSessionBridge({}, {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "claude-error-parity-"));
+    const registry = createAiSessionRegistry({ dir: path.join(root, "sessions") });
+    const bridge = new ClaudeControlSockSessionBridge(registry, {
       reply: async () => fixture.response,
       kill: async () => fixture.response,
     });
-    const method = { send: "startMessage", steer: "steerMessage", interrupt: "interrupt" }[fixture.action];
+    const session = registry.start({ agent: "claude", status: "running", phase: "responding", providerMeta: { short: "a1b2c3d4" } });
+    const controller = new AiSessionController(registry);
+    controller.register(bridge);
+    const providerSession = { ...registry.get(session.id), providerMeta: { short: "a1b2c3d4" } };
+    const invoke = fixture.action === "steer"
+      ? () => controller.sendMessage(session.id, { message: "hello", mode: "steer" })
+      : () => bridge[{ send: "startMessage", interrupt: "interrupt" }[fixture.action]](
+        providerSession,
+        { message: "hello" },
+      );
+    if (fixture.action === "steer") assert.equal(bridge.steerMessage, undefined);
     await assert.rejects(
-      () => bridge[method]({ providerMeta: { short: "a1b2c3d4" } }, { message: "hello" }),
+      invoke,
       (error) => { assert.deepEqual({ code: error.code, message: error.message }, fixture.expected); return true; },
     );
+    fs.rmSync(root, { recursive: true, force: true });
   }
 });

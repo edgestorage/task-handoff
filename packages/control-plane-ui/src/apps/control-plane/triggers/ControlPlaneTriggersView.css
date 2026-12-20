@@ -465,6 +465,14 @@
   font-size: 12px;
 }
 
+.trigger-field-hint {
+  color: var(--text-muted);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.trigger-field-hint.trigger-field-warning { color: var(--status-warning); }
+
 .trigger-create-full-width,
 .trigger-weekday-field { grid-column: 1 / -1; }
 

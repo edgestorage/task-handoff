@@ -83,6 +83,9 @@ function codexBridge(registry, scenario, calls) {
   return {
     id: "session-http-parity-codex",
     agent: "codex",
+    supportsEphemeralSideChat() { return false; },
+    supportsProviderReload() { return false; },
+    supportsThreadSettingsUpdate() { return false; },
     refresh() {},
     async ensureReady() {},
     async sync() {},

@@ -229,7 +229,7 @@ test("queued Terminal references fail retryably and resolve again on retry", asy
     assert.equal(item.status, "failed");
     assert.match(item.error, /not available/);
 
-    harness.controller.retryQueuedMessage(session.id, queueId);
+    await harness.controller.retryQueuedMessage(session.id, queueId);
     item = harness.registry.get(session.id).queue.items.find((entry) => entry.id === queueId);
     assert.equal(item.status, "queued");
 

@@ -50,7 +50,9 @@ impl AiSessionControlProvider for RefusingProvider {
         "codex"
     }
     fn capability(&self) -> AiSessionProviderCapability {
-        MaterializationProvider::default().capability()
+        let mut capability = MaterializationProvider::default().capability();
+        capability.actions.steer = true;
+        capability
     }
     async fn start_message(
         &self,

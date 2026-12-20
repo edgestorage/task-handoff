@@ -34,7 +34,7 @@ Agent 在会话内跟踪另一个 AI 会话时，使用会话触发器工具，�
 
 - `list_session_triggers` 查看当前会话的活跃规则；`set_session_trigger` 为当前会话创建、应用模板或修改规则；`remove_session_trigger` 清理临时规则。
 - 用 `source: { type: "ai-session" }` 和 `sourceRef` 指向来源会话；监听 `waiting`、`idle`、`failed` 等有意义的生命周期变化。
-- 将 `policy.whenBusy` 设为 `"steer"`，接收会话忙碌时把触发器消息注入当前回合，空闲时启动新回合；不要用轮询或流式等待替代。
+- `policy.whenBusy` 针对目标 AI 会话是否繁忙（`running` 或 `waiting`）。provider 真正支持 steer 时可设为 `"steer"` 插入当前回合；否则用 `"queue"` 在触发器侧合并为一个待执行事件，等目标会话和用户队列空闲后启动新回合，不写入 AI 会话队列。`"skip"` 记录繁忙跳过且不消耗 `maxRuns`；不要用轮询或流式等待替代。
 - 当前来源授权要求接收会话与来源会话属于同一个 Story；跨 Story 来源会被拒绝。
 - 临时规则保持幂等，并用 `maxRuns` 或 `expiresAt` 收口，处理完成后移除。
 

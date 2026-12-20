@@ -369,7 +369,7 @@ impl AiSessionControlProvider for ClaudeControlSockProvider {
                 create: false,
                 send: true,
                 queue: true,
-                steer: true,
+                steer: false,
                 interrupt: true,
                 archive: true,
                 history_resume: None,
@@ -426,16 +426,6 @@ impl AiSessionControlProvider for ClaudeControlSockProvider {
             )),
             ..ProviderAction::simple("send")
         })
-    }
-
-    async fn steer_message(
-        &self,
-        session: &AiSession,
-        input: ProviderMessage,
-    ) -> Result<ProviderAction, ProviderError> {
-        let mut result = self.start_message(session, input).await?;
-        result.action = "steer".to_string();
-        Ok(result)
     }
 
     async fn interrupt(&self, session: &AiSession) -> Result<ProviderAction, ProviderError> {
@@ -1051,7 +1041,34 @@ mod tests {
         ))
         .expect("fixtures");
         for fixture in fixtures["errors"].as_array().expect("errors") {
+            let action = fixture["action"].as_str().expect("action");
             let root = TempDir::new().expect("tempdir");
+            if action == "steer" {
+                let socket = root.path().join("unsupported.sock");
+                let session = session("a1b2c3d4", &socket);
+                let provider = ClaudeControlSockProvider::new(ClaudeControlClient::with_timeout(
+                    Duration::from_secs(1),
+                ));
+                let input = ProviderMessage {
+                    message: "hello".to_string(),
+                    attachments: Vec::new(),
+                    references: Vec::new(),
+                    permission_mode: None,
+                    message_id: None,
+                    user_message_attachments: Vec::new(),
+                    story_agent_tools: None,
+                };
+                let error = provider
+                    .steer_message(&session, input)
+                    .await
+                    .expect_err("unsupported steer");
+                assert_eq!(
+                    json!({"code":error.code,"message":error.message}),
+                    fixture["expected"],
+                    "{action}"
+                );
+                continue;
+            }
             let (socket, server) = fake_socket(&root, vec![fixture["response"].clone()]).await;
             let session = session("a1b2c3d4", &socket);
             let provider = ClaudeControlSockProvider::new(ClaudeControlClient::with_timeout(
@@ -1066,11 +1083,10 @@ mod tests {
                 user_message_attachments: Vec::new(),
                 story_agent_tools: None,
             };
-            let result = match fixture["action"].as_str().expect("action") {
+            let result = match action {
                 "send" => provider.start_message(&session, input).await,
-                "steer" => provider.steer_message(&session, input).await,
                 "interrupt" => provider.interrupt(&session).await,
-                _ => unreachable!(),
+                _ => unreachable!("unsupported action {action}"),
             };
             let error = result.expect_err("failure");
             assert_eq!(

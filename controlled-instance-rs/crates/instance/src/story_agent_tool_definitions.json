@@ -4528,7 +4528,7 @@
                 "type": "object",
                 "properties": {
                   "cooldownMs": {
-                    "description": "Minimum interval between accepted runs in milliseconds, up to 86400000.",
+              "description": "Minimum interval between automatically started runs in milliseconds, up to 86400000. Cooldown is inbound admission before whenBusy; it is not a wait timer.",
                     "type": "integer",
                     "minimum": 0,
                     "maximum": 86400000
@@ -4538,7 +4538,7 @@
                     "type": "integer",
                     "minimum": 1,
                     "maximum": 20,
-                    "description": "Maximum concurrent runs, 1-20. Default 1."
+              "description": "Deprecated compatibility field, 1-20. Default 1. It no longer affects execution or busy detection. Clients stop displaying and submitting it immediately; protocol retention ends no earlier than V+2 (v0.0.80) and requires a definition-hash migration."
                   },
                   "whenBusy": {
                     "default": "skip",
@@ -4548,7 +4548,7 @@
                       "queue",
                       "steer"
                     ],
-                    "description": "skip drops a run while the trigger concurrency limit is reached; queue preserves it for the next slot. steer sends the prompt into the receiving Session's active turn or starts a new turn if idle. steer still skips when all trigger execution slots are full and fails without queueing if the active provider cannot steer. Default skip."
+              "description": "Policy when the target AI Session is busy (status running or waiting). skip records a session-busy skip without consuming maxRuns or queueing; queue keeps one merged pending event on the trigger side and starts one new turn after the target and higher-priority user queue are idle, and never writes to the AI Session message queue; steer injects into the active turn when the provider truly supports steer, or starts a new turn when idle, and fails without queueing or fallback when steering is unsupported. Default skip."
                   }
                 },
                 "required": [
@@ -4698,7 +4698,7 @@
   },
   {
     "name": "set_session_trigger",
-    "description": "Create, apply, or patch an automation rule that sends a prompt back into the current AI Session when its source fires. Use a trigger when waiting for a long-running operation or when the wait time is not known in advance. Omit templateId and sessionTriggerId to create an inline temporary rule with name, source, and action. New inline script rules default to source.runWithInstance=true: start now and on later instance starts while active, and stop quietly with the instance. For a one-shot script set source.runWithInstance=false. A natural exit does not restart the script immediately. policy.whenBusy accepts skip, queue, or steer (default skip). Use steer to inject the prompt into the current turn if busy, or start a turn if idle. It respects cooldown and concurrency limits, skips when no execution slot is free, and fails without queueing if the active provider cannot steer. templateId applies a stored template and cannot be combined with inline fields. sessionTriggerId patches an existing rule; provide at least one editable field, and the target cannot change. target, providerSessionId, sessionId, instanceId, and clientRequestId are model-owned and rejected. The prompt is delivered as a user message and supports the placeholders documented on action.promptTemplate; make it idempotent and state whether the agent should reply or stay quiet. Source timing, path, payload, policy, and run-limit constraints are documented on the input fields. Tool-call retries are idempotent; an unchanged patch reports updated=false, and a settled temporary task is not recreated.",
+    "description": "Create, apply, or patch an automation rule that sends a prompt back into the current AI Session when its source fires. Use a trigger when waiting for a long-running operation or when the wait time is not known in advance. Omit templateId and sessionTriggerId to create an inline temporary rule with name, source, and action. New inline script rules default to source.runWithInstance=true: start now and on later instance starts while active, and stop quietly with the instance. For a one-shot script set source.runWithInstance=false. A natural exit does not restart the script immediately. policy.whenBusy is evaluated against the target AI Session (busy means running or waiting) and accepts skip, queue, or steer (default skip). skip records a session-busy skip without consuming maxRuns or queueing. queue keeps at most one merged pending event on the trigger side and starts one new turn after the target and higher-priority user queue are idle; it never writes to the AI Session queue. steer injects into the active turn when the provider truly supports steering or starts a turn when idle, and fails without queueing or fallback when steering is unsupported. templateId applies a stored template and cannot be combined with inline fields. sessionTriggerId patches an existing rule; provide at least one editable field, and the target cannot change. target, providerSessionId, sessionId, instanceId, and clientRequestId are model-owned and rejected. The prompt is delivered as a user message and supports the placeholders documented on action.promptTemplate; make it idempotent and state whether the agent should reply or stay quiet. Source timing, path, payload, policy, and run-limit constraints are documented on the input fields. Tool-call retries are idempotent; an unchanged patch reports updated=false, and a settled temporary task is not recreated.",
     "inputSchema": {
       "$schema": "http://json-schema.org/draft-07/schema#",
       "type": "object",
@@ -5029,11 +5029,11 @@
           "description": "Action prompt for the receiving Session."
         },
         "policy": {
-          "description": "Run gating and delivery policy. Use whenBusy=queue to preserve events when the trigger has no free execution slots.",
+          "description": "Run gating and delivery policy. whenBusy applies to the target AI Session: skip on a busy target, merge one pending event on the trigger side for queue, or steer into the active turn when truly supported.",
           "type": "object",
           "properties": {
             "cooldownMs": {
-              "description": "Minimum interval between accepted runs in milliseconds, up to 86400000.",
+              "description": "Minimum interval between automatically started runs in milliseconds, up to 86400000. Cooldown is inbound admission before whenBusy; it is not a wait timer.",
               "type": "integer",
               "minimum": 0,
               "maximum": 86400000
@@ -5042,7 +5042,7 @@
               "type": "integer",
               "minimum": 1,
               "maximum": 20,
-              "description": "Maximum concurrent runs, 1-20. Default 1."
+              "description": "Deprecated compatibility field, 1-20. Default 1. It no longer affects execution or busy detection. Clients stop displaying and submitting it immediately; protocol retention ends no earlier than V+2 (v0.0.80) and requires a definition-hash migration."
             },
             "whenBusy": {
               "type": "string",
@@ -5051,7 +5051,7 @@
                 "queue",
                 "steer"
               ],
-              "description": "skip drops a run while the trigger concurrency limit is reached; queue preserves it for the next slot. steer sends the prompt into the receiving Session's active turn or starts a new turn if idle. steer still skips when all trigger execution slots are full and fails without queueing if the active provider cannot steer. Default skip."
+              "description": "Policy when the target AI Session is busy (status running or waiting). skip records a session-busy skip without consuming maxRuns or queueing; queue keeps one merged pending event on the trigger side and starts one new turn after the target and higher-priority user queue are idle, and never writes to the AI Session message queue; steer injects into the active turn when the provider truly supports steer, or starts a new turn when idle, and fails without queueing or fallback when steering is unsupported. Default skip."
             }
           }
         },
@@ -5520,7 +5520,7 @@
                     "type": "object",
                     "properties": {
                       "cooldownMs": {
-                        "description": "Minimum interval between accepted runs in milliseconds, up to 86400000.",
+              "description": "Minimum interval between automatically started runs in milliseconds, up to 86400000. Cooldown is inbound admission before whenBusy; it is not a wait timer.",
                         "type": "integer",
                         "minimum": 0,
                         "maximum": 86400000
@@ -5530,7 +5530,7 @@
                         "type": "integer",
                         "minimum": 1,
                         "maximum": 20,
-                        "description": "Maximum concurrent runs, 1-20. Default 1."
+              "description": "Deprecated compatibility field, 1-20. Default 1. It no longer affects execution or busy detection. Clients stop displaying and submitting it immediately; protocol retention ends no earlier than V+2 (v0.0.80) and requires a definition-hash migration."
                       },
                       "whenBusy": {
                         "default": "skip",
@@ -5540,7 +5540,7 @@
                           "queue",
                           "steer"
                         ],
-                        "description": "skip drops a run while the trigger concurrency limit is reached; queue preserves it for the next slot. steer sends the prompt into the receiving Session's active turn or starts a new turn if idle. steer still skips when all trigger execution slots are full and fails without queueing if the active provider cannot steer. Default skip."
+              "description": "Policy when the target AI Session is busy (status running or waiting). skip records a session-busy skip without consuming maxRuns or queueing; queue keeps one merged pending event on the trigger side and starts one new turn after the target and higher-priority user queue are idle, and never writes to the AI Session message queue; steer injects into the active turn when the provider truly supports steer, or starts a new turn when idle, and fails without queueing or fallback when steering is unsupported. Default skip."
                       }
                     },
                     "required": [
@@ -6132,7 +6132,7 @@
                     "type": "object",
                     "properties": {
                       "cooldownMs": {
-                        "description": "Minimum interval between accepted runs in milliseconds, up to 86400000.",
+              "description": "Minimum interval between automatically started runs in milliseconds, up to 86400000. Cooldown is inbound admission before whenBusy; it is not a wait timer.",
                         "type": "integer",
                         "minimum": 0,
                         "maximum": 86400000
@@ -6142,7 +6142,7 @@
                         "type": "integer",
                         "minimum": 1,
                         "maximum": 20,
-                        "description": "Maximum concurrent runs, 1-20. Default 1."
+              "description": "Deprecated compatibility field, 1-20. Default 1. It no longer affects execution or busy detection. Clients stop displaying and submitting it immediately; protocol retention ends no earlier than V+2 (v0.0.80) and requires a definition-hash migration."
                       },
                       "whenBusy": {
                         "default": "skip",
@@ -6152,7 +6152,7 @@
                           "queue",
                           "steer"
                         ],
-                        "description": "skip drops a run while the trigger concurrency limit is reached; queue preserves it for the next slot. steer sends the prompt into the receiving Session's active turn or starts a new turn if idle. steer still skips when all trigger execution slots are full and fails without queueing if the active provider cannot steer. Default skip."
+              "description": "Policy when the target AI Session is busy (status running or waiting). skip records a session-busy skip without consuming maxRuns or queueing; queue keeps one merged pending event on the trigger side and starts one new turn after the target and higher-priority user queue are idle, and never writes to the AI Session message queue; steer injects into the active turn when the provider truly supports steer, or starts a new turn when idle, and fails without queueing or fallback when steering is unsupported. Default skip."
                       }
                     },
                     "required": [

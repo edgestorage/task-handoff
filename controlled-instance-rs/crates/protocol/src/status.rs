@@ -248,6 +248,10 @@ pub struct ModelRelayCapabilities {
 pub struct TriggerCapabilities {
     pub templates: bool,
     pub session_triggers: bool,
+    // Additive capability for target-session busy semantics, private pending
+    // merging, atomic dispatch, and deferWhileBusy manual acknowledgements.
+    // Missing fields deserialize as false so legacy instances stay explicit.
+    pub session_busy_policy: bool,
     pub max_runs: bool,
     pub expiry: bool,
     pub source_session: bool,

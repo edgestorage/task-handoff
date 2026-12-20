@@ -314,6 +314,7 @@ pub struct AppState {
     pub ai_session_timeline_item_deltas: Arc<AiSessionDeltaCoalescer>,
     stream_diagnostics: Arc<StreamDiagnostics>,
     ai_session_authority: Arc<Mutex<AiSessionAuthority>>,
+    ai_session_publish_lock: Arc<Mutex<()>>,
     pub node_agent_client: NodeAgentClient,
     pub story_tools: StoryToolService,
     pub instance_shell: InstanceShellRuntime,
@@ -1094,6 +1095,7 @@ impl AppState {
             ai_session_timeline_item_deltas,
             stream_diagnostics: Arc::new(StreamDiagnostics::default()),
             ai_session_authority,
+            ai_session_publish_lock: Arc::new(Mutex::new(())),
             node_agent_client,
             story_tools,
             instance_shell,
@@ -2540,11 +2542,18 @@ impl AppState {
             .flush_all(FlushReason::AuthoritativeEvent);
         self.ai_session_message_deltas
             .prune_messages(|id, message| self.is_active_ai_session_message(id, message, true));
+        let _publish = self
+            .ai_session_publish_lock
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         let mut authority = self
             .ai_session_authority
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let snapshot = self.ai_sessions_snapshot();
+        let (snapshot, authority_snapshot) = self
+            .ai_sessions
+            .bound_and_authority_snapshots(&self.running_app_session_ids());
+        let snapshot = self.without_agent_run_member_sessions(snapshot);
         let prepared = authority.prepare(snapshot.clone(), reason);
         if reason == "discovery-scan" {
             if prepared.is_some() {
@@ -2557,26 +2566,13 @@ impl AppState {
                     .fetch_add(1, Ordering::Relaxed);
             }
         }
-        let prepared = prepared?;
-        let removed_session_ids = if prepared.event_type == "ai-session.patch" {
-            prepared
-                .payload
-                .get("removed")
-                .and_then(Value::as_array)
-                .map(|removed| {
-                    removed
-                        .iter()
-                        .filter_map(Value::as_str)
-                        .map(str::to_string)
-                        .collect::<Vec<_>>()
-                })
-                .unwrap_or_default()
-        } else {
-            Vec::new()
-        };
+        let removed_session_ids = self.ai_sessions.take_removed_session_ids();
+        let event =
+            prepared.map(|prepared| self.events.publish(prepared.event_type, prepared.payload));
+        drop(authority);
         self.trigger_manager
-            .handle_ai_sessions_with_removals(&snapshot, &removed_session_ids);
-        Some(self.events.publish(prepared.event_type, prepared.payload))
+            .handle_ai_sessions_with_removals(&authority_snapshot, &removed_session_ids);
+        event
     }
 
     pub(crate) fn is_active_ai_session_message(
@@ -3319,6 +3315,7 @@ fn controlled_instance_capabilities(
     capabilities.features.triggers = controlled_instance_protocol::TriggerCapabilities {
         templates: true,
         session_triggers: true,
+        session_busy_policy: true,
         max_runs: true,
         expiry: true,
         source_session: true,

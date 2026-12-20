@@ -295,6 +295,7 @@ export function controlledInstanceCapabilities(
       triggers: {
         templates: true,
         sessionTriggers: true,
+        sessionBusyPolicy: true,
         maxRuns: true,
         expiry: true,
         sourceSession: true,
