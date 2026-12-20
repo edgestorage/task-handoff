@@ -89,9 +89,16 @@ test("AI session panel consumes the shared controller while retaining the detail
   assert.match(aiSessionPanel, /if \(!sessionListFloating.value\) composerEl.value\?\.focus\(\)/);
   assert.match(aiSessionPanelCss, /\.session-ai-sidebar-floating \{\s*position: absolute;/);
   assert.match(aiSessionPanel, /'list-collapsed': sessionListCollapsed/);
-  assert.match(aiSessionPanel, /v-if="!creationOnly && !detailOnly && !sessionListCollapsed"/);
-  assert.match(aiSessionPanel, /v-if="!creationOnly && !detailOnly && !aiSessionListController"[\s\S]*?class="session-ai-mobile-list-button"/);
-  assert.match(aiSessionPanel, /'has-detail-list-button': !creationOnly && !detailOnly && !aiSessionListController/);
+  assert.match(aiSessionPanel, /v-if="!creationOnly && !detailOnly && !sessionListCollapsed && !dockHistoryDetail"/);
+  assert.match(aiSessionPanel, /v-if="!dockList && !creationOnly && !detailOnly && !aiSessionListController"[\s\S]*?class="session-ai-mobile-list-button"/);
+  assert.match(aiSessionPanel, /'has-detail-list-button': !dockList && !creationOnly && !detailOnly && !aiSessionListController/);
   assert.match(aiSessionPanelCss, /\.session-ai-panel\.has-detail-list-button \.session-ai-detail-content > header/);
   assert.match(aiSessionPanelCss, /\.session-ai-workspace\.list-collapsed \{\s*grid-template-columns: minmax\(0, 1fr\);/);
+});
+
+test("App drawer reuses the home sidebar without mounting a second conversation or marking it read", () => {
+  assert.match(workbench, /<Sheet v-model:open="homeDock\.drawerOpen\.value">[\s\S]*?<AiSessionPanel\s+:key="homeAppKey"\s+dock-list[\s\S]*?@create-dock-session="createHomeDockSession"\s+@select-ai-session="selectHomeDrawerSession"/);
+  assert.match(aiSessionPanel, /const selectedSession = computed\(\(\) => props\.dockList \? undefined : props\.selectedAiSession/);
+  assert.match(aiSessionPanel, /if \(props\.dockList\) \{\s*emit\("createDockSession", \{ storyId, cwdFolderId, agent \}\);\s*return;/);
+  assert.match(aiSessionPanel, /historyMode && \(!dockList \|\| dockHistoryDetail\)/);
 });

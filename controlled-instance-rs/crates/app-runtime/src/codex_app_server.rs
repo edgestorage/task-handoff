@@ -27,8 +27,8 @@ use crate::{command_invocation::CommandInvocation, AppRuntimeError};
 pub const CODEX_APP_SERVER_READY_TIMEOUT: Duration = Duration::from_secs(15);
 const CODEX_APP_SERVER_MAX_MESSAGE_BYTES: usize = 256 * 1024 * 1024;
 
-fn codex_app_server_websocket_config(
-) -> tokio_tungstenite::tungstenite::protocol::WebSocketConfig {
+fn codex_app_server_websocket_config() -> tokio_tungstenite::tungstenite::protocol::WebSocketConfig
+{
     tokio_tungstenite::tungstenite::protocol::WebSocketConfig::default()
         .max_message_size(Some(CODEX_APP_SERVER_MAX_MESSAGE_BYTES))
         .max_frame_size(Some(CODEX_APP_SERVER_MAX_MESSAGE_BYTES))
@@ -395,8 +395,8 @@ impl UpstreamSocket {
                         stream,
                         Some(codex_app_server_websocket_config()),
                     )
-                        .await
-                        .map_err(|error| error.to_string())?;
+                    .await
+                    .map_err(|error| error.to_string())?;
                     Ok(Self::Unix(socket))
                 }
                 #[cfg(not(unix))]
@@ -436,8 +436,8 @@ impl UpstreamSocket {
                     Some(codex_app_server_websocket_config()),
                     false,
                 )
-                    .await
-                    .map_err(|error| error.to_string())?;
+                .await
+                .map_err(|error| error.to_string())?;
                 Ok(Self::Tcp(socket))
             }
         }
@@ -562,8 +562,8 @@ async fn relay_connection(
         stream,
         Some(codex_app_server_websocket_config()),
     )
-        .await
-        .map_err(|error| format!("Codex proxy websocket accept failed: {error}"))?;
+    .await
+    .map_err(|error| format!("Codex proxy websocket accept failed: {error}"))?;
     let mut upstream = UpstreamSocket::connect(&upstream).await?;
     let mut client = client;
     let mut pending: HashMap<String, PendingBindingRequest> = HashMap::new();

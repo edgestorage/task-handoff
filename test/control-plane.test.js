@@ -762,6 +762,7 @@ test("app inventory protocol ignores unknown fields and discards stored legacy a
       sourceSession: false,
       messageEvents: false,
       script: false,
+      scriptRuntime: false,
       templatePropagation: false,
       crossInstance: false,
       revisionedEvents: false,

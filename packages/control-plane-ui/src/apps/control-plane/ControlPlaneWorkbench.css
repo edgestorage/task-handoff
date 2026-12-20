@@ -424,22 +424,6 @@
   transform: translate(3px, -50%);
 }
 
-.standalone-instance-detail .control-plane-instance-node-name {
-  flex: 0 0 auto;
-  max-width: none;
-  overflow: visible;
-  color: var(--text-subtle);
-  text-overflow: clip;
-}
-
-.main-window-compact .control-plane-instance-node-name {
-  flex: 0 0 auto;
-  max-width: none;
-  overflow: visible;
-  color: var(--text-subtle);
-  text-overflow: clip;
-}
-
 .standalone-instance-detail .control-plane-instance-switcher:hover .control-plane-instance-switcher-chevron,
 .standalone-instance-detail .control-plane-instance-switcher:focus-visible .control-plane-instance-switcher-chevron,
 .standalone-instance-detail .control-plane-instance-switcher[data-state="open"] .control-plane-instance-switcher-chevron {
@@ -645,18 +629,6 @@
 
 .control-plane-instance-switcher-title > strong {
   flex: 0 0 auto;
-}
-
-.control-plane-instance-node-name {
-  flex: 1 1 0;
-  min-width: 0;
-  overflow: hidden;
-  color: var(--text-muted);
-  font-size: 12px;
-  font-weight: 600;
-  line-height: 1.2;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .control-plane-instance-switcher-chevron {
@@ -1604,10 +1576,6 @@
 
   .topbar-left {
     flex: 0 1 auto;
-  }
-
-  .control-plane-instance-node-name {
-    display: none;
   }
 
   .control-plane-workbench {

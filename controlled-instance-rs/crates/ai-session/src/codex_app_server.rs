@@ -42,8 +42,8 @@ use tokio::{
 const DEFAULT_REQUEST_TIMEOUT_MS: u64 = 15_000;
 const CODEX_APP_SERVER_MAX_MESSAGE_BYTES: usize = 256 * 1024 * 1024;
 
-fn codex_app_server_websocket_config(
-) -> tokio_tungstenite::tungstenite::protocol::WebSocketConfig {
+fn codex_app_server_websocket_config() -> tokio_tungstenite::tungstenite::protocol::WebSocketConfig
+{
     tokio_tungstenite::tungstenite::protocol::WebSocketConfig::default()
         .max_message_size(Some(CODEX_APP_SERVER_MAX_MESSAGE_BYTES))
         .max_frame_size(Some(CODEX_APP_SERVER_MAX_MESSAGE_BYTES))
@@ -1326,17 +1326,17 @@ impl CodexAppServerClient {
             stream,
             Some(codex_app_server_websocket_config()),
         )
-            .await
-            .map_err(|error| {
-                ProviderError::new(
-                    "AI_SESSION_PROVIDER_UNAVAILABLE",
-                    format!(
-                        "Codex app-server Unix socket websocket handshake failed at {}: {error}",
-                        socket_path.display()
-                    ),
-                    503,
-                )
-            })?;
+        .await
+        .map_err(|error| {
+            ProviderError::new(
+                "AI_SESSION_PROVIDER_UNAVAILABLE",
+                format!(
+                    "Codex app-server Unix socket websocket handshake failed at {}: {error}",
+                    socket_path.display()
+                ),
+                503,
+            )
+        })?;
         self.install_websocket_connection(generation, socket).await;
         Ok(())
     }
@@ -1384,16 +1384,14 @@ impl CodexAppServerClient {
             Some(codex_app_server_websocket_config()),
             false,
         )
-            .await
-            .map_err(|error| {
-                ProviderError::new(
-                    "AI_SESSION_PROVIDER_UNAVAILABLE",
-                    format!(
-                        "Codex app-server websocket could not be connected at {endpoint}: {error}"
-                    ),
-                    503,
-                )
-            })?;
+        .await
+        .map_err(|error| {
+            ProviderError::new(
+                "AI_SESSION_PROVIDER_UNAVAILABLE",
+                format!("Codex app-server websocket could not be connected at {endpoint}: {error}"),
+                503,
+            )
+        })?;
         self.install_websocket_connection(generation, socket).await;
         Ok(())
     }
@@ -2107,9 +2105,7 @@ impl CodexAppServerClient {
         let Some(mut turns) = self
             .list_thread_turns(&snapshot.provider_session_id)
             .await
-            .map_err(|error| {
-                ProviderError::bad_gateway("AI_SESSION_RPC_FAILED", error.message)
-            })?
+            .map_err(|error| ProviderError::bad_gateway("AI_SESSION_RPC_FAILED", error.message))?
         else {
             return Ok(None);
         };
@@ -2420,8 +2416,7 @@ impl CodexAppServerClient {
                 // generation is replaced, but subscriptions belong to the
                 // connection that resumed or started the thread. Resume again
                 // to attach this connection instead of trusting the loaded list.
-                let exclude_turns = self.supports_paginated_timeline()
-                    || options.exclude_turns;
+                let exclude_turns = self.supports_paginated_timeline() || options.exclude_turns;
                 let snapshot = self
                     .resume_request(provider_session_id, &options, exclude_turns)
                     .await?;
@@ -7134,12 +7129,7 @@ mod tests {
         let responder = tokio::spawn(async move {
             let loaded: Value = serde_json::from_str(&written.recv().await.unwrap()).unwrap();
             assert_eq!(loaded["method"], "thread/loaded/list");
-            respond_to_rpc(
-                &server,
-                &loaded,
-                Ok(json!({"data": ["thread-loaded"]})),
-            )
-            .await;
+            respond_to_rpc(&server, &loaded, Ok(json!({"data": ["thread-loaded"]}))).await;
             let resume: Value = serde_json::from_str(&written.recv().await.unwrap()).unwrap();
             assert_eq!(resume["method"], "thread/resume");
             assert_eq!(resume["params"]["threadId"], "thread-loaded");

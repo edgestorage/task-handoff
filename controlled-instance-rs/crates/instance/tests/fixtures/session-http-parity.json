@@ -1118,7 +1118,7 @@
                     "status": "running",
                     "phase": "thinking",
                     "activeTurnId": "turn-steer-active",
-                    "userPrompt": "Steer this into the turn",
+                    "userPrompt": "Initial steer target Steer this into the turn",
                     "unread": false,
                     "queue": {
                       "revision": 2,

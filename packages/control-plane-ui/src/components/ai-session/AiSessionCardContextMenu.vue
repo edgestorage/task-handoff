@@ -1,32 +1,35 @@
 <template>
   <ContextMenuContent class="ai-session-context-menu" :collision-padding="8">
-    <ContextMenuSub v-if="showTriggerActions">
-      <ContextMenuSubTrigger class="ai-session-context-menu-item">
-        <Zap />
-        <span>{{ boundTriggerCount ? t("sessions.actions.triggersBound", { count: boundTriggerCount }) : t("sessions.actions.addTrigger") }}</span>
+    <ContextMenuItem v-if="canMarkUnread && !isUnread" class="ai-session-context-menu-item" :disabled="isMarkingUnread" @select="$emit('markUnread')">
+      <Mail />
+      <span>{{ t("sessions.actions.markUnread") }}</span>
+    </ContextMenuItem>
+    <ContextMenuItem v-if="canPin" class="ai-session-context-menu-item" :disabled="pinning" @select="togglePin">
+      <Pin />
+      <span>{{ isPinned ? t("sessions.actions.unpin") : t("sessions.actions.pin") }}</span>
+    </ContextMenuItem>
+    <ContextMenuItem v-if="canRename" class="ai-session-context-menu-item" @select="$emit('renameSession')">
+      <Pencil />
+      <span>{{ t("sessions.actions.rename") }}</span>
+    </ContextMenuItem>
+    <ContextMenuSub v-if="canFork">
+      <ContextMenuSubTrigger class="ai-session-context-menu-item" :disabled="isForking">
+        <Split />
+        <span>{{ isForking ? t("sessions.actions.forking") : t("sessions.actions.fork") }}</span>
       </ContextMenuSubTrigger>
-      <ContextMenuSubContent class="ai-session-context-menu ai-session-context-trigger-menu">
-        <ContextMenuItem v-if="!triggerTemplates.length" class="ai-session-context-menu-item muted" disabled>
-          {{ t("sessions.actions.noTriggers") }}
-        </ContextMenuItem>
-        <ContextMenuItem
-          v-for="trigger in triggerTemplates"
-          v-else
-          :key="trigger.templateId"
-          class="ai-session-context-trigger-item"
-          :disabled="isTriggerBusy(trigger.definitionHash)"
-          @select="$emit('toggleTrigger', trigger.definitionHash)"
-        >
-          <Check v-if="isTriggerBound(trigger.definitionHash)" />
-          <Zap v-else />
-          <span>
-            <strong>{{ trigger.name }}</strong>
-            <small>{{ trigger.source.type }} · {{ shortHash(trigger.definitionHash) }}</small>
-          </span>
-          <small>{{ isTriggerBound(trigger.definitionHash) ? t("sessions.actions.remove") : t("sessions.actions.add") }}</small>
-        </ContextMenuItem>
+      <ContextMenuSubContent class="ai-session-context-menu">
+        <ContextMenuItem class="ai-session-context-menu-item" @select="$emit('forkSession', 'current')">{{ t("sessions.actions.forkCurrent") }}</ContextMenuItem>
+        <ContextMenuItem class="ai-session-context-menu-item" @select="$emit('forkSession', 'managed-worktree')">{{ t("sessions.actions.forkWorktree") }}</ContextMenuItem>
       </ContextMenuSubContent>
     </ContextMenuSub>
+    <ContextMenuItem v-if="canOpenTerminal" class="ai-session-context-menu-item" :disabled="isOpeningTerminal" @select="$emit('openTerminal')">
+      <SquareTerminal />
+      <span>{{ t("sessions.actions.openTerminal") }}</span>
+    </ContextMenuItem>
+    <ContextMenuItem v-if="canOpenApp" class="ai-session-context-menu-item" @select="$emit('openApp')">
+      <ExternalLink />
+      <span>{{ t("sessions.actions.openApp") }}</span>
+    </ContextMenuItem>
     <ContextMenuSub v-if="storyTarget" @update:open="onStoryMenuOpen">
       <ContextMenuSubTrigger class="ai-session-context-menu-item" :disabled="storyMenuBusy">
         <BookOpen />
@@ -60,26 +63,6 @@
         </template>
       </ContextMenuSubContent>
     </ContextMenuSub>
-    <ContextMenuItem v-if="canMarkUnread && !isUnread" class="ai-session-context-menu-item" :disabled="isMarkingUnread" @select="$emit('markUnread')">
-      <Mail />
-      <span>{{ t("sessions.actions.markUnread") }}</span>
-    </ContextMenuItem>
-    <ContextMenuItem v-if="canPin" class="ai-session-context-menu-item" :disabled="pinning" @select="togglePin">
-      <Pin />
-      <span>{{ isPinned ? t("sessions.actions.unpin") : t("sessions.actions.pin") }}</span>
-    </ContextMenuItem>
-    <ContextMenuItem v-if="canOpenApp" class="ai-session-context-menu-item" @select="$emit('openApp')">
-      <ExternalLink />
-      <span>{{ t("sessions.actions.openApp") }}</span>
-    </ContextMenuItem>
-    <ContextMenuItem v-if="canOpenTerminal" class="ai-session-context-menu-item" :disabled="isOpeningTerminal" @select="$emit('openTerminal')">
-      <SquareTerminal />
-      <span>{{ t("sessions.actions.openTerminal") }}</span>
-    </ContextMenuItem>
-    <ContextMenuItem v-if="canRename" class="ai-session-context-menu-item" @select="$emit('renameSession')">
-      <Pencil />
-      <span>{{ t("sessions.actions.rename") }}</span>
-    </ContextMenuItem>
     <ContextMenuSub>
       <ContextMenuSubTrigger class="ai-session-context-menu-item">
         <Copy />
@@ -100,14 +83,31 @@
         </ContextMenuItem>
       </ContextMenuSubContent>
     </ContextMenuSub>
-    <ContextMenuSub v-if="canFork">
-      <ContextMenuSubTrigger class="ai-session-context-menu-item" :disabled="isForking">
-        <Split />
-        <span>{{ isForking ? t("sessions.actions.forking") : t("sessions.actions.fork") }}</span>
+    <ContextMenuSub v-if="showTriggerActions">
+      <ContextMenuSubTrigger class="ai-session-context-menu-item">
+        <Zap />
+        <span>{{ boundTriggerCount ? t("sessions.actions.triggersBound", { count: boundTriggerCount }) : t("sessions.actions.addTrigger") }}</span>
       </ContextMenuSubTrigger>
-      <ContextMenuSubContent class="ai-session-context-menu">
-        <ContextMenuItem class="ai-session-context-menu-item" @select="$emit('forkSession', 'current')">{{ t("sessions.actions.forkCurrent") }}</ContextMenuItem>
-        <ContextMenuItem class="ai-session-context-menu-item" @select="$emit('forkSession', 'managed-worktree')">{{ t("sessions.actions.forkWorktree") }}</ContextMenuItem>
+      <ContextMenuSubContent class="ai-session-context-menu ai-session-context-trigger-menu">
+        <ContextMenuItem v-if="!triggerTemplates.length" class="ai-session-context-menu-item muted" disabled>
+          {{ t("sessions.actions.noTriggers") }}
+        </ContextMenuItem>
+        <ContextMenuItem
+          v-for="trigger in triggerTemplates"
+          v-else
+          :key="trigger.templateId"
+          class="ai-session-context-trigger-item"
+          :disabled="isTriggerBusy(trigger.definitionHash)"
+          @select="$emit('toggleTrigger', trigger.definitionHash)"
+        >
+          <Check v-if="isTriggerBound(trigger.definitionHash)" />
+          <Zap v-else />
+          <span>
+            <strong>{{ trigger.name }}</strong>
+            <small>{{ trigger.source.type }} · {{ shortHash(trigger.definitionHash) }}</small>
+          </span>
+          <small>{{ isTriggerBound(trigger.definitionHash) ? t("sessions.actions.remove") : t("sessions.actions.add") }}</small>
+        </ContextMenuItem>
       </ContextMenuSubContent>
     </ContextMenuSub>
     <template v-if="colorTarget && canEditColors">

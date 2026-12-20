@@ -15,6 +15,7 @@ export function homeAppDockKey(owner: string, instanceId: string, tab: SessionTa
 }
 
 const prefix = "task-handoff:home-app-dock:";
+export type HomeDockCreation = { storyId?: string; cwdFolderId?: string; agent?: string };
 
 export function useHomeAppDock(input: {
   key: () => string | undefined;
@@ -24,6 +25,8 @@ export function useHomeAppDock(input: {
 }) {
   const drawerOpen = ref(false);
   const choices = shallowReactive(new Map<string, string>());
+  const drafts = shallowReactive(new Map<string, HomeDockCreation>());
+  const creation = computed(() => drafts.get(input.key() || ""));
   const creating = shallowReactive(new Map<string, { superseded: boolean }>());
   const sessions = computed(() => input.sessions().filter((session) => !isAiSessionSideChat(session)));
   const sessionId = computed(() => {
@@ -65,11 +68,13 @@ export function useHomeAppDock(input: {
     }
   }
 
-  function select(id = "") {
+  function select(id = "", defaults?: HomeDockCreation) {
     const key = input.key();
     if (!key || (id && !sessions.value.some((session) => session.id === id))) return;
     const request = creating.get(key);
     if (request) request.superseded = true;
+    if (!id && defaults) drafts.set(key, defaults);
+    else drafts.delete(key);
     remember(key, id);
     drawerOpen.value = false;
   }
@@ -85,10 +90,13 @@ export function useHomeAppDock(input: {
       creating.delete(key);
       if (!id || request.superseded) return;
       restore(key);
-      if (choices.get(key) === previous) remember(key, id);
+      if (choices.get(key) === previous) {
+        drafts.delete(key);
+        remember(key, id);
+      }
     };
   }
 
   const pending = computed(() => creating.has(input.key() || ""));
-  return { drawerOpen, sessions, sessionId, select, beginCreation, pending, onStorage };
+  return { drawerOpen, sessions, sessionId, creation, select, beginCreation, pending, onStorage };
 }

@@ -15,6 +15,23 @@ function fixture(shared = new Map()) {
   return { key, sessions, dock };
 }
 
+test("Story and folder creation defaults stay on their own App and reset on ordinary creation", () => {
+  const { key, dock } = fixture();
+  const defaults = { storyId: "story-a", cwdFolderId: "folder", agent: "agent" };
+  dock.select("", defaults);
+  assert.deepEqual(dock.creation.value, defaults);
+  key.value = "app-b";
+  assert.equal(dock.creation.value, undefined);
+  key.value = "app-a";
+  assert.deepEqual(dock.creation.value, defaults);
+  dock.select("", {});
+  assert.equal(dock.creation.value.storyId, undefined);
+  dock.select("", defaults);
+  dock.beginCreation()("other");
+  assert.equal(dock.creation.value, undefined);
+  assert.equal(dock.sessionId.value, "other");
+});
+
 test("App preferences follow browser pages rather than slots, scoped by owner and instance", () => {
   const page = (slot, pageKey) => ({ kind: "embedded-browser", key: slot, source: { pageKey } });
   const key = (tab) => homeAppDockKey("owner", "instance", tab);

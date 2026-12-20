@@ -52,10 +52,19 @@ test("an AI session can be marked unread again without being cleared by its open
   assert.match(queries, /sharedAiSessionsApi\.markUnread\(instanceId, sessionId\)/);
   assert.match(menu, /v-if="canMarkUnread && !isUnread"[\s\S]*@select="\$emit\('markUnread'\)"/);
   assert.match(menu, /sessions\.actions\.markUnread/);
-  const storyMenuIndex = menu.indexOf('@update:open="onStoryMenuOpen"');
-  const markUnreadIndex = menu.indexOf('v-if="canMarkUnread && !isUnread"');
-  const openAppIndex = menu.indexOf('v-if="canOpenApp"');
-  assert.ok(storyMenuIndex < markUnreadIndex && markUnreadIndex < openAppIndex);
+  const menuIndexes = [
+    'v-if="canMarkUnread && !isUnread"',
+    'v-if="canPin"',
+    'v-if="canRename"',
+    'v-if="canFork"',
+    'v-if="canOpenTerminal"',
+    'v-if="canOpenApp"',
+    'v-if="storyTarget"',
+    'sessions.actions.copy"',
+    'v-if="showTriggerActions"',
+  ].map((marker) => menu.indexOf(marker));
+  assert.ok(menuIndexes.every((index) => index >= 0));
+  assert.ok(menuIndexes.every((index, position) => position === 0 || menuIndexes[position - 1] < index));
   assert.match(story, /:is-unread="entry\.session\.unread"[\s\S]*@mark-unread="markSessionUnread\(entry\)"/);
   assert.match(card, /:is-unread="card\.session\.unread"[\s\S]*@mark-unread="\$emit\('markUnread', card\)"/);
   assert.match(panel, /:is-unread="session\.unread"[\s\S]*@mark-unread="markSessionUnread\(session\)"/);

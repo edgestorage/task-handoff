@@ -83,14 +83,31 @@ test("standalone titlebar is a shared shell with only a close window control", (
   assert.match(workbench, /<template v-if="!compactShellMode">[\s\S]*?<header class="control-plane-topbar"[\s\S]*?<\/template>\s*<SimpleWindowTitlebar\s+v-else/);
 });
 
+test("compact menu places all enabled views in one keyboard-accessible tab row", () => {
+  assert.match(titlebar, /const viewMenuStyle = computed\(\(\) => \(\{ "--simple-window-view-menu-width": `\$\{props\.views\.length \* 47 \+ 16\}px` \}\)\);/);
+  assert.match(titlebar, /width: min\(var\(--simple-window-view-menu-width, 204px\), var\(--reka-dropdown-menu-content-available-width, 100vw\)\);/);
+  assert.doesNotMatch(titlebar, /var\(--view-count\) \* 47px/);
+  const segments = titlebar.slice(titlebar.indexOf('<DropdownMenuGroup class="simple-window-view-segments"'), titlebar.indexOf("</DropdownMenuGroup>"));
+  assert.match(segments, /v-for="option in views"[\s\S]*?:aria-current="!settingsActive && option\.value === currentView/);
+  assert.match(segments, /@keydown\.left[\s\S]*?previousElementSibling[\s\S]*?@keydown\.right[\s\S]*?nextElementSibling/);
+  assert.match(segments, /@select="selectViewFromMenu\(option\.value\)"/);
+  assert.match(titlebar, /\.simple-window-view-segments\) \{[^}]*grid-auto-flow: column;[^}]*grid-auto-columns: minmax\(0, 1fr\);[^}]*column-gap: 4px;[^}]*margin: 0;[^}]*background: transparent;/);
+  assert.match(titlebar, /\.simple-window-view-segments \.simple-window-view-segment\) \{[^}]*min-height: 44px;[^}]*padding: 5px 2px 4px;/);
+  assert.match(titlebar, /\.simple-window-view-segment\[data-highlighted\]\) \{[^}]*background: var\(--surface-hover\);/);
+  assert.match(titlebar, /\.simple-window-view-segment\[aria-current\]\) \{[^}]*background: var\(--surface-active\);[^}]*color: var\(--text-strong\);/);
+  assert.doesNotMatch(titlebar, /simple-window-view-segment\[aria-current\]::after/);
+  assert.match(titlebar, /<ScrollArea class="simple-window-view-menu-inner"[^>]*:horizontal="false"/);
+  assert.match(titlebar, /data-task-handoff-scroll-viewport[^}]*--reka-dropdown-menu-content-available-height[^}]*padding: 4px;/);
+});
+
 test("standalone view menu exposes settings and the update center from the home titlebar", () => {
   assert.match(titlebar, /:data-update-visible="updateVisible \? 'true' : undefined"/);
   assert.match(titlebar, /<span v-if="updateVisible" class="simple-window-view-update-dot" aria-hidden="true" \/>/);
-  assert.match(titlebar, /<DropdownMenuSeparator class="simple-window-view-menu-separator" \/>[\s\S]*?@select="openSettingsFromMenu"[\s\S]*?<Settings :size="15"/);
+  assert.match(titlebar, /<\/DropdownMenuGroup>\s*<DropdownMenuSeparator \/>\s*<DropdownMenuItem[\s\S]*?:aria-current="settingsActive \? 'true' : undefined"[\s\S]*?@select="openSettingsFromMenu"[\s\S]*?<Settings :size="15"/);
   assert.match(titlebar, /v-if="updateVisible"[\s\S]*?@select="openUpdateCenterFromMenu"[\s\S]*?<Download :size="15"/);
   assert.match(titlebar, /v-if="updateVisible"[\s\S]*?t\("navigation\.updateAvailable"\)[\s\S]*?simple-window-view-menu-update-dot/);
   assert.match(titlebar, /@select="openUpdateCenterFromMenu"[\s\S]*?<span class="simple-window-view-menu-update-dot" aria-hidden="true" \/>/);
-  assert.match(titlebar, /\.simple-window-view-menu-update-dot \{[\s\S]*?margin-left: auto;[\s\S]*?background: var\(--brand-accent\);/);
+  assert.match(titlebar, /\.simple-window-view-menu-update-dot \{[\s\S]*?margin-left: auto;[\s\S]*?background: var\(--text-muted\);/);
   assert.match(titlebar, /function openSettingsFromMenu\(\)[\s\S]*?emit\("openSettings"\)/);
   assert.match(titlebar, /function openUpdateCenterFromMenu\(\)[\s\S]*?emit\("openUpdateCenter"\)/);
   assert.match(workbench, /:settings-active="settingsMode"[\s\S]*?:update-visible="updateIndicatorVisible"[\s\S]*?@open-settings="openSettings"[\s\S]*?@open-update-center="openSimpleWindowUpdateCenter"/);
@@ -102,7 +119,9 @@ test("standalone view menu exposes settings and the update center from the home 
 test("standalone view menu exposes help and signed-in account actions", () => {
   assert.match(titlebar, /<DropdownMenuSub>[\s\S]*?<CircleHelp[\s\S]*?navigation\.help[\s\S]*?<DropdownMenuSubContent class="simple-window-view-help-menu"/);
   assert.match(titlebar, /@select="openHelpLink\(PRODUCT_WEBSITE_URL\)"[\s\S]*?@select="openHelpLink\(productDocsUrl\)"[\s\S]*?@select="openHelpLink\(PRODUCT_REPOSITORY_URL\)"/);
-  assert.match(titlebar, /<template v-if="authEnabled">[\s\S]*?navigation\.signedInAs[\s\S]*?openAccountSecurityFromMenu[\s\S]*?signOutFromMenu/);
+  const account = titlebar.match(/<DropdownMenuGroup v-if="authEnabled"[\s\S]*?<\/DropdownMenuGroup>/)?.[0] ?? "";
+  assert.match(account, /navigation\.signedInAs[\s\S]*?@select="openAccountSecurityFromMenu"[\s\S]*?userInitial[\s\S]*?\{\{ userLabel \}\}[\s\S]*?settings\.account\.navigation/);
+  assert.match(account, /:disabled="signingOut"[\s\S]*?@select="signOutFromMenu"[\s\S]*?signingOut \? t\("auth.signingOut"\) : t\("auth.signOut"\)/);
   assert.match(titlebar, /function openHelpLink\(url: string\)[\s\S]*?emit\("openHelpLink", url\)/);
   assert.match(titlebar, /function openAccountSecurityFromMenu\(\)[\s\S]*?emit\("openAccountSecurity"\)/);
   assert.match(titlebar, /function signOutFromMenu\(\)[\s\S]*?emit\("signOut"\)/);

@@ -184,8 +184,14 @@
                   <Container v-else-if="topbarRuntimeType === 'docker'" :size="14" />
                   <Boxes v-else :size="14" />
                 </span>
-                <strong>{{ topbarTitle }}</strong>
-                <small v-if="topbarNodeName" class="control-plane-instance-node-name" :title="topbarNodeName">· {{ topbarNodeName }}</small>
+                <TooltipProvider :delay-duration="120">
+                  <Tooltip :disabled="!topbarNodeName || instanceSwitcherOpen">
+                    <TooltipTrigger as-child>
+                      <strong>{{ topbarTitle }}</strong>
+                    </TooltipTrigger>
+                    <TooltipContent side="bottom" :side-offset="8">{{ topbarNodeName }}</TooltipContent>
+                  </Tooltip>
+                </TooltipProvider>
                 <ChevronDown class="control-plane-instance-switcher-chevron" :size="16" aria-hidden="true" />
               </span>
               </button>
@@ -557,8 +563,14 @@
                   <Container v-else-if="topbarRuntimeType === 'docker'" :size="14" />
                   <Boxes v-else :size="14" />
                 </span>
-                <strong>{{ topbarTitle }}</strong>
-                <small v-if="topbarNodeName" class="control-plane-instance-node-name" :title="topbarNodeName">· {{ topbarNodeName }}</small>
+                <TooltipProvider :delay-duration="120">
+                  <Tooltip :disabled="!topbarNodeName || instanceSwitcherOpen">
+                    <TooltipTrigger as-child>
+                      <strong>{{ topbarTitle }}</strong>
+                    </TooltipTrigger>
+                    <TooltipContent side="bottom" :side-offset="8">{{ topbarNodeName }}</TooltipContent>
+                  </Tooltip>
+                </TooltipProvider>
                 <ChevronDown class="control-plane-instance-switcher-chevron" :size="16" aria-hidden="true" />
               </span>
               </button>
@@ -1084,13 +1096,41 @@
         />
       </AiSessionListScope>
       <template v-if="homeAppKey && activeInstanceWithAiSessions && activeSession">
-        <HomeAppSessionDrawer
-          v-model:open="homeDock.drawerOpen.value"
-          :top="workbenchTop"
-          :sessions="homeDock.sessions.value"
-          :session-id="homeDock.sessionId.value"
-          @select="selectHomeDockSession"
-        />
+        <Sheet v-model:open="homeDock.drawerOpen.value">
+          <SheetContent
+            side="left"
+            class="h-auto w-fit overflow-hidden p-0 sm:max-w-none"
+            overlay-class="bg-black/10"
+            :style="{ top: `${workbenchTop}px` }"
+            :overlay-style="{ top: `${workbenchTop}px` }"
+            :show-close="false"
+          >
+            <SheetTitle class="sr-only">{{ t('sessions.panel.sessionList') }}</SheetTitle>
+            <SheetDescription class="sr-only">{{ t('sessions.panel.sessionListDescription') }}</SheetDescription>
+            <AiSessionPanel
+              :key="homeAppKey"
+              dock-list
+              :active-session="activeSession"
+              :instance="activeInstanceWithAiSessions"
+              :selected-ai-session="() => homeDock.sessions.value.find((session) => session.id === homeDock.sessionId.value)"
+              :launchable-apps="launchableApps"
+              :launching-app="launchingApp"
+              :node-local-folders="activeNodeLocalFolders"
+              :choose-project-folder="activeProjectFolderChooser"
+              :can-interact-remote-desktop="canInteractRemoteDesktop"
+              @create-dock-session="createHomeDockSession"
+              @select-ai-session="selectHomeDrawerSession"
+              @launch-app="launchSelectedApp"
+              @open-ai-session-app="openAiSessionApp"
+              @open-app-session="focusAppSessionById"
+              @open-browser="openComposerBrowser"
+              @open-browser-target="openBrowserTarget"
+              @open-th-mini-app="openThMiniAppFromSettings"
+              @open-repository-workspace="openRepositoryWorkspace"
+              @open-settings="openInstanceSettings"
+            />
+          </SheetContent>
+        </Sheet>
         <AiSessionBoardView
           ref="homeDockView"
           :key="JSON.stringify([homeAppKey, homeDock.sessionId.value])"
@@ -1115,9 +1155,13 @@
         >
           <template #creation="{ expanded, expand, focusHeader }">
             <AiSessionPanel
+              :key="homeDock.creation.value?.storyId || ''"
               creation-only
               creation-embedded
               :creation-dock="{ key: homeAppKey, expanded, expand, mention: homeDockMention, begin: beginHomeDockCreation }"
+              :creation-story-id="homeDock.creation.value?.storyId"
+              :creation-initial-agent="homeDock.creation.value?.agent"
+              :creation-initial-cwd-folder-id="homeDock.creation.value?.cwdFolderId"
               :creation-initial-cwd="homeDockMention?.kind === 'terminal' ? homeDockMention.cwd : undefined"
               :creation-submitting="homeDock.pending.value"
               :active-session="activeSession"
@@ -1295,8 +1339,8 @@ import { isFeatureEnabled } from "../../lib/featureFlags";
 import { PRODUCT_REPOSITORY_URL, PRODUCT_WEBSITE_URL, productDocsUrl as productDocsUrlForLocale } from "../../lib/productLinks";
 import { createBrowserUuid } from "../../lib/random-id";
 import AiSessionBoardView from "./ai-board/AiSessionBoardView.vue";
-import HomeAppSessionDrawer from "./ai-board/HomeAppSessionDrawer.vue";
-import { homeAppDockKey, useHomeAppDock } from "./ai-board/useHomeAppDock";
+import { Sheet, SheetContent, SheetDescription, SheetTitle } from "../../components/ui/sheet";
+import { homeAppDockKey, useHomeAppDock, type HomeDockCreation } from "./ai-board/useHomeAppDock";
 import AiSessionPanel from "./instance-detail/AiSessionPanel.vue";
 import ActionInbox from "./action-inbox/ActionInbox.vue";
 import type { Item as ActionInboxItem } from "./action-inbox/ActionInbox.vue";
@@ -3023,7 +3067,15 @@ const homeDockMention = computed(() => {
   }
   return terminalTabMentionCandidate(instanceId, tab);
 });
-function selectHomeDockSession(sessionId?: string) {
+function selectHomeDrawerSession(instanceId: string, sessionId: string) {
+  if (instanceId === activeInstanceWithAiSessions.value?.id) selectHomeDockSession(sessionId);
+  else void selectAiSessionTarget(instanceId, sessionId);
+}
+function createHomeDockSession(defaults: HomeDockCreation) {
+  homeDock.select("", defaults);
+  void nextTick(() => homeDockView.value?.expandDock());
+}
+function selectHomeDockSession(sessionId: string) {
   homeDock.select(sessionId);
   void nextTick(() => homeDockView.value?.expandDock());
 }

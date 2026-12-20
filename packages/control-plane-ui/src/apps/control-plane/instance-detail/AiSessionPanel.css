@@ -21,6 +21,30 @@
   grid-template-columns: minmax(0, 1fr);
 }
 
+.session-ai-panel.dock-list {
+  width: min(var(--session-ai-sidebar-width), 100vw - 40px);
+  height: 100%;
+  padding: 12px 0 12px 12px;
+}
+
+.dock-list .session-ai-workspace {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+}
+
+.dock-list .session-ai-sidebar {
+  width: 100%;
+}
+
+.session-ai-panel.dock-list:has(.session-ai-history-detail) {
+  width: min(760px, 100vw - 40px);
+  padding-right: 12px;
+}
+
+.dock-list .session-ai-workspace:has(.session-ai-history-detail) {
+  grid-template-rows: auto minmax(0, 1fr);
+}
+
 .session-ai-panel.creation-embedded {
   min-height: 0;
   background: transparent;

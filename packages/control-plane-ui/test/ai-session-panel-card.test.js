@@ -228,9 +228,10 @@ test("AI session path groups create a session in their registered project", () =
   assert.match(panel, /function groupAiSessionHistoryByPath\(entries: AiSessionHistoryDisplayEntry\[\]\)/);
   assert.match(panel, /class="session-ai-path-group-add"[\s\S]*?@click="openNewSessionForGroup\(group\)"/);
   assert.match(panel, /group\.cwdFolderId && newSessionFolders\.value\.some/);
-  assert.match(panel, /newSessionFolderId\.value = group\.cwdFolderId;/);
+  assert.match(panel, /beginNewSession\(props\.creationStoryId \|\| selectedSession\.value\?\.storyId, group\.cwdFolderId\);/);
   assert.match(panel, /const folderId = newSessionFolderIdForPath\(sessionPath\);/);
-  assert.match(panel, /openNewSession\(\);\s*newSessionFolderId\.value = folderId;/);
+  assert.match(panel, /beginNewSession\(props\.creationStoryId \|\| selectedSession\.value\?\.storyId, folderId\);/);
+  assert.match(panel, /if \(cwdFolderId\) newSessionFolderId\.value = cwdFolderId;/);
   assert.match(styles, /\.session-ai-path-group-head\s*\{[^}]*grid-template-columns: minmax\(0, 1fr\) 28px;/s);
   assert.match(styles, /\.session-ai-path-group-head:hover,\s*\.session-ai-path-group-head:focus-within\s*\{[^}]*background: var\(--surface-hover\);/s);
   assert.match(styles, /\.session-ai-path-group-add\s*\{[^}]*background: transparent;[^}]*opacity: 0;[^}]*visibility: hidden;/s);
@@ -240,7 +241,7 @@ test("AI session path groups create a session in their registered project", () =
 test("Story groups create Story-bound sessions without exposing path actions", () => {
   assert.match(panel, /groups\.set\(key, \{ kind: "story", key, path: "", storyId: root\.storyId/);
   assert.match(panel, /<TooltipProvider v-if="group\.kind === 'path'"/);
-  assert.match(panel, /if \(group\.kind === "story"\) \{[\s\S]*beginNewSession\(group\.storyId\);[\s\S]*return;/);
+  assert.match(panel, /if \(group\.kind === "story"\) \{[\s\S]*beginNewSession\(group\.storyId, folderId, agent\);[\s\S]*return;/);
   assert.match(panel, /const entries: Array<AiSessionSummary \| AiSessionHistoryItem> = "sessions" in group[\s\S]*group\.sessions\.map\(\(entry\) => entry\.session\)[\s\S]*group\.items\.map\(\(entry\) => entry\.item\)[\s\S]*const latest = entries\.reduce/);
   assert.match(panel, /latest\?\.cwd \? newSessionFolderIdForPath\(latest\.cwd\) : undefined/);
   assert.match(panel, /storyId: activeNewSessionStoryId\.value/);
@@ -423,8 +424,8 @@ test("AI session context menus copy the authoritative session identity and displ
 });
 
 test("an unselected AI session defaults to the new-session surface", () => {
-  assert.match(panel, /const showNewSession = computed\(\(\) => props\.creationOnly \|\| newSessionOpen\.value \|\| !selectedSession\.value\);/);
-  assert.match(panel, /const selectedListSessionId = computed\(\(\) => showNewSession\.value \? undefined : selectedSession\.value\?\.id\);/);
+  assert.match(panel, /const showNewSession = computed\(\(\) => !props\.dockList && \(props\.creationOnly \|\| newSessionOpen\.value \|\| !selectedSession\.value\)\);/);
+  assert.match(panel, /const selectedListSessionId = computed\(\(\) => showNewSession\.value \? undefined : selectedHierarchySessionId\.value\);/);
   assert.match(activeSessions, /if \(selectedId\) return selectedAiSessionSnapshots\[selectedAiSessionSnapshotKey\(instance\.id, selectedId\)\];\s*return undefined;/);
   assert.doesNotMatch(activeSessions, /const initial = sortedAiSessionsByLastUserMessage\(available/);
   assert.match(panel, /:data-selected="selectedListSessionId === session\.id"/);
@@ -446,7 +447,7 @@ test("an unselected AI session defaults to the new-session surface", () => {
 test("entering an existing or new AI session focuses its visible composer", () => {
   assert.match(panel, /ref="newSessionComposerEl"[\s\S]*v-model="newSessionDraft"/);
   assert.match(panel, /function selectSession\(sessionId: string, instanceId = props\.instance\.id\)[\s\S]*emit\("selectAiSession", instanceId, sessionId\);[\s\S]*composerEl\.value\?\.focus\(\)/);
-  assert.match(panel, /function beginNewSession\(storyId\?: string\)[\s\S]*newSessionComposerEl\.value\?\.focus\(\)/);
+  assert.match(panel, /function beginNewSession\(storyId\?: string,[\s\S]*newSessionComposerEl\.value\?\.focus\(\)/);
   assert.match(panel, /\[\(\) => props\.instance\.id, showNewSession, \(\) => selectedSession\.value\?\.id, historyMode\][\s\S]*props\.creationMode === "preset"[\s\S]*creating \? newSessionComposerEl\.value : composerEl\.value/);
 });
 
@@ -463,7 +464,7 @@ test("only the creation dock flattens the project row below its header", () => {
 });
 
 test("new-session drafts persist in their App, instance or Story scope until creation succeeds", () => {
-  assert.match(panel, /const newSessionDraftKey = computed\(\(\) => props\.creationOnly && props\.creationStoryId[\s\S]*?aiSessionStoryCreationDraftKey\(props\.creationStoryId\)[\s\S]*?aiSessionCreationDraftKey\(props\.instance\.id\)\)/);
+  assert.match(panel, /const newSessionDraftKey = computed\([\s\S]*?if \(props\.dockList\) return "";[\s\S]*?if \(props\.creationDock\)[\s\S]*?if \(props\.creationOnly && props\.creationStoryId\) return aiSessionStoryCreationDraftKey\(props\.creationStoryId\);\s*return aiSessionCreationDraftKey\(props\.instance\.id\);/);
   assert.match(panel, /activeNewSessionDraftKey = ref\(newSessionDraftKey\.value\)/);
   assert.match(panel, /`new-app:\$\{props\.creationDock\.key\}`/);
   assert.match(panel, /watch\(\[newSessionDraft, newSessionMentionBindings\],[\s\S]*creationMention\?\.userDraft\.value \?\? \{ value: draft, bindings \}[\s\S]*persistAiSessionDraftPayload\(activeNewSessionDraftKey\.value, payload\.value, payload\.bindings\)/);

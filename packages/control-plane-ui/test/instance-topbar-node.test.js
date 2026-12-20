@@ -8,7 +8,7 @@ const instanceDetail = fs.readFileSync(new URL("../src/apps/control-plane/instan
 const sessionPreviewStyles = fs.readFileSync(new URL("../src/apps/control-plane/instance-detail/SessionPreview.css", import.meta.url), "utf8");
 const simpleWindowTitlebar = fs.readFileSync(new URL("../src/apps/control-plane/simple-window/SimpleWindowTitlebar.vue", import.meta.url), "utf8");
 
-test("instance title appends the authoritative node name as muted metadata", () => {
+test("instance title shows the instance name and exposes the node name only in a tooltip", () => {
   assert.match(workbench, /const topbarNodeName = computed\(\(\) => \{\s*if \(standaloneMode\.value && activeInstance\.value\?\.id !== standaloneInstanceId\.value\) return "";\s*return activeInstance\.value\?\.node\?\.name \|\| "";\s*\}\);/);
   assert.match(workbench, /<div v-else class="control-plane-title control-plane-instance-switcher-shell">\s*<span v-if="!standaloneMode" class="control-plane-kicker">\{\{ topbarKicker \}\}<\/span>\s*<DropdownMenu :open="instanceSwitcherOpen"/);
   assert.match(workbench, /<DropdownMenuTrigger as-child>\s*<button[\s\S]*?class="control-plane-instance-switcher"[\s\S]*?<span ref="instanceSwitcherTitleElement" class="control-plane-instance-switcher-title">/);
@@ -16,7 +16,9 @@ test("instance title appends the authoritative node name as muted metadata", () 
   assert.match(workbench, /ref="instanceSwitcherTitleElement" class="control-plane-instance-switcher-title"/);
   assert.match(workbench, /<span v-if="standaloneMode" class="control-plane-instance-switcher-icon" aria-hidden="true">\s*<Laptop v-if="topbarRuntimeType === 'local'" :size="14" \/>\s*<Container v-else-if="topbarRuntimeType === 'docker'" :size="14" \/>\s*<Boxes v-else :size="14" \/>/);
   assert.doesNotMatch(workbench, /startInstanceSwitcherPointer|moveInstanceSwitcherPointer|finishInstanceSwitcherPointer|cancelInstanceSwitcherPointer|consumeInstanceSwitcherClick|windowDrag/);
-  assert.match(workbench, /<small v-if="topbarNodeName" class="control-plane-instance-node-name" :title="topbarNodeName">· \{\{ topbarNodeName \}\}<\/small>/);
+  assert.doesNotMatch(workbench, /control-plane-instance-node-name|· \{\{ topbarNodeName \}\}/);
+  const topbarNodeTooltips = workbench.match(/<Tooltip :disabled="!topbarNodeName \|\| instanceSwitcherOpen">\s*<TooltipTrigger as-child>\s*<strong>\{\{ topbarTitle \}\}<\/strong>\s*<\/TooltipTrigger>\s*<TooltipContent side="bottom" :side-offset="8">\{\{ topbarNodeName \}\}<\/TooltipContent>\s*<\/Tooltip>/g) || [];
+  assert.equal(topbarNodeTooltips.length, 2);
   assert.match(workbench, /const topbarRuntimeType = computed\(\(\) => \{[\s\S]*?activeInstance\.value\?\.id === standaloneInstanceId\.value[\s\S]*?standaloneDirectoryInstance\.value\?\.runtime\.type;/);
   assert.match(workbench, /<ChevronDown class="control-plane-instance-switcher-chevron"/);
   assert.match(workbench, /function syncInstanceSwitcherOverflow\(\) \{[\s\S]*?trigger\.scrollWidth > trigger\.clientWidth \+ 1/);
@@ -47,7 +49,7 @@ test("instance title appends the authoritative node name as muted metadata", () 
   assert.match(styles, /\.standalone-instance-detail \.control-plane-instance-switcher-title \{\s*width: max-content;/);
   assert.match(styles, /\.standalone-instance-detail \.control-plane-instance-switcher-icon \{[\s\S]*?display: inline-flex;[\s\S]*?color: var\(--text-subtle\);/);
   assert.match(styles, /\.standalone-instance-detail \.control-plane-instance-switcher-chevron \{[\s\S]*?position: absolute;[\s\S]*?right: 5px;/);
-  assert.match(styles, /\.standalone-instance-detail \.control-plane-instance-node-name \{[\s\S]*?overflow: visible;[\s\S]*?color: var\(--text-subtle\);[\s\S]*?text-overflow: clip;/);
+  assert.doesNotMatch(styles, /control-plane-instance-node-name/);
   assert.match(styles, /\.instance-detail-titlebar-divider \{[\s\S]*?width: 1px;[\s\S]*?height: 20px;[\s\S]*?margin: 0 8px;[\s\S]*?background: var\(--topbar-divider-color\);/);
   assert.match(simpleWindowTitlebar, /\.simple-window-titlebar-divider,\s*\.instance-detail-titlebar-divider \{[\s\S]*?width: 1px;[\s\S]*?height: 20px;[\s\S]*?margin: 0 8px;[\s\S]*?background: var\(--topbar-divider-color\);/);
   assert.doesNotMatch(styles, /\.instance-detail-titlebar-tabs \{[^}]*margin-left:/);
@@ -57,10 +59,7 @@ test("instance title appends the authoritative node name as muted metadata", () 
   assert.match(styles, /\.control-plane-instance-switcher-title \{[\s\S]*?align-items: baseline;/);
   assert.match(styles, /\.control-plane-title strong \{[\s\S]*?color: var\(--text\);/);
   assert.match(styles, /\.control-plane-instance-switcher-title > strong \{\s*flex: 0 0 auto;\s*\}/);
-  assert.match(styles, /\.control-plane-instance-node-name \{[\s\S]*?flex: 1 1 0;[\s\S]*?min-width: 0;/);
   assert.match(styles, /\.control-plane-instance-switcher-chevron \{[\s\S]*?align-self: center;/);
-  assert.match(styles, /\.control-plane-instance-node-name \{[\s\S]*?color: var\(--text-muted\);[\s\S]*?font-size: 12px;[\s\S]*?text-overflow: ellipsis;/);
-  assert.match(styles, /@media \(max-width: 780px\) \{[\s\S]*?\.control-plane-instance-node-name \{\s*display: none;/);
 });
 
 test("instance switcher menu exposes each instance's node in a portal-safe layout", () => {

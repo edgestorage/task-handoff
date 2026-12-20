@@ -26,7 +26,8 @@ test("a new Story session inherits the newest session agent", () => {
   assert.match(storyView, /:creation-initial-agent="newSessionInitialAgent"/);
   assert.match(aiSessionPanel, /creationInitialAgent\?: string;/);
   assert.match(aiSessionPanel, /preferredAiSessionCreationAgent\(\s*props\.creationInitialAgent \|\| "",\s*aiSessionLaunchableApps\.value\.map\(\(app\) => app\.id\),\s*\)/);
-  assert.match(aiSessionPanel, /if \(latest\?\.agent && aiSessionLaunchableApps\.value\.some\(\(app\) => app\.id === latest\.agent\)\) \{\s*selectNewSessionApp\(latest\.agent\);\s*\}/);
+  assert.match(aiSessionPanel, /const agent = aiSessionLaunchableApps\.value\.find\(\(app\) => app\.id === latest\?\.agent\)\?\.id;\s*beginNewSession\(group\.storyId, folderId, agent\);/);
+  assert.match(aiSessionPanel, /if \(agent\) selectNewSessionApp\(agent\);/);
 });
 
 test("the inherited worktree comes from the session repository context and is applied once", () => {

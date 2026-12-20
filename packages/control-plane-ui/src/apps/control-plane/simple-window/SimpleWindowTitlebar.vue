@@ -53,27 +53,30 @@
         </DropdownMenuTrigger>
         <DropdownMenuContent
           class="simple-window-view-menu"
+          :style="viewMenuStyle"
           align="start"
           :collision-padding="12"
           :side-offset="8"
         >
-          <div class="simple-window-view-menu-inner">
-            <DropdownMenuItem
-              v-for="option in views"
-              :key="option.value"
-              class="simple-window-view-menu-item simple-window-view-menu-view"
-              :class="{ selected: !settingsActive && option.value === currentView }"
-              :aria-current="!settingsActive && option.value === currentView ? 'true' : undefined"
-              @select="selectViewFromMenu(option.value)"
-            >
-              <component :is="option.icon" :size="15" aria-hidden="true" />
-              <span>{{ option.label }}</span>
-              <Check v-if="!settingsActive && option.value === currentView" class="simple-window-view-menu-check" :size="15" aria-hidden="true" />
-            </DropdownMenuItem>
-            <DropdownMenuSeparator class="simple-window-view-menu-separator" />
+          <ScrollArea class="simple-window-view-menu-inner" type="auto" :horizontal="false">
+            <DropdownMenuGroup class="simple-window-view-segments" :aria-label="t('navigation.workbenchView')">
+              <DropdownMenuItem
+                v-for="option in views"
+                :key="option.value"
+                class="simple-window-view-menu-item simple-window-view-segment"
+                :aria-current="!settingsActive && option.value === currentView ? 'true' : undefined"
+                :title="option.label"
+                @keydown.left.prevent.stop="focusAdjacentView($event, 'previousElementSibling')"
+                @keydown.right.prevent.stop="focusAdjacentView($event, 'nextElementSibling')"
+                @select="selectViewFromMenu(option.value)"
+              >
+                <component :is="option.icon" :size="16" aria-hidden="true" />
+                <span>{{ option.label }}</span>
+              </DropdownMenuItem>
+            </DropdownMenuGroup>
+            <DropdownMenuSeparator />
             <DropdownMenuItem
               class="simple-window-view-menu-item simple-window-view-menu-command"
-              :class="{ selected: settingsActive }"
               :aria-current="settingsActive ? 'true' : undefined"
               @select="openSettingsFromMenu"
             >
@@ -90,7 +93,6 @@
               <span>{{ t("navigation.updateAvailable") }}</span>
               <span class="simple-window-view-menu-update-dot" aria-hidden="true" />
             </DropdownMenuItem>
-            <DropdownMenuSeparator class="simple-window-view-menu-separator" />
             <DropdownMenuSub>
               <DropdownMenuSubTrigger class="simple-window-view-menu-item simple-window-view-menu-command">
                 <CircleHelp :size="15" aria-hidden="true" />
@@ -111,22 +113,21 @@
                 </DropdownMenuItem>
               </DropdownMenuSubContent>
             </DropdownMenuSub>
-            <template v-if="authEnabled">
-              <DropdownMenuSeparator class="simple-window-view-menu-separator" />
-              <DropdownMenuLabel class="simple-window-view-user-identity">
-                <span>{{ t("navigation.signedInAs") }}</span>
-                <strong>{{ userLabel }}</strong>
-              </DropdownMenuLabel>
-              <DropdownMenuItem class="simple-window-view-menu-item simple-window-view-menu-command" @select="openAccountSecurityFromMenu">
+            <DropdownMenuGroup v-if="authEnabled" class="simple-window-view-account" :aria-label="t('navigation.signedInAs')">
+              <DropdownMenuItem class="simple-window-view-menu-item simple-window-view-identity" @select="openAccountSecurityFromMenu">
+                <span class="simple-window-view-avatar" aria-hidden="true">{{ userInitial }}</span>
+                <span class="simple-window-view-user-identity">
+                  <span :title="userLabel">{{ userLabel }}</span>
+                  <span>{{ t("settings.account.navigation") }}</span>
+                </span>
                 <UserRound :size="15" aria-hidden="true" />
-                <span>{{ t("settings.account.navigation") }}</span>
               </DropdownMenuItem>
-              <DropdownMenuItem :disabled="signingOut" class="simple-window-view-menu-item simple-window-view-menu-command simple-window-view-menu-sign-out" @select="signOutFromMenu">
+              <DropdownMenuItem :disabled="signingOut" class="simple-window-view-menu-item simple-window-view-menu-command" @select="signOutFromMenu">
                 <LogOut :size="15" aria-hidden="true" />
                 <span>{{ signingOut ? t("auth.signingOut") : t("auth.signOut") }}</span>
               </DropdownMenuItem>
-            </template>
-          </div>
+            </DropdownMenuGroup>
+          </ScrollArea>
         </DropdownMenuContent>
       </DropdownMenu>
     </div>
@@ -150,7 +151,8 @@ import { computed, ref, type Component } from "vue";
 import { useI18n } from "vue-i18n";
 import { BookOpen, Check, ChevronDown, CircleHelp, Download, Globe, LogOut, Maximize2, Minus, Settings, UserRound, X } from "@lucide/vue";
 import { Button } from "../../../components/ui/button";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger } from "../../../components/ui/dropdown-menu";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger } from "../../../components/ui/dropdown-menu";
+import { ScrollArea } from "../../../components/ui/scroll-area";
 import { PRODUCT_REPOSITORY_URL, PRODUCT_WEBSITE_URL, productDocsUrl as productDocsUrlForLocale } from "../../../lib/productLinks";
 import type { WorkbenchView } from "./simpleWindowIdentity";
 
@@ -196,6 +198,8 @@ const emit = defineEmits<{
 }>();
 const { t, locale } = useI18n();
 const currentOption = computed(() => props.views.find((option) => option.value === props.currentView) || props.views[0]);
+const viewMenuStyle = computed(() => ({ "--simple-window-view-menu-width": `${props.views.length * 47 + 16}px` }));
+const userInitial = computed(() => new Intl.Segmenter().segment(props.userLabel.trim()).containing(0)?.segment.toUpperCase());
 const productDocsUrl = computed(() => productDocsUrlForLocale(locale.value));
 const viewMenuOpen = ref(false);
 
@@ -213,6 +217,11 @@ function handleViewSwitcherClick(event: MouseEvent) {
   event.stopImmediatePropagation();
   setViewMenuOpen(false);
   emit("selectView", props.currentView);
+}
+
+function focusAdjacentView(event: KeyboardEvent, direction: "previousElementSibling" | "nextElementSibling") {
+  const adjacent = event.currentTarget instanceof HTMLElement && event.currentTarget[direction];
+  if (adjacent instanceof HTMLElement) adjacent.focus();
 }
 
 function selectViewFromMenu(view: WorkbenchView) {
@@ -363,7 +372,7 @@ function openHelpLink(url: string) {
   width: 5px;
   height: 5px;
   border-radius: 50%;
-  background: var(--brand-accent);
+  background: var(--text-muted);
   pointer-events: none;
 }
 
@@ -507,40 +516,96 @@ function openHelpLink(url: string) {
 }
 
 :global(.simple-window-view-menu.simple-window-view-menu) {
-  min-width: 168px;
+  width: min(var(--simple-window-view-menu-width, 204px), var(--reka-dropdown-menu-content-available-width, 100vw));
+  min-width: 0;
+  max-height: var(--reka-dropdown-menu-content-available-height);
+  padding: 0;
+  border-color: var(--line);
+  border-radius: 10px;
+  background: var(--surface-inset);
+  box-shadow: var(--shadow-popover);
+  color: var(--text);
 }
 
-:global(.simple-window-view-menu .simple-window-view-menu-item) {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-height: 32px;
-  font-size: 13px;
+:global(.simple-window-view-menu-inner [data-task-handoff-scroll-viewport]) {
+  max-height: max(0px, calc(var(--reka-dropdown-menu-content-available-height) - 2px));
+  padding: 4px;
+}
+
+:global(.simple-window-view-menu-item.control-plane-menu-item) {
+  gap: 12px;
+  min-height: 30px;
+  padding: 4px 10px;
+  border-radius: 6px;
   font-weight: 500;
 }
 
-:global(.simple-window-view-menu .simple-window-view-menu-item svg) {
-  flex: 0 0 auto;
+:global(.simple-window-view-menu-item:not(.simple-window-view-segment) svg) {
   color: var(--text-muted);
 }
 
-:global(.simple-window-view-menu .simple-window-view-menu-item.selected) {
+:global(.simple-window-view-menu-command[aria-current]) {
   background: var(--surface-active);
   color: var(--text-strong);
 }
 
-:global(.simple-window-view-menu .simple-window-view-menu-check) {
-  margin-left: auto;
+:global(.simple-window-view-segments) {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  column-gap: 4px;
+  margin: 0;
+  padding: 0;
+  background: transparent;
+}
+
+:global(.simple-window-view-segments .simple-window-view-segment) {
+  --control-plane-menu-icon-size: 16px;
+  min-width: 0;
+  min-height: 44px;
+  flex-direction: column;
+  justify-content: center;
+  gap: 3px;
+  padding: 5px 2px 4px;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--text-muted);
+}
+
+:global(.simple-window-view-segment[data-highlighted]) {
+  background: var(--surface-hover);
+  color: var(--text);
+}
+
+:global(.simple-window-view-segments .simple-window-view-segment[aria-current]) {
+  background: var(--surface-active);
   color: var(--text-strong);
+}
+
+:global(.simple-window-view-menu .simple-window-view-menu-item:focus-visible) {
+  outline: var(--focus-ring-width) solid var(--focus-ring-color);
+  outline-offset: -1px;
+}
+
+:global(.simple-window-view-segment span),
+.simple-window-view-user-identity span {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.simple-window-view-menu-check,
+.simple-window-view-menu-update-dot {
+  margin-left: auto;
 }
 
 .simple-window-view-menu-update-dot {
   width: 5px;
   height: 5px;
   flex: 0 0 5px;
-  margin-left: auto;
   border-radius: 50%;
-  background: var(--brand-accent);
+  background: var(--text-muted);
 }
 
 :global(.simple-window-view-help-menu) {
@@ -548,40 +613,44 @@ function openHelpLink(url: string) {
 }
 
 :global(.simple-window-view-help-menu .simple-window-view-menu-item) {
-  display: flex;
-  align-items: center;
   gap: 8px;
   min-height: 32px;
-  font-size: 13px;
-  font-weight: 500;
 }
 
-:global(.simple-window-view-help-menu .simple-window-view-menu-item svg) {
-  flex: 0 0 auto;
+:global(.simple-window-view-account) {
+  margin: 4px -4px -4px;
+  padding: 4px;
+  border-top: 1px solid var(--line);
+  background: var(--surface);
+}
+
+:global(.simple-window-view-account .simple-window-view-identity) {
+  gap: 7px;
+  padding-left: 4px;
+  min-height: 42px;
+}
+
+.simple-window-view-avatar {
+  display: grid;
+  place-items: center;
+  flex: 0 0 27px;
+  height: 27px;
+  border-radius: 50%;
+  background: var(--surface-active);
   color: var(--text-muted);
 }
 
-:global(.simple-window-view-user-identity) {
+.simple-window-view-user-identity {
   display: grid;
-  gap: 2px;
-  font-weight: 400;
+  flex: 1;
+  min-width: 0;
+  line-height: 16px;
 }
 
-:global(.simple-window-view-user-identity span) {
+.simple-window-view-user-identity span:last-child {
   color: var(--text-muted);
   font-size: 12px;
-}
-
-:global(.simple-window-view-user-identity strong) {
-  overflow: hidden;
-  color: var(--text-strong);
-  font-size: 13px;
-  font-weight: 500;
-  text-overflow: ellipsis;
-}
-
-:global(.simple-window-view-menu-sign-out) {
-  color: var(--status-danger);
+  font-weight: 400;
 }
 
 :global(.simple-window-help-github-mark) {

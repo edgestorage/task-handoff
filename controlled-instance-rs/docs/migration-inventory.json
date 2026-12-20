@@ -265,7 +265,7 @@
       ]
     },
     {
-      "source": "packages/ai-session-runtime/src/{acp,acp-connection,acp-model,acp-timeline,ai-session-attachment-draft-streams,ai-session-attachments,ai-session-close,ai-session-control,ai-session-conversation-attachment-store,ai-session-create,ai-session-discovery,ai-session-errors,ai-session-fork,ai-session-history-lifecycle,ai-session-history-store,ai-session-mentions,ai-session-next-input,ai-session-open-app,ai-session-persistence-settings,ai-session-provider-registry,ai-session-references,ai-session-registry,ai-session-resource-mentions,ai-session-resume,ai-session-side-chat,ai-session-skills,ai-session-title,ai-session-tool-activity-window,ai-session-turns,claude-control-sock,codex-app-server-protocol,codex-app-server,index,opencode,session-history,session-title-coordinator}.ts",
+      "source": "packages/ai-session-runtime/src/{acp,acp-connection,acp-model,acp-timeline,ai-session-attachment-draft-streams,ai-session-attachments,ai-session-close,ai-session-control,ai-session-conversation-attachment-store,ai-session-create,ai-session-discovery,ai-session-errors,ai-session-fork,ai-session-history-lifecycle,ai-session-history-store,ai-session-mentions,ai-session-next-input,ai-session-open-app,ai-session-persistence-settings,ai-session-provider-registry,ai-session-references,ai-session-registry,ai-session-resource-mentions,ai-session-resume,ai-session-side-chat,ai-session-skills,ai-session-title,ai-session-tool-activity-window,ai-session-trigger-context,ai-session-turns,claude-control-sock,codex-app-server-protocol,codex-app-server,index,opencode,session-history,session-title-coordinator}.ts",
       "rust": [
         "controlled-instance-rs/crates/ai-session/src/acp.rs",
         "controlled-instance-rs/crates/ai-session/src/acp_connection.rs",
@@ -796,7 +796,7 @@
       ]
     },
     {
-      "source": "packages/protocol/src/internal/thctl-instance-cli.ts",
+      "source": "{packages/protocol/src/internal/thctl-instance-cli.ts,shared/managed-app-versions.json}",
       "rust": [
         "controlled-instance-rs/crates/protocol/src/thctl_instance_control.rs"
       ],

@@ -795,7 +795,7 @@ export class CodexAppServerSessionBridge implements AiSessionControlProvider, Ai
     if (!sourceProviderSessionId) {
       throw aiSessionControlError("AI_SESSION_FORK_SOURCE_INVALID", "Fork source has no provider identity.", 409);
     }
-    const client = await this.requireReadyThreadClient(sourceProviderSessionId);
+    const client = await this.requireReadyClient();
     const capability = client.threadForkCapabilities?.();
     if (!client.forkThread || capability?.fullHistory !== true || (input.providerThroughTurnId && capability.throughTurn !== true)) {
       throw aiSessionControlError("AI_SESSION_FORK_UNSUPPORTED", "Codex app-server does not support the requested Fork operation.", 409);
@@ -867,7 +867,7 @@ export class CodexAppServerSessionBridge implements AiSessionControlProvider, Ai
     if (!sourceProviderSessionId) {
       throw aiSessionControlError("AI_SESSION_SIDE_CHAT_PARENT_INVALID", "Side-chat parent has no provider identity.", 409);
     }
-    const client = await this.requireReadyThreadClient(sourceProviderSessionId);
+    const client = await this.requireReadyClient();
     if (!client.forkThread || !client.injectThreadItems || client.threadSideChatCapabilities?.().ephemeral !== true) {
       throw aiSessionControlError("AI_SESSION_SIDE_CHAT_UNSUPPORTED", "Codex app-server does not support ephemeral side chats.", 409);
     }

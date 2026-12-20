@@ -153,7 +153,12 @@ pub(crate) fn apply_snapshot(session: &mut AiSession, snapshot: ProviderSessionS
             let mut merged = session
                 .sub_agents
                 .iter()
-                .filter_map(|agent| agent.get("threadId").and_then(Value::as_str).map(|id| (id.to_string(), agent.clone())))
+                .filter_map(|agent| {
+                    agent
+                        .get("threadId")
+                        .and_then(Value::as_str)
+                        .map(|id| (id.to_string(), agent.clone()))
+                })
                 .collect::<std::collections::BTreeMap<_, _>>();
             for agent in sub_agents {
                 if let Some(id) = agent.get("threadId").and_then(Value::as_str) {
