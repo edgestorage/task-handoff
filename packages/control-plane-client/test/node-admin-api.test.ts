@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createControlPlaneNodeAdminApi } from "../src/node-admin.ts";
+import { createNodeInstallWatch } from "../src/node-install-watch.ts";
 import type { ControlPlaneClientTransport } from "../src/transport.ts";
 
 const TS = "2026-10-02T00:00:00.000Z";
@@ -51,6 +52,28 @@ function fixture(respond: (path: string, init?: RequestInit) => unknown) {
   };
   return { api: createControlPlaneNodeAdminApi(transport), requests };
 }
+
+test("installation target remains fixed across creation, WS events, snapshots, reconnect and decisions", async () => {
+  for (const target of [undefined, "cloud"] as const) {
+    const base = target ? "/api/node-install/cloud/intents" : "/api/node-install/intents";
+    const installId = "install:opaque";
+    const path = `${base}/install%3Aopaque`;
+    let revision = 0;
+    const { api, requests } = fixture(() => ({ data: { installId, revision: ++revision, status: "waiting", expiresAt: TS, candidates: [] } }));
+    const origin = "https://cloud.example.test";
+    await api.createInstallIntent(origin, target);
+    const watch = createNodeInstallWatch({ api, installId, target, snapshot() {}, failed: assert.fail });
+    assert.equal(watch.path, `${path}/events`);
+    await watch.reconnect();
+    await watch.changed({ installId, revision: 3 });
+    watch.disconnect();
+    await watch.reconnect();
+    await api.decideInstall(installId, { action: "cancel", expectedRevision: 4 }, target);
+    assert.deepEqual(requests.map(request => request.path), [base, path, path, path, `${path}/decision`]);
+    assert.deepEqual(JSON.parse(String(requests[0].init?.body)), { origin });
+    assert.deepEqual(JSON.parse(String(requests[4].init?.body)), { action: "cancel", expectedRevision: 4 });
+  }
+});
 
 test("node admin routes never surface node auth secrets", async () => {
   const { api, requests } = fixture((path, init) => {

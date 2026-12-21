@@ -36,7 +36,8 @@ test("cloud node approval is displayed as the step after connecting", () => {
   const steps = dialog.match(/const steps = computed\(\(\) => \[([\s\S]*?)\]\)/)?.[1] || "";
   assert.deepEqual(Array.from(steps.matchAll(/id: "(\w+)"/g), (match) => match[1]), ["source", "connect", "approval", "complete"]);
   assert.match(dialog, /if \(step\.value === "connect" && attempt\.value\.phase !== "submitting" && attemptHasJoinIdentity\.value\) \{\n    step\.value = "approval";/);
-  assert.match(dialog, /attempt\.value\.phase === "complete" \? "complete" : hasJoinIdentity \? "approval" : "connect"/);
+  assert.match(dialog, /step\.value = hasJoinIdentity \? "approval" : "connect";/);
+  assert.match(dialog, /if \(!node \|\| \(attempt\.value\.install && node\.status !== 'online'\)\) return;\s*step\.value = "complete";/);
   assert.match(dialog, /const hasJoinIdentity = Boolean\(attempt\.value\.nodeHandle \|\| attempt\.value\.trust\)/);
   assert.match(dialog, /const attemptCanGoBack = computed\(\(\) => Boolean\(attempt\.value\n\s*&& \["submitting", "waiting-node-trust"\]\.includes\(attempt\.value\.phase\)\)\)/);
 });

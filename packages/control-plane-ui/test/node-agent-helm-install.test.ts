@@ -4,11 +4,62 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { nodeAgentHelmCommand, nodeAgentHelmValues, nodeAgentKubernetesConnectCommand } from '../src/apps/control-plane/settings/nodeAgentHelmInstall.ts';
+import { createHelmInstallSettings, nodeAgentHelmCommand, nodeAgentHelmInstall, nodeAgentHelmValues, nodeAgentKubernetesConnectCommand } from '../src/apps/control-plane/settings/nodeAgentHelmInstall.ts';
 import { NodeAgentKubernetesInstallationSchema } from '@task-handoff/protocol/control-plane';
 const release = { chart: { reference: 'oci://registry.example/charts/taskhandoff-node-agent', version: '1.2.3' },
   image: { repository: 'registry.example/node-agent', digest: `sha256:${'a'.repeat(64)}` }, architectures: ['arm64' as const] };
 const settings = { release: 'test-agent', namespace: 'system', workloadNamespace: 'workloads', storageClassName: 'rwop' };
+test('cloud install is independently gated and contains only the canonical target and public ID', () => {
+  const chart = { ...release.chart, managedDeployment: true, imagePinned: true, cloudInstallClaim: true };
+  const current = NodeAgentKubernetesInstallationSchema.parse({ ...release, chart });
+  const target = { mode: 'cloud' as const, origin: 'https://cloud.example.test/', installId: 'install_cloud', bindingToken: 'never-copy' };
+  const install = nodeAgentHelmInstall(current, settings, target)!;
+  const values = JSON.parse(install.values);
+  assert.deepEqual(values.cloudInstall, { origin: 'https://cloud.example.test', installId: 'install_cloud' });
+  assert.equal(values.directInstall, undefined);
+  assert.equal(Object.hasOwn(values, 'enabled'), false);
+  assert.doesNotMatch(install.command, /never-copy|token|credential|secret|kubectl|exec/i);
+  assert.equal(nodeAgentHelmInstall(current, settings, { ...target, mode: 'direct' }), undefined);
+  for (const key of ['managedDeployment', 'imagePinned', 'cloudInstallClaim']) {
+    assert.equal(nodeAgentHelmInstall({ ...current, chart: { ...chart, [key]: undefined, directInstallClaim: true } }, settings, target), undefined);
+  }
+  assert.equal(nodeAgentHelmInstall(current, settings, { ...target, origin: 'https://user@host' }), undefined);
+});
+test('direct install only projects the public target for explicitly supported pinned assets', () => {
+  const current = { ...release, chart: { ...release.chart, managedDeployment: true, imagePinned: true, directInstallClaim: true } };
+  const target = { origin: 'https://control.example.test/', installId: 'install_one', secret: 'must-not-escape' };
+  const install = nodeAgentHelmInstall(current, settings, target)!;
+  assert.deepEqual(JSON.parse(install.values).directInstall, { origin: 'https://control.example.test', installId: target.installId });
+  assert.doesNotMatch(JSON.stringify(install), /must-not-escape|token|secret|exec |port-forward/i);
+  assert.match(install.logs, /--namespace 'system' logs deployment\/'test-agent-node-agent' -c node-agent/);
+  assert.equal(nodeAgentHelmInstall(release, settings, target), undefined);
+  for (const key of ['managedDeployment', 'imagePinned', 'directInstallClaim']) {
+    assert.equal(nodeAgentHelmInstall({ ...current, chart: { ...current.chart, [key]: false } }, settings, target), undefined);
+  }
+  for (const origin of ['http://host', 'https://user@host', 'https://host/path', 'https://host?token=oops']) {
+    assert.equal(nodeAgentHelmInstall(current, settings, { ...target, origin }), undefined);
+  }
+  assert.equal(nodeAgentHelmInstall(current, settings, { ...target, installId: 'bad\nID' }), undefined);
+});
+test('managed deployments require no overrides and still support stdin enrollment; older assets keep their safeguards', () => {
+  const defaults = createHelmInstallSettings();
+  const current = NodeAgentKubernetesInstallationSchema.parse({ ...release, architectures: ['amd64', 'arm64'],
+    chart: { ...release.chart, imagePinned: true, managedDeployment: true } });
+  const install = nodeAgentHelmInstall(current, defaults)!;
+  assert.deepEqual(JSON.parse(install.values), {});
+  assert.match(install.command, /^helm upgrade --install .* --wait --values -/);
+  assert.doesNotMatch(install.command, /kubectl|--kube-context|storageClassName|workloadNamespace/);
+  assert.match(nodeAgentKubernetesConnectCommand(defaults, { cloud: true }), /--binding-token-stdin/);
+  assert.deepEqual(JSON.parse(nodeAgentHelmValues(current, settings)), { workloadNamespace: 'workloads', storageClassName: 'rwop' });
+  for (const field of ['workloadNamespace', 'storageClassName', 'release', 'namespace']) {
+    assert.equal(nodeAgentHelmInstall(current, { ...defaults, [field]: 'invalid/$()' }), undefined);
+  }
+  for (const managedDeployment of [undefined, false]) {
+    const older = { ...current, chart: { ...current.chart, managedDeployment } };
+    assert.equal(nodeAgentHelmInstall(older, defaults), undefined);
+    assert.match(nodeAgentHelmCommand(older, { ...defaults, storageClassName: 'rwop' }), /get namespace 'taskhandoff-workloads'/);
+  }
+});
 test('version-pinned values contain no enrollment code and future release fields sanitize', () => {
   const parsed = NodeAgentKubernetesInstallationSchema.parse({ ...release, future: true, architectures: ["future-arch", "arm64"] });
   assert.deepEqual(parsed.architectures, ["arm64"]);
@@ -27,6 +78,53 @@ test('the verified multi-architecture release generates values without an archit
   const values = JSON.parse(nodeAgentHelmValues(multi, settings));
   assert.equal(values.architecture, undefined);
   assert.deepEqual(values.image, release.image);
+});
+test('only a Chart with a declared embedded image can omit the image override', () => {
+  const current = NodeAgentKubernetesInstallationSchema.parse({ ...release, architectures: ['amd64', 'arm64'],
+    chart: { ...release.chart, imagePinned: true, future: true } });
+  assert.equal('future' in current.chart, false);
+  const values = nodeAgentHelmValues(current, settings);
+  assert.deepEqual(JSON.parse(values), { enabled: false, workloadNamespace: 'workloads', storageClassName: 'rwop' });
+  const command = nodeAgentHelmCommand(current, settings);
+  assert.ok(command.includes(`<<'TASKHANDOFF_HELM_VALUES'\n${values}TASKHANDOFF_HELM_VALUES`));
+  assert.match(command, /--version '1\.2\.3'.* --wait --values -/);
+  assert.doesNotMatch(command, /sha256:|--atomic|--reuse-values|--reset-values/);
+  const unpinned = { ...current, chart: { ...current.chart, imagePinned: false } };
+  assert.deepEqual(JSON.parse(nodeAgentHelmValues(unpinned, settings)).image, release.image);
+  assert.equal(JSON.parse(nodeAgentHelmValues({ ...current, architectures: ['arm64'] }, settings)).architecture, 'arm64');
+  for (const chart of [{ ...release.chart, version: 'latest' }, { ...release.chart, imagePinned: 'true' }]) {
+    assert.equal(NodeAgentKubernetesInstallationSchema.safeParse({ ...release, chart }).success, false);
+  }
+});
+test('the install script waits in the selected context with exactly the downloaded values and preserves namespace checks', (context) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'th-helm-install-'));
+  context.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  fs.writeFileSync(path.join(dir, 'kubectl'), `#!/bin/sh
+case "$1" in
+  config) printf '%s' 'test context' ;;
+  --context) [ "$2" = 'test context' ] && [ "$3" = get ] || exit 2; printf '%s' "workloads/$POLICY" ;;
+  *) exit 2 ;;
+esac\n`, { mode: 0o755 });
+  fs.writeFileSync(path.join(dir, 'helm'), '#!/bin/sh\nprintf "%s\\n" "$@" > args\ncat > values\nexit "$HELM_EXIT"\n', { mode: 0o755 });
+  const install = nodeAgentHelmInstall(release, { ...settings, existingClaim: 'kept-volume' });
+  assert.ok(install);
+  assert.equal(install.claim, 'kept-volume');
+  assert.equal(nodeAgentHelmInstall(release, settings)?.claim, 'test-agent-node-agent');
+  assert.equal(nodeAgentHelmInstall(release, { ...settings, storageClassName: '' }), undefined);
+  for (const shell of ['bash', 'zsh'].filter(name => spawnSync(name, ['-c', ':']).status === 0)) {
+    const run = (policy: string, exit = '0') => spawnSync(shell, ['-c', install.command], { cwd: dir,
+      env: { ...process.env, PATH: `${dir}:${process.env.PATH}`, POLICY: policy, HELM_EXIT: exit } });
+    assert.equal(run('restricted').status, 1);
+    assert.equal(fs.existsSync(path.join(dir, 'args')), false);
+    assert.equal(run('baseline', '7').status, 7);
+    assert.equal(run('baseline').status, 0);
+    assert.deepEqual(fs.readFileSync(path.join(dir, 'args'), 'utf8').trim().split('\n'), [
+      'upgrade', '--install', settings.release, release.chart.reference, '--version', release.chart.version,
+      '--namespace', settings.namespace, '--kube-context', 'test context', '--create-namespace', '--wait', '--values', '-',
+    ]);
+    assert.equal(fs.readFileSync(path.join(dir, 'values'), 'utf8'), install.values);
+    fs.unlinkSync(path.join(dir, 'args'));
+  }
 });
 test('terminal/stdin enrollment keeps a shell-hostile code outside kubectl exec argv', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'th-helm-command-'));

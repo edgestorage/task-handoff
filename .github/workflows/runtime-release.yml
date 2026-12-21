@@ -346,6 +346,7 @@ jobs:
       packages: write
     env:
       TASK_HANDOFF_VERSION: ${{ needs.runtime-packages.outputs.version }}
+      TASK_HANDOFF_CHART_VERSION: ${{ needs.runtime-packages.outputs.version }}
       TASK_HANDOFF_NODE_BASE_IMAGE: ${{ vars.TASK_HANDOFF_NODE_BASE_IMAGE || 'node:24-bookworm-slim@sha256:115c0283a4266dd3efe6c0cd3841738842d8fd66fb8b4fd2eebbaee2ff7d27b8' }}
       TASK_HANDOFF_NODE_AGENT_IMAGE_REPOSITORY: ${{ vars.TASK_HANDOFF_NODE_AGENT_IMAGE_REPOSITORY || format('ghcr.io/{0}/task-handoff-node-agent', toLower(github.repository_owner)) }}
       TASK_HANDOFF_CHART_OCI_REPOSITORY: ${{ vars.TASK_HANDOFF_CHART_OCI_REPOSITORY || format('oci://ghcr.io/{0}/charts', toLower(github.repository_owner)) }}
@@ -365,6 +366,9 @@ jobs:
         with:
           name: task-handoff-runtime-packages-${{ needs.runtime-packages.outputs.version }}
           path: release/npm
+
+      - name: Validate release targets before authentication
+        run: node scripts/validate-kubernetes-release.mjs
 
       - name: Authenticate to the OCI registry
         shell: bash
@@ -394,7 +398,8 @@ jobs:
       - name: Publish the Helm Chart and generate installation.json
         shell: bash
         env:
-          TASK_HANDOFF_CHART_VERSION: ${{ needs.runtime-packages.outputs.version }}
+          TASK_HANDOFF_VERIFIED_DIRECT_INSTALL_DIGEST: ${{ vars.TASK_HANDOFF_VERIFIED_DIRECT_INSTALL_DIGEST }}
+          TASK_HANDOFF_VERIFIED_CLOUD_INSTALL_DIGEST: ${{ vars.TASK_HANDOFF_VERIFIED_CLOUD_INSTALL_DIGEST }}
           TASK_HANDOFF_NODE_AGENT_IMAGE_REPOSITORY: ${{ steps.image.outputs.repository }}
           TASK_HANDOFF_NODE_AGENT_IMAGE_DIGEST: ${{ steps.image.outputs.digest }}
         run: scripts/publish-node-agent-chart.sh --push

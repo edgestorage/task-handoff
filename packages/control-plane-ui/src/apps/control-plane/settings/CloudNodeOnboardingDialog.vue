@@ -73,7 +73,16 @@
 
       <section v-else-if="step === 'connect' && source === 'new'" class="cloud-node-onboarding-section">
         <h3>{{ t("settings.nodeRelay.installTitle") }}</h3>
-        <NodeAgentHelmInstallPanel v-if="!bindingToken && !trust" v-model="installMethod" v-model:settings="helmSettings" :installed="helmInstalled" :disabled="busy" @installed="helmInstalled = true" />
+        <NodeAgentHelmInstallPanel v-if="!bindingToken && !trust && !attempt?.install" :key="connectivity.data.value?.serviceOrigin"
+          v-model="installMethod" v-model:settings="helmSettings" :installed="helmInstalled" :disabled="busy"
+          target="cloud" :install-origin="connectivity.data.value?.serviceOrigin" @claim-mode="claimMode = $event"
+          @approved="waitForCloudInstall" @installed="helmInstalled = true" />
+        <template v-if="attempt?.install">
+          <p role="status">{{ t('settings.installClaim.approved') }} · {{ t('settings.installClaim.waitingOnline', { node: attempt.install.nodeId }) }}</p>
+          <Button v-if="retryHandle || accountNodes.isError.value" type="button" size="sm" variant="outline" :disabled="busy || accountNodes.isFetching.value" @click="retryApprovedInstall">
+            <RefreshCw aria-hidden="true" />{{ t('common.actions.retry') }}
+          </Button>
+        </template>
         <p v-if="installMethod === 'host' && !bindingToken && !trust">{{ t("settings.nodeRelay.installHint") }}</p>
 
         <ul v-if="trust" class="cloud-node-onboarding-account-list">
@@ -153,15 +162,17 @@
         <CircleCheck :size="34" />
         <h3>{{ t("settings.nodeOnboarding.complete.title") }}</h3>
         <p>{{ t("settings.nodeOnboarding.complete.description", { name: completedNode?.name || completedNode?.id || "" }) }}</p>
+        <p v-if="attempt?.install">{{ t(`settings.installClaim.${kubernetesInstallState(completedNode, runtimes)}`) }}</p>
       </section>
 
       <template #footer>
         <Button v-if="step === 'source'" type="button" variant="outline" @click="closeDialog">{{ t("common.actions.cancel") }}</Button>
+        <Button v-else-if="step === 'connect' && attempt?.install" type="button" variant="outline" @click="closeDialog">{{ t('common.actions.close') }}</Button>
         <Button v-else-if="step === 'connect' && !attempt" type="button" variant="outline" :disabled="busy" @click="goBack">
           <ArrowLeft :size="14" /><span>{{ t("common.actions.back") }}</span>
         </Button>
         <Button v-if="step === 'source'" type="button" :disabled="!source || !cloudRelayUsable" @click="step = 'connect'">{{ t("common.actions.continue") }}<ArrowRight :size="14" aria-hidden="true" /></Button>
-        <Button v-else-if="step === 'connect' && source === 'new' && !trust" type="button" :disabled="busy || (installMethod === 'kubernetes' && !helmInstalled)" @click="generateBindingToken">
+        <Button v-else-if="step === 'connect' && source === 'new' && !trust && !claimMode && !attempt?.install" type="button" :disabled="busy || (installMethod === 'kubernetes' && !helmInstalled)" @click="generateBindingToken">
           <LoaderCircle v-if="busy" class="spin" :size="14" /><Download v-else :size="14" />
           <span>{{ bindingToken ? t("settings.nodeRelay.regenerate") : t("settings.nodeRelay.generate") }}</span>
         </Button>
@@ -181,7 +192,7 @@
 import { computed, onBeforeUnmount, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { useQueryClient } from "@tanstack/vue-query";
-import { ArrowLeft, ArrowRight, Check, CircleCheck, Clock3, Cloud, Copy, Download, KeyRound, LoaderCircle } from "@lucide/vue";
+import { ArrowLeft, ArrowRight, Check, CircleCheck, Clock3, Cloud, Copy, Download, KeyRound, LoaderCircle, RefreshCw } from "@lucide/vue";
 import { Badge } from "../../../components/ui/badge";
 import { Button } from "../../../components/ui/button";
 import { Dialog } from "../../../components/ui/dialog";
@@ -200,7 +211,7 @@ import {
   useCloudAccountQuery,
   useCloudConnectivityQuery,
 } from "../../../api/queries";
-import type { CloudAccountNode, Node } from "../../../api/types";
+import type { CloudAccountNode, Node, NodeRuntime } from "../../../api/types";
 import { translateApiError } from "../../../i18n/apiError";
 import { useControlPlaneLocale } from "../../../i18n/index";
 import { formatDateTime } from "../../../i18n/presentation";
@@ -212,9 +223,10 @@ import { cancelCloudNodeJoin } from "./cloudNodeJoinActions";
 import { connectCloudAccountNodeWithTrustRetry } from "./cloudAccountNodeConnection";
 import { withNodeAgentInstallerSource } from "./nodeAgentInstallCommand";
 import NodeAgentHelmInstallPanel from "./NodeAgentHelmInstallPanel.vue";
-import { createHelmInstallSettings, nodeAgentKubernetesConnectCommand } from "./nodeAgentHelmInstall";
+import { createHelmInstallSettings, kubernetesInstallState, nodeAgentKubernetesConnectCommand } from "./nodeAgentHelmInstall";
 import NodeAgentInstallerSourceToggle from "./NodeAgentInstallerSourceToggle.vue";
 import {
+  beginApprovedCloudInstall,
   beginCloudNodeOnboarding,
   clearCloudNodeOnboardingCode,
   completeCloudNodeOnboarding,
@@ -224,6 +236,7 @@ import {
   resetCloudNodeOnboarding,
   reapplyCloudNodeOnboarding,
   resumeCloudNodeOnboarding,
+  retryableCloudInstallHandle,
   setCloudNodeOnboardingNodeHandle,
   setCloudNodeOnboardingToken,
   syncCloudNodeOnboarding,
@@ -238,6 +251,7 @@ type CommandMode = "install" | "bind";
 const props = defineProps<{
   open: boolean;
   nodes: Node[];
+  runtimes: NodeRuntime[];
   controlPlaneUrl: string;
 }>();
 const emit = defineEmits<{ close: []; created: [node: Node]; "show-trust": [nodeHandle: string]; "open-cloud-settings": [] }>();
@@ -252,6 +266,7 @@ function selectSource(value: unknown) {
 const commandMode = ref<CommandMode>("install");
 const installMethod = ref<'host' | 'kubernetes'>('host');
 const helmInstalled = ref(false);
+const claimMode = ref(false);
 const helmSettings = ref(createHelmInstallSettings());
 const installerSource = ref<NodeAgentInstallerSource>(DEFAULT_NODE_AGENT_INSTALLER_SOURCE);
 const displayNameDraft = ref("");
@@ -285,6 +300,7 @@ const cloudRelayUsable = computed(() => cloudRelaySignedIn.value && cloudRelayBo
 const accountNodes = useCloudAccountNodesQuery({
   enabled: () => cloudRelayUsable.value && (props.open || onboarding.active.value),
 });
+const retryHandle = computed(() => retryableCloudInstallHandle(accountNodes.data.value));
 let clock: ReturnType<typeof setInterval> | undefined;
 
 const steps = computed(() => [
@@ -344,7 +360,7 @@ watch(() => props.open, (open) => {
 });
 
 watch(() => accountNodes.data.value, (data) => {
-  syncCloudNodeOnboarding(data);
+  syncCloudNodeOnboarding(data, undefined, props.nodes);
   applyOnboardingState();
 });
 
@@ -364,7 +380,10 @@ watch(installerSource, () => {
   copied.value = false;
 });
 
-watch(() => props.nodes, applyOnboardingState, { deep: false });
+watch(() => props.nodes, (nodes) => {
+  if (attempt.value?.install && !accountNodes.error.value) syncCloudNodeOnboarding(accountNodes.data.value, undefined, nodes);
+  applyOnboardingState();
+}, { deep: false });
 
 onBeforeUnmount(stopClock);
 
@@ -375,6 +394,7 @@ function resetView() {
   commandMode.value = "install";
   installMethod.value = 'host';
   helmInstalled.value = false;
+  claimMode.value = false;
   helmSettings.value = createHelmInstallSettings();
   installerSource.value = DEFAULT_NODE_AGENT_INSTALLER_SOURCE;
   displayNameDraft.value = "";
@@ -387,11 +407,12 @@ function resetView() {
 function restoreAttemptView() {
   if (!attempt.value) return;
   source.value = attempt.value.source;
+  if (attempt.value.install) installMethod.value = 'kubernetes';
   displayNameDraft.value = attempt.value.displayName;
   // A token request that failed or is still in flight has no join identity yet;
   // it belongs to the connect step, not to the approval step.
   const hasJoinIdentity = Boolean(attempt.value.nodeHandle || attempt.value.trust);
-  step.value = attempt.value.phase === "complete" ? "complete" : hasJoinIdentity ? "approval" : "connect";
+  step.value = hasJoinIdentity ? "approval" : "connect";
   if (attempt.value.phase === "complete") applyOnboardingState();
 }
 
@@ -411,7 +432,7 @@ async function connectAccountNode(nodeHandle: string) {
       claim: () => claimCloudAccountNode(nodeHandle),
     });
     await accountNodes.refetch();
-    syncCloudNodeOnboarding(accountNodes.data.value);
+    syncCloudNodeOnboarding(accountNodes.data.value, undefined, props.nodes);
     applyOnboardingState();
   } catch (error) {
     failCloudNodeOnboarding(translateApiError(error, t));
@@ -421,7 +442,30 @@ async function connectAccountNode(nodeHandle: string) {
   }
 }
 
+function waitForCloudInstall(nodeId: string, fingerprint?: string) {
+  beginApprovedCloudInstall(nodeId, fingerprint);
+  syncCloudNodeOnboarding(accountNodes.data.value, undefined, props.nodes);
+  applyOnboardingState();
+  void accountNodes.refetch();
+}
+
+async function retryApprovedInstall() {
+  if (busy.value || !attempt.value?.install) return;
+  const id = attempt.value.id;
+  const handle = retryHandle.value;
+  busy.value = true;
+  try {
+    const snapshot = await accountNodes.refetch();
+    if (snapshot.error || !handle || attempt.value?.id !== id || retryableCloudInstallHandle(snapshot.data) !== handle) return;
+    await claimCloudAccountNode(handle);
+    if (attempt.value?.id === id) await accountNodes.refetch();
+  } catch (error) {
+    if (attempt.value?.id === id) failCloudNodeOnboarding(translateApiError(error, t));
+  } finally { busy.value = false; }
+}
+
 async function generateBindingToken() {
+  if (claimMode.value || attempt.value?.install) return;
   if (installMethod.value === 'kubernetes' && !helmInstalled.value) return;
   if (busy.value) return;
   busy.value = true;
@@ -496,11 +540,13 @@ function applyOnboardingState() {
   }
   if (attempt.value.phase === "complete") {
     const node = props.nodes.find((item) => item.id === attempt.value?.nodeId);
-    if (node && completedAttemptId !== attempt.value.id) {
+    if (!node || (attempt.value.install && node.status !== 'online')) return;
+    step.value = "complete";
+    if (completedAttemptId !== attempt.value.id) {
       completedAttemptId = attempt.value.id;
       completeCloudNodeOnboarding(node);
+      if (attempt.value.install) void queryClient.invalidateQueries({ queryKey: controlPlaneQueryKeys.nodeRuntimes });
       void queryClient.invalidateQueries({ queryKey: controlPlaneQueryKeys.nodes });
-      step.value = "complete";
       copied.value = false;
       emit("created", node);
     }
@@ -553,7 +599,7 @@ async function reapplyOnboarding() {
     // the WebSocket revision will refresh the snapshot, and the bounded wait
     // still ends in a retryable state if the node never responds.
     await accountNodes.refetch();
-    syncCloudNodeOnboarding(accountNodes.data.value);
+    syncCloudNodeOnboarding(accountNodes.data.value, undefined, props.nodes);
     applyOnboardingState();
   } catch {
     // Keep waiting for the authoritative snapshot or the bounded timeout.

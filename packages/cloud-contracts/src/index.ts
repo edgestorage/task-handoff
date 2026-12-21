@@ -5,6 +5,7 @@ export * from "./relay.ts";
 export * from "./relay-session.ts";
 export * from "./relay-frame.ts";
 export * from "./node-relay.ts";
+export * from "./node-install.ts";
 export * from "./versions.ts";
 export * from "./client.ts";
 export * from "./device-auth.ts";

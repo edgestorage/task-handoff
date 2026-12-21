@@ -13,6 +13,7 @@ type ConvergenceStore = {
 };
 
 export type RuntimeConvergenceHooks = {
+  canConverge?(instance: ControlledInstance): boolean;
   isInstalled?(instance: ControlledInstance, desiredVersion: string): Promise<boolean>;
   /** Reports whether the runtime is alive; a stopped runtime has nothing to drain. */
   isRuntimeRunning?(instance: ControlledInstance): Promise<boolean> | boolean;
@@ -102,10 +103,19 @@ export class RuntimeConvergenceCoordinator {
     return this.inFlight.get(instanceId);
   }
 
+  private paused(instanceId: string) {
+    return this.cancelled.has(instanceId) || this.hooks.canConverge?.(this.requireInstance(instanceId)) === false;
+  }
+
+  private inspectionSuperseded(before: ControlledInstance, current: ControlledInstance, desiredVersion: string) {
+    return this.paused(current.id) || this.desiredVersion() !== desiredVersion
+      || reportedVersion(current) !== reportedVersion(before) || isStopped(current) !== isStopped(before);
+  }
+
   private async reconcile(instanceId: string, options: { startRequested: boolean; resumeCancelled: boolean }) {
     let instance = this.requireInstance(instanceId);
     const desiredVersion = this.desiredVersion();
-    if (this.cancelled.has(instanceId) && !options.resumeCancelled) {
+    if (this.paused(instanceId)) {
       return this.storePhase(instance, "pending");
     }
     if (instanceImagePreparationPending(instance)) {
@@ -118,14 +128,16 @@ export class RuntimeConvergenceCoordinator {
     if (retryWaitMs > 0) {
       await this.delay(retryWaitMs);
       instance = this.requireInstance(instanceId);
-      if (this.cancelled.has(instanceId)) return this.storePhase(instance, "pending");
+      if (this.paused(instanceId)) return this.storePhase(instance, "pending");
     }
 
     const actualVersion = reportedVersion(instance);
     const desiredReleaseInstalled = actualVersion === desiredVersion
       ? await this.hooks.isInstalled?.(instance, desiredVersion) ?? true
       : false;
-    if (this.cancelled.has(instanceId)) return this.storePhase(this.requireInstance(instanceId), "pending");
+    const inspected = this.requireInstance(instanceId);
+    if (this.inspectionSuperseded(instance, inspected, desiredVersion)) return this.storePhase(inspected, "pending");
+    instance = inspected;
     if (actualVersion === desiredVersion && desiredReleaseInstalled) {
       return this.storeState(instance, {
         desiredVersion,
@@ -143,7 +155,7 @@ export class RuntimeConvergenceCoordinator {
     let batchAttempts = 0;
     try {
       while (batchAttempts < this.maxAttempts) {
-        if (this.cancelled.has(instanceId)) return this.storePhase(this.requireInstance(instanceId), "pending");
+        if (this.paused(instanceId)) return this.storePhase(this.requireInstance(instanceId), "pending");
         let failure: RuntimeConvergenceError;
         try {
           instance = this.requireInstance(instanceId);
@@ -157,12 +169,13 @@ export class RuntimeConvergenceCoordinator {
               const drainDeadline = this.now().getTime() + this.drainTimeoutMs;
               let drainAccepted = false;
               while (!drainAccepted) {
+                if (this.paused(instanceId)) return this.storePhase(this.requireInstance(instanceId), "pending");
                 drainAccepted = await this.hooks.beginDrain?.(instance) !== false;
                 if (drainAccepted) {
                   drainStarted = true;
                   break;
                 }
-                if (this.cancelled.has(instanceId)) return this.storePhase(this.requireInstance(instanceId), "pending");
+                if (this.paused(instanceId)) return this.storePhase(this.requireInstance(instanceId), "pending");
                 const remainingMs = drainDeadline - this.now().getTime();
                 if (remainingMs <= 0) break;
                 await this.delay(Math.min(this.drainRequestRetryMs, remainingMs));
@@ -175,28 +188,29 @@ export class RuntimeConvergenceCoordinator {
                   && await this.waitUntil(instanceId, remainingMs, (candidate) => !hasActiveWork(candidate));
                 instance = this.requireInstance(instanceId);
                 if (!drained) {
-                  if (this.cancelled.has(instanceId)) return this.storePhase(instance, "pending");
+                  if (this.paused(instanceId)) return this.storePhase(instance, "pending");
                   await this.hooks.onForcedDrain?.(instance);
                 }
               }
             }
           }
 
+          if (this.paused(instanceId)) return this.storePhase(this.requireInstance(instanceId), "pending");
           instance = this.storePhase(this.requireInstance(instanceId), "installing", true);
           batchAttempts += 1;
           await this.hooks.install(instance, desiredVersion);
 
-          if (this.cancelled.has(instanceId) || (isStopped(this.requireInstance(instanceId)) && !options.startRequested)) {
+          if (this.paused(instanceId) || (isStopped(this.requireInstance(instanceId)) && !options.startRequested)) {
             return this.storePhase(this.requireInstance(instanceId), "pending");
           }
 
           instance = this.storePhase(this.requireInstance(instanceId), "restarting");
           await this.hooks.restart(instance);
-          if (this.cancelled.has(instanceId)) return this.storePhase(this.requireInstance(instanceId), "pending");
+          if (this.paused(instanceId)) return this.storePhase(this.requireInstance(instanceId), "pending");
 
           instance = this.storePhase(this.requireInstance(instanceId), "verifying");
           const verified = await this.waitUntil(instanceId, this.verificationTimeoutMs, (candidate) => reportedVersion(candidate) === desiredVersion);
-          if (this.cancelled.has(instanceId)) return this.storePhase(this.requireInstance(instanceId), "pending");
+          if (this.paused(instanceId)) return this.storePhase(this.requireInstance(instanceId), "pending");
           if (!verified) {
             throw convergenceError(
               "INSTANCE_RUNTIME_VERIFICATION_FAILED",
@@ -206,8 +220,13 @@ export class RuntimeConvergenceCoordinator {
               true,
             );
           }
+          const candidate = this.requireInstance(instanceId);
+          const installed = await this.hooks.isInstalled?.(candidate, desiredVersion) ?? true;
           const verifiedInstance = this.requireInstance(instanceId);
-          if (this.hooks.isInstalled && !await this.hooks.isInstalled(verifiedInstance, desiredVersion)) {
+          if (this.inspectionSuperseded(candidate, verifiedInstance, desiredVersion) || reportedVersion(verifiedInstance) !== desiredVersion) {
+            return this.storePhase(verifiedInstance, "pending");
+          }
+          if (!installed) {
             throw convergenceError(
               "INSTANCE_RUNTIME_VERIFICATION_FAILED",
               `Instance ${instanceId} reported controlled-instance ${desiredVersion}, but its active runtime release is missing.`,
@@ -224,7 +243,7 @@ export class RuntimeConvergenceCoordinator {
             matchedAt: this.timestamp(),
           }, !isStopped(verifiedInstance) && verifiedInstance.health !== "failed");
         } catch (error) {
-          if (this.cancelled.has(instanceId)) return this.storePhase(this.requireInstance(instanceId), "pending");
+          if (this.paused(instanceId)) return this.storePhase(this.requireInstance(instanceId), "pending");
           failure = normalizeConvergenceError(error, desiredVersion, reportedVersion(this.store.get(instanceId)));
         }
 
@@ -342,7 +361,7 @@ export class RuntimeConvergenceCoordinator {
     while (true) {
       const instance = this.store.get(instanceId);
       if (instance && predicate(instance)) return true;
-      if (this.cancelled.has(instanceId)) return false;
+      if (this.paused(instanceId)) return false;
       if (this.now().getTime() >= deadline) return false;
       await this.delay(Math.min(this.pollIntervalMs, Math.max(0, deadline - this.now().getTime())));
     }

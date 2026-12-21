@@ -30,6 +30,10 @@
       "types": "./src/internal/thctl-instance-cli.ts",
       "default": "./src/internal/thctl-instance-cli.ts"
     },
+    "./node-install-claim": {
+      "types": "./src/node-install-claim.ts",
+      "default": "./src/node-install-claim.ts"
+    },
     "./node-agent-capabilities": {
       "types": "./src/node-agent-capabilities.ts",
       "default": "./src/node-agent-capabilities.ts"

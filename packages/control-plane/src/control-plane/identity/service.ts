@@ -77,13 +77,16 @@ export class ControlPlaneIdentityService {
     this.privateKey();
   }
 
-  publicDocument(authentication: "required" | "disabled", now = Date.now(), extendedCapabilities = false) {
+  publicDocument(authentication: "required" | "disabled", now = Date.now(), extendedCapabilities = false, directInstall = false, cloudInstall = false) {
     const identity = this.identity.get();
     const capabilities: ControlPlanePublicCapabilities = {
       authentication,
       // Compatibility for mobile-v0.0.12 / v0.0.49: legacy clients reconstruct
       // signed identities through a fixed schema. Only opt-in clients see this.
       ...(extendedCapabilities ? {
+        ...((directInstall || cloudInstall) && authentication === "required" ? {
+          nodeInstallClaims: { ...(directInstall ? { direct: true } : {}), ...(cloudInstall ? { cloud: true } : {}) },
+        } : {}),
         browserTunnel: { direct: true, cloudRelay: true },
         remoteDesktop: { direct: true, cloudRelay: true },
       } : {}),

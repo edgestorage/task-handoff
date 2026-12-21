@@ -1,0 +1,59 @@
+{{- $workload := include "taskhandoff.workloadNamespace" . -}}
+{{- $owner := include "taskhandoff.owner" . -}}
+{{- if eq .Release.Namespace $workload -}}
+{{- fail "Agent and workloads require separate namespaces" -}}
+{{- end -}}
+{{- $existing := lookup "v1" "Namespace" "" $workload -}}
+{{- if $existing -}}
+  {{- $metadata := $existing.metadata -}}
+  {{- $annotations := default dict $metadata.annotations -}}
+  {{- if or $metadata.deletionTimestamp (ne $existing.status.phase "Active") (ne (get (default dict $metadata.labels) "pod-security.kubernetes.io/enforce") "baseline") -}}
+    {{- fail "The dedicated workload namespace must be active and enforce baseline Pod Security" -}}
+  {{- end -}}
+  {{- if ne (get $annotations "taskhandoff.com/workload-owner") $owner -}}
+    {{- fail (printf "The workload namespace must be reserved exclusively for %s by its administrator" $owner) -}}
+  {{- end -}}
+  {{- $agent := include "taskhandoff.name" . -}}
+  {{- $profile := lookup "v1" "ConfigMap" .Release.Namespace (printf "%s-profile" $agent) -}}
+  {{- if not .Values.workloadNamespace -}}
+    {{- include "taskhandoff.requireOwner" (dict "object" $existing "release" .Release) -}}
+    {{- if not $profile -}}{{- fail "Restore the missing profile for the retained workload namespace" -}}{{- end -}}
+  {{- else if and (eq (get $annotations "meta.helm.sh/release-name") .Release.Name) (eq (get $annotations "meta.helm.sh/release-namespace") .Release.Namespace) -}}
+    {{- fail "A managed workload namespace cannot be converted to external ownership" -}}
+  {{- end -}}
+  {{- range $kind := list "Pod" "Deployment" "StatefulSet" "DaemonSet" "Job" "CronJob" "RoleBinding" -}}
+    {{- $api := get (dict "Pod" "v1" "Job" "batch/v1" "CronJob" "batch/v1" "RoleBinding" "rbac.authorization.k8s.io/v1") $kind | default "apps/v1" -}}
+    {{- $objects := lookup $api $kind $workload "" -}}
+    {{- if not (hasKey $objects "items") -}}{{- fail "Cannot verify dedicated workload namespace" -}}{{- end -}}
+    {{- range $item := $objects.items -}}
+      {{- if eq $kind "RoleBinding" -}}
+        {{- $subject := dict "kind" "ServiceAccount" "name" $agent "namespace" $.Release.Namespace -}}
+        {{- if or (ne $item.metadata.name $agent) (ne $item.roleRef.name $agent) (ne $item.roleRef.kind "Role") (not (deepEqual $item.subjects (list $subject))) -}}
+          {{- fail "Unexpected access grant in dedicated workload namespace" -}}
+        {{- end -}}
+      {{- else -}}
+        {{- if not $profile -}}{{- fail "Shared workload namespace or missing profile for existing workloads" -}}{{- end -}}
+        {{- $pod := $item.spec -}}
+        {{- if eq $kind "Deployment" -}}{{- $pod = $item.spec.template.spec -}}{{- end -}}
+        {{- if or (not (has $kind (list "Pod" "Deployment"))) (ne $pod.serviceAccountName $agent) (ne (get (default dict $item.metadata.labels) "taskhandoff.com/owner") "node-agent") -}}
+          {{- fail "Shared workload namespaces are not supported" -}}
+        {{- end -}}
+      {{- end -}}
+    {{- end -}}
+  {{- end -}}
+{{- else if .Values.workloadNamespace -}}
+  {{- fail "External workload namespace requires a live, administrator-reserved namespace; offline deployment is not supported" -}}
+{{- end -}}
+{{- if not .Values.workloadNamespace }}
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: {{ $workload | quote }}
+  labels:
+    pod-security.kubernetes.io/enforce: baseline
+    app.kubernetes.io/managed-by: Helm
+  {{- include "taskhandoff.keep" . | nindent 2 }}
+    taskhandoff.com/workload-owner: {{ $owner | quote }}
+    meta.helm.sh/release-name: {{ .Release.Name | quote }}
+    meta.helm.sh/release-namespace: {{ .Release.Namespace | quote }}
+{{- end }}

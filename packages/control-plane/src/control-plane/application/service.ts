@@ -205,6 +205,7 @@ import { ControlPlaneProxyPrivateStore, controlPlaneProxyPrivateStorePaths } fro
 import { ControlPlaneProxyLifecycle } from "../nodes/proxy-lifecycle.ts";
 import { NodeConnectionManager } from "../nodes/connection-manager.ts";
 import { NodeJoinService } from "../nodes/join-service.ts";
+import { NodeInstallClaims } from "../nodes/install-claims.ts";
 import { ControlPlaneModelService } from "../models/service.ts";
 import { ControlPlaneModelRepository } from "../models/repository.ts";
 import { ControlledInstanceGateway, isInstanceProxyOnline } from "../instances/gateway.ts";
@@ -365,6 +366,7 @@ export class ControlPlaneService {
   private readonly pairingRevokeStore: ControlPlanePairingRevokeStore;
   private readonly chatStore: ControlPlaneChatStore;
   private readonly nodeJoinService: NodeJoinService;
+  readonly nodeInstallClaims: NodeInstallClaims;
   private readonly configSyncPreferences: JsonCollection<ConfigSyncPreferenceRecord>;
   private readonly settings: JsonFile<ControlPlaneSettings>;
   readonly paths: ControlPlaneStorePaths;
@@ -506,6 +508,11 @@ export class ControlPlaneService {
       }),
     });
     this.nodes = this.nodeStore;
+    this.nodeInstallClaims = new NodeInstallClaims({
+      nodes: this.nodeStore,
+      database: options.database,
+      origin: () => this.getSettings().publicBaseUrl,
+    });
     this.pairingRevokeStore = new ControlPlanePairingRevokeStore(new ControlPlanePairingRevokeRepository(options.database, options.secrets));
     this.pendingPairingRevokes = this.pairingRevokeStore;
     this.proxyLifecycle = new ControlPlaneProxyLifecycle({

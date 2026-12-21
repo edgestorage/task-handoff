@@ -9,14 +9,11 @@ cd "$TASK_CHART_ROOT"
 : "${TASK_HANDOFF_NODE_AGENT_IMAGE_DIGEST:?verified image digest required}"
 : "${TASK_HANDOFF_CHART_OCI_REPOSITORY:?OCI repository without chart name required}"
 : "${TASK_HANDOFF_KUBERNETES_STORAGE_CLASS:?verified RWOP CSI class required for lint}"
-case "$TASK_HANDOFF_CHART_OCI_REPOSITORY" in
-  oci://*) ;;
-  *) echo 'Chart OCI repository must start with oci://.' >&2; exit 1 ;;
-esac
-if [[ "$TASK_HANDOFF_CHART_OCI_REPOSITORY" == */ ]]; then
-  echo 'Chart OCI repository must not end with a slash.' >&2
+if [[ $# -gt 1 || ($# -eq 1 && "$1" != --push) ]]; then
+  echo 'Usage: publish-node-agent-chart.sh [--push]' >&2
   exit 1
 fi
+node scripts/validate-kubernetes-release.mjs
 if [[ ! "$TASK_HANDOFF_NODE_AGENT_IMAGE_DIGEST" =~ ^sha256:[a-f0-9]{64}$ ]]; then
   echo 'An immutable image index digest is required.' >&2
   exit 1
@@ -29,9 +26,6 @@ docker buildx imagetools inspect --raw "$TASK_HANDOFF_NODE_AGENT_IMAGE_REPOSITOR
 node --input-type=module <<'JS'
 import fs from 'node:fs';
 const env = process.env;
-for (const value of [env.TASK_HANDOFF_CHART_VERSION, env.TASK_HANDOFF_VERSION]) {
-  if (!/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(value || '')) throw new Error('Invalid release version.');
-}
 const index = JSON.parse(fs.readFileSync(`${env.TASK_CHART_STAGE}/image-index.json`, 'utf8'));
 const architectures = ['amd64', 'arm64'];
 const manifests = index.manifests ?? [];
@@ -44,14 +38,31 @@ if (digests[0] === digests[1]) throw new Error('The image index must reference a
 const chart = `${env.TASK_CHART_STAGE}/taskhandoff-node-agent`;
 let yaml = fs.readFileSync(`${chart}/Chart.yaml`, 'utf8').replace(/^version:.*$/m, `version: ${env.TASK_HANDOFF_CHART_VERSION}`).replace(/^appVersion:.*$/m, `appVersion: "${env.TASK_HANDOFF_VERSION}"`);
 fs.writeFileSync(`${chart}/Chart.yaml`, yaml);
-let values = fs.readFileSync(`${chart}/values.yaml`, 'utf8').replace(/^  repository:.*$/m, `  repository: ${JSON.stringify(env.TASK_HANDOFF_NODE_AGENT_IMAGE_REPOSITORY)}`).replace(/^  digest:.*$/m, `  digest: ${JSON.stringify(env.TASK_HANDOFF_NODE_AGENT_IMAGE_DIGEST)}`).replace(/^imageArchitectures:.*$/m, `imageArchitectures: ${JSON.stringify(architectures)}`);
+const image = { repository: env.TASK_HANDOFF_NODE_AGENT_IMAGE_REPOSITORY, digest: env.TASK_HANDOFF_NODE_AGENT_IMAGE_DIGEST };
+let values = fs.readFileSync(`${chart}/values.yaml`, 'utf8');
+for (const [key, value] of [['image', image], ['imageArchitectures', architectures]]) {
+  const field = new RegExp(`^${key}:.*(?:\\n  .*)*`, 'gm');
+  if (values.match(field)?.length !== 1) throw new Error(`Expected one top-level ${key} in Chart defaults.`);
+  values = values.replace(field, () => `${key}: ${JSON.stringify(value)}`);
+}
 fs.writeFileSync(`${chart}/values.yaml`, values);
-fs.writeFileSync(`${env.TASK_CHART_STAGE}/installation.json`, JSON.stringify({ chart: { reference: `${env.TASK_HANDOFF_CHART_OCI_REPOSITORY}/taskhandoff-node-agent`, version: env.TASK_HANDOFF_CHART_VERSION }, image: { repository: env.TASK_HANDOFF_NODE_AGENT_IMAGE_REPOSITORY, digest: env.TASK_HANDOFF_NODE_AGENT_IMAGE_DIGEST }, architectures }, null, 2) + '\n');
+fs.writeFileSync(`${env.TASK_CHART_STAGE}/installation.json`, JSON.stringify({
+  chart: { reference: `${env.TASK_HANDOFF_CHART_OCI_REPOSITORY}/taskhandoff-node-agent`, version: env.TASK_HANDOFF_CHART_VERSION, imagePinned: true, managedDeployment: true,
+    ...(env.TASK_HANDOFF_VERIFIED_DIRECT_INSTALL_DIGEST === image.digest ? { directInstallClaim: true } : {}),
+    ...(env.TASK_HANDOFF_VERIFIED_CLOUD_INSTALL_DIGEST === image.digest ? { cloudInstallClaim: true } : {}) },
+  image,
+  architectures,
+}, null, 2) + '\n');
 JS
 helm lint "$TASK_CHART_STAGE/taskhandoff-node-agent" --set-string "storageClassName=$TASK_HANDOFF_KUBERNETES_STORAGE_CLASS"
-mkdir -p release/kubernetes
-helm package "$TASK_CHART_STAGE/taskhandoff-node-agent" --destination release/kubernetes
+archive="taskhandoff-node-agent-$TASK_HANDOFF_CHART_VERSION.tgz"
+helm package "$TASK_CHART_STAGE/taskhandoff-node-agent" --destination "$TASK_CHART_STAGE"
 if [[ "${1:-}" == --push ]]; then
-  helm push "release/kubernetes/taskhandoff-node-agent-$TASK_HANDOFF_CHART_VERSION.tgz" "$TASK_HANDOFF_CHART_OCI_REPOSITORY"
+  helm push "$TASK_CHART_STAGE/$archive" "$TASK_HANDOFF_CHART_OCI_REPOSITORY"
+  mkdir "$TASK_CHART_STAGE/received"
+  helm pull "$TASK_HANDOFF_CHART_OCI_REPOSITORY/taskhandoff-node-agent" --version "$TASK_HANDOFF_CHART_VERSION" --destination "$TASK_CHART_STAGE/received"
+  cmp "$TASK_CHART_STAGE/$archive" "$TASK_CHART_STAGE/received/$archive"
 fi
+mkdir -p release/kubernetes
+cp "$TASK_CHART_STAGE/$archive" "release/kubernetes/$archive"
 cp "$TASK_CHART_STAGE/installation.json" release/kubernetes/installation.json

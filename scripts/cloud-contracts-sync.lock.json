@@ -9,6 +9,7 @@
     "index",
     "mobile",
     "mobile-client",
+    "node-install",
     "node-relay",
     "relay",
     "relay-frame",
@@ -19,6 +20,7 @@
   "versions": "178ddcb1a64c5420892abc81f619a07370cd31832d96807842a69d97d8fc0543",
   "relayFrame": "137ceea18f38a3261b46b854b67e02811ff5785b02907a8f4c98d82c1e756460",
   "deviceAuth": "d8d4d13a5acadd2af4228042097e13f42eef876915c8776c87aae887e69f67ce",
+  "nodeInstall": "e629b38f4b0ae2e2ab6d48c52409e96896ca942190e6b2bf0838f8c28c7caf57",
   "exports": {
     "host": {
       "account": [
@@ -149,6 +151,24 @@
         "OfficialProviderId",
         "OfficialProviderSummary",
         "OfficialProviderSummarySchema"
+      ],
+      "node-install": [
+        "CLOUD_NODE_INSTALL_CAPABILITY",
+        "CLOUD_NODE_INSTALL_PATH",
+        "CloudNodeInstallChallenge",
+        "CloudNodeInstallChallengeSchema",
+        "CloudNodeInstallChangedSchema",
+        "CloudNodeInstallHello",
+        "CloudNodeInstallHelloSchema",
+        "CloudNodeInstallProofSchema",
+        "CloudNodeInstallRequest",
+        "CloudNodeInstallRequestSchema",
+        "CloudNodeInstallResult",
+        "CloudNodeInstallResultSchema",
+        "CloudNodeInstallSnapshot",
+        "CloudNodeInstallSnapshotSchema",
+        "cloudNodeInstallSigningInput",
+        "supportsCloudNodeInstall"
       ],
       "node-relay": [
         "NODE_RELAY_ADAPTIVE_SELECTION_UNSUPPORTED_CODE",
@@ -515,6 +535,24 @@
         "OfficialProviderId",
         "OfficialProviderSummary",
         "OfficialProviderSummarySchema"
+      ],
+      "node-install": [
+        "CLOUD_NODE_INSTALL_CAPABILITY",
+        "CLOUD_NODE_INSTALL_PATH",
+        "CloudNodeInstallChallenge",
+        "CloudNodeInstallChallengeSchema",
+        "CloudNodeInstallChangedSchema",
+        "CloudNodeInstallHello",
+        "CloudNodeInstallHelloSchema",
+        "CloudNodeInstallProofSchema",
+        "CloudNodeInstallRequest",
+        "CloudNodeInstallRequestSchema",
+        "CloudNodeInstallResult",
+        "CloudNodeInstallResultSchema",
+        "CloudNodeInstallSnapshot",
+        "CloudNodeInstallSnapshotSchema",
+        "cloudNodeInstallSigningInput",
+        "supportsCloudNodeInstall"
       ],
       "node-relay": [
         "NODE_RELAY_ADAPTIVE_SELECTION_UNSUPPORTED_CODE",

@@ -2,6 +2,7 @@ import { NodeSchema, type Node } from "@task-handoff/protocol/control-plane";
 import type { ControlPlaneDatabase } from "../persistence/database/index.ts";
 import type { NodeConfigRecord, PairingRevokeRecord } from "../persistence/database/p0-records.ts";
 import type { SecretEnvelopeService } from "../persistence/secret-envelope.ts";
+import type { UserAuditRecord } from "../auth/user-records.ts";
 import { PendingPairingRevokeSchema, type PendingPairingRevoke } from "./connection-manager.ts";
 
 function nodeSecretContext(nodeId: string) {
@@ -34,6 +35,19 @@ export class ControlPlaneNodeRepository {
     const node = NodeSchema.parse(input);
     await this.database.nodes.put(this.toRecord(node));
     return this.fromRecord(this.toRecord(node));
+  }
+
+  async insert(input: Node, approval?: UserAuditRecord, validate?: () => void) {
+    const record = this.toRecord(NodeSchema.parse(input));
+    return this.database.transaction(async (database) => {
+      if (!await database.nodes.insert(record) || (approval && !await database.audit.insert(approval))) {
+        throw Object.assign(new Error("Node or installation already registered."), {
+          statusCode: 409, code: "NODE_JOIN_NODE_ALREADY_EXISTS",
+        });
+      }
+      validate?.();
+      return this.fromRecord(record);
+    });
   }
 
   delete(id: string) {
@@ -101,6 +115,7 @@ export type ControlPlaneNodeStorage = {
   list(): Node[];
   get(id: string): Node | undefined;
   put(node: Node): Node | Promise<Node>;
+  insert?(node: Node): Promise<Node>;
   delete(id: string): boolean | Promise<boolean>;
   observe?(node: Node): Node;
   commitPairing?(node: Node, revokeId: string): Promise<Node>;
@@ -135,6 +150,12 @@ export class ControlPlaneNodeStore implements ControlPlaneNodeStorage {
 
   async put(node: Node) {
     const stored = await this.repository.put(node);
+    this.configurations.set(stored.id, stored);
+    return this.get(stored.id)!;
+  }
+
+  async insert(node: Node, approval?: UserAuditRecord, validate?: () => void) {
+    const stored = await this.repository.insert(node, approval, validate);
     this.configurations.set(stored.id, stored);
     return this.get(stored.id)!;
   }

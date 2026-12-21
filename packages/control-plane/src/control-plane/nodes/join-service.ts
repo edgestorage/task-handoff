@@ -81,7 +81,7 @@ export class NodeJoinService {
         code: "NODE_JOIN_NODE_ALREADY_EXISTS",
       });
     }
-    const node = await this.options.nodes.put(NodeSchema.parse({
+    const configuration = NodeSchema.parse({
       id: parsedInput.nodeId,
       // A name typed on the control plane (join invite) is the operator's
       // explicit choice and wins. Without one, the node agent names its own
@@ -101,7 +101,10 @@ export class NodeJoinService {
       labels: {},
       createdAt: timestamp,
       updatedAt: timestamp,
-    }));
+    });
+    const node = await (this.options.nodes.insert
+      ? this.options.nodes.insert(configuration)
+      : this.options.nodes.put(configuration));
     this.completedInvites.put(invite.id, {
       nodeId: node.id,
       expiresAt: new Date(Date.now() + COMPLETED_INVITE_STATUS_TTL_MS).toISOString(),

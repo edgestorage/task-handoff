@@ -3,12 +3,12 @@ image:
   repository: ghcr.io/edgestorage/task-handoff-node-agent
   digest: ""
 imagePullSecrets: []
-enabled: false
+# Omit enabled and admissionMode to inherit the retained policy. Fresh installs use true / standard.
 # Release packaging verifies and writes this list from the image index.
 imageArchitectures: [arm64]
 # Optional explicit pin, including existing releases that already set this value.
 architecture: ""
-workloadNamespace: taskhandoff-workloads
+workloadNamespace: ""
 storageClassName: ""
 agentStorage:
   capacity: 5Gi

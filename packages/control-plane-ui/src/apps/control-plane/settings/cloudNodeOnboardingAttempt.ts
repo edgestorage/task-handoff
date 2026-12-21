@@ -1,5 +1,5 @@
 import { computed, ref } from "vue";
-import type { CloudAccountNodes, CloudNodeBindingToken, CloudNodeRelayTrust } from "../../../api/types";
+import type { CloudAccountNodes, CloudNodeBindingToken, CloudNodeRelayTrust, Node } from "../../../api/types";
 
 export type CloudNodeOnboardingSource = "existing" | "new";
 export type CloudNodeOnboardingPhase =
@@ -18,6 +18,7 @@ export type CloudNodeOnboardingAttempt = {
   displayName: string;
   nodeHandle?: string;
   nodeId?: string;
+  install?: { nodeId: string; fingerprint?: string };
   token?: CloudNodeBindingToken;
   trust?: CloudNodeRelayTrust;
   error?: string;
@@ -69,6 +70,23 @@ export function setCloudNodeOnboardingToken(token: CloudNodeBindingToken) {
 
 export function setCloudNodeOnboardingNodeHandle(nodeHandle: string) {
   update({ nodeHandle });
+}
+
+export function beginApprovedCloudInstall(nodeId: string, fingerprint?: string) {
+  resetCloudNodeOnboarding();
+  beginCloudNodeOnboarding("new");
+  update({ install: { nodeId, fingerprint } });
+}
+
+export function retryableCloudInstallHandle(snapshot?: CloudAccountNodes) {
+  const install = attempt.value?.install;
+  if (!snapshot?.signedIn || !install?.fingerprint || attempt.value?.nodeHandle) return;
+  const matches = snapshot.items.filter(item => item.status === "active" && item.publicKeyFingerprint === install.fingerprint);
+  if (matches.length !== 1) return;
+  const handle = matches[0].nodeHandle;
+  const { claims, channels, trust } = snapshot.nodeRelay;
+  if ([...claims, ...channels, ...trust].some(item => item.nodeHandle === handle)) return;
+  return handle;
 }
 
 export function completeCloudNodeOnboarding(node: { id: string; name?: string }) {
@@ -131,7 +149,7 @@ export function resetCloudNodeOnboarding() {
  * Applies the authoritative cloud-relay snapshot to this onboarding attempt.
  * A trust outcome is only explanatory; completion still requires a connected channel.
  */
-export function syncCloudNodeOnboarding(snapshot: CloudAccountNodes | undefined, queryError?: string) {
+export function syncCloudNodeOnboarding(snapshot: CloudAccountNodes | undefined, queryError?: string, nodes: readonly Pick<Node, 'id' | 'status'>[] = []) {
   if (!attempt.value || terminal(attempt.value.phase)) return attempt.value;
   if (queryError) {
     if (attempt.value.trust?.state === "pending") update({ error: queryError });
@@ -140,6 +158,22 @@ export function syncCloudNodeOnboarding(snapshot: CloudAccountNodes | undefined,
   }
   if (!snapshot) return attempt.value;
   const relay = snapshot.nodeRelay;
+  const install = attempt.value.install;
+  if (install && attempt.value.nodeHandle) {
+    const registration = snapshot.items.find(item => item.nodeHandle === attempt.value?.nodeHandle);
+    if (!snapshot.signedIn || registration?.status !== 'active' || (install.fingerprint && registration.publicKeyFingerprint !== install.fingerprint)) {
+      update({ phase: 'submitting', trust: undefined, error: undefined });
+      return attempt.value;
+    }
+  }
+  if (install && !attempt.value.nodeHandle) {
+    if (!snapshot.signedIn) return attempt.value;
+    const handles = new Set([...relay.channels, ...relay.trust].filter(item => item.nodeId === install.nodeId).map(item => item.nodeHandle));
+    const matches = snapshot.items.filter(item => item.status === "active" && handles.has(item.nodeHandle)
+      && (!install.fingerprint || item.publicKeyFingerprint === install.fingerprint));
+    if (matches.length !== 1) return attempt.value;
+    update({ nodeHandle: matches[0].nodeHandle });
+  }
   const hint = attempt.value.token
     ? relay.onboarding.find((item) => item.tokenId === attempt.value?.token?.tokenId)
     : undefined;
@@ -147,13 +181,17 @@ export function syncCloudNodeOnboarding(snapshot: CloudAccountNodes | undefined,
   const nodeHandle = attempt.value.nodeHandle || hint?.nodeHandle;
   if (nodeHandle && nodeHandle !== attempt.value.nodeHandle) update({ nodeHandle });
   if (!nodeHandle) return attempt.value;
-  const channel = relay.channels.find((item) => item.nodeHandle === nodeHandle && item.connected);
+  const channel = relay.channels.find((item) => item.nodeHandle === nodeHandle && item.connected && (!install || item.nodeId === install.nodeId));
   if (channel) {
+    if (install && !nodes.some(node => node.id === install.nodeId && node.status === 'online')) {
+      update({ phase: 'approved-connecting', trust: undefined, error: undefined, reapplyDeadlineAt: undefined });
+      return attempt.value;
+    }
     clearCloudNodeOnboardingCode();
     update({ phase: "complete", nodeId: channel.nodeId, error: undefined, trust: undefined, reapplyDeadlineAt: undefined });
     return attempt.value;
   }
-  const candidates = relay.trust.filter((item) => item.nodeHandle === nodeHandle);
+  const candidates = relay.trust.filter((item) => item.nodeHandle === nodeHandle && (!install || item.nodeId === install.nodeId));
   const channelError = relay.errors.find((item) => item.nodeHandle === nodeHandle);
   const claim = relay.claims.find((item) => item.nodeHandle === nodeHandle);
   const trust = attempt.value.trust?.requestId

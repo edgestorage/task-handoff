@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import WebSocket from "ws";
 import {
+  CLOUD_NODE_INSTALL_CAPABILITY,
   CONTROL_PLANE_REGISTRATION_PROTOCOL_VERSION,
   CONTROL_PLANE_REGISTRATION_CHALLENGE_CAPABILITY,
   CONTROL_PLANE_REGISTRATION_PROTOCOL_VERSION_V2,
@@ -19,6 +20,7 @@ import {
   RESOURCE_SHARING_CLIENT_CAPABILITY,
 } from "@task-handoff/cloud-contracts";
 import { CloudAuthorityEventConsumer } from "./authority-events.ts";
+import { CloudNodeInstallProxy } from "./node-install-proxy.ts";
 import { CloudControlConnectionManager, CloudRelayDataConnectionManager } from "./connections.ts";
 import { CloudConnectivityLifecycle } from "./lifecycle.ts";
 import type { CloudAccountSessionService } from "./account-session.ts";
@@ -34,6 +36,7 @@ import type { CloudEndpointResolver } from "../../../../../shared/cloud-discover
 import type { CloudDeviceTrustService } from "../device-trust/service.ts";
 import type { TrustedDeviceSessionRegistry } from "../device-trust/trusted-device-sessions.ts";
 
+type CloudRegistration = ReturnType<typeof OutboundConnectionRegistrationResponseSchema.parse>;
 type RpcConnection = { request(operation: string, payload?: unknown): Promise<unknown>; close(reason?: string): Promise<void> };
 type RegistrationChallenge = ReturnType<typeof ControlPlaneRegistrationChallengeSchema.parse>;
 type RegistrationRejection = ReturnType<typeof ControlPlaneRegistrationRejectedSchema.parse>;
@@ -58,16 +61,16 @@ export function controlPlaneHeartbeatIntervalMs(leaseExpiresAt: unknown, now = D
 
 export class CloudCoordinatorConnector {
   private current?: RpcConnection;
-  private readonly options: { identity: ControlPlaneIdentityService; onDisconnected(details?: { closeCode?: number; closeReason?: string; errorCode?: string }): void; onRegistered(registration: { controlPlaneId: string; reportedControlPlaneId: string }): void; onMessageError?(details: { messageType?: string; eventType?: string; operation?: string; errorCode?: string; errorMessage: string }): void; onRequest(operation: string, payload: unknown): Promise<unknown>; webSocket?: typeof WebSocket; supportsRelaySessionResume?: boolean; registrationTimeoutMs?: number; requestTimeoutMs?: number };
+  private readonly options: { identity: ControlPlaneIdentityService; onDisconnected(details?: { closeCode?: number; closeReason?: string; errorCode?: string }): void; onRegistered(registration: CloudRegistration): void; onMessageError?(details: { messageType?: string; eventType?: string; operation?: string; errorCode?: string; errorMessage: string }): void; onRequest(operation: string, payload: unknown): Promise<unknown>; webSocket?: typeof WebSocket; supportsRelaySessionResume?: boolean; registrationTimeoutMs?: number; requestTimeoutMs?: number };
 
-  constructor(options: { identity: ControlPlaneIdentityService; onDisconnected(details?: { closeCode?: number; closeReason?: string; errorCode?: string }): void; onRegistered(registration: { controlPlaneId: string; reportedControlPlaneId: string }): void; onMessageError?(details: { messageType?: string; eventType?: string; operation?: string; errorCode?: string; errorMessage: string }): void; onRequest(operation: string, payload: unknown): Promise<unknown>; webSocket?: typeof WebSocket; supportsRelaySessionResume?: boolean; registrationTimeoutMs?: number; requestTimeoutMs?: number }) {
+  constructor(options: { identity: ControlPlaneIdentityService; onDisconnected(details?: { closeCode?: number; closeReason?: string; errorCode?: string }): void; onRegistered(registration: CloudRegistration): void; onMessageError?(details: { messageType?: string; eventType?: string; operation?: string; errorCode?: string; errorMessage: string }): void; onRequest(operation: string, payload: unknown): Promise<unknown>; webSocket?: typeof WebSocket; supportsRelaySessionResume?: boolean; registrationTimeoutMs?: number; requestTimeoutMs?: number }) {
     this.options = options;
   }
 
   async connect(input: Record<string, any>) {
     const identity = this.options.identity.publicIdentity();
     const now = Date.now();
-    const capabilities = ["request", "stream", "websocket", CONTROL_PLANE_SHARED_ACCESS_CAPABILITY, CONTROL_PLANE_ACCESS_ROLE_CATALOG_CAPABILITY, CONTROL_PLANE_LEASE_RENEWAL_CAPABILITY, CONTROL_PLANE_REGISTRATION_CHALLENGE_CAPABILITY, ...(this.options.supportsRelaySessionResume ? [RELAY_SESSION_RESUME_CAPABILITY, RELAY_SESSION_POLICY_CAPABILITY] : [])];
+    const capabilities = ["request", "stream", "websocket", CONTROL_PLANE_SHARED_ACCESS_CAPABILITY, CONTROL_PLANE_ACCESS_ROLE_CATALOG_CAPABILITY, CONTROL_PLANE_LEASE_RENEWAL_CAPABILITY, CONTROL_PLANE_REGISTRATION_CHALLENGE_CAPABILITY, CLOUD_NODE_INSTALL_CAPABILITY, ...(this.options.supportsRelaySessionResume ? [RELAY_SESSION_RESUME_CAPABILITY, RELAY_SESSION_POLICY_CAPABILITY] : [])];
     const common = {
       audience: "task-handoff:coordinator-control",
       connectionId: `connection_${crypto.randomUUID().replaceAll("-", "_")}`,
@@ -87,8 +90,8 @@ export class CloudCoordinatorConnector {
     socketUrl.protocol = socketUrl.protocol === "https:" ? "wss:" : "ws:";
     const Socket = this.options.webSocket ?? WebSocket;
     const socket = new Socket(socketUrl.href, { followRedirects: false, handshakeTimeout: 10_000 });
-    let connection: RpcConnection;
-    connection = await openRpcConnection(socket, {
+    let connection: RpcConnection | undefined;
+    return openRpcConnection(socket, {
       registration: {
         initial: { type: "register", registration: { ...legacyPayload, signature: this.options.identity.signCloudOutboundRegistration(legacyPayload) }, backgroundCredential: input.credential },
         challengeResponse: (challenge) => {
@@ -96,16 +99,22 @@ export class CloudCoordinatorConnector {
           return { type: "register", registration: { ...payload, signature: this.options.identity.signCloudOutboundRegistrationV2(payload) }, backgroundCredential: input.credential };
         },
       },
-      onEvent: input.onEvent,
-      onRegistered: this.options.onRegistered,
+      onEvent: event => { if (connection && this.current === connection) return input.onEvent(event); },
+      onRegistered: (registration, active) => {
+        connection = active;
+        this.current = active;
+        this.options.onRegistered(registration);
+      },
       onMessageError: this.options.onMessageError,
       onRequest: this.options.onRequest,
       registrationTimeoutMs: this.options.registrationTimeoutMs,
       requestTimeoutMs: this.options.requestTimeoutMs,
-      onDisconnected: (details) => { if (this.current === connection) this.current = undefined; this.options.onDisconnected(details); },
+      onDisconnected: (details) => {
+        if (this.current !== connection) return;
+        this.current = undefined;
+        this.options.onDisconnected(details);
+      },
     });
-    this.current = connection;
-    return connection;
   }
 
   async request(operation: string, payload?: unknown) {
@@ -115,6 +124,7 @@ export class CloudCoordinatorConnector {
 }
 
 export class CloudConnectivityBackgroundRuntime {
+  readonly nodeInstalls: CloudNodeInstallProxy;
   readonly lifecycle: CloudConnectivityLifecycle;
   readonly dataConnections: CloudRelayDataConnectionManager;
   /** Decoded relay traffic capture; disabled recorder unless the host injects one. */
@@ -151,6 +161,11 @@ export class CloudConnectivityBackgroundRuntime {
 
   constructor(options: CloudRuntimeOptions) {
     this.options = { ...options, fetch: options.fetch ?? globalThis.fetch };
+    this.nodeInstalls = new CloudNodeInstallProxy({
+      state: options.state,
+      request: payload => this.connector.request("node-install", payload),
+      approved: nodeHandle => { void this.handleNodeBound({ nodeHandle }); },
+    });
     this.clock = options.clock ?? Date.now;
     this.relayTrace = options.relayTrace ?? new RelayTraceRecorder();
     const relayConnector = options.relayConnector ?? (options.relayBridge && options.deviceTrust && options.trustedDeviceSessions
@@ -186,11 +201,13 @@ export class CloudConnectivityBackgroundRuntime {
     this.connector = new CloudCoordinatorConnector({ identity: options.identity, webSocket: options.webSocket, supportsRelaySessionResume: persistResume, onMessageError: (details) => {
       this.options.logger?.warn?.({ code: "CLOUD_CONTROL_MESSAGE_FAILED", ...details }, "cloud_control_message_failed");
     }, onDisconnected: (details) => {
+      this.nodeInstalls.registered();
       this.control.disconnected(details);
       this.schedule();
       this.options.logger?.warn?.({ code: "CLOUD_CONTROL_CONNECTION_CLOSED", ...details }, "cloud_control_connection_closed");
     }, onRegistered: (registration) => {
       options.state.setCloudControlPlaneId(registration.controlPlaneId);
+      this.nodeInstalls.registered(registration);
       if (options.state.snapshot().status === "active") void this.publishAccessRoleCatalog();
     }, onRequest: (operation, payload) => this.handleRequest(operation, payload) });
     this.dataConnections = new CloudRelayDataConnectionManager({
@@ -217,6 +234,7 @@ export class CloudConnectivityBackgroundRuntime {
         markFailure: (origin) => options.cloudDiscovery!.markFailure(origin),
       },
     } : {}), onEvent: async (event) => {
+      if ((event as { type?: string })?.type === "node-install-changed") return this.nodeInstalls.changed(event);
       // Onboarding hints are plain bookkeeping: they carry no binding revision
       // and only wake this Control Plane to claim the node it helped install.
       if ((event as any)?.type === "node-relay-node-bound") { await this.handleNodeBound(event as any); return; }
@@ -351,6 +369,7 @@ export class CloudConnectivityBackgroundRuntime {
     this.schedule(0);
   }
   async stop() {
+    this.nodeInstalls.registered();
     this.running = false;
     if (this.timer) clearTimeout(this.timer);
     if (this.accountRenewalTimer) clearInterval(this.accountRenewalTimer);
@@ -996,7 +1015,7 @@ export class CloudConnectivityBackgroundRuntime {
   }
 }
 
-function openRpcConnection(socket: WebSocket, options: { registration: { initial: unknown; challengeResponse(challenge: RegistrationChallenge): unknown }; onEvent(event: unknown): void; onRegistered?(registration: { controlPlaneId: string; reportedControlPlaneId: string }): void; onMessageError?(details: { messageType?: string; eventType?: string; operation?: string; errorCode?: string; errorMessage: string }): void; onRequest?(operation: string, payload: unknown): Promise<unknown>; onDisconnected(details?: { closeCode?: number; closeReason?: string; errorCode?: string }): void; registrationTimeoutMs?: number; requestTimeoutMs?: number }): Promise<RpcConnection> {
+function openRpcConnection(socket: WebSocket, options: { registration: { initial: unknown; challengeResponse(challenge: RegistrationChallenge): unknown }; onEvent(event: unknown): void; onRegistered(registration: CloudRegistration, connection: RpcConnection): void; onMessageError?(details: { messageType?: string; eventType?: string; operation?: string; errorCode?: string; errorMessage: string }): void; onRequest?(operation: string, payload: unknown): Promise<unknown>; onDisconnected(details?: { closeCode?: number; closeReason?: string; errorCode?: string }): void; registrationTimeoutMs?: number; requestTimeoutMs?: number }): Promise<RpcConnection> {
   return new Promise((resolve, reject) => {
     const pending = new Map<string, { resolve(value: unknown): void; reject(error: Error): void }>();
     let registered = false;
@@ -1080,7 +1099,8 @@ function openRpcConnection(socket: WebSocket, options: { registration: { initial
       }
       if (message.type === "registered") {
         const registration = OutboundConnectionRegistrationResponseSchema.parse(message);
-        options.onRegistered?.(registration);
+        if (registered) return socket.close(1002, "duplicate-registration");
+        options.onRegistered(registration, connection);
         registered = true;
         clearRegistrationTimer();
         startHeartbeat(registration.leaseExpiresAt);

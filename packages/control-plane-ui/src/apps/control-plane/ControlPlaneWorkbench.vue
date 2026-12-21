@@ -985,6 +985,7 @@
         :main-window-style-editable="!standaloneMode"
         :instances="sortedInstances"
         :node-joined-event="lastNodeJoinedEvent"
+        @new-instance="newInstanceOpen = true"
         @open-instance-settings="openInstanceSettings"
         @open-update-center="openUpdateCenter"
         @section-change="settingsSection = $event"
@@ -4132,6 +4133,7 @@ function closeSettings() {
 
 function handleInstanceCreated(instance: InstanceBoardItem) {
   activeInstanceId.value = instance.id;
+  if (settingsMode.value) closeSettings();
 }
 
 async function renameInstance(instance: InstanceBoardItem, name: string) {

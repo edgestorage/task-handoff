@@ -22,7 +22,7 @@ import {
   type ControlPlaneGitProvisioningCollection,
   type ControlPlaneIdentityCollection,
   type ControlPlaneModelPendingNodeEditCollection,
-  type ControlPlaneRecordCollection,
+  type InsertableCollection,
   type ControlPlaneSessionCollection,
   type ControlPlaneThctlInstanceApprovalCollection,
   type ControlPlaneUserRepository,
@@ -80,8 +80,13 @@ async function migrate(pool: Pool, schemaName: string) {
   }
 }
 
-function collection<T extends { id: string }>(db: any, table: any, recordSchema: z.ZodType<T>): ControlPlaneRecordCollection<T> {
+function collection<T extends { id: string }>(db: any, table: any, recordSchema: z.ZodType<T>): InsertableCollection<T> {
   return {
+    async insert(input) {
+      const values = rowForDatabase(recordSchema.parse(input) as Record<string, unknown>);
+      const rows = await db.insert(table).values(values).onConflictDoNothing().returning({ id: table.id });
+      return rows.length > 0;
+    },
     async list() {
       const rows = await db.select().from(table).orderBy(asc(table.id));
       return rows.map((row: Record<string, unknown>) => recordFromDatabase(recordSchema, row));

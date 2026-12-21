@@ -59,6 +59,9 @@ export type ControlPlaneRecordCollection<T extends { id: string }> = {
   delete(id: string): Promise<boolean>;
 };
 
+export type InsertableCollection<T extends { id: string }> = ControlPlaneRecordCollection<T> & {
+  insert(record: T): Promise<boolean>;
+};
 export type ControlPlaneGitAssignmentCollection = ControlPlaneRecordCollection<GitAssignmentRecord> & {
   putIfRevision(record: GitAssignmentRecord, expectedRevision: number | undefined): Promise<boolean>;
 };
@@ -166,8 +169,8 @@ export type ControlPlaneDatabaseRepository = {
   readonly sessions: ControlPlaneSessionCollection;
   readonly providers: ControlPlaneRecordCollection<IdentityProviderRecord>;
   readonly approvals: ControlPlaneApprovalCollection;
-  readonly audit: ControlPlaneRecordCollection<UserAuditRecord>;
-  readonly nodes: ControlPlaneRecordCollection<NodeConfigRecord>;
+  readonly audit: InsertableCollection<UserAuditRecord>;
+  readonly nodes: InsertableCollection<NodeConfigRecord>;
   readonly pairingRevocations: ControlPlaneRecordCollection<PairingRevokeRecord>;
   readonly models: ControlPlaneRecordCollection<ModelRecord>;
   readonly modelPendingNodeEdits: ControlPlaneModelPendingNodeEditCollection;

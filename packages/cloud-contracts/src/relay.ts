@@ -229,6 +229,7 @@ export const OutboundConnectionRegistrationSchema = OutboundConnectionRegistrati
 
 export const OutboundConnectionRegistrationResponseSchema = z.object({
   type: z.literal("registered"),
+  capabilities: RelayCapabilitiesSchema.optional(),
   // Coordinator-generated identity. This is the only value subsequent cloud
   // binding, relay and node operations may use.
   controlPlaneId: IdSchema,

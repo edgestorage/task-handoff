@@ -42,6 +42,7 @@ export * from "./repository.ts";
 export * from "./repository-path.ts";
 export * from "./catalog.ts";
 export * from "./node-admin.ts";
+export * from "./node-install-watch.ts";
 export * from "./git-credentials.ts";
 export * from "./environment-templates.ts";
 export * from "./chat-gateway.ts";

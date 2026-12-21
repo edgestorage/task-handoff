@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createHash } from 'node:crypto';
+import { buildInstanceClaim } from '../src/runtimes/kubernetes/builders.ts';
 import { acceptedUntil, assertKubernetesProfileCompatible, kubernetesRuntimeEnabled, parseKubernetesProfile, resolveKubernetesDeploymentProfile } from "../src/runtimes/kubernetes/profile.ts";
 
 function profile() {
@@ -11,6 +12,19 @@ function profile() {
     security: { podSecurity: "baseline", uid: 1000, gid: 1000 },
   };
 }
+
+test('instance PVCs follow the initially bound Agent class across default changes and reject storage migration', () => {
+  const input = { ...profile(), storage: { capacity: '20Gi' } };
+  const resolve = (actual: string, saved?: unknown, config = input) => resolveKubernetesDeploymentProfile(config, 'system', saved, 'linux', 'arm64', actual);
+  const first = resolve('csi-a');
+  const restarted = resolve('csi-a', { ...first, future: true });
+  const claim = buildInstanceClaim({ nodeId: 'node', runtimeId: 'runtime', instanceId: 'instance' }, restarted);
+  assert.equal(claim.spec?.storageClassName, 'csi-a');
+  assert.deepEqual(claim.spec?.accessModes, ['ReadWriteOncePod']);
+  assert.throws(() => resolve('csi-b', first), { code: 'KUBERNETES_PROFILE_MIGRATION_REQUIRED' });
+  assert.throws(() => resolve('csi-a', undefined, profile()), /original claim/);
+  assert.throws(() => resolve(''));
+});
 
 test('only current administrator evidence for this cluster, identity and complete profile permits admission', () => {
   const deployment = { profile: parseKubernetesProfile(profile(), 'system'), pod: { namespace: 'system' } };
@@ -32,6 +46,10 @@ test("Kubernetes runtime enable requires the exact literal 1", () => {
     assert.equal(kubernetesRuntimeEnabled({ TASK_HANDOFF_KUBERNETES_RUNTIME_ENABLED: value }), false);
   }
   assert.equal(kubernetesRuntimeEnabled({ TASK_HANDOFF_KUBERNETES_RUNTIME_ENABLED: "1" }), true);
+  for (const mode of ['standard', 'signed', '', 'unknown']) {
+    assert.equal(kubernetesRuntimeEnabled({ TASK_HANDOFF_KUBERNETES_RUNTIME_ENABLED: '1', TASK_HANDOFF_KUBERNETES_ADMISSION_MODE: mode }),
+      mode === 'standard' || mode === 'signed');
+  }
 });
 
 test("private profile sanitizes future fields without exposing or accepting cluster credentials", () => {
@@ -76,12 +94,12 @@ test("existing workload storage and identity cannot silently move to a new profi
 test("automatic architecture follows the first Agent placement and preserves the stored workload architecture on reschedule", () => {
   const { architecture: _pin, ...config } = profile();
   for (const [agent, workload, other] of [["x64", "amd64", "arm64"], ["arm64", "arm64", "x64"]]) {
-    const initial = resolveKubernetesDeploymentProfile(config, "system", undefined, "linux", agent);
+    const initial = resolveKubernetesDeploymentProfile(config, "system", undefined, "linux", agent, 'csi-rwop');
     assert.equal(initial.architecture, workload);
-    const restarted = resolveKubernetesDeploymentProfile(config, "system", initial, "linux", other);
+    const restarted = resolveKubernetesDeploymentProfile(config, "system", initial, "linux", other, 'csi-rwop');
     assert.deepEqual(restarted, initial);
     assert.doesNotThrow(() => assertKubernetesProfileCompatible(initial, restarted));
   }
-  assert.throws(() => resolveKubernetesDeploymentProfile(profile(), "system", undefined, "linux", "x64"), /does not match/);
-  assert.throws(() => resolveKubernetesDeploymentProfile(config, "system", undefined, "linux", "s390x"), /does not match/);
+  assert.throws(() => resolveKubernetesDeploymentProfile(profile(), "system", undefined, "linux", "x64", 'csi-rwop'), /does not match/);
+  assert.throws(() => resolveKubernetesDeploymentProfile(config, "system", undefined, "linux", "s390x", 'csi-rwop'), /does not match/);
 });

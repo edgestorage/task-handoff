@@ -1,4 +1,4 @@
-import crypto from "node:crypto";
+import { generateRelayKeyPair, relayKeySigner } from "./keys.ts";
 import WebSocket from "ws";
 import type { NodeRelayClaimGrant, NodeRelayNodeAllocation } from "@task-handoff/cloud-contracts";
 import type { NodeAgentCloudRelayStatus } from "@task-handoff/protocol/control-plane";
@@ -87,24 +87,6 @@ export type NodeAgentCloudRelayClientOptions = {
   now?: () => number;
   random?: () => number;
 };
-
-function generateRelayKeyPair() {
-  const { publicKey, privateKey } = crypto.generateKeyPairSync("ed25519");
-  return {
-    publicKey: String((publicKey.export({ format: "jwk" }) as { x: string }).x),
-    privateKey: privateKey.export({ format: "der", type: "pkcs8" }).toString("base64url"),
-  };
-}
-
-function relayKeySigner(binding: NodeAgentCloudRelayBinding) {
-  const key = crypto.createPrivateKey({ key: Buffer.from(binding.relayPrivateKey, "base64url"), format: "der", type: "pkcs8" });
-  return {
-    publicKey: binding.relayPublicKey,
-    sign(input: string) {
-      return crypto.sign(null, Buffer.from(input), key).toString("base64url");
-    },
-  };
-}
 
 function controlPlaneTrustContext(binding: NodeAgentCloudRelayBinding, grant: NodeRelayClaimGrant, nodeId: string): NodeAgentCloudControlPlaneTrustContext {
   if (!grant.controlPlanePublicKey) throw relayError("NODE_AGENT_CLOUD_RELAY_CONTROL_PLANE_KEY_MISSING");
@@ -376,6 +358,18 @@ export class NodeAgentCloudRelayClient {
     return this.options.identity.cloudRelayBinding();
   }
 
+  private validatePinnedOrigin(origin: string) {
+    const discovery = this.options.cloudDiscovery;
+    const parsed = new URL(origin);
+    if (discovery && parsed.protocol === "https:" && !discovery.allowedHostSuffixes.some(suffix => hostMatchesSuffix(parsed.hostname, suffix))) {
+      throw cloudOriginError("NODE_AGENT_CLOUD_RELAY_ORIGIN_UNTRUSTED", "Cloud relay origin must belong to the configured cloud environment.");
+    }
+  }
+
+  prepareInstallClaim(target: { origin?: string; installId?: string }) {
+    return this.options.identity.prepareCloudInstallClaim(target, origin => this.validatePinnedOrigin(origin));
+  }
+
   async bind(input: { cloudOrigin?: string; bindingToken: string; displayName?: string }) {
     const current = this.binding();
     if (current?.status === "active") {
@@ -391,13 +385,7 @@ export class NodeAgentCloudRelayClient {
       });
     }
     const cloudOrigin = resolveCloudOrigin(requestedOrigin);
-    const parsedCloudOrigin = new URL(cloudOrigin);
-    if (explicitOrigin && discovery && parsedCloudOrigin.protocol === "https:" && !discovery.allowedHostSuffixes.some((suffix) => hostMatchesSuffix(parsedCloudOrigin.hostname, suffix))) {
-      throw cloudOriginError(
-        "NODE_AGENT_CLOUD_RELAY_ORIGIN_UNTRUSTED",
-        "Cloud relay origin must belong to the configured cloud environment.",
-      );
-    }
+    if (explicitOrigin) this.validatePinnedOrigin(cloudOrigin);
     // An explicit command-line origin is a pin, not a discovery fallback. The
     // npm package ships the production discovery record, so consulting it here
     // would silently redirect a staging --cloud-origin to production.

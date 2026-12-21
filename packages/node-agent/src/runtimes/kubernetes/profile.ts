@@ -2,9 +2,10 @@ import fs from "node:fs";
 import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
+import { readAgentStorage } from './client.ts';
 
 const dnsLabel = z.string().min(1).max(63).regex(/^[a-z0-9](?:[-a-z0-9]*[a-z0-9])?$/);
-const dnsSubdomain = z.string().min(1).max(253).refine((value) => value.split(".").every((part) => dnsLabel.safeParse(part).success));
+export const dnsSubdomain = z.string().min(1).max(253).refine((value) => value.split(".").every((part) => dnsLabel.safeParse(part).success));
 // Kubernetes Quantity wire syntax. Positivity is required for storage/resources;
 // the apiserver additionally validates resource-specific precision and limits.
 const quantity = z.string().regex(/^(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+|[numkMGTPE]|[KMGTPE]i)?$/)
@@ -35,9 +36,12 @@ export const KubernetesProfileSchema = z.object({
   }
 });
 export type KubernetesProfile = z.infer<typeof KubernetesProfileSchema>;
+export const StoredKubernetesProfileSchema = KubernetesProfileSchema.safeExtend({ agentClaimUid: z.string().min(1).optional() });
 
-export function resolveKubernetesDeploymentProfile(input: unknown, namespace: string, storedProfile: unknown, platform: string, arch: string) {
-  const configured = z.object({ architecture: KubernetesProfileSchema.shape.architecture.optional() }).passthrough().parse(input);
+export function resolveKubernetesDeploymentProfile(input: unknown, namespace: string, storedProfile: unknown, platform: string, arch: string,
+  storageClassName: string) {
+  const configured = z.object({ architecture: KubernetesProfileSchema.shape.architecture.optional(),
+    storage: KubernetesProfileSchema.shape.storage.partial({ storageClassName: true }) }).passthrough().parse(input);
   const agentArchitecture = arch === "x64" ? "amd64" : arch === "arm64" ? "arm64" : undefined;
   if (platform !== "linux" || !agentArchitecture || (configured.architecture && configured.architecture !== agentArchitecture)) {
     throw new Error("The Node Agent architecture does not match the Kubernetes deployment profile.");
@@ -45,11 +49,18 @@ export function resolveKubernetesDeploymentProfile(input: unknown, namespace: st
   // A multi-platform Agent can move between workers. Existing workloads keep
   // the architecture selected when their profile was first persisted.
   const saved = storedProfile === undefined ? undefined : KubernetesProfileSchema.parse(storedProfile);
-  return parseKubernetesProfile({ ...configured, architecture: configured.architecture ?? saved?.architecture ?? agentArchitecture }, namespace);
+  if (configured.storage.storageClassName !== undefined && configured.storage.storageClassName !== storageClassName) {
+    throw new Error('The mounted Agent PVC does not match storageClassName. Restore the original claim and storage class.');
+  }
+  const profile = parseKubernetesProfile({ ...configured, storage: { ...configured.storage, storageClassName },
+    architecture: configured.architecture ?? saved?.architecture ?? agentArchitecture }, namespace);
+  if (saved) assertKubernetesProfileCompatible(saved, profile);
+  return profile;
 }
 
 export function kubernetesRuntimeEnabled(env: NodeJS.ProcessEnv = process.env) {
-  return env.TASK_HANDOFF_KUBERNETES_RUNTIME_ENABLED === "1";
+  const mode = env.TASK_HANDOFF_KUBERNETES_ADMISSION_MODE;
+  return env.TASK_HANDOFF_KUBERNETES_RUNTIME_ENABLED === "1" && (mode === undefined || mode === 'standard' || mode === 'signed');
 }
 
 const acceptanceSchema = z.object({
@@ -80,13 +91,6 @@ export function acceptedUntil(input: unknown, deployment: { profile: KubernetesP
   return expiry > now ? expiry : 0;
 }
 
-export function loadAcceptanceExpiry(deployment: NonNullable<ReturnType<typeof loadKubernetesDeploymentConfig>>) {
-  try {
-    return acceptedUntil(JSON.parse(fs.readFileSync('/etc/task-handoff-acceptance/report.json', 'utf8')), deployment,
-      process.env.TASK_HANDOFF_KUBERNETES_AGENT_CLAIM, fs.readFileSync('/var/run/secrets/kubernetes.io/serviceaccount/ca.crt'));
-  } catch { return 0; }
-}
-
 export function parseKubernetesProfile(input: unknown, systemNamespace: string): KubernetesProfile {
   const profile = KubernetesProfileSchema.parse(input);
   if (profile.namespace === systemNamespace) {
@@ -109,7 +113,7 @@ export function assertKubernetesProfileCompatible(previous: KubernetesProfile, n
   }
 }
 
-export function loadKubernetesDeploymentConfig(storedProfile: unknown, env: NodeJS.ProcessEnv = process.env) {
+export async function loadKubernetesDeploymentConfig(dataDir: string, env: NodeJS.ProcessEnv = process.env) {
   const file = env.TASK_HANDOFF_KUBERNETES_PROFILE_PATH;
   if (!file) return undefined;
   const namespace = env.TASK_HANDOFF_POD_NAMESPACE;
@@ -119,6 +123,12 @@ export function loadKubernetesDeploymentConfig(storedProfile: unknown, env: Node
   if (!namespace || !name || !uid || !nodeAgentUrl) throw new Error("Kubernetes deployment is missing its Downward API identity or stable Agent Service origin.");
   const parsed = new URL(nodeAgentUrl);
   if (parsed.protocol !== "http:" || parsed.username || parsed.password || parsed.pathname !== "/" || parsed.search || parsed.hash) throw new Error("Kubernetes Agent Service origin is invalid.");
-  return { profile: resolveKubernetesDeploymentProfile(JSON.parse(fs.readFileSync(file, "utf8")), namespace, storedProfile, process.platform, process.arch),
-    pod: { namespace, name, uid }, nodeAgentUrl: parsed.origin };
+  const pod = { namespace, name, uid };
+  const input: unknown = JSON.parse(fs.readFileSync(file, 'utf8'));
+  const agentClaim = dnsSubdomain.parse(env.TASK_HANDOFF_KUBERNETES_AGENT_CLAIM);
+  const claim = await readAgentStorage(pod, agentClaim, dataDir);
+  return (storedProfile: unknown) => ({ pod, nodeAgentUrl: parsed.origin, agentClaimUid: claim.uid, agentClaim,
+    admissionMode: env.TASK_HANDOFF_KUBERNETES_ADMISSION_MODE === 'standard' ? 'standard' : 'signed',
+    policySha256: env.TASK_HANDOFF_KUBERNETES_POLICY_SHA256 ?? '',
+    profile: resolveKubernetesDeploymentProfile(input, namespace, storedProfile, process.platform, process.arch, claim.storageClassName) });
 }

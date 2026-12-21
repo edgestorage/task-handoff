@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "namespace": "taskhandoff-workloads",
+  "architecture": "arm64",
+  "serviceAccountName": "acceptance-node-agent",
+  "storage": { "capacity": "20Gi", "storageClassName": "csi.example.test" },
+  "resources": {
+    "requests": { "cpu": "100m", "memory": "256Mi" },
+    "limits": { "cpu": "2", "memory": "2Gi" }
+  },
+  "security": { "gid": 1000, "podSecurity": "baseline", "uid": 1000 },
+  "imagePullSecrets": [],
+  "nodeSelector": {}
+}

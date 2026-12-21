@@ -1,5 +1,7 @@
 import { NodeAgentKubernetesInstallationSchema } from "@task-handoff/protocol/control-plane";
 import { registerRemoteDesktopRoutes } from "./remote-desktop-routes.ts";
+import { registerInstallManagement, registerNodeInstallRoutes } from "./node-install-routes.ts";
+import { NodeInstallOriginSchema } from "@task-handoff/protocol/node-install-claim";
 import type { DesktopAccess, DesktopPrincipal } from "../remote-desktop/access.ts";
 import { openRemoteDesktopRelayChannel } from "../remote-desktop/relay-channel.ts";
 import { BrowserRelayService } from "../instances/browser-relay-service.ts";
@@ -45,6 +47,7 @@ import { registerOperationApprovalRoutes } from "./operation-approval-routes.ts"
 import { AiSessionAttachmentStore } from "../sessions/ai-session-attachments.ts";
 import { AiSessionAttachmentCache } from "../sessions/ai-session-attachment-cache.ts";
 import { ControlPlaneNodeAgentTunnelTransport, ControlPlaneNodeEventSubscriber } from "../nodes/tunnel.ts";
+import { checkNodeAndNotify, publishNodeChecked } from "../nodes/check.ts";
 import { ControlPlaneUpdateCenter } from "../updates/center.ts";
 import { registerUpdateCenterRoutes } from "./update-center-routes.ts";
 import { scopeAllows } from "../auth/authorization.ts";
@@ -122,6 +125,7 @@ import { TrustedDeviceSessionRegistry } from "../device-trust/trusted-device-ses
 import { registerDeviceTrustRoutes } from "./device-trust-routes.ts";
 
 export type CreateControlPlaneAppOptions = {
+  directNodeInstallClaims?: boolean;
   dataDir?: string;
   staticDir?: string;
   kubernetesInstallationPath?: string;
@@ -859,7 +863,7 @@ export async function createControlPlaneApp(options: CreateControlPlaneAppOption
   // mapping between a cloud handle and business code.
   let cloudRelayNodeTransport: CloudRelayNodeAgentTransport | undefined;
   const nodeRelayTrace = nodeRelayTraceFromEnvironment(process.env, paths.dataDir);
-  const publishCloudRelayNodeState = (nodeId: string) => events.publish("node.checked", { nodeId }, { topic: "node.state", scope: { nodeId } });
+  const refreshNodeCapabilities = async (nodeId: string) => { await checkNodeAndNotify(service, events, nodeId); };
   const cloudRelayNodeRelay = {
     transport: () => cloudRelayNodeTransport,
     nodes: {
@@ -888,10 +892,10 @@ export async function createControlPlaneApp(options: CreateControlPlaneAppOption
       ensure: (input: { nodeHandle: string; nodeId: string; displayName?: string }) => service.ensureCloudRelayNode(input),
       savePairing: async (nodeId: string, pairing: { keyId: string; secret: string }) => { await service.saveCloudRelayNodePairing(nodeId, pairing); },
       connected: async (nodeId: string) => {
-        if (await service.setCloudRelayNodeConnection(nodeId, true)) publishCloudRelayNodeState(nodeId);
+        if (await service.setCloudRelayNodeConnection(nodeId, true)) publishNodeChecked(events, nodeId);
       },
       disconnected: async (nodeId: string, input: { reason: string }) => {
-        if (await service.setCloudRelayNodeConnection(nodeId, false, input.reason)) publishCloudRelayNodeState(nodeId);
+        if (await service.setCloudRelayNodeConnection(nodeId, false, input.reason)) publishNodeChecked(events, nodeId);
       },
     },
     onChanged: (change) => {
@@ -1010,10 +1014,7 @@ export async function createControlPlaneApp(options: CreateControlPlaneAppOption
       ? appSessionAggregator.handleEvent(event)
       : aiSessionAggregator.handleEvent(event),
     onAgentEvent: (nodeId, type, payload) => agentAggregator.handleEvent(nodeId, type, payload),
-    onCapabilitiesChanged: async (nodeId) => {
-      const checked = await service.checkNode(nodeId);
-      events.publish("node.checked", { nodeId: checked.id }, { topic: "node.state", scope: { nodeId: checked.id } });
-    },
+    onCapabilitiesChanged: refreshNodeCapabilities,
   });
   const explicitProxyOrigin = options.proxyOrigin || process.env.TASK_HANDOFF_CONTROL_PLANE_PROXY_ORIGIN;
   const projectProxyTarget = (nodeId: string) => {
@@ -1084,10 +1085,7 @@ export async function createControlPlaneApp(options: CreateControlPlaneAppOption
     cloudRelayNodeTransport = new CloudRelayNodeAgentTransport({
       tunnel: nodeAgentTunnel,
       trace: nodeRelayTrace,
-      onIdentified: async (nodeId) => {
-        await service.checkNode(nodeId);
-        publishCloudRelayNodeState(nodeId);
-      },
+      onIdentified: refreshNodeCapabilities,
     });
     service.setCloudRelayNodeAgentTransport(cloudRelayNodeTransport);
   }
@@ -1161,6 +1159,7 @@ export async function createControlPlaneApp(options: CreateControlPlaneAppOption
     proxyEventHub.stop();
     proxyStateSubscriber.stop();
     nodeEventSubscriber.stop();
+    service.nodeInstallClaims.close();
     triggerSourceRouter.stop();
     stopTriggerPresenceEvents();
     stopAiSessionTransientDemand();
@@ -1338,8 +1337,12 @@ export async function createControlPlaneApp(options: CreateControlPlaneAppOption
     },
   }));
 
+  const directNodeInstallClaims = options.directNodeInstallClaims ?? process.env.TASK_HANDOFF_DIRECT_NODE_INSTALL_CLAIMS === "1";
   app.get("/api/control-plane/identity", { config: PUBLIC_CONTROL_PLANE_ROUTE }, async (request) => (
-    identity.publicDocument(auth.enabled() ? "required" : "disabled", Date.now(), requestsExtendedControlPlaneCapabilities(request.headers[CONTROL_PLANE_CAPABILITY_HEADER]))
+    identity.publicDocument(auth.enabled() ? "required" : "disabled", Date.now(),
+      requestsExtendedControlPlaneCapabilities(request.headers[CONTROL_PLANE_CAPABILITY_HEADER]),
+      directNodeInstallClaims && NodeInstallOriginSchema.safeParse(service.getSettings().publicBaseUrl).success,
+      cloudConnectivityEnabled && cloudConnectivityRuntime.nodeInstalls.supported())
   ));
 
   const requireCloudConnectivityAdmin = async (request: FastifyRequest) => {
@@ -1690,6 +1693,24 @@ export async function createControlPlaneApp(options: CreateControlPlaneAppOption
     },
   }));
 
+  const refreshInstallActor = async (request: FastifyRequest) => {
+    const actor = controlPlaneRequestActor(request);
+    if (actor?.type === "cloud-account") return actor;
+    return actorForRequest(auth, requestSessionCredential(request), { remoteAddress: requestRemoteAddress(request) });
+  };
+  if (cloudConnectivityEnabled && auth.enabled()) {
+    registerInstallManagement(app, "cloud", cloudConnectivityRuntime.nodeInstalls, refreshInstallActor);
+  }
+  if (directNodeInstallClaims) {
+    registerNodeInstallRoutes(app, {
+      claims: service.nodeInstallClaims,
+      refresh: refreshInstallActor,
+      joined: (nodeId) => {
+        nodeEventSubscriber.syncNow();
+        events.publish("node.joined", { nodeId });
+      },
+    });
+  }
   app.get("/api/node-agent-kubernetes-installation", async () => {
     const installationPath = nodeAgentKubernetesInstallationPath(options);
     return {

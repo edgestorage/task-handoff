@@ -143,10 +143,26 @@ test("ownership promotion conflict re-reads and refuses a foreign replacement", 
   assert.equal(patches, 1);
 });
 
+test("revocation prevents the next write after either a conflict or an ownership promotion", async () => {
+  for (const promote of [false, true]) {
+    const original = live();
+    if (promote) original.metadata!.managedFields = [{ manager: "taskhandoff-node-agent", operation: "Update", fieldsType: "FieldsV1", fieldsV1: {} }];
+    let writes = 0;
+    const store = resources({ read: async () => original, patch: async () => {
+      writes++;
+      if (!promote) throw error(409);
+      return live();
+    } });
+    const revoked = Object.assign(new Error("revoked"), { code: "CAPABILITY_UNAVAILABLE", statusCode: 409 });
+    await assert.rejects(store.apply(desired(), () => { if (writes) throw revoked; }), failure => failure === revoked);
+    assert.equal(writes, 1);
+  }
+});
+
 test("external SSA conflicts remain failures and SDK bodies/headers never escape", async () => {
   let patches = 0;
   const store = resources({ read: async () => live(), patch: async () => {
-    patches++; throw Object.assign(new Error("Secret HTTP body contains credential-canary"), { code: 409, body: { data: "credential-canary" }, headers: { credential: "credential-canary" } });
+    patches++; throw Object.assign(new Error("Secret HTTP body contains credential-canary"), { code: 409, authorizationError: "credential-canary", body: { data: "credential-canary" }, headers: { credential: "credential-canary" } });
   } });
   await assert.rejects(() => store.apply(desired()), (failure: Error & { code?: string; statusCode?: number }) => {
     assert.equal(failure.code, "KUBERNETES_API_CONFLICT");

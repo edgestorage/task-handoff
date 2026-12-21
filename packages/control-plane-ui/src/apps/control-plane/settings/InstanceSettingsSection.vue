@@ -3,6 +3,10 @@
     <div class="instance-directory-page settings-content-page">
       <header class="instance-directory-page-head">
         <p>{{ t("settings.instanceRegistry.description") }}</p>
+        <Button size="sm" @click="emit('newInstance')">
+          <Plus :size="15" aria-hidden="true" />
+          <span>{{ t("instances.list.new") }}</span>
+        </Button>
       </header>
 
       <div class="instance-directory-toolbar">
@@ -45,6 +49,8 @@
           <Boxes :size="28" aria-hidden="true" />
           <strong>{{ hasActiveFilters ? t("settings.instanceRegistry.noMatches") : t("settings.instanceRegistry.empty") }}</strong>
           <p>{{ hasActiveFilters ? t("settings.instanceRegistry.noMatchesDescription") : t("settings.instanceRegistry.emptyDescription") }}</p>
+          <Button v-if="hasActiveFilters" variant="outline" size="sm" @click="clearFilters">{{ t("settings.instanceRegistry.clearFilters") }}</Button>
+          <Button v-else size="sm" @click="emit('newInstance')"><Plus :size="14" aria-hidden="true" />{{ t("instances.list.new") }}</Button>
         </div>
         <div v-else class="instance-directory-list">
           <article v-for="instance in filteredInstances" :key="instance.id" class="instance-directory-row">
@@ -75,7 +81,7 @@
 
 <script setup lang="ts">
 import { useI18n } from "vue-i18n";
-import { AlertTriangle, Box, Boxes, Search, Server, Settings } from "@lucide/vue";
+import { AlertTriangle, Box, Boxes, Plus, Search, Server, Settings } from "@lucide/vue";
 import type { InstanceBoardItem, Node } from "../../../api/types";
 import { Badge } from "../../../components/ui/badge";
 import { Button } from "../../../components/ui/button";
@@ -95,7 +101,7 @@ const props = defineProps<{
   errorMessage?: string;
   unavailableNodes?: string[];
 }>();
-const emit = defineEmits<{ openInstanceSettings: [instanceId: string]; retry: [] }>();
+const emit = defineEmits<{ newInstance: []; openInstanceSettings: [instanceId: string]; retry: [] }>();
 const { t } = useI18n();
 const { search, nodeId, status, runtimeType, nodeName, nodeOptions, statusOptions, runtimeOptions, hasActiveFilters, filteredInstances, clearFilters } = useInstanceSettingsDirectory(() => props.instances, () => props.nodes, t);
 </script>
@@ -103,7 +109,8 @@ const { search, nodeId, status, runtimeType, nodeName, nodeOptions, statusOption
 <style scoped>
 .instance-settings-scroll { height: 100%; min-height: 0; width: 100%; }
 .instance-directory-page { display: grid; gap: 12px; }
-.instance-directory-page-head { align-items: center; display: flex; }
+.instance-directory-page-head { align-items: center; display: flex; gap: 16px; justify-content: space-between; }
+.instance-directory-page-head > button { flex: none; }
 .instance-directory-page-head p { color: var(--text-muted); font-size: 12px; line-height: 1.45; margin: 0; }
 .instance-directory-toolbar { display: grid; gap: 8px; grid-template-columns: minmax(220px, 1fr) repeat(3, minmax(130px, 160px)); }
 .instance-directory-search { align-items: center; display: flex; min-width: 0; position: relative; }
@@ -136,6 +143,8 @@ const { search, nodeId, status, runtimeType, nodeName, nodeOptions, statusOption
   .instance-directory-search { grid-column: 1 / -1; }
 }
 @media (max-width: 640px) {
+  .instance-directory-page-head { align-items: stretch; flex-direction: column; }
+  .instance-directory-page-head > button { align-self: flex-start; }
   .instance-directory-toolbar, .instance-directory-row { grid-template-columns: minmax(0, 1fr); }
   .instance-directory-row { gap: 10px; }
   .instance-directory-actions { justify-content: flex-start; }

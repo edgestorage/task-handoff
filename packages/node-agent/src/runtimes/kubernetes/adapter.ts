@@ -184,7 +184,7 @@ export class KubernetesRuntimeAdapter implements ManagedRuntimeAdapter {
     if (!context.privateConfigPath) throw failure("INSTANCE_PRIVATE_CONFIG_MISSING", "Instance private configuration is missing.");
     await this.ensureClaim(context);
     this.assertRunningAllowed(context);
-    await client.resources.apply(buildInstanceService(owner, profile));
+    await client.resources.apply(buildInstanceService(owner, profile), () => this.assertRunningAllowed(context));
     await this.syncPrivateConfig(context);
   }
 
@@ -197,7 +197,8 @@ export class KubernetesRuntimeAdapter implements ManagedRuntimeAdapter {
     const hash = createHash('sha256').update(value).digest('hex');
     const previous = this.privateConfigHashes.get(context.instance.id);
     if (current?.metadata?.uid && previous?.uid === current.metadata.uid && previous.hash === hash) return;
-    const applied = await this.options.client.resources.apply(spec);
+    this.assertRunningAllowed(context);
+    const applied = await this.options.client.resources.apply(spec, () => this.assertRunningAllowed(context));
     if (applied.metadata?.uid) this.privateConfigHashes.set(context.instance.id, { uid: applied.metadata.uid, hash });
   }
 
@@ -224,12 +225,13 @@ export class KubernetesRuntimeAdapter implements ManagedRuntimeAdapter {
       !== String(context.operationIntent?.requestRevision ?? context.instance.stateRevision);
   }
 
-  private async scaleZero(context: ExecutorContext) {
+  private async scaleZero(context: ExecutorContext, beforeReplacement?: () => void) {
     const expected = this.deploymentSpec(context);
     const current = await this.options.client.resources.read<V1Deployment>(expected);
     let accepted = current;
     if (current?.spec && current.spec.replicas !== 0) {
-      accepted = await this.options.client.resources.apply({ ...expected, spec: { ...current.spec, replicas: 0 } });
+      beforeReplacement?.();
+      accepted = await this.options.client.resources.apply({ ...expected, spec: { ...current.spec, replicas: 0 } }, beforeReplacement);
     }
     await this.waitFor(() => {
       const deployment = this.deployment(context);
@@ -259,11 +261,11 @@ export class KubernetesRuntimeAdapter implements ManagedRuntimeAdapter {
     if (existing?.spec?.replicas === 1 && sameRelease) {
       return this.ready(context, existing);
     }
-    await this.scaleZero(context);
+    await this.scaleZero(context, () => this.assertRunningAllowed(context));
     this.assertRunningAllowed(context);
     await this.ensureClaim(context);
     this.assertRunningAllowed(context);
-    const applied = await this.options.client.resources.apply(plan);
+    const applied = await this.options.client.resources.apply(plan, () => this.assertRunningAllowed(context));
     return this.ready(context, applied);
   }
   private async ready(context: ExecutorContext, expected: V1Deployment): Promise<ExecutorStartResult> {
@@ -327,12 +329,13 @@ export class KubernetesRuntimeAdapter implements ManagedRuntimeAdapter {
     if (existing?.spec?.replicas === 1 && annotations?.[KUBERNETES_OPERATION_ANNOTATION] === request
       && annotations[KUBERNETES_RELEASE_ANNOTATION] === artifact.identity.sha256
       && existing.spec.template.spec?.initContainers?.[0]?.image === bootstrapImage) return this.ready(context, existing);
-    await this.scaleZero(context);
+    await this.scaleZero(context, () => this.assertRunningAllowed(context));
     this.assertRunningAllowed(context);
     onStopped?.();
     await this.ensureResources(context);
+    this.assertRunningAllowed(context);
     const applied = await this.options.client.resources.apply(buildInstanceDeployment({ context, storageOwner: this.storageOwner(context), profile: this.options.profile,
-      artifact: artifact.identity, bootstrapImage, nodeAgentUrl: this.options.nodeAgentUrl, replicas: 1 }));
+      artifact: artifact.identity, bootstrapImage, nodeAgentUrl: this.options.nodeAgentUrl, replicas: 1 }), () => this.assertRunningAllowed(context));
     return this.ready(context, applied);
   }
 

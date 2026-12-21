@@ -11,7 +11,11 @@ export const KUBERNETES_WATCH_KINDS = ["Deployment", "Pod", "Service", "Secret",
 export type KubernetesWatchKind = typeof KUBERNETES_WATCH_KINDS[number];
 export const KUBERNETES_AGENT_CONTAINER_NAME = "node-agent";
 
-type PodIdentity = { name: string; namespace: string; uid: string };
+export function kubernetesDeploymentReady(bootstrapReady: boolean, client?: Pick<KubernetesRuntimeClient, 'isStale'>) {
+  return bootstrapReady && !!client && KUBERNETES_WATCH_KINDS.every(kind => !client.isStale(kind));
+}
+
+export type PodIdentity = { name: string; namespace: string; uid: string };
 type ClientOptions = {
   profile: KubernetesProfile; nodeId: string; runtimeId: string;
   changed(kind: KubernetesWatchKind, snapshot: KubernetesWatchSnapshot, instanceLabels?: ReadonlySet<string>): void;
@@ -37,11 +41,35 @@ export function resolveBootstrapImage(pod: V1Pod, expected: PodIdentity & {
   return image;
 }
 
-/** The production factory deliberately loads only the in-cluster ServiceAccount. */
-export function inClusterKubernetesClient(options: ClientOptions) {
+export function inClusterConfig() {
   const config = new KubeConfig();
   config.loadFromCluster();
-  return new KubernetesRuntimeClient(config, options);
+  return config;
+}
+
+export async function readAgentStorage(identity: PodIdentity, claimName: string, dataDir: string,
+  api: Pick<CoreV1Api, 'readNamespacedPod' | 'readNamespacedPersistentVolumeClaim'> = inClusterConfig().makeApiClient(CoreV1Api)) {
+  const { namespace, name, uid } = identity;
+  const pod = await api.readNamespacedPod({ namespace, name }).catch(error => { throw kubernetesApiError(error); });
+  const container = pod.spec?.containers.find(entry => entry.name === KUBERNETES_AGENT_CONTAINER_NAME);
+  const mount = container?.volumeMounts?.find(entry => entry.mountPath === dataDir);
+  const volume = pod.spec?.volumes?.find(entry => entry.name === mount?.name)?.persistentVolumeClaim;
+  if (!uid || pod.metadata?.uid !== uid || pod.metadata.name !== name || pod.metadata.namespace !== namespace || pod.metadata.deletionTimestamp
+    || !mount || mount.readOnly || mount.subPath || mount.subPathExpr || !volume || volume.readOnly || volume.claimName !== claimName) {
+    throw new Error('Node Agent data mount does not match its Pod identity and designated claim. Restore the original deployment.');
+  }
+  const claim = await api.readNamespacedPersistentVolumeClaim({ namespace, name: claimName }).catch(error => { throw kubernetesApiError(error); });
+  const rwop = (modes?: string[]) => modes?.length === 1 && modes[0] === 'ReadWriteOncePod';
+  if (!claim.metadata?.uid || claim.metadata.deletionTimestamp || claim.metadata.namespace !== namespace || claim.metadata.name !== claimName
+    || claim.status?.phase !== 'Bound' || !claim.spec?.volumeName || !claim.spec.storageClassName || claim.spec.volumeMode !== 'Filesystem'
+    || !rwop(claim.spec.accessModes) || !rwop(claim.status.accessModes)) {
+    throw new Error('Node Agent requires a bound ReadWriteOncePod filesystem PVC with a storage class. Check the original claim and CSI events.');
+  }
+  return { uid: claim.metadata.uid, storageClassName: claim.spec.storageClassName };
+}
+
+export function inClusterKubernetesClient(options: ClientOptions) {
+  return new KubernetesRuntimeClient(inClusterConfig(), options);
 }
 
 export class KubernetesRuntimeClient {
@@ -87,6 +115,7 @@ export class KubernetesRuntimeClient {
 
   start() { for (const watcher of this.watches.values()) watcher.start(); }
   async stop() { await Promise.all([...this.watches.values()].map((watcher) => watcher.stop())); }
+  isStale(kind: KubernetesWatchKind) { return this.watches.get(kind)!.isStale(); }
   snapshot(kind: KubernetesWatchKind) { return this.watches.get(kind)!.snapshot(); }
 
   private async request<T>(request: Promise<T>): Promise<T> {

@@ -2,7 +2,21 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "type": "object",
   "additionalProperties": false,
+  "not": { "required": ["directInstall", "cloudInstall"] },
+  "definitions": {
+    "installTarget": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["origin"],
+      "properties": {
+        "origin": { "type": "string", "maxLength": 2048, "pattern": "^https://([a-z0-9.-]+|\\[[0-9a-f:]+\\])(:[1-9][0-9]{0,4})?$" },
+        "installId": { "type": "string", "maxLength": 120, "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.:-]*$" }
+      }
+    }
+  },
   "properties": {
+    "directInstall": { "$ref": "#/definitions/installTarget" },
+    "cloudInstall": { "$ref": "#/definitions/installTarget" },
     "image": {
       "type": "object",
       "additionalProperties": false,
@@ -24,6 +38,9 @@
     "enabled": {
       "type": "boolean"
     },
+    "admissionMode": {
+      "enum": ["standard", "signed"]
+    },
     "architecture": {
       "enum": [
         "",
@@ -39,13 +56,13 @@
     },
     "workloadNamespace": {
       "type": "string",
-      "pattern": "^[a-z0-9](?:[-a-z0-9]*[a-z0-9])?$",
+      "pattern": "^(?:[a-z0-9](?:[-a-z0-9]*[a-z0-9])?)?$",
       "maxLength": 63
     },
     "storageClassName": {
       "type": "string",
       "maxLength": 253,
-      "pattern": "^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$"
+      "pattern": "^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*)?$"
     },
     "imagePullSecrets": {
       "type": "array",
@@ -191,7 +208,6 @@
   },
   "required": [
     "image",
-    "enabled",
     "architecture",
     "imageArchitectures",
     "workloadNamespace",

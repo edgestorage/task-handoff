@@ -51,7 +51,9 @@
       </section>
 
       <section v-else-if="step === 'target'" class="node-onboarding-section">
-        <NodeAgentHelmInstallPanel v-model="installMethod" v-model:settings="helmSettings" :installed="helmInstalled" @installed="helmInstalled = true" />
+        <NodeAgentHelmInstallPanel v-model="installMethod" v-model:settings="helmSettings" :installed="helmInstalled"
+          target="direct" :install-origin="controlPlanePublic ? controlPlaneOrigin.trim() : undefined" @claim-mode="claimMode = $event"
+          @approved="waitForClaimedNode" @installed="helmInstalled = true" />
         <template v-if="controlPlanePublic && installMethod === 'host'">
           <h3>{{ t("settings.nodeOnboarding.target.agentInstalledTitle") }}</h3>
           <p>{{ t("settings.nodeOnboarding.target.agentInstalledDescription") }}</p>
@@ -76,6 +78,10 @@
         </label>
       </section>
 
+      <section v-else-if="step === 'connect' && claimMode" class="node-onboarding-section" role="status">
+        <h3>{{ t('settings.installClaim.approved') }}</h3>
+        <p>{{ t('settings.installClaim.waitingOnline', { node: pendingNodeId }) }}</p>
+      </section>
       <section v-else-if="step === 'connect' && connectionPath === 'reverse'" class="node-onboarding-section">
         <h3>{{ t(agentInstalled || installMethod === 'kubernetes' ? "settings.nodeOnboarding.reverse.connectTitle" : "settings.nodeOnboarding.reverse.installTitle") }}</h3>
         <p v-if="installMethod === 'kubernetes'">{{ t('settings.kubernetes.codePrompt') }}</p>
@@ -186,21 +192,23 @@
         <CircleCheck :size="34" />
         <h3>{{ t("settings.nodeOnboarding.complete.title") }}</h3>
         <p>{{ t("settings.nodeOnboarding.complete.description", { name: completedNode?.name || completedNode?.id || "" }) }}</p>
+        <p v-if="claimMode" role="status">{{ t(`settings.installClaim.${runtimeState}`) }}</p>
       </section>
 
       <p v-if="operationError && connectionPath === 'reverse'" class="node-onboarding-error" role="alert">{{ operationError }}</p>
 
       <template #footer>
         <Button v-if="step === 'network'" type="button" variant="outline" @click="closeDialog">{{ t("common.actions.cancel") }}</Button>
+        <Button v-else-if="step === 'connect' && claimMode" type="button" variant="outline" @click="closeDialog">{{ t('common.actions.close') }}</Button>
         <Button v-else-if="step !== 'complete'" type="button" variant="outline" :disabled="busy" @click="goBack">
           <ArrowLeft :size="14" /><span>{{ t("common.actions.back") }}</span>
         </Button>
         <Button v-if="step === 'network'" type="button" :disabled="decision.probe.status === 'checking' && decision.selection.source !== 'user'" @click="step = 'target'">{{ t("common.actions.continue") }}<ArrowRight :size="14" aria-hidden="true" /></Button>
-        <Button v-else-if="step === 'target'" type="button" :disabled="!canContinueTarget || busy" @click="prepareConnection">
+        <Button v-else-if="step === 'target' && !claimMode" type="button" :disabled="!canContinueTarget || busy" @click="prepareConnection">
           <LoaderCircle v-if="busy" class="spin" :size="14" />
           <span>{{ t(controlPlanePublic ? "settings.nodeOnboarding.prepare" : "common.actions.continue") }}</span>
         </Button>
-        <Button v-else-if="step === 'connect' && connectionPath === 'reverse'" type="button" :disabled="busy" @click="regenerateInvite">
+        <Button v-else-if="step === 'connect' && connectionPath === 'reverse' && !claimMode" type="button" :disabled="busy" @click="regenerateInvite">
           <RefreshCw :size="14" /><span>{{ t("settings.nodeOnboarding.reverse.regenerate") }}</span>
         </Button>
         <Button v-else-if="step === 'connect' && connectionPath === 'direct'" type="button" :disabled="busy" @click="submitDirect">
@@ -230,14 +238,14 @@ import NodeSetupChoice from "./NodeSetupChoice.vue";
 import NodeSetupContent from "./NodeSetupContent.vue";
 import { ToggleGroup, ToggleGroupItem } from "../../../components/ui/toggle-group";
 import { claimControlPlaneProxyNode, controlPlaneQueryKeys, createNode, createNodeJoinInvite, getNodeJoinInviteStatus } from "../../../api/queries";
-import type { Node, NodeJoinInvite } from "../../../api/types";
+import type { Node, NodeJoinInvite, NodeRuntime } from "../../../api/types";
 import { translateApiError } from "../../../i18n/apiError";
 import { useControlPlaneLocale } from "../../../i18n/index";
 import { formatDateTime } from "../../../i18n/presentation";
 import ControlPlaneInput from "../shared/ControlPlaneInput.vue";
 import { nodeAgentConnectCommand, nodeAgentInstallCommand } from "./nodeAgentInstallCommand";
 import NodeAgentHelmInstallPanel from "./NodeAgentHelmInstallPanel.vue";
-import { createHelmInstallSettings, nodeAgentKubernetesConnectCommand } from "./nodeAgentHelmInstall";
+import { createHelmInstallSettings, kubernetesInstallState, nodeAgentKubernetesConnectCommand } from "./nodeAgentHelmInstall";
 import NodeAgentInstallerSourceToggle from "./NodeAgentInstallerSourceToggle.vue";
 import { normalizeProxyOrigin, proxyClaimValidation } from "./controlPlaneProxyUi";
 import {
@@ -258,6 +266,7 @@ const props = defineProps<{
   open: boolean;
   publicBaseUrl: string;
   nodes: Node[];
+  runtimes: NodeRuntime[];
   cloudNodeEnabled?: boolean;
   nodeJoinedEvent?: NodeJoinedEvent;
   version?: string;
@@ -273,6 +282,8 @@ const controlPlaneOrigin = ref("");
 const agentInstalled = ref<boolean>();
 const installMethod = ref<'host' | 'kubernetes'>('host');
 const helmInstalled = ref(false);
+const claimMode = ref(false);
+const runtimeState = computed(() => kubernetesInstallState(props.nodes.find(item => item.id === pendingNodeId.value), props.runtimes));
 const helmSettings = ref(createHelmInstallSettings());
 const installerSource = ref<NodeAgentInstallerSource>(DEFAULT_NODE_AGENT_INSTALLER_SOURCE);
 const nodeAgentPublic = ref<boolean>();
@@ -341,6 +352,8 @@ watch(installerSource, () => {
   if (copiedReverseValue.value === "command") copiedReverseValue.value = undefined;
 });
 
+watch(installMethod, () => { helmInstalled.value = false; });
+
 watch(() => props.nodeJoinedEvent, (event) => {
   if (!event?.inviteId || event.inviteId !== joinInvite.value?.id) return;
   pendingNodeId.value = event.nodeId;
@@ -364,6 +377,7 @@ function reset() {
   agentInstalled.value = undefined;
   installMethod.value = 'host';
   helmInstalled.value = false;
+  claimMode.value = false;
   helmSettings.value = createHelmInstallSettings();
   installerSource.value = DEFAULT_NODE_AGENT_INSTALLER_SOURCE;
   nodeAgentPublic.value = undefined;
@@ -540,10 +554,20 @@ function chooseNodeAgentPublic(value: unknown) {
   if (value === "yes" || value === "no") nodeAgentPublic.value = value === "yes";
 }
 
+function waitForClaimedNode(nodeId: string) {
+  pendingNodeId.value = nodeId;
+  step.value = 'connect';
+  void queryClient.invalidateQueries({ queryKey: controlPlaneQueryKeys.nodes });
+  completeFromSnapshot();
+}
+
 function completeFromSnapshot() {
-  if (!pendingNodeId.value) return;
+  if (!pendingNodeId.value || step.value === 'complete') return;
   const node = props.nodes.find((item) => item.id === pendingNodeId.value);
-  if (node) markComplete(node);
+  if (node && (!claimMode.value || node.status === 'online')) {
+    if (claimMode.value) void queryClient.invalidateQueries({ queryKey: controlPlaneQueryKeys.nodeRuntimes });
+    markComplete(node);
+  }
 }
 
 function markComplete(node: Node) {
@@ -558,7 +582,10 @@ function markComplete(node: Node) {
 
 function goBack() {
   operationError.value = "";
-  if (step.value === "target") step.value = "network";
+  if (step.value === "target") {
+    claimMode.value = false;
+    step.value = "network";
+  }
   else if (step.value === "connect") {
     cancelInviteSnapshot();
     joinInvite.value = undefined;

@@ -73,7 +73,7 @@ function harness(t?: test.TestContext) {
     ctx.privateConfigPath = path.join(directory, "private.json"); fs.writeFileSync(ctx.privateConfigPath, '{"instanceCredential":"private-only"}');
     t.after(() => { adapter.close(); fs.rmSync(directory, { recursive: true, force: true }); });
   }
-  return { adapter, ctx, objects, calls, notify,
+  return { adapter, ctx, objects, calls, notify, client,
     legacy: () => { identity = undefined; },
     setEnabled(value: boolean) { enabled = value; }, setCurrent(value: boolean) { current = value; notify(); },
     setStale(value: boolean) { stale = value; notify(); }, setAutoTerminate(value: boolean) { autoTerminate = value; },
@@ -329,6 +329,28 @@ test("unconfirmed old Pod deletion blocks stop and replacement; no force operati
 test("fresh snapshots cannot bypass the final authoritative Pod absence check", async (t) => {
   const h = harness(t); await h.adapter.start(h.ctx); h.setConfirmed(false);
   await assert.rejects(h.adapter.stop(h.ctx), { code: "KUBERNETES_OPERATION_PENDING" });
+});
+
+test("revoking a restart during the final Deployment read preserves the running Pod and rescue operations", async (context) => {
+  const runtime = harness(context);
+  await runtime.adapter.start(runtime.ctx);
+  const podNames = [...runtime.objects.get("Pod")!.keys()];
+  const writes = runtime.calls.length;
+  runtime.ctx.operationIntent = { action: "restart", requestRevision: 11 };
+  let reads = 0;
+  const read = runtime.client.resources.read;
+  context.mock.method(runtime.client.resources, "read", async (spec: V1Deployment) => {
+    const resource = await read(spec);
+    if (spec.kind === "Deployment" && ++reads === 2) runtime.setEnabled(false);
+    return resource;
+  });
+  await assert.rejects(runtime.adapter.restart(runtime.ctx), { code: "CAPABILITY_UNAVAILABLE" });
+  assert.equal(reads, 2);
+  assert.equal(runtime.calls.length, writes);
+  assert.deepEqual([...runtime.objects.get("Pod")!.keys()], podNames);
+  await runtime.adapter.resolveInstanceWeb(runtime.ctx);
+  await runtime.adapter.stop(runtime.ctx);
+  assert.equal((await runtime.adapter.delete(runtime.ctx, { deleteVolumes: false })).completed, true);
 });
 
 test("disabled flag denies start/restart/prepare but permits explicit stop and delete", async (t) => {

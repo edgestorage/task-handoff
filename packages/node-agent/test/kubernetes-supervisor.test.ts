@@ -32,7 +32,7 @@ test('overlapping events coalesce only the affected instance, respect capacity a
   await settle();
   assert.equal(reads.length, 12);
 });
-function fixture(t: test.TestContext) {
+function fixture(t: test.TestContext, enabled = () => true, observed = () => {}) {
   let instance: any = { id: 'inst_test', runtimeId: 'runtime_test', status: 'running', agentStatus: 'online', ready: true,
     workspace: { status: 'ready' },
     build: { packageVersion: 'old' }, runtimeVersion: { phase: 'matched', desiredVersion: 'old' } };
@@ -46,10 +46,10 @@ function fixture(t: test.TestContext) {
         if (event.type === 'start-requested') { calls.push('starting'); instance.status = 'starting'; return; }
         calls.push('observation'); instance.workspace = event.observation.workspace;
       } } as any,
-    adapter: { syncPrivateConfig: async () => {}, repairMissingResources: async () => {}, restartPending: () => restartPending, runtimeState: async () => liveness,
+    adapter: { syncPrivateConfig: async () => {}, repairMissingResources: async () => {}, restartPending: () => restartPending, runtimeState: async () => { observed(); return liveness; },
       start: async () => { calls.push('start'); return { workspace: { status: 'ready' } }; },
       restart: async (_context: unknown, onStopped: () => void) => { calls.push('restart'); onStopped(); return { workspace: { status: 'ready' } }; }, close: () => {} } as any,
-    operations: new InstanceOperationGate(), enabled: () => true, desiredVersion: () => 'new',
+    operations: new InstanceOperationGate(), enabled, desiredVersion: () => 'new',
     replay: async () => { calls.push('stop'); liveness = 'stopped'; instance.status = 'stopped'; },
     probe: async () => 'reachable',
     convergence: { schedule: async (_id: string, options: any) => {
@@ -60,6 +60,20 @@ function fixture(t: test.TestContext) {
   t.after(() => supervisor.stop());
   return { supervisor, calls, instance, setIntent: (next: any) => { intent = next; }, setRestartPending: (value: boolean) => { restartPending = value; } };
 }
+test('revocation during observation pauses convergence until the next authorized change', async context => {
+  let allowed = true;
+  let revoke = true;
+  const runtime = fixture(context, () => allowed, () => { if (revoke) allowed = false; });
+  runtime.supervisor.notify();
+  await settle();
+  assert.deepEqual(runtime.calls, []);
+  assert.equal(runtime.instance.build.packageVersion, 'old');
+  revoke = false;
+  allowed = true;
+  runtime.supervisor.notify();
+  await settle();
+  assert.deepEqual(runtime.calls, [{ convergence: { startRequested: true, resumeCancelled: true } }]);
+});
 test('Agent upgrade drains an already matched old version instead of reattaching forever', async (t) => {
   const h = fixture(t); h.supervisor.notify(); await settle();
   assert.deepEqual(h.calls, [{ convergence: { startRequested: true, resumeCancelled: true } }]);

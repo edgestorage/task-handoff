@@ -8,11 +8,13 @@ import {
 } from "../src/apps/control-plane/action-inbox/items.ts";
 import { cloudNodeTrustForNode, cloudNodeTrustPhase } from "../src/apps/control-plane/settings/cloudNodeTrust.ts";
 import {
+  beginApprovedCloudInstall,
   beginCloudNodeOnboarding,
   expireCloudNodeReapplyWait,
   reapplyCloudNodeOnboarding,
   resetCloudNodeOnboarding,
   resumeCloudNodeOnboarding,
+  retryableCloudInstallHandle,
   setCloudNodeOnboardingNodeHandle,
   setCloudNodeOnboardingToken,
   syncCloudNodeOnboarding,
@@ -54,6 +56,36 @@ function snapshot(nodeTrust, overrides = {}) {
     },
   };
 }
+
+test("approved installation joins only the matching active fingerprint and node, never the most recent hint", context => {
+  context.after(resetCloudNodeOnboarding);
+  const fingerprint = `sha256:${"a".repeat(43)}`;
+  const entry = { nodeHandle: "node_handle_a", publicKeyFingerprint: fingerprint, status: "active" };
+  const sync = (items, requests, channels = [], nodes = []) => syncCloudNodeOnboarding({ ...snapshot(requests, { channels,
+    onboarding: [{ nodeHandle: "other" }], claims: [{ nodeHandle: "node_handle_a" }] }), items }, undefined, nodes);
+  beginApprovedCloudInstall("node_a", fingerprint);
+  const restored = { ...snapshot([]), items: [entry] };
+  assert.equal(retryableCloudInstallHandle(restored), entry.nodeHandle);
+  assert.equal(retryableCloudInstallHandle({ ...restored, signedIn: false }), undefined);
+  assert.equal(retryableCloudInstallHandle({ ...restored, items: [entry, { ...entry, nodeHandle: "other" }] }), undefined);
+  assert.equal(retryableCloudInstallHandle({ ...snapshot([trust()]), items: [entry] }), undefined);
+  assert.equal(sync([{ ...entry, publicKeyFingerprint: "wrong" }], [trust()]).nodeHandle, undefined);
+  assert.equal(sync([{ ...entry, status: "revoked" }], [trust()]).nodeHandle, undefined);
+  assert.equal(sync([entry], [trust({ nodeId: "other" })]).nodeHandle, undefined);
+  assert.equal(sync([entry, { ...entry, nodeHandle: "other" }], [trust(), trust({ nodeHandle: "other" })]).nodeHandle, undefined);
+  assert.equal(sync([entry], [trust()]).phase, "waiting-node-trust");
+  assert.equal(sync([entry], [], [{ nodeHandle: entry.nodeHandle, nodeId: "other", connected: true }]).phase, "approved-connecting");
+  const channels = [{ nodeHandle: entry.nodeHandle, nodeId: "node_a", connected: true }];
+  const online = [{ id: 'node_a', status: 'online' }];
+  assert.equal(sync([entry], [], channels, [{ id: 'node_a', status: 'unknown' }]).phase, 'approved-connecting');
+  assert.equal(sync([entry], [], channels, [{ id: 'node_b', status: 'online' }]).phase, 'approved-connecting');
+  assert.notEqual(sync([{ ...entry, publicKeyFingerprint: 'wrong' }], [], channels, online).phase, 'complete');
+  assert.notEqual(sync([{ ...entry, status: 'revoked' }], [], channels, online).phase, 'complete');
+  const completed = sync([entry], [], channels, online);
+  assert.equal(completed.phase, "complete");
+  assert.equal(completed.nodeId, "node_a");
+  assert.equal(completed.token, undefined);
+});
 
 test("online node Control Plane trust projects only pending outcomes into the shared inbox", () => {
   const pending = trust();

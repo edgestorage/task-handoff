@@ -3,7 +3,7 @@ apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
   name: {{ $name }}-workloads
-  namespace: {{ .Values.workloadNamespace }}
+  namespace: {{ include "taskhandoff.workloadNamespace" . | quote }}
   {{- include "taskhandoff.keep" . | nindent 2 }}
 spec:
   podSelector: {}
@@ -45,5 +45,5 @@ spec:
   ingress:
     - from:
         - namespaceSelector:
-            matchLabels: { kubernetes.io/metadata.name: {{ .Values.workloadNamespace }} }
+            matchLabels: { kubernetes.io/metadata.name: {{ include "taskhandoff.workloadNamespace" . | quote }} }
       ports: [{ protocol: TCP, port: 8091 }]

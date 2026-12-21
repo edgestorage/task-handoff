@@ -11,6 +11,7 @@ import type { OperationApprovals } from "../approvals/operation-approvals.ts";
 import type { ControlPlaneAuth } from "../auth/service.ts";
 import { executeApprovedOperation } from "./operation-approval-routes.ts";
 import { ControlPlaneService } from "../application/service.ts";
+import { checkNodeAndNotify } from "../nodes/check.ts";
 import {
   ControlPlaneNodeAgentTunnelTransport,
   ControlPlaneNodeEventSubscriber,
@@ -97,8 +98,7 @@ export function registerNodeRoutes({
     return reply.code(201).send({ data: service.requirePublicNode(node.id) });
   });
   app.post("/api/nodes/:id/check", async (request) => {
-    const node = await service.checkNode(IdParamsSchema.parse(request.params).id);
-    events.publish("node.checked", { nodeId: node.id }, { topic: "node.state", scope: { nodeId: node.id } });
+    const node = await checkNodeAndNotify(service, events, IdParamsSchema.parse(request.params).id);
     return { data: node };
   });
   app.get("/api/nodes/:id/updates/jobs", async (request) => ({
@@ -333,7 +333,7 @@ export function registerNodeRoutes({
     };
   }));
 
-  registerNodeAgentTunnelRoutes({ app, service, nodeAgentTunnel, errorPayload });
+  registerNodeAgentTunnelRoutes({ app, service, events, nodeAgentTunnel, errorPayload });
 }
 
 function requireVisibleNode(request: Parameters<typeof requestCanAccessNode>[0], nodeId: string) {

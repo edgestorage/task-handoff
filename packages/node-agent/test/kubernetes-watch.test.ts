@@ -77,10 +77,12 @@ test("410 and disconnect retain the last snapshot as stale and relist before res
   await until(() => lists > 1);
   assert.equal(watcher.snapshot().stale, true);
   assert.equal(watcher.snapshot().objects.has("old"), true);
+  assert.equal(watcher.isStale(), true);
   failLists = false;
   await until(() => subscriptions.length === 2);
   assert.equal(watcher.snapshot().stale, false);
   assert.equal(watcher.snapshot().objects.has("old"), false);
+  assert.equal(watcher.isStale(), false);
   assert.equal(subscriptions[1].query.resourceVersion, "opaque:replacement");
   assert.equal(subscriptions[0].controller.signal.aborted, true);
   subscriptions[0].event("ADDED", object("stale-watch-event", "old-watch", "invalid-late-rv"));
@@ -89,6 +91,45 @@ test("410 and disconnect retain the last snapshot as stale and relist before res
   subscriptions[1].done();
   await until(() => subscriptions.length === 3);
   assert.ok(lists >= 4);
+});
+
+test('a successful list cannot grant readiness until the replacement watch is established', async context => {
+  context.mock.timers.enable({ apis: ['setTimeout'] });
+  const opening = Promise.withResolvers<AbortController>();
+  const transitions: boolean[] = [];
+  let attempts = 0;
+  let disconnect!: () => void;
+  const watcher = new KubernetesResourceWatch({
+    path: '/api/v1/pods', labelSelector: 'owner=test', retryBaseMs: 10,
+    list: async () => page(`revision-${attempts}`, [object('pod', 'uid', 'initial')]),
+    watch: { watch: async (_path, _query, event, done) => {
+      if (++attempts === 1) {
+        done(new Error('watch refused'));
+        return new AbortController();
+      }
+      disconnect = () => done(null);
+      event('MODIFIED', object('pod', 'uid', 'latest'), {});
+      return opening.promise;
+    } },
+    changed: snapshot => transitions.push(snapshot.stale),
+  }).start();
+  context.after(async () => { opening.resolve(new AbortController()); await watcher.stop(); });
+  await setImmediate();
+  assert.equal(attempts, 1);
+  assert.ok(transitions.every(stale => stale));
+  context.mock.timers.tick(10);
+  await setImmediate();
+  assert.equal(attempts, 2);
+  assert.equal(watcher.snapshot().stale, true);
+  assert.ok(transitions.every(stale => stale));
+  opening.resolve(new AbortController());
+  await setImmediate();
+  assert.equal(watcher.snapshot().resourceVersion, 'latest');
+  assert.equal(watcher.snapshot().stale, false);
+  assert.equal(transitions.filter(stale => !stale).length, 1);
+  disconnect();
+  assert.equal(watcher.snapshot().stale, true);
+  assert.equal(transitions.at(-1), true);
 });
 
 test("late deletion of an old UID cannot delete its same-name replacement", async (t) => {

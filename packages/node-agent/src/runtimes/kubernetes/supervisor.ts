@@ -77,23 +77,26 @@ export class KubernetesRuntimeSupervisor {
         if (!instance) return;
         const intent = state.instanceOperationIntent(id);
         if (!intent) return; // historical ambiguity is never permission to run
+        const canRun = () => !this.stopped && state.instanceOperationIntent(id)?.requestRevision === intent.requestRevision && this.options.enabled();
         if (intent.action === "stop" || intent.action === "delete") {
           if (intent.action === "delete" || !["created", "provisioning", "stopped"].includes(instance.status)
             || !['stopped', 'absent'].includes(await adapter.runtimeState(state.context(instance)))) await this.options.replay(id);
-          if (intent.action === 'stop' && this.options.enabled()
+          if (intent.action === 'stop' && canRun()
             && state.requireInstance(id).runtimeVersion?.desiredVersion !== this.options.desiredVersion()) {
             await convergence.schedule(id);
           }
           return;
         }
-        if (!this.options.enabled()) return;
+        if (!canRun()) return;
         await operations.run(id, async () => {
-          if (this.stopped || state.instanceOperationIntent(id)?.requestRevision !== intent.requestRevision) return;
+          if (!canRun()) return;
           const current = state.requireInstance(id);
           const context = { ...state.context(current), signal: operations.signal(id, operations.intent(id)) };
           await adapter.syncPrivateConfig(context, true);
+          if (!canRun()) return;
           await adapter.repairMissingResources(context);
           const liveness = await adapter.runtimeState(context);
+          if (!canRun()) return;
           const pendingRestart = intent.action === "restart" && adapter.restartPending(context);
           // A live old release must drain through the existing coordinator;
           // start must never replace it before that boundary.
@@ -123,7 +126,7 @@ export class KubernetesRuntimeSupervisor {
                 : { ...result, targetStatus, uiAccessStatus: targetStatus } });
             if (!live && intent.action === "start") await this.options.afterStart?.(state.requireInstance(id));
           }
-          if (this.stopped || state.instanceOperationIntent(id)?.requestRevision !== intent.requestRevision) return;
+          if (!canRun()) return;
           const latest = state.requireInstance(id);
           if (!latest.ready || latest.runtimeVersion?.phase !== "matched") {
             const result = await convergence.schedule(id, { startRequested: true, resumeCancelled: true });

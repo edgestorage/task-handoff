@@ -36,6 +36,8 @@ export class KubernetesResourceWatch {
 
   constructor(options: WatchOptions) { this.options = options; }
 
+  isStale() { return this.stale; }
+
   snapshot(): KubernetesWatchSnapshot {
     return { objects: new Map([...this.objects].map(([key, value]) => [key, structuredClone(value)])), resourceVersion: this.resourceVersion, stale: this.stale };
   }
@@ -47,6 +49,7 @@ export class KubernetesResourceWatch {
 
   async stop() {
     this.stopped = true;
+    this.stale = true;
     this.controller?.abort();
     this.endWatch?.();
     this.wakeRetry?.();
@@ -67,7 +70,9 @@ export class KubernetesResourceWatch {
     return structuredClone(object) as WatchObject;
   }
 
-  private publish() {
+  private setStale(stale: boolean) {
+    if (this.stale === stale) return;
+    this.stale = stale;
     this.options.changed(this.snapshot());
   }
 
@@ -90,15 +95,19 @@ export class KubernetesResourceWatch {
     } while (cursor);
     this.objects = objects;
     this.resourceVersion = version;
-    this.stale = false;
-    this.publish();
   }
 
   private async subscribe() {
     let established = false;
     let listening = true;
-    let finish!: () => void;
-    const ended = new Promise<void>((resolve) => { finish = () => { listening = false; resolve(); }; });
+    let resolve!: () => void;
+    const ended = new Promise<void>((complete) => { resolve = complete; });
+    const finish = () => {
+      if (!listening) return;
+      listening = false;
+      resolve();
+      this.setStale(true);
+    };
     this.endWatch = finish;
     try {
       const controller = await this.options.watch.watch(this.options.path, {
@@ -132,6 +141,7 @@ export class KubernetesResourceWatch {
             this.objects.set(object.metadata.name, object);
           }
           this.resourceVersion = object.metadata.resourceVersion;
+          if (!established) return;
           const labels = new Set<string>();
           for (const item of [previous, object]) {
             const label = item?.metadata.labels?.["taskhandoff.com/instance-id"];
@@ -143,9 +153,11 @@ export class KubernetesResourceWatch {
         }
       }, () => finish());
       this.controller = controller;
-      established = listening && !this.stopped;
-      if (this.stopped) controller.abort();
-      else await ended;
+      established = listening && !this.stopped && !controller.signal.aborted;
+      if (established) {
+        this.setStale(false);
+        await ended;
+      }
     } finally {
       listening = false;
       this.controller?.abort();
@@ -180,8 +192,7 @@ export class KubernetesResourceWatch {
         // stale state crosses this boundary; callers add non-sensitive hints.
       }
       if (this.stopped) break;
-      this.stale = true;
-      this.publish();
+      this.setStale(true);
       const base = this.options.retryBaseMs ?? 1_000;
       const max = this.options.retryMaxMs ?? 30_000;
       await this.retry(Math.min(max, base * 2 ** Math.min(failures++, 8)));

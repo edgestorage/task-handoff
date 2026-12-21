@@ -126,6 +126,7 @@
         :loading="board.isLoading.value"
         :error-message="board.error.value ? errorText(board.error.value) : ''"
         :unavailable-nodes="instanceDirectoryUnavailableNodes"
+        @new-instance="emit('newInstance')"
         @retry="board.refetch()"
         @open-instance-settings="(instanceId) => emit('openInstanceSettings', instanceId)"
       />
@@ -334,6 +335,7 @@
         @update:open="setNodeStorageFolderDialogOpen"
       />
       <NodeOnboardingDialog
+        :runtimes="nodeRuntimeItems"
         :node-joined-event="nodeJoinedEvent"
         :nodes="nodes.data.value || []"
         :open="nodeOnboardingOpen"
@@ -345,6 +347,7 @@
         @open-cloud-node-wizard="openCloudNodeWizardFromOnboarding"
       />
       <CloudNodeOnboardingDialog
+        :runtimes="nodeRuntimeItems"
         :control-plane-url="nodeAgentInstallControlPlaneUrl"
         :nodes="nodes.data.value || []"
         :open="cloudNodeOnboardingOpen"
@@ -601,6 +604,7 @@ const props = withDefaults(defineProps<{
 
 const emit = defineEmits<{
   "open-update-center": [event: Event, targetId?: string];
+  newInstance: [];
   openInstanceSettings: [instanceId: string, section?: "general" | "ai" | "browser" | "codex" | "models" | "git-credentials" | "remote-desktop" | "apps" | "th-mini-apps"];
   "section-change": [section: SettingsSection];
 }>();

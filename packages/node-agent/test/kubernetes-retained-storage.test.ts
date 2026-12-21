@@ -19,7 +19,7 @@ function fixture(context: test.TestContext) {
   const open = () => {
     const state = new NodeAgentState(paths, 'node_test', undefined, undefined, 8091, 'linux', undefined, false);
     state.init();
-    state.configureKubernetesRuntime(profile, true);
+    state.configureKubernetesRuntime(profile, 'agent-pvc');
     return state;
   };
   const state = open();

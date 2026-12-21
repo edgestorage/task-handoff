@@ -1,7 +1,5 @@
-{{- if eq .Release.Namespace .Values.workloadNamespace }}
-{{- fail "Agent and workloads require separate pre-created namespaces" }}
-{{- end }}
 {{- $name := include "taskhandoff.name" . }}
+{{- $workload := include "taskhandoff.workloadNamespace" . }}
 {{- $workloadArch := get .Values.nodeSelector "kubernetes.io/arch" }}
 {{- if and $workloadArch .Values.architecture (ne $workloadArch .Values.architecture) }}
 {{- fail "nodeSelector architecture conflicts with the explicit architecture pin" }}
@@ -14,10 +12,17 @@
 {{- if $arch }}
 {{- $architectures = list $arch }}
 {{- end }}
-{{- $profile := dict "version" 1 "namespace" .Values.workloadNamespace "serviceAccountName" $name "storage" (dict "storageClassName" .Values.storageClassName "capacity" .Values.instanceStorage.capacity) "resources" .Values.instanceResources "nodeSelector" .Values.nodeSelector "imagePullSecrets" .Values.imagePullSecrets "security" (dict "podSecurity" "baseline" "uid" 1000 "gid" 1000) }}
+{{- $storage := dict "capacity" .Values.instanceStorage.capacity }}
+{{- if .Values.storageClassName }}
+{{- $_ := set $storage "storageClassName" .Values.storageClassName }}
+{{- end }}
+{{- $profile := dict "version" 1 "namespace" $workload "serviceAccountName" $name "storage" $storage "resources" .Values.instanceResources "nodeSelector" .Values.nodeSelector "imagePullSecrets" .Values.imagePullSecrets "security" (dict "podSecurity" "baseline" "uid" 1000 "gid" 1000) }}
 {{- if eq (len $architectures) 1 }}
 {{- $_ := set $profile "architecture" (first $architectures) }}
 {{- end }}
+{{- $config := lookup "v1" "ConfigMap" .Release.Namespace (printf "%s-profile" $name) -}}
+{{- include "taskhandoff.checkRecovery" (dict "root" . "profile" $profile "name" $name "config" $config) -}}
+{{- $policy := include "taskhandoff.runtimePolicy" (dict "values" .Values "config" $config) | mustFromJson }}
 apiVersion: v1
 kind: ServiceAccount
 metadata:
@@ -42,6 +47,8 @@ kind: ConfigMap
 metadata:
   name: {{ $name }}-profile
   {{- include "taskhandoff.keep" . | nindent 2 }}
+    taskhandoff.com/agent-claim: {{ default $name .Values.agentStorage.existingClaim | quote }}
+    taskhandoff.com/runtime-policy: {{ $policy | toJson | quote }}
 data:
   profile.json: |
     {{- toJson $profile | nindent 4 }}
@@ -54,7 +61,9 @@ metadata:
   {{- include "taskhandoff.keep" . | nindent 2 }}
 spec:
   accessModes: [ReadWriteOncePod]
-  storageClassName: {{ required "A verified RWOP CSI StorageClass is required" .Values.storageClassName | quote }}
+  {{- with .Values.storageClassName }}
+  storageClassName: {{ . | quote }}
+  {{- end }}
   resources:
     requests:
       storage: {{ .Values.agentStorage.capacity | quote }}
@@ -112,10 +121,25 @@ spec:
             - name: agent
               containerPort: 8091
           env:
+            {{- if and .Values.directInstall .Values.cloudInstall }}
+            {{- fail "directInstall and cloudInstall are mutually exclusive" }}
+            {{- end }}
+            {{- with or .Values.directInstall .Values.cloudInstall }}
+            - name: {{ ternary "TASK_HANDOFF_CLOUD_NODE_INSTALL_ORIGIN" "TASK_HANDOFF_NODE_INSTALL_ORIGIN" (hasKey $.Values "cloudInstall") }}
+              value: {{ .origin | quote }}
+            {{- with .installId }}
+            - name: TASK_HANDOFF_NODE_INSTALL_ID
+              value: {{ . | quote }}
+            {{- end }}
+            {{- end }}
             - name: TASK_HANDOFF_KUBERNETES_RUNTIME_ENABLED
-              value: {{ ternary "1" "0" .Values.enabled | quote }}
+              value: {{ ternary "1" "0" $policy.enabled | quote }}
+            - name: TASK_HANDOFF_KUBERNETES_ADMISSION_MODE
+              value: {{ $policy.mode | quote }}
             - name: TASK_HANDOFF_KUBERNETES_AGENT_CLAIM
               value: {{ default $name .Values.agentStorage.existingClaim | quote }}
+            - name: TASK_HANDOFF_KUBERNETES_POLICY_SHA256
+              value: {{ printf "%s\n---\n%s" (include (print $.Template.BasePath "/network.yaml") .) (include (print $.Template.BasePath "/rbac.yaml") .) | sha256sum | quote }}
             - name: TASK_HANDOFF_KUBERNETES_PROFILE_PATH
               value: /etc/task-handoff/profile.json
             - name: TASK_HANDOFF_POD_NAME
@@ -152,7 +176,10 @@ spec:
           volumeMounts:
             - { name: data, mountPath: /var/lib/task-handoff/node-agent }
             - { name: profile, mountPath: /etc/task-handoff, readOnly: true }
+            {{- if eq $policy.mode "signed" }}
             - { name: acceptance, mountPath: /etc/task-handoff-acceptance, readOnly: true }
+            - { name: admission, mountPath: /etc/task-handoff-admission, readOnly: true }
+            {{- end }}
             - { name: ipc, mountPath: /run/task-handoff }
       volumes:
         - name: data
@@ -161,10 +188,25 @@ spec:
         - name: profile
           configMap:
             name: {{ $name }}-profile
+        {{- if eq $policy.mode "signed" }}
         - name: acceptance
           secret:
             secretName: {{ $name }}-acceptance
             optional: true
             items: [{ key: report.json, path: report.json }]
+        - name: admission
+          projected:
+            sources:
+              - secret:
+                  name: {{ $name }}-authority
+                  optional: true
+                  items: [{ key: authority.json, path: authority.json }]
+              - secret:
+                  name: {{ $name }}-evidence
+                  optional: true
+                  items:
+                    - { key: evidence.json, path: evidence.json }
+                    - { key: evidence.sig, path: evidence.sig }
+        {{- end }}
         - name: ipc
           emptyDir: { medium: Memory, sizeLimit: 16Mi }

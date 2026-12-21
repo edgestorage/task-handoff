@@ -177,6 +177,7 @@ test("trigger stream events stay scoped to template and session trigger caches",
 test("instance process incarnation changes recover watched session triggers", () => {
   assert.match(source, /const incarnationChanged = observeInstanceProcessIncarnation\(lifecycle\.data\.instanceId, lifecycle\.data\.processIncarnationId\)/);
   assert.match(source, /if \(incarnationChanged\) \{\s*void sessionTriggerState\.recoverInstance\(lifecycle\.data\.instanceId, sharedControlPlaneClient\);\s*\}/);
+});
 
 test("legacy trigger recovery never proxies an instance that cannot accept traffic", () => {
   const recovery = source.match(/async function recoverInstanceTriggers\(instanceId: string\)[\s\S]*?\n  \}/)?.[0] || "";

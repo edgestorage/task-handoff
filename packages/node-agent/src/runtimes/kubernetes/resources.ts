@@ -93,36 +93,45 @@ export class KubernetesOwnedResources {
     }
   }
 
-  async apply<T extends KubernetesObject>(spec: T): Promise<T> {
+  async apply<T extends KubernetesObject>(spec: T, beforeWrite?: () => void): Promise<T> {
     this.assertScope(spec);
+    const write = async (attempt: number, request: () => Promise<T>) => {
+      beforeWrite?.();
+      try { return await request(); } catch (error) {
+        if (kubernetesStatusCode(error) !== 409 || attempt >= 2) throw kubernetesApiError(error);
+        return undefined;
+      }
+    };
     for (let attempt = 0; ; attempt++) {
       let current = await this.read(spec);
-      try {
-        // Create-only closes the missing-resource race: SSA without a version
-        // here could adopt a foreign object created after our 404 response.
-        if (!current) return await this.api.create<T>(spec, undefined, undefined, FIELD_MANAGER);
-        // POST is necessary for create-only safety, but records an Update
-        // manager. Even the same manager name then conflicts with SSA Apply.
-        // Promote only our creation field-set under UID/RV guards, including
-        // resources created before this fix. Do not drop managedFields (which
-        // makes Kubernetes synthesize a before-first-apply owner).
-        const managedFields = applyManagedFields(current);
-        if (managedFields) {
-          current = await this.api.patch<T>({ apiVersion: spec.apiVersion, kind: spec.kind,
-            metadata: { name: spec.metadata!.name, namespace: this.namespace,
-              uid: current.metadata!.uid, resourceVersion: current.metadata!.resourceVersion, managedFields },
-          } as T, undefined, undefined, undefined, undefined, PatchStrategy.MergePatch);
-          assertResourceOwned(current, spec);
-        }
-        const guarded = {
-          ...spec,
-          metadata: { ...spec.metadata, uid: current.metadata!.uid, resourceVersion: current.metadata!.resourceVersion },
-        };
-        return await this.api.patch<T>(guarded, undefined, undefined, FIELD_MANAGER, false, PatchStrategy.ServerSideApply);
-      } catch (error) {
-        if (kubernetesStatusCode(error) !== 409 || attempt >= 2) throw kubernetesApiError(error);
-        // Re-read and revalidate ownership before every conflict retry.
+      // Create-only closes the missing-resource race: SSA without a version
+      // here could adopt a foreign object created after our 404 response.
+      if (!current) {
+        const created = await write(attempt, () => this.api.create<T>(spec, undefined, undefined, FIELD_MANAGER));
+        if (created) return created;
+        continue;
       }
+      // POST is necessary for create-only safety, but records an Update
+      // manager. Even the same manager name then conflicts with SSA Apply.
+      // Promote only our creation field-set under UID/RV guards, including
+      // resources created before this fix. Do not drop managedFields (which
+      // makes Kubernetes synthesize a before-first-apply owner).
+      const managedFields = applyManagedFields(current);
+      if (managedFields) {
+        const promotion = { apiVersion: spec.apiVersion, kind: spec.kind,
+          metadata: { name: spec.metadata!.name, namespace: this.namespace,
+            uid: current.metadata!.uid, resourceVersion: current.metadata!.resourceVersion, managedFields },
+        } as T;
+        current = await write(attempt, () => this.api.patch<T>(promotion, undefined, undefined, undefined, undefined, PatchStrategy.MergePatch));
+        if (!current) continue;
+        assertResourceOwned(current, spec);
+      }
+      const guarded = {
+        ...spec,
+        metadata: { ...spec.metadata, uid: current.metadata!.uid, resourceVersion: current.metadata!.resourceVersion },
+      };
+      const applied = await write(attempt, () => this.api.patch<T>(guarded, undefined, undefined, FIELD_MANAGER, false, PatchStrategy.ServerSideApply));
+      if (applied) return applied;
     }
   }
 

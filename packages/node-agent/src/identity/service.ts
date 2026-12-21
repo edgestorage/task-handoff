@@ -1,9 +1,16 @@
 import { z } from "zod";
+import { createHash, randomBytes } from "node:crypto";
+import { CloudNodeInstallHelloSchema, CloudNodeInstallResultSchema, cloudNodeInstallSigningInput, type CloudNodeInstallChallenge } from "@task-handoff/cloud-contracts";
+import { nodeRelayFingerprint } from "@task-handoff/runtime-shared/cloud-relay/node-relay-session";
+import { generateRelayKeyPair, relayKeySigner } from "../cloud-relay/keys.ts";
 import { nowIso as now } from "@task-handoff/core/core/time";
 import { createId, createSecret } from "@task-handoff/runtime-shared/persistence/store";
 import { sha256Hex } from "@task-handoff/runtime-shared/security/node-agent-auth";
 import type { NodeAgentStorePaths } from "../persistence/paths.ts";
 import { NodeAgentPairingCompleteSchema, NodeAgentPairingInviteSchema } from "./schemas.ts";
+import { StoredNodeAgentControlPlaneConnectionSchema, StoredNodeAgentControlPlanePairingSchema } from "./schemas.ts";
+import { NodeInstallHelloSchema, NodeInstallOriginSchema, type NodeInstallChallenge } from "@task-handoff/protocol/node-install-claim";
+import { newNodeInstallIdentity, nodeInstallFingerprint, signNodeInstallProof } from "@task-handoff/runtime-shared/security/node-install-claim";
 import { NodeAgentIdentityStore } from "./store.ts";
 import type { NodeAgentControlPlaneConnection, NodeAgentControlPlanePairing, NodeAgentIdentity, PublicNodeAgentControlPlanePairing } from "./types.ts";
 import { EphemeralTokenStore } from "@task-handoff/runtime-shared/security/ephemeral-token-store";
@@ -34,6 +41,23 @@ type StagedControlPlaneConnection = {
 };
 
 const NODE_AGENT_PAIRING_INVITE_TTL_MS = 10 * 60 * 1000;
+const installOperation = "direct-install";
+const cloudInstallOperation = "cloud-install";
+const PendingCloudInstallSchema = z.object({
+  origin: NodeInstallOriginSchema,
+  hello: CloudNodeInstallHelloSchema,
+  privateKey: z.string().min(1).max(256),
+  credential: z.string().regex(/^thnc_[A-Za-z0-9_-]{43}$/),
+});
+// Compatibility for v0.0.77: it rolls back every prepared connection on startup.
+// Only local material preparation is committed here, never a pairing or remote approval.
+const installMaterialPhase = "committed";
+const PendingInstallSchema = z.object({
+  hello: NodeInstallHelloSchema,
+  privateKey: z.string().min(1).max(256),
+  connection: StoredNodeAgentControlPlaneConnectionSchema,
+  pairing: StoredNodeAgentControlPlanePairingSchema,
+});
 const CLOUD_CONTROL_PLANE_TRUST_TTL_MS = 24 * 60 * 60 * 1000;
 
 export class NodeAgentIdentityService {
@@ -205,6 +229,10 @@ export class NodeAgentIdentityService {
 
   private recoverControlPlaneConnectionOperations() {
     for (const operation of this.repository.listOperations(["prepared", "remote-accepted"])) {
+      if (operation.kind === installOperation && operation.phase === "prepared") {
+        this.repository.putOperation({ ...operation, phase: installMaterialPhase, updatedAt: now() });
+        continue;
+      }
       const staged = operation.requested as unknown as StagedControlPlaneConnection;
       if (!staged?.pairing?.keyId || !staged?.connection?.id) {
         this.repository.putOperation({ ...operation, phase: "failed", error: { code: "NODE_AGENT_CONNECTION_OPERATION_INVALID" }, updatedAt: now() });
@@ -217,6 +245,102 @@ export class NodeAgentIdentityService {
         this.rollbackControlPlaneConnection(staged);
       }
     }
+  }
+
+  private installContext(kind: string, target: { origin?: string; installId?: string }) {
+    const current = this.store.read();
+    const pending = this.repository.listOperations().find(operation => operation.kind === installOperation || operation.kind === cloudInstallOperation);
+    if (current?.controlPlanePairings?.length || current?.controlPlaneConnections?.length || this.cloudRelayBinding()) {
+      if (pending) this.repository.deleteOperation(pending.id);
+      return;
+    }
+    if (!target.installId || !target.origin) return;
+    if (pending && (pending.kind !== kind || pending.phase !== installMaterialPhase || !current?.nodeId)) {
+      throw new Error("Pending node installation identity or target changed.");
+    }
+    const origin = NodeInstallOriginSchema.parse(target.origin);
+    const nodeId = current?.nodeId ?? this.resolveNodeId();
+    const stage = (materials: Record<string, unknown>) => {
+      const operationId = createId("connection_operation");
+      const timestamp = now();
+      this.repository.transaction(() => {
+        if (pending) this.repository.deleteOperation(pending.id);
+        this.repository.putOperation({ id: operationId, kind, phase: installMaterialPhase, requested: materials,
+          replacedConnections: [], createdAt: timestamp, updatedAt: timestamp });
+      });
+      return operationId;
+    };
+    const active = (operationId: string) => {
+      const identity = this.store.read();
+      return identity?.nodeId === nodeId && !identity.controlPlaneConnections?.length && !identity.controlPlanePairings?.length
+        && !this.cloudRelayBinding() && this.repository.listOperations([installMaterialPhase]).some(item => item.kind === kind && item.id === operationId);
+    };
+    return { origin, nodeId, pending, active, stage };
+  }
+
+  prepareCloudInstallClaim(target: { origin?: string; installId?: string }, validateOrigin: (origin: string) => void) {
+    const context = this.installContext(cloudInstallOperation, target);
+    if (!context) return;
+    const { origin, nodeId, pending } = context;
+    validateOrigin(origin);
+    const previous = pending && PendingCloudInstallSchema.parse(pending.requested);
+    if (previous && (previous.origin !== origin || previous.hello.nodeId !== nodeId)) throw new Error("Pending cloud installation target changed.");
+    const keys = previous ? { publicKey: previous.hello.publicKey, privateKey: previous.privateKey } : generateRelayKeyPair();
+    const credential = previous?.credential ?? `thnc_${randomBytes(32).toString("base64url")}`;
+    const credentialHash = `sha256:${createHash("sha256").update(credential).digest("base64url")}`;
+    if (previous && previous.hello.credentialHash !== credentialHash) throw new Error("Invalid pending cloud installation material.");
+    const hello = CloudNodeInstallHelloSchema.parse({ nodeId, publicKey: keys.publicKey, installId: target.installId, credentialHash });
+    const relay = { relayPublicKey: hello.publicKey, relayPrivateKey: keys.privateKey };
+    const signer = relayKeySigner(relay);
+    const operationId = previous?.hello.installId === hello.installId ? pending!.id : context.stage({ origin, hello, credential, privateKey: keys.privateKey });
+    const active = () => context.active(operationId);
+    return {
+      origin, hello, fingerprint: nodeRelayFingerprint(hello.publicKey), active,
+      prove: (challenge: CloudNodeInstallChallenge) => {
+        if (!active() || Date.parse(challenge.expiresAt) <= Date.now()) throw new Error("Cloud installation is no longer active.");
+        return { signature: signer.sign(cloudNodeInstallSigningInput(origin, hello, challenge)) };
+      },
+      approve: (raw: unknown) => this.repository.transaction(() => {
+        const result = CloudNodeInstallResultSchema.parse(raw);
+        if (result.status !== "approved" || result.serviceOrigin !== origin || Date.parse(result.credentialExpiresAt) <= Date.now() || !active()) return false;
+        this.saveCloudRelayBinding({ status: "active", cloudOrigin: origin, cloudOriginMode: "pinned", serviceOrigin: origin,
+          nodeHandle: result.nodeHandle, accountId: result.accountId, credential, credentialExpiresAt: result.credentialExpiresAt,
+          serviceSigningKey: result.serviceSigningKey, ...relay, pairedControlPlaneIds: [], boundAt: now() });
+        this.repository.deleteOperation(operationId);
+        return true;
+      }),
+      discard: () => this.repository.deleteOperation(operationId),
+    };
+  }
+
+  prepareInstallClaim(target: { origin?: string; installId?: string }) {
+    const context = this.installContext(installOperation, target);
+    if (!context) return;
+    const { origin, nodeId, pending } = context;
+    const installId = NodeInstallHelloSchema.shape.installId.parse(target.installId);
+    const previous = pending && PendingInstallSchema.parse(pending.requested);
+    if (previous && (previous.hello.nodeId !== nodeId || previous.connection.url !== origin
+      || previous.connection.pairingKeyId !== previous.pairing.keyId)) {
+      throw new Error("Pending node installation identity or target changed.");
+    }
+    const keys = previous ? { privateKey: previous.privateKey, publicKey: previous.hello.publicKey } : newNodeInstallIdentity();
+    const hello = NodeInstallHelloSchema.parse({ nodeId, installId, publicKey: keys.publicKey });
+    const prepared = previous ? { ...previous, hello } : { hello, privateKey: keys.privateKey, ...this.createControlPlaneConnection({ url: origin }) };
+    const operationId = previous?.hello.installId === installId ? pending!.id : context.stage(prepared);
+    const active = () => context.active(operationId);
+    return {
+      origin, hello: prepared.hello, fingerprint: nodeInstallFingerprint(prepared.hello.publicKey), active,
+      prove: (challenge: NodeInstallChallenge) => {
+        if (!active()) throw new Error("Node installation is no longer active.");
+        return signNodeInstallProof({ origin, hello: prepared.hello, challenge }, prepared.pairing, prepared.privateKey);
+      },
+      approve: () => this.repository.transaction(() => {
+        if (!active()) return false;
+        this.commitControlPlaneConnection({ operationId, pairing: prepared.pairing, connection: prepared.connection, replacedConnections: [] });
+        return true;
+      }),
+      discard: () => this.repository.deleteOperation(operationId),
+    };
   }
 
   private createControlPlaneConnection(input: { url: string; name?: string; enabled?: boolean }) {

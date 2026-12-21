@@ -74,6 +74,30 @@ function connectInput() {
   };
 }
 
+test("a superseded Coordinator socket cannot clear a replacement or dispatch late events", async () => {
+  const sockets: FakeControlSocket[] = [];
+  const events: unknown[] = [];
+  let disconnects = 0;
+  const connector = new CloudCoordinatorConnector({ identity: identity(), onDisconnected: () => { disconnects++; },
+    onRegistered() {}, onRequest: async () => ({}), webSocket: class extends FakeControlSocket {
+      constructor() {
+        super(current => current.receive({ type: "registered", controlPlaneId: "cp_one", reportedControlPlaneId: "control_plane_test",
+          leaseExpiresAt: new Date(Date.now() + 60_000).toISOString() }));
+        sockets.push(this);
+      }
+    } as any });
+  const input = { ...connectInput(), onEvent: (event: unknown) => events.push(event) };
+  await connector.connect(input);
+  const current = await connector.connect({ ...input, epoch: 2 });
+  sockets[0].receive({ type: "event", event: "stale" });
+  sockets[0].terminate();
+  sockets[1].receive({ type: "event", event: "current" });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(disconnects, 0);
+  assert.deepEqual(events, ["current"]);
+  await current.close();
+});
+
 test("Control Plane identity produces a verifiable v2 registration signature", (t) => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), "cloud-registration-v2-"));
   t.after(() => fs.rmSync(directory, { recursive: true, force: true }));

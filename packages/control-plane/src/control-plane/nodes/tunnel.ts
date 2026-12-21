@@ -12,6 +12,7 @@ import { COMPACT_EVENT_ENVELOPE_VERSION, type EventEnvelope, type SessionStreams
 import { bridgeWebSockets, closeWebSocket, normalizeWebSocketCloseCode, normalizeWebSocketCloseReason, type WebSocketLike } from "@task-handoff/protocol/websocket-bridge";
 import type { ControlPlaneService } from "../application/service.ts";
 import type { NodeAgentTransport } from "./client.ts";
+import { checkNodeAndNotify } from "./check.ts";
 import type { ControlPlaneEventBus } from "../events/bus.ts";
 import type { ControlPlaneAiSessionTransientDemand, ControlPlaneResourceMetricDemand } from "../events/bus.ts";
 import { hmacHeadersFromRecord, sha256Hex, signNodeAgentRequest, timingSafeHexEqual, NODE_AGENT_HMAC_TIMESTAMP_WINDOW_MS, NODE_TUNNEL_API_PATH } from "@task-handoff/runtime-shared/security/node-agent-auth";
@@ -1245,6 +1246,7 @@ export function registerNodeAgentTunnelRoutes(options: {
     log?: { warn?: (data: Record<string, unknown>, message?: string) => void };
   };
   service: ControlPlaneService;
+  events: ControlPlaneEventBus;
   nodeAgentTunnel: ControlPlaneNodeAgentTunnelTransport;
   errorPayload: (error: unknown) => TunnelErrorPayload;
 }) {
@@ -1252,7 +1254,7 @@ export function registerNodeAgentTunnelRoutes(options: {
   const ingress = new NodeTunnelIngress(nodeAgentTunnel, {
     onIdentified: async (nodeId) => {
       try {
-        await service.checkNode(nodeId);
+        await checkNodeAndNotify(service, options.events, nodeId);
       } catch (error) {
         app.log?.warn?.({
           nodeId,

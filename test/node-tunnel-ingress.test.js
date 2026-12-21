@@ -115,6 +115,8 @@ test("node tunnel ingress refreshes the identified node without destabilizing th
 test("reverse tunnel route refreshes public node capabilities after identify", async () => {
   const handlers = new Map();
   const checked = [];
+  const published = [];
+  const probe = Promise.withResolvers();
   const transport = new ControlPlaneNodeAgentTunnelTransport();
   registerNodeAgentTunnelRoutes({
     app: {
@@ -122,8 +124,9 @@ test("reverse tunnel route refreshes public node capabilities after identify", a
     },
     service: {
       requireNode(id) { return { id, auth: { mode: "paired-hmac", keyId: "key_1", secret: "secret_1" } }; },
-      async checkNode(id) { checked.push(id); },
+      async checkNode(id) { checked.push(id); return probe.promise; },
     },
+    events: { publish(...args) { published.push(args); } },
     nodeAgentTunnel: transport,
     errorPayload(error) {
       return { code: error.code || "INTERNAL_ERROR", message: error.message };
@@ -140,6 +143,12 @@ test("reverse tunnel route refreshes public node capabilities after identify", a
   await new Promise((resolve) => setImmediate(resolve));
 
   assert.deepEqual(checked, ["node_refresh"]);
+  assert.deepEqual(published, []);
+  probe.resolve({ id: "node_refresh", status: "online" });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(published, [["node.checked", { nodeId: "node_refresh" }, {
+    topic: "node.state", scope: { nodeId: "node_refresh" },
+  }]]);
   assert.equal(transport.isCurrentSocket("node_refresh", socket), true);
 });
 

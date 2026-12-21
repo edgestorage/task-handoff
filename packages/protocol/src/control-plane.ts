@@ -1,4 +1,4 @@
-export { NodeAgentKubernetesInstallationSchema, type NodeAgentKubernetesInstallation } from "./node-agent-kubernetes-installation.ts";
+export { NodeAgentKubernetesInstallationSchema, supportsKubernetesInstallClaim, type NodeAgentKubernetesInstallation } from "./node-agent-kubernetes-installation.ts";
 import { RemoteDesktopCapabilitiesSchema, normalizeRemoteDesktopCapabilities, unsupportedRemoteDesktopCapabilities, type RemoteDesktopCapabilities } from "./remote-desktop.ts";
 import { BrowserAutomationPolicySchema, EmbeddedBrowserChannelCapabilitiesSchema, normalizeEmbeddedBrowserChannelCapabilities, unsupportedEmbeddedBrowserChannelCapabilities, type EmbeddedBrowserChannelCapabilities } from "./embedded-browser-control.ts";
 import { z } from "zod";
@@ -2616,6 +2616,32 @@ export const CloudNodeRelayChangedEventSchema = z.object({
   nodeHandle: NonEmptyTrimmedTextSchema.max(240).optional(),
   nodeId: IdSchema.optional(),
 });
+
+export const NODE_INSTALL_INTENT_PATHS = {
+  direct: "/api/node-install/intents",
+  cloud: "/api/node-install/cloud/intents",
+} as const;
+export type NodeInstallTarget = keyof typeof NODE_INSTALL_INTENT_PATHS;
+
+const NodeInstallCandidateIdentitySchema = z.object({
+  nodeId: IdSchema,
+  fingerprint: z.string().regex(/^sha256:[A-Za-z0-9_-]{43}$/),
+});
+export const NodeInstallChangedSchema = z.object({ installId: IdSchema, revision: z.number().int().positive() });
+export const NodeInstallCreateSchema = z.object({ origin: z.string().min(1).max(2048) });
+export const NodeInstallSnapshotSchema = NodeInstallChangedSchema.extend({
+  expiresAt: z.string().datetime(),
+  status: z.enum(["waiting", "pending", "cancelled", "expired", "approved"]),
+  candidates: z.array(NodeInstallCandidateIdentitySchema.extend({ online: z.boolean() })),
+  nodeId: IdSchema.optional(),
+}).refine((value) => (value.status === "approved") === Boolean(value.nodeId)
+  && (value.status === "pending") === (value.candidates.length > 0));
+export const NodeInstallDecisionSchema = z.discriminatedUnion("action", [
+  NodeInstallCandidateIdentitySchema.extend({ action: z.enum(["approve", "reject"]), expectedRevision: z.number().int().positive() }),
+  z.object({ action: z.literal("cancel"), expectedRevision: z.number().int().positive() }),
+]);
+export type NodeInstallSnapshot = z.infer<typeof NodeInstallSnapshotSchema>;
+export type NodeInstallDecision = z.infer<typeof NodeInstallDecisionSchema>;
 
 export const NodeJoinInviteStatusSchema = z.discriminatedUnion("status", [
   z.object({

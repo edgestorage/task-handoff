@@ -160,7 +160,7 @@ function apiRouteAuthorization(method: string, path: string): { action: ControlP
     return { action: "send-message", resource: { type: "ai-session" } };
   }
   if (path === "/api/node-agent-kubernetes-installation") return { action: "manage-node-auth", resource: { type: "node" } };
-  if (path === "/api/node-join/invites") {
+  if (path === "/api/node-join/invites" || /^\/api\/node-install\/(?:cloud\/)?intents(?:\/|$)/.test(path)) {
     return { action: "manage-node-auth", resource: { type: "node" } };
   }
   // AI session aggregates are read surfaces: the reconnect sync route posts its

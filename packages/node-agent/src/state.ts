@@ -1,4 +1,4 @@
-import { KubernetesProfileSchema, assertKubernetesProfileCompatible, type KubernetesProfile } from "./runtimes/kubernetes/profile.ts";
+import { StoredKubernetesProfileSchema, assertKubernetesProfileCompatible, type KubernetesProfile } from "./runtimes/kubernetes/profile.ts";
 import os from "node:os";
 import path from "node:path";
 import { z } from "zod";
@@ -678,11 +678,16 @@ export class NodeAgentState {
     return instance;
   }
 
-  configureKubernetesRuntime(profile: KubernetesProfile, enabled: boolean) {
+  configureKubernetesRuntime(profile: KubernetesProfile, agentClaimUid: string) {
     const runtime = this.persistence.transactionSync(() => {
       const existing = this.persistence.topology.kubernetesProfile.get();
-      if (existing) assertKubernetesProfileCompatible(KubernetesProfileSchema.parse(existing.profile), profile);
-      if (!existing && !enabled) return undefined;
+      const saved = existing && StoredKubernetesProfileSchema.parse(existing.profile);
+      if (saved) assertKubernetesProfileCompatible(saved, profile);
+      if (!agentClaimUid || (saved?.agentClaimUid !== undefined && saved.agentClaimUid !== agentClaimUid)) {
+        throw Object.assign(new Error('The Node Agent PVC identity changed. Restore the original volume before recovery.'), {
+          code: 'KUBERNETES_STORAGE_CHANGED', statusCode: 409,
+        });
+      }
       const id = existing?.runtimeId ?? createId("runtime");
       const previous = this.nodeRuntimes.get(id);
       const runtime = this.nodeRuntimes.put(NodeRuntimeSchema.parse({
@@ -690,10 +695,9 @@ export class NodeAgentState {
         capabilities: { requiresImage: true, artifactKind: "managed", isolation: "container", supportsControlledInstanceApi: true },
         labels: {}, createdAt: previous?.createdAt ?? now(), updatedAt: now(),
       }));
-      this.persistence.topology.kubernetesProfile.put(id, profile);
+      this.persistence.topology.kubernetesProfile.put(id, { ...profile, agentClaimUid });
       return runtime;
     });
-    if (!runtime) return runtime;
     // Kubernetes endpoint authority belongs to this Agent process. A persisted
     // reachable target describes the previous Agent's pod snapshot and must not
     // authorize proxy or background sync until the new adapter verifies the

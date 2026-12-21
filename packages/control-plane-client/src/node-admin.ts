@@ -13,6 +13,11 @@ import {
   NodeFolderTreeEntrySchema,
   NodeImageAvailabilitySchema,
   NodeJoinInviteStatusSchema,
+  NODE_INSTALL_INTENT_PATHS,
+  NodeInstallDecisionSchema,
+  NodeInstallSnapshotSchema,
+  type NodeInstallDecision,
+  type NodeInstallTarget,
   NodeLocalFolderSchema,
   NodeRuntimeConsumerListSchema,
   NodeRuntimeSchema,
@@ -229,6 +234,16 @@ export function createControlPlaneNodeAdminApi(transport: ControlPlaneClientTran
     },
     createJoinInvite(input: unknown = {}) {
       return requestData("/api/node-join/invites", NodeJoinInviteSchema, jsonRequest("POST", input));
+    },
+    createInstallIntent(origin: string, target: NodeInstallTarget = "direct") {
+      return requestData(NODE_INSTALL_INTENT_PATHS[target], NodeInstallSnapshotSchema, jsonRequest("POST", { origin }));
+    },
+    installSnapshot(installId: string, signal?: AbortSignal, target: NodeInstallTarget = "direct") {
+      return requestData(`${NODE_INSTALL_INTENT_PATHS[target]}/${encodeURIComponent(installId)}`, NodeInstallSnapshotSchema, { signal });
+    },
+    decideInstall(installId: string, decision: NodeInstallDecision, target: NodeInstallTarget = "direct") {
+      return requestData(`${NODE_INSTALL_INTENT_PATHS[target]}/${encodeURIComponent(installId)}/decision`, NodeInstallSnapshotSchema,
+        jsonRequest("POST", NodeInstallDecisionSchema.parse(decision)));
     },
     joinInviteStatus(inviteId: string, signal?: AbortSignal) {
       return requestData(`/api/node-join/invites/${encodeURIComponent(inviteId)}`, NodeJoinInviteStatusSchema, { signal });

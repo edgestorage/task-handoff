@@ -8,6 +8,129 @@ import { NodeAgentIdentityService } from "../src/identity/service.ts";
 import { openNodeAgentDatabaseSync } from "../src/persistence/database.ts";
 import { nodeAgentStorePaths } from "../src/persistence/paths.ts";
 import { createNodeAgentRepository } from "../src/persistence/repository.ts";
+import { verifyNodeInstallProof } from "@task-handoff/runtime-shared/security/node-install-claim";
+import { cloudNodeInstallSigningInput } from "@task-handoff/cloud-contracts";
+
+test("cloud installation stages only local material and atomically activates the proven relay identity", context => {
+  const { identity, paths, repository } = fixture(context, "cloud_install");
+  const target = { origin: "https://cloud.example.test", installId: "install_cloud" };
+  const validate = (origin: string) => assert.equal(origin, target.origin);
+  assert.throws(() => identity.prepareCloudInstallClaim({ ...target, origin: "https://other.test" }, validate));
+  assert.equal(repository.access.listOperations().length, 0);
+  const pending = identity.prepareCloudInstallClaim(target, validate)!;
+  const digest = (input: Buffer | string) => `sha256:${crypto.createHash("sha256").update(input).digest("base64url")}`;
+  assert.equal(pending.fingerprint, digest(Buffer.from(pending.hello.publicKey, "base64url")));
+  const challenge = { sessionId: "req_cloud", nonce: crypto.randomBytes(32).toString("base64url"), context: digest("context"),
+    expiresAt: new Date(Date.now() + 60_000).toISOString() };
+  const proof = pending.prove(challenge);
+  const key = crypto.createPublicKey({ format: "jwk", key: { kty: "OKP", crv: "Ed25519", x: pending.hello.publicKey } });
+  assert.ok(crypto.verify(null, Buffer.from(cloudNodeInstallSigningInput(target.origin, pending.hello, challenge)), key, Buffer.from(proof.signature, "base64url")));
+  assert.equal(identity.cloudRelayBinding(), undefined);
+  assert.throws(() => identity.prepareInstallClaim(target));
+  assert.deepEqual(repository.access.listOperations(["prepared", "remote-accepted"]), []);
+  for (const secret of [challenge.nonce, challenge.context, proof.signature]) assert.ok(!JSON.stringify(repository.access.listOperations()).includes(secret));
+  const restarted = new NodeAgentIdentityService(paths, repository.access);
+  const recovered = restarted.prepareCloudInstallClaim(target, validate)!;
+  assert.deepEqual(recovered.hello, pending.hello);
+  const next = restarted.prepareCloudInstallClaim({ ...target, installId: "install_next" }, validate)!;
+  assert.equal(next.fingerprint, pending.fingerprint);
+  assert.equal(next.hello.credentialHash, pending.hello.credentialHash);
+  const approval = { status: "approved", serviceOrigin: target.origin, accountId: "acct_one", nodeHandle: "nrh_one_node",
+    serviceSigningKey: { kid: "kid_one", publicKey: crypto.randomBytes(32).toString("base64url") }, credentialExpiresAt: "2099-01-01T00:00:00Z" };
+  assert.equal(recovered.approve(approval), false);
+  assert.equal(next.approve({ ...approval, serviceOrigin: "https://replacement.test" }), false);
+  assert.equal(next.approve({ ...approval, credentialExpiresAt: new Date(0).toISOString() }), false);
+  assert.equal(next.approve(approval), true);
+  const binding = restarted.cloudRelayBinding()!;
+  assert.equal(digest(binding.credential), pending.hello.credentialHash);
+  assert.equal(binding.relayPublicKey, pending.hello.publicKey);
+  assert.equal(binding.cloudOriginMode, "pinned");
+  assert.deepEqual(binding.pairedControlPlaneIds, []);
+  assert.deepEqual(restarted.listControlPlanePairings(), []);
+  assert.deepEqual(repository.access.listOperations(), []);
+  assert.equal(restarted.prepareCloudInstallClaim({ ...target, origin: "http://bad.test" }, validate), undefined);
+});
+
+test("pending direct install survives restart without exposing any usable pairing or transient challenge", (context) => {
+  const { paths, repository, identity } = fixture(context, "claim_restart");
+  const target = { origin: "https://control.example.test", installId: "install_one" };
+  assert.equal(identity.prepareInstallClaim({ origin: target.origin }), undefined);
+  assert.equal(repository.access.listOperations().length, 0);
+  assert.throws(() => identity.prepareInstallClaim({ ...target, origin: "http://control.example.test" }));
+  const prepared = identity.prepareInstallClaim(target)!;
+  const challenge = { nonce: crypto.randomBytes(32).toString("base64url"), sessionId: "session_once", expiresAt: new Date(Date.now() + 60_000).toISOString() };
+  const original = prepared.prove(challenge);
+  assert.equal(verifyNodeInstallProof({ origin: target.origin, hello: prepared.hello, challenge }, original), true);
+  const record = JSON.stringify(repository.access.listOperations());
+  for (const material of [challenge.nonce, challenge.sessionId, original.signature]) assert.equal(record.includes(material), false);
+  assert.deepEqual(identity.listControlPlanePairings(), []);
+  assert.equal(identity.resolvedControlPlaneAccess().hasPersistedAccess, false);
+  const restarted = new NodeAgentIdentityService(paths, repository.access);
+  assert.throws(() => restarted.prepareInstallClaim({ ...target, origin: "https://replacement.example.test" }));
+  const recovered = restarted.prepareInstallClaim(target)!;
+  assert.equal(recovered.fingerprint, prepared.fingerprint);
+  assert.equal(recovered.prove(challenge).keyId, original.keyId);
+  assert.equal(recovered.prove(challenge).secret, original.secret);
+  assert.equal(recovered.approve(), true);
+  assert.equal(prepared.approve(), false);
+  assert.equal(restarted.prepareInstallClaim({ origin: "http://untrusted", installId: "replacement" }), undefined);
+  assert.equal(restarted.resolvedControlPlaneAccess().connections[0].pairing?.keyId, original.keyId);
+  assert.equal(repository.access.listOperations().length, 0);
+});
+
+test("reissuing an install ID fences the old attempt without rotating an unacknowledged pairing", (context) => {
+  const { identity, repository, paths } = fixture(context, "claim_reissue");
+  const target = { origin: "https://control.example.test", installId: "install_first" };
+  const first = identity.prepareInstallClaim(target)!;
+  const challenge = { nonce: crypto.randomBytes(32).toString("base64url"), sessionId: "session_one", expiresAt: new Date(Date.now() + 60_000).toISOString() };
+  const original = first.prove(challenge);
+  const restarted = new NodeAgentIdentityService(paths, repository.access);
+  const replacement = restarted.prepareInstallClaim({ ...target, installId: "install_second" })!;
+  assert.equal(first.approve(), false);
+  first.discard();
+  assert.equal(replacement.active(), true);
+  assert.equal(replacement.fingerprint, first.fingerprint);
+  assert.equal(replacement.hello.nodeId, first.hello.nodeId);
+  const proof = replacement.prove(challenge);
+  assert.equal(proof.keyId, original.keyId);
+  assert.equal(proof.secret, original.secret);
+  assert.equal(proof.pairedAt, original.pairedAt);
+  assert.equal(verifyNodeInstallProof({ origin: target.origin, hello: first.hello, challenge }, proof), false);
+  const recovered = restarted.prepareInstallClaim(target)!;
+  assert.equal(replacement.approve(), false);
+  assert.deepEqual(recovered.prove(challenge), original);
+  assert.equal(repository.access.listOperations().length, 1);
+});
+
+test("v0.0.77 recovery cannot see pending install material as a staged connection", (context) => {
+  const { identity, repository, paths } = fixture(context, "claim_downgrade");
+  const target = { origin: "https://control.example.test", installId: "install_pending" };
+  const claim = identity.prepareInstallClaim(target)!;
+  const [operation] = repository.access.listOperations();
+  assert.deepEqual(repository.access.listOperations(["prepared", "remote-accepted"]), []);
+  repository.access.putOperation({ ...operation, phase: "prepared" });
+  const resumed = new NodeAgentIdentityService(paths, repository.access);
+  assert.deepEqual(repository.access.listOperations(["prepared", "remote-accepted"]), []);
+  assert.equal(resumed.prepareInstallClaim(target)?.fingerprint, claim.fingerprint);
+  assert.deepEqual(resumed.listControlPlaneConnections(), []);
+  assert.deepEqual(resumed.listControlPlanePairings(), []);
+});
+
+test("a replaced identity or a legacy pairing prevents a pending install from activating", (context) => {
+  const { identity, database } = fixture(context, "claim_replace");
+  const target = { origin: "https://control.example.test", installId: "install_old" };
+  const claim = identity.prepareInstallClaim(target)!;
+  assert.throws(() => identity.resolveNodeId("node_replaced"), { code: "NODE_AGENT_IDENTITY_MISMATCH" });
+  database.client.exec("DELETE FROM na_node_identity");
+  assert.throws(() => identity.prepareInstallClaim(target));
+  assert.equal(claim.approve(), false);
+  claim.discard();
+  const next = identity.prepareInstallClaim({ ...target, installId: "install_new" })!;
+  const legacy = identity.commitControlPlaneConnection(identity.stageControlPlaneConnection({ url: "https://other.example.test" }));
+  assert.equal(next.approve(), false);
+  assert.equal(identity.prepareInstallClaim(target), undefined);
+  assert.deepEqual(identity.listControlPlaneConnections().map((entry) => entry.id), [legacy.connection.id]);
+});
 
 function fixture(t: test.TestContext, name: string) {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), `task-handoff-access-${name}-`));
@@ -20,7 +143,7 @@ function fixture(t: test.TestContext, name: string) {
   });
   const identity = new NodeAgentIdentityService(paths, repository.access);
   identity.resolveNodeId(`node_${name}`);
-  return { paths, repository, identity };
+  return { paths, repository, identity, database };
 }
 
 test("prepared Control Plane connection operation rolls back on restart", (t) => {

@@ -21,6 +21,7 @@ export const ControlPlanePublicCapabilitiesSchema = z.object({
   authentication: z.enum(["required", "disabled"]),
   aiSessions: z.boolean(),
   nodes: z.boolean(),
+  nodeInstallClaims: z.object({ direct: z.boolean().optional(), cloud: z.boolean().optional() }).optional(),
   instanceBoard: z.boolean(),
   triggers: z.boolean().optional(),
   stories: z.boolean().optional(),
@@ -38,6 +39,11 @@ export function normalizeControlPlanePublicCapabilities(capabilities: unknown) {
 
 export function controlPlaneAccessManagementCapabilities(capabilities: unknown) {
   return normalizeControlPlanePublicCapabilities(capabilities)?.accessManagement;
+}
+
+export function supportsNodeInstallClaims(capabilities: unknown, path: "direct" | "cloud") {
+  const parsed = normalizeControlPlanePublicCapabilities(capabilities);
+  return parsed?.nodes === true && parsed.nodeInstallClaims?.[path] === true;
 }
 
 export function supportsControlPlaneUserManagement(capabilities: unknown) {

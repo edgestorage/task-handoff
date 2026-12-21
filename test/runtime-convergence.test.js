@@ -73,6 +73,71 @@ test("repeated cancelled/stopped reconciliation preserves one authoritative pend
   assert.equal(first.runtimeVersion.attempt, 0);
 });
 
+for (const boundary of ["before-drain", "before-restart"]) {
+  test(`runtime permission loss ${boundary} pauses the rollout and releases any drain`, async () => {
+    const store = memoryStore(instance());
+    const calls = [];
+    let allowed = true;
+    let revoke = true;
+    const coordinator = new RuntimeConvergenceCoordinator(store, () => "2.0.0", {
+      canConverge: () => allowed,
+      async isRuntimeRunning() {
+        if (revoke && boundary === "before-drain") allowed = false;
+        return true;
+      },
+      beginDrain() { calls.push("drain"); },
+      endDrain() { calls.push("release"); },
+      async install() {
+        calls.push("install");
+        if (revoke && boundary === "before-restart") allowed = false;
+      },
+      async restart(value) {
+        calls.push("restart");
+        store.put({ ...value, build: { ...value.build, packageVersion: "2.0.0" } });
+      },
+    }, { verificationTimeoutMs: 0 });
+    const paused = await coordinator.schedule("inst_runtime");
+    assert.deepEqual(calls, boundary === "before-drain" ? [] : ["drain", "install", "release"]);
+    assert.equal(paused.runtimeVersion.phase, "pending");
+    assert.equal(paused.runtimeVersion.desiredVersion, "2.0.0");
+    assert.equal(paused.build.packageVersion, "1.0.0");
+    calls.length = 0;
+    allowed = true;
+    revoke = false;
+    assert.equal((await coordinator.schedule("inst_runtime")).runtimeVersion.phase, "matched");
+    assert.deepEqual(calls, ["drain", "install", "restart", "release"]);
+  });
+}
+
+for (const change of ["revoked", "stopped", "new-report", "new-desired"]) {
+  test(`final installation inspection respects ${change} while a Kubernetes rollout is in flight`, async () => {
+    const store = memoryStore(instance({ runtime: { kind: "kubernetes", labels: {} } }));
+    let allowed = true;
+    let desired = "2.0.0";
+    let released = 0;
+    const coordinator = new RuntimeConvergenceCoordinator(store, () => desired, {
+      canConverge: () => allowed,
+      beginDrain() { return true; },
+      endDrain() { released++; },
+      async install() {},
+      async restart(value) { store.put({ ...value, build: { ...value.build, packageVersion: desired } }); },
+      async isInstalled(value) {
+        if (change === "revoked") allowed = false;
+        if (change === "stopped") store.put({ ...value, status: "stopped", ready: false });
+        if (change === "new-report") store.put({ ...value, build: { ...value.build, packageVersion: "1.9.0" } });
+        if (change === "new-desired") desired = "3.0.0";
+        return true;
+      },
+    }, { verificationTimeoutMs: 0 });
+    const result = await coordinator.schedule("inst_runtime");
+    assert.equal(released, 1);
+    assert.equal(result.ready, false);
+    assert.equal(result.runtimeVersion.phase, "pending");
+    assert.equal(result.runtimeVersion.desiredVersion, desired);
+    assert.equal(result.runtimeVersion.actualVersion, result.build.packageVersion);
+  });
+}
+
 test("runtime reconciliation installs, restarts, and verifies one exact version", async () => {
   const store = memoryStore(instance());
   const calls = [];

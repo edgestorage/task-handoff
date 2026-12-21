@@ -153,6 +153,10 @@ test("runtime release publishes the Node Agent image, Helm Chart, and Control Pl
   assert.match(workflow, /scripts\/build-node-agent-image\.sh --push/);
   assert.match(workflow, /docker buildx imagetools inspect "\$TASK_HANDOFF_NODE_AGENT_IMAGE" --format '\{\{\.Manifest\.Digest\}\}'/);
   assert.match(workflow, /scripts\/publish-node-agent-chart\.sh --push/);
+  const validate = workflow.indexOf("node scripts/validate-kubernetes-release.mjs");
+  assert.ok(validate > 0 && validate < workflow.indexOf('docker login "$image_registry"'));
+  assert.match(workflow, /TASK_HANDOFF_VERIFIED_DIRECT_INSTALL_DIGEST: \$\{\{ vars\.TASK_HANDOFF_VERIFIED_DIRECT_INSTALL_DIGEST \}\}/);
+  assert.match(workflow, /TASK_HANDOFF_VERIFIED_CLOUD_INSTALL_DIGEST: \$\{\{ vars\.TASK_HANDOFF_VERIFIED_CLOUD_INSTALL_DIGEST \}\}/);
   assert.match(workflow, /name: task-handoff-kubernetes-installation-\$\{\{ needs\.runtime-packages\.outputs\.version \}\}/);
   assert.match(workflow, /TASK_HANDOFF_RUNTIME_PACKAGE_EXCLUDES: \$\{\{ \(github\.event_name == 'push' \|\| inputs\.publish_npm\) && 'control-plane' \|\| '' \}\}/);
   assert.match(workflow, /^  control-plane-package:/m);
