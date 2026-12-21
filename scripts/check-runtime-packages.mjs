@@ -188,7 +188,14 @@ async function checkBundledRuntime(packageDir, manifest, name, definition) {
       new Promise((resolve) => setTimeout(resolve, 2_000)),
     ]);
     if (child.exitCode === null) child.kill("SIGKILL");
-    fs.rmSync(tempDir, { recursive: true, force: true });
+    // Node can still be flushing its compile cache when the child exits. Cleanup
+    // is diagnostic support, not part of the runtime check, so retry briefly and
+    // never turn a successful health check into a failed package build.
+    try {
+      fs.rmSync(tempDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
+    } catch (error) {
+      console.warn(`Could not remove runtime check directory ${tempDir}: ${error instanceof Error ? error.message : String(error)}`);
+    }
   }
 }
 

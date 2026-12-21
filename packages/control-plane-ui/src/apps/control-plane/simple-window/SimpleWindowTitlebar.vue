@@ -307,6 +307,10 @@ function openHelpLink(url: string) {
   flex: 0 0 auto;
 }
 
+.simple-window-titlebar-actions > .windows-native-window-control-space {
+  margin-left: 4px;
+}
+
 .simple-window-titlebar-actions :slotted(.control-plane-icon-button) {
   display: inline-flex;
   width: 30px;
