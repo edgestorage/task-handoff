@@ -53,6 +53,24 @@ test("session trigger snapshots carry an additive script runtime view", () => {
   });
 });
 
+test("session trigger snapshots expose only the pending admission timestamps", () => {
+  const snapshot = SessionTriggerSnapshotSchema.parse({
+    revision: 5,
+    sessionId: "session-a",
+    triggers: [{
+      ...scriptTrigger(),
+      pending: {
+        since: now,
+        updatedAt: now,
+        pendingId: "pend_private",
+        eventSummary: "private event body",
+      },
+    }],
+  });
+
+  assert.deepEqual(snapshot.triggers[0].pending, { since: now, updatedAt: now });
+});
+
 test("script runtime events parse independently from session and run changes", () => {
   const event = TriggerScriptRuntimeChangedEventSchema.parse({
     instanceId: "inst_1",

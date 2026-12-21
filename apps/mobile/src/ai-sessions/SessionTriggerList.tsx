@@ -24,6 +24,7 @@ export function SessionTriggerList({ locale, triggers }: { locale: string; trigg
       const showScriptRuntime = trigger.source?.type === 'script' && trigger.state === 'active';
       const runtimeStatus = showScriptRuntime ? trigger.scriptRuntime?.status : undefined;
       const lastOutputLine = showScriptRuntime ? trigger.scriptRuntime?.lastOutputLine : undefined;
+      const pending = Boolean(trigger.pending);
       const nextRun = trigger.state === 'active' && trigger.nextRunAt
         ? t('triggers.session.nextRun', { time: formatNextRun(trigger.nextRunAt, locale) })
         : undefined;
@@ -34,9 +35,11 @@ export function SessionTriggerList({ locale, triggers }: { locale: string; trigg
       >
         <Text numberOfLines={1} style={[styles.name, { color: colors.text }]}>{trigger.name}</Text>
         <Text style={[styles.meta, { color: colors.textMuted }]}>
-          {runtimeStatus
-            ? t(`triggers.session.scriptStatus.${runtimeStatus}` as MessageKey)
-            : t(`triggers.state.${trigger.state}` as MessageKey)}{nextRun ? ` · ${nextRun}` : ''}
+          {pending
+            ? t('triggers.session.pending')
+            : runtimeStatus
+              ? t(`triggers.session.scriptStatus.${runtimeStatus}` as MessageKey)
+              : t(`triggers.state.${trigger.state}` as MessageKey)}{nextRun ? ` · ${nextRun}` : ''}
         </Text>
         {lastOutputLine ? <Text
           ellipsizeMode="tail"

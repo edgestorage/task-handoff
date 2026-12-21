@@ -264,6 +264,7 @@ export const triggers = {
     activeMarker: "存在启用的触发器",
     listTitle: "会话触发器",
     listHint: "这些触发器绑定在当前会话上，启用中的会在空闲时继续运行。",
+    pending: "等待会话空闲",
     nextRun: "下次运行 {time}",
     current: "当前会话",
     empty: "此会话暂无触发器",

@@ -743,6 +743,7 @@ export class SessionTriggerManager {
       if (typeof this.executor.executeManual === "function") {
         const outcome = await this.executor.executeManual(input, options);
         if (outcome.kind === "deferred") {
+          this.publishSession(outcome.trigger, "updated");
           return { trigger: outcome.trigger, deferred: outcome.deferred };
         }
         this.publishRun(outcome.trigger, outcome.run);
@@ -814,6 +815,10 @@ export class SessionTriggerManager {
   }
 
   private publishAutomaticOutcome(outcome: SessionTriggerAutomaticOutcome) {
+    if (outcome.kind === "pending") {
+      this.publishSession(outcome.trigger, "updated");
+      return;
+    }
     if (outcome.kind !== "run" && outcome.kind !== "skipped") return;
     this.publishRun(outcome.trigger, outcome.run);
     this.publishSession(outcome.trigger, "updated");

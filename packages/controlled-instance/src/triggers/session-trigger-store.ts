@@ -13,6 +13,7 @@ import {
   type SessionTriggerChange,
   type SessionTriggerPropagationInput,
   type SessionTriggerRun,
+  type SessionTriggerView,
   type TriggerTemplate,
   type TriggerV2Index,
   type TriggerIndex,
@@ -55,6 +56,15 @@ const StoredTriggerV2IndexSchema = TriggerV2IndexSchema.extend({
 
 export type SessionTriggerPendingEvent = z.infer<typeof PendingEventSchema>;
 type StoredTriggerV2Index = z.infer<typeof StoredTriggerV2IndexSchema>;
+
+function sessionTriggerView(
+  trigger: SessionTrigger,
+  pending: SessionTriggerPendingEvent | undefined,
+): SessionTriggerView {
+  return pending
+    ? { ...trigger, pending: { since: pending.since, updatedAt: pending.updatedAt } }
+    : trigger;
+}
 
 type TemplateInput = {
   templateId?: string;
@@ -273,7 +283,9 @@ export class SessionTriggerStore {
     return {
       revision: index.revision,
       sessionId,
-      triggers: index.sessionTriggers.filter((trigger) => trigger.target.aiSessionId === sessionId),
+      triggers: index.sessionTriggers
+        .filter((trigger) => trigger.target.aiSessionId === sessionId)
+        .map((trigger) => sessionTriggerView(trigger, index.scheduling.pending[trigger.sessionTriggerId])),
     };
   }
 
@@ -285,7 +297,9 @@ export class SessionTriggerStore {
       sessionId,
       sinceRevision,
       syncRequired: true,
-      upserts: index.sessionTriggers.filter((trigger) => trigger.target.aiSessionId === sessionId),
+      upserts: index.sessionTriggers
+        .filter((trigger) => trigger.target.aiSessionId === sessionId)
+        .map((trigger) => sessionTriggerView(trigger, index.scheduling.pending[trigger.sessionTriggerId])),
       removedSessionTriggerIds: [] as string[],
     });
     if (sinceRevision > revision) return snapshot();
@@ -295,7 +309,7 @@ export class SessionTriggerStore {
         sessionId,
         sinceRevision,
         syncRequired: false,
-        upserts: [] as SessionTrigger[],
+        upserts: [] as SessionTriggerView[],
         removedSessionTriggerIds: [] as string[],
       };
     }
@@ -306,7 +320,7 @@ export class SessionTriggerStore {
       if (change.sessionId !== sessionId || change.revision <= sinceRevision || change.revision > revision) continue;
       latest.set(change.sessionTriggerId, change);
     }
-    const upserts: SessionTrigger[] = [];
+    const upserts: SessionTriggerView[] = [];
     const removedSessionTriggerIds: string[] = [];
     for (const [sessionTriggerId, change] of latest) {
       if (change.change === "remove") {
@@ -314,7 +328,9 @@ export class SessionTriggerStore {
         continue;
       }
       const trigger = index.sessionTriggers.find((entry) => entry.sessionTriggerId === sessionTriggerId);
-      if (trigger?.target.aiSessionId === sessionId) upserts.push(trigger);
+      if (trigger?.target.aiSessionId === sessionId) {
+        upserts.push(sessionTriggerView(trigger, index.scheduling.pending[trigger.sessionTriggerId]));
+      }
     }
     return {
       revision,
@@ -1194,6 +1210,25 @@ export class SessionTriggerStore {
       if (!nextById.has(trigger.sessionTriggerId)) rememberRequest(trigger);
     }
     const scheduling = reconcileScheduling(index.scheduling ?? previous.scheduling, nextById);
+    const changedIds = new Set(changes.map((change) => change.sessionTriggerId));
+    for (const sessionTriggerId of new Set([
+      ...Object.keys(previous.scheduling.pending),
+      ...Object.keys(scheduling.pending),
+    ])) {
+      if (changedIds.has(sessionTriggerId)
+        || isDeepStrictEqual(previous.scheduling.pending[sessionTriggerId], scheduling.pending[sessionTriggerId])) {
+        continue;
+      }
+      const trigger = nextById.get(sessionTriggerId);
+      if (!trigger) continue;
+      changes.push({
+        revision,
+        sessionId: trigger.target.aiSessionId,
+        sessionTriggerId,
+        change: "upsert",
+      });
+      changedIds.add(sessionTriggerId);
+    }
     const protectedDedupeKeys = new Set(Object.values(scheduling.pending).flatMap((pending) => pending.dedupeKeys));
     this.saveIndex({
       schemaVersion: index.schemaVersion,

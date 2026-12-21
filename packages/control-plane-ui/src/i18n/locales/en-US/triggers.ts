@@ -261,6 +261,7 @@ export const triggers = {
     activeMarker: "Has an active trigger",
     listTitle: "Session triggers",
     listHint: "Triggers attached to this session. Active ones keep running while it is idle.",
+    pending: "Waiting for session to become idle",
     nextRun: "Next run {time}",
     current: "Current session",
     empty: "No triggers in this session",

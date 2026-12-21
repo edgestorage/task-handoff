@@ -1223,6 +1223,7 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
     store: triggers,
     resolveSessionById: (sessionId) => aiSessions.get(sessionId),
     supportsLiveMessageEvents: (agent) => Boolean(agent && aiSessionController.timelineCapabilities().liveItemAgents.includes(agent)),
+    scriptRuntimeSnapshot: (sessionTriggerId) => triggerExecutor.scriptRuntimeSnapshot(sessionTriggerId),
     ...(nodeAgentClient.enabled() ? {
       authorizeCrossInstanceSource: async (input) => { await nodeAgentClient.authorizeSessionTriggerSource(input); },
     } : {}),

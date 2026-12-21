@@ -7,7 +7,13 @@
     <template #icon>
       <Zap :size="14" aria-hidden="true" />
     </template>
-    <li v-for="row in rows" :key="row.trigger.sessionTriggerId" :data-state="row.trigger.state" :data-script-status="row.runtimeStatus">
+    <li
+      v-for="row in rows"
+      :key="row.trigger.sessionTriggerId"
+      :data-state="row.trigger.state"
+      :data-script-status="row.runtimeStatus"
+      :data-pending="row.trigger.pending ? 'true' : undefined"
+    >
       <strong :title="row.trigger.name">{{ row.trigger.name }}</strong>
       <small>
         <span>{{ row.stateLabel }}</span>
@@ -37,13 +43,16 @@ const rows = computed(() => props.triggers.map((trigger) => {
   const showScriptRuntime = trigger.source?.type === "script" && trigger.state === "active";
   const runtimeStatus = showScriptRuntime ? trigger.scriptRuntime?.status : undefined;
   const lastOutputLine = showScriptRuntime ? trigger.scriptRuntime?.lastOutputLine : undefined;
+  const pending = Boolean(trigger.pending);
   return {
     trigger,
     runtimeStatus,
     lastOutputLine,
-    stateLabel: runtimeStatus
-      ? t(`triggers.session.scriptStatus.${runtimeStatus}` as never)
-      : t(`triggers.session.state.${trigger.state}` as never),
+    stateLabel: pending
+      ? t("triggers.session.pending")
+      : runtimeStatus
+        ? t(`triggers.session.scriptStatus.${runtimeStatus}` as never)
+        : t(`triggers.session.state.${trigger.state}` as never),
     nextRunLabel: trigger.state === "active" && trigger.nextRunAt
       ? t("triggers.session.nextRun", { time: formatDateTime(trigger.nextRunAt, locale.value as SupportedLocale) })
       : undefined,

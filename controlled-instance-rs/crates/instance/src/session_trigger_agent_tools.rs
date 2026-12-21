@@ -1,7 +1,9 @@
 use crate::node_agent_client::NodeAgentClientError;
 use crate::session_trigger_sources::resolve_session_trigger_source_ref;
 use crate::{
-    server::trigger_routes::publish_session_change, state::AppState, story_tools::StoryToolError,
+    server::trigger_routes::{publish_session_change, with_script_runtime},
+    state::AppState,
+    story_tools::StoryToolError,
 };
 use controlled_instance_ai_session::AiSession;
 use controlled_instance_protocol::{
@@ -478,6 +480,11 @@ fn listable_snapshot(
                 | SessionTriggerState::Error
         )
     });
+    snapshot.triggers = snapshot
+        .triggers
+        .into_iter()
+        .map(|trigger| with_script_runtime(state, trigger))
+        .collect();
     Ok(snapshot)
 }
 

@@ -362,7 +362,10 @@ fn with_script_runtime_delta(
     delta
 }
 
-fn with_script_runtime(state: &AppState, mut view: SessionTriggerView) -> SessionTriggerView {
+pub(crate) fn with_script_runtime(
+    state: &AppState,
+    mut view: SessionTriggerView,
+) -> SessionTriggerView {
     if matches!(view.trigger.source, TriggerSourceV2::Script(_)) && view.script_runtime.is_none() {
         view.script_runtime = state
             .trigger_executor

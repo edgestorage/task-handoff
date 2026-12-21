@@ -46,13 +46,21 @@ test("session trigger list shows active script runtime output and hides stale ou
       state: "paused",
       scriptRuntime: { revision: 3, status: "running", lastOutputLine: "stale output" },
     }),
+    SessionTriggerViewSchema.parse({
+      ...base,
+      sessionTriggerId: "stg_pending",
+      name: "Queued watcher",
+      state: "active",
+      pending: { since: now, updatedAt: now },
+      scriptRuntime: { revision: 3, status: "running", lastOutputLine: "queued output" },
+    }),
   ];
 
   const app = createSSRApp({ render: () => h(AiSessionTriggerList, { triggers }) });
   app.use(createControlPlaneI18nForTest("en-US"));
   const html = await renderToString(app);
   const rows = [...html.matchAll(/<li\b([^>]*)>([\s\S]*?)<\/li>/g)].map((match) => ({ attrs: match[1], body: match[2] }));
-  assert.equal(rows.length, 2);
+  assert.equal(rows.length, 3);
 
   const active = rows.find((row) => row.attrs.includes('data-state="active"'));
   assert.ok(active);
@@ -67,4 +75,12 @@ test("session trigger list shows active script runtime output and hides stale ou
   assert.match(paused.body, />Retired watcher</);
   assert.match(paused.body, /<span[^>]*>Paused<\/span>/);
   assert.doesNotMatch(paused.body, /stale output/);
+
+  const pending = rows.find((row) => row.attrs.includes('data-pending="true"'));
+  assert.ok(pending);
+  assert.match(pending.attrs, /data-state="active"/);
+  assert.match(pending.body, />Queued watcher</);
+  assert.match(pending.body, /<span[^>]*>Waiting for session to become idle<\/span>/);
+  assert.doesNotMatch(pending.body, /<span[^>]*>Running<\/span>/);
+  assert.match(pending.body, /class="ai-session-trigger-output"[^>]*>queued output</);
 });

@@ -8,8 +8,10 @@ import {
   type SessionTriggerSetResult,
 } from "@task-handoff/protocol/session-trigger-agent-tools";
 import type {
+  ScriptTriggerRuntime,
   SessionTrigger,
   SessionTriggerSnapshot,
+  SessionTriggerView,
   TriggerSourceRef,
   TriggerSourceV2,
 } from "@task-handoff/protocol/triggers";
@@ -21,6 +23,7 @@ type SessionTriggerAgentToolServiceOptions = {
   store: SessionTriggerStore;
   resolveSessionById(sessionId: string): AiSessionStatus | undefined;
   supportsLiveMessageEvents(agent: string | undefined): boolean;
+  scriptRuntimeSnapshot?(sessionTriggerId: string): ScriptTriggerRuntime | undefined;
   authorizeCrossInstanceSource?(input: {
     sessionId: string;
     source: TriggerSourceV2;
@@ -56,7 +59,7 @@ export class SessionTriggerAgentToolService {
   }
 
   list(session: AiSessionStatus): SessionTriggerSnapshot {
-    return listableSnapshot(this.options.store, session.id);
+    return listableSnapshot(this.options.store, session.id, this.options.scriptRuntimeSnapshot);
   }
 
   async set(session: AiSessionStatus, argumentsValue: unknown, clientRequestId: string): Promise<SessionTriggerSetResult> {
@@ -157,7 +160,7 @@ export class SessionTriggerAgentToolService {
         updated: false,
         settled: false,
         sessionTriggerId: result.trigger.sessionTriggerId,
-        snapshot: listableSnapshot(this.options.store, session.id),
+        snapshot: listableSnapshot(this.options.store, session.id, this.options.scriptRuntimeSnapshot),
       };
     } catch (error) {
       if (errorCode(error) !== "TRIGGER_REQUEST_ALREADY_SETTLED") throw error;
@@ -165,7 +168,7 @@ export class SessionTriggerAgentToolService {
         created: false,
         updated: false,
         settled: true,
-        snapshot: listableSnapshot(this.options.store, session.id),
+        snapshot: listableSnapshot(this.options.store, session.id, this.options.scriptRuntimeSnapshot),
       };
     }
   }
@@ -179,7 +182,7 @@ export class SessionTriggerAgentToolService {
         removed: false,
         absent: true,
         sessionTriggerId: input.sessionTriggerId,
-        snapshot: listableSnapshot(this.options.store, session.id),
+        snapshot: listableSnapshot(this.options.store, session.id, this.options.scriptRuntimeSnapshot),
       };
     }
     const removed = this.options.store.removeSessionTrigger(input.sessionTriggerId);
@@ -188,7 +191,7 @@ export class SessionTriggerAgentToolService {
       removed,
       absent: !removed,
       sessionTriggerId: input.sessionTriggerId,
-      snapshot: listableSnapshot(this.options.store, session.id),
+      snapshot: listableSnapshot(this.options.store, session.id, this.options.scriptRuntimeSnapshot),
     };
   }
 
@@ -239,7 +242,7 @@ export class SessionTriggerAgentToolService {
       updated: result.updated,
       settled: false,
       sessionTriggerId: result.trigger.sessionTriggerId,
-      snapshot: listableSnapshot(this.options.store, session.id),
+      snapshot: listableSnapshot(this.options.store, session.id, this.options.scriptRuntimeSnapshot),
     };
   }
 
@@ -283,9 +286,27 @@ function rejectModelOwnedInputFields(argumentsValue: unknown, toolName: string) 
   }
 }
 
-function listableSnapshot(store: SessionTriggerStore, sessionId: string): SessionTriggerSnapshot {
+function listableSnapshot(
+  store: SessionTriggerStore,
+  sessionId: string,
+  scriptRuntimeSnapshot?: (sessionTriggerId: string) => ScriptTriggerRuntime | undefined,
+): SessionTriggerSnapshot {
   const snapshot = store.sessionSnapshot(sessionId);
-  return { ...snapshot, triggers: snapshot.triggers.filter((trigger) => !TERMINAL_STATES.has(trigger.state)) };
+  return {
+    ...snapshot,
+    triggers: snapshot.triggers
+      .filter((trigger) => !TERMINAL_STATES.has(trigger.state))
+      .map((trigger) => withScriptRuntime(trigger, scriptRuntimeSnapshot)),
+  };
+}
+
+function withScriptRuntime(
+  trigger: SessionTriggerView,
+  snapshot: ((sessionTriggerId: string) => ScriptTriggerRuntime | undefined) | undefined,
+): SessionTriggerView {
+  if (trigger.source?.type !== "script" || trigger.scriptRuntime || !snapshot) return trigger;
+  const scriptRuntime = snapshot(trigger.sessionTriggerId);
+  return scriptRuntime ? { ...trigger, scriptRuntime } : trigger;
 }
 
 function errorCode(error: unknown) {

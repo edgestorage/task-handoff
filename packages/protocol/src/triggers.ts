@@ -357,11 +357,20 @@ export const ScriptTriggerRuntimeSchema = z.object({
   lastOutputLine: NonEmptyTrimmedTextSchema.max(500).optional(),
 }).strip();
 
+// Read-only admission state owned by the controlled-instance scheduler. It is
+// present only while a queue-policy event waits for the target Session and its
+// user queue to become idle. The internal pending event stays instance-private.
+export const SessionTriggerPendingSchema = z.object({
+  since: DateTimeStringSchema,
+  updatedAt: DateTimeStringSchema,
+}).strip();
+
 // Read-only session trigger projection returned by snapshots and deltas. Script
 // runtime state is owned by the controlled instance process table and is never
 // persisted into the SessionTrigger record.
 export const SessionTriggerViewSchema = SessionTriggerSchema.extend({
   scriptRuntime: ScriptTriggerRuntimeSchema.optional(),
+  pending: SessionTriggerPendingSchema.optional(),
 }).strip();
 
 export const TriggerDeploymentSchema = z.object({

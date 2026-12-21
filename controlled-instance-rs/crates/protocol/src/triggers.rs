@@ -900,6 +900,16 @@ pub struct ScriptTriggerRuntime {
     pub last_output_line: Option<String>,
 }
 
+/// Read-only admission state owned by the controlled-instance scheduler. It is
+/// present only while a queue-policy event waits for the target Session and its
+/// user queue to become idle. The internal pending event stays instance-private.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionTriggerPending {
+    pub since: String,
+    pub updated_at: String,
+}
+
 /// Read-only session trigger projection returned by snapshots and deltas.
 /// Script runtime state is owned by the controlled instance process table and
 /// is never persisted into the SessionTrigger record.
@@ -910,6 +920,8 @@ pub struct SessionTriggerView {
     pub trigger: SessionTrigger,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub script_runtime: Option<ScriptTriggerRuntime>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pending: Option<SessionTriggerPending>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]

@@ -36,6 +36,11 @@ function fixture(
     source: TriggerSourceV2;
     sourceRef: TriggerSourceRef;
   }) => Promise<void> | void,
+  scriptRuntimeSnapshot?: (sessionTriggerId: string) => {
+    revision: number;
+    status: "starting" | "running" | "stopped" | "error";
+    lastOutputLine?: string;
+  } | undefined,
 ) {
   const store = new SessionTriggerStore(paths(), { instanceId: "inst_test" });
   const sessions = new Map([
@@ -49,6 +54,7 @@ function fixture(
     store,
     resolveSessionById: (sessionId) => sessions.get(sessionId),
     supportsLiveMessageEvents: () => supportsLiveMessageEvents,
+    scriptRuntimeSnapshot,
     authorizeCrossInstanceSource,
     onChanged: (trigger, change) => changes.push(`${change}:${trigger.target.aiSessionId}`),
   });
@@ -165,6 +171,65 @@ test("set_session_trigger describes target-session busy semantics without trigge
   assert.match(description, /never writes to the AI Session queue/);
   assert.match(description, /fails without queueing or fallback/);
   assert.doesNotMatch(description, /concurrency limits|execution slot/);
+});
+
+test("list_session_triggers exposes a queued event as pending without consuming a run", async () => {
+  const { store, service } = fixture();
+  const current = session("session-a", "story-1");
+  const created = await service.set(current, {
+    name: "Wait for idle",
+    source: schedule,
+    action,
+    policy: { whenBusy: "queue" },
+  }, "create-pending-state");
+
+  const snapshot = service.list(current);
+  assert.equal(snapshot.triggers[0].pending, undefined);
+  const scheduled = store.schedulePending({
+    sessionTriggerId: created.sessionTriggerId!,
+    eventType: "schedule",
+    automatic: true,
+  });
+
+  const pendingView = service.list(current).triggers[0];
+  assert.equal(pendingView.state, "active");
+  assert.equal(pendingView.runsAccepted, 0);
+  assert.equal(pendingView.runsSkipped, 0);
+  assert.deepEqual(pendingView.activeRunIds, []);
+  assert.deepEqual(pendingView.pending, {
+    since: scheduled.pending.since,
+    updatedAt: scheduled.pending.updatedAt,
+  });
+  const delta = store.sessionDelta(current.id, snapshot.revision);
+  assert.deepEqual(delta.upserts.find((trigger) => trigger.sessionTriggerId === created.sessionTriggerId)?.pending, pendingView.pending);
+
+  const dispatched = store.dispatchPendingToRun(created.sessionTriggerId!);
+  assert.ok(dispatched);
+  const dispatchedView = service.list(current).triggers[0];
+  assert.equal(dispatchedView.pending, undefined);
+  assert.equal(dispatchedView.runsAccepted, 1);
+  assert.deepEqual(dispatchedView.activeRunIds, [dispatched.run.runId]);
+});
+
+test("list_session_triggers includes the live script runtime output", async () => {
+  const { service } = fixture(true, undefined, () => ({
+    revision: 4,
+    status: "running",
+    lastOutputLine: "watching files",
+  }));
+  const current = session("session-a", "story-1");
+  await service.set(current, {
+    name: "Watch files",
+    source: { type: "script", path: "watch.sh", runWithInstance: true },
+    action,
+  }, "create-runtime-view");
+  const trigger = service.list(current).triggers[0];
+  assert.equal(trigger.source.type, "script");
+  assert.deepEqual(trigger.scriptRuntime, {
+    revision: 4,
+    status: "running",
+    lastOutputLine: "watching files",
+  });
 });
 
 test("session trigger tool creation is idempotent even after temporary cleanup", async () => {

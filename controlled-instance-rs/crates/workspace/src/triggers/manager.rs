@@ -1588,8 +1588,10 @@ impl TriggerManager {
                 self.publish_session_run(trigger, run);
                 self.publish_session_trigger(trigger, TriggerSessionChange::Updated);
             }
-            SessionTriggerAutomaticOutcome::Pending { .. }
-            | SessionTriggerAutomaticOutcome::Duplicate { .. }
+            SessionTriggerAutomaticOutcome::Pending { trigger, .. } => {
+                self.publish_session_trigger(trigger, TriggerSessionChange::Updated);
+            }
+            SessionTriggerAutomaticOutcome::Duplicate { .. }
             | SessionTriggerAutomaticOutcome::Ignored => {}
         }
     }
@@ -1623,7 +1625,9 @@ impl TriggerManager {
                 self.publish_session_run(trigger, run);
                 self.publish_session_trigger(trigger, TriggerSessionChange::Updated);
             }
-            SessionTriggerManualOutcome::Deferred { .. } => {}
+            SessionTriggerManualOutcome::Deferred { trigger, .. } => {
+                self.publish_session_trigger(trigger, TriggerSessionChange::Updated);
+            }
         }
         self.reconcile_session_triggers();
         Ok(outcome)

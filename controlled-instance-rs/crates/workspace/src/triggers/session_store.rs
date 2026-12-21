@@ -4,15 +4,15 @@ use controlled_instance_protocol::{
     mint_entity_id, SessionTrigger, SessionTriggerApplyTemplateInput, SessionTriggerCandidate,
     SessionTriggerCandidateList, SessionTriggerChange, SessionTriggerChangeKind,
     SessionTriggerCreateInput, SessionTriggerDelta, SessionTriggerEventType,
-    SessionTriggerLifecycle, SessionTriggerMutationResult, SessionTriggerPropagationInput,
-    SessionTriggerPropagationItemResult, SessionTriggerPropagationResult,
-    SessionTriggerRequestReceipt, SessionTriggerRun, SessionTriggerRunStatus,
-    SessionTriggerSnapshot, SessionTriggerSourceReceipt, SessionTriggerState,
-    SessionTriggerUpdateInput, SessionTriggerView, TriggerAction, TriggerDelivery,
-    TriggerDeliveryState, TriggerDeployment, TriggerDeploymentOrigin, TriggerEventType,
-    TriggerIndex, TriggerPolicy, TriggerPolicyInput, TriggerRun, TriggerRunStatus,
-    TriggerRuntimeState, TriggerRuntimeStatus, TriggerScheduleKind, TriggerSource,
-    TriggerSourceRef, TriggerSourceV2, TriggerTemplate, TriggerTemplateInput,
+    SessionTriggerLifecycle, SessionTriggerMutationResult, SessionTriggerPending,
+    SessionTriggerPropagationInput, SessionTriggerPropagationItemResult,
+    SessionTriggerPropagationResult, SessionTriggerRequestReceipt, SessionTriggerRun,
+    SessionTriggerRunStatus, SessionTriggerSnapshot, SessionTriggerSourceReceipt,
+    SessionTriggerState, SessionTriggerUpdateInput, SessionTriggerView, TriggerAction,
+    TriggerDelivery, TriggerDeliveryState, TriggerDeployment, TriggerDeploymentOrigin,
+    TriggerEventType, TriggerIndex, TriggerPolicy, TriggerPolicyInput, TriggerRun,
+    TriggerRunStatus, TriggerRuntimeState, TriggerRuntimeStatus, TriggerScheduleKind,
+    TriggerSource, TriggerSourceRef, TriggerSourceV2, TriggerTemplate, TriggerTemplateInput,
     TriggerTemplateMutationResult, TriggerTemplateRef, TriggerTemplateSnapshot, TriggerV2Index,
     TriggerWhenBusy, MAX_TRIGGER_RECENT_RUNS,
 };
@@ -198,10 +198,17 @@ struct CachedTriggerIndex {
     index: StoredTriggerV2Index,
 }
 
-fn session_trigger_view(trigger: SessionTrigger) -> SessionTriggerView {
+fn session_trigger_view(
+    trigger: SessionTrigger,
+    pending: Option<SessionTriggerPendingEvent>,
+) -> SessionTriggerView {
     SessionTriggerView {
         trigger,
         script_runtime: None,
+        pending: pending.map(|pending| SessionTriggerPending {
+            since: pending.since,
+            updated_at: pending.updated_at,
+        }),
     }
 }
 
@@ -366,7 +373,9 @@ impl SessionTriggerStore {
         &self,
         session_id: &str,
     ) -> Result<SessionTriggerSnapshot, SessionTriggerStoreError> {
-        let index = self.load()?;
+        let stored = self.load_stored()?;
+        let pending = stored.scheduling.pending;
+        let index = stored.index;
         Ok(SessionTriggerSnapshot {
             revision: index.revision,
             session_id: session_id.to_string(),
@@ -374,7 +383,10 @@ impl SessionTriggerStore {
                 .session_triggers
                 .into_iter()
                 .filter(|trigger| trigger.target.ai_session_id == session_id)
-                .map(session_trigger_view)
+                .map(|trigger| {
+                    let pending = pending.get(&trigger.session_trigger_id).cloned();
+                    session_trigger_view(trigger, pending)
+                })
                 .collect(),
         })
     }
@@ -384,7 +396,9 @@ impl SessionTriggerStore {
         session_id: &str,
         since_revision: u64,
     ) -> Result<SessionTriggerDelta, SessionTriggerStoreError> {
-        let index = self.load()?;
+        let stored = self.load_stored()?;
+        let pending = stored.scheduling.pending;
+        let index = stored.index;
         let revision = index.revision;
         let snapshot = || SessionTriggerDelta {
             revision,
@@ -396,7 +410,10 @@ impl SessionTriggerStore {
                 .iter()
                 .filter(|trigger| trigger.target.ai_session_id == session_id)
                 .cloned()
-                .map(session_trigger_view)
+                .map(|trigger| {
+                    let pending = pending.get(&trigger.session_trigger_id).cloned();
+                    session_trigger_view(trigger, pending)
+                })
                 .collect(),
             removed_session_trigger_ids: Vec::new(),
         };
@@ -446,7 +463,8 @@ impl SessionTriggerStore {
                 .find(|trigger| trigger.session_trigger_id == session_trigger_id)
             {
                 if trigger.target.ai_session_id == session_id {
-                    upserts.push(session_trigger_view(trigger.clone()));
+                    let pending = pending.get(&trigger.session_trigger_id).cloned();
+                    upserts.push(session_trigger_view(trigger.clone(), pending));
                 }
             }
         }
@@ -2286,6 +2304,7 @@ impl SessionTriggerStore {
             .ok()
             .and_then(|bytes| serde_json::from_slice::<StoredTriggerV2Index>(&bytes).ok())
             .unwrap_or_default();
+        let previous_scheduling = previous.scheduling.clone();
         let revision = index.revision.saturating_add(1);
         index.revision = revision;
         let previous_by_id = previous
@@ -2359,6 +2378,34 @@ impl SessionTriggerStore {
             index.request_receipts.drain(0..request_receipt_excess);
         }
         let scheduling = reconcile_scheduling(stored.scheduling, &next_by_id);
+        let mut changed_ids = changes
+            .iter()
+            .map(|change| change.session_trigger_id.clone())
+            .collect::<HashSet<_>>();
+        let pending_ids = previous_scheduling
+            .pending
+            .keys()
+            .chain(scheduling.pending.keys())
+            .cloned()
+            .collect::<HashSet<_>>();
+        for session_trigger_id in pending_ids {
+            if changed_ids.contains(&session_trigger_id)
+                || previous_scheduling.pending.get(&session_trigger_id)
+                    == scheduling.pending.get(&session_trigger_id)
+            {
+                continue;
+            }
+            let Some(trigger) = next_by_id.get(&session_trigger_id) else {
+                continue;
+            };
+            changes.push(SessionTriggerChange {
+                revision,
+                session_id: trigger.target.ai_session_id.clone(),
+                session_trigger_id: session_trigger_id.clone(),
+                change: SessionTriggerChangeKind::Upsert,
+            });
+            changed_ids.insert(session_trigger_id);
+        }
         let protected_dedupe_keys = scheduling
             .pending
             .values()
@@ -3040,6 +3087,75 @@ mod tests {
                 .map(|trigger| trigger.trigger.session_trigger_id.as_str())
                 .collect::<Vec<_>>(),
             vec![applied.session_trigger_id.as_str()]
+        );
+    }
+
+    #[test]
+    fn session_views_expose_pending_until_the_event_is_dispatched() {
+        let (_directory, store) = fixture();
+        let created = store
+            .create_session_trigger(
+                session_input("Waiting", "session-a", 60_000, "Continue", None),
+                None,
+                Some(SessionTriggerLifecycle::Temporary),
+                false,
+            )
+            .expect("create trigger")
+            .trigger;
+        let before = store.revision().expect("revision before pending");
+        let scheduled = store
+            .schedule_pending(SchedulePendingInput {
+                session_trigger_id: created.session_trigger_id.clone(),
+                event_type: SessionTriggerEventType::Schedule,
+                event_key: None,
+                source_event_id: None,
+                source_cursor: None,
+                event_summary: Some("wait for idle".to_string()),
+                prompt_override: None,
+                script_failure: None,
+                automatic: true,
+            })
+            .expect("schedule pending");
+
+        let snapshot = store
+            .session_snapshot("session-a")
+            .expect("session snapshot");
+        let pending_view = &snapshot.triggers[0];
+        assert_eq!(pending_view.trigger.state, SessionTriggerState::Active);
+        assert_eq!(pending_view.trigger.runs_accepted, 0);
+        assert_eq!(pending_view.trigger.runs_skipped, 0);
+        assert!(pending_view.trigger.active_run_ids.is_empty());
+        assert_eq!(
+            pending_view
+                .pending
+                .as_ref()
+                .map(|pending| pending.since.as_str()),
+            Some(scheduled.pending.since.as_str())
+        );
+
+        let delta = store
+            .session_delta("session-a", before)
+            .expect("pending session delta");
+        let delta_view = delta
+            .upserts
+            .iter()
+            .find(|trigger| trigger.trigger.session_trigger_id == created.session_trigger_id)
+            .expect("pending delta view");
+        assert_eq!(delta_view.pending, pending_view.pending);
+
+        let dispatched = store
+            .dispatch_pending_to_run(&created.session_trigger_id)
+            .expect("dispatch pending")
+            .expect("dispatched run");
+        let settled = store
+            .session_snapshot("session-a")
+            .expect("settled snapshot");
+        let settled_view = &settled.triggers[0];
+        assert!(settled_view.pending.is_none());
+        assert_eq!(settled_view.trigger.runs_accepted, 1);
+        assert_eq!(
+            settled_view.trigger.active_run_ids,
+            vec![dispatched.run.run_id]
         );
     }
 
