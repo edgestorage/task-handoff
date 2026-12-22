@@ -1038,7 +1038,7 @@ export class BrowserControlService {
     });
   }
 
-  requestCreation(sessionRef: string, url: string, title?: string, options: { browserContextId?: string } = {}) {
+  requestCreation(sessionRef: string, url: string, title?: string, options: { browserContextId?: string; requesterControlPlaneId?: string } = {}) {
     if (!this.policy.automationEnabled || !this.policy.allowPageCreation) {
       throw new BrowserControlError("BROWSER_OPERATION_UNSUPPORTED", "Browser page creation is disabled by policy.", 403);
     }
@@ -1079,6 +1079,15 @@ export class BrowserControlService {
         dispatchSourceRef = candidates[0]!.sourceRef;
       } else if (candidates.length === 0) {
         throw new BrowserControlError("BROWSER_CREATION_NO_CANDIDATE", "No desktop source can create a browser page.", 409);
+      } else {
+        const requesterControlPlaneId = options.requesterControlPlaneId?.trim();
+        const matching = requesterControlPlaneId
+          ? candidates.filter((candidate) => this.sources.get(candidate.sourceRef)?.registration.panelId === requesterControlPlaneId)
+          : [];
+        if (matching.length === 1) {
+          this.bindDefaultSource(matching[0]!.sourceRef);
+          dispatchSourceRef = matching[0]!.sourceRef;
+        }
       }
     }
 

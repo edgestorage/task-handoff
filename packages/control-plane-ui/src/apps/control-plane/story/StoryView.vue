@@ -44,9 +44,8 @@
                 </div>
               </div>
             </div>
+            <StoryTreeGroups v-model:open="archiveOpen" :active="activeStories" :archived="archivedStories" v-slot="{ story }">
             <div
-              v-for="story in stories"
-              :key="storySortKey(story)"
               class="story-tree"
               :class="{ 'story-tree-manual': storySortMode === 'manual' && !isAssistantStory(story), 'story-tree-dragging': draggingStoryKey === storySortKey(story), 'story-tree-archived': Boolean(story.archivedAt), 'story-tree-unavailable': !storyIsOnline(story), 'story-tree-sticky-active': stickyStoryKey === storySortKey(story), 'story-tree-assistant': isAssistantStory(story) }"
               :data-story-key="storySortKey(story)"
@@ -89,8 +88,7 @@
                     @hide="hideAssistant"
                   />
                 </ContextMenu>
-                <small v-if="story.archivedAt" class="story-tree-archived-label">{{ t("stories.archived") }}</small>
-                <button v-else type="button" class="story-tree-add story-tree-story-add" :aria-label="t('stories.newSession')" :title="t('stories.newSession')" :disabled="!storyIsOnline(story) || !sessionInstancesForStory(story).length" @click.stop="openNewSession(story)"><MessageSquarePlus :size="14" /></button>
+                <button v-if="!story.archivedAt" type="button" class="story-tree-add story-tree-story-add" :aria-label="t('stories.newSession')" :title="t('stories.newSession')" :disabled="!storyIsOnline(story) || !sessionInstancesForStory(story).length" @click.stop="openNewSession(story)"><MessageSquarePlus :size="14" /></button>
               </div>
               <Transition name="story-tree-collapse">
                 <div v-if="isStoryOpen(story)" class="story-tree-collapse">
@@ -193,6 +191,7 @@
                 </div>
               </Transition>
             </div>
+            </StoryTreeGroups>
             <div v-if="storyLoadingNodeIds.length" class="story-node-load" role="status" aria-live="polite">
               <LoaderCircle class="story-loading-spin" :size="13" />
               <span>{{ t("stories.nodeLoad.loadingNodes", { count: storyLoadingNodeIds.length }) }}</span>
@@ -641,10 +640,12 @@
 import { isManagedWorkspace } from "@task-handoff/protocol/control-plane";
 import { computed, nextTick, onBeforeUnmount, provide, ref, watch, type CSSProperties } from "vue";
 import { useI18n } from "vue-i18n";
+import { useStorage } from "@vueuse/core";
 import { useQueries, useQuery, useQueryClient } from "@tanstack/vue-query";
 import { Archive, BookOpen, Boxes, CalendarClock, ChevronLeft, ChevronRight, CircleAlert, CircleHelp, CircleX, Download, Eye, EyeOff, FileText, History, Link, LoaderCircle, MessageSquare, MessageSquarePlus, MoreHorizontal, Pause, Pencil, Play, Plus, RefreshCw, RotateCcw, Trash2, X } from "@lucide/vue";
 import ThAssistantPortrait from "../../../components/ThAssistantPortrait.vue";
 import StoryProjectField from "./StoryProjectField.vue";
+import StoryTreeGroups from "./StoryTreeGroups.vue";
 import AiSessionStatusIndicator from "../../../components/ai-session/AiSessionStatusIndicator.vue";
 import AiSessionStreamingMarkdown from "../../../components/ai-session/AiSessionStreamingMarkdown.vue";
 import { Button } from "../../../components/ui/button";
@@ -789,7 +790,7 @@ function persistExpandedStoryKeys(keys: Set<string>) { try { window.localStorage
 const STORY_SORT_MODE_STORAGE_KEY = "task-handoff.control-plane.stories.sort-mode";
 const STORY_MANUAL_ORDER_STORAGE_KEY = "task-handoff.control-plane.stories.manual-order";
 const SHOW_NODE_NAMES_STORAGE_KEY = "task-handoff.control-plane.stories.show-node-names";
-const STORY_SIDEBAR_COMPACT_BREAKPOINT = 600;
+const STORY_SIDEBAR_COMPACT_BREAKPOINT = 500;
 function storedShowNodeNames() {
   try { return window.localStorage?.getItem(SHOW_NODE_NAMES_STORAGE_KEY) !== "false"; } catch { return true; }
 }
@@ -925,6 +926,18 @@ const ordinaryStories = computed(() => {
   return sortStories(filteredStories.value, mode, storySortOptions(mode));
 });
 const stories = computed(() => visibleLocalAssistantStory.value ? [visibleLocalAssistantStory.value, ...ordinaryStories.value] : ordinaryStories.value);
+const activeStories = computed(() => stories.value.filter((story) => !story.archivedAt));
+const archivedStories = computed(() => stories.value.filter((story) => story.archivedAt));
+const archivePreference = useStorage("task-handoff.control-plane.stories.archive-open", false);
+const archiveRevealed = ref(false);
+const archiveOpen = computed({
+  get: () => archivePreference.value || archiveRevealed.value,
+  set(open: boolean) {
+    archiveRevealed.value = false;
+    archivePreference.value = open;
+  },
+});
+const visibleTreeStories = computed(() => archiveOpen.value ? stories.value : activeStories.value);
 const storiesPending = computed(() => storyCatalog.isPending.value);
 const storiesFetching = computed(() => storyCatalog.isFetching.value);
 const storyLoadingNodeIds = computed(() => storyCatalog.loadingNodeIds.value);
@@ -1087,9 +1100,9 @@ function storyScrollViewport() {
 }
 
 function updateStoryPointerTarget(clientY: number) {
-  const viewport = storyScrollViewport();
-  if (!viewport || !draggingStoryKey.value) return;
-  const rows = [...viewport.querySelectorAll<HTMLElement>(".story-tree")].flatMap((element) => {
+  const group = pendingStoryPointer?.element.parentElement;
+  if (!group || !draggingStoryKey.value) return;
+  const rows = [...group.querySelectorAll<HTMLElement>(":scope > .story-tree-manual")].flatMap((element) => {
     const key = element.dataset.storyKey;
     const row = element.querySelector<HTMLElement>(".story-tree-story-row");
     if (!key || !row) return [];
@@ -1184,10 +1197,11 @@ function suppressStoryClickAfterDrag(event: MouseEvent) {
 
 function handleStorySortKeydown(event: KeyboardEvent, story: Story) {
   if (storySortMode.value !== "manual" || !event.altKey || !["ArrowUp", "ArrowDown"].includes(event.key) || isAssistantStory(story)) return;
-  const index = stories.value.findIndex((candidate) => storySortKey(candidate) === storySortKey(story));
-  const target = stories.value[index + (event.key === "ArrowUp" ? -1 : 1)];
-  if (!target) return;
   event.preventDefault();
+  const group = story.archivedAt ? archivedStories.value : activeStories.value;
+  const index = group.findIndex((candidate) => storySortKey(candidate) === storySortKey(story));
+  const target = group[index + (event.key === "ArrowUp" ? -1 : 1)];
+  if (!target || isAssistantStory(target)) return;
   manualStoryKeys.value = normalizeManualStoryOrder(allStories.value, manualStoryKeys.value);
   manualStoryKeys.value = reorderStoryKeys(manualStoryKeys.value, storySortKey(story), storySortKey(target), event.key === "ArrowUp" ? "before" : "after");
   persistManualStoryOrder();
@@ -1708,7 +1722,7 @@ function nodeSupportsStoryDecisions(nodeId: string) {
   return Boolean(node && nodeStoryAgentToolCapabilities(nodeAgentCapabilitiesFromPublicNode(node.capabilities)).decisions);
 }
 // 左树只对已展开且声明了 decisions 能力的 Story 拉取决策，并与详情面板共用同一查询键。
-const decisionTreeStories = computed(() => stories.value.filter((story) => isStoryOpen(story) && nodeSupportsStoryDecisions(story.ownerNodeId)));
+const decisionTreeStories = computed(() => visibleTreeStories.value.filter((story) => isStoryOpen(story) && nodeSupportsStoryDecisions(story.ownerNodeId)));
 const decisionTreeQueries = useQueries({
   queries: () => decisionTreeStories.value.map((story) => storyDecisionsQueryOptions(story.id, story.ownerNodeId)),
 });
@@ -1855,16 +1869,25 @@ function refreshResource(resource: Resource): Resource | undefined {
   return resolveSelection(selectionForResource(resource));
 }
 watch(() => resourceKey(selectedResource.value), cancelStoryTitleEdit);
+function restoreStorySelection(resource: Resource) {
+  // 外部入口（审批中心跳转、恢复的深链）选中会话或文档时展开左树，让目标在树里可见。
+  if (resource.kind !== "story") setStoryExpanded(resource.story, true);
+  selectedResource.value = resource;
+  if (resource.story.archivedAt) {
+    archiveRevealed.value = true;
+    void nextTick(() => storyTreeRowElement(resource.story)?.scrollIntoView({ behavior: storyScrollBehavior(), block: "nearest" }));
+  }
+}
 watch(() => storySelectionKey(props.selection), () => {
   if (storySelectionKey(props.selection) === storySelectionKey(selectionForResource(selectedResource.value))) return;
   const resource = resolveSelection(props.selection);
-  // 外部入口（审批中心跳转、恢复的深链）选中会话或文档时展开左树，让目标在树里可见。
-  if (resource && resource.kind !== "story") setStoryExpanded(resource.story, true);
-  selectedResource.value = resource;
+  if (resource) restoreStorySelection(resource);
+  else selectedResource.value = undefined;
 }, { immediate: true });
 // 用户选择只由用户操作与权威目录变化驱动：目标暂时解析不出来（节点离线、目录尚未返回）时
 // 保留 workbench 里的选择，不回写空值，节点恢复后回到原 session。
 watch(selectedResource, (resource) => {
+  if (!resource?.story.archivedAt) archiveRevealed.value = false;
   const selection = selectionForResource(resource);
   if (!selection) return;
   if (storySelectionKey(selection) !== storySelectionKey(props.selection)) emit("update:selection", selection);
@@ -1971,7 +1994,7 @@ watch([selectableStories, () => props.nodes, () => props.instances], () => {
   const resource = selectedResource.value;
   if (!resource) {
     const restored = resolveSelection(props.selection);
-    if (restored) selectedResource.value = restored;
+    if (restored) restoreStorySelection(restored);
     else {
       const firstOnlineStory = stories.value.find(storyIsOnline);
       if (firstOnlineStory) selectStory(firstOnlineStory);
@@ -2649,8 +2672,9 @@ onBeforeUnmount(() => {
 @keyframes story-loading-spin { to { transform:rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .story-loading-spin { animation:none; } }
 .story-sidebar-resize-handle { position:relative; z-index:20; align-self:stretch; width:2px; min-width:2px; height:100%; margin-inline-end:12px; border:0; background:transparent; cursor:col-resize; padding:0; touch-action:none; }
-.story-sidebar-resize-handle::after { display:block; width:2px; height:100%; margin:0 auto; background:var(--line); content:""; opacity:.45; transition:background 120ms ease,opacity 120ms ease,box-shadow 120ms ease; }
-.story-sidebar-resize-handle:hover::after,.story-sidebar-resize-handle:focus-visible::after,.story-workspace[data-resizing="true"] .story-sidebar-resize-handle::after { background:color-mix(in srgb,var(--line-strong) 72%,var(--brand-accent)); box-shadow:0 0 0 1px color-mix(in srgb,var(--line-strong) 42%,transparent); opacity:1; }
+.story-sidebar-resize-handle::after { display:block; width:2px; height:100%; margin:0 auto; background:linear-gradient(to bottom,transparent 0,var(--line) 120px,var(--line) calc(100% - 120px),transparent 100%); content:""; opacity:.45; transition:opacity 120ms ease; }
+.story-sidebar-resize-handle::before { position:absolute; inset-block:0; left:0; z-index:1; width:2px; background:linear-gradient(to bottom,transparent 0,color-mix(in srgb,var(--line-strong) 82%,var(--brand-accent)) 120px,color-mix(in srgb,var(--line-strong) 82%,var(--brand-accent)) calc(100% - 120px),transparent 100%); content:""; opacity:0; pointer-events:none; transition:opacity 160ms ease; }
+.story-sidebar-resize-handle:hover::before,.story-sidebar-resize-handle:focus-visible::before,.story-workspace[data-resizing="true"] .story-sidebar-resize-handle::before { opacity:.9; }
 .story-sidebar-resize-handle:focus-visible { outline:2px solid var(--focus-ring); outline-offset:-3px; }
 .story-workspace[data-resizing="true"] { user-select:none; cursor:col-resize; }
 .story-workspace[data-resizing="true"] { transition:none; }
@@ -2659,6 +2683,7 @@ onBeforeUnmount(() => {
 .story-workspace.story-workspace-collapsed.story-workspace-overlay-open .story-sidebar { opacity:1; pointer-events:auto; transform:translateX(0); visibility:visible; transition-delay:0s; }
 .story-workspace.story-workspace-collapsed .story-sidebar-resize-handle { position:absolute; z-index:31; inset:calc(-1 * var(--story-view-padding-block)) auto calc(-1 * var(--story-view-padding-block)) 0; width:11px; min-width:11px; height:auto; margin:0; }
 .story-workspace.story-workspace-collapsed .story-sidebar-resize-handle::after { position:absolute; top:50%; bottom:auto; left:4px; width:3px; height:44px; margin:0; border-radius:999px; background:var(--line-strong); box-shadow:none; opacity:0; transform:translateY(-50%); }
+.story-workspace.story-workspace-collapsed .story-sidebar-resize-handle::before { display:none; }
 .story-workspace.story-workspace-collapsed .story-sidebar-resize-handle:hover::after,.story-workspace.story-workspace-collapsed .story-sidebar-resize-handle:focus-visible::after,.story-workspace.story-workspace-collapsed[data-resizing="true"] .story-sidebar-resize-handle::after { background:color-mix(in srgb,var(--line-strong) 72%,var(--brand-accent)); box-shadow:0 0 0 1px color-mix(in srgb,var(--line-strong) 42%,transparent); opacity:.8; }
 .story-content { grid-column:3; }
 .story-tree { contain:paint; }
@@ -2695,7 +2720,7 @@ onBeforeUnmount(() => {
 .story-tree-icon[data-attention="approval"] { --story-attention-color:var(--status-warning); }
 .story-tree-archived { --story-tree-archived-foreground:color-mix(in srgb,var(--text-muted) 72%,transparent); }
 .story-tree-archived .story-tree-item,.story-tree-archived .story-tree-disclosure-button,.story-tree-archived .story-tree-empty { color:var(--story-tree-archived-foreground); }
-.story-tree-archived .story-tree-story { padding-right:68px; }
+.story-tree-archived .story-tree-story { padding-right:8px; }
 .story-tree-archived .story-tree-item svg { opacity:.72; }
 .story-tree-unavailable .story-tree-item,.story-tree-unavailable .story-tree-disclosure-button,.story-tree-item-unavailable,.story-resource-item-unavailable { color:var(--text-muted); opacity:.5; }
 .story-tree-item:disabled,.story-tree-item-unavailable,.story-resource-item-unavailable { cursor:not-allowed; }
@@ -2746,7 +2771,6 @@ onBeforeUnmount(() => {
 }
 .story-tree-item > .story-tree-item-copy { display:flex; align-items:center; min-width:0; flex:1; overflow:hidden; }
 .story-tree-item > .story-tree-item-copy strong { display:block; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; line-height:1.3; }
-.story-tree-archived-label { position:absolute; z-index:1; top:50%; right:8px; border:1px solid color-mix(in srgb,var(--line) 60%,transparent); border-radius:4px; background:color-mix(in srgb,var(--surface-subtle) 55%,transparent); color:var(--story-tree-archived-foreground); font-size:12px; line-height:18px; padding:0 5px; pointer-events:none; transform:translateY(-50%); }
 .story-tree-item > .story-tree-item-copy.story-tree-item-detail { display:grid; gap:2px; line-height:1.5; overflow:visible; }
 .story-tree-item > .story-tree-item-copy.story-tree-item-detail strong,
 .story-tree-item > .story-tree-item-copy.story-tree-item-detail small { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; line-height:1.5; }
@@ -2765,7 +2789,7 @@ onBeforeUnmount(() => {
 .story-tree-item.active > .story-tree-item-hint { background:linear-gradient(90deg,transparent,var(--sidebar-row-selected-bg,var(--surface-active)) 18px); }
 .story-tree-story > .story-tree-node-name { opacity:1; background:linear-gradient(90deg,transparent,var(--story-tree-row-bg) 18px); }
 .story-tree-story-row:hover .story-tree-node-name,.story-tree-story-row:focus-within .story-tree-node-name { opacity:0; }
-.story-tree-archived .story-tree-node-name { right:68px; color:var(--story-tree-archived-foreground); }
+.story-tree-archived .story-tree-node-name { color:var(--story-tree-archived-foreground); }
 .story-tree-item-unread > .story-tree-item-hint { right:18px; padding-right:6px; }
 .story-tree-add { display:grid; grid:1fr/1fr; width:18px; height:18px; place-items:center; border:0; border-radius:4px; background:transparent; color:var(--text-muted); cursor:pointer; padding:0; }
 .story-tree-story-add { position:absolute; z-index:2; isolation:isolate; top:50%; right:6px; width:24px; height:24px; background:var(--story-tree-row-bg); transform:translateY(-50%); opacity:0; pointer-events:none; transition:opacity 120ms ease; }
@@ -2781,8 +2805,9 @@ onBeforeUnmount(() => {
 .story-content.story-session-pane { padding:0; }
 .story-content.story-session-pane > .story-session-creator { padding:0 5px 0 0; background:transparent; }
 .story-content.story-session-pane > .story-session-creator.session-ai-panel { --session-ai-scrollbar-outset:9px; }
-.story-content.story-session-pane > .story-session-creator.session-ai-panel :deep(.session-ai-detail) { --session-ai-detail-left-inset:8px; padding-left:8px; }
-.story-content.story-content-compact.story-session-pane > .story-session-creator.session-ai-panel :deep(.session-ai-detail) { --session-ai-detail-left-inset:calc(1px + var(--session-ai-scrollbar-outset, 0px)); padding-left:var(--session-ai-detail-left-inset); }
+.story-content.story-session-pane > .story-session-creator.session-ai-panel:has(.session-ai-new-detail) { padding-right:0; }
+.story-content.story-session-pane > .story-session-creator.session-ai-panel :deep(.session-ai-detail:not(.session-ai-new-detail)) { --session-ai-detail-left-inset:8px; padding-left:8px; }
+.story-content.story-content-compact.story-session-pane > .story-session-creator.session-ai-panel :deep(.session-ai-detail:not(.session-ai-new-detail)) { --session-ai-detail-left-inset:calc(1px + var(--session-ai-scrollbar-outset, 0px)); padding-left:var(--session-ai-detail-left-inset); }
 .story-overview-pane { position:absolute; z-index:1; inset:0; display:flex; flex-direction:column; padding:0 20px; background:var(--workspace-bg); }
 .story-content.story-content-compact .story-overview-pane { padding:0 6px 0 10px; }
 .story-detail-scroll { flex:1; min-height:0; margin-right:-16px; }

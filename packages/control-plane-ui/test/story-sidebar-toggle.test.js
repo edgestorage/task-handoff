@@ -127,7 +127,7 @@ test("Story sidebar switches to an overlay based on its own workspace width", ()
   assert.match(resizablePane, /const width = paneEl\.value\.getBoundingClientRect\(\)\.width;/);
   assert.match(resizablePane, /paneResizeObserver = new ResizeObserver\(updateCompactState\);\s*paneResizeObserver\.observe\(paneEl\.value\);/);
   assert.match(resizablePane, /if \(compact\) stopResize\(\);/);
-  assert.match(storyView, /const STORY_SIDEBAR_COMPACT_BREAKPOINT = 600;/);
+  assert.match(storyView, /const STORY_SIDEBAR_COMPACT_BREAKPOINT = 500;/);
   assert.match(storyView, /compactBreakpoint: STORY_SIDEBAR_COMPACT_BREAKPOINT/);
   assert.match(storyView, /collapsedWidth: "0px"/);
   assert.match(storyView, /const storySidebarWorkspaceCollapsed = computed\(\(\) => sidebarEffectiveCollapsed\.value \|\| forcedSidebarOverlayOpen\.value\);/);

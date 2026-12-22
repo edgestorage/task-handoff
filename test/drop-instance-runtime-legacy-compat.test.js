@@ -28,6 +28,8 @@ const RETAINED_NODE_AGENT_COMPAT_SITES = new Map([
   ["packages/node-agent/src/app.ts", "客户端边界：实例能力未声明时不推送固定字段"],
   ["packages/node-agent/src/events.ts", "客户端边界：订阅方与事件信封协商"],
   ["packages/node-agent/src/identity/normalize.ts", "历史数据：node-agent 身份文档一次性导入"],
+  ["packages/node-agent/src/identity/service.ts", "更新链路：v0.0.77 安装准备的启动回滚"],
+  ["packages/node-agent/src/state.ts", "历史数据：实例快照的兼容 source 投影"],
   ["packages/node-agent/src/instances/lifecycle-routes.ts", "客户端边界：可选的生命周期请求字段"],
   ["packages/node-agent/src/models/registry.ts", "历史数据与客户端边界：旧模型 id 与 assignment"],
   ["packages/node-agent/src/models/routes.ts", "客户端边界：旧控制面的严格响应解析"],

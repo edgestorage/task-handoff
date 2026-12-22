@@ -15,6 +15,18 @@ test("instance dropdown and context menus share the close-all action", () => {
   assert.match(workbench, /closeAiSessionBatch\(sessions\.map/);
 });
 
+test("the instance directory dispatches the shared menu command for the clicked row", () => {
+  const directory = read("settings/InstanceSettingsSection.vue");
+  const settings = read("settings/SettingsModal.vue");
+  const workbench = read("ControlPlaneWorkbench.vue");
+
+  assert.match(directory, /<ContextMenu v-for="instance in filteredInstances" :key="instance.id">\s*<ContextMenuTrigger as-child>\s*<article class="instance-directory-row">[\s\S]*?aria-haspopup="menu"[\s\S]*?@click="openContextMenuOnClick"[\s\S]*?<\/ContextMenuTrigger>/);
+  assert.match(directory, /<InstanceActionMenuContent\s+v-bind="instanceActionMenu"\s+:instance="instance"\s+@command="\(command\) => emit\('instanceContextMenuCommand', \{ command, instance \}\)"/);
+  assert.match(settings, /<InstanceSettingsSection\b[^>]*:instance-action-menu="instanceActionMenu"[^>]*@instance-context-menu-command="emit\('instanceContextMenuCommand', \$event\)"/);
+  assert.match(workbench, /<SettingsModal\b[^>]*:instance-action-menu="settingsInstanceActionMenu"[^>]*@instance-context-menu-command="handleInstanceContextMenuCommand"/);
+  assert.match(workbench, /const settingsInstanceActionMenu:[^{]*\{\s*activeActionLabel,\s*aiSessionCount: instanceAiSessionCount,\s*canExportConfig,\s*isClosingAllSessions: isClosingAllInstanceSessions,\s*isInstanceActionBusy,/);
+});
+
 test("Story menus close the complete snapshot selection instead of the expanded tree", () => {
   const view = read("story/StoryView.vue");
   const contextMenu = read("story/StoryTreeContextMenu.vue");

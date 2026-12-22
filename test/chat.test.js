@@ -6378,6 +6378,7 @@ test("chat gateway keeps the legacy attachment prompt only for old instances", a
       name: "Chat Instance",
       connectionStatus: "online",
       agentStatus: "online",
+      target: { strategy: "node-proxy", status: "reachable" },
       capabilities,
       sourceSnapshot: { name: "Chat Project" },
     }),

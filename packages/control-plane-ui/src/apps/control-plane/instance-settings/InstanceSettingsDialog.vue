@@ -18,8 +18,51 @@
         <div v-if="instance" class="instance-settings-sidebar">
           <div class="instance-settings-identity">
             <span class="instance-settings-symbol"><Box :size="19" aria-hidden="true" /></span>
-            <span class="instance-settings-identity-eyebrow">{{ t("instances.settings.eyebrow") }}</span>
-            <DialogTitle class="instance-settings-identity-name">{{ instance.name }}</DialogTitle>
+            <div class="instance-settings-identity-copy">
+              <span class="instance-settings-identity-eyebrow">{{ t("instances.settings.eyebrow") }}</span>
+              <DialogTitle class="sr-only">{{ instance.name }}</DialogTitle>
+              <DropdownMenu>
+                <DropdownMenuTrigger as-child>
+                  <button type="button" class="instance-settings-identity-switcher" :aria-label="t('instances.list.switchInstance')" :title="instance.name">
+                    <span class="instance-settings-identity-name">{{ instance.name }}</span>
+                    <ChevronDown class="instance-settings-identity-switcher-chevron" :size="14" aria-hidden="true" />
+                  </button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent class="control-plane-instance-menu" align="start" :collision-padding="12" :side-offset="8">
+                  <ScrollArea
+                    class="control-plane-instance-menu-scroll"
+                    :horizontal="false"
+                    :style="{ '--instance-menu-rows': String(Math.max(switchableInstances.length, 1)), '--instance-menu-groups': String(switchInstanceMenuGroupCount), '--instance-menu-row-height': switchInstancesGrouped ? 'var(--instance-menu-row-height-compact)' : undefined }"
+                  >
+                    <div class="control-plane-instance-menu-list">
+                      <template v-for="group in switchInstanceGroups" :key="group.nodeId">
+                        <DropdownMenuLabel v-if="switchInstancesGrouped" class="control-plane-instance-menu-group">
+                          {{ group.label }}
+                        </DropdownMenuLabel>
+                        <DropdownMenuItem
+                          v-for="candidate in group.instances"
+                          :key="candidate.id"
+                          class="control-plane-instance-menu-item"
+                          :class="{ selected: candidate.id === instance.id }"
+                          :aria-current="candidate.id === instance.id ? 'true' : undefined"
+                          @select="requestInstanceSwitch(candidate.id)"
+                        >
+                          <span class="status-dot" :data-state="candidate.connectionStatus" />
+                          <span class="control-plane-instance-menu-copy">
+                            <strong>{{ switchableInstanceName(candidate) }}</strong>
+                            <small v-if="!switchInstancesGrouped">{{ switchableInstanceNodeName(candidate) }}</small>
+                          </span>
+                          <Check v-if="candidate.id === instance.id" class="control-plane-instance-menu-check" aria-hidden="true" />
+                        </DropdownMenuItem>
+                      </template>
+                      <DropdownMenuLabel v-if="!switchableInstances.length" class="control-plane-instance-menu-empty">
+                        {{ t("instances.list.noMatches") }}
+                      </DropdownMenuLabel>
+                    </div>
+                  </ScrollArea>
+                </DropdownMenuContent>
+              </DropdownMenu>
+            </div>
           </div>
           <ScrollArea class="instance-settings-nav-scroll">
             <TabsList class="settings-nav" :aria-label="t('instances.settings.sections')">
@@ -544,7 +587,7 @@
 <script setup lang="ts">
 import { computed, nextTick, reactive, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
-import { Accessibility, AppWindow, Bot, Box, Boxes, ChevronDown, ChevronRight, Clock3, Cpu, Globe2, KeyRound, LoaderCircle, Monitor, MoreHorizontal, RefreshCw, SlidersHorizontal, TerminalSquare, X } from "@lucide/vue";
+import { Accessibility, AppWindow, Bot, Box, Boxes, Check, ChevronDown, ChevronRight, Clock3, Cpu, Globe2, KeyRound, LoaderCircle, Monitor, MoreHorizontal, RefreshCw, SlidersHorizontal, TerminalSquare, X } from "@lucide/vue";
 import { AI_SESSION_ATTACHMENT_RETENTION_MAX_DAYS, AI_SESSION_HISTORY_MAX_LIMIT, AI_SESSION_MAX_CONFIGURABLE_FILE_ATTACHMENT_BYTES, AI_SESSION_NEXT_INPUT_SUGGESTION_DEFAULT_REASONING_EFFORT, type AiSessionModelSelection, type AiSessionNextInputSuggestionReasoningEffort, type AiSessionPermissionMode, type AiSessionReasoningEffort } from "@task-handoff/protocol/ai-sessions";
 import { controlledInstanceAppInstallEnvironmentCapabilities, supportsAiSessionFileSizeLimitSettings, supportsAiSessionNextInputSuggestion, supportsAiSessionNextInputSuggestionModelSelection, supportsAiSessionNextInputSuggestionReasoningEffort, supportsControlledInstanceAppInstallEnvironment, supportsControlledInstanceCodexManagedSettings, supportsControlledInstanceThMiniApps, supportsGitCredentialProxy, supportsNodeAiSessionFileAttachmentLimit, supportsNodeAiSessionNextInputSuggestion, supportsNodeAiSessionNextInputSuggestionModelSelection, supportsNodeAiSessionNextInputSuggestionReasoningEffort, supportsNodeCodexManagedSettings } from "@task-handoff/protocol/control-plane";
 import type { ThMiniAppSettings, ThMiniAppSettingsUpdateInput, ThMiniAppSnapshot } from "@task-handoff/protocol/th-mini-apps";
@@ -561,7 +604,7 @@ import { sameModelSelectionRef } from "../../../components/ai-session/modelSelec
 import type { AiSessionModelGroup } from "@task-handoff/control-plane-client";
 import { Checkbox } from "../../../components/ui/checkbox";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "../../../components/ui/dialog";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "../../../components/ui/dropdown-menu";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "../../../components/ui/dropdown-menu";
 import { ScrollArea } from "../../../components/ui/scroll-area";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "../../../components/ui/tabs";
 import ControlPlaneInput from "../shared/ControlPlaneInput.vue";
@@ -593,6 +636,7 @@ type AppFilter = "all" | "available" | "installed";
 type PendingLeave =
   | { type: "section"; section: InstanceSettingsSection }
   | { type: "close" }
+  | { type: "switch-instance"; instanceId: string }
   | { type: "open-th-mini-app"; instanceId: string; appId: string }
   | { type: "open-model-settings" };
 
@@ -600,6 +644,7 @@ const props = defineProps<{
   open: boolean;
   initialSection?: InstanceSettingsSection;
   instance?: InstanceBoardItem;
+  instances: InstanceBoardItem[];
   models: ModelConfig[];
   appManagement?: AppManagementSnapshot;
   appManagementLoading: boolean;
@@ -620,8 +665,34 @@ const emit = defineEmits<{
   "open-app-session": [instanceId: string, sessionId: string];
   "open-th-mini-app": [instanceId: string, appId: string];
   "open-model-settings": [];
+  "select-instance": [instanceId: string];
   "update:open": [open: boolean];
 }>();
+const switchableInstances = computed(() => props.instances);
+const switchableDuplicateNames = computed(() => {
+  const counts = new Map<string, number>();
+  for (const instance of switchableInstances.value) counts.set(instance.name, (counts.get(instance.name) || 0) + 1);
+  return new Set([...counts].filter(([, count]) => count > 1).map(([name]) => name));
+});
+const switchableInstanceName = (instance: InstanceBoardItem) => switchableDuplicateNames.value.has(instance.name)
+  ? `${instance.name} (${instance.id})`
+  : instance.name;
+const switchableInstanceNodeName = (instance: InstanceBoardItem) => instance.node?.name || instance.nodeId;
+const switchInstanceGroups = computed(() => {
+  const groups = new Map<string, { nodeId: string; label: string; instances: InstanceBoardItem[] }>();
+  for (const instance of switchableInstances.value) {
+    const key = instance.nodeId || "__unknown__";
+    const current = groups.get(key);
+    if (current) {
+      current.instances.push(instance);
+      continue;
+    }
+    groups.set(key, { nodeId: key, label: switchableInstanceNodeName(instance), instances: [instance] });
+  }
+  return [...groups.values()];
+});
+const switchInstancesGrouped = computed(() => switchInstanceGroups.value.length > 1);
+const switchInstanceMenuGroupCount = computed(() => switchInstancesGrouped.value ? switchInstanceGroups.value.length : 0);
 const section = ref<InstanceSettingsSection>("general");
 const sectionLabelKeys: Record<InstanceSettingsSection, string> = {
   general: "instances.settings.general",
@@ -1206,17 +1277,21 @@ function hydrateDrafts() {
   thMiniAppsDirty.value = false;
 }
 
+let hydratedOpenInstanceId = "";
 watch(
   [() => props.open, () => props.instance?.id, () => props.initialSection],
-  ([open]) => {
+  ([open, instanceId]) => {
     if (!open) {
       pendingLeave.value = undefined;
+      hydratedOpenInstanceId = "";
       return;
     }
-    if (!props.instance) return;
+    if (!props.instance || !instanceId) return;
+    const opening = hydratedOpenInstanceId === "";
     pendingLeave.value = undefined;
     hydrateDrafts();
-    section.value = props.initialSection || "general";
+    if (opening) section.value = props.initialSection || "general";
+    hydratedOpenInstanceId = instanceId;
   },
   { immediate: true },
 );
@@ -1279,6 +1354,15 @@ function handleSectionChange(value: string | number) {
   requestSectionChange(value as InstanceSettingsSection);
 }
 
+function requestInstanceSwitch(instanceId: string) {
+  if (!props.instance || instanceId === props.instance.id) return;
+  if (currentSectionDirty.value) {
+    pendingLeave.value = { type: "switch-instance", instanceId };
+    return;
+  }
+  emit("select-instance", instanceId);
+}
+
 function requestOpenThMiniApp(appId: string) {
   if (!props.instance) return;
   if (currentSectionDirty.value) {
@@ -1325,6 +1409,9 @@ function discardChangesAndLeave() {
       break;
     case "close":
       closeDialog();
+      break;
+    case "switch-instance":
+      emit("select-instance", leave.instanceId);
       break;
     case "open-th-mini-app":
       closeDialog();
@@ -1600,7 +1687,6 @@ async function confirmAppOperation() {
 }
 
 .instance-settings-symbol {
-  grid-row: span 2;
   display: grid;
   place-items: center;
   align-self: center;
@@ -1611,22 +1697,69 @@ async function confirmAppOperation() {
   background: var(--brand-accent-soft);
 }
 
+.instance-settings-identity-copy {
+  display: grid;
+  gap: 2px;
+  align-content: center;
+  min-width: 0;
+}
+
 .instance-settings-identity-eyebrow {
   color: var(--text-muted);
   font-size: 12px;
   font-weight: 400;
 }
 
+.instance-settings-identity-switcher {
+  display: flex;
+  align-items: center;
+  justify-self: start;
+  gap: 4px;
+  min-width: 0;
+  max-width: 100%;
+  margin: 0 -6px;
+  padding: 1px 6px 2px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-strong);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.instance-settings-identity-switcher:hover,
+.instance-settings-identity-switcher:focus-visible,
+.instance-settings-identity-switcher[data-state="open"] {
+  background: var(--surface-hover);
+  outline: none;
+}
+
+.instance-settings-identity-switcher:focus-visible {
+  outline: var(--focus-ring-width) solid var(--focus-ring-color);
+  outline-offset: var(--focus-ring-offset);
+}
+
 .instance-settings-identity-name {
-  display: -webkit-box;
+  display: block;
+  min-width: 0;
   overflow: hidden;
   color: var(--text-strong);
   font-size: 15px;
   font-weight: 600;
   line-height: 1.35;
-  overflow-wrap: anywhere;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.instance-settings-identity-switcher-chevron {
+  flex: none;
+  color: var(--text-muted);
+  transition: transform 120ms ease;
+}
+
+.instance-settings-identity-switcher[data-state="open"] .instance-settings-identity-switcher-chevron {
+  transform: rotate(180deg);
 }
 
 .instance-settings-close {

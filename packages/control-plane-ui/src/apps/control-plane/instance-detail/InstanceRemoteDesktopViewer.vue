@@ -544,6 +544,7 @@
         class="remote-desktop-surface"
         :class="{ 'remote-desktop-system-cursor': systemCursor }"
         tabindex="0"
+        data-composer-type-to-focus="ignore"
         @pointermove="pointerMove"
         @pointerdown="pointerButton($event, true)"
         @pointerup="pointerButton($event, false)"

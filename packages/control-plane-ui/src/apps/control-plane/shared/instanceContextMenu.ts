@@ -21,3 +21,7 @@ export type InstanceActionMenuBindings = {
   isClosingAllSessions?: (instance: InstanceBoardItem) => boolean;
   isInstanceActionBusy: (instance: InstanceBoardItem) => boolean;
 };
+
+export type InstanceActionMenuState = Required<InstanceActionMenuBindings> & {
+  aiSessionCount: (instance: InstanceBoardItem) => number;
+};

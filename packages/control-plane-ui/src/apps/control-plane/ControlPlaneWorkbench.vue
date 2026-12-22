@@ -402,8 +402,8 @@
       :user-label="userMenuLabel"
       :signing-out="signingOut"
       :show-custom-window-controls="showCustomWindowControls"
-      :show-window-minimize="mainWindowCompactMode"
-      :show-window-maximize="mainWindowCompactMode"
+      :show-window-minimize="showCustomWindowControls"
+      :show-window-maximize="showCustomWindowControls"
       :show-native-window-control-space="showNativeWindowControlSpace"
       :show-windows-native-window-control-space="showWindowsNativeWindowControlSpace"
       :show-tabs-divider="compactTabsDividerVisible"
@@ -984,7 +984,9 @@
         :header-density="effectiveHeaderDensity"
         :main-window-style-editable="!standaloneMode"
         :instances="sortedInstances"
+        :instance-action-menu="settingsInstanceActionMenu"
         :node-joined-event="lastNodeJoinedEvent"
+        @instance-context-menu-command="handleInstanceContextMenuCommand"
         @new-instance="newInstanceOpen = true"
         @open-instance-settings="openInstanceSettings"
         @open-update-center="openUpdateCenter"
@@ -1272,6 +1274,7 @@
       v-model:open="instanceSettingsOpen"
       :initial-section="instanceSettingsSection"
       :instance="instanceSettingsInstance"
+      :instances="sortedInstances"
       :models="models.data.value || []"
       :app-management="instanceSettingsAppManagement?.snapshot"
       :app-management-loading="instanceSettingsAppManagement?.loading || false"
@@ -1289,6 +1292,7 @@
       @open-app-session="focusAppSessionById"
       @open-th-mini-app="openThMiniAppFromSettings"
       @open-model-settings="openControlPlaneModelSettings"
+      @select-instance="switchInstanceSettings"
     />
     <UpdateCenterDialog
       :open="updateCenter.open.value"
@@ -1443,7 +1447,7 @@ import { canUseDesktopThMiniAppDebug, listDesktopBrowserTabs, onDesktopBrowserGu
 import { dismissHostFloatingLayersForBrowserGuest } from "../../lib/browserGuestDismissal";
 import WorkbenchLayoutContextMenu from "./shared/WorkbenchLayoutContextMenu.vue";
 import { closeAiSessionBatch } from "./closeAiSessionBatch";
-import type { InstanceContextMenuCommandEvent } from "./shared/instanceContextMenu";
+import type { InstanceActionMenuState, InstanceContextMenuCommandEvent } from "./shared/instanceContextMenu";
 import { provideComposerHoverMentionController, terminalTabMentionCandidate } from "../../components/ai-session/hoverMention";
 import { aiSessionMentionInstancesKey } from "../../components/ai-session/useAiSessionMentions";
 
@@ -2618,7 +2622,7 @@ function toggleStoryResourceExpanded() {
     return;
   }
   storyResourceExpanded.value = true;
-  storyResourceStoryTabActive.value = !storyResourceSidebar.activeKey.value;
+  storyResourceStoryTabActive.value = false;
 }
 
 function toggleStoryResourceSidebar() {
@@ -4009,6 +4013,14 @@ const {
   translate: t,
 });
 
+const settingsInstanceActionMenu: InstanceActionMenuState = {
+  activeActionLabel,
+  aiSessionCount: instanceAiSessionCount,
+  canExportConfig,
+  isClosingAllSessions: isClosingAllInstanceSessions,
+  isInstanceActionBusy,
+};
+
 function openSaveEnvironmentTemplate(instance: InstanceBoardItem) {
   openInstanceMenuId.value = "";
   saveTemplateError.value = "";
@@ -4170,6 +4182,12 @@ function openInstanceSettings(instanceId: string, section: "general" | "ai" | "b
   instanceSettingsSection.value = section;
   instanceSettingsId.value = instanceId;
   closeFloatingLayers();
+}
+
+function switchInstanceSettings(instanceId: string) {
+  if (!instanceId || instanceId === instanceSettingsId.value) return;
+  if (!boardInstancesWithAppSessions.value.some((instance) => instance.id === instanceId)) return;
+  instanceSettingsId.value = instanceId;
 }
 
 async function openThMiniAppFromSettings(instanceId: string, appId: string) {

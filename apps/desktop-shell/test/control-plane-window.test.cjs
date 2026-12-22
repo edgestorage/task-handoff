@@ -70,15 +70,17 @@ test("control plane child windows use the compact content-backed titlebar", () =
   assert.match(mainSource, /function createDesktopBrowserWindow\([\s\S]*?keepMacOSWindowControlsAnchored\(window\);[\s\S]*?openExternalWindowsOnly\(window\.webContents\)/);
   assert.match(createWindowSource, /minWidth: identityKey \? 400 : 760/);
   assert.match(createWindowSource, /minHeight: 520/);
-  assert.match(createWindowSource, /\.\.\.\(identityKey \? \{ minimizable: false, maximizable: false \} : \{\}\)/);
+  assert.doesNotMatch(createWindowSource, /minimizable:\s*false|maximizable:\s*false/);
   assert.match(createWindowSource, /const initialSize = instanceId[\s\S]*?desktopWindowPreferences\?\.instanceDetailSize\(\)/);
   assert.match(createWindowSource, /controlPlaneWindow\.on\("resize"[\s\S]*?setTimeout\(persistSize, 180\)/);
   assert.match(createWindowSource, /rememberInstanceDetailSize\(controlPlaneWindow\.getBounds\(\)\)/);
 });
 
-test("standalone identity windows reject native minimize and maximize actions", () => {
+test("standalone identity windows support native minimize and maximize actions", () => {
   const handler = mainSource.match(/ipcMain\.handle\("task-handoff:window-action"[\s\S]*?\n\}\);/)?.[0] || "";
-  assert.match(handler, /if \(action !== "close" && controlPlaneWindows\.metadata\(targetWindow\)\?\.key\) \{\s*return \{ ok: false, code: "window-action-unsupported" \};/);
+  assert.doesNotMatch(handler, /window-action-unsupported/);
+  assert.match(handler, /if \(action === "minimize"\) \{\s*targetWindow\.minimize\(\);/);
+  assert.match(handler, /else if \(action === "toggle-maximize"\) \{[\s\S]*?targetWindow\.maximize\(\);/);
   assert.match(mainSource, /ipcMain\.handle\("task-handoff:open-simple-window"[\s\S]*?isValidSimpleWindowIdentityKey\(key\)[\s\S]*?createControlPlaneWindow\(simpleWindowPathForKey\(key\)\)/);
   assert.match(mainSource, /ipcMain\.handle\("task-handoff:switch-simple-window"[\s\S]*?controlPlaneWindows\.switchIdentity\(targetWindow, key\)/);
   assert.match(mainSource, /function applySimpleWindowMinimumSize\(window\) \{\s*window\.setMinimumSize\(400, 520\);[\s\S]*?if \(bounds\.width < 400\) window\.setSize\(400, bounds\.height\);/);

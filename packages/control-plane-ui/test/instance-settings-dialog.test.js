@@ -99,6 +99,20 @@ test("every settings section exit and dialog-closing action uses the unsaved gua
   assert.doesNotMatch(dialog, /@open-model-settings="emit\(/);
 });
 
+test("instance name switches between instances without leaving the settings dialog", () => {
+  const workbench = read("src/apps/control-plane/ControlPlaneWorkbench.vue");
+  const dialog = read("src/apps/control-plane/instance-settings/InstanceSettingsDialog.vue");
+
+  assert.match(workbench, /:instances="sortedInstances"/);
+  assert.match(workbench, /@select-instance="switchInstanceSettings"/);
+  assert.match(dialog, /instances: InstanceBoardItem\[\]/);
+  assert.match(dialog, /"select-instance": \[instanceId: string\]/);
+  assert.match(dialog, /class="instance-settings-identity-switcher"/);
+  assert.match(dialog, /function requestInstanceSwitch\(instanceId: string\) \{[\s\S]*?pendingLeave\.value = \{ type: "switch-instance", instanceId \};[\s\S]*?emit\("select-instance", instanceId\);[\s\S]*?\n\}/);
+  assert.match(dialog, /case "switch-instance":[\s\S]*?emit\("select-instance", leave\.instanceId\);[\s\S]*?break;/);
+  assert.match(dialog, /class="control-plane-instance-menu-copy"[\s\S]*?switchableInstanceName\(candidate\)/);
+});
+
 test("instance settings exposes general, models, remote desktop, and apps without the inventory panel", () => {
   const dialog = read("src/apps/control-plane/instance-settings/InstanceSettingsDialog.vue");
   for (const section of ["general", "models", "remote-desktop", "apps"]) assert.match(dialog, new RegExp(`value=\\"${section}\\"`));

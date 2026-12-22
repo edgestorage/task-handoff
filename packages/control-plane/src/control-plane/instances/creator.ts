@@ -193,6 +193,18 @@ export class ControlledInstanceCreator {
           retainedAuthorizationCleanupFailure = cleanupError;
         }
       }
+      let compensated = false;
+      let compensationFailure: unknown;
+      if (assigned) {
+        try {
+          const result = await this.options.gateway.deleteInstance(node, instanceId, { deleteVolumes: true });
+          compensated = result.completed;
+          if (!result.completed) compensationFailure = new Error(`Instance ${instanceId} deletion requires retry.`);
+        } catch (compensationError) {
+          if (isNotFound(compensationError)) compensated = true;
+          else compensationFailure = compensationError;
+        }
+      }
       let retainedPayloadCleanupFailure: unknown;
       if (retainedPayloadMayBeDeployed && retainedPayload) {
         try {
@@ -201,7 +213,10 @@ export class ControlledInstanceCreator {
           retainedPayloadCleanupFailure = cleanupError;
         }
       }
-      if (retainedAuthorizationCleanupFailure || retainedPayloadCleanupFailure) {
+      if (compensated && gitProvisioning?.retention === "operation-only") {
+        await this.options.gitCredentials.forgetOperationProvisioning(instanceId);
+      }
+      if (compensationFailure || retainedAuthorizationCleanupFailure || retainedPayloadCleanupFailure) {
         const failure = publicError(
           `Instance ${instanceId} creation failed and node cleanup could not be confirmed.`,
           502,
@@ -209,6 +224,7 @@ export class ControlledInstanceCreator {
         );
         Object.assign(failure, {
           cause: error,
+          compensationError: compensationFailure,
           retainedAuthorizationCleanupError: retainedAuthorizationCleanupFailure,
           retainedPayloadCleanupError: retainedPayloadCleanupFailure,
         });
@@ -344,6 +360,12 @@ export class ControlledInstanceCreator {
     snapshot = folder as unknown as Record<string, unknown>;
     return { value: source, configured: source, snapshot };
   }
+}
+
+function isNotFound(error: unknown) {
+  if (!error || typeof error !== "object") return false;
+  const record = error as { statusCode?: unknown; code?: unknown };
+  return record.statusCode === 404 || record.code === "CONTROLLED_INSTANCE_NOT_FOUND";
 }
 
 function sourceSnapshotWithoutGitCredential(snapshot: Record<string, unknown>) {

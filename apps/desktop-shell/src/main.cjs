@@ -944,7 +944,6 @@ function createControlPlaneWindow(url) {
     ...initialSize,
     minWidth: identityKey ? 400 : 760,
     minHeight: 520,
-    ...(identityKey ? { minimizable: false, maximizable: false } : {}),
     ...compactTitleBarWindowOptions(),
     show: false,
     title: "TaskHandoff",
@@ -1945,9 +1944,6 @@ ipcMain.handle("task-handoff:window-action", (_event, action) => {
   const targetWindow = BrowserWindow.fromWebContents(_event.sender) || mainWindow;
   if (!targetWindow || targetWindow.isDestroyed()) {
     return { ok: false };
-  }
-  if (action !== "close" && controlPlaneWindows.metadata(targetWindow)?.key) {
-    return { ok: false, code: "window-action-unsupported" };
   }
   if (action === "minimize") {
     targetWindow.minimize();

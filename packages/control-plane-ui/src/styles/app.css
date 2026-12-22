@@ -161,6 +161,7 @@
   --ai-session-row-selected-bg: var(--sidebar-row-selected-bg);
   --ai-session-user-message-bg: var(--surface-active);
   --ai-session-composer-bg: color-mix(in srgb, var(--surface-raised) 56%, transparent);
+  --ai-session-composer-idle-bg: color-mix(in srgb, var(--text) 1.4%, var(--ai-session-composer-bg));
   --ai-session-composer-backdrop-filter: blur(16px) brightness(1.02);
 
   --control-plane-select-bg: var(--surface-inset);
@@ -427,6 +428,7 @@
   --sidebar-row-selected-bg: var(--surface-active);
   --ai-session-user-message-bg: var(--surface-hover);
   --ai-session-composer-bg: color-mix(in srgb, var(--surface-raised) 72%, transparent);
+  --ai-session-composer-idle-bg: color-mix(in srgb, var(--workspace-bg) 50%, var(--ai-session-composer-bg));
 }
 
 html,

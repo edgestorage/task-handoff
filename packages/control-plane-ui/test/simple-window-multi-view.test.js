@@ -68,7 +68,7 @@ test("standalone titlebar is a shared shell with only a close window control", (
   assert.match(titlebar, /class="window-control close"[\s\S]*?<X :size="11" \/>/);
   assert.match(titlebar, /v-if="showWindowMinimize"[^>]*@click\.stop="\$emit\('windowAction', 'minimize'\)"/);
   assert.match(titlebar, /v-if="showWindowMaximize"[^>]*@click\.stop="\$emit\('windowAction', 'toggle-maximize'\)"/);
-  assert.match(workbench, /:show-window-minimize="mainWindowCompactMode"[\s\S]*?:show-window-maximize="mainWindowCompactMode"/);
+  assert.match(workbench, /:show-window-minimize="showCustomWindowControls"[\s\S]*?:show-window-maximize="showCustomWindowControls"/);
   assert.match(titlebar, /<slot name="context" \/>/);
   assert.match(titlebar, /<DropdownMenu :open="viewMenuOpen" :modal="false" @update:open="setViewMenuOpen">/);
   assert.match(titlebar, /@click\.capture="handleViewSwitcherClick"[\s\S]*?@contextmenu\.prevent="setViewMenuOpen\(true\)"[\s\S]*?@keydown\.down\.prevent\.stop="setViewMenuOpen\(true\)"/);
@@ -203,7 +203,7 @@ test("Story moves its resource tabs into the titlebar and keeps only a sidebar t
   assert.match(workbench, /const storyResourceExpanded = ref\(false\)/);
   assert.match(workbench, /const storyResourceResizeAvailable = computed\(\(\) => storyResourceSidebar\.visible\.value[\s\S]*?!storyResourceExpanded\.value\);/);
   assert.match(workbench, /const storyResourceResizeMaxWidth = computed\(\(\) => storyResourceOverlay\.value\s*\? storyResourceOverlayMaxWidthValue\.value\s*: storyResourceMaxWidth\.value\);/);
-  assert.match(workbench, /function toggleStoryResourceExpanded\(\)[\s\S]*?storyResourceStoryTabActive\.value = !storyResourceSidebar\.activeKey\.value;/);
+  assert.match(workbench, /function toggleStoryResourceExpanded\(\)[\s\S]*?storyResourceStoryTabActive\.value = false;/);
   assert.match(workbench, /function closeStoryResourceSidebar\(\)[\s\S]*?storyResourceExpanded\.value = false;[\s\S]*?storyResourceStoryTabActive\.value = false;[\s\S]*?storyResourceSidebar\.visible\.value = false;/);
   const storyActions = workbench.match(/<template #actions>[\s\S]*?<\/template>/)?.[0] || "";
   assert.doesNotMatch(storyActions, /Columns2|PanelRightClose|openSessionSplit|closeSessionSplit/);

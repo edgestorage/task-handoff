@@ -382,6 +382,46 @@ test("multiple creation candidates stay pending until a panel claims itself", ()
   assert.equal(service.defaultCreationContext()?.sourceRef, second.sourceRef);
 });
 
+test("multiple creation candidates auto-bind the session's last control plane", () => {
+  const service = new BrowserControlService();
+  const first = registerSource(service, { publisherRef: "renderer-a", panelId: "panel_a", ownerRef: "user_a" });
+  const second = registerSource(service, { publisherRef: "renderer-b", panelId: "panel_b", ownerRef: "user_b", hostLabel: "MacBook B" });
+  syncSource(service, first, []);
+  syncSource(service, second, []);
+  const recorder = recordingDispatcher();
+  service.setCreationDispatcher(recorder.dispatcher);
+
+  const creation = service.requestCreation("session_one", "https://example.com/created", undefined, {
+    requesterControlPlaneId: "panel_b",
+  });
+  assert.equal(creation.state, "creating");
+  assert.equal(service.defaultCreationContext()?.sourceRef, second.sourceRef);
+  assert.deepEqual(recorder.calls, [{ creationRef: creation.creationRef, sourceRef: second.sourceRef, generation: second.generation, requesterSessionRef: "session_one" }]);
+});
+
+test("creation stays pending when the session's last control plane has no unique candidate", () => {
+  const service = new BrowserControlService();
+  const first = registerSource(service, { publisherRef: "renderer-a", panelId: "panel_a", ownerRef: "user_a" });
+  const second = registerSource(service, { publisherRef: "renderer-b", panelId: "panel_a", ownerRef: "user_a", hostLabel: "MacBook B" });
+  const third = registerSource(service, { publisherRef: "renderer-c", panelId: "panel_c", ownerRef: "user_c", hostLabel: "MacBook C" });
+  syncSource(service, first, []);
+  syncSource(service, second, []);
+  syncSource(service, third, []);
+  service.setCreationDispatcher(recordingDispatcher().dispatcher);
+
+  const ambiguous = service.requestCreation("session_one", "https://example.com/created", undefined, {
+    requesterControlPlaneId: "panel_a",
+  });
+  assert.equal(ambiguous.state, "pending");
+  assert.equal(service.defaultCreationContext(), undefined);
+
+  const unmatched = service.requestCreation("session_two", "https://example.com/created", undefined, {
+    requesterControlPlaneId: "panel_missing",
+  });
+  assert.equal(unmatched.state, "pending");
+  assert.equal(service.defaultCreationContext(), undefined);
+});
+
 test("a panel cannot claim another panel's source", () => {
   const service = new BrowserControlService();
   const source = registerSource(service, { panelId: "panel_a", ownerRef: "user_a" });

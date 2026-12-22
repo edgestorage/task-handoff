@@ -42,6 +42,7 @@ import type { composerDraft } from "./composerDocument";
 import { composerInputOverflowsSingleRow, fitComposerInputHeight } from "./composerInputLayout";
 import { composerHoverMentionSupported, hoverMentionListEntries, useComposerHoverMentionController } from "./hoverMention";
 import { composerMentionNavigationKey, type AiSessionMentionReferenceAction, type ComposerMentionNavigation } from "./resourceMentionNavigation";
+import { registerComposerTypeToFocus } from "./composerTypeToFocus";
 
 export type AiSessionComposerAttachment = {
   id: string;
@@ -643,6 +644,26 @@ function focus() {
 }
 
 defineExpose({ focus });
+
+let stopComposerTypeToFocus: (() => void) | undefined;
+
+onMounted(() => {
+  stopComposerTypeToFocus = registerComposerTypeToFocus({
+    element: () => composerEl.value,
+    canFocus: () => Boolean(inputEl.value?.read()) && !props.busy,
+    focus: () => inputEl.value?.focus(),
+    insertText: (text) => {
+      const draft = inputEl.value?.read();
+      const cursor = draft?.cursor ?? props.modelValue.length;
+      inputEl.value?.replaceRange(cursor, cursor, text);
+    },
+  });
+});
+
+onBeforeUnmount(() => {
+  stopComposerTypeToFocus?.();
+  stopComposerTypeToFocus = undefined;
+});
 
 let restoreFocusAfterAction = false;
 

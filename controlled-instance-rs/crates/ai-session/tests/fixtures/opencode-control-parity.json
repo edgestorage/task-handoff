@@ -52,18 +52,120 @@
           {
             "name": "steer-rejected",
             "error": {
-              "message": "opencode sessions do not support turn steering.",
-              "statusCode": 400,
-              "code": "AI_SESSION_STEER_UNSUPPORTED"
+              "message": "fixture steer rejected",
+              "statusCode": 503,
+              "code": "AI_SESSION_CONTROL_FAILED"
             }
           },
           {
             "name": "steer-ack",
-            "error": {
-              "message": "opencode sessions do not support turn steering.",
-              "statusCode": 400,
-              "code": "AI_SESSION_STEER_UNSUPPORTED"
+            "provider": "opencode",
+            "action": "steer",
+            "turnId": "msg-active",
+            "providerTurnId": "msg-active",
+            "decision": null,
+            "session": {
+              "id": "ses_0000000000001",
+              "providerSessionId": "s-u045",
+              "status": "running",
+              "phase": "thinking",
+              "activeTurnId": "msg-active",
+              "userPrompt": "Next 世界",
+              "summary": null,
+              "lastMessage": null,
+              "lastMessageItemId": null,
+              "currentTool": null,
+              "toolCallsSinceLastMessage": 0,
+              "counters": {
+                "toolCalls": 0,
+                "edits": 0,
+                "approvals": 0
+              },
+              "unread": false,
+              "error": null,
+              "turns": [
+                {
+                  "id": "msg-active",
+                  "providerTurnId": "msg-active",
+                  "status": "running",
+                  "phase": "thinking",
+                  "userPrompt": "Next 世界",
+                  "summary": null,
+                  "lastMessage": null,
+                  "lastMessageItemId": null,
+                  "revision": 2,
+                  "source": "realtime",
+                  "toolCallsSinceLastMessage": null,
+                  "currentTool": null,
+                  "userMessages": [
+                    {
+                      "id": "msg-active",
+                      "text": "Initial prompt",
+                      "attachments": []
+                    },
+                    {
+                      "id": "$prompt2",
+                      "text": "Next 世界",
+                      "attachments": []
+                    }
+                  ]
+                }
+              ],
+              "actions": {
+                "send": true,
+                "interrupt": true,
+                "approval": false,
+                "fork": true,
+                "rename": true,
+                "close": true
+              }
             }
+          }
+        ],
+        "requests": [
+          {
+            "method": "POST",
+            "path": "/session/s-u045/prompt_async",
+            "query": [
+              [
+                "directory",
+                "/workspace"
+              ]
+            ],
+            "body": {
+              "messageID": "$prompt1",
+              "parts": [
+                {
+                  "type": "text",
+                  "text": "Next 世界"
+                }
+              ]
+            }
+          },
+          {
+            "method": "POST",
+            "path": "/session/s-u045/prompt_async",
+            "query": [
+              [
+                "directory",
+                "/workspace"
+              ]
+            ],
+            "body": {
+              "messageID": "$prompt2",
+              "parts": [
+                {
+                  "type": "text",
+                  "text": "Next 世界"
+                }
+              ]
+            }
+          }
+        ],
+        "transport": [
+          {
+            "path": "/global/event",
+            "authorized": true
           }
         ],
         "checkpoints": [
@@ -181,9 +283,9 @@
               "id": "ses_0000000000001",
               "providerSessionId": "s-u045",
               "status": "running",
-              "phase": "responding",
+              "phase": "thinking",
               "activeTurnId": "msg-active",
-              "userPrompt": "Initial prompt",
+              "userPrompt": "Next 世界",
               "summary": null,
               "lastMessage": null,
               "lastMessageItemId": null,
@@ -201,19 +303,24 @@
                   "id": "msg-active",
                   "providerTurnId": "msg-active",
                   "status": "running",
-                  "phase": "responding",
-                  "userPrompt": "Initial prompt",
+                  "phase": "thinking",
+                  "userPrompt": "Next 世界",
                   "summary": null,
                   "lastMessage": null,
                   "lastMessageItemId": null,
-                  "revision": 0,
-                  "source": "adapter-snapshot",
+                  "revision": 2,
+                  "source": "realtime",
                   "toolCallsSinceLastMessage": null,
                   "currentTool": null,
                   "userMessages": [
                     {
                       "id": "msg-active",
                       "text": "Initial prompt",
+                      "attachments": []
+                    },
+                    {
+                      "id": "$prompt2",
+                      "text": "Next 世界",
                       "attachments": []
                     }
                   ]
@@ -260,7 +367,7 @@
                   "summary": null,
                   "lastMessage": null,
                   "lastMessageItemId": null,
-                  "revision": 0,
+                  "revision": 3,
                   "source": "adapter-snapshot",
                   "toolCallsSinceLastMessage": null,
                   "currentTool": null,
@@ -268,6 +375,11 @@
                     {
                       "id": "msg-active",
                       "text": "Initial prompt",
+                      "attachments": []
+                    },
+                    {
+                      "id": "$prompt2",
+                      "text": "Next 世界",
                       "attachments": []
                     }
                   ]
@@ -282,13 +394,6 @@
                 "close": true
               }
             }
-          }
-        ],
-        "requests": [],
-        "transport": [
-          {
-            "path": "/global/event",
-            "authorized": true
           }
         ],
         "restored": {
@@ -320,7 +425,7 @@
               "summary": null,
               "lastMessage": null,
               "lastMessageItemId": null,
-              "revision": 0,
+              "revision": 3,
               "source": "adapter-snapshot",
               "toolCallsSinceLastMessage": null,
               "currentTool": null,
@@ -328,6 +433,11 @@
                 {
                   "id": "msg-active",
                   "text": "Initial prompt",
+                  "attachments": []
+                },
+                {
+                  "id": "$prompt2",
+                  "text": "Next 世界",
                   "attachments": []
                 }
               ]

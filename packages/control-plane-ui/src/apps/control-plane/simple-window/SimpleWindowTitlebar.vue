@@ -537,15 +537,15 @@ function openHelpLink(url: string) {
 }
 
 :global(.simple-window-view-menu-item.control-plane-menu-item) {
-  gap: 12px;
+  gap: 8px;
   min-height: 30px;
   padding: 4px 10px;
   border-radius: 6px;
-  font-weight: 500;
+  font-weight: 400;
 }
 
-:global(.simple-window-view-menu-item:not(.simple-window-view-segment) svg) {
-  color: var(--text-muted);
+:global(.simple-window-view-menu-item:not(.simple-window-view-segment) > :is(svg, .simple-window-help-github-mark)) {
+  color: inherit;
 }
 
 :global(.simple-window-view-menu-command[aria-current]) {
@@ -569,9 +569,10 @@ function openHelpLink(url: string) {
   min-height: 44px;
   flex-direction: column;
   justify-content: center;
-  gap: 3px;
+  gap: 2px;
   padding: 5px 2px 4px;
   font-size: 12px;
+  font-weight: 500;
   line-height: 16px;
   color: var(--text-muted);
 }
@@ -617,7 +618,6 @@ function openHelpLink(url: string) {
 }
 
 :global(.simple-window-view-help-menu .simple-window-view-menu-item) {
-  gap: 8px;
   min-height: 32px;
 }
 

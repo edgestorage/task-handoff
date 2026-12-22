@@ -24,7 +24,8 @@ test("a pending decision leaf enters its source AI Session and falls back to the
 
 test("the tree only reads decisions for expanded Stories whose node declares the decisions capability", () => {
   assert.match(view, /nodeSupportsStoryDecisions\s*\(nodeId: string\)/);
-  assert.match(view, /decisionTreeStories = computed\(\(\) => stories\.value\.filter\(\(story\) => isStoryOpen\(story\) && nodeSupportsStoryDecisions\(story\.ownerNodeId\)\)\)/);
+  assert.match(view, /visibleTreeStories = computed\(\(\) => archiveOpen\.value \? stories\.value : activeStories\.value\)/);
+  assert.match(view, /decisionTreeStories = computed\(\(\) => visibleTreeStories\.value\.filter\(\(story\) => isStoryOpen\(story\) && nodeSupportsStoryDecisions\(story\.ownerNodeId\)\)\)/);
   assert.match(view, /storyDecisionsQueryOptions\(story\.id, story\.ownerNodeId\)/);
   assert.match(view, /decision\.status === "pending"/);
 });

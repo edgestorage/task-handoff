@@ -369,6 +369,21 @@ export class OpenCodeSessionBridge implements AiSessionControlProvider, AiSessio
     return { session: updated, provider: this.agent, action: "send", turnId: messageId, providerTurnId: messageId };
   }
 
+  async steerMessage(session: AiSessionStatus, input: AiSessionSendInput): Promise<AiSessionActionResult> {
+    const messageId = await this.submitMessage(session, input);
+    const updated = this.registry.applyRealtimeEvent(session.id, {
+      kind: "user-message",
+      activeTurnId: session.activeTurnId,
+      providerTurnId: session.activeTurnId,
+      userPrompt: input.message,
+      userMessage: acceptedAiSessionUserMessage(input, messageId),
+      status: "running",
+      phase: "thinking",
+      source: "realtime",
+    }, { persistence: "strict" }) || session;
+    return { session: updated, provider: this.agent, action: "steer", turnId: updated.activeTurnId, providerTurnId: session.activeTurnId };
+  }
+
   private async submitMessage(session: AiSessionStatus, input: AiSessionSendInput) {
     if (!session.providerSessionId || !session.cwd || !input.messageId) {
       throw aiSessionControlError("AI_SESSION_SEND_INVALID", "OpenCode session, cwd, and message identity are required.", 409);

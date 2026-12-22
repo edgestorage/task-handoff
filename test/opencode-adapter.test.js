@@ -1018,7 +1018,7 @@ test("OpenCode rename uses the structured PATCH session contract", async () => {
   ]]);
 });
 
-test("OpenCode bridge implements lifecycle, strict steer capability, attachments, inclusive-turn fork, and permission replies", async () => {
+test("OpenCode bridge implements lifecycle, steer, attachments, inclusive-turn fork, and permission replies", async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "task-handoff-opencode-"));
   const registry = createAiSessionRegistry({ dir: root });
   const calls = [];
@@ -1102,8 +1102,28 @@ test("OpenCode bridge implements lifecycle, strict steer capability, attachments
   assert.match(promptCall[4][0].text, /文件路径：.*download\.devtools/);
   assert.equal(promptCall[4].length, 4);
   assert.ok(promptCall[4].every((part) => part.mime !== "application/octet-stream"));
-  assert.equal(bridge.steerMessage, undefined);
-  assert.equal(calls.some((call) => call[0] === "prompt" && call[3] === "msg_steer"), false);
+  const steerResult = await bridge.steerMessage(registry.getByProviderSessionId("opencode", "ses_created"), {
+    message: "Change direction",
+    messageId: "msg_steer",
+    userMessageAttachments: [],
+    attachments: [],
+  });
+  assert.deepEqual(calls.find((call) => call[0] === "prompt" && call[3] === "msg_steer").slice(0, 5), [
+    "prompt",
+    "ses_created",
+    "/workspace/project",
+    "msg_steer",
+    [{ type: "text", text: "Change direction" }],
+  ]);
+  assert.equal(steerResult.action, "steer");
+  assert.equal(steerResult.turnId, "msg_new");
+  assert.equal(steerResult.providerTurnId, "msg_new");
+  assert.equal(steerResult.session.activeTurnId, "msg_new");
+  assert.deepEqual(steerResult.session.turns.at(-1).userMessages.at(-1), {
+    id: "msg_steer",
+    text: "Change direction",
+    attachments: [],
+  });
   await assert.rejects(() => bridge.startMessage(session, {
     message: "Outside",
     messageId: "msg_outside",

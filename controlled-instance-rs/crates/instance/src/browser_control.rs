@@ -1438,7 +1438,7 @@ impl BrowserControlService {
         url: &str,
         title: Option<&str>,
     ) -> Result<EmbeddedBrowserCreationView, BrowserControlError> {
-        self.request_creation_with_context(session_ref, url, title, None)
+        self.request_creation_with_context(session_ref, url, title, None, None)
     }
 
     pub fn request_creation_with_context(
@@ -1447,6 +1447,7 @@ impl BrowserControlService {
         url: &str,
         title: Option<&str>,
         browser_context_id: Option<&str>,
+        requester_control_plane_id: Option<&str>,
     ) -> Result<EmbeddedBrowserCreationView, BrowserControlError> {
         let now = Utc::now();
         let mut inner = self.lock();
@@ -1529,6 +1530,12 @@ impl BrowserControlService {
                 "No desktop source can create a browser page.",
                 409,
             ));
+        } else if let Some(source_ref) =
+            creation_source_for_control_plane(&inner, &candidates, requester_control_plane_id)
+        {
+            bind_default_creation_context(&mut inner, &source_ref);
+            bound_new_default = true;
+            Some(source_ref)
         } else {
             None
         };
@@ -2410,6 +2417,27 @@ fn creation_candidates(inner: &BrowserControlInner) -> Vec<EmbeddedBrowserCreati
         .collect::<Vec<_>>();
     candidates.sort_by(|left, right| left.source_ref.cmp(&right.source_ref));
     candidates
+}
+
+fn creation_source_for_control_plane(
+    inner: &BrowserControlInner,
+    candidates: &[EmbeddedBrowserCreationCandidate],
+    requester_control_plane_id: Option<&str>,
+) -> Option<String> {
+    let panel_id = requester_control_plane_id
+        .map(str::trim)
+        .filter(|value| !value.is_empty())?;
+    let mut matches = candidates.iter().filter(|candidate| {
+        inner
+            .sources
+            .get(&candidate.source_ref)
+            .is_some_and(|source| source.registration.panel_id == panel_id)
+    });
+    let source_ref = matches.next()?.source_ref.clone();
+    if matches.next().is_some() {
+        return None;
+    }
+    Some(source_ref)
 }
 
 fn creation_candidate_for_source(
@@ -3403,6 +3431,74 @@ mod tests {
     }
 
     #[test]
+    fn multiple_creation_candidates_bind_the_session_last_control_plane() {
+        let service = BrowserControlService::new();
+        let first = service.register_source(renderer_source()).unwrap();
+        sync_source(&service, &first, Vec::new());
+        let second = service.register_source(main_pool_source()).unwrap();
+        sync_source(&service, &second, Vec::new());
+
+        let creation = service
+            .request_creation_with_context(
+                "session_1",
+                "https://example.com",
+                None,
+                None,
+                Some("control_plane_2"),
+            )
+            .unwrap();
+        assert_eq!(creation.state, EmbeddedBrowserCreationStatus::Claimed);
+        assert_eq!(
+            service.default_browser_context_id(),
+            Some(second.source_ref.clone())
+        );
+        let dispatch = service
+            .take_creation_dispatch(&creation.creation_ref)
+            .unwrap()
+            .unwrap();
+        assert_eq!(dispatch.source_ref, second.source_ref);
+    }
+
+    #[test]
+    fn creation_stays_pending_when_the_session_last_control_plane_has_no_unique_candidate() {
+        let service = BrowserControlService::new();
+        let first = service.register_source(renderer_source()).unwrap();
+        sync_source(&service, &first, Vec::new());
+        let mut second_registration = main_pool_source();
+        second_registration.panel_id = "control_plane_1".to_string();
+        second_registration.owner_ref = "user_1".to_string();
+        second_registration.publisher_ref = "main-pool-second".to_string();
+        let second = service.register_source(second_registration).unwrap();
+        sync_source(&service, &second, Vec::new());
+        let third = service.register_source(main_pool_source()).unwrap();
+        sync_source(&service, &third, Vec::new());
+
+        let ambiguous = service
+            .request_creation_with_context(
+                "session_1",
+                "https://example.com",
+                None,
+                None,
+                Some("control_plane_1"),
+            )
+            .unwrap();
+        assert_eq!(ambiguous.state, EmbeddedBrowserCreationStatus::Pending);
+        assert!(service.default_browser_context_id().is_none());
+
+        let unmatched = service
+            .request_creation_with_context(
+                "session_2",
+                "https://example.com",
+                None,
+                None,
+                Some("control_plane_missing"),
+            )
+            .unwrap();
+        assert_eq!(unmatched.state, EmbeddedBrowserCreationStatus::Pending);
+        assert!(service.default_browser_context_id().is_none());
+    }
+
+    #[test]
     fn auto_binding_a_default_claims_previously_pending_creations() {
         let service = BrowserControlService::new();
         let left = service.register_source(renderer_source()).unwrap();
@@ -3757,6 +3853,7 @@ mod tests {
                 "https://example.com",
                 None,
                 Some(&right.source_ref),
+                None,
             )
             .unwrap_err();
         assert_eq!(error.code, "BROWSER_CREATION_CONTEXT_NOT_SELECTED");

@@ -348,13 +348,22 @@ jobs:
       TASK_HANDOFF_VERSION: ${{ needs.runtime-packages.outputs.version }}
       TASK_HANDOFF_CHART_VERSION: ${{ needs.runtime-packages.outputs.version }}
       TASK_HANDOFF_NODE_BASE_IMAGE: ${{ vars.TASK_HANDOFF_NODE_BASE_IMAGE || 'node:24-bookworm-slim@sha256:115c0283a4266dd3efe6c0cd3841738842d8fd66fb8b4fd2eebbaee2ff7d27b8' }}
-      TASK_HANDOFF_NODE_AGENT_IMAGE_REPOSITORY: ${{ vars.TASK_HANDOFF_NODE_AGENT_IMAGE_REPOSITORY || format('ghcr.io/{0}/task-handoff-node-agent', toLower(github.repository_owner)) }}
-      TASK_HANDOFF_CHART_OCI_REPOSITORY: ${{ vars.TASK_HANDOFF_CHART_OCI_REPOSITORY || format('oci://ghcr.io/{0}/charts', toLower(github.repository_owner)) }}
       TASK_HANDOFF_KUBERNETES_STORAGE_CLASS: ${{ vars.TASK_HANDOFF_KUBERNETES_STORAGE_CLASS || 'taskhandoff-rwop' }}
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
+
+      - name: Resolve registry repositories
+        shell: bash
+        env:
+          CONFIGURED_IMAGE_REPOSITORY: ${{ vars.TASK_HANDOFF_NODE_AGENT_IMAGE_REPOSITORY }}
+          CONFIGURED_CHART_REPOSITORY: ${{ vars.TASK_HANDOFF_CHART_OCI_REPOSITORY }}
+        run: |
+          set -euo pipefail
+          owner="$(printf '%s' "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')"
+          echo "TASK_HANDOFF_NODE_AGENT_IMAGE_REPOSITORY=${CONFIGURED_IMAGE_REPOSITORY:-ghcr.io/$owner/task-handoff-node-agent}" >> "$GITHUB_ENV"
+          echo "TASK_HANDOFF_CHART_OCI_REPOSITORY=${CONFIGURED_CHART_REPOSITORY:-oci://ghcr.io/$owner/charts}" >> "$GITHUB_ENV"
 
       - uses: docker/setup-qemu-action@v3
       - uses: docker/setup-buildx-action@v3

@@ -2373,7 +2373,7 @@ impl AiSessionControlProvider for OpenCodeSessionProvider {
                 create: true,
                 send: true,
                 queue: true,
-                steer: false,
+                steer: true,
                 interrupt: true,
                 archive: true,
                 history_resume: None,
@@ -2515,6 +2515,22 @@ impl AiSessionControlProvider for OpenCodeSessionProvider {
             action: "send".to_string(),
             turn_id: Some(message_id.clone()),
             provider_turn_id: Some(message_id),
+            decision: None,
+            queue_id: None,
+            completion_text: None,
+        })
+    }
+
+    async fn steer_message(
+        &self,
+        session: &AiSession,
+        input: ProviderMessage,
+    ) -> Result<ProviderAction, ProviderError> {
+        self.submit_message(session, input).await?;
+        Ok(ProviderAction {
+            action: "steer".to_string(),
+            turn_id: session.active_turn_id.clone(),
+            provider_turn_id: session.active_turn_id.clone(),
             decision: None,
             queue_id: None,
             completion_text: None,

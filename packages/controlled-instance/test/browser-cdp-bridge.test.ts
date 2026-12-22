@@ -187,7 +187,7 @@ async function connectCdp(url: string) {
 async function startBridge(
   service: BrowserControlService,
   relay: BrowserControlRelayRegistry,
-  options: { creationWaitMs?: number } = {},
+  options: { creationWaitMs?: number; sessionControlPlaneId?: (sessionRef: string) => string | undefined } = {},
 ) {
   const app = Fastify({ logger: false });
   await app.register(websocket);
@@ -1554,6 +1554,51 @@ test("browser Target.createTarget emits attachedToTarget before the create respo
     assert.equal(first.params.targetInfo.targetId, "tab_ordered");
     assert.equal(first.params.waitingForDebugger, true);
     assert.deepEqual((await client.response(2)).result, { targetId: "tab_ordered" });
+  } finally {
+    client.close();
+    await app.close();
+  }
+});
+
+test("browser Target.createTarget uses the session's last control plane when multiple candidates exist", async () => {
+  const service = new BrowserControlService();
+  const relay = fakeRelay();
+  relay.targetAttach = async () => ({});
+  relay.targetDetach = async () => ({});
+  relay.cdpSend = async () => ({});
+  relay.tabsClose = async () => ({});
+  relay.tabsOpen = async () => ({});
+
+  const first = service.registerSource(registration({ publisherRef: "renderer-a", panelId: "panel_a", ownerRef: "user_a", pageHost: "renderer-webview" }));
+  const second = service.registerSource(registration({ publisherRef: "renderer-b", panelId: "panel_b", ownerRef: "user_b", pageHost: "renderer-webview" }));
+  syncSource(service, first, []);
+  syncSource(service, second, []);
+  service.grantInstanceAccess();
+  const token = service.issueCdpToken("session_one").token;
+  service.setCreationDispatcher(async (creation, target) => {
+    const binding = service.sourceBinding(target.sourceRef, target.generation);
+    const created = page(second, "tab_last_control_plane");
+    service.commitDelta({
+      sourceRef: target.sourceRef,
+      generation: target.generation,
+      baseRevision: binding.sourceRevision,
+      revision: binding.sourceRevision + 1,
+      upserts: [created],
+      removes: [],
+    });
+    service.completeCreation(target.sourceRef, creation.creationRef, created.tabRef);
+  });
+  const { app, port } = await startBridge(service, relay, {
+    sessionControlPlaneId: (sessionRef) => sessionRef === "session_one" ? "panel_b" : undefined,
+  });
+  const client = await connectCdp(
+    `ws://127.0.0.1:${port}/devtools/browser/${encodeURIComponent(service.registryEpochValue())}?token=${encodeURIComponent(token)}`,
+  );
+
+  try {
+    client.send({ id: 1, method: "Target.createTarget", params: { url: "https://example.com/created" } });
+    assert.deepEqual((await client.response(1)).result, { targetId: "tab_last_control_plane" });
+    assert.equal(service.defaultCreationContext()?.sourceRef, second.sourceRef);
   } finally {
     client.close();
     await app.close();

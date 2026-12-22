@@ -28,15 +28,15 @@ test("Story detail uses settings-style directories instead of standalone item ca
   assert.doesNotMatch(storyView, /story-overview-grid/);
 });
 
-test("archived Stories move their state to the row end and mute the whole tree", () => {
+test("archived Stories share a group heading instead of reserving space for repeated row labels", () => {
   assert.match(storyView, /'story-tree-archived': Boolean\(story\.archivedAt\)/);
-  assert.match(storyView, /<small v-if="story\.archivedAt" class="story-tree-archived-label">\{\{ t\("stories\.archived"\) \}\}<\/small>/);
+  assert.doesNotMatch(storyView, /story-tree-archived-label/);
   assert.match(storyView, /\.story-tree-archived \.story-tree-item,[^}]*color:var\(--story-tree-archived-foreground\);/);
-  assert.match(storyView, /\.story-tree-archived-label \{[^}]*border:1px solid color-mix\(in srgb,var\(--line\) 60%,transparent\);[^}]*color:var\(--story-tree-archived-foreground\);/);
+  assert.match(storyView, /\.story-tree-archived \.story-tree-story \{ padding-right:8px; \}/);
 });
 
 test("archived Stories do not render the new-session icon", () => {
-  assert.match(storyView, /<small v-if="story\.archivedAt" class="story-tree-archived-label">[\s\S]*?<button v-else type="button" class="story-tree-add story-tree-story-add"/);
+  assert.match(storyView, /<button v-if="!story\.archivedAt" type="button" class="story-tree-add story-tree-story-add"/);
 });
 
 test("Story children keep compact spacing between expanded groups", () => {
@@ -156,9 +156,13 @@ test("Story detail reduces its content inset only when the Story workspace is co
 test("Story session keeps its scrollbar five pixels from the right edge", () => {
   assert.match(storyView, /\.story-content\.story-session-pane > \.story-session-creator \{ padding:0 5px 0 0; background:transparent; \}/);
   assert.match(storyView, /\.story-content\.story-session-pane > \.story-session-creator\.session-ai-panel \{ --session-ai-scrollbar-outset:9px; \}/);
-  assert.match(storyView, /\.story-content\.story-session-pane > \.story-session-creator\.session-ai-panel :deep\(\.session-ai-detail\) \{ --session-ai-detail-left-inset:8px; padding-left:8px; \}/);
+  assert.match(storyView, /\.story-content\.story-session-pane > \.story-session-creator\.session-ai-panel :deep\(\.session-ai-detail:not\(\.session-ai-new-detail\)\) \{ --session-ai-detail-left-inset:8px; padding-left:8px; \}/);
   assert.doesNotMatch(storyView, /\.story-content\.story-content-compact\.story-session-pane > \.story-session-creator\.session-ai-panel \{ --session-ai-scrollbar-outset:0px; \}/);
-  assert.match(storyView, /\.story-content\.story-content-compact\.story-session-pane > \.story-session-creator\.session-ai-panel :deep\(\.session-ai-detail\) \{ --session-ai-detail-left-inset:calc\(1px \+ var\(--session-ai-scrollbar-outset, 0px\)\); padding-left:var\(--session-ai-detail-left-inset\); \}/);
+  assert.match(storyView, /\.story-content\.story-content-compact\.story-session-pane > \.story-session-creator\.session-ai-panel :deep\(\.session-ai-detail:not\(\.session-ai-new-detail\)\) \{ --session-ai-detail-left-inset:calc\(1px \+ var\(--session-ai-scrollbar-outset, 0px\)\); padding-left:var\(--session-ai-detail-left-inset\); \}/);
+});
+
+test("Story new-session creation keeps symmetric side insets", () => {
+  assert.match(storyView, /\.story-content\.story-session-pane > \.story-session-creator\.session-ai-panel:has\(\.session-ai-new-detail\) \{ padding-right:0; \}/);
 });
 
 test("Story session directory uses explicit current and history tabs", () => {

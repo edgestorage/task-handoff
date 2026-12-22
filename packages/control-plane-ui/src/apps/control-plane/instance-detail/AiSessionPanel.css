@@ -195,21 +195,42 @@
   width: 2px;
   height: 100%;
   margin: 0 auto;
-  background: var(--line);
+  background: linear-gradient(
+    to bottom,
+    transparent 0,
+    var(--line) 120px,
+    var(--line) calc(100% - 120px),
+    transparent 100%
+  );
   content: "";
   opacity: 0.45;
-  transition:
-    background 120ms ease,
-    opacity 120ms ease,
-    box-shadow 120ms ease;
+  transition: opacity 120ms ease;
 }
 
-.session-ai-sidebar-resize-handle:hover::after,
-.session-ai-sidebar-resize-handle:focus-visible::after,
-:global(body.session-ai-sidebar-resizing) .session-ai-sidebar-resize-handle::after {
-  background: color-mix(in srgb, var(--line-strong) 72%, var(--brand-accent));
-  box-shadow: 0 0 0 1px color-mix(in srgb, var(--line-strong) 42%, transparent);
-  opacity: 1;
+.session-ai-sidebar-resize-handle::before {
+  position: absolute;
+  inset-block: 0;
+  left: 50%;
+  z-index: 1;
+  width: 2px;
+  margin-left: -1px;
+  background: linear-gradient(
+    to bottom,
+    transparent 0,
+    color-mix(in srgb, var(--line-strong) 82%, var(--brand-accent)) 120px,
+    color-mix(in srgb, var(--line-strong) 82%, var(--brand-accent)) calc(100% - 120px),
+    transparent 100%
+  );
+  content: "";
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 160ms ease;
+}
+
+.session-ai-sidebar-resize-handle:hover::before,
+.session-ai-sidebar-resize-handle:focus-visible::before,
+:global(body.session-ai-sidebar-resizing) .session-ai-sidebar-resize-handle::before {
+  opacity: 0.9;
 }
 
 .session-ai-sidebar-resize-handle:focus-visible {
@@ -2501,9 +2522,27 @@
 }
 
 .session-ai-compose:not(.session-ai-new-composer) {
-  --ai-composer-bg: var(--ai-session-composer-bg, transparent);
+  --ai-composer-bg: var(--ai-session-composer-idle-bg);
+  border-color: var(--line-subtle);
   -webkit-backdrop-filter: var(--ai-session-composer-backdrop-filter, blur(16px));
   backdrop-filter: var(--ai-session-composer-backdrop-filter, blur(16px));
+}
+
+@media (hover: hover) {
+  .session-ai-compose:not(.session-ai-new-composer, [aria-busy="true"]):hover {
+    --ai-composer-bg: var(--ai-session-composer-bg);
+  }
+}
+
+.session-ai-compose:not(.session-ai-new-composer):has(.ai-session-composer__input:focus) {
+  --ai-composer-bg: var(--ai-session-composer-bg);
+  border-color: var(--ai-composer-border);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .session-ai-compose:not(.session-ai-new-composer) {
+    transition: background-color 140ms ease, border-color 140ms ease;
+  }
 }
 
 .session-ai-compose :deep(.ai-session-composer-input) {

@@ -21,18 +21,10 @@
 <script setup lang="ts">
 import type { InstanceBoardItem } from "../../../api/types";
 import { ContextMenuContent } from "../../../components/ui/context-menu";
-import type { InstanceAction } from "../useInstanceActions";
 import InstanceActionMenuItems from "../instance-list/InstanceActionMenuItems.vue";
-import type { InstanceContextMenuCommand } from "./instanceContextMenu";
+import type { InstanceActionMenuState, InstanceContextMenuCommand } from "./instanceContextMenu";
 
-defineProps<{
-  activeActionLabel: (instance: InstanceBoardItem, action: InstanceAction, idleLabel: string) => string;
-  aiSessionCount: (instance: InstanceBoardItem) => number;
-  canExportConfig: (instance: InstanceBoardItem) => boolean;
-  instance: InstanceBoardItem;
-  isClosingAllSessions: (instance: InstanceBoardItem) => boolean;
-  isInstanceActionBusy: (instance: InstanceBoardItem) => boolean;
-}>();
+defineProps<InstanceActionMenuState & { instance: InstanceBoardItem }>();
 
 const emit = defineEmits<{
   command: [command: InstanceContextMenuCommand];

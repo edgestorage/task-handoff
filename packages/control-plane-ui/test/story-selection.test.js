@@ -37,7 +37,11 @@ test("the workbench owns Story selection across StoryView remounts", () => {
 
 test("StoryView restores stable selections from current authoritative data", () => {
   assert.match(storyView, /function resolveSelection\(selection: StorySelection \| undefined\): Resource \| undefined/);
-  assert.match(storyView, /const restored = resolveSelection\(props\.selection\);[\s\S]*if \(restored\) selectedResource\.value = restored;/);
+  assert.match(storyView, /const restored = resolveSelection\(props\.selection\);\s*if \(restored\) restoreStorySelection\(restored\);/);
+  const restore = functionSource(storyView, "function restoreStorySelection(");
+  assert.match(restore, /selectedResource\.value = resource;/);
+  assert.match(restore, /if \(resource\.story\.archivedAt\) \{\s*archiveRevealed\.value = true;/);
+  assert.doesNotMatch(restore, /archivePreference\.value =/);
   assert.match(storyView, /watch\(selectedResource, \(resource\) => \{[\s\S]*emit\("update:selection", selection\);/);
   assert.doesNotMatch(storyView, /emit\("update:selection", resource\)/);
 });

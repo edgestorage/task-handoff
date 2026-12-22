@@ -67,7 +67,7 @@ test("main window compact mode changes only the shell, not standalone identity",
 });
 
 test("main window compact mode reuses titlebar tabs without standalone-only actions", () => {
-  assert.match(workbench, /:show-window-minimize="mainWindowCompactMode"[\s\S]*?:show-window-maximize="mainWindowCompactMode"/);
+  assert.match(workbench, /:show-window-minimize="showCustomWindowControls"[\s\S]*?:show-window-maximize="showCustomWindowControls"/);
   assert.match(titlebar, /v-if="showWindowMinimize"[^>]*@click\.stop="\$emit\('windowAction', 'minimize'\)"/);
   assert.match(titlebar, /v-if="showWindowMaximize"[^>]*@click\.stop="\$emit\('windowAction', 'toggle-maximize'\)"/);
   assert.match(workbench, /:session-toolbar-target="compactSessionToolbarTarget"/);

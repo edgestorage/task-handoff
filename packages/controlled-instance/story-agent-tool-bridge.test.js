@@ -280,6 +280,12 @@ test("Codex MCP bridge uses trusted request metadata to resolve an existing AI S
     assert.match(triggerCalls[1].clientRequestId, /^agent_tool_[a-f0-9]{64}$/);
     assert.equal(triggerCalls[1].clientRequestId, triggerCalls[2].clientRequestId);
     const triggerTool = listed.tools.find((tool) => tool.name === "set_session_trigger");
+    for (const guidance of [client.getInstructions(), triggerTool.description]) {
+      assert.match(guidance, /in the background even after the current turn ends/);
+      assert.match(guidance, /Continue independent work in parallel, or end the turn if nothing else needs attention/);
+      assert.match(guidance, /new turn in the same session without another message from the user/);
+      assert.match(guidance, /set policy\.whenBusy to queue; the default skip drops busy events/);
+    }
     assert.equal("target" in triggerTool.inputSchema.properties, false);
     assert.ok(triggerTool.inputSchema.properties.sessionTriggerId);
     assert.equal("providerSessionId" in triggerTool.inputSchema.properties, false);

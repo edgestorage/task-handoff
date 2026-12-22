@@ -490,7 +490,7 @@ test("existing-session attachment drafts follow the selected session independent
 test("new-session folder picker keeps actions visible while long folder lists scroll", () => {
   assert.match(panel, /<DropdownMenuContent class="session-ai-project-menu session-ai-project-picker-menu(?: session-ai-project-picker-menu--scroll-only)?"[^>]*:collision-padding="12"/);
   assert.match(styles, /:global\(\.session-ai-project-menu > \[role="separator"\]\) \{\s*margin-block: 2px;\s*\}/);
-  assert.match(panel, /<ScrollArea type="auto" :horizontal="false" class="session-ai-project-list">[\s\S]*?newSessionFolderGroups[\s\S]*?<\/ScrollArea>\s*<template v-if="instance\.source\.type === 'local-folder'">[\s\S]*?<DropdownMenuSeparator \/>[\s\S]*?openNewProject/);
+  assert.match(panel, /<ScrollArea type="auto" :horizontal="false" class="session-ai-project-list">[\s\S]*?newSessionFolderGroups[\s\S]*?<\/ScrollArea>\s*<template v-if="!isManagedWorkspace\(instance\) && instance\.source\.type === 'local-folder'">[\s\S]*?<DropdownMenuSeparator \/>[\s\S]*?openNewProject/);
   assert.match(styles, /:global\(\.session-ai-project-picker-menu\)\s*\{[^}]*--reka-dropdown-menu-content-available-height[^}]*grid-template-rows: auto minmax\(0, 1fr\) auto auto;[^}]*overflow: hidden;/s);
   assert.match(panel, /class="session-ai-project-menu session-ai-project-picker-menu session-ai-project-picker-menu--scroll-only"/);
   assert.match(styles, /:global\(\.session-ai-project-picker-menu--scroll-only\)\s*\{[^}]*grid-template-rows: auto minmax\(0, 1fr\);/s);

@@ -40,6 +40,7 @@ type BrowserCdpBridgeOptions = {
   relay: BrowserControlRelayRegistry;
   httpEndpoint: string;
   sessionExists: (sessionRef: string) => boolean;
+  sessionControlPlaneId?: (sessionRef: string) => string | undefined;
   creationWaitMs?: number;
 };
 
@@ -361,7 +362,7 @@ async function detachWithTimeout(promise: Promise<unknown>) {
 }
 
 export function registerBrowserCdpBridgeRoutes(options: BrowserCdpBridgeOptions) {
-  const { app, service, relay, httpEndpoint, sessionExists } = options;
+  const { app, service, relay, httpEndpoint, sessionExists, sessionControlPlaneId } = options;
   const creationWaitMs = options.creationWaitMs ?? EMBEDDED_BROWSER_CREATION_WAIT_MS;
   const browserConnections = new Set<BrowserConnection>();
   const defaultExecutionContexts = new Map<string, Map<string, unknown>>();
@@ -997,8 +998,10 @@ export function registerBrowserCdpBridgeRoutes(options: BrowserCdpBridgeOptions)
         respond(cdpErrorValue(id, -32000, "Only http, https, and about:blank browser URLs are supported.", "BROWSER_OPERATION_UNSUPPORTED"));
         return;
       }
+      const requesterControlPlaneId = sessionControlPlaneId?.(connection.sessionRef);
       const creation = service.requestCreation(connection.sessionRef, params.url, undefined, {
         ...(params.browserContextId ? { browserContextId: params.browserContextId } : {}),
+        ...(requesterControlPlaneId?.trim() ? { requesterControlPlaneId } : {}),
       });
       const settled = await service.waitForCreation(connection.sessionRef, creation.creationRef, creationWaitMs);
       if (settled.state === "ready" && settled.tabRef) {
@@ -1239,7 +1242,10 @@ export function registerBrowserCdpBridgeRoutes(options: BrowserCdpBridgeOptions)
       return cdpError(reply, 400, "BROWSER_OPERATION_UNSUPPORTED", "Only http, https, and about:blank browser URLs are supported.");
     }
     try {
-      const requested = service.requestCreation(auth.sessionRef, url);
+      const requesterControlPlaneId = sessionControlPlaneId?.(auth.sessionRef);
+      const requested = service.requestCreation(auth.sessionRef, url, undefined, requesterControlPlaneId?.trim()
+        ? { requesterControlPlaneId }
+        : {});
       const creation = await service.waitForCreation(auth.sessionRef, requested.creationRef, creationWaitMs);
       if (creation.state === "ready") {
         const page = creation.tabRef ? service.page(creation.tabRef) : undefined;

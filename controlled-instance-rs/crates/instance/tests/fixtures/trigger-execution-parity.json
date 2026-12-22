@@ -352,6 +352,45 @@
         ],
         "events": [
           {
+            "type": "trigger.session.changed",
+            "sessionId": "ses_target",
+            "sessionTriggerId": "trigger_1",
+            "change": "updated",
+            "state": "active",
+            "lifecycle": "temporary",
+            "sessionActive": true,
+            "maxRuns": 2,
+            "runsAccepted": 0,
+            "hasTemplate": false,
+            "sourceRef": null
+          },
+          {
+            "type": "trigger.session.changed",
+            "sessionId": "ses_target",
+            "sessionTriggerId": "trigger_1",
+            "change": "updated",
+            "state": "active",
+            "lifecycle": "temporary",
+            "sessionActive": true,
+            "maxRuns": 2,
+            "runsAccepted": 0,
+            "hasTemplate": false,
+            "sourceRef": null
+          },
+          {
+            "type": "trigger.session.changed",
+            "sessionId": "ses_target",
+            "sessionTriggerId": "trigger_1",
+            "change": "updated",
+            "state": "active",
+            "lifecycle": "temporary",
+            "sessionActive": true,
+            "maxRuns": 2,
+            "runsAccepted": 0,
+            "hasTemplate": false,
+            "sourceRef": null
+          },
+          {
             "type": "trigger.run.changed",
             "sessionId": "ses_target",
             "sessionTriggerId": "trigger_1",
@@ -936,6 +975,19 @@
             "sessionActive": true,
             "maxRuns": 5,
             "runsAccepted": 0,
+            "hasTemplate": false,
+            "sourceRef": null
+          },
+          {
+            "type": "trigger.session.changed",
+            "sessionId": "ses_target",
+            "sessionTriggerId": "trigger_1",
+            "change": "updated",
+            "state": "active",
+            "lifecycle": "temporary",
+            "sessionActive": true,
+            "maxRuns": 5,
+            "runsAccepted": 1,
             "hasTemplate": false,
             "sourceRef": null
           },
@@ -1559,6 +1611,32 @@
           }
         ],
         "events": [
+          {
+            "type": "trigger.session.changed",
+            "sessionId": "ses_target",
+            "sessionTriggerId": "trigger_1",
+            "change": "updated",
+            "state": "active",
+            "lifecycle": "temporary",
+            "sessionActive": true,
+            "maxRuns": null,
+            "runsAccepted": 0,
+            "hasTemplate": false,
+            "sourceRef": null
+          },
+          {
+            "type": "trigger.session.changed",
+            "sessionId": "ses_target",
+            "sessionTriggerId": "trigger_1",
+            "change": "updated",
+            "state": "active",
+            "lifecycle": "temporary",
+            "sessionActive": true,
+            "maxRuns": null,
+            "runsAccepted": 0,
+            "hasTemplate": false,
+            "sourceRef": null
+          },
           {
             "type": "trigger.session.changed",
             "sessionId": "ses_target",

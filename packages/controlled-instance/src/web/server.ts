@@ -1327,6 +1327,7 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
     relay: browserControlRelay,
     httpEndpoint: browserCdpHttpEndpoint,
     sessionExists: (sessionRef) => Boolean(aiSessions.get(sessionRef)),
+    sessionControlPlaneId: (sessionRef) => aiSessions.get(sessionRef)?.lastMessageControlPlaneId,
   });
   registerThctlInstanceConnectionRoutes({
     app,
@@ -1783,7 +1784,7 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
     },
     capability: {
       agent: "opencode",
-      actions: { create: true, send: true, queue: true, steer: false, interrupt: true, archive: true, delete: true, fork: true, rename: true, approvalDecisions: ["allow", "deny"] },
+      actions: { create: true, send: true, queue: true, steer: true, interrupt: true, archive: true, delete: true, fork: true, rename: true, approvalDecisions: ["allow", "deny"] },
       permissionModes: ["ask", "auto-review", "full-access"],
       timeline: { sessionRead: true, turnRead: true, liveItems: true },
       modelSelection: {

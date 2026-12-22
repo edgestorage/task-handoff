@@ -29,7 +29,7 @@ test("context menu click helper forwards the click point as a contextmenu event"
   }
 });
 
-test("clicking a context menu trigger opens the same menu as right click", async (context) => {
+test("clicking a button inside a row opens the same menu as right clicking the row", async (context) => {
   const { window } = new JSDOM('<main id="app"></main>', { pretendToBeVisual: true, url: "https://panel.example/" });
   for (const key of ["window", "document", "Document", "ShadowRoot", "Node", "NodeFilter", "Element", "HTMLElement", "HTMLInputElement", "HTMLTextAreaElement", "HTMLButtonElement", "SVGElement", "MutationObserver", "CustomEvent", "Event", "MouseEvent", "KeyboardEvent", "Storage", "StorageEvent"]) {
     globalThis[key] = window[key];
@@ -45,7 +45,7 @@ test("clicking a context menu trigger opens the same menu as right click", async
     setup: () => () => vue.h(reka.ContextMenuRoot, null, {
       default: () => [
         vue.h(reka.ContextMenuTrigger, { asChild: true }, {
-          default: () => vue.h("button", { type: "button", onClick: openContextMenuOnClick }, "Target"),
+          default: () => vue.h("article", [vue.h("button", { type: "button", onClick: openContextMenuOnClick }, "Target")]),
         }),
         vue.h(reka.ContextMenuContent, null, {
           default: () => vue.h(reka.ContextMenuItem, { onSelect: () => selected.push("copy") }, { default: () => "Copy" }),
@@ -71,9 +71,16 @@ test("clicking a context menu trigger opens the same menu as right click", async
   assert.deepEqual(selected, ["copy"]);
   assert.equal(document.querySelector('[role="menu"]'), null);
 
-  button.dispatchEvent(new window.MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2, clientX: 42, clientY: 64 }));
+  document.querySelector("article").dispatchEvent(new window.MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2, clientX: 42, clientY: 64 }));
   await settle();
   menu = document.querySelector('[role="menu"]');
   assert.ok(menu);
   assert.equal(menu.textContent?.trim(), "Copy");
+
+  menu.querySelector('[role="menuitem"]').click();
+  await settle();
+  button.focus();
+  button.click();
+  await settle();
+  assert.equal(document.querySelector('[role="menu"]')?.textContent?.trim(), "Copy");
 });

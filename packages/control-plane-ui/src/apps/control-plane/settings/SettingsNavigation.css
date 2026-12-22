@@ -25,6 +25,8 @@
 }
 
 .settings-nav-group :deep(button) {
+  --settings-nav-foreground: var(--text-muted);
+
   position: relative;
   display: flex;
   align-items: center;
@@ -35,7 +37,7 @@
   min-height: 34px;
   border-radius: 7px;
   padding: 7px 10px;
-  color: var(--text);
+  color: var(--settings-nav-foreground);
   font-size: 13px;
   font-weight: 500;
   line-height: 20px;
@@ -54,22 +56,20 @@
   flex: none;
   width: 16px;
   height: 16px;
-  color: var(--text-muted);
+  color: var(--settings-nav-foreground);
 }
 
 .settings-nav-group :deep(button:hover) {
+  --settings-nav-foreground: var(--text-strong);
+
   background: var(--surface-hover);
-  color: var(--text-strong);
 }
 
 .settings-nav-group :deep(button:is([data-state="active"], [aria-current="page"])) {
-  background: var(--brand-accent-soft);
-  color: var(--text-strong);
-  box-shadow: none;
-}
+  --settings-nav-foreground: var(--text-strong);
 
-.settings-nav-group :deep(button:is([data-state="active"], [aria-current="page"]) svg) {
-  color: var(--text-strong);
+  background: var(--brand-accent-soft);
+  box-shadow: none;
 }
 
 .settings-nav-group :deep(button:is([data-state="active"], [aria-current="page"]))::before {

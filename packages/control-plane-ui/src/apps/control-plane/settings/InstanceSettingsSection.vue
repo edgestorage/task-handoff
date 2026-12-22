@@ -53,26 +53,45 @@
           <Button v-else size="sm" @click="emit('newInstance')"><Plus :size="14" aria-hidden="true" />{{ t("instances.list.new") }}</Button>
         </div>
         <div v-else class="instance-directory-list">
-          <article v-for="instance in filteredInstances" :key="instance.id" class="instance-directory-row">
-            <div class="instance-directory-identity">
-              <strong>{{ instance.name }}</strong>
-              <code :title="instance.id">{{ instance.id }}</code>
-              <span v-if="instance.project?.name || instance.image?.name || instance.imageSnapshot?.name" class="instance-directory-environment">
-                {{ [instance.project?.name, instance.image?.name || instance.imageSnapshot?.name].filter(Boolean).join(' · ') }}
-              </span>
-            </div>
-            <div class="instance-directory-location">
-              <span :title="nodeName(instance)"><Server :size="14" aria-hidden="true" /><span>{{ nodeName(instance) }}</span></span>
-              <span v-if="instance.runtime" :title="runtimeDisplayName(instance.runtime, t)"><Box :size="14" aria-hidden="true" /><span>{{ translateStatus(runtimeTypeKeys, instance.runtime.type, t) }} · {{ runtimeDisplayName(instance.runtime, t) }}</span></span>
-            </div>
-            <div class="instance-directory-actions">
-              <Badge :variant="instance.connectionStatus === 'online' && instance.node?.connectionEnabled !== false ? 'default' : 'secondary'">{{ instanceStatusBadgeLabel(instance, t) }}</Badge>
-              <Button variant="outline" size="sm" :aria-label="t('settings.nodeDetail.instanceSettings', { name: instance.name })" @click="emit('openInstanceSettings', instance.id)">
-                <Settings :size="14" aria-hidden="true" />
-                <span>{{ t("settings.nodeDetail.settings") }}</span>
-              </Button>
-            </div>
-          </article>
+          <ContextMenu v-for="instance in filteredInstances" :key="instance.id">
+            <ContextMenuTrigger as-child>
+              <article class="instance-directory-row">
+                <div class="instance-directory-identity">
+                  <strong>{{ instance.name }}</strong>
+                  <code :title="instance.id">{{ instance.id }}</code>
+                  <span v-if="instance.project?.name || instance.image?.name || instance.imageSnapshot?.name" class="instance-directory-environment">
+                    {{ [instance.project?.name, instance.image?.name || instance.imageSnapshot?.name].filter(Boolean).join(' · ') }}
+                  </span>
+                </div>
+                <div class="instance-directory-location">
+                  <span :title="nodeName(instance)"><Server :size="14" aria-hidden="true" /><span>{{ nodeName(instance) }}</span></span>
+                  <span v-if="instance.runtime" :title="runtimeDisplayName(instance.runtime, t)"><Box :size="14" aria-hidden="true" /><span>{{ translateStatus(runtimeTypeKeys, instance.runtime.type, t) }} · {{ runtimeDisplayName(instance.runtime, t) }}</span></span>
+                </div>
+                <div class="instance-directory-actions">
+                  <Badge :variant="instance.connectionStatus === 'online' && instance.node?.connectionEnabled !== false ? 'default' : 'secondary'">{{ instanceStatusBadgeLabel(instance, t) }}</Badge>
+                  <Button variant="outline" size="sm" :aria-label="t('settings.nodeDetail.instanceSettings', { name: instance.name })" @click="emit('openInstanceSettings', instance.id)">
+                    <Settings :size="14" aria-hidden="true" />
+                    <span>{{ t("settings.nodeDetail.settings") }}</span>
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    aria-haspopup="menu"
+                    :aria-label="t('instances.list.openControls', { name: instance.name })"
+                    :title="t('instances.list.openControls', { name: instance.name })"
+                    @click="openContextMenuOnClick"
+                  >
+                    <MoreHorizontal :size="16" aria-hidden="true" />
+                  </Button>
+                </div>
+              </article>
+            </ContextMenuTrigger>
+            <InstanceActionMenuContent
+              v-bind="instanceActionMenu"
+              :instance="instance"
+              @command="(command) => emit('instanceContextMenuCommand', { command, instance })"
+            />
+          </ContextMenu>
         </div>
       </section>
     </div>
@@ -81,27 +100,36 @@
 
 <script setup lang="ts">
 import { useI18n } from "vue-i18n";
-import { AlertTriangle, Box, Boxes, Plus, Search, Server, Settings } from "@lucide/vue";
+import { AlertTriangle, Box, Boxes, MoreHorizontal, Plus, Search, Server, Settings } from "@lucide/vue";
 import type { InstanceBoardItem, Node } from "../../../api/types";
 import { Badge } from "../../../components/ui/badge";
 import { Button } from "../../../components/ui/button";
+import { ContextMenu, ContextMenuTrigger, openContextMenuOnClick } from "../../../components/ui/context-menu";
 import { ScrollArea } from "../../../components/ui/scroll-area";
 import { instanceStatusKeys, runtimeTypeKeys, translateStatus } from "../../../i18n/status";
 import { instanceStatusBadgeLabel } from "../useInstanceStatus";
 import ControlPlaneInput from "../shared/ControlPlaneInput.vue";
 import ControlPlaneSelect from "../shared/ControlPlaneSelect.vue";
 import ControlPlaneSelectItem from "../shared/ControlPlaneSelectItem.vue";
+import InstanceActionMenuContent from "../shared/InstanceActionMenuContent.vue";
+import type { InstanceActionMenuState, InstanceContextMenuCommandEvent } from "../shared/instanceContextMenu";
 import { runtimeDisplayName } from "../shared/runtimeDisplay";
 import { useInstanceSettingsDirectory } from "./useInstanceSettingsDirectory";
 
 const props = defineProps<{
   instances: InstanceBoardItem[];
+  instanceActionMenu: InstanceActionMenuState;
   nodes: Node[];
   loading?: boolean;
   errorMessage?: string;
   unavailableNodes?: string[];
 }>();
-const emit = defineEmits<{ newInstance: []; openInstanceSettings: [instanceId: string]; retry: [] }>();
+const emit = defineEmits<{
+  instanceContextMenuCommand: [event: InstanceContextMenuCommandEvent];
+  newInstance: [];
+  openInstanceSettings: [instanceId: string];
+  retry: [];
+}>();
 const { t } = useI18n();
 const { search, nodeId, status, runtimeType, nodeName, nodeOptions, statusOptions, runtimeOptions, hasActiveFilters, filteredInstances, clearFilters } = useInstanceSettingsDirectory(() => props.instances, () => props.nodes, t);
 </script>

@@ -350,7 +350,7 @@
 
             <div v-if="storageAvailable" class="node-detail-section">
               <div class="section-head has-actions">
-                <span>{{ t('settings.nodeDetail.retainedStorage') }}</span>
+                <span>{{ t("settings.nodeDetail.retainedStorage") }}</span>
                 <Button variant="outline" size="sm" :disabled="storageBusy" @click="loadStorage">
                   <RefreshCw :size="14" />{{ t(storageBusy ? 'settings.nodeDetail.checking' : 'settings.nodeDetail.loadStorage') }}
                 </Button>

@@ -620,10 +620,17 @@ async fn json_new(
             "Only http, https, and about:blank browser URLs are supported.",
         );
     }
-    let creation = match state
-        .browser_control
-        .request_creation(&auth.session_ref, &url, None)
-    {
+    let requester_control_plane_id = state
+        .ai_sessions
+        .get(&auth.session_ref)
+        .and_then(|session| session.last_message_control_plane_id);
+    let creation = match state.browser_control.request_creation_with_context(
+        &auth.session_ref,
+        &url,
+        None,
+        None,
+        requester_control_plane_id.as_deref(),
+    ) {
         Ok(creation) => creation,
         Err(error) => return browser_error(error),
     };
@@ -1834,11 +1841,16 @@ async fn dispatch_browser_target_command(
                     Vec::new(),
                 );
             }
+            let requester_control_plane_id = state
+                .ai_sessions
+                .get(&connection.session_ref)
+                .and_then(|session| session.last_message_control_plane_id);
             let creation = match state.browser_control.request_creation_with_context(
                 &connection.session_ref,
                 &params.url,
                 None,
                 params.browser_context_id.as_deref(),
+                requester_control_plane_id.as_deref(),
             ) {
                 Ok(creation) => creation,
                 Err(error) => return (browser_error_value(id.clone(), &error), Vec::new()),

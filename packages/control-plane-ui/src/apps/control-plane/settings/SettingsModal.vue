@@ -122,10 +122,12 @@
       <InstanceSettingsSection
         v-else-if="settingsSection === 'instances'"
         :instances="instances"
+        :instance-action-menu="instanceActionMenu"
         :nodes="nodes.data.value || []"
         :loading="board.isLoading.value"
         :error-message="board.error.value ? errorText(board.error.value) : ''"
         :unavailable-nodes="instanceDirectoryUnavailableNodes"
+        @instance-context-menu-command="emit('instanceContextMenuCommand', $event)"
         @new-instance="emit('newInstance')"
         @retry="board.refetch()"
         @open-instance-settings="(instanceId) => emit('openInstanceSettings', instanceId)"
@@ -535,6 +537,7 @@ import ControlPlaneSelectItem from "../shared/ControlPlaneSelectItem.vue";
 import ControlPlaneTriggersView from "../triggers/ControlPlaneTriggersView.vue";
 import { modelSupportsApp } from "../instance-settings/instanceSettingsState";
 import { isNodeConnectionEnabled } from "../nodeConnectionActions";
+import type { InstanceActionMenuState, InstanceContextMenuCommandEvent } from "../shared/instanceContextMenu";
 import BasicSettingsSection from "./AppearanceSettingsSection.vue";
 import ChatBridgeSettingsSection from "./ChatBridgeSettingsSection.vue";
 import MobileSessionsSettingsSection from "./MobileSessionsSettingsSection.vue";
@@ -596,6 +599,7 @@ const props = withDefaults(defineProps<{
   headerDensity?: HeaderDensity;
   mainWindowStyleEditable?: boolean;
   instances: InstanceBoardItem[];
+  instanceActionMenu: InstanceActionMenuState;
   nodeJoinedEvent?: NodeJoinedEvent;
 }>(), {
   headerDensity: "normal",
@@ -604,6 +608,7 @@ const props = withDefaults(defineProps<{
 
 const emit = defineEmits<{
   "open-update-center": [event: Event, targetId?: string];
+  instanceContextMenuCommand: [event: InstanceContextMenuCommandEvent];
   newInstance: [];
   openInstanceSettings: [instanceId: string, section?: "general" | "ai" | "browser" | "codex" | "models" | "git-credentials" | "remote-desktop" | "apps" | "th-mini-apps"];
   "section-change": [section: SettingsSection];
@@ -2176,7 +2181,6 @@ function errorText(error: unknown) {
 :global(.node-add-menu .node-add-menu-item) {
   align-items: flex-start;
   min-height: 50px;
-  gap: 10px;
   padding: 8px 10px;
 }
 

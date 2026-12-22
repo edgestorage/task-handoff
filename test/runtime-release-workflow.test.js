@@ -148,8 +148,11 @@ test("runtime release publishes the Node Agent image, Helm Chart, and Control Pl
   assert.match(workflow, /docker\/setup-buildx-action@v3/);
   assert.match(workflow, /azure\/setup-helm@v4/);
   assert.match(workflow, /TASK_HANDOFF_NODE_BASE_IMAGE:.*node:24-bookworm-slim@sha256:[a-f0-9]{64}/);
-  assert.match(workflow, /TASK_HANDOFF_NODE_AGENT_IMAGE_REPOSITORY:.*format\('ghcr\.io\/\{0\}\/task-handoff-node-agent', toLower\(github\.repository_owner\)\)/);
-  assert.match(workflow, /TASK_HANDOFF_CHART_OCI_REPOSITORY:.*format\('oci:\/\/ghcr\.io\/\{0\}\/charts', toLower\(github\.repository_owner\)\)/);
+  assert.doesNotMatch(workflow, /toLower\(/);
+  assert.match(workflow, /name: Resolve registry repositories/);
+  assert.match(workflow, /\| tr '\[:upper:\]' '\[:lower:\]'/);
+  assert.match(workflow, /TASK_HANDOFF_NODE_AGENT_IMAGE_REPOSITORY=\$\{CONFIGURED_IMAGE_REPOSITORY:-ghcr\.io\/\$owner\/task-handoff-node-agent\}/);
+  assert.match(workflow, /TASK_HANDOFF_CHART_OCI_REPOSITORY=\$\{CONFIGURED_CHART_REPOSITORY:-oci:\/\/ghcr\.io\/\$owner\/charts\}/);
   assert.match(workflow, /scripts\/build-node-agent-image\.sh --push/);
   assert.match(workflow, /docker buildx imagetools inspect "\$TASK_HANDOFF_NODE_AGENT_IMAGE" --format '\{\{\.Manifest\.Digest\}\}'/);
   assert.match(workflow, /scripts\/publish-node-agent-chart\.sh --push/);
