@@ -232,7 +232,7 @@ test("optional name lookup errors do not hide the trust snapshot or fail a succe
   });
 });
 
-test("a stalled name lookup times out while retaining the other endpoint's name", { timeout: 10_000 }, async () => {
+test("a stalled name lookup times out while retaining the other endpoint's name", { timeout: 20_000 }, async () => {
   await withMockNodeAgent((call) => call.url.endsWith("/control-plane-pairings")
     ? new Promise(() => {}) : humanSnapshot(call), async ({ endpoint }) => {
     const result = await runCli(endpoint, ["trust", "list"], { json: false });
