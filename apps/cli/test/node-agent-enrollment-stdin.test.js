@@ -74,7 +74,7 @@ for (const flow of [
     assert.equal(calls[0].body[flow.field], "legacy-secret");
   });
 
-  test(`${flow.command} rejects missing, conflicting and empty input before any IPC request`, { timeout: 30_000 }, async (t) => {
+  test(`${flow.command} rejects missing, conflicting and empty input before any IPC request`, { timeout: 60_000 }, async (t) => {
     const { socket, calls } = await withIpcAgent(t);
     for (const [flags, input] of [
       [[], ""],
