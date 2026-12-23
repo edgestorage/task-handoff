@@ -95,7 +95,7 @@
     "afterPack": "apps/desktop-shell/scripts/after-pack.cjs",
     "asar": true,
     "asarUnpack": [
-      "bin/**/*",
+      "node_modules/node-pty/**/*",
       "docker/entrypoint.sh",
       "docker/git-provision.sh",
       "docker/instance-launcher.sh",
@@ -106,10 +106,7 @@
       "docker/runtime-installer.mjs",
       "builtin-projects/**/*",
       "packages/node-agent/assistant-profile/**/*",
-      "dist/**/*",
-      "packages/control-plane-ui/dist/**/*",
-      "release/runtime-artifacts/**/*",
-      "node_modules/**/*"
+      "release/runtime-artifacts/**/*"
     ],
     "directories": {
       "output": "release"

@@ -1,5 +1,5 @@
-import { launcherDetection } from "./shared";
-import type { ManagedAppProvider } from "./types";
+import { launcherDetection } from "./shared.ts";
+import type { ManagedAppProvider } from "./types.ts";
 
 /**
  * Every currently supported ACP Agent is published as a Node CLI whose `bin`
@@ -26,7 +26,7 @@ export const managedAcpAppProviders: ManagedAppProvider[] = managedAcpAgents.map
     distribution: {
       recipes: [{
         type: "node-package",
-        platforms: ["linux", "darwin"],
+        platforms: ["linux", "darwin", "win32"],
         arches: ["x64", "arm64"],
         installer: "npm",
         packages: [agent.packageName],

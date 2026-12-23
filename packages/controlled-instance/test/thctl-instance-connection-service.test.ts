@@ -30,7 +30,7 @@ function fakeSocket(): ThctlConnectionChannelSocket & { closed: Array<{ code?: n
   };
 }
 
-test("pending requests stay visible per Control Plane and approval does not consume another panel", () => {
+test("the first decision resolves the instance invitation for every Control Plane", () => {
   const { instance } = service();
   const request = instance.requestConnection("session_x");
 
@@ -44,18 +44,42 @@ test("pending requests stay visible per Control Plane and approval does not cons
   });
   assert.equal(approved.requestRevision, 1);
 
-  assert.equal(instance.snapshotFor("cp_a").pendingRequests.length, 0, "A already decided");
-  assert.equal(instance.snapshotFor("cp_b").pendingRequests.length, 1, "B still has its own chance");
+  assert.equal(instance.snapshotFor("cp_a").pendingRequests.length, 0);
+  assert.equal(instance.snapshotFor("cp_b").pendingRequests.length, 0, "A's approval consumed the invitation for B");
   assert.deepEqual(instance.snapshotFor("cp_b").connections.map((entry) => entry.controlPlaneId), ["cp_a"]);
+  assert.equal(instance.requestOutcome(request.requestRef)?.state, "decided");
+  assert.throws(
+    () => instance.decide("cp_b", "Bravo", request.requestRef, {
+      decision: "approve",
+      expectedGeneration: instance.generation,
+      expectedRequestRevision: 1,
+    }),
+    (error: unknown) => error instanceof ThctlInstanceConnectionError && error.code === "THCTL_CONNECTION_REQUEST_STALE",
+  );
+});
 
-  const denied = instance.decide("cp_b", "Bravo", request.requestRef, {
+test("a denial resolves the invitation for every Control Plane without authorizing the caller", () => {
+  const { instance } = service();
+  const request = instance.requestConnection("session_x");
+
+  instance.decide("cp_a", "Alpha", request.requestRef, {
     decision: "deny",
     expectedGeneration: instance.generation,
-    expectedRequestRevision: 1,
+    expectedRequestRevision: 0,
   });
-  assert.equal(denied.decision, "deny");
+
+  assert.equal(instance.snapshotFor("cp_a").pendingRequests.length, 0);
   assert.equal(instance.snapshotFor("cp_b").pendingRequests.length, 0);
-  assert.equal(instance.snapshotFor("cp_b").connections.length, 1);
+  assert.equal(instance.snapshotFor("cp_b").connections.length, 0);
+  assert.deepEqual(instance.requestOutcome(request.requestRef)?.decisions, [{ controlPlaneId: "cp_a", decision: "deny" }]);
+  assert.throws(
+    () => instance.decide("cp_b", "Bravo", request.requestRef, {
+      decision: "approve",
+      expectedGeneration: instance.generation,
+      expectedRequestRevision: 1,
+    }),
+    (error: unknown) => error instanceof ThctlInstanceConnectionError && error.code === "THCTL_CONNECTION_REQUEST_STALE",
+  );
 });
 
 test("the same request cannot be decided twice by one Control Plane and stale revisions fail", () => {
@@ -101,10 +125,9 @@ test("channel state is authoritative, revisioned, and independent per Control Pl
     expectedGeneration: instance.generation,
     expectedRequestRevision: 0,
   });
-  instance.decide("cp_b", "Bravo", request.requestRef, {
-    decision: "approve",
+  instance.connect("cp_b", "Bravo", {
     expectedGeneration: instance.generation,
-    expectedRequestRevision: 1,
+    displayName: "Bravo",
   });
 
   const socketA = fakeSocket();
@@ -124,13 +147,15 @@ test("channel state is authoritative, revisioned, and independent per Control Pl
 test("revocation is scoped to one Control Plane and invalidates only its channel", () => {
   const { instance } = service();
   const request = instance.requestConnection("session_x");
-  for (const [controlPlaneId, displayName] of [["cp_a", "Alpha"], ["cp_b", "Bravo"]]) {
-    instance.decide(controlPlaneId!, displayName!, request.requestRef, {
-      decision: "approve",
-      expectedGeneration: instance.generation,
-      expectedRequestRevision: controlPlaneId === "cp_a" ? 0 : 1,
-    });
-  }
+  instance.decide("cp_a", "Alpha", request.requestRef, {
+    decision: "approve",
+    expectedGeneration: instance.generation,
+    expectedRequestRevision: 0,
+  });
+  instance.connect("cp_b", "Bravo", {
+    expectedGeneration: instance.generation,
+    displayName: "Bravo",
+  });
   const socketA = fakeSocket();
   const socketB = fakeSocket();
   instance.attachChannel("cp_a", socketA);
@@ -193,7 +218,7 @@ test("AI Sessions share one instance invitation and waiters control cancellation
   assert.notEqual(instance.requestConnection("session_x").requestRef, first.requestRef);
 });
 
-test("active connect reuses an existing authorization and hides the invitation for that Control Plane", () => {
+test("active connect reuses an existing authorization and resolves the invitation for every Control Plane", () => {
   const { instance } = service();
   const invitation = instance.requestConnection("session_x");
   const first = instance.connect("cp_a", "Alpha", {
@@ -202,7 +227,8 @@ test("active connect reuses an existing authorization and hides the invitation f
   });
   assert.equal(first.authorizationRevision, 1);
   assert.equal(instance.snapshotFor("cp_a").pendingRequests.length, 0);
-  assert.equal(instance.snapshotFor("cp_b").pendingRequests[0]?.requestRef, invitation.requestRef);
+  assert.equal(instance.snapshotFor("cp_b").pendingRequests.length, 0, "connecting one Control Plane consumed the invitation");
+  assert.equal(instance.requestOutcome(invitation.requestRef)?.state, "decided");
 
   const repeated = instance.connect("cp_a", "Alpha", {
     expectedGeneration: instance.generation,
@@ -276,10 +302,9 @@ test("switching and revoking the default Control Plane advances the default revi
     expectedGeneration: instance.generation,
     expectedRequestRevision: 0,
   });
-  instance.decide("cp_b", "Bravo", request.requestRef, {
-    decision: "approve",
+  instance.connect("cp_b", "Bravo", {
     expectedGeneration: instance.generation,
-    expectedRequestRevision: 1,
+    displayName: "Bravo",
   });
   instance.setDefault("cp_a", { expectedGeneration: instance.generation, expectedDefaultRevision: 0 });
   const switched = instance.setDefault("cp_b", { expectedGeneration: instance.generation, expectedDefaultRevision: 1 });

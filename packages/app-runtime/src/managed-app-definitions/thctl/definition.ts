@@ -19,7 +19,7 @@ export function thctlDefinition(env: NodeJS.ProcessEnv): ManagedAppDefinition {
       recipes: [
         {
           type: "node-package",
-          platforms: ["linux", "darwin"],
+          platforms: ["linux", "darwin", "win32"],
           arches: ["x64", "arm64"],
           installer: "npm",
           packages: ["@task-handoff/thctl"],

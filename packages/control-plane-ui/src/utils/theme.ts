@@ -9,10 +9,14 @@ const THEME_STORAGE_KEY = "task-handoff.theme";
 const COLOR_THEME_STORAGE_KEY = "task-handoff.color-theme";
 const DEFAULT_THEME: ThemePreference = "system";
 const DEFAULT_COLOR_THEME: ColorTheme = "graphite";
+const selectedThemePreference = ref<ThemePreference>(DEFAULT_THEME);
 const appliedTheme = ref<ResolvedTheme>("dark");
 const appliedColorTheme = ref<ColorTheme>(DEFAULT_COLOR_THEME);
-let currentPreference: ThemePreference = DEFAULT_THEME;
 let themeSyncInitialized = false;
+
+export function useSelectedThemePreference() {
+  return readonly(selectedThemePreference);
+}
 
 // Renderers that bake colors into SVG/canvas must consume the same applied
 // preference as CSS, including changes received from another window.
@@ -68,11 +72,11 @@ export function getColorTheme(): ColorTheme {
 }
 
 export function applyThemePreference(theme: ThemePreference) {
-  currentPreference = theme;
   const resolvedTheme = resolveThemePreference(theme);
   document.documentElement.dataset.theme = resolvedTheme;
   document.documentElement.classList.toggle("dark", resolvedTheme === "dark");
   appliedTheme.value = resolvedTheme;
+  selectedThemePreference.value = theme;
   const desktopBridge = (window as Window & {
     taskHandoffDesktop?: { setWindowChromeTheme?: (theme: ThemePreference) => Promise<{ ok: boolean }> };
   }).taskHandoffDesktop;
@@ -127,7 +131,7 @@ export function initializeThemePreference() {
   });
   if (typeof window.matchMedia === "function") {
     window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => {
-      if (currentPreference === "system") applyThemePreference("system");
+      if (selectedThemePreference.value === "system") applyThemePreference("system");
     });
   }
 }

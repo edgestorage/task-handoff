@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
+import { packagedAssetCandidates } from "../packaged-assets.ts";
 
 // Single source of truth for the built-in project contract between the node
 // agent and every packaging path (desktop bundle, npm runtime package). Built-in
@@ -152,11 +153,7 @@ function builtinProjectError(code: string, message: string, details?: Record<str
 
 export function packagedBuiltinProjectsDir() {
   const moduleDir = import.meta.url ? path.dirname(fileURLToPath(import.meta.url)) : __dirname;
-  const candidates = [
-    path.resolve(moduleDir, "../../../../builtin-projects"),
-    path.resolve(moduleDir, "../builtin-projects"),
-    path.resolve(moduleDir, "../../builtin-projects"),
-  ];
+  const candidates = packagedAssetCandidates(moduleDir, "builtin-projects");
   // A candidate only counts as the shipped directory when it actually holds a
   // built-in project, so an unrelated directory that happens to sit at one of
   // the relative offsets of the in-repo layout can never shadow the packaged one.

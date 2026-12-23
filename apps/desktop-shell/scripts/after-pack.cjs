@@ -1,5 +1,6 @@
 const fs = require("node:fs");
 const path = require("node:path");
+const { getRawHeader } = require("@electron/asar");
 
 const NODE_PTY_HELPER_REWRITE = "helperPath = helperPath.replace('app.asar', 'app.asar.unpacked');";
 const NODE_PTY_HELPER_REWRITE_SAFE = "helperPath = helperPath.replace(/app\\.asar(?!\\.unpacked)/, 'app.asar.unpacked');";
@@ -27,16 +28,20 @@ function normalizeNodePtyRuntime(context) {
 }
 
 function validateDesktopServerRuntime(context) {
-  const runtimeRoot = path.join(resourcesDirectory(context), "app.asar.unpacked");
+  const { header } = getRawHeader(path.join(resourcesDirectory(context), "app.asar"));
   const requiredFiles = [
     "bin/task-handoff.js",
     "dist/cli.js",
     "dist/embedded-browser-control.js",
     "node_modules/fastify/package.json",
+    "packages/control-plane-ui/dist/index.html",
   ];
-  const missing = requiredFiles.filter((relativePath) => !fs.existsSync(path.join(runtimeRoot, relativePath)));
+  const missing = requiredFiles.filter((relativePath) => {
+    const entry = relativePath.split("/").reduce((parent, name) => parent?.files?.[name], header);
+    return !entry?.size || entry.unpacked;
+  });
   if (missing.length > 0) {
-    throw new Error(`Packaged desktop server runtime is incomplete: ${missing.join(", ")}`);
+    throw new Error(`Desktop app.asar is incomplete: ${missing.join(", ")}`);
   }
   const missingBootstrapAssets = missingDockerBootstrapAssets(context);
   if (missingBootstrapAssets.length > 0) {

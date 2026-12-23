@@ -72,7 +72,39 @@ fn node_artifact(platform: FinalComputerPlatform, arch: FinalComputerArch) -> Op
             name: "darwin-arm64",
             sha256: "8294b7aa9b03997481c06babf1e8b270c859358f27da57a11509afe537ac381d",
         }),
+        (FinalComputerPlatform::Win32, FinalComputerArch::X64) => Some(NodeArtifact {
+            name: "win-x64",
+            sha256: "57f71ab3652e797d84acddc79c81cc9ff1c6ddb2a1974cdb83f00fee9bff4c73",
+        }),
+        (FinalComputerPlatform::Win32, FinalComputerArch::Arm64) => Some(NodeArtifact {
+            name: "win-arm64",
+            sha256: "8502f4a50b458d4cc38ed8f2001556c2cd239d464920f74017926ccb1e1c157f",
+        }),
         _ => None,
+    }
+}
+
+fn node_archive_extension(platform: FinalComputerPlatform) -> &'static str {
+    if platform == FinalComputerPlatform::Win32 {
+        "zip"
+    } else {
+        "tar.gz"
+    }
+}
+
+fn node_runtime_layout(
+    root: &Path,
+    platform: FinalComputerPlatform,
+) -> (PathBuf, PathBuf, PathBuf) {
+    if platform == FinalComputerPlatform::Win32 {
+        (
+            root.join("node.exe"),
+            root.join("npm.cmd"),
+            root.to_path_buf(),
+        )
+    } else {
+        let bin_dir = root.join("bin");
+        (bin_dir.join("node"), bin_dir.join("npm"), bin_dir)
     }
 }
 
@@ -80,6 +112,7 @@ fn platform_node_name(platform: FinalComputerPlatform) -> Option<&'static str> {
     match platform {
         FinalComputerPlatform::Linux => Some("linux"),
         FinalComputerPlatform::Darwin => Some("darwin"),
+        FinalComputerPlatform::Win32 => Some("win"),
         _ => None,
     }
 }
@@ -677,8 +710,8 @@ impl AppInstallEnvironmentManager {
         if fs::canonicalize(&root).ok() != fs::canonicalize(&expected).ok() {
             return None;
         }
-        let node_executable = root.join("bin").join("node");
-        let npm_executable = root.join("bin").join("npm");
+        let (node_executable, npm_executable, bin_dir) =
+            node_runtime_layout(&root, self.inner.platform);
         if !node_executable.is_file() || !npm_executable.is_file() {
             return None;
         }
@@ -687,7 +720,7 @@ impl AppInstallEnvironmentManager {
             npm_executable,
             version: MANAGED_NODE_VERSION.to_string(),
             npm_version: String::new(),
-            environment: with_path(&self.inner.env, &root.join("bin")),
+            environment: with_path(&self.inner.env, &bin_dir),
         };
         self.lock().cached_private_runtime = Some(runtime.clone());
         Some(runtime)
@@ -874,8 +907,10 @@ impl AppInstallEnvironmentManager {
             .as_deref()
             .unwrap_or("https://nodejs.org/dist")
             .trim_end_matches('/');
-        let archive_name =
-            format!("node-v{MANAGED_NODE_VERSION}-{platform_name}-{arch_name}.tar.gz");
+        let archive_name = format!(
+            "node-v{MANAGED_NODE_VERSION}-{platform_name}-{arch_name}.{}",
+            node_archive_extension(self.inner.platform)
+        );
         let url = format!("{base}/v{MANAGED_NODE_VERSION}/{archive_name}");
         let toolchain_root = self.inner.data_dir.join("toolchains").join("node");
         let downloads = self.inner.state_dir.join("downloads");
@@ -891,8 +926,9 @@ impl AppInstallEnvironmentManager {
             let extracted = staging.join("extracted");
             let download_for_extract = download.clone();
             let extracted_for_task = extracted.clone();
+            let extract_platform = self.inner.platform;
             tokio::task::spawn_blocking(move || {
-                extract_node_archive(&download_for_extract, &extracted_for_task)
+                extract_node_archive(&download_for_extract, &extracted_for_task, extract_platform)
             })
             .await
             .map_err(|error| {
@@ -905,8 +941,8 @@ impl AppInstallEnvironmentManager {
             let top = only_directory(&extracted).map_err(|error| {
                 AppInstallEnvironmentError::new("node_archive_invalid", error, 502)
             })?;
-            let node_executable = top.join("bin").join("node");
-            let npm_executable = top.join("bin").join("npm");
+            let (node_executable, npm_executable, _) =
+                node_runtime_layout(&top, self.inner.platform);
             if !node_executable.is_file() || !npm_executable.is_file() {
                 return Err(AppInstallEnvironmentError::new(
                     "node_archive_invalid",
@@ -921,12 +957,14 @@ impl AppInstallEnvironmentManager {
                 fs::remove_dir_all(&target).map_err(AppInstallEnvironmentError::storage)?;
             }
             fs::rename(&top, &target).map_err(AppInstallEnvironmentError::storage)?;
+            let (node_executable, npm_executable, bin_dir) =
+                node_runtime_layout(&target, self.inner.platform);
             let runtime = NodeRuntime {
-                node_executable: target.join("bin").join("node"),
-                npm_executable: target.join("bin").join("npm"),
+                node_executable,
+                npm_executable,
                 version: MANAGED_NODE_VERSION.to_string(),
                 npm_version: String::new(),
-                environment: with_path(&self.inner.env, &target.join("bin")),
+                environment: with_path(&self.inner.env, &bin_dir),
             };
             let probed = self.probe_runtime(&runtime).await.ok_or_else(|| {
                 let _ = fs::remove_dir_all(&target);
@@ -1165,9 +1203,10 @@ impl AppInstallEnvironmentManager {
             urls.push((
                 AppInstallEnvironmentTestCheckId::Node,
                 format!(
-                    "{}/v{MANAGED_NODE_VERSION}/node-v{MANAGED_NODE_VERSION}-{}.tar.gz",
+                    "{}/v{MANAGED_NODE_VERSION}/node-v{MANAGED_NODE_VERSION}-{}.{}",
                     node.trim_end_matches('/'),
-                    artifact.name
+                    artifact.name,
+                    node_archive_extension(self.inner.platform)
                 ),
             ));
         }
@@ -1368,6 +1407,7 @@ fn with_path(base: &BTreeMap<String, String>, bin_dir: &Path) -> BTreeMap<String
     } else {
         format!("{}{separator}{current}", bin_dir.display())
     };
+    env.retain(|key, _| !key.eq_ignore_ascii_case("PATH"));
     env.insert("PATH".to_string(), value);
     env
 }
@@ -1510,7 +1550,11 @@ fn verify_file_sha256(path: &Path, expected: &str) -> Result<(), AppInstallEnvir
 fn extract_node_archive(
     archive_path: &Path,
     destination: &Path,
+    platform: FinalComputerPlatform,
 ) -> Result<(), AppInstallEnvironmentError> {
+    if platform == FinalComputerPlatform::Win32 {
+        return extract_node_zip(archive_path, destination);
+    }
     fs::create_dir_all(destination).map_err(AppInstallEnvironmentError::storage)?;
     let file = File::open(archive_path).map_err(AppInstallEnvironmentError::storage)?;
     let mut archive = Archive::new(GzDecoder::new(file));
@@ -1547,6 +1591,87 @@ fn extract_node_archive(
                 502,
             ));
         }
+    }
+    Ok(())
+}
+
+fn extract_node_zip(
+    archive_path: &Path,
+    destination: &Path,
+) -> Result<(), AppInstallEnvironmentError> {
+    fs::create_dir_all(destination).map_err(AppInstallEnvironmentError::storage)?;
+    let file = File::open(archive_path).map_err(AppInstallEnvironmentError::storage)?;
+    let mut archive = zip::ZipArchive::new(file).map_err(|error| {
+        AppInstallEnvironmentError::new(
+            "node_archive_invalid",
+            format!("The Node.js archive could not be read: {error}"),
+            502,
+        )
+    })?;
+    for index in 0..archive.len() {
+        let mut entry = archive.by_index(index).map_err(|error| {
+            AppInstallEnvironmentError::new(
+                "node_archive_invalid",
+                format!("The Node.js archive entry could not be read: {error}"),
+                502,
+            )
+        })?;
+        let raw = entry
+            .name()
+            .map_err(|error| {
+                AppInstallEnvironmentError::new(
+                    "node_archive_invalid",
+                    format!("The Node.js archive entry name is invalid: {error}"),
+                    502,
+                )
+            })?
+            .to_string();
+        let trimmed = raw.strip_suffix('/').unwrap_or(&raw);
+        if trimmed.is_empty()
+            || trimmed.starts_with('/')
+            || trimmed.contains('\\')
+            || trimmed.contains('\0')
+            || trimmed.as_bytes().get(1) == Some(&b':')
+        {
+            return Err(AppInstallEnvironmentError::new(
+                "node_archive_invalid",
+                "The Node.js archive contains an unsafe path.",
+                502,
+            ));
+        }
+        let mut segments = trimmed.split('/');
+        let top = segments.next().unwrap_or("");
+        let rest = segments.collect::<Vec<_>>();
+        if top.is_empty()
+            || top == "."
+            || top == ".."
+            || rest
+                .iter()
+                .any(|segment| segment.is_empty() || *segment == "." || *segment == "..")
+        {
+            return Err(AppInstallEnvironmentError::new(
+                "node_archive_invalid",
+                "The Node.js archive contains an unsafe path.",
+                502,
+            ));
+        }
+        if rest.is_empty() {
+            continue;
+        }
+        let target = rest
+            .iter()
+            .fold(destination.to_path_buf(), |path, segment| {
+                path.join(segment)
+            });
+        if entry.is_dir() || raw.ends_with('/') {
+            fs::create_dir_all(&target).map_err(AppInstallEnvironmentError::storage)?;
+            continue;
+        }
+        if let Some(parent) = target.parent() {
+            fs::create_dir_all(parent).map_err(AppInstallEnvironmentError::storage)?;
+        }
+        let mut output = File::create(&target).map_err(AppInstallEnvironmentError::storage)?;
+        std::io::copy(&mut entry, &mut output).map_err(AppInstallEnvironmentError::storage)?;
     }
     Ok(())
 }
@@ -1768,6 +1893,112 @@ mod tests {
         std::fs::write(&archive, b"not the expected archive").expect("archive");
         let error = verify_file_sha256(&archive, &"0".repeat(64)).expect_err("checksum mismatch");
         assert_eq!(error.code, "node_archive_checksum_mismatch");
+    }
+
+    #[test]
+    fn windows_private_node_archive_and_layout_are_supported() {
+        let temporary = tempfile::tempdir().expect("temporary directory");
+        let data = temporary.path().join("data");
+        let root = data
+            .join("toolchains")
+            .join("node")
+            .join(format!("v{MANAGED_NODE_VERSION}"));
+        fs::create_dir_all(&root).expect("toolchain root");
+        fs::write(root.join("node.exe"), b"node").expect("node executable");
+        fs::write(root.join("npm.cmd"), b"npm").expect("npm shim");
+        fs::write(
+            data.join("toolchains").join("node").join("current.json"),
+            serde_json::json!({ "version": MANAGED_NODE_VERSION, "root": root }).to_string(),
+        )
+        .expect("toolchain manifest");
+
+        let mut options = AppInstallEnvironmentOptions::new(data, temporary.path().join("state"));
+        options.platform = FinalComputerPlatform::Win32;
+        options.arch = FinalComputerArch::X64;
+        options.env = BTreeMap::from([("Path".to_string(), "C:\\Windows\\System32".to_string())]);
+        let environment = AppInstallEnvironmentManager::with_options(options);
+
+        assert!(environment.supports_node_toolchain());
+        assert_eq!(node_archive_extension(FinalComputerPlatform::Win32), "zip");
+        assert_eq!(
+            platform_node_name(FinalComputerPlatform::Win32),
+            Some("win")
+        );
+        assert_eq!(
+            node_artifact(FinalComputerPlatform::Win32, FinalComputerArch::X64)
+                .expect("windows x64 artifact")
+                .name,
+            "win-x64"
+        );
+        assert_eq!(
+            node_artifact(FinalComputerPlatform::Win32, FinalComputerArch::Arm64)
+                .expect("windows arm64 artifact")
+                .name,
+            "win-arm64"
+        );
+
+        let runtime = environment
+            .private_runtime()
+            .expect("windows private runtime");
+        assert_eq!(runtime.node_executable, root.join("node.exe"));
+        assert_eq!(runtime.npm_executable, root.join("npm.cmd"));
+        let path = runtime.environment.get("PATH").expect("PATH");
+        assert!(path.starts_with(&root.to_string_lossy().to_string()));
+        assert!(path.contains("C:\\Windows\\System32"));
+        assert!(!runtime.environment.contains_key("Path"));
+    }
+
+    #[test]
+    fn windows_node_zip_extraction_strips_root_and_rejects_traversal() {
+        use std::io::Write;
+
+        let temporary = tempfile::tempdir().expect("temporary directory");
+        let options = zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Stored);
+        let archive = temporary.path().join("node.zip");
+        {
+            let file = File::create(&archive).expect("archive");
+            let mut writer = zip::ZipWriter::new(file);
+            writer
+                .start_file("node-v24.19.0-win-x64/node.exe", options)
+                .expect("node entry");
+            writer.write_all(b"node").expect("node content");
+            writer
+                .start_file("node-v24.19.0-win-x64/npm.cmd", options)
+                .expect("npm entry");
+            writer.write_all(b"npm").expect("npm content");
+            writer.finish().expect("finish archive");
+        }
+        let destination = temporary.path().join("extracted");
+        extract_node_archive(&archive, &destination, FinalComputerPlatform::Win32)
+            .expect("extract windows archive");
+        assert_eq!(
+            fs::read(destination.join("node.exe")).expect("extracted node"),
+            b"node"
+        );
+        assert_eq!(
+            fs::read(destination.join("npm.cmd")).expect("extracted npm"),
+            b"npm"
+        );
+
+        let unsafe_archive = temporary.path().join("unsafe.zip");
+        {
+            let file = File::create(&unsafe_archive).expect("unsafe archive");
+            let mut writer = zip::ZipWriter::new(file);
+            writer
+                .start_file("../escape.txt", options)
+                .expect("unsafe entry");
+            writer.write_all(b"bad").expect("unsafe content");
+            writer.finish().expect("finish unsafe archive");
+        }
+        let error = extract_node_archive(
+            &unsafe_archive,
+            &temporary.path().join("unsafe"),
+            FinalComputerPlatform::Win32,
+        )
+        .expect_err("path traversal must be rejected");
+        assert_eq!(error.code, "node_archive_invalid");
+        assert!(!temporary.path().join("escape.txt").exists());
     }
 
     #[cfg(unix)]

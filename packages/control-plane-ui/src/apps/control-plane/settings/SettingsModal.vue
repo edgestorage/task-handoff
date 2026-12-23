@@ -92,7 +92,7 @@
         @update:server-update-channel="setUpdateChannel"
         @update:desktop-update-channel="setDesktopUpdateChannel"
         @update:desktop-silent-download="setDesktopSilentDownload"
-        @update:theme-preference="setThemePreference"
+        @update:theme-preference="saveThemePreference"
         @update:color-theme="setColorTheme"
         @update:diagnostic-logs="setDiagnosticLogs"
         @export-diagnostic-logs="exportDiagnosticLogs"
@@ -567,7 +567,7 @@ import GitCredentialsSettingsSection from "./GitCredentialsSettingsSection.vue";
 import ModelSettingsSection from "./ModelSettingsSection.vue";
 import ProjectSettingsSection from "./ProjectSettingsSection.vue";
 import { nodeEndpointDisplay } from "./nodeEndpointDisplay";
-import { getThemePreference, saveColorTheme, saveThemePreference, useColorTheme, type ColorTheme, type ThemePreference } from "../../../utils/theme";
+import { saveColorTheme, saveThemePreference, useColorTheme, useSelectedThemePreference, type ColorTheme } from "../../../utils/theme";
 import { showControlPlaneToast } from "../useControlPlaneToasts";
 import { connectionStatusKeys, translateStatus } from "../../../i18n/status";
 import { translateApiError } from "../../../i18n/apiError";
@@ -691,7 +691,7 @@ const desktopUpdates = props.desktopUpdates;
 const updateChannel = computed<UpdateChannel>(() => controlPlaneSettings.data.value?.updateChannel || "stable");
 const diagnosticLogs = computed(() => controlPlaneSettings.data.value?.diagnosticLogs === true);
 
-const themePreference = ref<ThemePreference>(getThemePreference());
+const themePreference = useSelectedThemePreference();
 const colorTheme = useColorTheme();
 const publicBaseUrl = ref("");
 const publicBaseUrlMessage = ref("");
@@ -1594,11 +1594,6 @@ watch(settingsSection, (section) => {
 watch(() => settingsSection.value === "maintenance" ? serverUpdateNodeId.value : "", (nodeId) => {
   if (nodeId) void loadManagedUpdateJobs(nodeId);
 }, { immediate: true });
-
-function setThemePreference(theme: ThemePreference) {
-  themePreference.value = theme;
-  saveThemePreference(theme);
-}
 
 function setColorTheme(theme: ColorTheme) {
   saveColorTheme(theme);

@@ -3998,7 +3998,7 @@
   },
   {
     "name": "thctl_instance_connection",
-    "description": "Request or inspect TaskHandoff Control Plane connections for this controlled instance. The runtime resolves the current AI Session; do not provide a session, control-plane URL, profile, port, or credential. The user approves each Control Plane independently in its approval center. Once a connection is granted, run ordinary `thctl` commands in this AI Session's shell; the instance connection is applied automatically. If several Control Planes are connected, set TASK_HANDOFF_THCTL_CONTROL_PLANE_ID to one returned controlPlaneId. If a previous approval was denied or expired, call again with retry=true only when the user wants to request a new approval.",
+    "description": "Request or inspect TaskHandoff Control Plane connections for this controlled instance. The runtime resolves the current AI Session; do not provide a session, control-plane URL, profile, port, or credential. The user approves the connection in any Control Plane approval center; the first decision resolves the request for all Control Planes. Once a connection is granted, run ordinary `thctl` commands in this AI Session's shell; the instance connection is applied automatically. If several Control Planes are connected, set TASK_HANDOFF_THCTL_CONTROL_PLANE_ID to one returned controlPlaneId. If a previous approval was denied or expired, call again with retry=true only when the user wants to request a new approval.",
     "inputSchema": {
       "$schema": "http://json-schema.org/draft-07/schema#",
       "type": "object",

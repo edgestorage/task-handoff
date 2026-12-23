@@ -722,7 +722,11 @@ pub fn builtin_managed_app_definitions() -> Vec<ManagedAppDefinition> {
         hidden_from_app_management: false,
         detection: launcher_detection(),
         recipes: vec![InstallRecipe::NodePackage {
-            platforms: vec![FinalComputerPlatform::Linux, FinalComputerPlatform::Darwin],
+            platforms: vec![
+                FinalComputerPlatform::Linux,
+                FinalComputerPlatform::Darwin,
+                FinalComputerPlatform::Win32,
+            ],
             arches: Some(vec![FinalComputerArch::X64, FinalComputerArch::Arm64]),
             privilege: Some(AppInstallPrivilege::User),
             installer: AppInstaller::Npm,
@@ -868,7 +872,11 @@ pub fn builtin_managed_app_definitions() -> Vec<ManagedAppDefinition> {
         hidden_from_app_management: false,
         detection: launcher_detection(),
         recipes: vec![InstallRecipe::NodePackage {
-            platforms: vec![FinalComputerPlatform::Linux, FinalComputerPlatform::Darwin],
+            platforms: vec![
+                FinalComputerPlatform::Linux,
+                FinalComputerPlatform::Darwin,
+                FinalComputerPlatform::Win32,
+            ],
             arches: Some(vec![FinalComputerArch::X64, FinalComputerArch::Arm64]),
             privilege: Some(AppInstallPrivilege::User),
             installer: AppInstaller::Npm,
@@ -2398,6 +2406,25 @@ mod tests {
             .recipe
             .as_ref()
             .is_some_and(InstallRecipe::is_managed_node_package));
+    }
+
+    #[test]
+    fn windows_selects_npm_recipes_for_thctl_and_acp_agents() {
+        let caps = FinalComputerCapabilities {
+            platform: FinalComputerPlatform::Win32,
+            ..capabilities(AppInstallPrivilege::User)
+        };
+        for id in ["thctl", "gemini", "commandcode", "dsh"] {
+            let definition = find_builtin_managed_app(id).expect(id);
+            let selection = select_install_recipe(&definition, &caps);
+            assert!(
+                selection
+                    .recipe
+                    .as_ref()
+                    .is_some_and(InstallRecipe::is_managed_node_package),
+                "{id} should select a managed npm recipe on Windows"
+            );
+        }
     }
 
     #[test]

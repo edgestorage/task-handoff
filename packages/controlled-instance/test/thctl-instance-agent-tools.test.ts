@@ -107,10 +107,9 @@ test("tool output exposes the default Control Plane and tells the session to use
     expectedGeneration: connections.generation,
     expectedRequestRevision: 0,
   });
-  connections.decide("cp_two", "Control Plane Two", request.requestRef, {
-    decision: "approve",
+  connections.connect("cp_two", "Control Plane Two", {
     expectedGeneration: connections.generation,
-    expectedRequestRevision: 1,
+    displayName: "Control Plane Two",
   });
   connections.attachChannel("cp_one", { readyState: 1, send: () => {}, close: () => {} }, "Control Plane One");
   connections.attachChannel("cp_two", { readyState: 1, send: () => {}, close: () => {} }, "Control Plane Two");

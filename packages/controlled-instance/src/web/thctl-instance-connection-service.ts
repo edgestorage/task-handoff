@@ -47,7 +47,7 @@ type DecisionRecord = {
 
 type RequestRecord = {
   view: ThctlInstanceConnectionRequestView;
-  state: "pending" | "expired" | "cancelled";
+  state: "pending" | "resolved" | "expired" | "cancelled";
   expiresAtMs: number;
   decisions: Map<string, DecisionRecord>;
   waiters: Set<string>;
@@ -122,8 +122,8 @@ function trimmedOptionalAddress(value: string | undefined) {
  *
  * The instance decides whether a Control Plane may connect; it does not own
  * approvals or execution credentials. Each Control Plane gets at most one
- * durable authorization entry, while pending requests stay visible to every
- * Control Plane that has not decided on them yet.
+ * durable authorization entry. The pending invitation is instance-wide and
+ * the first decision resolves it for every Control Plane.
  */
 export class ThctlInstanceConnectionService {
   readonly instanceId: string;
@@ -180,16 +180,16 @@ export class ThctlInstanceConnectionService {
   }
 
   /**
-   * Snapshot projected for one authenticated Control Plane. Requests already
-   * decided by this Control Plane, or irrelevant because it already holds an
-   * authorization, are removed. Approvals by another Control Plane never
-   * consume this caller's approval opportunity.
+   * Snapshot projected for one authenticated Control Plane. The pending
+   * invitation is instance-wide and removed for every Control Plane as soon as
+   * any one of them decides, matching CDP instance access approval. A caller
+   * that already holds an authorization does not need the invitation either.
    */
   snapshotFor(controlPlaneId: string): ThctlInstanceConnectionSnapshot {
     const caller = trimmedIdentity(controlPlaneId, "Control Plane id");
     this.expire();
     const pendingRequests = [...this.requests.values()]
-      .filter((record) => record.state === "pending" && !record.decisions.has(caller) && !this.authorizations.has(caller))
+      .filter((record) => record.state === "pending" && !this.authorizations.has(caller))
       .map((record) => ({ ...record.view }))
       .sort((left, right) => left.createdAt.localeCompare(right.createdAt) || left.requestRef.localeCompare(right.requestRef));
     const connections = [...this.authorizations.values()]
@@ -274,7 +274,9 @@ export class ThctlInstanceConnectionService {
     if (!record) return undefined;
     return {
       requestRef: record.view.requestRef,
-      state: record.state === "pending" && record.decisions.size > 0 ? "decided" : record.state,
+      state: record.state === "resolved" || (record.state === "pending" && record.decisions.size > 0)
+        ? "decided"
+        : record.state,
       createdAt: record.view.createdAt,
       expiresAt: record.view.expiresAt,
       decisions: [...record.decisions.entries()].map(([controlPlaneId, decision]) => ({
@@ -307,7 +309,7 @@ export class ThctlInstanceConnectionService {
     this.assertGeneration(decision.expectedGeneration);
     this.expire();
     const record = this.requests.get(requestRef);
-    if (!record || record.state !== "pending") {
+    if (!record) {
       throw new ThctlInstanceConnectionError(
         "THCTL_CONNECTION_REQUEST_STALE",
         "The instance connection request is no longer pending.",
@@ -323,6 +325,14 @@ export class ThctlInstanceConnectionService {
         { requestRef, decision: record.decisions.get(caller)?.decision },
       );
     }
+    if (record.state !== "pending") {
+      throw new ThctlInstanceConnectionError(
+        "THCTL_CONNECTION_REQUEST_STALE",
+        "The instance connection request is no longer pending.",
+        409,
+        { requestRef },
+      );
+    }
     if (decision.expectedRequestRevision !== record.view.revision) {
       throw new ThctlInstanceConnectionError(
         "THCTL_CONNECTION_REQUEST_STALE",
@@ -332,15 +342,10 @@ export class ThctlInstanceConnectionService {
       );
     }
     const now = this.now();
-    record.view = { ...record.view, revision: record.view.revision + 1 };
-    record.decisions.set(caller, {
-      decision: decision.decision,
-      decidedAt: rfc3339(now),
-      revision: record.view.revision,
-    });
     if (decision.decision === "approve") {
       this.grantAuthorization(caller, name, now);
     }
+    this.resolveRequest(record, caller, decision.decision, now);
     this.bumpRevision();
     this.emitChanged();
     return {
@@ -438,7 +443,8 @@ export class ThctlInstanceConnectionService {
   /**
    * Authorize this Control Plane without waiting for an AI Session request.
    * The caller is already an authenticated Control Plane user viewing this
-   * instance, so an explicit connect action is itself the approval. Repeating
+   * instance, so an explicit connect action is itself the approval and also
+   * resolves any pending invitation for the other Control Planes. Repeating
    * the action reuses the durable authorization and only repairs the channel.
    */
   connect(
@@ -453,6 +459,10 @@ export class ThctlInstanceConnectionService {
     this.expire();
     const now = this.now();
     const authorization = this.grantAuthorization(caller, name, now, address);
+    for (const record of this.requests.values()) {
+      if (record.state !== "pending") continue;
+      this.resolveRequest(record, caller, "approve", now);
+    }
     this.bumpRevision();
     this.emitChanged();
     return {
@@ -579,6 +589,21 @@ export class ThctlInstanceConnectionService {
     };
     this.authorizations.set(caller, authorization);
     return authorization;
+  }
+
+  private resolveRequest(
+    record: RequestRecord,
+    controlPlaneId: string,
+    decision: "approve" | "deny",
+    now: number,
+  ) {
+    record.state = "resolved";
+    record.view = { ...record.view, revision: record.view.revision + 1 };
+    record.decisions.set(controlPlaneId, {
+      decision,
+      decidedAt: rfc3339(now),
+      revision: record.view.revision,
+    });
   }
 
   private assertGeneration(expected: string) {

@@ -17,7 +17,7 @@ const {
   resolveDataDir,
   resolveDesktopProcessCwd,
   resolveDesktopProcessEnv,
-  resolveDesktopRuntimeRoot,
+  resolveDesktopRuntimePaths,
   resolveDesktopServiceReadyTimeoutMs,
   resolveMarketCatalogPublicKey,
   resolveNodeAgentControlEndpoint,
@@ -138,7 +138,15 @@ test("desktop rejects incomplete bundled cloud environments", () => {
 test("desktop config uses the Electron executable as Node in packaged builds", () => {
   assert.equal(resolveNodeCommand({}, { packaged: false, execPath: "/app/TaskHandoff" }), "node");
   assert.equal(resolveNodeCommand({}, { packaged: true, execPath: "/app/TaskHandoff" }), "/app/TaskHandoff");
-  assert.equal(resolveNodeCommand({ TASK_HANDOFF_NODE: "/usr/local/bin/node" }, { packaged: true, execPath: "/app/TaskHandoff" }), "/usr/local/bin/node");
+  const packaged = { packaged: true, execPath: "/app/TaskHandoff" };
+  const overrides = { TASK_HANDOFF_NODE: "/usr/local/bin/node", NODE: "/other/node" };
+  assert.equal(resolveNodeCommand(overrides, packaged), packaged.execPath);
+  assert.equal(resolveNodeCommand({ NODE: "/other/node" }, packaged), packaged.execPath);
+  assert.equal(resolveNodeCommand(overrides, { packaged: false }), overrides.TASK_HANDOFF_NODE);
+  const external = { ...overrides, TASK_HANDOFF_DESKTOP_CLI: "/external/cli.js" };
+  assert.equal(resolveNodeCommand(external, packaged), overrides.TASK_HANDOFF_NODE);
+  assert.equal(resolveNodeCommand(external, { ...packaged, servesUi: true }), packaged.execPath);
+  assert.equal(resolveNodeCommand({ ...external, TASK_HANDOFF_CONTROL_PLANE_STATIC_DIR: "/ui" }, { ...packaged, servesUi: true }), overrides.TASK_HANDOFF_NODE);
 });
 
 test("desktop child processes use a real writable cwd in packaged builds", () => {
@@ -232,13 +240,18 @@ test("desktop child process environment materializes packaged runtime identity a
   assert.ok(env.PATH.includes("/opt/homebrew/bin"));
 });
 
-test("desktop packaged runtime resolves to real unpacked resources", () => {
-  assert.equal(resolveDesktopRuntimeRoot({ packaged: false, root: "/repo" }), path.resolve("/repo"));
-  assert.equal(
-    resolveDesktopRuntimeRoot({ packaged: true, resourcesPath: "/Applications/TaskHandoff.app/Contents/Resources" }),
-    path.join("/Applications/TaskHandoff.app/Contents/Resources", "app.asar.unpacked"),
-  );
-  assert.throws(() => resolveDesktopRuntimeRoot({ packaged: true }), /resources path is required/);
+test("desktop service commands and UI use the archive while physical assets stay unpacked", () => {
+  const repo = path.resolve("/repo");
+  assert.deepEqual(resolveDesktopRuntimePaths({ root: repo }), { root: repo, assetsRoot: repo });
+  const resourcesPath = path.resolve("/Applications/TaskHandoff.app/Contents/Resources");
+  const { root, assetsRoot } = resolveDesktopRuntimePaths({ packaged: true, resourcesPath });
+  assert.equal(root, path.join(resourcesPath, "app.asar"));
+  assert.equal(assetsRoot, path.join(resourcesPath, "app.asar.unpacked"));
+  const control = buildControlPlaneArgs({ root, env: {} });
+  assert.equal(control[0], path.join(root, "bin", "task-handoff.js"));
+  assert.equal(buildNodeAgentArgs({ root, env: {} })[0], control[0]);
+  assert.equal(control[control.indexOf("--static-dir") + 1], path.join(root, "packages", "control-plane-ui", "dist"));
+  assert.throws(() => resolveDesktopRuntimePaths({ packaged: true }), /resources path is required/);
 });
 
 test("desktop config builds control plane cli args", () => {

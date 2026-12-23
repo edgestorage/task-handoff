@@ -27,14 +27,16 @@ function repoRoot() {
   return path.resolve(__dirname, "..", "..", "..");
 }
 
-function resolveDesktopRuntimeRoot(options = {}) {
+function resolveDesktopRuntimePaths(options = {}) {
   if (!options.packaged) {
-    return path.resolve(options.root || repoRoot());
+    const root = path.resolve(options.root || repoRoot());
+    return { root, assetsRoot: root };
   }
   if (!options.resourcesPath) {
     throw new Error("Electron resources path is required in packaged builds.");
   }
-  return path.join(options.resourcesPath, "app.asar.unpacked");
+  const root = path.join(options.resourcesPath, "app.asar");
+  return { root, assetsRoot: `${root}.unpacked` };
 }
 
 function resolveControlPlanePort(env = process.env) {
@@ -111,7 +113,11 @@ function resolveCliEntry(root = repoRoot(), env = process.env) {
 }
 
 function resolveNodeCommand(env = process.env, options = {}) {
-  return env.TASK_HANDOFF_NODE || env.NODE || (options.packaged ? options.execPath || process.execPath : "node");
+  const defaultCommand = options.packaged ? options.execPath || process.execPath : "node";
+  if (options.packaged && (!env.TASK_HANDOFF_DESKTOP_CLI || (options.servesUi && !env.TASK_HANDOFF_CONTROL_PLANE_STATIC_DIR))) {
+    return defaultCommand;
+  }
+  return env.TASK_HANDOFF_NODE || env.NODE || defaultCommand;
 }
 
 function readBundledMarketCatalogPublicKey(options = {}) {
@@ -303,7 +309,7 @@ module.exports = {
   resolveMarketCatalogPublicKey,
   resolveDesktopProcessCwd,
   resolveDesktopProcessEnv,
-  resolveDesktopRuntimeRoot,
+  resolveDesktopRuntimePaths,
   resolveDesktopServiceReadyTimeoutMs,
   resolveNodeAgentControlEndpoint,
   resolveNodeAgentDataDir,

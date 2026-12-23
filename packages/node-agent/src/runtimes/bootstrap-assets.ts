@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import writeFileAtomic from "write-file-atomic";
+import { packagedAssetCandidates } from "../packaged-assets.ts";
 
 // Single source of truth for the bootstrap asset contract between node-agent and
 // every packaging path (desktop bundle, npm runtime package, docker runtime).
@@ -19,11 +20,7 @@ export const REQUIRED_BOOTSTRAP_ASSETS = new Set([
 
 export function packagedDockerBootstrapAssetsDir() {
   const moduleDir = import.meta.url ? path.dirname(fileURLToPath(import.meta.url)) : __dirname;
-  const candidates = [
-    path.resolve(moduleDir, "../../../../docker"),
-    path.resolve(moduleDir, "../docker"),
-    path.resolve(moduleDir, "../../docker"),
-  ];
+  const candidates = packagedAssetCandidates(moduleDir, "docker");
   return candidates.find((candidate) => fs.existsSync(path.join(candidate, "runtime-installer.mjs"))) || candidates[0];
 }
 

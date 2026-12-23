@@ -3,7 +3,21 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const test = require("node:test");
+const { createPackageWithOptions } = require("@electron/asar");
 const { normalizeNodePtyRuntime, validateDesktopServerRuntime, validateDesktopTrayResource } = require("../scripts/after-pack.cjs");
+
+async function buildServerArchive(appOutDir, options = {}) {
+  const source = path.join(appOutDir, "source");
+  const resources = path.join(appOutDir, "TaskHandoff.app", "Contents", "Resources");
+  fs.mkdirSync(resources, { recursive: true });
+  for (const file of ["bin/task-handoff.js", "dist/cli.js", "dist/embedded-browser-control.js", "node_modules/fastify/package.json", "packages/control-plane-ui/dist/index.html"]) {
+    if (file === options.omit) continue;
+    const target = path.join(source, file);
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+    fs.writeFileSync(target, "{}");
+  }
+  await createPackageWithOptions(source, path.join(resources, "app.asar"), { unpack: options.unpack });
+}
 
 test("afterPack forces node-pty to use its prebuild without doubling app.asar.unpacked", () => {
   const appOutDir = fs.mkdtempSync(path.join(os.tmpdir(), "task-handoff-after-pack-"));
@@ -29,11 +43,10 @@ test("afterPack forces node-pty to use its prebuild without doubling app.asar.un
   assert.match(fs.readFileSync(path.join(libDir, "unixTerminal.js"), "utf8"), /app\\\.asar\(\?!\\\.unpacked\)/);
 });
 
-test("afterPack rejects an incomplete unpacked desktop server runtime", () => {
+test("afterPack rejects missing and unintentionally unpacked archive entries", async (contextTest) => {
   const appOutDir = fs.mkdtempSync(path.join(os.tmpdir(), "task-handoff-after-pack-runtime-"));
-  const runtimeRoot = path.join(appOutDir, "TaskHandoff.app", "Contents", "Resources", "app.asar.unpacked");
-  fs.mkdirSync(path.join(runtimeRoot, "bin"), { recursive: true });
-  fs.writeFileSync(path.join(runtimeRoot, "bin", "task-handoff.js"), "require('../dist/cli');\n");
+  contextTest.after(() => fs.rmSync(appOutDir, { recursive: true, force: true }));
+  await buildServerArchive(appOutDir, { omit: "dist/embedded-browser-control.js", unpack: "**/fastify/package.json" });
   const context = {
     appOutDir,
     electronPlatformName: "darwin",
@@ -41,7 +54,7 @@ test("afterPack rejects an incomplete unpacked desktop server runtime", () => {
   };
   assert.throws(
     () => validateDesktopServerRuntime(context),
-    /dist\/cli\.js, dist\/embedded-browser-control\.js, node_modules\/fastify\/package\.json/,
+    /incomplete: dist\/embedded-browser-control\.js, node_modules\/fastify\/package\.json$/,
   );
 });
 
@@ -59,15 +72,11 @@ test("afterPack requires the dedicated transparent tray icon", () => {
   assert.doesNotThrow(() => validateDesktopTrayResource(context));
 });
 
-test("afterPack rejects a desktop bundle that dropped a node agent bootstrap asset", () => {
+test("afterPack rejects a desktop bundle that dropped a node agent bootstrap asset", async (contextTest) => {
   const appOutDir = fs.mkdtempSync(path.join(os.tmpdir(), "task-handoff-after-pack-bootstrap-"));
+  contextTest.after(() => fs.rmSync(appOutDir, { recursive: true, force: true }));
+  await buildServerArchive(appOutDir);
   const runtimeRoot = path.join(appOutDir, "TaskHandoff.app", "Contents", "Resources", "app.asar.unpacked");
-  fs.mkdirSync(path.join(runtimeRoot, "bin"), { recursive: true });
-  fs.writeFileSync(path.join(runtimeRoot, "bin", "task-handoff.js"), "require('../dist/cli');\n");
-  fs.mkdirSync(path.join(runtimeRoot, "dist"), { recursive: true });
-  fs.writeFileSync(path.join(runtimeRoot, "dist", "cli.js"), "export {};\n");
-  fs.mkdirSync(path.join(runtimeRoot, "node_modules", "fastify"), { recursive: true });
-  fs.writeFileSync(path.join(runtimeRoot, "node_modules", "fastify", "package.json"), "{}\n");
   const context = {
     appOutDir,
     electronPlatformName: "darwin",
@@ -76,12 +85,6 @@ test("afterPack rejects a desktop bundle that dropped a node agent bootstrap ass
       projectDir: path.resolve(__dirname, "../../.."),
     },
   };
-
-  assert.throws(
-    () => validateDesktopServerRuntime(context),
-    /incomplete: dist\/embedded-browser-control\.js$/,
-  );
-  fs.writeFileSync(path.join(runtimeRoot, "dist", "embedded-browser-control.js"), "module.exports = {};\n");
 
   assert.throws(
     () => validateDesktopServerRuntime(context),

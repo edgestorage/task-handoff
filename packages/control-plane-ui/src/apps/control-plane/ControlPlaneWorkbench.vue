@@ -610,31 +610,33 @@
             </DropdownMenuContent>
           </DropdownMenu>
         </div>
+        <div id="story-fullscreen-tools" class="contents" />
       </template>
       <template #actions>
-        <div id="workbench-floating-panel-actions" class="contents" />
-        <template v-if="storyMode && !settingsMode">
+        <template v-if="storyResourceTargetAiSessionId">
           <TooltipProvider :delay-duration="120">
-            <Tooltip v-if="storyResourceSidebar.visible.value">
+            <Tooltip>
               <TooltipTrigger as-child>
                 <span class="story-resource-toggle-trigger">
                   <Button
                     variant="ghost"
                     size="icon"
                     class="control-plane-icon-button story-resource-fullscreen-toggle"
-                    :disabled="!storyResourceTargetAiSessionId"
-                    :aria-label="t(storyResourceExpanded ? 'stories.resources.restore' : 'stories.resources.fullscreen')"
-                    :aria-pressed="storyResourceExpanded"
-                    @click="toggleStoryResourceExpanded"
+                    :aria-label="t(storyResourceFullscreen ? 'stories.resources.restore' : 'stories.resources.fullscreen')"
+                    :aria-pressed="storyResourceFullscreen"
+                    @click="storyResourceSidebar.toggleFullscreen"
                   >
-                    <Minimize2 v-if="storyResourceExpanded" :size="16" stroke-width="1.8" />
+                    <Minimize2 v-if="storyResourceFullscreen" :size="16" stroke-width="1.8" />
                     <Maximize2 v-else :size="16" stroke-width="1.8" />
                   </Button>
                 </span>
               </TooltipTrigger>
-              <TooltipContent side="bottom" :side-offset="8">{{ t(storyResourceExpanded ? "stories.resources.restore" : "stories.resources.fullscreen") }}</TooltipContent>
+              <TooltipContent side="bottom" :side-offset="8">{{ t(storyResourceFullscreen ? "stories.resources.restore" : "stories.resources.fullscreen") }}</TooltipContent>
             </Tooltip>
           </TooltipProvider>
+        </template>
+        <Teleport defer to="#story-fullscreen-tools" :disabled="!storyResourceFullscreen">
+          <div id="workbench-floating-panel-actions" class="contents" />
           <ActionInboxTrigger
             v-if="actionInboxVisible"
             titlebar
@@ -643,6 +645,8 @@
             :preview="actionInboxPreview"
             @toggle="toggleActionInbox"
           />
+        </Teleport>
+        <template v-if="storyMode && !settingsMode && !storyResourceFullscreen">
           <TooltipProvider :delay-duration="120">
             <Tooltip>
               <TooltipTrigger as-child>
@@ -655,7 +659,7 @@
                     :disabled="!storyResourceTargetAiSessionId"
                     :aria-label="t(storyResourceSidebar.visible.value ? 'stories.resources.collapse' : 'stories.resources.expand')"
                     :aria-pressed="storyResourceSidebar.visible.value"
-                    @click="toggleStoryResourceSidebar"
+                    @click="storyResourceSidebar.visible.value = !storyResourceSidebar.visible.value"
                   >
                     <PanelRight :size="16" stroke-width="1.8" />
                   </Button>
@@ -665,14 +669,6 @@
             </Tooltip>
           </TooltipProvider>
         </template>
-        <ActionInboxTrigger
-          v-else-if="actionInboxVisible"
-          titlebar
-          :items="actionInboxItems"
-          :expanded="!actionInboxCollapsed"
-          :preview="actionInboxPreview"
-          @toggle="toggleActionInbox"
-        />
       </template>
     </SimpleWindowTitlebar>
       </ContextMenuTrigger>
@@ -856,7 +852,7 @@
           @keydown="resizeStoryResourceWithKeyboard"
         />
         <Transition name="story-resource-scrim" :css="!storyResourceContextChanging">
-          <button v-if="storyResourceSidebar.visible.value && storyResourceOverlay && !storyResourceExpanded" type="button" class="story-resource-scrim" :aria-label="t('stories.resources.collapse')" @click="closeStoryResourceOverlay" />
+          <button v-if="storyResourceResizeAvailable && storyResourceOverlay" type="button" class="story-resource-scrim" :aria-label="t('stories.resources.collapse')" @click="closeStoryResourceOverlay" />
         </Transition>
         <template v-if="!compactShellMode">
         <Transition name="story-resource-panel" :css="!storyResourceContextChanging">
@@ -895,7 +891,7 @@
         </Transition>
         </template>
         <StoryResourceSidebar
-          v-if="compactShellMode && storyResourceSidebar.visible.value"
+          v-if="compactShellMode && storyResourceSidebar.panelVisible.value"
           class="story-resource-panel"
           header-target="#instance-detail-titlebar-tabs"
           :story-tab-active="storyResourceStoryTabActive"
@@ -912,9 +908,9 @@
           :node-local-folders-by-node-id="nodeLocalFoldersByNodeId"
           :pending-keys="[...storyResourceSidebar.pendingSideChatKeys()]"
           :rename-resource="renameStoryResource"
-          @select="selectStoryResourceKey"
+          @select="storyResourceSidebar.activeKey.value = $event"
           @close="closeStoryResource"
-          @collapse="closeStoryResourceSidebar"
+          @collapse="storyResourceSidebar.collapse"
           @open-remote-desktop="(instanceId, sessionId) => routeStoryRemoteDesktop({ instanceId, sessionId })"
           @reorder="storyResourceSidebar.reorder"
           @launch-app="launchStoryResourceApp"
@@ -2450,11 +2446,13 @@ const storyResourceSidebar = useStoryResourceSidebar({
   aiSessionId: storyResourceTargetAiSessionId,
   instanceId: storyResourceTargetInstanceId,
   instances: boardInstancesWithAiSessions,
+  compactShellMode,
 });
-const storyResourceExpanded = ref(false);
-const storyResourceStoryTabActive = ref(false);
-let storyResourceNewTabSelectionPending = false;
-const storyResourceFullscreen = computed(() => storyResourceExpanded.value && storyResourceSidebar.visible.value);
+const {
+  contextKey: storyResourceContextKey,
+  fullscreen: storyResourceFullscreen,
+  storyTabActive: storyResourceStoryTabActive,
+} = storyResourceSidebar;
 const storyResourceFloatingDockSession = computed(() => {
   const resource = storyResourceSidebar.activeResource.value;
   if (!storyResourceFullscreen.value || storyResourceStoryTabActive.value || !resource || resource.kind === "side-chat") return undefined;
@@ -2472,14 +2470,10 @@ const storyResourceDockMention = computed(() => {
   const tab = buildAppSessionTabs(storyResourceTargetInstance.value, t).find((item) => item.key === resource.sessionId);
   return terminalTabMentionCandidate(resource.instanceId, tab);
 });
-const activeStoryBrowserResource = computed(() => (
-  storyMode.value
-  && storyResourceSidebar.visible.value
-  && !(storyResourceExpanded.value && storyResourceStoryTabActive.value)
-  && storyResourceSidebar.activeResource.value?.kind === "embedded-browser"
-    ? storyResourceSidebar.activeResource.value
-    : undefined
-));
+const activeStoryBrowserResource = computed(() => {
+  const resource = storyResourceSidebar.displayedResource.value;
+  return resource?.kind === "embedded-browser" ? resource : undefined;
+});
 const storyResourceLaunching = ref(false);
 const storyResourceClosingKey = ref("");
 const storyResourceLayoutElement = ref<HTMLElement>();
@@ -2488,7 +2482,6 @@ const storyResourceResizing = ref(false);
 const storyResourceContextChanging = ref(false);
 const storyResourceLayoutAnimating = ref(false);
 let storyResourceLayoutAnimationTimer: number | undefined;
-const storyResourceContextKey = computed(() => `${storyResourceTargetInstanceId.value}:${storyResourceTargetAiSessionId.value}`);
 const storyResourceOverlay = computed(() => storyResourceSidebarMode(storyResourceLayoutWidth.value) === "overlay");
 const storyResourceMaxWidth = computed(() => storyResourceSidebarMaxWidth(storyResourceLayoutWidth.value));
 const storyResourceOverlayMaxWidthValue = computed(() => storyResourceOverlayMaxWidth(storyResourceLayoutWidth.value));
@@ -2500,16 +2493,11 @@ const storyResourceEffectiveWidth = computed(() => storyResourcePanelWidth(
   storyResourceOverlay.value ? storyResourceSidebar.overlayWidth.value : storyResourceSidebar.width.value,
   storyResourceLayoutWidth.value,
 ));
-const storyResourceResizeAvailable = computed(() => storyResourceSidebar.visible.value
-  && !storyResourceExpanded.value);
+const storyResourceResizeAvailable = computed(() => storyResourceSidebar.visible.value && !storyResourceFullscreen.value);
 const storyResourcePanelActiveKey = computed(() => storyResourceFullscreen.value && storyResourceStoryTabActive.value
   ? STORY_RESOURCE_STORY_TAB_KEY
   : storyResourceSidebar.activeKey.value);
-const compactStoryResourceTabsBound = computed(() => compactShellMode.value
-  && !settingsMode.value
-  && storyMode.value
-  && storyResourceSidebar.visible.value
-  && !storyResourceExpanded.value);
+const compactStoryResourceTabsBound = computed(() => compactShellMode.value && storyResourceResizeAvailable.value);
 let storyResourceResizeObserver: ResizeObserver | undefined;
 let storyResourceResizePointerId: number | undefined;
 
@@ -2523,6 +2511,7 @@ function observeStoryResourceLayout() {
     const previousMode = storyResourceSidebarMode(previousLayoutWidth);
     const nextMode = storyResourceSidebarMode(nextLayoutWidth);
     storyResourceLayoutWidth.value = nextLayoutWidth;
+    if (storyResourceFullscreen.value) return;
     if (!storyResourceSidebar.visible.value) {
       storyResourceSidebar.width.value = Math.min(storyResourceSidebar.width.value, storyResourceMaxWidth.value);
       return;
@@ -2560,7 +2549,7 @@ watch(storyResourceContextKey, async () => {
   storyResourceContextChanging.value = false;
 }, { flush: "sync", immediate: true });
 
-watch([() => storyResourceSidebar.visible.value, storyResourceOverlay], async ([visible, overlay]) => {
+watch([storyResourceResizeAvailable, storyResourceOverlay], async ([visible, overlay]) => {
   if (!visible || !overlay) return;
   await nextTick();
   (document.querySelector(".story-resource-panel") as HTMLElement | null)?.focus();
@@ -2609,65 +2598,10 @@ function resizeStoryResourceWithKeyboard(event: KeyboardEvent) {
 }
 
 function closeStoryResourceOverlay() {
-  if (!storyResourceOverlay.value || !storyResourceSidebar.visible.value) return;
-  closeStoryResourceSidebar();
+  if (!storyResourceOverlay.value || !storyResourceResizeAvailable.value) return;
+  storyResourceSidebar.collapse();
   nextTick(() => (document.querySelector(".story-resource-toggle") as HTMLElement | null)?.focus());
 }
-
-function toggleStoryResourceExpanded() {
-  if (!storyResourceSidebar.visible.value) return;
-  if (storyResourceExpanded.value) {
-    storyResourceExpanded.value = false;
-    storyResourceStoryTabActive.value = false;
-    return;
-  }
-  storyResourceExpanded.value = true;
-  storyResourceStoryTabActive.value = false;
-}
-
-function toggleStoryResourceSidebar() {
-  if (storyResourceSidebar.visible.value) closeStoryResourceSidebar();
-  else storyResourceSidebar.visible.value = true;
-}
-
-function closeStoryResourceSidebar() {
-  storyResourceExpanded.value = false;
-  storyResourceStoryTabActive.value = false;
-  storyResourceSidebar.visible.value = false;
-}
-
-function selectStoryResourceKey(key: string) {
-  storyResourceStoryTabActive.value = false;
-  storyResourceNewTabSelectionPending = key === "" && key !== storyResourceSidebar.activeKey.value;
-  storyResourceSidebar.activeKey.value = key;
-}
-
-watch(() => storyResourceSidebar.activeKey.value, (key) => {
-  if (storyResourceContextChanging.value && storyResourceStoryTabActive.value) {
-    storyResourceNewTabSelectionPending = false;
-    return;
-  }
-  if (!storyResourceExpanded.value) {
-    storyResourceNewTabSelectionPending = false;
-    return;
-  }
-  if (!key) {
-    if (storyResourceNewTabSelectionPending) {
-      storyResourceNewTabSelectionPending = false;
-      return;
-    }
-    storyResourceStoryTabActive.value = true;
-    return;
-  }
-  storyResourceNewTabSelectionPending = false;
-  if (storyResourceStoryTabActive.value) storyResourceStoryTabActive.value = false;
-});
-
-watch([storyMode, settingsMode, standaloneMode], ([isStory, isSettings, isStandalone]) => {
-  if (isStory && !isSettings && isStandalone) return;
-  storyResourceExpanded.value = false;
-  storyResourceStoryTabActive.value = false;
-}, { flush: "sync", immediate: true });
 const switcherInstances = computed<Array<InstanceBoardItem | ControlPlaneInstanceResourceEntry>>(() => {
   if (!standaloneMode.value) return sortedInstances.value;
   return [...(instanceDirectory.data.value || [])].sort((a, b) => a.nodeId.localeCompare(b.nodeId) || a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
@@ -3254,7 +3188,6 @@ async function openCombinedBrowserPage(instanceId: string, page: { key: string; 
   const sourceLocalTab = browserSessionTabs.value[instanceId]?.find((tab) => tab.source?.pageKey === pageKey);
   if (storyMode.value && storyResourceTargetAiSessionId.value && storyResourceTargetInstanceId.value === instanceId) {
     if (sourceStory && sourceStory.aiSessionId === storyResourceTargetAiSessionId.value) {
-      storyResourceSidebar.visible.value = true;
       storyResourceSidebar.select(sourceStory);
       desktopBridge?.logBrowserDiagnostic?.({ message: `browser page opened existing story resource=${storyResourceKey(sourceStory).slice(0, 160)} page=${pageKey.slice(0, 160)}`, instanceId });
       return;
@@ -3713,7 +3646,7 @@ const workbenchFileTarget = computed(() => {
     ? instance.aiSessions.sessions.find((session) => session.id === storyResourceTargetAiSessionId.value)
     : instance.aiSessions.sessions.find((session) => session.id === selectedAiSession(instance, instance.aiSessions.sessions)?.id);
   if (inStory && !aiSession) return;
-  const storyResource = storyResourceSidebar.visible.value ? storyResourceSidebar.activeResource.value : undefined;
+  const storyResource = storyResourceSidebar.displayedResource.value;
   const repository = inStory
     ? storyResource?.kind === "repository" ? storyResource : undefined
     : activeSession.value?.kind === "repository" ? activeSession.value.source : undefined;
@@ -4460,7 +4393,6 @@ async function openBrowserTarget(instanceId: string, targetId: string) {
       const switched = await setWorkbenchView("story");
       if (!switched) return;
       await nextTick();
-      storyResourceSidebar.visible.value = true;
       storyResourceSidebar.select(storyResource);
       if (storyResourceSidebar.activeKey.value === storyResourceKey(storyResource)) {
         desktopBridge?.logBrowserDiagnostic?.({ message: `browser mention selected story resource=${storyResourceKey(storyResource).slice(0, 160)} page=${pageKey.slice(0, 160)}`, instanceId });
@@ -4742,7 +4674,7 @@ async function runStoryAction(story: Story, action: StoryAction, onCreated: (ins
 
 function setWorkbenchView(view: WorkbenchView): boolean | Promise<boolean> {
   if (view === "story" && workbenchView.value === "story" && storyResourceFullscreen.value) {
-    storyResourceStoryTabActive.value = true;
+    storyResourceSidebar.showStory();
     settingsMode.value = false;
     closeFloatingLayers();
     return true;

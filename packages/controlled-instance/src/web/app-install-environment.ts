@@ -24,6 +24,8 @@ import {
 } from "@task-handoff/protocol/control-plane";
 import { atomicWriteJsonSync } from "@task-handoff/core/storage/atomic-write";
 import { resolveExecutable } from "@task-handoff/core/core/executable-resolver";
+import { commandInvocation } from "@task-handoff/core/core/command-invocation";
+import { unzipSync } from "fflate";
 import { extract as extractTar } from "tar";
 import { z } from "zod";
 
@@ -32,11 +34,13 @@ export const MINIMUM_NODE_VERSION = "24.15.0";
 export const APP_INSTALL_SOURCE_PROFILES = ["environment", "official", "china", "custom"] as const;
 
 const SOURCE_FILE = "app-install-sources.json";
-const NODE_ARCHIVES: Record<string, { extension: "tar.gz"; sha256: string }> = {
+const NODE_ARCHIVES: Record<string, { extension: "tar.gz" | "zip"; sha256: string }> = {
   "linux-x64": { extension: "tar.gz", sha256: "f625d97cd707df4ff96254916fbc5ff014f09c09effe5a1e0ca8f6d41a8789d4" },
   "linux-arm64": { extension: "tar.gz", sha256: "d28c8a5bf0a808f0ed434a1dce8c54ae98f0371c0bd86ac58abc613f73e6643f" },
   "darwin-x64": { extension: "tar.gz", sha256: "d1b5e999db158c62fe8f7267a4476b035d8bd93b1a605bac24a3f0dd166e3316" },
   "darwin-arm64": { extension: "tar.gz", sha256: "8294b7aa9b03997481c06babf1e8b270c859358f27da57a11509afe537ac381d" },
+  "win-x64": { extension: "zip", sha256: "57f71ab3652e797d84acddc79c81cc9ff1c6ddb2a1974cdb83f00fee9bff4c73" },
+  "win-arm64": { extension: "zip", sha256: "8502f4a50b458d4cc38ed8f2001556c2cd239d464920f74017926ccb1e1c157f" },
 };
 const MAX_NODE_ARCHIVE_BYTES = 256 * 1024 * 1024;
 const MAX_DOWNLOAD_MS = 10 * 60_000;
@@ -181,6 +185,7 @@ function readOsRelease(file: string): OsRelease | undefined {
 function platformNodeName(platform: NodeJS.Platform) {
   if (platform === "linux") return "linux";
   if (platform === "darwin") return "darwin";
+  if (platform === "win32") return "win";
   return undefined;
 }
 
@@ -189,15 +194,21 @@ function nodeArchiveFor(platform: NodeJS.Platform, arch: string) {
   return name ? NODE_ARCHIVES[`${name}-${arch}`] : undefined;
 }
 
-function processPathFor(base: NodeJS.ProcessEnv) {
-  const key = Object.keys(base).find((name) => name.toUpperCase() === "PATH");
-  return key ? base[key] || "" : "";
+function nodeToolchainBinDir(root: string, platform: NodeJS.Platform) {
+  return platform === "win32" ? root : path.join(root, "bin");
 }
 
-function withPath(base: NodeJS.ProcessEnv, binDir: string) {
-  const current = processPathFor(base);
-  const next = [binDir, ...current.split(path.delimiter)].filter(Boolean);
-  return { ...base, PATH: [...new Set(next)].join(path.delimiter) };
+function withPath(base: NodeJS.ProcessEnv, binDir: string, platform: NodeJS.Platform = process.platform) {
+  const separator = platform === "win32" ? ";" : ":";
+  const key = Object.keys(base).find((name) => name.toUpperCase() === "PATH");
+  const current = key ? base[key] || "" : "";
+  const next = [binDir, ...current.split(separator)].filter(Boolean);
+  const env = { ...base };
+  for (const name of Object.keys(env)) {
+    if (name.toUpperCase() === "PATH") delete env[name];
+  }
+  env.PATH = [...new Set(next)].join(separator);
+  return env;
 }
 
 function executableIn(binDir: string, command: string, platform: NodeJS.Platform) {
@@ -211,6 +222,39 @@ function executableIn(binDir: string, command: string, platform: NodeJS.Platform
     }
   }
   return undefined;
+}
+
+export function extractNodeZip(archivePath: string, destination: string) {
+  let files: Record<string, Uint8Array>;
+  try {
+    files = unzipSync(new Uint8Array(fs.readFileSync(archivePath)));
+  } catch (error) {
+    throw new AppInstallEnvironmentError(
+      "node_archive_invalid",
+      `The Node.js archive could not be extracted: ${error instanceof Error ? error.message : String(error)}`,
+      502,
+    );
+  }
+  fs.mkdirSync(destination, { recursive: true, mode: 0o700 });
+  const root = path.resolve(destination);
+  for (const [entry, data] of Object.entries(files)) {
+    if (entry.endsWith("/")) continue;
+    if (!entry || entry.includes("\\") || entry.includes("\0") || entry.startsWith("/") || /^[A-Za-z]:/.test(entry)) {
+      throw new AppInstallEnvironmentError("node_archive_invalid", "The Node.js archive contains an unsafe path.", 502);
+    }
+    const segments = entry.split("/");
+    if (segments.some((segment) => !segment || segment === "." || segment === "..")) {
+      throw new AppInstallEnvironmentError("node_archive_invalid", "The Node.js archive contains an unsafe path.", 502);
+    }
+    const relative = segments.slice(1);
+    if (!relative.length) continue;
+    const target = path.resolve(root, ...relative);
+    if (!target.startsWith(`${root}${path.sep}`)) {
+      throw new AppInstallEnvironmentError("node_archive_invalid", "The Node.js archive contains a path outside the extraction root.", 502);
+    }
+    fs.mkdirSync(path.dirname(target), { recursive: true, mode: 0o700 });
+    fs.writeFileSync(target, data, { mode: 0o600 });
+  }
 }
 
 export class AppInstallEnvironmentManager {
@@ -424,8 +468,9 @@ export class AppInstallEnvironmentManager {
     const root = path.resolve(value.root);
     const expectedRoot = path.resolve(this.toolchainVersionRoot);
     if (root !== expectedRoot) return undefined;
-    const nodeExecutable = executableIn(path.join(root, "bin"), "node", this.platform);
-    const npmExecutable = executableIn(path.join(root, "bin"), "npm", this.platform);
+    const binDir = nodeToolchainBinDir(root, this.platform);
+    const nodeExecutable = executableIn(binDir, "node", this.platform);
+    const npmExecutable = executableIn(binDir, "npm", this.platform);
     if (!nodeExecutable || !npmExecutable) return undefined;
     this.cachedPrivateRuntime = {
       state: "private",
@@ -453,11 +498,13 @@ export class AppInstallEnvironmentManager {
   }
 
   private async probeRuntime(runtime: NodeRuntime): Promise<NodeRuntime | undefined> {
-    const env = runtime.state === "private" ? withPath(this.env, path.dirname(runtime.nodeExecutable)) : { ...this.env };
+    const env = runtime.state === "private" ? withPath(this.env, path.dirname(runtime.nodeExecutable), this.platform) : { ...this.env };
     try {
+      const nodeInvocation = commandInvocation(runtime.nodeExecutable, ["--version"], { env, platform: this.platform });
+      const npmInvocation = commandInvocation(runtime.npmExecutable, ["--version"], { env, platform: this.platform });
       const [nodeResult, npmResult] = await Promise.all([
-        execFileAsync(runtime.nodeExecutable, ["--version"], { env, timeout: VERSION_PROBE_MS, maxBuffer: 1024 * 1024 }),
-        execFileAsync(runtime.npmExecutable, ["--version"], { env, timeout: VERSION_PROBE_MS, maxBuffer: 1024 * 1024 }),
+        execFileAsync(nodeInvocation.executable, nodeInvocation.args, { env: nodeInvocation.env, timeout: VERSION_PROBE_MS, maxBuffer: 1024 * 1024 }),
+        execFileAsync(npmInvocation.executable, npmInvocation.args, { env: npmInvocation.env, timeout: VERSION_PROBE_MS, maxBuffer: 1024 * 1024 }),
       ]);
       const version = String(nodeResult.stdout).trim().replace(/^v/, "");
       const npmVersion = String(npmResult.stdout).trim();
@@ -469,10 +516,12 @@ export class AppInstallEnvironmentManager {
   }
 
   private probeRuntimeSync(runtime: NodeRuntime): NodeRuntime | undefined {
-    const env = runtime.state === "private" ? withPath(this.env, path.dirname(runtime.nodeExecutable)) : { ...this.env };
+    const env = runtime.state === "private" ? withPath(this.env, path.dirname(runtime.nodeExecutable), this.platform) : { ...this.env };
     try {
-      const version = String(execFileSync(runtime.nodeExecutable, ["--version"], { env, timeout: VERSION_PROBE_MS, encoding: "utf8" })).trim().replace(/^v/, "");
-      const npmVersion = String(execFileSync(runtime.npmExecutable, ["--version"], { env, timeout: VERSION_PROBE_MS, encoding: "utf8" })).trim();
+      const nodeInvocation = commandInvocation(runtime.nodeExecutable, ["--version"], { env, platform: this.platform });
+      const npmInvocation = commandInvocation(runtime.npmExecutable, ["--version"], { env, platform: this.platform });
+      const version = String(execFileSync(nodeInvocation.executable, nodeInvocation.args, { env: nodeInvocation.env, timeout: VERSION_PROBE_MS, encoding: "utf8" })).trim().replace(/^v/, "");
+      const npmVersion = String(execFileSync(npmInvocation.executable, npmInvocation.args, { env: npmInvocation.env, timeout: VERSION_PROBE_MS, encoding: "utf8" })).trim();
       if (!version || !npmVersion) return undefined;
       return { ...runtime, version, npmVersion };
     } catch {
@@ -548,7 +597,7 @@ export class AppInstallEnvironmentManager {
 
   runtimeEnvironment(base: NodeJS.ProcessEnv = this.env) {
     const runtime = this.privateRuntime();
-    let env = runtime ? withPath(base, path.dirname(runtime.nodeExecutable)) : { ...base };
+    let env = runtime ? withPath(base, path.dirname(runtime.nodeExecutable), this.platform) : { ...base };
     const registry = this.effectiveSources().npmRegistry;
     if (registry) env = { ...env, npm_config_registry: registry, NPM_CONFIG_REGISTRY: registry };
     return env;
@@ -652,16 +701,21 @@ export class AppInstallEnvironmentManager {
         );
       }
       fs.mkdirSync(staging, { recursive: true, mode: 0o700 });
-      await extractTar({
-        file: download,
-        cwd: staging,
-        strip: 1,
-        strict: true,
-        preserveOwner: false,
-        filter: (entryPath) => !entryPath.split("/").includes(".."),
-      });
-      const nodeExecutable = executableIn(path.join(staging, "bin"), "node", this.platform);
-      const npmExecutable = executableIn(path.join(staging, "bin"), "npm", this.platform);
+      if (artifact.extension === "zip") {
+        extractNodeZip(download, staging);
+      } else {
+        await extractTar({
+          file: download,
+          cwd: staging,
+          strip: 1,
+          strict: true,
+          preserveOwner: false,
+          filter: (entryPath) => !entryPath.split("/").includes(".."),
+        });
+      }
+      const binDir = nodeToolchainBinDir(staging, this.platform);
+      const nodeExecutable = executableIn(binDir, "node", this.platform);
+      const npmExecutable = executableIn(binDir, "npm", this.platform);
       if (!nodeExecutable || !npmExecutable) {
         throw new AppInstallEnvironmentError("node_archive_invalid", "The Node.js archive did not contain a usable node and npm executable.", 502);
       }
@@ -669,11 +723,12 @@ export class AppInstallEnvironmentManager {
       const target = this.toolchainVersionRoot;
       fs.rmSync(target, { recursive: true, force: true });
       fs.renameSync(staging, target);
+      const targetBinDir = nodeToolchainBinDir(target, this.platform);
       const runtime: NodeRuntime = {
         state: "private",
         root: target,
-        nodeExecutable: executableIn(path.join(target, "bin"), "node", this.platform)!,
-        npmExecutable: executableIn(path.join(target, "bin"), "npm", this.platform)!,
+        nodeExecutable: executableIn(targetBinDir, "node", this.platform)!,
+        npmExecutable: executableIn(targetBinDir, "npm", this.platform)!,
         version: MANAGED_NODE_VERSION,
         npmVersion: "",
       };
@@ -769,7 +824,7 @@ export class AppInstallEnvironmentManager {
       prepareNodeRuntime: () => self.prepareNodeRuntime(effective),
       nodeEnvironment(base: NodeJS.ProcessEnv) {
         const runtime = self.privateRuntime();
-        let env = runtime ? withPath(base, path.dirname(runtime.nodeExecutable)) : { ...base };
+        let env = runtime ? withPath(base, path.dirname(runtime.nodeExecutable), self.platform) : { ...base };
         if (effective.npmRegistry) env = { ...env, npm_config_registry: effective.npmRegistry, NPM_CONFIG_REGISTRY: effective.npmRegistry };
         return env;
       },

@@ -22,7 +22,7 @@ const {
   resolveDataDir,
   resolveDesktopProcessCwd,
   resolveDesktopServiceReadyTimeoutMs,
-  resolveDesktopRuntimeRoot,
+  resolveDesktopRuntimePaths,
   resolveMarketCatalogPublicKey,
   resolveNodeAgentControlEndpoint,
   resolveNodeAgentDataDir,
@@ -1168,7 +1168,7 @@ async function findAvailablePort(host, preferredPort, attempts = 20, label = "De
 }
 
 function startControlPlane(options = {}) {
-  const root = resolveDesktopRuntimeRoot({ packaged: app.isPackaged, resourcesPath: process.resourcesPath, root: repoRoot() });
+  const { root } = resolveDesktopRuntimePaths({ packaged: app.isPackaged, resourcesPath: process.resourcesPath });
   const validation = validateDesktopInputs({ root });
   if (!validation.cliReady) {
     throw new Error(`TaskHandoff CLI entry was not found at ${validation.cliEntry}. Run the repository build first.`);
@@ -1177,7 +1177,7 @@ function startControlPlane(options = {}) {
     throw new Error(`Control Plane UI was not found at ${validation.staticDir}. Run pnpm run control-plane-ui:build first.`);
   }
 
-  const nodeCommand = resolveNodeCommand(process.env, { packaged: app.isPackaged, execPath: process.execPath });
+  const nodeCommand = resolveNodeCommand(process.env, { packaged: app.isPackaged, servesUi: true });
   const host = options.host || resolveControlPlaneHost();
   const port = options.port || resolveControlPlanePort();
   const args = buildControlPlaneArgs({ root, host, port });
@@ -1224,7 +1224,7 @@ function startControlPlane(options = {}) {
 }
 
 function startNodeAgent(options = {}) {
-  const root = resolveDesktopRuntimeRoot({ packaged: app.isPackaged, resourcesPath: process.resourcesPath, root: repoRoot() });
+  const { root, assetsRoot } = resolveDesktopRuntimePaths({ packaged: app.isPackaged, resourcesPath: process.resourcesPath });
   const validation = validateDesktopInputs({ root });
   if (!validation.cliReady) {
     throw new Error(`TaskHandoff CLI entry was not found at ${validation.cliEntry}. Run the repository build first.`);
@@ -1251,8 +1251,8 @@ function startNodeAgent(options = {}) {
           overrides: {
             TASK_HANDOFF_NODE_AGENT_HOST: host,
             TASK_HANDOFF_NODE_AGENT_PORT: String(port),
-            TASK_HANDOFF_BUNDLED_RUNTIME_DIR: process.env.TASK_HANDOFF_BUNDLED_RUNTIME_DIR || path.join(root, "release", "runtime-artifacts"),
-            TASK_HANDOFF_ASSISTANT_PROFILE_DIR: process.env.TASK_HANDOFF_ASSISTANT_PROFILE_DIR || path.join(root, "packages", "node-agent", "assistant-profile"),
+            TASK_HANDOFF_BUNDLED_RUNTIME_DIR: process.env.TASK_HANDOFF_BUNDLED_RUNTIME_DIR || path.join(assetsRoot, "release", "runtime-artifacts"),
+            TASK_HANDOFF_ASSISTANT_PROFILE_DIR: process.env.TASK_HANDOFF_ASSISTANT_PROFILE_DIR || path.join(assetsRoot, "packages", "node-agent", "assistant-profile"),
             TASK_HANDOFF_ASSISTANT_WORKSPACE_DIR: resolveAssistantWorkspaceDir(process.env),
             TASK_HANDOFF_LOCAL_CONTROLLED_COMMAND_ARGV: JSON.stringify([nodeCommand, validation.cliEntry, "web"]),
             TASK_HANDOFF_LOCAL_INSTANCE_PORT_CONFLICT: "allocate",

@@ -55,6 +55,7 @@ export function useStoryResourceSidebar(input: {
   aiSessionId: ComputedRef<string>;
   instanceId: ComputedRef<string>;
   instances: ComputedRef<InstanceWithAiSessions[]>;
+  compactShellMode?: ComputedRef<boolean>;
 }) {
   const storedVisibleByAiSession = storedRecord(VISIBILITY_STORAGE_KEY);
   const visibleByAiSession = reactive<Record<string, boolean>>(Object.fromEntries(
@@ -74,12 +75,35 @@ export function useStoryResourceSidebar(input: {
   const pendingAppByAiSession = reactive<Record<string, string>>({});
   const orderByAiSession = reactive<Record<string, string[]>>({});
   const contextKey = computed(() => aiSessionResourceContextKey(input.instanceId.value, input.aiSessionId.value));
+  const presentation = ref<"sidebar" | "story" | "resource" | "new-tab">("sidebar");
+  watch([contextKey, () => input.compactShellMode?.value], ([key, compact]) => {
+    presentation.value = key && compact ? "story" : "sidebar";
+  }, { immediate: true, flush: "sync" });
+  const fullscreen = computed(() => presentation.value !== "sidebar");
+  const storyTabActive = computed(() => presentation.value === "story");
   const visible = computed({
     get: () => Boolean(contextKey.value && visibleByAiSession[contextKey.value]),
     set(value: boolean) {
       if (contextKey.value) visibleByAiSession[contextKey.value] = value;
     },
   });
+  const panelVisible = computed(() => fullscreen.value || visible.value);
+
+  function showStory() {
+    if (fullscreen.value) presentation.value = "story";
+  }
+
+  function toggleFullscreen() {
+    if (!contextKey.value || !input.compactShellMode?.value) return;
+    if (fullscreen.value) presentation.value = "sidebar";
+    else if (!visible.value) presentation.value = "story";
+    else presentation.value = activeKey.value ? "resource" : "new-tab";
+  }
+
+  function collapse() {
+    if (fullscreen.value) showStory();
+    else visible.value = false;
+  }
 
   const unorderedResources = computed<StoryResourceRef[]>(() => {
     const aiSessionId = input.aiSessionId.value;
@@ -117,10 +141,16 @@ export function useStoryResourceSidebar(input: {
       const resourceContextKey = contextKey.value;
       if (!resourceContextKey) return;
       if (key === "") delete pendingAppByAiSession[resourceContextKey];
-      if (key === "" || resources.value.some((resource) => storyResourceKey(resource) === key)) activeByAiSession[resourceContextKey] = key;
+      if (key && !resources.value.some((resource) => storyResourceKey(resource) === key)) return;
+      activeByAiSession[resourceContextKey] = key;
+      if (fullscreen.value) presentation.value = key ? "resource" : "new-tab";
     },
   });
   const activeResource = computed(() => resources.value.find((resource) => storyResourceKey(resource) === activeKey.value));
+  const displayedResource = computed(() => panelVisible.value && !storyTabActive.value ? activeResource.value : undefined);
+  watch(activeKey, (key) => {
+    if (!key && presentation.value === "resource") showStory();
+  });
 
   function reconcileActiveKey(resourceContextKey: string, next: readonly StoryResourceRef[]) {
     const previous = activeByAiSession[resourceContextKey];
@@ -136,7 +166,7 @@ export function useStoryResourceSidebar(input: {
     const pendingAppKey = pendingAppByAiSession[resourceContextKey];
     if (pendingAppKey && next.some((resource) => storyResourceKey(resource) === pendingAppKey)) {
       delete pendingAppByAiSession[resourceContextKey];
-      activeByAiSession[resourceContextKey] = pendingAppKey;
+      activeKey.value = pendingAppKey;
     } else reconcileActiveKey(resourceContextKey, next);
     const nextOrder = next.map(storyResourceKey);
     const currentOrder = orderByAiSession[resourceContextKey] || [];
@@ -165,8 +195,8 @@ export function useStoryResourceSidebar(input: {
   function select(resource: StoryResourceRef) {
     const resourceContextKey = contextKey.value;
     if (!resourceContextKey || !belongsToCurrentAiSession(resource)) return;
-    activeByAiSession[resourceContextKey] = storyResourceKey(resource);
-    visible.value = true;
+    activeKey.value = storyResourceKey(resource);
+    if (!fullscreen.value) visible.value = true;
   }
 
   function openRepository(resource: StoryRepositoryResourceRef) {
@@ -223,7 +253,6 @@ export function useStoryResourceSidebar(input: {
     if (!current.some((candidate) => candidate.appId === appId)) {
       thMiniAppByAiSession[resourceContextKey] = [...current, resource];
     }
-    visible.value = true;
     select(resource);
   }
 
@@ -238,7 +267,6 @@ export function useStoryResourceSidebar(input: {
     if (!aiSessionId || aiSessionId !== input.aiSessionId.value || instanceId !== input.instanceId.value) return;
     const resource: StoryThMiniAppCatalogResourceRef = { kind: "th-mini-app-catalog", instanceId, aiSessionId };
     thMiniAppCatalogByAiSession[aiSessionResourceContextKey(instanceId, aiSessionId)] = resource;
-    visible.value = true;
     select(resource);
   }
 
@@ -362,7 +390,6 @@ export function useStoryResourceSidebar(input: {
     const resourceContextKey = aiSessionResourceContextKey(instanceId, parentAiSessionId);
     sideChatByAiSession[resourceContextKey] = [...(sideChatByAiSession[resourceContextKey] || []), resource];
     pendingSideChatKeys.add(storyResourceKey(resource));
-    visible.value = true;
     select(resource);
     return resource;
   }
@@ -454,7 +481,7 @@ export function useStoryResourceSidebar(input: {
       return;
     }
     pendingAppByAiSession[resourceContextKey] = key;
-    visible.value = true;
+    if (!fullscreen.value) visible.value = true;
   }
 
   function reorder(sourceKey: string, targetKey: string, placement: StoryResourceDropPlacement) {
@@ -466,6 +493,14 @@ export function useStoryResourceSidebar(input: {
   }
 
   return {
+    contextKey,
+    fullscreen,
+    storyTabActive,
+    panelVisible,
+    displayedResource,
+    showStory,
+    toggleFullscreen,
+    collapse,
     visible,
     width,
     overlayWidth,

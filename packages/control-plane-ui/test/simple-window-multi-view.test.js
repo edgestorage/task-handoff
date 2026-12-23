@@ -129,6 +129,23 @@ test("standalone view menu exposes help and signed-in account actions", () => {
   assert.match(workbench, /@open-account-security="openAccountSecurity"[\s\S]*?@sign-out="signOut"[\s\S]*?@open-help-link="openHelpLink"/);
 });
 
+test("standalone titlebar offers three theme choices independently of the account menu", () => {
+  assert.match(titlebar, /<div class="simple-window-view-menu-item control-plane-menu-item simple-window-theme-row">\s*<Contrast [^>]*\/>\s*<span[^>]*>\{\{ t\("settings\.appearance\.title"\) \}\}<\/span>/);
+  assert.match(titlebar, /<DropdownMenuRadioGroup[\s\S]*?:model-value="themePreference"[\s\S]*?@update:model-value="selectThemePreference"[\s\S]*?<DropdownMenuRadioItem[\s\S]*?@select\.prevent[\s\S]*?<\/DropdownMenuRadioGroup>\s*<\/div>/);
+  assert.match(titlebar, /\.simple-window-theme-option\[aria-checked="true"\]\s*\{[^}]*background: var\(--surface-inset\)/);
+  assert.match(titlebar, /const themePreference = useSelectedThemePreference\(\)/);
+  assert.match(titlebar, /value: "system"[^\n]*icon: SlidersHorizontal[\s\S]*?value: "light"[^\n]*icon: Sun[\s\S]*?value: "dark"[^\n]*icon: Moon/);
+  assert.match(titlebar, /function selectThemePreference\(value: unknown\)[\s\S]*?saveThemePreference\(option\.value\)/);
+});
+
+test("the language submenu follows appearance and uses the shared locale preference without requiring sign-in", () => {
+  const preferences = titlebar.slice(titlebar.indexOf('simple-window-theme-row'), titlebar.indexOf('<DropdownMenuGroup v-if="authEnabled"'));
+  assert.match(preferences, /<Languages [^>]*\/>\s*<span>\{\{ t\("common\.language\.label"\) \}\}<\/span>/);
+  assert.match(preferences, /<DropdownMenuRadioGroup\s+[^>]*:model-value="localePreference"[^>]*@update:model-value="setLocalePreference\(sanitizeLocalePreference\(\$event\)\)"/);
+  assert.deepEqual(Array.from(preferences.matchAll(/<DropdownMenuRadioItem value="([^"]+)"/g), (match) => match[1]), ["system", "en-US", "zh-CN"]);
+  assert.match(titlebar, /const \{ preference: localePreference, setPreference: setLocalePreference \} = useControlPlaneLocale\(\)/);
+});
+
 test("standalone Home follows the active AI session and remains a clickable tab", () => {
   assert.match(workbench, /:view-selected="!settingsMode && compactViewSelected"/);
   assert.match(workbench, /const compactViewSelected = computed\(\(\) => \{[\s\S]*?if \(workbenchView\.value === "story" && storyResourceFullscreen\.value\) return storyResourceStoryTabActive\.value;[\s\S]*?if \(!compactShellMode\.value \|\| workbenchView\.value !== "instance"\) return true;[\s\S]*?return !compactContextInstanceId\.value \|\| activeSessionKey\.value === "ai-sessions";[\s\S]*?\}\);/);
@@ -164,58 +181,51 @@ test("compact and standalone approvals sit left of the titlebar sidebar button o
   const fullscreenToggle = actions.indexOf('story-resource-fullscreen-toggle');
   const storyTrigger = actions.indexOf('<ActionInboxTrigger');
   const storyToggle = actions.indexOf('story-resource-toggle', storyTrigger);
-  const fallbackTrigger = actions.indexOf('<ActionInboxTrigger', storyToggle);
-  assert.ok(fullscreenToggle >= 0 && storyTrigger > fullscreenToggle && storyToggle > storyTrigger && fallbackTrigger > storyToggle);
+  assert.ok(fullscreenToggle >= 0 && storyTrigger > fullscreenToggle && storyToggle > storyTrigger);
   assert.match(actions, /<ActionInboxTrigger\s+v-if="actionInboxVisible"\s+titlebar/);
-  assert.match(actions, /<ActionInboxTrigger\s+v-else-if="actionInboxVisible"\s+titlebar/);
+  assert.equal(actions.match(/<ActionInboxTrigger/g)?.length, 1);
   const instanceDetail = read("apps/control-plane/instance-detail/InstanceDetail.vue");
   assert.doesNotMatch(instanceDetail, /session-tools/);
   assert.doesNotMatch(sessionPreview, /session-tools/);
 });
 
-test("Story moves its resource tabs into the titlebar and keeps only a sidebar toggle", () => {
-  assert.match(workbench, /<StoryResourceSidebar\s+v-if="compactShellMode && storyResourceSidebar\.visible\.value"[\s\S]*?header-target="#instance-detail-titlebar-tabs"/);
+test("Story keeps the fullscreen control available and hides the sidebar toggle in fullscreen", () => {
+  assert.match(workbench, /<StoryResourceSidebar\s+v-if="compactShellMode && storyResourceSidebar\.panelVisible\.value"[\s\S]*?header-target="#instance-detail-titlebar-tabs"/);
   assert.match(workbench, /:class="\{ 'story-resource-tabs-bound': compactStoryResourceTabsBound \}"/);
   assert.match(workbench, /:style="compactStoryResourceTabsBound \? \{ '--story-resource-tabs-width': `\$\{storyResourceEffectiveWidth\}px` \} : undefined"/);
-  assert.match(workbench, /const compactStoryResourceTabsBound = computed\(\(\) => compactShellMode\.value[\s\S]*?storyMode\.value[\s\S]*?storyResourceSidebar\.visible\.value[\s\S]*?!storyResourceExpanded\.value\);/);
+  assert.match(workbench, /const compactStoryResourceTabsBound = computed\(\(\) => compactShellMode\.value && storyResourceResizeAvailable\.value\);/);
   assert.match(storySidebar, /<Teleport :to="headerTarget \|\| 'body'" :disabled="!headerTarget">/);
   assert.match(storySidebar, /<header class="story-resource-header" :class="\{ 'in-titlebar': Boolean\(headerTarget\) \}">/);
   assert.match(storySidebar, /\.story-resource-header\.in-titlebar :deep\(\.session-tab-strip-frame\) \{ flex:0 1 auto; min-width:0; \}/);
   assert.match(titlebar, /<div class="simple-window-titlebar-trailing">[\s\S]*?<div id="instance-detail-titlebar-tabs"[\s\S]*?class="simple-window-titlebar-actions"/);
   assert.match(titlebar, /\.simple-window-titlebar\.story-resource-tabs-bound \.simple-window-titlebar-trailing \{[\s\S]*?flex: 0 0 var\(--story-resource-tabs-width\);[\s\S]*?width: var\(--story-resource-tabs-width\);/);
   assert.match(titlebar, /\.simple-window-titlebar\.story-resource-tabs-bound \.instance-detail-titlebar-divider \{[\s\S]*?margin-left: 0;/);
-  assert.match(workbench, /<template #actions>[\s\S]*?<template v-if="storyMode && !settingsMode">[\s\S]*?class="control-plane-icon-button story-resource-toggle"[\s\S]*?<PanelRight :size="16"/);
+  assert.match(workbench, /<template #actions>[\s\S]*?<template v-if="storyMode && !settingsMode && !storyResourceFullscreen">[\s\S]*?class="control-plane-icon-button story-resource-toggle"[\s\S]*?<PanelRight :size="16"/);
   const fullscreenToggle = workbench.indexOf("story-resource-fullscreen-toggle");
   const sidebarToggle = workbench.indexOf("story-resource-toggle", fullscreenToggle + 1);
   assert.ok(fullscreenToggle >= 0 && sidebarToggle > fullscreenToggle);
-  assert.match(workbench, /<Tooltip v-if="storyResourceSidebar\.visible\.value">[\s\S]*?story-resource-fullscreen-toggle[\s\S]*?@click="toggleStoryResourceExpanded"/);
-  assert.match(workbench, /:aria-label="t\(storyResourceExpanded \? 'stories\.resources\.restore' : 'stories\.resources\.fullscreen'\)"/);
+  assert.match(workbench, /<template #actions>\s*<template v-if="storyResourceTargetAiSessionId">[\s\S]*?story-resource-fullscreen-toggle[\s\S]*?@click="storyResourceSidebar\.toggleFullscreen"/);
+  assert.match(workbench, /:aria-label="t\(storyResourceFullscreen \? 'stories\.resources\.restore' : 'stories\.resources\.fullscreen'\)"/);
   const fullscreenButton = workbench.slice(
     workbench.lastIndexOf("<Button", fullscreenToggle),
     workbench.indexOf("</Button>", fullscreenToggle) + "</Button>".length,
   );
   assert.doesNotMatch(fullscreenButton, /:class="\{ active:/);
-  assert.match(fullscreenButton, /:aria-pressed="storyResourceExpanded"/);
-  assert.match(workbench, /<Minimize2 v-if="storyResourceExpanded" :size="16" stroke-width="1\.8" \/>[\s\S]*?<Maximize2 v-else :size="16" stroke-width="1\.8" \/>/);
-  assert.match(workbench, /@click="toggleStoryResourceSidebar"/);
-  assert.match(workbench, /<StoryResourceSidebar[\s\S]*?:story-tab-active="storyResourceStoryTabActive"[\s\S]*?@select="selectStoryResourceKey"[\s\S]*?@collapse="closeStoryResourceSidebar"/);
+  assert.match(fullscreenButton, /:aria-pressed="storyResourceFullscreen"/);
+  assert.match(workbench, /<Minimize2 v-if="storyResourceFullscreen" :size="16" stroke-width="1\.8" \/>[\s\S]*?<Maximize2 v-else :size="16" stroke-width="1\.8" \/>/);
+  assert.match(workbench, /<StoryResourceSidebar[\s\S]*?:story-tab-active="storyResourceStoryTabActive"[\s\S]*?@select="storyResourceSidebar\.activeKey\.value = \$event"[\s\S]*?@collapse="storyResourceSidebar\.collapse"/);
   assert.doesNotMatch(workbench, /:show-story-tab=|@select-story-tab=/);
-  assert.match(workbench, /const storyResourceExpanded = ref\(false\)/);
-  assert.match(workbench, /const storyResourceResizeAvailable = computed\(\(\) => storyResourceSidebar\.visible\.value[\s\S]*?!storyResourceExpanded\.value\);/);
+  assert.match(workbench, /const storyResourceResizeAvailable = computed\(\(\) => storyResourceSidebar\.visible\.value[\s\S]*?!storyResourceFullscreen\.value\);/);
   assert.match(workbench, /const storyResourceResizeMaxWidth = computed\(\(\) => storyResourceOverlay\.value\s*\? storyResourceOverlayMaxWidthValue\.value\s*: storyResourceMaxWidth\.value\);/);
-  assert.match(workbench, /function toggleStoryResourceExpanded\(\)[\s\S]*?storyResourceStoryTabActive\.value = false;/);
-  assert.match(workbench, /function closeStoryResourceSidebar\(\)[\s\S]*?storyResourceExpanded\.value = false;[\s\S]*?storyResourceStoryTabActive\.value = false;[\s\S]*?storyResourceSidebar\.visible\.value = false;/);
+  assert.match(workbench, /if \(storyResourceFullscreen\.value\) return;\s*if \(!storyResourceSidebar\.visible\.value\)/);
   const storyActions = workbench.match(/<template #actions>[\s\S]*?<\/template>/)?.[0] || "";
   assert.doesNotMatch(storyActions, /Columns2|PanelRightClose|openSessionSplit|closeSessionSplit/);
 });
 
 test("Story fullscreen reuses the titlebar view switcher and survives session changes", () => {
-  assert.match(workbench, /const storyResourceFullscreen = computed\(\(\) => storyResourceExpanded\.value && storyResourceSidebar\.visible\.value\);/);
+  assert.match(workbench, /useStoryResourceSidebar\(\{[\s\S]*?compactShellMode,\s*\}\);/);
   assert.match(workbench, /'resource-fullscreen': storyResourceFullscreen/);
-  assert.match(workbench, /if \(view === "story" && workbenchView\.value === "story" && storyResourceFullscreen\.value\) \{\s*storyResourceStoryTabActive\.value = true;/);
-  assert.match(workbench, /watch\(\[storyMode, settingsMode, standaloneMode\], \(\[isStory, isSettings, isStandalone\]\) => \{\s*if \(isStory && !isSettings && isStandalone\) return;/);
-  assert.doesNotMatch(workbench, /watch\(\[storyMode, settingsMode, standaloneMode, \(\) => storyResourceSidebar\.visible\.value, storyResourceContextKey\]/);
-  assert.match(workbench, /watch\(\(\) => storyResourceSidebar\.activeKey\.value, \(key\) => \{\s*if \(storyResourceContextChanging\.value && storyResourceStoryTabActive\.value\) \{\s*storyResourceNewTabSelectionPending = false;\s*return;\s*\}\s*if \(!storyResourceExpanded\.value\) \{\s*storyResourceNewTabSelectionPending = false;\s*return;\s*\}\s*if \(!key\) \{\s*if \(storyResourceNewTabSelectionPending\) \{\s*storyResourceNewTabSelectionPending = false;\s*return;\s*\}\s*storyResourceStoryTabActive\.value = true;/);
+  assert.match(workbench, /if \(view === "story" && workbenchView\.value === "story" && storyResourceFullscreen\.value\) \{\s*storyResourceSidebar\.showStory\(\);/);
 });
 
 test("Standalone Story fullscreen keeps the Story list available as an overlay", () => {
@@ -233,7 +243,7 @@ test("Story fullscreen resources reuse the AI board floating dock except side ch
   assert.match(board, /watch\(\[\(\) => props\.dockOnly, dockSessionKey, allCards\], \(\[dockOnly, key\]\) => \{[\s\S]*?selectedCardKey\.value = key;[\s\S]*?if \(detailMode\.value !== "minimized"\) detailMode\.value = "composer";/);
   assert.match(board, /function closeBoardOverlays\(event: MouseEvent\) \{\s*if \(props\.dockOnly\) return;/);
   assert.match(board, /\.ai-board-view\.dock-only \{[\s\S]*?position: absolute;[\s\S]*?pointer-events: none;[\s\S]*?\.ai-board-view\.dock-only :deep\(\.ai-board-floating-dock\) \{\s*pointer-events: auto;/);
-  assert.match(workbench, /<SimpleWindowTitlebar[\s\S]*?<template #actions>\s*<div id="workbench-floating-panel-actions" class="contents" \/>\s*<template v-if="storyMode && !settingsMode">\s*<TooltipProvider/);
+  assert.match(workbench, /<template #context>[\s\S]*?id="story-fullscreen-tools"[\s\S]*?<template #actions>[\s\S]*?<Teleport defer to="#story-fullscreen-tools" :disabled="!storyResourceFullscreen">\s*<div id="workbench-floating-panel-actions" class="contents" \/>/);
 });
 
 test("Home without an instance context shows the existing selection empty state", () => {

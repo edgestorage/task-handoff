@@ -89,7 +89,7 @@ test("snapshot, decision, revoke and public events share one revision stream", a
     assert.ok((await changed).payload.revision >= decisionData.snapshotRevision);
 
     const afterApproval = await app.inject({ method: "GET", url: THCTL_INSTANCE_CONNECTIONS_PATH, headers: headers("cp_b") });
-    assert.equal(afterApproval.json().data.pendingRequests.length, 1, "B still sees its own approval opportunity");
+    assert.equal(afterApproval.json().data.pendingRequests.length, 0, "A's approval resolved the invitation for B");
     assert.equal(afterApproval.json().data.connections[0].controlPlaneId, "cp_a");
 
     const staleRevoke = await app.inject({

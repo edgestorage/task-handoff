@@ -87,6 +87,7 @@ struct DecisionRecord {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum RequestState {
     Pending,
+    Resolved,
     Expired,
     Cancelled,
 }
@@ -254,9 +255,11 @@ impl ThctlInstanceConnectionService {
             .collect()
     }
 
-    /// Each Control Plane sees pending requests it has not decided yet and does
-    /// not already hold an authorization for. Every authenticated caller sees
-    /// the same instance-wide connection list.
+    /// The pending invitation is instance-wide and disappears for every
+    /// Control Plane as soon as any one of them decides, matching CDP instance
+    /// access approval. A caller that already holds an authorization does not
+    /// need the invitation either. Every authenticated caller sees the same
+    /// instance-wide connection list.
     pub fn snapshot_for(
         &self,
         control_plane_id: &str,
@@ -268,7 +271,6 @@ impl ThctlInstanceConnectionService {
             .requests
             .values()
             .filter(|record| record.state == RequestState::Pending)
-            .filter(|record| !record.decisions.contains_key(&caller))
             .filter(|_| !state.authorizations.contains_key(&caller))
             .map(|record| record.view.clone())
             .collect::<Vec<_>>();
@@ -412,14 +414,6 @@ impl ThctlInstanceConnectionService {
                 )
                 .with_details(serde_json::json!({"requestRef": request_ref}))
             })?;
-            if record.state != RequestState::Pending {
-                return Err(ThctlConnectionError::new(
-                    "THCTL_CONNECTION_REQUEST_STALE",
-                    "The instance connection request is no longer pending.",
-                    409,
-                )
-                .with_details(serde_json::json!({"requestRef": request_ref})));
-            }
             if let Some(previous) = record.decisions.get(&caller) {
                 return Err(ThctlConnectionError::new(
                     "THCTL_CONNECTION_ALREADY_DECIDED",
@@ -430,6 +424,14 @@ impl ThctlInstanceConnectionService {
                     "requestRef": request_ref,
                     "decision": decision_kind_name(previous.decision.clone())
                 })));
+            }
+            if record.state != RequestState::Pending {
+                return Err(ThctlConnectionError::new(
+                    "THCTL_CONNECTION_REQUEST_STALE",
+                    "The instance connection request is no longer pending.",
+                    409,
+                )
+                .with_details(serde_json::json!({"requestRef": request_ref})));
             }
             if decision.expected_request_revision != record.view.revision {
                 return Err(ThctlConnectionError::new(
@@ -444,11 +446,15 @@ impl ThctlInstanceConnectionService {
             }
             record.view.revision
         };
+        if decision.decision == ThctlInstanceConnectionDecisionKind::Approve {
+            self.grant_authorization(&mut state, &caller, &name, None, now)?;
+        }
         let request_revision = current_request_revision.saturating_add(1);
         let record = state
             .requests
             .get_mut(request_ref)
             .expect("the request was checked above");
+        record.state = RequestState::Resolved;
         record.view.revision = request_revision;
         record.decisions.insert(
             caller.clone(),
@@ -456,9 +462,6 @@ impl ThctlInstanceConnectionService {
                 decision: decision.decision.clone(),
             },
         );
-        if decision.decision == ThctlInstanceConnectionDecisionKind::Approve {
-            self.grant_authorization(&mut state, &caller, &name, None, now)?;
-        }
         let snapshot_revision = self.bump_revision_locked(&mut state);
         Ok(ThctlInstanceConnectionDecisionResult {
             generation: self.generation.clone(),
@@ -582,6 +585,19 @@ impl ThctlInstanceConnectionService {
         self.expire_locked(&mut state);
         let (authorization_revision, authorized_at) =
             self.grant_authorization(&mut state, &caller, &name, address.as_deref(), now)?;
+        for record in state.requests.values_mut() {
+            if record.state != RequestState::Pending {
+                continue;
+            }
+            record.state = RequestState::Resolved;
+            record.view.revision = record.view.revision.saturating_add(1);
+            record.decisions.insert(
+                caller.clone(),
+                DecisionRecord {
+                    decision: ThctlInstanceConnectionDecisionKind::Approve,
+                },
+            );
+        }
         let snapshot_revision = self.bump_revision_locked(&mut state);
         Ok(ThctlInstanceConnectionConnectResult {
             generation: self.generation.clone(),
@@ -883,6 +899,7 @@ fn outcome_for(record: &RequestRecord) -> ThctlRequestOutcome {
     let state = match record.state {
         RequestState::Expired => ThctlRequestOutcomeState::Expired,
         RequestState::Cancelled => ThctlRequestOutcomeState::Cancelled,
+        RequestState::Resolved => ThctlRequestOutcomeState::Decided,
         RequestState::Pending if !record.decisions.is_empty() => ThctlRequestOutcomeState::Decided,
         RequestState::Pending => ThctlRequestOutcomeState::Pending,
     };
@@ -975,7 +992,7 @@ mod tests {
     }
 
     #[test]
-    fn pending_requests_stay_visible_per_control_plane() {
+    fn first_decision_resolves_the_invitation_for_every_control_plane() {
         let (service, _) = fixture();
         let request = service.request_connection("session_x").expect("request");
         assert_eq!(
@@ -993,12 +1010,79 @@ mod tests {
         );
         assert_eq!(
             service.snapshot_for("cp_b").unwrap().pending_requests.len(),
-            1
+            0,
+            "A's approval consumed the invitation for B"
         );
         assert_eq!(
             service.snapshot_for("cp_b").unwrap().connections[0].control_plane_id,
             "cp_a"
         );
+        assert_eq!(
+            service.request_outcome(&request.request_ref).unwrap().state,
+            ThctlRequestOutcomeState::Decided
+        );
+        let stale = service
+            .decide(
+                "cp_b",
+                "Bravo",
+                &request.request_ref,
+                &ThctlInstanceConnectionDecision {
+                    decision: ThctlInstanceConnectionDecisionKind::Approve,
+                    expected_generation: service.generation().to_string(),
+                    expected_request_revision: 1,
+                },
+            )
+            .expect_err("B no longer decides the resolved invitation");
+        assert_eq!(stale.code, "THCTL_CONNECTION_REQUEST_STALE");
+    }
+
+    #[test]
+    fn denial_resolves_the_invitation_for_every_control_plane_without_authorizing() {
+        let (service, _) = fixture();
+        let request = service.request_connection("session_x").expect("request");
+        service
+            .decide(
+                "cp_a",
+                "Alpha",
+                &request.request_ref,
+                &ThctlInstanceConnectionDecision {
+                    decision: ThctlInstanceConnectionDecisionKind::Deny,
+                    expected_generation: service.generation().to_string(),
+                    expected_request_revision: 0,
+                },
+            )
+            .expect("denial");
+        assert!(service
+            .snapshot_for("cp_a")
+            .unwrap()
+            .pending_requests
+            .is_empty());
+        assert!(service
+            .snapshot_for("cp_b")
+            .unwrap()
+            .pending_requests
+            .is_empty());
+        assert!(service.snapshot_for("cp_b").unwrap().connections.is_empty());
+        let outcome = service.request_outcome(&request.request_ref).unwrap();
+        assert_eq!(outcome.state, ThctlRequestOutcomeState::Decided);
+        assert_eq!(outcome.decisions.len(), 1);
+        assert_eq!(
+            outcome.decisions[0].decision,
+            ThctlInstanceConnectionDecisionKind::Deny
+        );
+        let stale = service
+            .decide(
+                "cp_b",
+                "Bravo",
+                &request.request_ref,
+                &ThctlInstanceConnectionDecision {
+                    decision: ThctlInstanceConnectionDecisionKind::Approve,
+                    expected_generation: service.generation().to_string(),
+                    expected_request_revision: 1,
+                },
+            )
+            .expect_err("B cannot approve a denied invitation");
+        assert_eq!(stale.code, "THCTL_CONNECTION_REQUEST_STALE");
     }
 
     #[test]
@@ -1035,7 +1119,7 @@ mod tests {
     }
 
     #[test]
-    fn deny_is_scoped_and_does_not_authorize_that_control_plane() {
+    fn denial_does_not_authorize_but_active_connect_authorizes_without_approval() {
         let (service, _) = fixture();
         let request = service.request_connection("session_x").expect("request");
         service
@@ -1050,7 +1134,6 @@ mod tests {
                 },
             )
             .expect("denial");
-        approve(&service, "cp_b", "Bravo", &request.request_ref, 1);
 
         let denied = match service.attach_channel("cp_a", "Alpha", None, channel_sender()) {
             Ok(_) => panic!("denied Control Plane must not attach"),
@@ -1058,8 +1141,19 @@ mod tests {
         };
         assert_eq!(denied.code, "THCTL_CONNECTION_AUTHORIZATION_REQUIRED");
         service
+            .connect(
+                "cp_b",
+                "Bravo",
+                &ThctlInstanceConnectionConnectAuthorize {
+                    expected_generation: service.generation().to_string(),
+                    display_name: "Bravo".to_string(),
+                    address: None,
+                },
+            )
+            .expect("active connect authorizes without another approval");
+        service
             .attach_channel("cp_b", "Bravo", None, channel_sender())
-            .expect("approved Control Plane attaches");
+            .expect("connected Control Plane attaches");
         let snapshot = service.snapshot_for("cp_b").expect("snapshot");
         assert!(snapshot.pending_requests.is_empty());
         assert_eq!(snapshot.connections.len(), 1);
@@ -1097,7 +1191,17 @@ mod tests {
         let (service, _) = fixture();
         let request = service.request_connection("session_x").expect("request");
         approve(&service, "cp_a", "Alpha", &request.request_ref, 0);
-        approve(&service, "cp_b", "Bravo", &request.request_ref, 1);
+        service
+            .connect(
+                "cp_b",
+                "Bravo",
+                &ThctlInstanceConnectionConnectAuthorize {
+                    expected_generation: service.generation().to_string(),
+                    display_name: "Bravo".to_string(),
+                    address: None,
+                },
+            )
+            .expect("connect b");
         let attachment_a = service
             .attach_channel("cp_a", "Alpha", None, channel_sender())
             .expect("attach a");
@@ -1134,7 +1238,17 @@ mod tests {
         let (service, _) = fixture();
         let request = service.request_connection("session_x").expect("request");
         approve(&service, "cp_a", "Alpha", &request.request_ref, 0);
-        approve(&service, "cp_b", "Bravo", &request.request_ref, 1);
+        service
+            .connect(
+                "cp_b",
+                "Bravo",
+                &ThctlInstanceConnectionConnectAuthorize {
+                    expected_generation: service.generation().to_string(),
+                    display_name: "Bravo".to_string(),
+                    address: None,
+                },
+            )
+            .expect("connect b");
         let attachment_a = service
             .attach_channel("cp_a", "Alpha", None, channel_sender())
             .expect("attach a");
@@ -1266,8 +1380,16 @@ mod tests {
             0
         );
         assert_eq!(
-            service.snapshot_for("cp_b").unwrap().pending_requests[0].request_ref,
-            invitation.request_ref
+            service.snapshot_for("cp_b").unwrap().pending_requests.len(),
+            0,
+            "connecting one Control Plane consumed the invitation"
+        );
+        assert_eq!(
+            service
+                .request_outcome(&invitation.request_ref)
+                .unwrap()
+                .state,
+            ThctlRequestOutcomeState::Decided
         );
 
         let repeated = service
@@ -1283,7 +1405,17 @@ mod tests {
         let (service, _) = fixture();
         let request = service.request_connection("session_x").expect("request");
         approve(&service, "cp_a", "Alpha", &request.request_ref, 0);
-        approve(&service, "cp_b", "Bravo", &request.request_ref, 1);
+        service
+            .connect(
+                "cp_b",
+                "Bravo",
+                &ThctlInstanceConnectionConnectAuthorize {
+                    expected_generation: service.generation().to_string(),
+                    display_name: "Bravo".to_string(),
+                    address: None,
+                },
+            )
+            .expect("connect b");
 
         let first = service
             .set_default_control_plane(

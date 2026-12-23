@@ -9,6 +9,17 @@ const test = require("node:test");
 const { LocalDockerExecutor } = require("../packages/node-agent/src/runtimes/docker.ts");
 const { DockerRuntimeAdapter } = require("../packages/node-agent/src/runtimes/adapters.ts");
 const { materializeDockerBootstrapAssets } = require("../packages/node-agent/src/runtimes/bootstrap-assets.ts");
+const { packagedAssetCandidates } = require("../packages/node-agent/src/packaged-assets.ts");
+
+test("desktop bootstrap and built-in assets come from the physical tree including afterPack additions", () => {
+  const resources = path.resolve("/app/Contents/Resources");
+  for (const directory of ["docker", "builtin-projects"]) {
+    assert.deepEqual(packagedAssetCandidates(path.join(resources, "app.asar", "dist"), directory), [
+      path.join(resources, "app.asar.unpacked", directory),
+    ]);
+    assert.ok(packagedAssetCandidates(path.join(resources, "dist"), directory).includes(path.join(resources, directory)));
+  }
+});
 
 const identity = {
   packageName: "@task-handoff/controlled-instance",

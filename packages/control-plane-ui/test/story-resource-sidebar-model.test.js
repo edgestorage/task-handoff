@@ -3,6 +3,7 @@ import test from "node:test";
 import { computed, effectScope, nextTick, ref } from "vue";
 import {
   activeStoryResourceKey,
+  aiSessionResourceContextKey,
   closeStoryResourceTarget,
   instanceAppResourceRefs,
   parseStoryResourceKey,
@@ -229,6 +230,97 @@ test("an open sidebar follows container width proportionally within layout bound
   assert.equal(storyResourceSidebarProportionalWidth(600, 1000, 1400), 880);
   assert.equal(storyResourceSidebarProportionalWidth(420, 1200, 700), 320);
   assert.equal(storyResourceSidebarProportionalWidth(512, 0, 1200), 512);
+});
+
+test("compact Story sessions start on the conversation and restore their own sidebar on exit", async (context) => {
+  const storage = localStorageWindow();
+  const preference = "task-handoff.control-plane.story-resources.visible-by-ai-session";
+  const saved = JSON.stringify({
+    [aiSessionResourceContextKey("instance-a", "ai-a")]: true,
+    [aiSessionResourceContextKey("instance-a", "ai-b")]: false,
+  });
+  storage.values.set(preference, saved);
+  globalThis.window = storage.window;
+  const scope = effectScope();
+  context.after(() => { scope.stop(); delete globalThis.window; });
+  const aiSessionId = ref("ai-a");
+  const compact = ref(true);
+  const sidebar = scope.run(() => useStoryResourceSidebar({
+    aiSessionId: computed(() => aiSessionId.value),
+    instanceId: computed(() => "instance-a"),
+    instances: computed(() => [instance("instance-a", [{ id: "shared" }])]),
+    compactShellMode: computed(() => compact.value),
+  }));
+  assert.equal(sidebar.fullscreen.value, true);
+  assert.equal(sidebar.storyTabActive.value, true);
+  assert.equal(sidebar.displayedResource.value, undefined);
+  sidebar.toggleFullscreen();
+  assert.equal(sidebar.fullscreen.value, false);
+  assert.equal(sidebar.displayedResource.value.sessionId, "shared");
+  sidebar.toggleFullscreen();
+  assert.equal(sidebar.displayedResource.value.sessionId, "shared");
+
+  aiSessionId.value = "ai-b";
+  await nextTick();
+  assert.equal(sidebar.fullscreen.value, true);
+  assert.equal(sidebar.storyTabActive.value, true);
+  assert.equal(sidebar.panelVisible.value, true);
+  assert.equal(sidebar.visible.value, false);
+  sidebar.focusApp("instance-a", "shared");
+  assert.equal(sidebar.displayedResource.value.sessionId, "shared");
+  sidebar.showStory();
+  assert.equal(sidebar.displayedResource.value, undefined);
+  sidebar.openBrowser("instance-a");
+  assert.equal(sidebar.displayedResource.value.kind, "embedded-browser");
+  sidebar.toggleFullscreen();
+  assert.equal(sidebar.panelVisible.value, false);
+  assert.equal(sidebar.displayedResource.value, undefined);
+  sidebar.toggleFullscreen();
+  assert.equal(sidebar.storyTabActive.value, true);
+  sidebar.toggleFullscreen();
+  aiSessionId.value = "ai-a";
+  await nextTick();
+  assert.equal(sidebar.storyTabActive.value, true);
+  assert.equal(sidebar.visible.value, true);
+  assert.equal(storage.values.get(preference), saved);
+  compact.value = false;
+  assert.equal(sidebar.fullscreen.value, false);
+  assert.equal(sidebar.panelVisible.value, true);
+  aiSessionId.value = "";
+  compact.value = true;
+  assert.equal(sidebar.fullscreen.value, false);
+  assert.equal(sidebar.panelVisible.value, false);
+});
+
+test("fullscreen distinguishes an explicit new tab from closing the last resource", async (context) => {
+  const scope = effectScope();
+  context.after(() => scope.stop());
+  const instances = ref([instance("instance-a")]);
+  const sidebar = scope.run(() => useStoryResourceSidebar({
+    aiSessionId: computed(() => "ai-a"),
+    instanceId: computed(() => "instance-a"),
+    instances: computed(() => instances.value),
+    compactShellMode: computed(() => true),
+  }));
+  sidebar.openBrowser("instance-a");
+  const browser = sidebar.activeResource.value;
+  sidebar.activeKey.value = "";
+  await nextTick();
+  assert.equal(sidebar.storyTabActive.value, false);
+  sidebar.activeKey.value = storyResourceKey(browser);
+  await nextTick();
+  sidebar.removeBrowser(browser);
+  await nextTick();
+  assert.equal(sidebar.storyTabActive.value, true);
+  sidebar.activeKey.value = "";
+  assert.equal(sidebar.storyTabActive.value, false);
+  sidebar.collapse();
+  assert.equal(sidebar.storyTabActive.value, true);
+  sidebar.focusApp("instance-a", "pending");
+  instances.value = [instance("instance-a", [{ id: "pending" }])];
+  await nextTick();
+  assert.equal(sidebar.displayedResource.value.sessionId, "pending");
+  assert.equal(sidebar.visible.value, false);
 });
 
 test("controller shares instance Apps while isolating non-App and expanded state by AI Session", async () => {

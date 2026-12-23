@@ -101,14 +101,15 @@ test("packaged macOS apps keep the bundle-managed rounded Dock icon", () => {
   assert.equal(created, false);
 });
 
-test("Electron unpacks the server runtime needed by its bundled Node process", () => {
-  for (const requiredEntry of [
-    "bin/**/*",
-    "dist/**/*",
-    "packages/control-plane-ui/dist/**/*",
-    "release/runtime-artifacts/**/*",
-    "node_modules/**/*",
-  ]) {
+test("Electron archives server code and UI and unpacks physical runtime assets", () => {
+  assert.equal(packageJson.build.asar, true);
+  for (const entry of ["bin/task-handoff.js", "dist/**/*", "packages/control-plane-ui/dist/**/*"]) {
+    assert.ok(packageJson.build.files.includes(entry));
+  }
+  for (const entry of ["bin/**/*", "dist/**/*", "packages/control-plane-ui/dist/**/*", "node_modules/**/*"]) {
+    assert.ok(!packageJson.build.asarUnpack.includes(entry));
+  }
+  for (const requiredEntry of ["node_modules/node-pty/**/*", "release/runtime-artifacts/**/*"]) {
     assert.ok(packageJson.build.asarUnpack.includes(requiredEntry), `${requiredEntry} must be available as a real file`);
   }
   // Derive the docker asset list from the node-agent bootstrap contract so a new

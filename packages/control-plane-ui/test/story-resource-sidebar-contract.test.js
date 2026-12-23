@@ -133,19 +133,17 @@ test("Story resource fullscreen reuses the titlebar view switcher as its Story t
   assert.doesNotMatch(sidebar, /showStoryTab|selectStoryTab|select-story-tab/);
   assert.doesNotMatch(tabStrip, /story-resource-story-tab|story-resource-tab-divider|showStoryTab|selectStoryTab|STORY_TAB_KEY/);
   assert.match(tabStrip, /<ResourceTabStrip :items="visibleItems" :active-key="activeKey" @select="\$emit\('select', \$event\)"/);
-  assert.match(workbench, /const storyResourceFullscreen = computed\(\(\) => storyResourceExpanded\.value && storyResourceSidebar\.visible\.value\);/);
+  assert.match(workbench, /fullscreen: storyResourceFullscreen,\s*storyTabActive: storyResourceStoryTabActive,\s*\} = storyResourceSidebar;/);
   assert.match(workbench, /const compactViewSelected = computed\(\(\) => \{[\s\S]*?if \(workbenchView\.value === "story" && storyResourceFullscreen\.value\) return storyResourceStoryTabActive\.value;/);
-  assert.match(workbench, /if \(view === "story" && workbenchView\.value === "story" && storyResourceFullscreen\.value\) \{[\s\S]*?storyResourceStoryTabActive\.value = true;/);
+  assert.match(workbench, /if \(view === "story" && workbenchView\.value === "story" && storyResourceFullscreen\.value\) \{[\s\S]*?storyResourceSidebar\.showStory\(\);/);
   assert.match(sharedTabItem, /<button\s+v-if="closable"[\s\S]*?class="session-tab-close"/);
 });
 
 test("Story resource fullscreen hands the workspace to the active tab", () => {
   assert.match(workbench, /'resource-fullscreen': storyResourceFullscreen, 'story-tab-active': storyResourceStoryTabActive/);
   assert.match(workbench, /const storyResourcePanelActiveKey = computed\(\(\) => storyResourceFullscreen\.value && storyResourceStoryTabActive\.value\s*\? STORY_RESOURCE_STORY_TAB_KEY\s*: storyResourceSidebar\.activeKey\.value\);/);
-  assert.match(workbench, /let storyResourceNewTabSelectionPending = false;/);
-  assert.match(workbench, /function selectStoryResourceKey\(key: string\) \{\s*storyResourceStoryTabActive\.value = false;\s*storyResourceNewTabSelectionPending = key === "" && key !== storyResourceSidebar\.activeKey\.value;\s*storyResourceSidebar\.activeKey\.value = key;\s*\}/);
-  assert.match(workbench, /watch\(\(\) => storyResourceSidebar\.activeKey\.value, \(key\) => \{[\s\S]*?if \(storyResourceContextChanging\.value && storyResourceStoryTabActive\.value\) \{[\s\S]*?storyResourceNewTabSelectionPending = false;[\s\S]*?return;[\s\S]*?!storyResourceExpanded\.value[\s\S]*?storyResourceNewTabSelectionPending = false;[\s\S]*?if \(!key\) \{[\s\S]*?if \(storyResourceNewTabSelectionPending\) \{[\s\S]*?storyResourceNewTabSelectionPending = false;[\s\S]*?return;[\s\S]*?storyResourceStoryTabActive\.value = true;[\s\S]*?storyResourceNewTabSelectionPending = false;[\s\S]*?if \(storyResourceStoryTabActive\.value\) storyResourceStoryTabActive\.value = false;/);
-  assert.match(workbench, /watch\(\[storyMode, settingsMode, standaloneMode\], \(\[isStory, isSettings, isStandalone\]\) => \{\s*if \(isStory && !isSettings && isStandalone\) return;/);
+  assert.match(workbench, /:active-key="storyResourcePanelActiveKey"[\s\S]*?@select="storyResourceSidebar\.activeKey\.value = \$event"[\s\S]*?@collapse="storyResourceSidebar\.collapse"/);
+  assert.match(workbench, /function closeStoryResourceOverlay\(\) \{\s*if \(!storyResourceOverlay\.value \|\| !storyResourceResizeAvailable\.value\) return;/);
   assert.match(workbenchStyles, /\.story-resource-layout\.resource-fullscreen,\s*\.story-resource-layout\.resource-fullscreen\.sidebar-visible:not\(\.overlay-mode\) \{\s*grid-template-columns: minmax\(0, 1fr\);/);
   assert.match(workbenchStyles, /\.story-resource-layout\.resource-fullscreen > :deep\(\.story-view\),\s*\.story-resource-layout\.resource-fullscreen > \.story-resource-panel \{\s*grid-area: 1 \/ 1;/);
   assert.match(workbenchStyles, /\.story-resource-layout\.resource-fullscreen:not\(\.story-tab-active\) > :deep\(\.story-view\) \{\s*display: none;/);
@@ -264,7 +262,7 @@ test("sidebar expand and collapse animate without dropping the exit layout track
 });
 
 test("context switches keep the sidebar layout instant while same-context toggles animate", () => {
-  assert.match(workbench, /const storyResourceContextKey = computed\(\(\) => `\$\{storyResourceTargetInstanceId\.value\}:\$\{storyResourceTargetAiSessionId\.value\}`\)/);
+  assert.match(workbench, /contextKey: storyResourceContextKey,[\s\S]*?\} = storyResourceSidebar;/);
   assert.match(workbench, /watch\(storyResourceContextKey[\s\S]*storyResourceContextChanging\.value = true[\s\S]*flush: "sync"/);
   assert.match(workbench, /<Transition name="story-resource-panel" :css="!storyResourceContextChanging">/);
   const contextKeyWatcher = workbench.slice(workbench.indexOf("watch(storyResourceContextKey"), workbench.indexOf("watch([() => storyResourceSidebar.visible.value, storyResourceContextKey]"));
@@ -507,7 +505,7 @@ test("Story node filtering does not remove instances from opened resource resolu
 
 test("Story embedded browser surfaces use composite keys and hide with the sidebar", () => {
   assert.match(workbench, /key:\s*storyResourceKey\(resource\)[\s\S]*kind:\s*"embedded-browser"/);
-  assert.match(workbench, /activeStoryBrowserResource[\s\S]*storyResourceSidebar\.visible\.value[\s\S]*kind === "embedded-browser"/);
+  assert.match(workbench, /activeStoryBrowserResource[\s\S]*?storyResourceSidebar\.displayedResource\.value[\s\S]*?kind === "embedded-browser"/);
   assert.match(workbench, /browserLayerActiveInstanceId[\s\S]*activeStoryBrowserResource\.value\?\.instanceId \|\| ""/);
   assert.match(workbench, /:browser-session-tabs="combinedBrowserSessionTabs"/);
   assert.match(workbench, /closeEmbeddedBrowser:\s*storyResourceSidebar\.removeBrowser/);

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { watchSyncEffect } from "vue";
-import { initializeThemePreference, saveColorTheme, saveThemePreference, useColorTheme, useThemePreference } from "../src/utils/theme.ts";
+import { initializeThemePreference, saveColorTheme, saveThemePreference, useColorTheme, useSelectedThemePreference, useThemePreference } from "../src/utils/theme.ts";
 
 test("theme consumers follow the resolved DOM theme on startup, settings changes, system changes, and window sync", (t) => {
   const previousWindow = globalThis.window;
@@ -35,14 +35,18 @@ test("theme consumers follow the resolved DOM theme on startup, settings changes
     else globalThis.document = previousDocument;
   });
 
+  const selectedTheme = useSelectedThemePreference();
   const theme = useThemePreference();
   const colorTheme = useColorTheme();
   initializeThemePreference();
+  assert.equal(selectedTheme.value, "light");
   assert.equal(theme.value, "light");
   assert.equal(colorTheme.value, "ink");
   assert.equal(document.documentElement.dataset.colorTheme, "ink");
   const modeChanges = [];
+  const selectedModeChanges = [];
   const colorChanges = [];
+  const stopSelectedMode = watchSyncEffect(() => selectedModeChanges.push(selectedTheme.value));
   const stopMode = watchSyncEffect(() => modeChanges.push([
     theme.value,
     document.documentElement.dataset.theme,
@@ -53,6 +57,7 @@ test("theme consumers follow the resolved DOM theme on startup, settings changes
     document.documentElement.dataset.colorTheme,
   ]));
   t.after(stopMode);
+  t.after(stopSelectedMode);
   t.after(stopColor);
 
   saveThemePreference("dark");
@@ -67,6 +72,7 @@ test("theme consumers follow the resolved DOM theme on startup, settings changes
   assert.equal(theme.value, "dark");
   systemDark = false;
   onSystemThemeChange({ matches: false });
+  assert.equal(selectedTheme.value, "system");
   assert.equal(theme.value, "light");
   onStorage({ key: "task-handoff.theme", newValue: "light" });
   onStorage({ key: "task-handoff.theme", newValue: "invalid" });
@@ -76,6 +82,7 @@ test("theme consumers follow the resolved DOM theme on startup, settings changes
   onStorage({ key: "task-handoff.color-theme", newValue: "invalid" });
   onStorage({ key: "task-handoff.color-theme", newValue: null });
   assert.equal(colorTheme.value, "graphite");
+  assert.deepEqual(selectedModeChanges, ["light", "dark", "system", "light", "system"]);
   assert.deepEqual(modeChanges, [
     ["light", "light", false],
     ["dark", "dark", true],
