@@ -2,7 +2,8 @@ import type { ReactNode } from 'react';
 import type { AiSessionMentionSpan, AiSessionModelSelection, AiSessionPermissionMode, AiSessionReasoningEffort } from '@task-handoff/protocol/ai-sessions';
 import type { RepositoryAiSessionWorkspace } from '@task-handoff/protocol/repository';
 import type { ControlPlaneInstanceDirectoryEntry, ControlPlaneNodeDirectoryEntry } from '@task-handoff/protocol/control-plane-directory';
-import { controlPlaneLocalFolderDisplayName, latestStorySessionForCreation, type AiSessionModelGroup, type ControlPlaneAiSessions, type ControlPlaneNodeLocalFolder } from '@task-handoff/control-plane-client';
+import { controlPlaneLocalFolderDisplayName, latestStorySessionForCreation, type ControlPlaneAiSessions, type ControlPlaneNodeLocalFolder } from '@task-handoff/control-plane-client';
+import type { MobileModelGroup } from './model-selection';
 import { storyTreeSessionForest } from '../stories/story-tree-model';
 import type { ComposerAttachment } from './ComposerAttachments';
 import type { ComposerMentionContext } from './use-composer-mentions';
@@ -38,7 +39,7 @@ export type NewSessionFormProps = {
   mentionTrigger?: string;
   permissionMode: AiSessionPermissionMode;
   permissionModes?: AiSessionPermissionMode[];
-  modelGroups?: AiSessionModelGroup[];
+  modelGroups?: MobileModelGroup[];
   modelSelection?: AiSessionModelSelection;
   reasoningEffort?: AiSessionReasoningEffort;
   reasoningEffortEnabled?: boolean;

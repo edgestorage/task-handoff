@@ -25,6 +25,7 @@ import {
 } from "@task-handoff/protocol/control-plane-directory";
 import type { InstanceBoardResult } from "./instances/board-reader.ts";
 import { isInstanceProxyOnline } from "./instances/gateway.ts";
+import { projectControlledInstanceForBuiltinProviders } from "@task-handoff/runtime-shared/instances/fleet-projection";
 
 export function publicNodeAgentCapabilities(data: unknown) {
   if (!data || typeof data !== "object") {
@@ -166,6 +167,10 @@ export function workspacePolicyForSource(source: Project["source"]) {
 }
 
 export function publicInstance(instance: ControlledInstance) {
+  // Compatibility for v0.0.78: instance responses are not the AI Session
+  // authority stream. Clients that can use built-in sources recover them from
+  // the negotiated /api/ai-sessions snapshot and events.
+  const compatible = projectControlledInstanceForBuiltinProviders(instance, { builtinProviders: [] });
   const {
     registrationToken: _registrationToken,
     target: _target,
@@ -173,7 +178,7 @@ export function publicInstance(instance: ControlledInstance) {
     targetStatus: _targetStatus,
     uiAccessStatus: _uiAccessStatus,
     ...publicRecord
-  } = instance;
+  } = compatible;
   return publicRecord;
 }
 

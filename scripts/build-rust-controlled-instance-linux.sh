@@ -53,6 +53,8 @@ if [ -n "${TASK_HANDOFF_THCTL_MANAGED_VERSION:-}" ]; then
 fi
 
 IFS=',' read -r -a REQUESTED_ARCHS <<<"$ARCHS"
+build_pids=()
+build_archs=()
 for arch in "${REQUESTED_ARCHS[@]}"; do
   case "$arch" in
     x64) docker_arch=amd64; rust_target=x86_64-unknown-linux-gnu; image=$X64_IMAGE ;;
@@ -103,8 +105,18 @@ for arch in "${REQUESTED_ARCHS[@]}"; do
       cat "$CARGO_TARGET_DIR/release/controlled-instance-rs" \
         > "/out/controlled-instance-linux-'"$arch"'"
       chmod 0755 "/out/controlled-instance-linux-'"$arch"'"
-    '
+    ' &
+  build_pids+=("$!")
+  build_archs+=("$arch")
 done
+build_failed=0
+for index in "${!build_pids[@]}"; do
+  if ! wait "${build_pids[$index]}"; then
+    printf 'Failed to build controlled-instance-linux-%s\n' "${build_archs[$index]}" >&2
+    build_failed=1
+  fi
+done
+[ "$build_failed" -eq 0 ] || exit 1
 
 printf '\nControlled-instance Linux binaries:\n'
 ls -lh "$OUTPUT_DIR"/controlled-instance-linux-*

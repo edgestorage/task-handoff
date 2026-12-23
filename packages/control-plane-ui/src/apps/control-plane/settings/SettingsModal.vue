@@ -118,6 +118,9 @@
       <CloudConnectivitySettingsSection v-else-if="settingsSection === 'cloud-connectivity'" />
 
       <ModelSettingsSection v-else-if="settingsSection === 'models'" :instances="instances" @open-instance-settings="(instanceId, section) => emit('openInstanceSettings', instanceId, section)" />
+      <ScrollArea v-else-if="settingsSection === 'subscriptions'" class="settings-section-scroll settings-page-scroll" :horizontal="false">
+        <div class="settings-content-page"><CodexSubscriptionSettings :instances="instances" /></div>
+      </ScrollArea>
 
       <InstanceSettingsSection
         v-else-if="settingsSection === 'instances'"
@@ -565,6 +568,7 @@ import EmbeddedBrowserSettingsSection from "./EmbeddedBrowserSettingsSection.vue
 import CloudConnectivitySettingsSection from "./CloudConnectivitySettingsSection.vue";
 import GitCredentialsSettingsSection from "./GitCredentialsSettingsSection.vue";
 import ModelSettingsSection from "./ModelSettingsSection.vue";
+import CodexSubscriptionSettings from "./CodexSubscriptionSettings.vue";
 import ProjectSettingsSection from "./ProjectSettingsSection.vue";
 import { nodeEndpointDisplay } from "./nodeEndpointDisplay";
 import { saveColorTheme, saveThemePreference, useColorTheme, useSelectedThemePreference, type ColorTheme } from "../../../utils/theme";
@@ -610,7 +614,7 @@ const emit = defineEmits<{
   "open-update-center": [event: Event, targetId?: string];
   instanceContextMenuCommand: [event: InstanceContextMenuCommandEvent];
   newInstance: [];
-  openInstanceSettings: [instanceId: string, section?: "general" | "ai" | "browser" | "codex" | "models" | "git-credentials" | "remote-desktop" | "apps" | "th-mini-apps"];
+  openInstanceSettings: [instanceId: string, section?: "general" | "ai" | "browser" | "codex" | "models" | "subscriptions" | "git-credentials" | "remote-desktop" | "apps" | "th-mini-apps"];
   "section-change": [section: SettingsSection];
 }>();
 

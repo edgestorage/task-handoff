@@ -8148,6 +8148,118 @@ test("web app imports and exports built-in config sync presets", async () => {
   }
 });
 
+test("web app config sync, logs, events and exports never expose Codex auth markers", async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "task-handoff-config-sync-markers-"));
+  const paths = appRuntimeTestPaths(root);
+  const workspace = path.join(root, "workspace");
+  const home = path.join(root, "home");
+  const codexHome = path.join(root, "private-codex");
+  const markers = {
+    host: "invalid-host-auth-marker",
+    private: "invalid-private-auth-marker",
+    workspace: "invalid-workspace-auth-marker",
+  };
+  const hostAuth = path.join(home, ".codex", "auth.json");
+  const privateAuth = path.join(codexHome, "auth.json");
+  const workspaceConfigRoot = path.join(workspace, ".task-handoff", "configs", "codex");
+  const workspaceAuth = path.join(workspaceConfigRoot, "auth.json");
+  fs.mkdirSync(path.dirname(hostAuth), { recursive: true });
+  fs.mkdirSync(codexHome, { recursive: true, mode: 0o700 });
+  fs.mkdirSync(workspaceConfigRoot, { recursive: true });
+  fs.writeFileSync(hostAuth, markers.host, { mode: 0o600 });
+  fs.writeFileSync(privateAuth, markers.private, { mode: 0o600 });
+  fs.writeFileSync(workspaceAuth, markers.workspace, { mode: 0o600 });
+  fs.writeFileSync(path.join(workspaceConfigRoot, "config.toml"), 'model = "workspace-auth-safe"\n', { mode: 0o600 });
+
+  const logs = [];
+  const logStream = new PassThrough();
+  logStream.on("data", (chunk) => logs.push(String(chunk)));
+  const restoreEnv = withWebStorageEnv(paths, {
+    HOME: home,
+    TASK_HANDOFF_WORKSPACE: workspace,
+    CODEX_HOME: codexHome,
+    TASK_HANDOFF_WEB_AUTH: "off",
+    TASK_HANDOFF_NOVNC_ROOT: path.join(root, "missing-novnc"),
+    TASK_HANDOFF_CONTROL_MODE: "controlled",
+  });
+  const app = await createWebApp({
+    staticDir: path.join(root, "missing-static"),
+    logger: { level: "info", stream: logStream },
+  });
+  t.after(async () => {
+    await app.close();
+    restoreEnv();
+  });
+  await app.listen({ host: "127.0.0.1", port: 0 });
+  const address = app.server.address();
+  assert.equal(typeof address, "object");
+  const socket = new WebSocket(`ws://127.0.0.1:${address.port}/api/events?aiSessionAuthoritySnapshot=1`);
+  t.after(() => socket.terminate());
+  const wsMessages = [];
+  socket.on("message", (raw) => wsMessages.push(String(raw)));
+  await withTimeout(waitForWebSocketOpen(socket), "config sync events socket open", 10_000);
+
+  const responses = [];
+  const record = async (options) => {
+    const response = await app.inject(options);
+    responses.push(response.body);
+    return response;
+  };
+  const presets = await record({ method: "GET", url: "/api/config-sync/presets" });
+  assert.equal(presets.statusCode, 200);
+  const codexPreset = JSON.parse(presets.payload).data.find((preset) => preset.id === "codex");
+  assert.equal(codexPreset.items.some((item) => item.id === "auth"), false);
+
+  const imported = await record({ method: "POST", url: "/api/config-sync/import/codex" });
+  assert.equal(imported.statusCode, 200, imported.body);
+  const exported = await record({ method: "POST", url: "/api/config-sync/export/codex" });
+  assert.equal(exported.statusCode, 200, exported.body);
+  const batchImport = await record({
+    method: "POST",
+    url: "/api/config-sync",
+    payload: { direction: "import", programIds: ["codex"], workspaceFolder: ".task-handoff/configs" },
+  });
+  assert.equal(batchImport.statusCode, 200, batchImport.body);
+  const batchExport = await record({
+    method: "POST",
+    url: "/api/config-sync",
+    payload: { direction: "export", programIds: ["codex"], workspaceFolder: "config-snapshots" },
+  });
+  assert.equal(batchExport.statusCode, 200, batchExport.body);
+  const directAuth = await record({
+    method: "POST",
+    url: "/api/config-sync/import/custom",
+    payload: {
+      preset: {
+        id: "direct-auth",
+        label: "Direct auth",
+        projectRoot: ".task-handoff/configs/codex",
+        items: [{ id: "auth", type: "file", projectPath: "auth.json", containerPath: privateAuth }],
+      },
+    },
+  });
+  assert.equal(directAuth.statusCode, 200);
+  assert.equal(JSON.parse(directAuth.payload).data.items[0].status, "failed");
+  const sessions = await record({ method: "GET", url: "/api/ai-sessions/state" });
+  assert.equal(sessions.statusCode, 200);
+  await new Promise((resolve) => setTimeout(resolve, 50));
+
+  const observable = [
+    ...responses,
+    ...wsMessages,
+    ...logs,
+  ].join("\n");
+  for (const marker of Object.values(markers)) {
+    assert.equal(observable.includes(marker), false, `auth marker leaked: ${marker}`);
+  }
+  assert.equal(fs.readFileSync(hostAuth, "utf8"), markers.host);
+  assert.equal(fs.readFileSync(privateAuth, "utf8"), markers.private);
+  assert.equal(fs.existsSync(path.join(codexHome, "auth.json.bak")), false);
+  assert.equal(fs.existsSync(path.join(workspace, ".task-handoff", "configs", "codex", "auth.json.bak")), false);
+  assert.equal(fs.existsSync(path.join(workspace, "config-snapshots", "codex", "auth.json")), false);
+  assert.equal(fs.existsSync(path.join(workspace, ".task-handoff", "configs", "codex", "config.toml")), true);
+});
+
 test("controlled instance materializes its selected Codex model and API-key auth", () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "task-handoff-codex-model-config-"));
   const codexHome = path.join(root, ".codex");

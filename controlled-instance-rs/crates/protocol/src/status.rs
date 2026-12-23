@@ -2,6 +2,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::{
+    normalize_ai_session_builtin_providers, AiSessionBuiltinProvider,
     AiSessionSideChatCapabilities, AiSessionsSnapshot,
     ControlledInstanceAppInstallEnvironmentCapabilities, EmbeddedBrowserChannelCapabilities,
     InstanceShellCapabilities, ThMiniAppCapabilities, ThMiniAppDebugCapabilities,
@@ -190,7 +191,7 @@ pub struct FeatureCapabilities {
     pub ai_session_message_mentions: bool,
     #[serde(default)]
     pub ai_session_resource_mentions: bool,
-    #[serde(default, deserialize_with = "deserialize_resource_capability")]
+    #[serde(default, deserialize_with = "deserialize_true_only_capability")]
     pub app_session_terminal_input: bool,
     #[serde(default)]
     pub ai_session_browser_target_mentions: bool,
@@ -311,6 +312,80 @@ pub struct AiSessionProviderCapability {
         deserialize_with = "deserialize_ai_session_mentions"
     )]
     pub mentions: Option<AiSessionMentionCapabilities>,
+    /// Compatibility for the subscription rollout: absence or a malformed
+    /// document disables only account/subscription operations for this Agent.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_ai_session_subscription"
+    )]
+    pub subscription: Option<AiSessionSubscriptionCapabilities>,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+pub enum AiSessionSubscriptionLoginInteraction {
+    DeviceCode,
+    Browser,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
+#[serde(default, rename_all = "camelCase")]
+pub struct AiSessionSubscriptionCapabilities {
+    #[serde(deserialize_with = "deserialize_true_only_capability")]
+    pub status: bool,
+    #[serde(deserialize_with = "deserialize_ai_session_subscription_login_interactions")]
+    pub login_interactions: Vec<AiSessionSubscriptionLoginInteraction>,
+    #[serde(deserialize_with = "deserialize_true_only_capability")]
+    pub cancel_login: bool,
+    #[serde(deserialize_with = "deserialize_true_only_capability")]
+    pub logout: bool,
+    #[serde(deserialize_with = "deserialize_true_only_capability")]
+    pub models: bool,
+    #[serde(deserialize_with = "deserialize_true_only_capability")]
+    pub usage: bool,
+    #[serde(deserialize_with = "deserialize_true_only_capability")]
+    pub notifications: bool,
+}
+
+fn deserialize_ai_session_subscription<'de, D>(
+    deserializer: D,
+) -> Result<Option<AiSessionSubscriptionCapabilities>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let value = Option::<Value>::deserialize(deserializer)?;
+    let Some(value @ Value::Object(_)) = value else {
+        return Ok(None);
+    };
+    Ok(serde_json::from_value(value).ok())
+}
+
+fn deserialize_ai_session_subscription_login_interactions<'de, D>(
+    deserializer: D,
+) -> Result<Vec<AiSessionSubscriptionLoginInteraction>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let value = Option::<Value>::deserialize(deserializer)?;
+    let Some(Value::Array(entries)) = value else {
+        return Ok(Vec::new());
+    };
+    let mut interactions = Vec::new();
+    for entry in entries {
+        let Some(entry) = entry.as_str() else {
+            continue;
+        };
+        let interaction = match entry.trim() {
+            "device-code" => AiSessionSubscriptionLoginInteraction::DeviceCode,
+            "browser" => AiSessionSubscriptionLoginInteraction::Browser,
+            _ => continue,
+        };
+        if !interactions.contains(&interaction) && interactions.len() < 4 {
+            interactions.push(interaction);
+        }
+    }
+    Ok(interactions)
 }
 
 fn deserialize_ai_session_mentions<'de, D>(
@@ -374,11 +449,11 @@ pub struct AiSessionMentionCapabilities {
     pub skills: bool,
     pub plugins: bool,
     pub apps: bool,
-    #[serde(default, deserialize_with = "deserialize_resource_capability")]
+    #[serde(default, deserialize_with = "deserialize_true_only_capability")]
     pub terminal: bool,
-    #[serde(default, deserialize_with = "deserialize_resource_capability")]
+    #[serde(default, deserialize_with = "deserialize_true_only_capability")]
     pub ai_sessions: bool,
-    #[serde(default, deserialize_with = "deserialize_resource_capability")]
+    #[serde(default, deserialize_with = "deserialize_true_only_capability")]
     pub browser_tabs: bool,
     #[serde(deserialize_with = "deserialize_mention_references")]
     pub references: AiSessionMentionReferenceCapabilities,
@@ -451,15 +526,15 @@ impl AiSessionMentionCapabilities {
 pub struct AiSessionMentionReferenceCapabilities {
     pub files: bool,
     pub directories: bool,
-    #[serde(default, deserialize_with = "deserialize_resource_capability")]
+    #[serde(default, deserialize_with = "deserialize_true_only_capability")]
     pub terminal: bool,
-    #[serde(default, deserialize_with = "deserialize_resource_capability")]
+    #[serde(default, deserialize_with = "deserialize_true_only_capability")]
     pub ai_sessions: bool,
-    #[serde(default, deserialize_with = "deserialize_resource_capability")]
+    #[serde(default, deserialize_with = "deserialize_true_only_capability")]
     pub browser_tabs: bool,
 }
 
-fn deserialize_resource_capability<'de, D>(deserializer: D) -> Result<bool, D::Error>
+fn deserialize_true_only_capability<'de, D>(deserializer: D) -> Result<bool, D::Error>
 where
     D: serde::Deserializer<'de>,
 {
@@ -493,7 +568,7 @@ where
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
+#[serde(default, rename_all = "camelCase")]
 pub struct AiSessionModelSelectionCapabilities {
     pub select_model_at_create: bool,
     pub select_provider_at_create: bool,
@@ -502,6 +577,90 @@ pub struct AiSessionModelSelectionCapabilities {
     pub switch_model_within_provider: bool,
     pub switch_provider_during_session: bool,
     pub stable_identity: bool,
+    /// Compatibility for v0.0.78: absence keeps entity-only negotiation.
+    #[serde(default, deserialize_with = "deserialize_ai_session_builtin_providers")]
+    pub builtin_providers: Vec<AiSessionBuiltinProvider>,
+}
+
+fn deserialize_ai_session_builtin_providers<'de, D>(
+    deserializer: D,
+) -> Result<Vec<AiSessionBuiltinProvider>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let value = Option::<Value>::deserialize(deserializer)?;
+    Ok(normalize_ai_session_builtin_providers(value.as_ref()))
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AiSessionSubscriptionOperation {
+    Status,
+    Login,
+    CancelLogin,
+    Logout,
+    Models,
+    Usage,
+    Notifications,
+}
+
+impl AiSessionSubscriptionOperation {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Status => "status",
+            Self::Login => "login",
+            Self::CancelLogin => "cancelLogin",
+            Self::Logout => "logout",
+            Self::Models => "models",
+            Self::Usage => "usage",
+            Self::Notifications => "notifications",
+        }
+    }
+}
+
+pub fn normalize_ai_session_model_selection_capabilities(
+    capability: &AiSessionProviderCapability,
+) -> AiSessionModelSelectionCapabilities {
+    capability.model_selection.clone().unwrap_or_default()
+}
+
+pub fn normalize_ai_session_subscription_capabilities(
+    capability: &AiSessionProviderCapability,
+) -> AiSessionSubscriptionCapabilities {
+    capability.subscription.clone().unwrap_or_default()
+}
+
+pub fn supports_ai_session_builtin_model_provider(
+    capability: &AiSessionProviderCapability,
+    provider: AiSessionBuiltinProvider,
+) -> bool {
+    normalize_ai_session_model_selection_capabilities(capability)
+        .builtin_providers
+        .contains(&provider)
+}
+
+pub fn supports_ai_session_subscription_operation(
+    capability: &AiSessionProviderCapability,
+    operation: AiSessionSubscriptionOperation,
+) -> bool {
+    let subscription = normalize_ai_session_subscription_capabilities(capability);
+    match operation {
+        AiSessionSubscriptionOperation::Login => !subscription.login_interactions.is_empty(),
+        AiSessionSubscriptionOperation::Status => subscription.status,
+        AiSessionSubscriptionOperation::CancelLogin => subscription.cancel_login,
+        AiSessionSubscriptionOperation::Logout => subscription.logout,
+        AiSessionSubscriptionOperation::Models => subscription.models,
+        AiSessionSubscriptionOperation::Usage => subscription.usage,
+        AiSessionSubscriptionOperation::Notifications => subscription.notifications,
+    }
+}
+
+pub fn supports_ai_session_subscription_login_interaction(
+    capability: &AiSessionProviderCapability,
+    interaction: AiSessionSubscriptionLoginInteraction,
+) -> bool {
+    normalize_ai_session_subscription_capabilities(capability)
+        .login_interactions
+        .contains(&interaction)
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
@@ -517,9 +676,9 @@ pub struct AiSessionHierarchyCapabilities {
     pub subagents: bool,
     #[serde(default)]
     pub next_input_suggestion: bool,
-    #[serde(default, deserialize_with = "deserialize_resource_capability")]
+    #[serde(default, deserialize_with = "deserialize_true_only_capability")]
     pub resource_mentions: bool,
-    #[serde(default, deserialize_with = "deserialize_resource_capability")]
+    #[serde(default, deserialize_with = "deserialize_true_only_capability")]
     pub browser_target_mentions: bool,
 }
 
@@ -543,6 +702,26 @@ pub struct ApiError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn minimal_provider_capability() -> Value {
+        serde_json::json!({
+            "agent": "codex",
+            "actions": {
+                "create": true,
+                "send": true,
+                "queue": true,
+                "steer": true,
+                "interrupt": true,
+                "archive": true,
+                "delete": true,
+                "fork": true,
+                "rename": true,
+                "approvalDecisions": []
+            },
+            "permissionModes": [],
+            "timeline": { "sessionRead": true, "turnRead": true, "liveItems": true }
+        })
+    }
 
     #[test]
     fn capability_document_uses_camel_case_and_existing_protocol_version() {
@@ -979,5 +1158,234 @@ mod tests {
         assert!(mentions.directories);
         assert!(!mentions.references.files);
         assert!(!mentions.references.directories);
+    }
+
+    #[test]
+    fn malformed_subscription_operations_disable_only_themselves() {
+        let mut document = minimal_provider_capability();
+        document["subscription"] = serde_json::json!({
+            "status": "yes",
+            "loginInteractions": [" browser ", "device-code", "browser", 42, "future", "device-code"],
+            "cancelLogin": true,
+            "logout": "yes",
+            "models": false,
+            "usage": true,
+            "notifications": null,
+            "future": true
+        });
+
+        let provider: AiSessionProviderCapability =
+            serde_json::from_value(document).expect("malformed operations do not reject provider");
+        assert!(provider.actions.create);
+        assert_eq!(
+            provider.subscription,
+            Some(AiSessionSubscriptionCapabilities {
+                status: false,
+                login_interactions: vec![
+                    AiSessionSubscriptionLoginInteraction::Browser,
+                    AiSessionSubscriptionLoginInteraction::DeviceCode,
+                ],
+                cancel_login: true,
+                logout: false,
+                models: false,
+                usage: true,
+                notifications: false,
+            })
+        );
+
+        let subscription: AiSessionSubscriptionCapabilities =
+            serde_json::from_value(serde_json::json!({
+                "status": "yes",
+                "loginInteractions": "browser",
+                "cancelLogin": true,
+                "future": true
+            }))
+            .expect("direct subscription parsing is field tolerant");
+        assert!(!subscription.status);
+        assert!(subscription.login_interactions.is_empty());
+        assert!(subscription.cancel_login);
+    }
+
+    #[test]
+    fn malformed_subscription_documents_close_only_the_subscription_domain() {
+        for malformed in [
+            serde_json::json!(null),
+            serde_json::json!("enabled"),
+            serde_json::json!([]),
+            serde_json::json!(42),
+        ] {
+            let mut document = minimal_provider_capability();
+            document["subscription"] = malformed;
+            let provider: AiSessionProviderCapability = serde_json::from_value(document)
+                .expect("malformed subscription does not reject provider");
+            assert!(provider.subscription.is_none());
+            assert!(provider.actions.send);
+        }
+
+        let mut document = minimal_provider_capability();
+        document["subscription"] = serde_json::json!({ "futureOperation": true });
+        let provider: AiSessionProviderCapability =
+            serde_json::from_value(document).expect("unknown operations are ignored");
+        assert_eq!(
+            provider.subscription,
+            Some(AiSessionSubscriptionCapabilities::default())
+        );
+
+        let legacy: AiSessionProviderCapability =
+            serde_json::from_value(minimal_provider_capability()).expect("legacy provider");
+        assert!(legacy.subscription.is_none());
+    }
+
+    #[test]
+    fn builtin_provider_capabilities_are_normalized_per_source() {
+        let mut document = minimal_provider_capability();
+        document["modelSelection"] = serde_json::json!({
+            "selectModelAtCreate": true,
+            "builtinProviders": ["unknown", "openai", "openai", 42, "future"],
+            "future": true
+        });
+        let provider: AiSessionProviderCapability =
+            serde_json::from_value(document).expect("known built-in provider");
+        let selection = provider.model_selection.expect("model selection");
+        assert!(selection.select_model_at_create);
+        assert_eq!(
+            selection.builtin_providers,
+            vec![AiSessionBuiltinProvider::OpenAi]
+        );
+
+        let mut malformed = minimal_provider_capability();
+        malformed["modelSelection"] = serde_json::json!({
+            "selectModelAtCreate": true,
+            "builtinProviders": 42
+        });
+        let provider: AiSessionProviderCapability =
+            serde_json::from_value(malformed).expect("malformed built-in sources fail closed");
+        let selection = provider
+            .model_selection
+            .expect("legacy selection remains available");
+        assert!(selection.select_model_at_create);
+        assert!(selection.builtin_providers.is_empty());
+
+        let mut string_query = minimal_provider_capability();
+        string_query["modelSelection"] = serde_json::json!({
+            "builtinProviders": "openai,unknown,openai"
+        });
+        let provider: AiSessionProviderCapability =
+            serde_json::from_value(string_query).expect("comma-separated query");
+        assert_eq!(
+            provider
+                .model_selection
+                .expect("model selection")
+                .builtin_providers,
+            vec![AiSessionBuiltinProvider::OpenAi]
+        );
+
+        let mut legacy = minimal_provider_capability();
+        legacy["modelSelection"] = serde_json::json!({ "selectModelAtCreate": true });
+        let provider: AiSessionProviderCapability =
+            serde_json::from_value(legacy).expect("legacy model selection");
+        let selection = provider.model_selection.expect("model selection");
+        assert!(selection.select_model_at_create);
+        assert!(selection.builtin_providers.is_empty());
+    }
+
+    #[test]
+    fn subscription_and_builtin_capability_queries_match_ts_semantics() {
+        let legacy: AiSessionProviderCapability =
+            serde_json::from_value(minimal_provider_capability()).expect("legacy provider");
+        assert_eq!(
+            normalize_ai_session_model_selection_capabilities(&legacy),
+            AiSessionModelSelectionCapabilities::default()
+        );
+        assert_eq!(
+            normalize_ai_session_subscription_capabilities(&legacy),
+            AiSessionSubscriptionCapabilities::default()
+        );
+        assert!(!supports_ai_session_builtin_model_provider(
+            &legacy,
+            AiSessionBuiltinProvider::OpenAi
+        ));
+        assert!(!supports_ai_session_subscription_operation(
+            &legacy,
+            AiSessionSubscriptionOperation::Login
+        ));
+
+        let mut document = minimal_provider_capability();
+        document["modelSelection"] = serde_json::json!({
+            "builtinProviders": ["unknown", "openai", "openai", 42],
+            "future": true
+        });
+        document["subscription"] = serde_json::json!({
+            "status": true,
+            "loginInteractions": ["unknown", "browser", "browser", 42, "device-code"],
+            "cancelLogin": true,
+            "logout": true,
+            "models": true,
+            "usage": false,
+            "notifications": true,
+            "future": true
+        });
+        let capability: AiSessionProviderCapability =
+            serde_json::from_value(document).expect("current provider");
+        assert!(supports_ai_session_builtin_model_provider(
+            &capability,
+            AiSessionBuiltinProvider::OpenAi
+        ));
+        assert!(supports_ai_session_subscription_operation(
+            &capability,
+            AiSessionSubscriptionOperation::Status
+        ));
+        assert!(supports_ai_session_subscription_operation(
+            &capability,
+            AiSessionSubscriptionOperation::Login
+        ));
+        assert!(supports_ai_session_subscription_operation(
+            &capability,
+            AiSessionSubscriptionOperation::CancelLogin
+        ));
+        assert!(supports_ai_session_subscription_operation(
+            &capability,
+            AiSessionSubscriptionOperation::Logout
+        ));
+        assert!(supports_ai_session_subscription_operation(
+            &capability,
+            AiSessionSubscriptionOperation::Models
+        ));
+        assert!(!supports_ai_session_subscription_operation(
+            &capability,
+            AiSessionSubscriptionOperation::Usage
+        ));
+        assert!(supports_ai_session_subscription_operation(
+            &capability,
+            AiSessionSubscriptionOperation::Notifications
+        ));
+        assert!(supports_ai_session_subscription_login_interaction(
+            &capability,
+            AiSessionSubscriptionLoginInteraction::DeviceCode
+        ));
+        assert!(supports_ai_session_subscription_login_interaction(
+            &capability,
+            AiSessionSubscriptionLoginInteraction::Browser
+        ));
+
+        let mut browser_only = minimal_provider_capability();
+        browser_only["subscription"] = serde_json::json!({
+            "status": true,
+            "loginInteractions": ["browser"]
+        });
+        let browser_only: AiSessionProviderCapability =
+            serde_json::from_value(browser_only).expect("browser-only provider");
+        assert!(supports_ai_session_subscription_operation(
+            &browser_only,
+            AiSessionSubscriptionOperation::Login
+        ));
+        assert!(!supports_ai_session_subscription_login_interaction(
+            &browser_only,
+            AiSessionSubscriptionLoginInteraction::DeviceCode
+        ));
+        assert!(!supports_ai_session_subscription_operation(
+            &browser_only,
+            AiSessionSubscriptionOperation::CancelLogin
+        ));
     }
 }

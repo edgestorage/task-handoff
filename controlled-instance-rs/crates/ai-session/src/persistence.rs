@@ -1,4 +1,4 @@
-use crate::AiSession;
+use crate::{AiSession, AiSessionModelSelection};
 use chrono::{DateTime, Local, NaiveDate, NaiveDateTime, SecondsFormat, TimeZone, Utc};
 use controlled_instance_core::text::js_string;
 use controlled_instance_protocol::{
@@ -963,35 +963,8 @@ fn normalize_lineage(value: Option<&Value>) -> Option<Value> {
 }
 
 fn normalize_model_selection(value: Option<&Value>) -> Option<Value> {
-    let record = value.and_then(Value::as_object)?;
-    if record.keys().any(|key| {
-        !matches!(
-            key.as_str(),
-            "modelEntityId" | "modelName" | "modelUpstreamName"
-        )
-    }) {
-        return None;
-    }
-    let model_entity_id = required_trimmed_text(record.get("modelEntityId"), 120)?;
-    let model_name = required_trimmed_text(record.get("modelName"), 240)?;
-    let mut selection = Map::new();
-    selection.insert("modelEntityId".to_string(), Value::String(model_entity_id));
-    selection.insert("modelName".to_string(), Value::String(model_name));
-    match record.get("modelUpstreamName") {
-        None => {}
-        Some(Value::String(model_upstream_name)) => {
-            let model_upstream_name = model_upstream_name.trim();
-            if model_upstream_name.is_empty() || model_upstream_name.chars().count() > 240 {
-                return None;
-            }
-            selection.insert(
-                "modelUpstreamName".to_string(),
-                Value::String(model_upstream_name.to_string()),
-            );
-        }
-        Some(_) => return None,
-    }
-    Some(Value::Object(selection))
+    let selection = serde_json::from_value::<AiSessionModelSelection>(value?.clone()).ok()?;
+    serde_json::to_value(selection).ok()
 }
 
 fn normalize_reasoning_effort(value: Option<&Value>) -> Option<String> {
@@ -1803,7 +1776,12 @@ mod tests {
         });
 
         let session = decode_persisted_session(&session).expect("session");
-        assert!(session.model_selection.is_none());
+        let model_selection_value = session.model_selection.expect("model selection");
+        assert!(model_selection_value.get("future").is_none());
+        let model_selection: AiSessionModelSelection =
+            serde_json::from_value(model_selection_value).expect("typed model selection");
+        assert_eq!(model_selection.entity_id(), Some("mdl_1"));
+        assert_eq!(model_selection.display_name(), "Model");
         assert_eq!(session.sub_agents[0]["threadId"], "sub-1");
         assert_eq!(session.sub_agents[0]["path"], "a   b");
         assert!(session.queue.items[0].get("messageId").is_none());
@@ -1820,6 +1798,25 @@ mod tests {
         let mut invalid_cwd = minimal_session();
         invalid_cwd["cwdFolderId"] = json!(" ");
         assert!(decode_persisted_session(&invalid_cwd).is_none());
+
+        let mut dual_source = minimal_session();
+        dual_source["modelSelection"] = json!({
+            "modelEntityId": "mdl_1",
+            "builtinProvider": "openai",
+            "modelName": "Model",
+            "modelUpstreamName": "model-upstream"
+        });
+        let dual_source = decode_persisted_session(&dual_source).expect("session");
+        assert!(dual_source.model_selection.is_none());
+
+        let mut unknown_builtin = minimal_session();
+        unknown_builtin["modelSelection"] = json!({
+            "builtinProvider": "unknown",
+            "modelName": "Model",
+            "modelUpstreamName": "model-upstream"
+        });
+        let unknown_builtin = decode_persisted_session(&unknown_builtin).expect("session");
+        assert!(unknown_builtin.model_selection.is_none());
     }
 
     #[test]

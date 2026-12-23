@@ -5,7 +5,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { defaultAiSessionModelSelection, deriveAiSessionModelGroups, type AiSessionCatalogModelEntity } from '@task-handoff/control-plane-client';
 import { normalizeAiSessionReasoningEffortCapabilities } from '@task-handoff/protocol/ai-session-provider-capabilities';
 import { directoryAiSessionProviderCapability } from '@task-handoff/protocol/control-plane-directory';
-import { AI_SESSION_DEFAULT_REASONING_EFFORT, type AiSessionModelSelection, type AiSessionPermissionMode, type AiSessionReasoningEffort } from '@task-handoff/protocol/ai-sessions';
+import { AI_SESSION_DEFAULT_REASONING_EFFORT, isAiSessionEntityModelSelection, type AiSessionModelSelection, type AiSessionPermissionMode, type AiSessionReasoningEffort } from '@task-handoff/protocol/ai-sessions';
 import type { Story, StoryAction, StorySessionPreset } from '@task-handoff/protocol/stories';
 
 import { NewSessionForm, newSessionVisualBalanceInset } from '../ai-sessions/NewSessionForm';
@@ -253,7 +253,7 @@ export function StoryActionComposer({ disabled = false, embedded = false, onSubm
       ...(gitSelection ? { gitSelection } : {}),
       ...(workspaceSelection ? { workspaceSelection } : {}),
       ...(permissionModes.includes(permissionMode) ? { permissionMode } : {}),
-      ...(modelSelection ? { modelSelection } : {}),
+      ...(modelSelection && isAiSessionEntityModelSelection(modelSelection) ? { modelSelection } : {}),
       ...(reasoningEffort ? { reasoningEffort } : {}),
     };
     try {

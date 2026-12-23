@@ -5,6 +5,8 @@ import {
   AI_SESSION_BROWSER_TARGET_MENTIONS_HEADER,
   type AiSessionMentionSpan,
   AI_SESSION_MAX_MESSAGE_ATTACHMENT_BYTES,
+  isAiSessionModelSelectionAllowedForAgent,
+  sameAiSessionModelSelectionProvider,
   AiSessionActionCompatibleResponseSchema,
   AiSessionCreateResultSchema,
   AiSessionForkResultSchema,
@@ -228,13 +230,13 @@ export class AiSessionActionService {
   }
 
   async listHistory(instanceId: string, agents?: readonly string[]): Promise<AiSessionHistoryList> {
-    const query = new URLSearchParams({ hierarchy: "subagents" });
+    const query = new URLSearchParams({ hierarchy: "subagents", builtinProviders: "openai" });
     if (agents?.length) query.set("agents", agents.join(","));
     return parseResponse(AiSessionHistoryListSchema, await this.get(instanceId, `/ai-sessions/history?${query}`));
   }
 
   async historyDetail(instanceId: string, aiSessionId: string, mentions = false, resourceMentions = false, browserTargetMentions = false): Promise<AiSessionHistoryDetail> {
-    return parseResponse(AiSessionHistoryDetailSchema, await this.get(instanceId, `/ai-sessions/history/${encodeURIComponent(aiSessionId)}?hierarchy=subagents`, mentions, resourceMentions, browserTargetMentions));
+    return parseResponse(AiSessionHistoryDetailSchema, await this.get(instanceId, `/ai-sessions/history/${encodeURIComponent(aiSessionId)}?hierarchy=subagents&builtinProviders=openai`, mentions, resourceMentions, browserTargetMentions));
   }
 
   async detail(instanceId: string, aiSessionId: string, revision?: string, resourceMentions = false, browserTargetMentions = false) {
@@ -405,6 +407,12 @@ export class AiSessionActionService {
     const instance = await this.options.requireInstance(instanceId);
     const parsed = AiSessionResumeInputSchema.parse(input);
     const session = instance.aiSessions?.sessions?.find((candidate) => candidate.id === aiSessionId);
+    if (parsed.modelSelection && session && !isAiSessionModelSelectionAllowedForAgent(parsed.modelSelection, session.agent)) {
+      throw Object.assign(new Error(`${session.agent} does not support the selected built-in model provider.`), {
+        statusCode: 409,
+        code: "AI_SESSION_MODEL_SELECTION_UNSUPPORTED",
+      });
+    }
     const body = parsed.modelSelection && session
       ? { ...parsed, modelSelection: modelSelectionForInstance(instance.capabilities, session.agent, parsed.modelSelection) }
       : parsed;
@@ -442,6 +450,12 @@ export class AiSessionActionService {
     const instance = await this.options.requireInstance(instanceId);
     await this.options.prepareInstanceForControlPlane?.(instance);
     if (input.modelSelection) {
+      if (!isAiSessionModelSelectionAllowedForAgent(input.modelSelection, input.agent)) {
+        throw Object.assign(new Error(`${input.agent} does not support the selected built-in model provider.`), {
+          statusCode: 409,
+          code: "AI_SESSION_MODEL_SELECTION_UNSUPPORTED",
+        });
+      }
       const capability = normalizeAiSessionModelSelectionCapabilities(aiSessionProviderCapability(instance.capabilities, input.agent));
       if (!capability.selectModelAtCreate) {
         throw Object.assign(new Error(`${input.agent} does not support selecting a model at creation.`), {
@@ -540,7 +554,13 @@ export class AiSessionActionService {
     const session = instance.aiSessions.sessions.find((candidate) => candidate.id === aiSessionId);
     if (!session) throw Object.assign(new Error("AI Session was not found."), { statusCode: 404, code: "AI_SESSION_NOT_FOUND" });
     const capability = normalizeAiSessionModelSelectionCapabilities(aiSessionProviderCapability(instance.capabilities, session.agent));
-    const changesProvider = Boolean(session.modelSelection && session.modelSelection.modelEntityId !== selection.modelEntityId);
+    if (!isAiSessionModelSelectionAllowedForAgent(selection, session.agent)) {
+      throw Object.assign(new Error(`${session.agent} does not support the selected built-in model provider.`), {
+        statusCode: 409,
+        code: "AI_SESSION_MODEL_SELECTION_UNSUPPORTED",
+      });
+    }
+    const changesProvider = Boolean(session.modelSelection && !sameAiSessionModelSelectionProvider(session.modelSelection, selection));
     if (changesProvider ? !capability.switchProviderDuringSession : !capability.switchModelWithinProvider) {
       const code = changesProvider && session.agent === "codex"
         ? "AI_SESSION_PROVIDER_SWITCH_REQUIRES_NEW_SESSION"

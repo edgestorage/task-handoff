@@ -1,8 +1,8 @@
-import { Box, Cloud, Container, Cpu, GitBranch, Globe, KeyRound, Keyboard, Layers, Link2, MessagesSquare, Monitor, MonitorSmartphone, Palette, RefreshCw, Server, Users, Zap } from "@lucide/vue";
+import { BadgeCheck, Box, Cloud, Container, Cpu, GitBranch, Globe, KeyRound, Keyboard, Layers, Link2, MessagesSquare, Monitor, MonitorSmartphone, Palette, RefreshCw, Server, Users, Zap } from "@lucide/vue";
 import { isFeatureEnabled } from "../../../lib/featureFlags.ts";
 
 export type PreferenceSection = "basic" | "input" | "public-access" | "maintenance";
-export type SettingsSection = PreferenceSection | "chat" | "images" | "environment-templates" | "projects" | "nodes" | "instances" | "models" | "git-credentials" | "triggers" | "mobile-sessions" | "users" | "cloud-connectivity" | "remote-desktop" | "embedded-browser";
+export type SettingsSection = PreferenceSection | "chat" | "images" | "environment-templates" | "projects" | "nodes" | "instances" | "models" | "subscriptions" | "git-credentials" | "triggers" | "mobile-sessions" | "users" | "cloud-connectivity" | "remote-desktop" | "embedded-browser";
 
 type SettingsSectionAccess = {
   manageSecrets: boolean;
@@ -45,6 +45,7 @@ export function buildSettingsSections(t: (key: string) => string, access: Settin
       label: t("settings.directory.development"),
       items: [
         { id: "models", label: t("settings.models"), icon: Cpu, keywords: "API Key Codex Claude" },
+        { id: "subscriptions", label: t("settings.codexSubscription.navigation"), icon: BadgeCheck, keywords: `Codex ChatGPT ${t("settings.codexSubscription.loginTitle")}` },
         { id: "embedded-browser", label: t("sessions.tabs.embeddedBrowser"), icon: Globe, keywords: t("settings.directory.browserTerms") },
         { id: "projects", label: t("settings.projects"), icon: GitBranch, keywords: t("settings.directory.projectTerms") },
         ...(access.manageSecrets ? [{ id: "git-credentials" as const, label: t("settings.gitCredentials.navigation"), icon: KeyRound, keywords: t("settings.gitCredentials.description") }] : []),

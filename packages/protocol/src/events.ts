@@ -1,10 +1,12 @@
 import { z } from "zod";
 import type { AiSessionConsumerHierarchyCapabilities } from "./ai-session-provider-capabilities.ts";
+import { AgentSubscriptionEventTopic } from "./agent-subscription.ts";
 import { AiSessionMessagePositionSchema, type AiSessionMessagePosition } from "./ai-sessions.ts";
 
 export type EventScope = {
   nodeId?: string;
   instanceId?: string;
+  agent?: string;
   [key: string]: unknown;
 };
 
@@ -40,6 +42,7 @@ export type EventWireEnvelope<T = unknown> = EventEnvelope<T> | CompactEventEnve
 export const EventScopeSchema = z.object({
   nodeId: z.string().optional(),
   instanceId: z.string().optional(),
+  agent: z.string().trim().min(1).max(120).optional(),
 }).passthrough();
 
 export const EventEnvelopeSchema = z.object({
@@ -113,6 +116,9 @@ export function eventTopic(type: string) {
   if (type.startsWith("ai-session.") || type.startsWith("ai.session.")) {
     return "ai.sessions";
   }
+  if (type.startsWith("agent-subscription.")) {
+    return AgentSubscriptionEventTopic;
+  }
   if (type.startsWith("app-session.")) {
     return "app.sessions";
   }
@@ -163,7 +169,10 @@ export function projectEventEnvelope<T>(
   if (version === 1) return event;
   const scope = event.scope
     ? options.publicScope && event.scope.instanceId
-      ? { instanceId: event.scope.instanceId }
+      ? {
+          instanceId: event.scope.instanceId,
+          ...(event.topic === AgentSubscriptionEventTopic && event.scope.agent ? { agent: event.scope.agent } : {}),
+        }
       : event.scope
     : undefined;
   return {

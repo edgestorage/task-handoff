@@ -7,6 +7,31 @@ import { fileURLToPath } from "node:url";
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const read = (relative) => fs.readFileSync(path.join(root, relative), "utf8");
 
+test("Codex subscription sign-in has its own settings destination and no instance switch", () => {
+  const settings = read("src/apps/control-plane/settings/SettingsModal.vue");
+  const instance = read("src/apps/control-plane/instance-settings/InstanceSettingsDialog.vue");
+  const menu = read("src/components/ai-session/AiSessionModelMenu.vue");
+  assert.match(settings, /settingsSection === 'subscriptions'[^]*?<CodexSubscriptionSettings/);
+  assert.match(instance, /<TabsContent value="subscriptions"[^]*?<CodexSubscriptionSettings[^]*?<\/TabsContent>/);
+  assert.doesNotMatch(read("src/apps/control-plane/settings/ModelSettingsSection.vue"), /CodexSubscriptionSettings/);
+  assert.doesNotMatch(instance + read("src/apps/control-plane/new-instance/RuntimeStep.vue"), /codexBuiltinProviderEnabled/);
+  assert.match(menu, /builtinProviderSupported && !builtinModelGroups[^]*?@select="emit\('openSubscriptionSettings'\)"/);
+  const composer = read("src/components/ai-session/AiSessionComposer.vue");
+  assert.match(composer, /const noModelAvailable = computed\(.*!showSubscriptionEntry.value/);
+  assert.match(composer, /<DropdownMenu v-else-if="modelOptions.length \|\| reasoningEffortEnabled \|\| showSubscriptionEntry"/);
+  assert.match(read("src/apps/control-plane/instance-detail/AiSessionPanel.vue"), /@open-subscription-settings="emit\('openSettings', instance.id, 'subscriptions'\)"/);
+});
+
+test("Codex browser login requires Electron and a browser tunnel while device code remains independent", () => {
+  const panel = read("src/apps/control-plane/settings/CodexSubscriptionSettings.vue");
+  assert.match(panel, /canUseDesktopBrowserContext\(\) && capabilities.value.loginInteractions.includes\("browser"\)\s*&& \(supportsBrowserTunnel\(features\) \|\| supportsDirectoryBrowserTunnel\(features\)\)/);
+  assert.match(panel, /v-if="browserLogin"[^>]*@click="run\(\(\) => login\('browser'\)\)"/);
+  assert.match(panel, /v-if="capabilities.loginInteractions.includes\('device-code'\)"/);
+  assert.match(panel, /if \(interaction === "browser" && !browserLogin.value\) return;/);
+  assert.match(panel, /exchange.value\?\.kind === "browser" && browserLogin.value/);
+  assert.match(read("src/apps/control-plane/ControlPlaneWorkbench.vue"), /function openInstanceSubscriptionBrowser[^]*?if \(!canUseDesktopBrowserContext\(\)\) return;/);
+});
+
 test("model queries preserve the federated registry and expose a flattened compatibility view", () => {
   const queries = read("src/api/queries.ts");
   assert.match(queries, /function useModelRegistryQuery/);
@@ -236,7 +261,7 @@ test("model reference distribution expands node instances and opens their model 
   assert.match(settings, /\.model-reference-instance > span \{[^}]*font-size: 12px;/);
   assert.match(settings, /\.model-reference-toggle \{ background: transparent; border: 0; cursor: pointer;/);
   assert.match(modal, /<ModelSettingsSection v-else-if="settingsSection === 'models'" :instances="instances" @open-instance-settings="\(instanceId, section\) => emit\('openInstanceSettings', instanceId, section\)"/);
-  assert.match(modal, /openInstanceSettings: \[instanceId: string, section\?: "general" \| "ai" \| "browser" \| "codex" \| "models" \| "git-credentials" \| "remote-desktop" \| "apps" \| "th-mini-apps"\]/);
+  assert.match(modal, /openInstanceSettings: \[instanceId: string, section\?: "general" \| "ai" \| "browser" \| "codex" \| "models" \| "subscriptions" \| "git-credentials" \| "remote-desktop" \| "apps" \| "th-mini-apps"\]/);
   for (const locale of [zh, en]) {
     assert.match(locale, /openInstanceSettings: "/);
     assert.match(locale, /unlistedReferences: "/);

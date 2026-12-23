@@ -1,6 +1,7 @@
 use chrono::{Duration as ChronoDuration, SecondsFormat, Utc};
 use controlled_instance_protocol::{
     ai_session_transient_subscription_accepts, AiSessionTransientSubscription, EventEnvelope,
+    EventScope,
 };
 use serde_json::Value;
 use std::{
@@ -116,6 +117,25 @@ impl EventBus {
         payload: Value,
         message_position: Option<controlled_instance_protocol::AiSessionMessagePosition>,
     ) -> EventEnvelope<Value> {
+        self.publish_with_scope_and_position(event_type, payload, None, message_position)
+    }
+
+    pub fn publish_scoped(
+        &self,
+        event_type: impl Into<String>,
+        payload: Value,
+        scope: EventScope,
+    ) -> EventEnvelope<Value> {
+        self.publish_with_scope_and_position(event_type, payload, Some(scope), None)
+    }
+
+    fn publish_with_scope_and_position(
+        &self,
+        event_type: impl Into<String>,
+        payload: Value,
+        scope: Option<EventScope>,
+        message_position: Option<controlled_instance_protocol::AiSessionMessagePosition>,
+    ) -> EventEnvelope<Value> {
         // Sequence allocation and delivery share one boundary. A publisher
         // cannot reserve an older seq and deliver it after a newer bootstrap
         // or another publisher's event.
@@ -125,6 +145,7 @@ impl EventBus {
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         let mut event = self.allocate_event(event_type, payload);
         event.message_position = message_position;
+        event.scope = scope;
         self.prune_settled_transient_replay(&event);
         self.retain_transient(&event);
         let _ = self.sender.send(event.clone());

@@ -97,6 +97,16 @@ export class CodexAppServerConnectionManager {
     return this.clientValue ? { client: this.clientValue, epoch: this.epochValue } : undefined;
   }
 
+  /**
+   * Returns the current generation only when it is already usable. Read-only
+   * probes must not turn an idle transport back into a spawned shared process.
+   */
+  readyExisting(): CodexAppServerConnection | undefined {
+    const connection = this.current();
+    if (!connection || this.state !== "ready" || !this.generationWritable(connection)) return undefined;
+    return connection;
+  }
+
   isCurrent(connection: CodexAppServerConnection) {
     return connection.client === this.clientValue && connection.epoch === this.epochValue;
   }

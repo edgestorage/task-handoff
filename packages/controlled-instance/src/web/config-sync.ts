@@ -71,6 +71,45 @@ function codexHomeDir() {
   return process.env.CODEX_HOME || path.join(homeDir(), ".codex");
 }
 
+type CodexAuthProtection = {
+  paths: readonly string[];
+  fileIdentities: ReadonlySet<string>;
+};
+
+function codexAuthProtection(): CodexAuthProtection {
+  const paths = [...new Set([
+    path.resolve(path.join(homeDir(), ".codex", "auth.json")),
+    path.resolve(path.join(codexHomeDir(), "auth.json")),
+  ])];
+  const fileIdentities = new Set<string>();
+  for (const authPath of paths) {
+    try {
+      const stat = fs.lstatSync(authPath);
+      if (stat.isFile()) fileIdentities.add(`${stat.dev}:${stat.ino}`);
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code !== "ENOENT" && code !== "ENOTDIR") throw error;
+    }
+  }
+  return { paths, fileIdentities };
+}
+
+function isProtectedCodexAuthPath(candidate: string, protection: CodexAuthProtection) {
+  return protection.paths.includes(path.resolve(candidate));
+}
+
+function isProtectedCodexAuthFile(candidate: string, protection: CodexAuthProtection) {
+  if (isProtectedCodexAuthPath(candidate, protection)) return true;
+  try {
+    const stat = fs.lstatSync(candidate);
+    return stat.isFile() && protection.fileIdentities.has(`${stat.dev}:${stat.ino}`);
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === "ENOENT" || code === "ENOTDIR") return false;
+    throw error;
+  }
+}
+
 function claudeHomeDir() {
   return process.env.CLAUDE_HOME || path.join(homeDir(), ".claude");
 }
@@ -113,16 +152,16 @@ function browserPreset(profiles: ConfigSyncBrowserProfile[]): ConfigSyncPreset {
 
 export function configSyncPresets(options: ConfigSyncOptions = {}): ConfigSyncPreset[] {
   const home = homeDir();
+  const codexHome = codexHomeDir();
   return [
     {
       id: "codex",
       label: "Codex",
       projectRoot: ".task-handoff/configs/codex",
       items: [
-        { id: "config", type: "file", projectPath: "config.toml", containerPath: path.join(home, ".codex", "config.toml") },
-        { id: "auth", type: "file", projectPath: "auth.json", containerPath: path.join(home, ".codex", "auth.json") },
-        { id: "agents", type: "file", projectPath: "AGENTS.md", containerPath: path.join(home, ".codex", "AGENTS.md") },
-        { id: "skills", type: "dir", projectPath: "skills", containerPath: path.join(home, ".codex", "skills") },
+        { id: "config", type: "file", projectPath: "config.toml", containerPath: path.join(codexHome, "config.toml") },
+        { id: "agents", type: "file", projectPath: "AGENTS.md", containerPath: path.join(codexHome, "AGENTS.md") },
+        { id: "skills", type: "dir", projectPath: "skills", containerPath: path.join(codexHome, "skills") },
       ],
     },
     {
@@ -306,7 +345,11 @@ function copyFileWithoutSymlinks(source: string, target: string) {
   }
 }
 
-function copyDirectoryWithoutSymlinks(source: string, target: string, skipEntry?: (name: string) => boolean) {
+function copyDirectoryWithoutSymlinks(
+  source: string,
+  target: string,
+  options: { skipEntry?: (name: string) => boolean; codexAuthProtection?: CodexAuthProtection } = {},
+) {
   const sourceStat = fs.lstatSync(source);
   if (sourceStat.isSymbolicLink() || !sourceStat.isDirectory()) {
     const error = new Error(`Config sync directory source is not a regular directory: ${source}`);
@@ -324,26 +367,42 @@ function copyDirectoryWithoutSymlinks(source: string, target: string, skipEntry?
     fs.mkdirSync(target, { recursive: false, mode: sourceStat.mode & 0o777 });
   }
   for (const entry of fs.readdirSync(source, { withFileTypes: true })) {
-    if (skipEntry?.(entry.name)) continue;
+    if (options.skipEntry?.(entry.name)) continue;
     const sourceEntry = path.join(source, entry.name);
     const targetEntry = path.join(target, entry.name);
+    const protection = options.codexAuthProtection;
+    if (protection && (
+      isProtectedCodexAuthFile(sourceEntry, protection)
+      || isProtectedCodexAuthFile(targetEntry, protection)
+    )) continue;
     if (entry.isSymbolicLink()) {
       const error = new Error(`Config sync directory contains a symbolic link: ${sourceEntry}`);
       Object.assign(error, { statusCode: 400, code: "CONFIG_SYNC_SYMLINK_NOT_ALLOWED" });
       throw error;
     }
-    if (entry.isDirectory()) copyDirectoryWithoutSymlinks(sourceEntry, targetEntry, skipEntry);
+    if (entry.isDirectory()) copyDirectoryWithoutSymlinks(sourceEntry, targetEntry, options);
     else if (entry.isFile()) copyFileWithoutSymlinks(sourceEntry, targetEntry);
   }
 }
 
-function copyItem(type: ConfigSyncItem["type"], source: string, target: string, options: { skipEntry?: (name: string) => boolean } = {}) {
+function copyItem(
+  type: ConfigSyncItem["type"],
+  source: string,
+  target: string,
+  options: { skipEntry?: (name: string) => boolean; codexAuthProtection: CodexAuthProtection },
+) {
+  if (isProtectedCodexAuthFile(source, options.codexAuthProtection)
+    || isProtectedCodexAuthFile(target, options.codexAuthProtection)) {
+    const error = new Error("Config sync does not copy protected Codex authentication material.");
+    Object.assign(error, { statusCode: 400, code: "CONFIG_SYNC_PROTECTED_AUTH_PATH" });
+    throw error;
+  }
   if (!fs.existsSync(source)) {
     return "skipped_missing_source" as const;
   }
   fs.mkdirSync(path.dirname(target), { recursive: true });
   if (type === "dir") {
-    copyDirectoryWithoutSymlinks(source, target, options.skipEntry);
+    copyDirectoryWithoutSymlinks(source, target, options);
   } else {
     const sourceStat = fs.lstatSync(source);
     if (sourceStat.isSymbolicLink() || !sourceStat.isFile()) {
@@ -382,6 +441,7 @@ export function runConfigSync(direction: ConfigSyncDirection, presetId: string, 
       throw error;
     }
   }
+  const codexAuth = codexAuthProtection();
   const items = preset.items.map((item, index) => {
     const projectPath = resolveProjectPath(preset.projectRoot, item.projectPath);
     const containerPath = resolveContainerPath(item.containerPath);
@@ -394,7 +454,10 @@ export function runConfigSync(direction: ConfigSyncDirection, presetId: string, 
         ...itemFields,
         source,
         target,
-        status: copyItem(item.type, source, target, profile ? { skipEntry: isSkippedBrowserProfileEntry } : {}),
+        status: copyItem(item.type, source, target, {
+          codexAuthProtection: codexAuth,
+          ...(profile ? { skipEntry: isSkippedBrowserProfileEntry } : {}),
+        }),
       };
     } catch (error) {
       return {

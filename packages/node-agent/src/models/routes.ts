@@ -10,6 +10,10 @@ import {
 import type { NodeModelRegistry } from "./registry.ts";
 import { discoverModels, testModelEndpoint } from "@task-handoff/runtime-shared/models/model-endpoint";
 import { conditionalJsonResponse } from "../conditional-json.ts";
+import {
+  instanceBuiltinProvidersFromHeaders,
+  projectControlledInstanceForBuiltinProviders,
+} from "@task-handoff/runtime-shared/instances/fleet-projection";
 
 const NodeModelDiscoveryInputSchema = z.object({
   endpoint: z.string().trim().url().max(2048),
@@ -90,15 +94,20 @@ export function registerNodeModelRoutes(
 
   app.put("/api/node-agent/instances/:id/model-assignment", async (request) => {
     const id = (request.params as { id: string }).id;
+    const builtinProviders = instanceBuiltinProvidersFromHeaders(request.headers);
     const currentWireModel = request.body && typeof request.body === "object" && !Array.isArray(request.body)
       && Object.prototype.hasOwnProperty.call(request.body, "modelEntityIds");
     const result = registry.assign(id, UpdateNodeModelAssignmentSchema.parse(request.body));
     await syncEnvironment(id);
-    if (currentWireModel) return { data: result };
+    const projectedResult = {
+      ...result,
+      instance: projectControlledInstanceForBuiltinProviders(result.instance, builtinProviders),
+    };
+    if (currentWireModel) return { data: projectedResult };
     // Compatibility for v0.0.23: its strict response parser does not accept
     // modelEntityIds. Persist the migrated array, but project the legacy reply.
     const { modelEntityIds: _modelEntityIds, ...assignment } = result.assignment;
-    return { data: { ...result, assignment } };
+    return { data: { ...projectedResult, assignment } };
   });
 
   // On-demand convergence trigger. The control plane calls this when an

@@ -1,4 +1,5 @@
 mod agent_run_bindings;
+mod agent_subscription_service;
 mod ai_session_authority;
 mod ai_session_coordination;
 mod ai_session_delta_coalescer;

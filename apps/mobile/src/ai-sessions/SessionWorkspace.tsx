@@ -6,7 +6,8 @@ import { Alert, FlatList, Keyboard, KeyboardAvoidingView, Platform, Pressable, S
 import Animated, { Easing, interpolate, ReduceMotion, useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
-import { aiSessionCommandRequiresIdle, aiSessionMessageText, canInterruptAiSession, isAiSessionApprovalPending, parseAiSessionCommand, type AiSessionModelGroup, type ControlPlaneAiSessionSummary, type ControlPlaneClient } from '@task-handoff/control-plane-client';
+import { aiSessionCommandRequiresIdle, aiSessionMessageText, canInterruptAiSession, isAiSessionApprovalPending, parseAiSessionCommand, type ControlPlaneAiSessionSummary, type ControlPlaneClient } from '@task-handoff/control-plane-client';
+import type { MobileModelGroup } from './model-selection';
 import { AI_SESSION_DEFAULT_REASONING_EFFORT, AiSessionCommandInputSchema, aiSessionMessageForMentionSpans, type AiSessionCommandInput, type AiSessionGoal, type AiSessionMentionCandidate, type AiSessionPermissionMode, type AiSessionQueuedMessage, type AiSessionReasoningEffort } from '@task-handoff/protocol/ai-sessions';
 import { directoryAiSessionComposerMentionCapabilities, directoryAiSessionProviderCapability, supportsDirectoryAiSessionAttachmentOnlyMessages, supportsDirectoryAiSessionMessageMentions, supportsDirectoryAiSessionQueuePause, supportsDirectoryAiSessionSendIdempotency, supportsDirectoryAiSessionTimelineCapability, type ControlPlaneInstanceDirectoryEntry } from '@task-handoff/protocol/control-plane-directory';
 import { hasAiSessionMentions, normalizeAiSessionReasoningEffortCapabilities } from '@task-handoff/protocol/ai-session-provider-capabilities';
@@ -131,7 +132,7 @@ export function SessionWorkspace({
   permissions?: MobileAiSessionPermissionStore;
   defaultPermissionMode?: AiSessionPermissionMode;
   maxFileAttachmentBytes?: number;
-  modelGroups?: AiSessionModelGroup[];
+  modelGroups?: MobileModelGroup[];
   workspaceName?: string;
   client?: ControlPlaneClient;
   refresh?(): Promise<void>;

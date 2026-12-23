@@ -186,3 +186,72 @@ test("a model switch also withholds modelUpstreamName from a pre-split instance"
   await service.updateModelSelection("inst_identity", "session_identity", "request_identity", identitySelection);
   assert.deepEqual(requests[0].modelSelection, { modelEntityId: "mdl_a", modelName: "model-a" });
 });
+
+test("built-in selections are rejected for non-Codex agents before any instance request", async () => {
+  const session = {
+    id: "session_claude",
+    agent: "claude",
+    status: "idle",
+    actions: { send: true },
+    modelSelection: { modelEntityId: "mdl_claude", modelName: "Claude" },
+  };
+  const instance = {
+    id: "inst_claude",
+    nodeId: "node_claude",
+    config: { defaultCodexPermissionMode: "ask" },
+    capabilities: {
+      features: {
+        aiSessionProviders: [{
+          agent: "claude",
+          actions: { create: true, send: true },
+          timeline: {},
+          modelSelection: {
+            selectModelAtCreate: true,
+            selectProviderAtCreate: true,
+            selectModelAtResume: true,
+            selectProviderAtResume: true,
+            switchModelWithinProvider: true,
+            switchProviderDuringSession: true,
+          },
+        }],
+      },
+    },
+    aiSessions: { sessions: [session], runningCount: 0 },
+  } as unknown as ControlledInstance;
+  const requests: string[] = [];
+  const service = new AiSessionActionService({
+    requireInstance: async () => instance,
+    controlPlaneId: () => "cpl_test",
+    requireRuntime: async () => ({} as NodeRuntime),
+    request: async (_instance, route) => {
+      requests.push(route);
+      return {};
+    },
+  });
+  const builtinSelection = {
+    builtinProvider: "openai" as const,
+    modelName: "GPT-5",
+    modelUpstreamName: "gpt-5",
+  };
+  const isUnsupported = (error: unknown) => (error as { code?: string }).code === "AI_SESSION_MODEL_SELECTION_UNSUPPORTED";
+
+  await assert.rejects(
+    service.create("inst_claude", {
+      agent: "claude",
+      cwd: { type: "runtime-path" as const, path: "/workspace" },
+      message: "hello",
+      clientRequestId: "request_claude_builtin",
+      modelSelection: builtinSelection,
+    }),
+    isUnsupported,
+  );
+  await assert.rejects(
+    service.resume("inst_claude", "session_claude", { modelSelection: builtinSelection }),
+    isUnsupported,
+  );
+  await assert.rejects(
+    service.updateModelSelection("inst_claude", "session_claude", "switch_claude_builtin", builtinSelection),
+    isUnsupported,
+  );
+  assert.deepEqual(requests, []);
+});

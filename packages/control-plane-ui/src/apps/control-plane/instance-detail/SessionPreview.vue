@@ -556,7 +556,7 @@ const emit = defineEmits<{
   openThMiniApp: [instanceId: string, appId: string];
   openThMiniAppsCatalog: [];
   openRepositoryWorkspace: [target: RepositoryWorkspaceTabTarget];
-  openSettings: [instanceId: string, section?: "general" | "ai" | "browser" | "models" | "apps"];
+  openSettings: [instanceId: string, section?: "general" | "ai" | "browser" | "models" | "subscriptions" | "apps"];
   openUrl: [url: string];
   runAction: [action: InstanceAction, instance: InstanceBoardItem];
   selectAiSession: [instanceId: string, sessionId: string];

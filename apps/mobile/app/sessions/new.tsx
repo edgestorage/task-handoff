@@ -6,7 +6,7 @@ import { View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AI_SESSION_DEFAULT_REASONING_EFFORT, aiSessionMessageForMentionSpans, type AiSessionMentionSpan, type AiSessionModelSelection, type AiSessionPermissionMode, type AiSessionReasoningEffort } from '@task-handoff/protocol/ai-sessions';
 import { normalizeAiSessionMentionCapabilities, normalizeAiSessionReasoningEffortCapabilities } from '@task-handoff/protocol/ai-session-provider-capabilities';
-import { aiSessionMessageText, deriveAiSessionModelGroups, type AiSessionCatalogModelEntity, type ControlPlaneClient } from '@task-handoff/control-plane-client';
+import { aiSessionMessageText, type AiSessionCatalogModelEntity, type ControlPlaneClient } from '@task-handoff/control-plane-client';
 import { directoryAiSessionProviderCapability, supportsDirectoryAiSessionAttachmentOnlyMessages, supportsDirectoryAiSessionCreationMentions, supportsDirectoryAiSessionMessageMentions } from '@task-handoff/protocol/control-plane-directory';
 
 import { NewSessionForm } from '../../src/ai-sessions/NewSessionForm';
@@ -16,6 +16,7 @@ import { aiSessionFolderOptions, defaultAiSessionFolderId, initialAiSessionFolde
 import { createMobileAiSession, lifecycleGuidance } from '../../src/ai-sessions/session-lifecycle';
 import { aiSessionCreationPreferencesFor, getAiSessionCreationPreferences, rememberAiSessionCreationPreferences, subscribeAiSessionCreationPreferences } from '../../src/ai-sessions/creation-preferences';
 import { resolveAiSessionCreationModelSelection } from '../../src/ai-sessions/model-selection';
+import { useSessionModelGroups } from '../../src/ai-sessions/use-session-model-groups';
 import { mobilePastedImage, mobilePastedText, uploadMobileAttachment, usableUploadRefs, validateMobileLocalFile, type MobilePendingAttachment } from '../../src/ai-sessions/attachments';
 import { isCameraPermissionDeniedError, pickCamera, pickDocument, pickImage, type MobileLocalFile } from '../../src/platform/file-picker';
 import { createMobileControlPlaneClient } from '../../src/control-plane/client';
@@ -109,18 +110,11 @@ export default function NewAiSessionRoute() {
     ? permissionSelection.mode
     : selectedInstance?.config.defaultCodexPermissionMode ?? 'ask';
   const permissionMode = permissionModes.includes(requestedPermissionMode) ? requestedPermissionMode : permissionModes[0] ?? requestedPermissionMode;
-  const modelGroups = selectedInstance ? deriveAiSessionModelGroups({
-    entities: modelEntities,
-    assignment: selectedInstance.modelSelection,
-    agent,
-    nodeId: selectedInstance.nodeId,
-    mode: 'create',
-    capability: providerCapability?.modelSelection,
-  }) : [];
+  const { modelGroups, builtinLoading } = useSessionModelGroups(selectedInstance, agent, modelEntities, 'create');
   const storedCreationPreferences = aiSessionCreationPreferencesFor(creationPreferences, controlPlaneId, agent);
-  const modelSelection = modelSelectionDraft?.instanceId === selectedInstanceId && modelSelectionDraft.agent === agent
-    ? modelSelectionDraft.value
-    : resolveAiSessionCreationModelSelection(modelGroups, storedCreationPreferences);
+  const preferences = modelSelectionDraft?.instanceId === selectedInstanceId && modelSelectionDraft.agent === agent
+    ? { modelSelection: modelSelectionDraft.value } : storedCreationPreferences;
+  const modelSelection = resolveAiSessionCreationModelSelection(modelGroups, preferences, builtinLoading);
   const reasoningCapability = normalizeAiSessionReasoningEffortCapabilities(providerCapability);
   const storedReasoningEffort = storedCreationPreferences.reasoningEffort && (agent === 'codex' || storedCreationPreferences.reasoningEffort !== 'ultra')
     ? storedCreationPreferences.reasoningEffort

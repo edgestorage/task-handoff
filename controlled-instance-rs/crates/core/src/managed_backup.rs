@@ -78,6 +78,17 @@ pub fn create_managed_backup(path: &Path) -> io::Result<PathBuf> {
 }
 
 pub fn create_managed_backup_at(path: &Path, now: DateTime<Utc>) -> io::Result<PathBuf> {
+    if path
+        .file_name()
+        .and_then(|value| value.to_str())
+        .map(|value| value.eq_ignore_ascii_case("auth.json"))
+        .unwrap_or(false)
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "Managed backups refuse authentication material.",
+        ));
+    }
     let base = format!(
         "{}.bak.{}",
         path.display(),
@@ -156,5 +167,26 @@ mod tests {
             .count();
         assert_eq!(backups, DEFAULT_MANAGED_BACKUP_LIMIT);
         assert!(temporary.path().join("settings.json.bak.keep").exists());
+    }
+
+    #[test]
+    fn managed_backups_refuse_codex_authentication_material() {
+        let temporary = tempfile::tempdir().expect("temporary directory");
+        let auth = temporary.path().join("auth.json");
+        fs::write(&auth, "invalid-auth-marker").expect("auth");
+
+        let error = create_managed_backup(&auth).expect_err("auth backup must fail");
+        assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
+        assert_eq!(
+            fs::read_to_string(&auth).expect("auth contents"),
+            "invalid-auth-marker"
+        );
+        assert_eq!(
+            fs::read_dir(temporary.path())
+                .expect("entries")
+                .filter_map(Result::ok)
+                .count(),
+            1
+        );
     }
 }

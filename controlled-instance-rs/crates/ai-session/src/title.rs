@@ -1,4 +1,4 @@
-use crate::{AiSessionModelSelection, ProviderError};
+use crate::{AiSessionEntityModelSelection, ProviderError};
 use async_trait::async_trait;
 use serde_json::{json, Value};
 
@@ -9,7 +9,7 @@ pub const AI_SESSION_TITLE_PROMPT_MAX_BYTES: usize = 960;
 pub struct AiSessionTitleInput {
     pub prompt: String,
     pub output_schema: Value,
-    pub model_selection: AiSessionModelSelection,
+    pub model_selection: AiSessionEntityModelSelection,
     pub reasoning_effort: Option<String>,
 }
 
@@ -19,7 +19,7 @@ pub struct AiSessionStructuredModelInput {
     pub prompt: String,
     pub messages: Option<Vec<AiSessionStructuredMessage>>,
     pub output_schema: Value,
-    pub model_selection: AiSessionModelSelection,
+    pub model_selection: AiSessionEntityModelSelection,
     pub reasoning_effort: Option<String>,
     pub error_code_prefix: String,
 }

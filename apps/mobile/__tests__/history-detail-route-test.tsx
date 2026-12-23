@@ -34,6 +34,7 @@ jest.mock('../src/components/theme', () => ({
 jest.mock('../src/i18n', () => ({ useI18n: () => ({ locale: 'en-US', t: (key: string) => key }) }));
 jest.mock('../src/components/adaptive-layout', () => ({ useAdaptiveContentLayout: () => ({ contentInsets: { left: 0, right: 0 } }) }));
 jest.mock('../src/directories/use-directories', () => ({ useActiveDirectories: () => ({ controlPlaneId: 'cp-1', state: { instances: [] } }) }));
+jest.mock('../src/control-plane/use-mobile-control-plane-runtime', () => ({ useMobileControlPlaneRuntime: () => ({ controlPlaneId: 'cp-1' }) }));
 jest.mock('../src/control-plane/runtime', () => ({
   mobileProfileStore: { active: jest.fn().mockResolvedValue({ id: 'profile-1' }) },
   mobileSecureStore: {},

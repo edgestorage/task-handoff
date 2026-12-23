@@ -168,7 +168,7 @@ test("a custom suggestion model is sent only with capability and null clears it"
     enabled: true,
     modelSelection: base.modelSelection,
   });
-  assert.equal(syncKeys.get("ins_5"), "incarnation-1:true:unsupported:mdl_suggestion:suggestion-upstream");
+  assert.equal(syncKeys.get("ins_5"), "incarnation-1:true:unsupported:entity:mdl_suggestion:suggestion-upstream");
 
   assert.equal(await syncAiSessionNextInputSuggestionSettings({
     ...base,

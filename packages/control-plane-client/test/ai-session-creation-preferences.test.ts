@@ -32,6 +32,21 @@ test("sanitizes creation preferences independently and drops unknown fields", ()
     modelSelection: { modelEntityId: "model-one", modelName: "gpt-5.6" },
   });
 
+  assert.deepEqual(sanitizeAiSessionCreationPreferences({
+    modelSelection: {
+      builtinProvider: "openai",
+      modelName: "GPT-5",
+      modelUpstreamName: "gpt-5",
+      accountId: "hidden",
+    },
+  }), {
+    modelSelection: {
+      builtinProvider: "openai",
+      modelName: "GPT-5",
+      modelUpstreamName: "gpt-5",
+    },
+  });
+
   assert.deepEqual(sanitizeAiSessionCreationPreferences("not-an-object"), {});
   assert.deepEqual(sanitizeAiSessionCreationPreferences([]), {});
 });

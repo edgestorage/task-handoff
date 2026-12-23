@@ -1,9 +1,9 @@
 import { router, Stack, useLocalSearchParams } from 'expo-router';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { AI_SESSION_DEFAULT_REASONING_EFFORT, type AiSessionHistoryDetail, type AiSessionModelSelection, type AiSessionReasoningEffort } from '@task-handoff/protocol/ai-sessions';
-import { defaultAiSessionModelSelection, deriveAiSessionModelGroups, type AiSessionCatalogModelEntity } from '@task-handoff/control-plane-client';
+import { AI_SESSION_DEFAULT_REASONING_EFFORT, isAiSessionBuiltinModelSelection, type AiSessionHistoryDetail, type AiSessionModelSelection, type AiSessionReasoningEffort } from '@task-handoff/protocol/ai-sessions';
+import type { AiSessionCatalogModelEntity } from '@task-handoff/control-plane-client';
 import { directoryAiSessionProviderCapability } from '@task-handoff/protocol/control-plane-directory';
 import { normalizeAiSessionReasoningEffortCapabilities } from '@task-handoff/protocol/ai-session-provider-capabilities';
 
@@ -12,10 +12,12 @@ import { Screen } from '../../../src/components/Screen';
 import { Icon, type IconName } from '../../../src/components/Icon';
 import { EmptyState } from '../../../src/components/EmptyState';
 import { useMobileToast } from '../../../src/components/MobileToast';
+import { AiAgentIcon } from '../../../src/components/AiAgentIcon';
 import { createMobileControlPlaneClient } from '../../../src/control-plane/client';
 import { mobileProfileStore, mobileSecureStore } from '../../../src/control-plane/runtime';
 import { lifecycleGuidance } from '../../../src/ai-sessions/session-lifecycle';
-import { resolveModelSelection } from '../../../src/ai-sessions/model-selection';
+import { resolveAiSessionCreationModelSelection } from '../../../src/ai-sessions/model-selection';
+import { useSessionModelGroups } from '../../../src/ai-sessions/use-session-model-groups';
 import { useMobileTheme } from '../../../src/components/theme';
 import { useAdaptiveContentLayout } from '../../../src/components/adaptive-layout';
 import { NativePrimaryButton } from '../../../src/ai-sessions/NativeSessionControls';
@@ -63,26 +65,17 @@ export default function HistoryDetailRoute() {
     return () => abort.abort();
   }, [directories.controlPlaneId]);
   const instance = directories.state.instances.find((candidate) => candidate.id === instanceId);
-  const modelGroups = useMemo(() => instance && detail?.item.creationSource === 'ai-session' ? deriveAiSessionModelGroups({
-    entities: modelEntities,
-    assignment: instance.modelSelection,
-    agent: detail.item.agent,
-    nodeId: instance.nodeId,
-    mode: 'resume',
-    currentSelection: detail.item.modelSelection,
-    capability: directoryAiSessionProviderCapability(instance.capabilities, detail.item.agent)?.modelSelection,
-  }) : [], [detail, instance, modelEntities]);
-  const resolvedModelSelection = useMemo(
-    () => resolveModelSelection(modelGroups, modelSelection) ?? defaultAiSessionModelSelection(modelGroups),
-    [modelGroups, modelSelection],
+  const { modelGroups, builtinLoading } = useSessionModelGroups(
+    instance, detail?.item.creationSource === 'ai-session' ? detail.item.agent : undefined, modelEntities, 'resume', detail?.item.modelSelection,
   );
+  const resolvedModelSelection = resolveAiSessionCreationModelSelection(modelGroups, { modelSelection }, builtinLoading);
   const reasoningEnabled = Boolean(instance && detail?.item.creationSource === 'ai-session'
     && normalizeAiSessionReasoningEffortCapabilities(directoryAiSessionProviderCapability(instance.capabilities, detail.item.agent)).selectAtCreate);
   const resume = async () => {
     setBusy(true);
     try {
       const result = await withClient((api) => api.aiSessions.resume(instanceId, historyId, {
-        ...(modelGroups.length && resolvedModelSelection ? { modelSelection: resolvedModelSelection } : {}),
+        ...(resolvedModelSelection ? { modelSelection: resolvedModelSelection } : {}),
         ...(reasoningEnabled && reasoningEffort ? { reasoningEffort } : {}),
       }));
       router.replace({ pathname: '/sessions/[instanceId]/[sessionId]', params: { instanceId, sessionId: result.aiSessionId } });
@@ -158,8 +151,10 @@ export default function HistoryDetailRoute() {
       reasoningTitle={t('sessions.reasoningEffort')}
       title={modelGroups.length ? t('sessions.model') : t('sessions.reasoningEffort')}
     >{(onPress) => <Pressable accessibilityRole="button" disabled={!onPress} onPress={onPress} style={[styles.modelButton, { backgroundColor: colors.surface, borderColor: colors.border }]}>
-      <Icon color={colors.primary} name="options-outline" size={16} />
-      <Text numberOfLines={1} style={[styles.modelButtonText, { color: colors.text }]}>{resolvedModelSelection?.modelName || t('sessions.reasoningEffort')}</Text>
+      {resolvedModelSelection && isAiSessionBuiltinModelSelection(resolvedModelSelection)
+        ? <AiAgentIcon agent="codex" color={colors.primary} label={t('sessions.codexSubscription')} size={16} />
+        : <Icon color={colors.primary} name="options-outline" size={16} />}
+      <Text numberOfLines={1} style={[styles.modelButtonText, { color: colors.text }]}>{resolvedModelSelection?.modelName || t(modelGroups.length ? 'sessions.model' : 'sessions.reasoningEffort')}</Text>
       <Icon color={colors.textMuted} name="chevron-down" size={12} />
     </Pressable>}</ModelSettingsMenu> : null}
     <NativePrimaryButton busy={busy} disabled={busy} label={busy ? t('composer.resuming') : t('history.resume')} icon="play" onPress={() => { void resume(); }} />

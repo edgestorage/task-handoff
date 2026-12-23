@@ -1,4 +1,5 @@
 mod agent_run_instance;
+mod agent_subscription;
 mod ai_session;
 mod ai_session_agent_tools;
 mod ai_session_attachment;
@@ -30,6 +31,7 @@ mod triggers;
 mod versions;
 
 pub use agent_run_instance::*;
+pub use agent_subscription::*;
 pub use ai_session::*;
 pub use ai_session_agent_tools::*;
 pub use ai_session_attachment::*;

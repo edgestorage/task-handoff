@@ -5,7 +5,9 @@ import { TextInputWrapper, type PasteEventPayload } from 'expo-paste-input';
 import { Hand, Plus, ShieldAlert, ShieldCheck } from 'lucide-react-native';
 import type { ControlPlaneInstanceDirectoryEntry, ControlPlaneNodeDirectoryEntry } from '@task-handoff/protocol/control-plane-directory';
 import { AI_SESSION_LONG_PASTE_CODE_POINT_THRESHOLD } from '@task-handoff/control-plane-client';
+import { isAiSessionBuiltinModelSelection } from '@task-handoff/protocol/ai-sessions';
 
+import { AiAgentIcon } from '../components/AiAgentIcon';
 import { AnchoredSelectMenu, type AnchoredSelectOption } from '../components/AnchoredSelectMenu';
 import { ContextPill } from '../components/ContextPill';
 import { Screen } from '../components/Screen';
@@ -179,6 +181,7 @@ export function NewSessionForm(props: NewSessionFormProps) {
           <View style={styles.trailingTools}>
             {modelGroups.length || props.reasoningEffortEnabled ? <ModelSettingsMenu noModelHint={noModelHint} provider={props.selectedAgent} cancelLabel={t('common.cancel')} disabled={props.busy} formatModelGroupSummary={(model, count) => t('sessions.modelGroupSummary', { model, count })} modelGroups={modelGroups} modelSelection={props.modelSelection} onModelChange={(selection) => props.onModelSelectionChange?.(selection)} onReasoningChange={(effort) => props.onReasoningEffortChange?.(effort)} reasoningEffort={props.reasoningEffort} reasoningEnabled={Boolean(props.reasoningEffortEnabled)} reasoningTitle={t('sessions.reasoningEffort')} title={t('sessions.model')}>
               {(onPress) => <Pressable accessibilityLabel={displayedModelName} accessibilityRole="button" disabled={props.busy} onPress={onPress} style={({ pressed }) => [styles.modelButton, pressed && styles.pressed]}>
+                {props.modelSelection && isAiSessionBuiltinModelSelection(props.modelSelection) ? <AiAgentIcon agent="codex" color={colors.textMuted} label={t('sessions.codexSubscription')} /> : null}
                 <Text numberOfLines={1} style={[styles.modelLabel, { color: colors.textMuted }]}>{displayedModelName}</Text>
                 <Icon color={colors.textMuted} name="chevron-down" size={10} />
               </Pressable>}

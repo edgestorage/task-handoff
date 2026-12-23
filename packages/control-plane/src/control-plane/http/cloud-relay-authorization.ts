@@ -65,6 +65,7 @@ const EVENT_PERMISSION_PREFIXES: ReadonlyArray<readonly [string, ControlPlanePer
   ["story", "public-directory:read"],
   ["document", "public-directory:read"],
   ["th-mini-app", "instances:read"],
+  ["agent-subscription", "instances:read"],
   ["agent", "ai-sessions:read"],
   ["git.", "instances:read"],
   ["device-trust", "settings:manage"],
@@ -86,6 +87,9 @@ export function cloudEventAllowed(actor: Pick<ControlPlaneCloudAccountActor, "pe
   // The shared administrator queue follows the same permission as its HTTP routes.
   if (event.type === "operation-approval.changed") {
     return actor.permissionIds.includes(OPERATION_APPROVAL_PERMISSION);
+  }
+  if (String(event.type).startsWith("agent-subscription.")) {
+    return actor.permissionIds.includes("instances:read") || actor.permissionIds.includes("ai-sessions:read");
   }
   const permission = cloudEventPermission(event);
   return Boolean(permission && actor.permissionIds.includes(permission));
@@ -149,6 +153,13 @@ function apiRouteAuthorization(method: string, path: string): { action: ControlP
   }
   if (path.startsWith("/api/chat-gateway/bridges")) {
     return { action: method === "GET" ? "read" : "manage-secrets", resource: { type: "chat-bridge" } };
+  }
+  if (/^\/api\/controlled-instances\/[^/]+\/agent-subscriptions(?:\/|$)/.test(path)) {
+    const segment = /\/(?:models(?:\/diff)?|usage)$/.test(path);
+    return {
+      action: method === "GET" || method === "HEAD" ? "read" : "update",
+      resource: { type: segment ? "ai-session" : "instance" },
+    };
   }
   if (path === "/api/chat-gateway/messages" || path === "/api/chat-gateway/actions") {
     return { action: "send-message", resource: { type: "ai-session" } };
@@ -264,6 +275,12 @@ function instanceProxyAuthorization(method: string, instanceId: string, apiPath:
   }
   if (/^\/api\/(?:ai-sessions|apps\/sessions)\/[^/]+\/runtime-files(?:\/(?:directories|drives|files|files\/search|files\/rename|content))?$/.test(apiPath)) {
     return repositoryAuthorization(method, instanceId);
+  }
+  if (/^\/api\/agent-subscriptions\/[^/]+(?:\/|$)/.test(apiPath)) {
+    if ((method === "GET" || method === "HEAD") && /\/(?:models|usage)(?:\/|$)/.test(apiPath)) {
+      return { action: "read", resource: { type: "ai-session", instanceId } };
+    }
+    return { action: "update", resource: { type: "instance", instanceId } };
   }
   if (((method === "GET" || method === "HEAD") && /^\/api\/apps\/sessions\/[^/]+\/tty$/.test(apiPath))
     || (method === "POST" && /^\/api\/apps\/sessions\/[^/]+\/terminal-input$/.test(apiPath))) {

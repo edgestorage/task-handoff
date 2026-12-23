@@ -1,4 +1,12 @@
 <template>
+  <DefineSubscriptionLabel v-slot="{ modelName }">
+    <AiAgentIcon agent="codex" class="ai-session-model-menu__icon" />
+    <span class="ai-session-model-menu__copy">
+      <strong :title="codexSubscription?.email">{{ codexSubscription?.email || t("sessions.composer.codexSubscription") }}</strong>
+      <small v-if="modelName">{{ modelName }}</small>
+      <small v-if="quotaLabel" class="tabular-nums" :title="quotaLabel">{{ quotaLabel }}</small>
+    </span>
+  </DefineSubscriptionLabel>
   <component
     :is="submenu ? DropdownMenuSubContent : DropdownMenuContent"
     class="ai-session-model-menu"
@@ -40,6 +48,50 @@
             </DropdownMenuItem>
             <DropdownMenuSeparator v-if="modelGroups.length" />
           </template>
+          <template v-for="group in builtinModelGroups" :key="group.builtinProvider">
+            <DropdownMenuSub v-if="group.models.length > 1">
+              <DropdownMenuSubTrigger
+                class="ai-session-model-menu__item ai-session-model-menu__provider-item"
+                :class="{ 'ai-session-model-menu__item--selected': selectedBuiltinName(group) }"
+              >
+                <SubscriptionLabel :model-name="selectedBuiltinName(group)" />
+              </DropdownMenuSubTrigger>
+              <DropdownMenuSubContent class="ai-session-model-menu ai-session-model-menu--nested" :collision-padding="collisionPadding">
+                <DropdownMenuItem
+                  v-for="model in group.models"
+                  :key="`${model.builtinProvider}:${model.modelUpstreamName}`"
+                  class="ai-session-model-menu__item"
+                  :class="{ 'ai-session-model-menu__item--selected': isSelectedModel(model) }"
+                  @select="emit('selectModel', { builtinProvider: model.builtinProvider, modelName: model.modelName, modelUpstreamName: model.modelUpstreamName })"
+                >
+                  <span class="ai-session-model-menu__copy"><strong>{{ model.modelName }}</strong></span>
+                  <Check v-if="isSelectedModel(model)" class="ai-session-model-menu__check" />
+                </DropdownMenuItem>
+              </DropdownMenuSubContent>
+            </DropdownMenuSub>
+            <DropdownMenuItem
+              v-else
+              class="ai-session-model-menu__item ai-session-model-menu__provider-item"
+              :class="{ 'ai-session-model-menu__item--selected': isSelectedModel(group.models[0]) }"
+              @select="emit('selectModel', { builtinProvider: group.models[0].builtinProvider, modelName: group.models[0].modelName, modelUpstreamName: group.models[0].modelUpstreamName })"
+            >
+              <SubscriptionLabel :model-name="group.models[0].modelName" />
+              <Check v-if="isSelectedModel(group.models[0])" class="ai-session-model-menu__check" />
+            </DropdownMenuItem>
+          </template>
+          <DropdownMenuItem
+            v-if="builtinProviderSupported && !builtinModelGroups?.length"
+            :disabled="builtinProviderState === 'loading'"
+            class="ai-session-model-menu__item ai-session-model-menu__provider-item"
+            @select="emit('openSubscriptionSettings')"
+          >
+            <LoaderCircle v-if="builtinProviderState === 'loading'" class="ai-session-model-menu__icon animate-spin motion-reduce:animate-none" />
+            <AiAgentIcon v-else agent="codex" class="ai-session-model-menu__icon" />
+            <span class="ai-session-model-menu__copy">
+              <strong :title="codexSubscription?.email">{{ codexSubscription?.email || t("sessions.composer.codexSubscription") }}</strong>
+              <small>{{ builtinProviderStatusLabel }}</small>
+            </span>
+          </DropdownMenuItem>
           <template v-for="group in modelGroups" :key="group.modelEntityId">
             <DropdownMenuSub v-if="group.models.length > 1">
               <DropdownMenuSubTrigger
@@ -121,10 +173,13 @@
 
 <script setup lang="ts">
 import { computed } from "vue";
+import { createReusableTemplate } from "@vueuse/core";
 import { useI18n } from "vue-i18n";
-import { Bot, BrainCircuit, Check, Settings, Waypoints } from "@lucide/vue";
-import type { AiSessionModelGroup } from "@task-handoff/control-plane-client";
-import type { AiSessionModelSelection, AiSessionReasoningEffort } from "@task-handoff/protocol/ai-sessions";
+import { Bot, BrainCircuit, Check, LoaderCircle, Settings, Waypoints } from "@lucide/vue";
+import AiAgentIcon from "../AiAgentIcon.vue";
+import { codexMenuLimits, type CodexMenuSubscription } from "./codexMenuSubscription";
+import type { AiSessionBuiltinModelGroup, AiSessionModelGroup } from "@task-handoff/control-plane-client";
+import { isAiSessionEntityModelSelection, type AiSessionModelSelection, type AiSessionReasoningEffort } from "@task-handoff/protocol/ai-sessions";
 import { DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger } from "../ui/dropdown-menu";
 import { ScrollArea } from "../ui/scroll-area";
 import { supportedAiSessionReasoningEfforts } from "./aiSessionReasoningEfforts";
@@ -137,6 +192,10 @@ import { sameModelSelectionRef } from "./modelSelectionRef";
 const props = withDefaults(defineProps<{
   submenu?: boolean;
   modelGroups: AiSessionModelGroup[];
+  builtinModelGroups?: AiSessionBuiltinModelGroup[];
+  codexSubscription?: CodexMenuSubscription;
+  builtinProviderSupported?: boolean;
+  builtinProviderState?: "authenticated" | "signed-out" | "pending" | "reload" | "unavailable" | "loading";
   modelSelection?: AiSessionModelSelection;
   reasoningEffort?: AiSessionReasoningEffort | "session";
   reasoningEfforts?: readonly AiSessionReasoningEffort[];
@@ -167,9 +226,30 @@ const emit = defineEmits<{
   selectFollowSession: [];
   selectReasoningFollowSession: [];
   openModelSettings: [];
+  openSubscriptionSettings: [];
 }>();
 
 const { t } = useI18n();
+const [DefineSubscriptionLabel, SubscriptionLabel] = createReusableTemplate<{ modelName?: string }>({ inheritAttrs: false });
+const quotaLabel = computed(() => {
+  const limits = codexMenuLimits(props.codexSubscription?.windows).map(({ minutes, remaining }) => {
+    if (!minutes) return `${remaining}%`;
+    const period = minutes % 1440 === 0 ? t("settings.codexSubscription.shortDays", { count: minutes / 1440 })
+      : minutes % 60 === 0 ? t("settings.codexSubscription.shortHours", { count: minutes / 60 })
+        : t("settings.codexSubscription.shortMinutes", { count: minutes });
+    return `${period} ${remaining}%`;
+  });
+  return limits.length ? t("settings.codexSubscription.remaining", { limits: limits.join(" · ") }) : "";
+});
+const builtinProviderStatusLabel = computed(() => {
+  switch (props.builtinProviderState) {
+    case "loading": return t("sessions.composer.loading");
+    case "pending": return t("sessions.composer.codexSubscriptionPending");
+    case "reload": return t("sessions.composer.codexSubscriptionReload");
+    case "authenticated": return t("sessions.composer.codexSubscriptionEmpty");
+    default: return t("sessions.composer.codexSubscriptionSignIn");
+  }
+});
 const availableReasoningEfforts = computed(() => props.reasoningEfforts ?? supportedAiSessionReasoningEfforts(props.agent));
 const reasoningEffortLabel = computed(() => props.reasoningEffort === "session"
   ? props.reasoningFollowSessionLabel
@@ -179,9 +259,16 @@ function isSelectedModel(model: AiSessionModelSelection) {
   return Boolean(props.modelSelection) && sameModelSelectionRef(model, props.modelSelection!);
 }
 
+function selectedBuiltinName(group: AiSessionBuiltinModelGroup) {
+  const selection = props.modelSelection;
+  if (!selection || !("builtinProvider" in selection) || selection.builtinProvider !== group.builtinProvider) return undefined;
+  return group.models.find((candidate) => sameModelSelectionRef(candidate, selection))?.modelName
+    ?? selection.modelName;
+}
+
 function selectedModelNameForGroup(group: AiSessionModelGroup) {
   const selection = props.modelSelection;
-  if (!selection || selection.modelEntityId !== group.modelEntityId) return undefined;
+  if (!selection || !isAiSessionEntityModelSelection(selection) || selection.modelEntityId !== group.modelEntityId) return undefined;
   // Show the entry's current label: a stored selection keeps its stable
   // identity, but the display label may have been renamed since.
   return group.models.find((candidate) => sameModelSelectionRef(candidate, selection))?.modelName
@@ -232,6 +319,7 @@ function modelGroupSubtitle(group: AiSessionModelGroup) {
 
 :global(.ai-session-model-menu__list) {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 1px;
 }
 

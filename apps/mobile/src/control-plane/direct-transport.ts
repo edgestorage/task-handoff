@@ -6,6 +6,7 @@ import {
   EventKeepalivePongSchema,
   type AiSessionTransientSubscription,
 } from '@task-handoff/protocol/events';
+import { AI_SESSION_BUILTIN_PROVIDERS } from '@task-handoff/protocol/ai-sessions';
 import type { ControlPlanePublicCapabilities } from '@task-handoff/protocol/control-plane-access';
 
 import type { SecureValueStore } from '../platform/secure-storage';
@@ -306,7 +307,7 @@ export class DirectControlPlaneTransport implements MobileControlPlaneTransport 
       for (const topic of subscriber.topics ?? DEFAULT_EVENT_TOPICS) topics.add(topic);
     }
     const aiSessionTransient = aggregateTransientDemand(this.eventSubscribers, topics);
-    socket.send(JSON.stringify({ v: 1, type: 'subscribe', eventEnvelopeVersion: COMPACT_EVENT_ENVELOPE_VERSION, aiSessionHierarchy: { subagents: true, nextInputSuggestion: true, resourceMentions: true }, topics: [...topics].sort(), metricInstanceIds: [], ...(aiSessionTransient ? { aiSessionTransient } : {}) }));
+    socket.send(JSON.stringify({ v: 1, type: 'subscribe', eventEnvelopeVersion: COMPACT_EVENT_ENVELOPE_VERSION, aiSessionHierarchy: { subagents: true, nextInputSuggestion: true, resourceMentions: true, builtinProviders: [...AI_SESSION_BUILTIN_PROVIDERS] }, topics: [...topics].sort(), metricInstanceIds: [], ...(aiSessionTransient ? { aiSessionTransient } : {}) }));
   }
 
   connectAppSessionTty(instanceId: string, sessionId: string, handlers: MobileAppSessionTtyHandlers): MobileAppSessionTtyConnection {

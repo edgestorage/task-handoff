@@ -17,6 +17,36 @@ import type { ManagedAppRuntimeExtension, ManagedAppRuntimeHost, ManagedAppTtyLa
 import { codexStoryMcpArgs } from "./story-mcp-config";
 import { prepareCodexUnixSocket } from "./unix-listener";
 
+export const CODEX_BUILTIN_PROVIDER_ENV = "TASK_HANDOFF_CODEX_BUILTIN_PROVIDER_ENABLED";
+
+export const CODEX_BUILTIN_PROVIDER_ISOLATED_ENV = [
+  CODEX_BUILTIN_PROVIDER_ENV,
+  "OPENAI_API_KEY",
+  "OPENAI_BASE_URL",
+  "OPENAI_ORGANIZATION",
+  "OPENAI_PROJECT",
+  "CODEX_API_KEY",
+  "CODEX_ACCESS_TOKEN",
+  "CODEX_APP_SERVER_CHATGPT_BASE_URL",
+  "CODEX_REFRESH_TOKEN_URL_OVERRIDE",
+  "CODEX_REVOKE_TOKEN_URL_OVERRIDE",
+  "CODEX_APP_SERVER_LOGIN_CLIENT_ID",
+  "CODEX_APP_SERVER_LOGIN_ISSUER",
+  "CODEX_APP_SERVER_DEV_OPEN_APP_URL",
+  "CODEX_AUTHAPI_BASE_URL",
+  "CODEX_AGENT_IDENTITY_AUTHAPI_BASE_URL",
+  "CODEX_AGENT_IDENTITY_JWKS_BASE_URL",
+  "OPENAI_FEDERATION_RULE_ID",
+  "OPENAI_IDENTITY_TOKEN_FILE",
+  "OPENAI_WORKLOAD_IDENTITY_CONTEXT",
+  "TASK_HANDOFF_CODEX_BASE_URL",
+  "TASK_HANDOFF_CODEX_MODEL",
+] as const;
+
+function enabledEnvFlag(value: string | undefined) {
+  return ["1", "true", "yes", "on"].includes(String(value || "").trim().toLowerCase());
+}
+
 type SharedCodexAppServer = {
   status: "running";
   transport: CodexAppServerTransport;
@@ -100,10 +130,10 @@ export class CodexRuntimeExtension implements ManagedAppRuntimeExtension {
   constructor(private readonly host: ManagedAppRuntimeHost) {}
 
   readonly sharedResource = {
-    replacePrivateEnvironment: (env: NodeJS.ProcessEnv) => {
+    replacePrivateEnvironment: (env: NodeJS.ProcessEnv, options?: { preserveActive?: boolean }) => {
       if (JSON.stringify(this.privateEnvironment) === JSON.stringify(env)) return;
       this.privateEnvironment = { ...env };
-      this.stopAll();
+      if (!options?.preserveActive) this.stopAll();
     },
     ensure: ({ app, cwd, env }: { app: ManagedAppTtyLaunchInput["app"]; cwd: string; env: NodeJS.ProcessEnv }) => {
       const command = app.command || process.env.TASK_HANDOFF_CODEX_COMMAND || "codex";
@@ -197,14 +227,32 @@ export class CodexRuntimeExtension implements ManagedAppRuntimeExtension {
     const runtimeDir = path.join(this.host.paths.runtimeDir, "codex-app-server");
     const logDir = path.join(this.host.paths.logDir, "app-sessions", "codex-app-server");
     const appServerCommand = command;
+    const builtinProviderEnabled = enabledEnvFlag(this.privateEnvironment[CODEX_BUILTIN_PROVIDER_ENV]);
     const childEnvironment = { ...env, ...this.privateEnvironment };
+    if (builtinProviderEnabled) {
+      for (const name of CODEX_BUILTIN_PROVIDER_ISOLATED_ENV) delete childEnvironment[name];
+    }
     fs.mkdirSync(runtimeDir, { recursive: true });
     fs.mkdirSync(logDir, { recursive: true });
 
     const plan = codexAppServerListenPlan(transport, () => this.host.allocatePort("web"), runtimeDir);
-    const args = [...codexStoryMcpArgs(childEnvironment), "app-server", ...plan.listenArgs];
+    const args = [
+      ...codexStoryMcpArgs(childEnvironment),
+      ...(builtinProviderEnabled ? ["-c", "model_provider='openai'"] : []),
+      "app-server",
+      ...plan.listenArgs,
+    ];
 
-    const child = this.host.spawnLogged(appServerCommand, args, childEnvironment, logDir, "codex-app-server.log", cwd, "codex app-server");
+    const child = this.host.spawnLogged(
+      appServerCommand,
+      args,
+      childEnvironment,
+      logDir,
+      "codex-app-server.log",
+      cwd,
+      "codex app-server",
+      builtinProviderEnabled ? CODEX_BUILTIN_PROVIDER_ISOLATED_ENV : undefined,
+    );
     const appServer: SharedCodexAppServer = {
       status: "running",
       transport,

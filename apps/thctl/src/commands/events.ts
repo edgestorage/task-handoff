@@ -1,5 +1,6 @@
 import { StandardReconnectBackoff } from "@task-handoff/core/core/reconnect";
 import { SessionStreamsHelloEventType, SessionStreamsHelloSchema } from "@task-handoff/protocol/events";
+import { AI_SESSION_BUILTIN_PROVIDERS } from "@task-handoff/protocol/ai-sessions";
 import { requestUrl } from "../control-plane.ts";
 import { CLI_EXIT_CODES, ThctlError, networkError, protocolError, serverError } from "../errors.ts";
 import { createControlPlaneEventSocket, type CliEventSocket, type CliEventSocketFactory } from "../event-socket.ts";
@@ -77,7 +78,7 @@ function createSubscribeFrame(options: EventStreamOptions) {
       timelineAllSessions: false,
       timelineSessions: [],
     },
-    aiSessionHierarchy: { subagents: true },
+    aiSessionHierarchy: { subagents: true, builtinProviders: [...AI_SESSION_BUILTIN_PROVIDERS] },
   };
 }
 

@@ -307,6 +307,7 @@ pub async fn spawn_app_server(
 ) -> Result<Child, AppRuntimeError> {
     let mut command = Command::new(&invocation.executable);
     command
+        .env_clear()
         .args(&invocation.args)
         .current_dir(cwd)
         .envs(env)

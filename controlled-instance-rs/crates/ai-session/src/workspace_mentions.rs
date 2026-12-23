@@ -466,6 +466,7 @@ mod tests {
                 mentions: Some(
                     controlled_instance_protocol::AiSessionMentionCapabilities::files_and_directories(),
                 ),
+                subscription: None,
             }
         }
     }

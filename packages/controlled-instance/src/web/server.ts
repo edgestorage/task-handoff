@@ -1,7 +1,7 @@
 import { INSTANCE_CAPABILITIES_CHANGED_EVENT_TYPE } from "@task-handoff/protocol/remote-desktop";
 import { DesktopService } from "../remote-desktop/service";
 import { registerDesktopRoutes } from "../remote-desktop/routes";
-import { DESKTOP_COMPONENT_APP_ID, managedAcpAgents, readManagedDesktopPackage, removeLegacyManagedDesktopPackage } from "@task-handoff/app-runtime";
+import { CODEX_BUILTIN_PROVIDER_ENV, DESKTOP_COMPONENT_APP_ID, managedAcpAgents, readManagedDesktopPackage, removeLegacyManagedDesktopPackage } from "@task-handoff/app-runtime";
 import { AcpSessionProvider, invalidateAcpSession } from "@task-handoff/ai-session-runtime/acp";
 import { acpPermissionModes } from "@task-handoff/ai-session-runtime/acp-model";
 import { AiSessionTimelineStore } from "@task-handoff/ai-session-runtime/ai-session/timeline-store";
@@ -117,8 +117,9 @@ import { ConfigSyncRequestSchema } from "@task-handoff/protocol/config-sync";
 import { aiSessionRetentionCandidates, aiSessionRootNode, aiSessionSubtreePostorder, deriveAiSessionForest } from "@task-handoff/protocol/ai-session-hierarchy";
 import { AiSessionHistorySearchInputSchema, isAiSessionSideChat } from "@task-handoff/protocol/ai-sessions";
 import { searchInstanceAiSessionHistory } from "./ai-session-history-search.ts";
-import { applyManagedCodexModelConfig, codexProviderId } from "./codex-model-config";
-import { ControlledPrivateModelCatalogSchema, readControlledPrivateAiSessionNextInputSuggestionEnabled, readControlledPrivateAiSessionNextInputSuggestionModelSelection, readControlledPrivateAiSessionNextInputSuggestionReasoningEffort, readControlledPrivateCodexSettings, readControlledPrivateModelCatalog, readControlledPrivateModelCatalogSource, resolveControlledNextInputSuggestionModelSelection, resolveControlledPrivateModelSelection, type ControlledPrivateModelCatalogSource } from "./private-model-catalog";
+import { applyManagedCodexModelConfig, codexProviderId, type ManagedCodexModelConfigResult } from "./codex-model-config";
+import { CodexBuiltinProviderRuntime } from "./codex-builtin-provider";
+import { ControlledPrivateModelCatalogSchema, readControlledPrivateAiSessionNextInputSuggestionEnabled, readControlledPrivateAiSessionNextInputSuggestionModelSelection, readControlledPrivateAiSessionNextInputSuggestionReasoningEffort, readControlledPrivateCodexBuiltinProviderEnabled, readControlledPrivateCodexSettings, readControlledPrivateModelCatalog, readControlledPrivateModelCatalogSource, resolveControlledNextInputSuggestionModelSelection, resolveControlledPrivateModelSelection, type ControlledPrivateModelCatalogSource } from "./private-model-catalog";
 import { prepareAcpLaunchConfig } from "./acp-model-config";
 import { requestControlledAiSessionStructuredModel, requestControlledAiSessionTitle } from "./session-title-model";
 import { applyManagedClaudeModelConfig } from "./claude-model-config";
@@ -167,7 +168,10 @@ import {
   AiSessionCreateResultSchema,
   AiSessionModelSelectionInputSchema,
   AiSessionModelSelectionActionResponseSchema,
-  AiSessionModelSelectionSchema,
+  AiSessionEntityModelSelectionSchema,
+  isAiSessionBuiltinModelSelection,
+  isAiSessionEntityModelSelection,
+  sameAiSessionModelSelectionProvider,
   AiSessionNextInputSuggestionReasoningEffortSchema,
   AiSessionReasoningEffortInputSchema,
   AiSessionReasoningEffortActionResponseSchema,
@@ -180,6 +184,7 @@ import {
   AiSessionStoryActionResponseSchema,
   AiSessionReadResultSchema,
   type AiSessionModelSelection,
+  type AiSessionBuiltinModelSelection,
   AiSessionForkInputSchema,
   AiSessionForkResultSchema,
   AiSessionSideChatCreateInputSchema,
@@ -197,8 +202,9 @@ import {
   AiSessionDetailReadSchema,
   AiSessionHistoryListSchema,
   AiSessionHistoryDetailSchema,
-  projectAiSessionDeltaForConsumer,
+  normalizeAiSessionBuiltinProviders,
   projectAiSessionHistoryItemForConsumer,
+  projectAiSessionStreamEventForConsumer,
   projectAiSessionsSnapshotForConsumer,
   AiSessionTimelineSchema,
   AiSessionTimelineReadSchema,
@@ -222,6 +228,7 @@ import {
   type AiSessionRemovedEvent,
   type AiSessionMessageAttachment,
   type AiSessionSnapshotEvent,
+  type AiSessionStreamEvent,
   type AiSessionStatus,
   type AiSessionsSnapshot,
   AiSessionMessageInputSchema,
@@ -293,6 +300,7 @@ import {
 } from "@task-handoff/protocol/triggers";
 import { bridgeWebSockets, TASK_HANDOFF_WEBSOCKET_SERVER_OPTIONS } from "@task-handoff/protocol/websocket-bridge";
 import { SESSION_STREAM_PROTOCOL_VERSION, SessionStreamsHelloEventType } from "@task-handoff/protocol/events";
+import { AgentSubscriptionEventType } from "@task-handoff/protocol/agent-subscription";
 import { AppInstallEnvironmentPrepareRequestSchema, AppInstallSourceUpdateSchema, AppManagementOperationRequestSchema, CodexInstanceSettingsSchema, UpdateControlledInstanceNodeAgentConnectionSchema } from "@task-handoff/protocol/control-plane";
 import { StoryAutomationInstanceCreateInputSchema, StoryAutomationInstanceCreateResultSchema } from "@task-handoff/protocol/story-automation-instance";
 import {
@@ -316,6 +324,8 @@ import { BrowserControlService } from "./browser-control";
 import { BrowserControlRelayRegistry } from "./browser-control-relay";
 import { registerBrowserControlRoutes } from "./browser-control-routes";
 import { registerBrowserCdpBridgeRoutes } from "./browser-cdp-bridge";
+import { AgentSubscriptionService } from "./agent-subscription-service";
+import { registerAgentSubscriptionRoutes } from "./agent-subscription-routes";
 import { ThctlInstanceConnectionService } from "./thctl-instance-connection-service";
 import { registerThctlInstanceConnectionRoutes } from "./thctl-instance-connection-routes";
 import { ThctlInstanceHttpBroker } from "./thctl-instance-http-broker";
@@ -908,6 +918,26 @@ function legacyAiSessionIdFromDeploymentId(deploymentId: string) {
   }
 }
 
+type AiSessionConsumerQuery = {
+  hierarchy?: string;
+  nextInputSuggestion?: string;
+  resourceMentions?: string;
+  browserTargetMentions?: string;
+  sideChats?: string;
+  builtinProviders?: string | string[];
+};
+
+function aiSessionConsumerHierarchy(query: AiSessionConsumerQuery) {
+  return {
+    subagents: query.hierarchy === "subagents",
+    nextInputSuggestion: query.nextInputSuggestion === "1",
+    resourceMentions: query.resourceMentions === "1",
+    browserTargetMentions: query.browserTargetMentions === "1",
+    sideChats: query.sideChats === "1",
+    builtinProviders: normalizeAiSessionBuiltinProviders(query.builtinProviders),
+  };
+}
+
 export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
   const startedAt = new Date().toISOString();
   const storagePaths = resolveStoragePaths();
@@ -943,8 +973,23 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
   let privateModelCatalog = loadedPrivateModelCatalog.catalog;
   let privateModelCatalogSource: ControlledPrivateModelCatalogSource | "live-sync" = loadedPrivateModelCatalog.source;
   let privateModelCatalogLoadedAt: string | undefined = loadedPrivateModelCatalog.catalog ? startedAt : undefined;
+  const initialCodexBuiltinProviderEnabled = readControlledPrivateCodexBuiltinProviderEnabled(managedModelEnv);
+  const codexModelConfigOptions = { codexBuiltinProviderEnabled: initialCodexBuiltinProviderEnabled };
   let codexManagedSettings = readControlledPrivateCodexSettings(managedModelEnv);
-  let codexManagedConfig = applyManagedCodexModelConfig(managedModelEnv, privateModelCatalog, codexManagedSettings);
+  let codexManagedConfig = applyManagedCodexModelConfig(managedModelEnv, privateModelCatalog, codexManagedSettings, codexModelConfigOptions);
+  const codexThreadStartDefaults = (
+    enabled: boolean,
+    config: ManagedCodexModelConfigResult,
+    builtinDefaultModel?: string,
+  ) => ({
+    model: enabled
+      ? config.model || builtinDefaultModel
+      : config.model || process.env.TASK_HANDOFF_CODEX_MODEL?.trim() || undefined,
+    modelProvider: enabled
+      ? config.modelProvider || "openai"
+      : config.modelProvider || (process.env.TASK_HANDOFF_CODEX_MODEL?.trim() ? "openai" : undefined),
+  });
+  const threadStartDefaults = codexThreadStartDefaults(initialCodexBuiltinProviderEnabled, codexManagedConfig);
   let aiSessionNextInputSuggestionEnabled = readControlledPrivateAiSessionNextInputSuggestionEnabled(managedModelEnv);
   let aiSessionNextInputSuggestionReasoningEffort = readControlledPrivateAiSessionNextInputSuggestionReasoningEffort(managedModelEnv);
   let aiSessionNextInputSuggestionModelSelection = readControlledPrivateAiSessionNextInputSuggestionModelSelection(managedModelEnv);
@@ -1308,8 +1353,11 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
   });
   installEnvironment.onChange(replaceManagedAppEnvironment);
   replaceManagedAppEnvironment();
-  const storyAgentToolEnvironment = storyAgentToolBridge?.runtimeEnvironment() || {};
-  appRuntime.replaceSharedResourcePrivateEnvironment?.("codex", storyAgentToolEnvironment);
+  const codexRuntimePrivateEnvironment = (enabled: boolean) => ({
+    ...(storyAgentToolBridge?.runtimeEnvironment() || {}),
+    ...(enabled ? { [CODEX_BUILTIN_PROVIDER_ENV]: "1" } : {}),
+  });
+  appRuntime.replaceSharedResourcePrivateEnvironment?.("codex", codexRuntimePrivateEnvironment(initialCodexBuiltinProviderEnabled));
   appRuntime.replaceSharedResourcePrivateEnvironment?.("opencode", storyAgentToolBridge?.openCodeRuntimeEnvironment() || {});
 
   await app.register(websocket, { options: TASK_HANDOFF_WEBSOCKET_SERVER_OPTIONS });
@@ -1377,7 +1425,7 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
     | { type: typeof AiSessionEventType.Snapshot; payload: AiSessionSnapshotEvent }
     | { type: typeof AiSessionEventType.Patch; payload: AiSessionPatchEvent }
     | { type: typeof AiSessionEventType.Removed; payload: AiSessionRemovedEvent };
-  const aiSessionEventHistory: Array<AiSessionRuntimeEvent & { createdAtMs: number }> = [];
+  const aiSessionEventHistory: Array<AiSessionRuntimeEvent & { snapshot: AiSessionsSnapshot; createdAtMs: number }> = [];
   const aiSessionLifecycleById = new Map<string, string>();
   let aiSessionTimer: ReturnType<typeof setInterval> | undefined;
   let startupAiSessionTask: ReturnType<typeof setImmediate> | undefined;
@@ -1395,6 +1443,130 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
     app.log.warn({ err: error, providerId }, "AI session discovery provider failed");
   });
   const aiSessionProviders = new AiSessionProviderRegistry(aiSessionController, aiSessionDiscovery);
+  const agentSubscriptions = new AgentSubscriptionService({
+    instanceId,
+    registry: aiSessionProviders,
+    publish: (payload, agent) => {
+      events.publish(AgentSubscriptionEventType.Updated, payload, undefined, undefined, { agent });
+    },
+  });
+  app.addHook("onClose", async () => agentSubscriptions.dispose());
+  registerAgentSubscriptionRoutes({ app, service: agentSubscriptions });
+  function codexSharedProcessIdle() {
+    const codexSessionBusy = aiSessions.all().some((session) => session.agent === "codex"
+      && (session.status === "running" || session.status === "waiting"));
+    if (codexSessionBusy) return false;
+    return !appRuntime.listSessions().some((session) => session.appId === "codex" && session.status === "running");
+  }
+  async function reloadCodexSharedProcess() {
+    if (!codexSharedProcessIdle()) {
+      throw Object.assign(new Error("Codex shared process still has running sessions. Wait until they are idle before reloading."), {
+        code: "AGENT_SUBSCRIPTION_RELOAD_BUSY",
+        statusCode: 409,
+      });
+    }
+    try {
+      await appRuntime.stopSharedResource("codex");
+    } catch (error) {
+      throw Object.assign(new Error(error instanceof Error ? error.message : "The Codex shared process could not be stopped."), {
+        code: "AGENT_SUBSCRIPTION_RELOAD_FAILED",
+        statusCode: 409,
+      });
+    }
+    appRuntime.ensureSharedResource("codex");
+    await codexAppServer.ensureReady(appSessionsWithSharedCodexAppServer());
+  }
+  const codexBuiltinProviderRuntime = new CodexBuiltinProviderRuntime({
+    initialEnabled: initialCodexBuiltinProviderEnabled,
+    hasActiveSharedProcess: () => Boolean(appRuntime.sharedResourceInfo("codex")),
+    isIdle: codexSharedProcessIdle,
+    applyConfig: (enabled) => {
+      const next = applyManagedCodexModelConfig(managedModelEnv, privateModelCatalog, codexManagedSettings, {
+        codexBuiltinProviderEnabled: enabled,
+      });
+      codexModelConfigOptions.codexBuiltinProviderEnabled = enabled;
+      codexManagedConfig = next;
+      Object.assign(managedModelEnv, next.providerEnvironment || {});
+      const defaults = codexThreadStartDefaults(enabled, next, codexBuiltinDefaultModel()?.modelUpstreamName);
+      threadStartDefaults.model = defaults.model;
+      threadStartDefaults.modelProvider = defaults.modelProvider;
+    },
+    setRuntimeEnvironment: (enabled, options) => {
+      appRuntime.replaceSharedResourcePrivateEnvironment?.("codex", codexRuntimePrivateEnvironment(enabled), options);
+    },
+    stopSharedProcess: () => appRuntime.stopSharedResource("codex"),
+    cancelPendingLogin: () => agentSubscriptions.cancelPendingLoginIfAny("codex"),
+    onCancelPendingLoginError: (error) => app.log.warn({ err: error }, "Codex subscription login cancellation failed while disabling the built-in provider"),
+  });
+  function verifyCodexBuiltinSelectionUsable() {
+    if (!codexBuiltinProviderRuntime.state().enabled) {
+      throw Object.assign(new Error("The Codex built-in provider is not enabled on this instance."), {
+        code: "AI_SESSION_MODEL_SELECTION_UNSUPPORTED",
+        statusCode: 409,
+      });
+    }
+    const snapshot = agentSubscriptions.cachedSnapshot("codex");
+    if (snapshot?.loginPending) {
+      throw Object.assign(new Error("Codex subscription login is still waiting for authorization."), {
+        code: "AI_SESSION_MODEL_SELECTION_UNAVAILABLE",
+        statusCode: 409,
+      });
+    }
+    if (snapshot?.reloadRequired) {
+      throw Object.assign(new Error("Codex must be reloaded before the official provider can be used. Reload the Codex process and verify the account."), {
+        code: "AI_SESSION_MODEL_SELECTION_UNAVAILABLE",
+        statusCode: 409,
+      });
+    }
+    if (snapshot?.state !== "authenticated") {
+      throw Object.assign(new Error("Sign in to a ChatGPT subscription before using a built-in Codex model."), {
+        code: "AI_SESSION_MODEL_SELECTION_UNAVAILABLE",
+        statusCode: 409,
+      });
+    }
+  }
+  function codexBuiltinSelectionOptions() {
+    return { enabled: codexBuiltinProviderRuntime.state().enabled, verify: verifyCodexBuiltinSelectionUsable };
+  }
+  /** The single visible default model from the current official catalog. */
+  function codexBuiltinDefaultModel() {
+    const models = agentSubscriptions.cachedModels("codex");
+    if (!models) return undefined;
+    const visible = models.filter((model) => model.visible !== false);
+    const defaults = visible.filter((model) => model.isDefault === true);
+    return defaults.length === 1 ? defaults[0] : undefined;
+  }
+  function projectCodexBuiltinModel(model: string): AiSessionBuiltinModelSelection | undefined {
+    const models = agentSubscriptions.cachedModels("codex");
+    if (!models) {
+      // The native catalog has not been read yet, but Codex persisted this
+      // provider. Keep the stable model name so resume still verifies it.
+      return { builtinProvider: "openai", modelName: model, modelUpstreamName: model };
+    }
+    const match = models.find((candidate) => candidate.modelUpstreamName === model);
+    if (!match) return undefined;
+    return {
+      builtinProvider: "openai",
+      modelName: match.modelName,
+      modelUpstreamName: match.modelUpstreamName,
+    };
+  }
+  function projectCustomCodexModelSelection(modelProvider: string, model: string) {
+    const entities = privateModelCatalog?.entities.filter((candidate) => candidate.protocols.includes("openai-responses")) || [];
+    // Codex persists the provider name in its own namespace. Older threads may
+    // report a generic provider instead of the managed provider id we assign to
+    // the model entity. Prefer the exact provider mapping, then reconcile by a
+    // model name that is unique in this instance catalog.
+    const entity = entities.find((candidate) => codexProviderId(candidate.id) === modelProvider)
+      || (() => {
+        const matches = entities.filter((candidate) => candidate.modelNames.some((entry) => modelNameEntryMatches(entry, model)));
+        return matches.length === 1 ? matches[0] : undefined;
+      })();
+    const entry = entity && selectModelNameEntry(entity.modelNames, model);
+    return entity && entry
+      ? { modelEntityId: entity.id, modelName: entry.name, modelUpstreamName: modelNameEntryIdentity(entry) }
+      : undefined;
+  }
   const configuredDeltaCoalescingWindow = process.env.TASK_HANDOFF_AI_SESSION_DELTA_COALESCE_MS;
   const aiSessionMessageDeltas = new AiSessionMessageDeltaCoalescer({
     messageStreamId: aiSessionStreamId,
@@ -1409,6 +1581,33 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
       ? undefined
       : Number(configuredDeltaCoalescingWindow),
   });
+  const codexAccountStorageIsolated = () => {
+    if (process.env.TASK_HANDOFF_CONTROL_MODE !== "controlled") return false;
+    const codexHome = process.env.CODEX_HOME?.trim();
+    if (!codexHome) return false;
+    const runtimeKind = process.env.TASK_HANDOFF_RUNTIME_KIND;
+    let expected: string;
+    if (runtimeKind === "local") {
+      const dataDir = process.env.TASK_HANDOFF_DATA_DIR?.trim();
+      if (!dataDir) return false;
+      expected = path.resolve(dataDir, "configs", "codex");
+    } else if (runtimeKind === "docker" || runtimeKind === "kubernetes") {
+      expected = "/home/agent/.codex";
+    } else {
+      return false;
+    }
+    if (path.resolve(codexHome) !== path.resolve(expected)) return false;
+    try {
+      const stat = fs.lstatSync(expected);
+      if (stat.isSymbolicLink() || !stat.isDirectory()) return false;
+      if (process.platform !== "win32" && typeof process.getuid === "function") {
+        if (stat.uid !== process.getuid() || (stat.mode & 0o077) !== 0) return false;
+      }
+      return true;
+    } catch {
+      return false;
+    }
+  };
   const codexAppServer = options.codexAppServer || new CodexAppServerSessionBridge(aiSessions, {
     projectUnboundThreads: false,
     // Model/provider switching in an existing session is derived from the
@@ -1423,12 +1622,43 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
       return appSessionsWithSharedCodexAppServer();
     },
     timelineStorePath: path.join(storagePaths.dataDir, "ai-session-timeline", "codex"),
-    threadStartDefaults: {
-      model: codexManagedConfig.model || process.env.TASK_HANDOFF_CODEX_MODEL?.trim() || undefined,
-      modelProvider: codexManagedConfig.modelProvider || (process.env.TASK_HANDOFF_CODEX_MODEL?.trim() ? "openai" : undefined),
+    threadStartDefaults,
+    resolveThreadStartDefaults: () => {
+      const defaults = codexThreadStartDefaults(
+        codexBuiltinProviderRuntime.state().enabled,
+        codexManagedConfig,
+        codexBuiltinDefaultModel()?.modelUpstreamName,
+      );
+      if (codexBuiltinProviderRuntime.state().enabled && defaults.modelProvider === "openai") {
+        if (!defaults.model) {
+          throw Object.assign(new Error("Select a model before creating a session on the built-in Codex provider."), {
+            code: "AI_SESSION_MODEL_SELECTION_UNAVAILABLE",
+            statusCode: 409,
+          });
+        }
+        verifyCodexBuiltinSelectionUsable();
+      }
+      return defaults;
     },
+    subscriptionIsolationGuard: codexAccountStorageIsolated,
+    subscriptionOfficialProviderEnabled: () => codexBuiltinProviderRuntime.state().enabled,
+    subscriptionOfficialAuthFilePath: () => {
+      if (!codexAccountStorageIsolated()) return undefined;
+      const codexHome = process.env.CODEX_HOME?.trim();
+      return codexHome ? path.join(codexHome, "auth.json") : undefined;
+    },
+    subscriptionReloadProcess: reloadCodexSharedProcess,
     resolveModelSelection: (selection) => {
-      const resolved = resolveControlledPrivateModelSelection(privateModelCatalog, "codex", selection);
+      const resolved = resolveControlledPrivateModelSelection(privateModelCatalog, "codex", selection, {
+        builtin: codexBuiltinSelectionOptions(),
+      });
+      if (!resolved) return undefined;
+      if (isAiSessionBuiltinModelSelection(resolved)) {
+        return {
+          model: resolved.modelUpstreamName,
+          modelProvider: resolved.builtinProvider,
+        };
+      }
       return {
         // Drive Codex with the stable upstream name so a display rename is
         // inert: the label only ever describes the model in the UI.
@@ -1437,21 +1667,14 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
       };
     },
     projectModelSelection: (modelProvider, model) => {
-      const entities = privateModelCatalog?.entities.filter((candidate) => candidate.protocols.includes("openai-responses")) || [];
-      // Codex persists the provider name in its own namespace. Older threads
-      // may report a generic provider (for example `openai`) instead of the
-      // managed provider id we assign to the model entity. Prefer the exact
-      // provider mapping, then reconcile by model name only when that name is
-      // unique in the instance catalog.
-      const entity = entities.find((candidate) => codexProviderId(candidate.id) === modelProvider)
-        || (() => {
-          const matches = entities.filter((candidate) => candidate.modelNames.some((entry) => modelNameEntryMatches(entry, model)));
-          return matches.length === 1 ? matches[0] : undefined;
-        })();
-      const entry = entity && selectModelNameEntry(entity.modelNames, model);
-      return entity && entry
-        ? { modelEntityId: entity.id, modelName: entry.name, modelUpstreamName: modelNameEntryIdentity(entry) }
-        : undefined;
+      // `openai` is the built-in provider namespace, but older custom
+      // configurations also persisted it. Only when the instance switch is off
+      // do we fall back to the legacy entity-name reconciliation.
+      if (modelProvider === "openai") {
+        if (!codexBuiltinProviderRuntime.state().enabled) return projectCustomCodexModelSelection(modelProvider, model);
+        return projectCodexBuiltinModel(model);
+      }
+      return projectCustomCodexModelSelection(modelProvider, model);
     },
     onDiagnostic: (diagnostic) => app.log.warn({ diagnostic }, "Codex model selection diagnostic"),
     onMessageDelta: (delta) => {
@@ -1484,7 +1707,7 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
       const resolved = resolveControlledPrivateModelSelection(privateModelCatalog, "opencode", selection);
       // Same as Codex: the request model is the stable upstream name, so a
       // display rename never changes what OpenCode asks the relay for.
-      return resolved
+      return resolved && isAiSessionEntityModelSelection(resolved)
         ? { providerID: `task-handoff-${resolved.modelEntityId}`, modelID: resolved.modelUpstreamName ?? resolved.modelName }
         : undefined;
     },
@@ -1568,7 +1791,8 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
           "This agent does not support next input suggestions.",
         );
       }
-      const modelSelection = aiSessionNextInputSuggestionModelSelection ?? session.modelSelection;
+      const modelSelection = aiSessionNextInputSuggestionModelSelection
+        ?? (session.modelSelection && isAiSessionEntityModelSelection(session.modelSelection) ? session.modelSelection : undefined);
       if (!modelSelection) {
         throw new AiSessionNextInputGenerationError(
           "AI_SESSION_NEXT_INPUT_MODEL_UNRESOLVED",
@@ -1641,7 +1865,7 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
     const parsed = z.object({
       enabled: z.boolean(),
       reasoningEffort: AiSessionNextInputSuggestionReasoningEffortSchema.optional(),
-      modelSelection: AiSessionModelSelectionSchema.nullable().optional(),
+      modelSelection: AiSessionEntityModelSelectionSchema.nullable().optional(),
     }).safeParse(request.body || {});
     if (!parsed.success) {
       return reply.code(400).send({ error: {
@@ -1680,6 +1904,7 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
     agent: "codex",
     controlProvider: codexAppServer,
     discoveryProvider: codexAppServer,
+    ...(codexAppServer.subscription ? { subscription: codexAppServer.subscription } : {}),
     ensureReady: async () => {
       appRuntime.ensureSharedResource("codex");
       await codexAppServer.ensureReady(appSessionsWithSharedCodexAppServer());
@@ -1709,6 +1934,7 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
         switchModelWithinProvider: codexAppServer.supportsThreadSettingsUpdate(),
         switchProviderDuringSession: codexAppServer.supportsProviderReload(),
         stableIdentity: true,
+        builtinProviders: codexBuiltinProviderRuntime.state().enabled ? ["openai" as const] : [],
       },
       reasoningEffort: {
         // thread/start has accepted model_reasoning_effort before thread/settings/update existed.
@@ -1725,8 +1951,11 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
         terminal: true,
         aiSessions: true,
         browserTabs: true,
-        references: { files: true, directories: true, terminal: true, aiSessions: true, browserTabs: true },
-      },
+              references: { files: true, directories: true, terminal: true, aiSessions: true, browserTabs: true },
+            },
+      ...(typeof codexAppServer.subscriptionCapabilities === "function"
+        ? { subscription: codexAppServer.subscriptionCapabilities() }
+        : {}),
     }),
   });
   aiSessionProviders.register({
@@ -1907,6 +2136,7 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
     }
   });
   app.addHook("onClose", async () => unsubscribeTimelineItems());
+  app.addHook("onClose", async () => aiSessionProviders.dispose());
   aiSessionDiscovery.register(new ClaudeAppSessionBindingProvider());
   function appSessionsWithSharedCodexAppServer() {
     const appServer = appRuntime.sharedResourceSessionAi("codex")?.appServer;
@@ -1949,7 +2179,10 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
     ensureProvider: async (agent) => {
       await aiSessionProviders.ensureReady(agent);
     },
-    resolveModelSelection: (agent, requested) => resolveControlledPrivateModelSelection(privateModelCatalog, agent, requested, { intent: "target" }),
+    resolveModelSelection: (agent, requested) => resolveControlledPrivateModelSelection(privateModelCatalog, agent, requested, {
+      intent: "target",
+      builtin: codexBuiltinSelectionOptions(),
+    }),
     resolveStoryAgentTools: resolveTaskHandoffAgentToolsForStory,
     onDiagnostic: (diagnostic) => app.log.warn({ diagnostic }, "AI session create compensation"),
     onTiming: (timing) => app.log.info({ ...timing, traceId: timing.clientRequestId }, "ai-session.create.coordinator"),
@@ -2104,13 +2337,13 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
       aiSessionEventHistory.shift();
     }
   };
-  const rememberAiSessionEvent = (event: AiSessionRuntimeEvent) => {
-    aiSessionEventHistory.push({ ...event, createdAtMs: Date.now() });
+  const rememberAiSessionEvent = (event: AiSessionRuntimeEvent, snapshot: AiSessionsSnapshot) => {
+    aiSessionEventHistory.push({ ...event, snapshot, createdAtMs: Date.now() });
     pruneAiSessionEventHistory();
   };
   const publishAiSessionEvent = (event: AiSessionRuntimeEvent, snapshot: AiSessionsSnapshot, reason: AiSessionEventReason) => {
-    rememberAiSessionEvent(event);
-    events.publish(event.type, event.payload);
+    rememberAiSessionEvent(event, snapshot);
+    events.publish(event.type, event.payload, undefined, { authoritySnapshot: snapshot });
     const changedSessionIds = event.type === AiSessionEventType.Patch
       ? [...event.payload.upserted.map((session) => session.id), ...event.payload.removed]
       : snapshot.sessions.map((session) => session.id);
@@ -2281,7 +2514,11 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
       events: syncRequired ? [] : eventsAfterRevision.map((event) => ({ type: event.type, payload: event.payload })),
     });
   };
-  const aiSessionDeltaSince = (streamId: string, sinceRevision: number) => {
+  const aiSessionDeltaSince = (
+    streamId: string,
+    sinceRevision: number,
+    consumer: ReturnType<typeof aiSessionConsumerHierarchy>,
+  ) => {
     pruneAiSessionEventHistory();
     const latestRevision = aiSessionSnapshotRevision;
     const earliestRetainedRevision = aiSessionEventHistory[0]?.payload.meta.revision ?? latestRevision + 1;
@@ -2317,7 +2554,11 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
       latestRevision,
       earliestRetainedRevision,
       syncRequired,
-      events: syncRequired ? [] : eventsAfterRevision.map((event) => ({ type: event.type, payload: event.payload })),
+      events: syncRequired ? [] : eventsAfterRevision.map((event) => projectAiSessionStreamEventForConsumer(
+        { type: event.type, payload: event.payload } as AiSessionStreamEvent,
+        consumer,
+        { authoritySnapshot: event.snapshot },
+      )),
     });
   };
   const drainAiSessionQueue = async (sessionId: string) => {
@@ -2829,14 +3070,8 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
   }));
 
   app.get("/api/events", { websocket: true }, (socket, request) => {
-    const query = request.query as { aiSessionAuthoritySnapshot?: string; aiSessionTransient?: string; aiSessionHierarchy?: string; nextInputSuggestion?: string; resourceMentions?: string; browserTargetMentions?: string; sideChats?: string };
-    const hierarchy = {
-      subagents: query.aiSessionHierarchy === "subagents",
-      nextInputSuggestion: query.nextInputSuggestion === "1",
-      resourceMentions: query.resourceMentions === "1",
-      browserTargetMentions: query.browserTargetMentions === "1",
-      sideChats: query.sideChats === "1",
-    };
+    const query = request.query as { aiSessionAuthoritySnapshot?: string; aiSessionTransient?: string; aiSessionHierarchy?: string; nextInputSuggestion?: string; resourceMentions?: string; browserTargetMentions?: string; sideChats?: string; builtinProviders?: string | string[] };
+    const hierarchy = aiSessionConsumerHierarchy({ ...query, hierarchy: query.aiSessionHierarchy });
     events.connect(socket, {
       instanceId,
       expectsTransientSubscription: query.aiSessionTransient === "1",
@@ -2926,18 +3161,12 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
     data: workspaceStatus(storagePaths),
   }));
 
-  app.get<{ Querystring: { streamId?: string; sinceRevision?: string; hierarchy?: string; nextInputSuggestion?: string; resourceMentions?: string; browserTargetMentions?: string; sideChats?: string } }>("/api/ai-sessions", async (request, reply) => {
-    const hierarchy = {
-      subagents: request.query.hierarchy === "subagents",
-      nextInputSuggestion: request.query.nextInputSuggestion === "1",
-      resourceMentions: request.query.resourceMentions === "1",
-      browserTargetMentions: request.query.browserTargetMentions === "1",
-      sideChats: request.query.sideChats === "1",
-    };
+  app.get<{ Querystring: { streamId?: string; sinceRevision?: string; hierarchy?: string; nextInputSuggestion?: string; resourceMentions?: string; browserTargetMentions?: string; sideChats?: string; builtinProviders?: string | string[] } }>("/api/ai-sessions", async (request, reply) => {
+    const hierarchy = aiSessionConsumerHierarchy(request.query);
     const sinceRevision = request.query.sinceRevision === undefined ? undefined : Number(request.query.sinceRevision);
     if (Number.isInteger(sinceRevision) && sinceRevision >= 0) {
       if (!request.query.streamId) return reply.code(400).send({ error: { code: "AI_SESSION_DELTA_INVALID", message: "streamId is required with sinceRevision." } });
-      return { data: projectAiSessionDeltaForConsumer(aiSessionDeltaSince(request.query.streamId, sinceRevision), hierarchy) };
+      return { data: aiSessionDeltaSince(request.query.streamId, sinceRevision, hierarchy) };
     }
     return { data: {
       streamId: aiSessionStreamId,
@@ -2947,18 +3176,12 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
     } };
   });
 
-  app.get<{ Querystring: { hierarchy?: string; nextInputSuggestion?: string; resourceMentions?: string; browserTargetMentions?: string; sideChats?: string } }>("/api/ai-sessions/state", async (request) => ({
+  app.get<{ Querystring: { hierarchy?: string; nextInputSuggestion?: string; resourceMentions?: string; browserTargetMentions?: string; sideChats?: string; builtinProviders?: string | string[] } }>("/api/ai-sessions/state", async (request) => ({
     data: {
       streamId: aiSessionStreamId,
       revision: aiSessionSnapshotRevision,
       lastEventAt: aiSessionEventHistory.at(-1)?.payload.meta.generatedAt || startedAt,
-      snapshot: projectAiSessionsSnapshotForConsumer(lastAiSessionSnapshot || withoutAgentRunMemberSessions(aiSessions.boundSnapshot(appSessionsWithSharedCodexAppServer()), agentRunMembers), {
-        subagents: request.query.hierarchy === "subagents",
-        nextInputSuggestion: request.query.nextInputSuggestion === "1",
-        resourceMentions: request.query.resourceMentions === "1",
-        browserTargetMentions: request.query.browserTargetMentions === "1",
-        sideChats: request.query.sideChats === "1",
-      }),
+      snapshot: projectAiSessionsSnapshotForConsumer(lastAiSessionSnapshot || withoutAgentRunMemberSessions(aiSessions.boundSnapshot(appSessionsWithSharedCodexAppServer()), agentRunMembers), aiSessionConsumerHierarchy(request.query)),
     },
   }));
 
@@ -3374,11 +3597,11 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
     }
   });
 
-  app.get<{ Querystring: { agents?: string; hierarchy?: string } }>("/api/ai-sessions/history", async (request) => {
+  app.get<{ Querystring: { agents?: string; hierarchy?: string; builtinProviders?: string | string[] } }>("/api/ai-sessions/history", async (request) => {
     // Compatibility for v0.0.21: legacy clients parse history agents as codex | claude.
     const requested = request.query.agents?.split(",").map((agent) => agent.trim()).filter(Boolean);
     const agents = new Set(requested?.length ? requested : ["codex", "claude"]);
-    const hierarchy = { subagents: request.query.hierarchy === "subagents" };
+    const hierarchy = aiSessionConsumerHierarchy(request.query);
     return { data: AiSessionHistoryListSchema.parse({
       items: aiSessionHistory.list()
         .filter((item) => (agents.has("*") || agents.has(item.agent)) && !agentRunMembers.getBySession(item.id))
@@ -3459,7 +3682,7 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
     }
   });
 
-  app.get<{ Params: { id: string }; Querystring: { hierarchy?: string; resourceMentions?: string; browserTargetMentions?: string } }>("/api/ai-sessions/history/:id", { errorHandler: (error, _request, reply) => sendAiSessionControlError(reply, error) }, async (request, reply) => {
+  app.get<{ Params: { id: string }; Querystring: { hierarchy?: string; resourceMentions?: string; browserTargetMentions?: string; builtinProviders?: string | string[] } }>("/api/ai-sessions/history/:id", { errorHandler: (error, _request, reply) => sendAiSessionControlError(reply, error) }, async (request, reply) => {
     const detail = aiSessionHistory.detail(request.params.id);
     if (!detail) {
       return reply.code(404).send({ error: AiSessionControlErrorSchema.parse({
@@ -3473,7 +3696,7 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
     const includeBrowserTargetMentions = request.headers[AI_SESSION_BROWSER_TARGET_MENTIONS_HEADER] === "1" || request.query.browserTargetMentions === "1";
     return { data: AiSessionHistoryDetailSchema.parse({
       ...detail,
-      item: projectAiSessionHistoryItemForConsumer(detail.item, { subagents: request.query.hierarchy === "subagents" }),
+      item: projectAiSessionHistoryItemForConsumer(detail.item, aiSessionConsumerHierarchy(request.query)),
       turns: projectConversationAttachmentTurns(detail.item.id, detail.turns, aiSessionConversationAttachments)
         ?.map((turn) => projectAiSessionTurnMentions(turn, includeMentions, includeResourceMentions, includeBrowserTargetMentions)),
     }) };
@@ -3490,11 +3713,14 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
           throw Object.assign(new Error("Only Direct AI Sessions support selecting a model while resuming."), { code: "AI_SESSION_MODEL_SELECTION_UNSUPPORTED", statusCode: 409 });
         }
         const capability = normalizeAiSessionModelSelectionCapabilities(aiSessionProviders.capability(item.agent));
-        if (!capability.selectModelAtResume
-          || (body.modelSelection.modelEntityId !== item.modelSelection?.modelEntityId && !capability.selectProviderAtResume)) {
+        const changesProvider = Boolean(item.modelSelection && !sameAiSessionModelSelectionProvider(item.modelSelection, body.modelSelection));
+        if (!capability.selectModelAtResume || (changesProvider && !capability.selectProviderAtResume)) {
           throw Object.assign(new Error("Model selection is unavailable while resuming this session."), { code: "AI_SESSION_MODEL_SELECTION_UNSUPPORTED", statusCode: 409 });
         }
-        selection = resolveControlledPrivateModelSelection(privateModelCatalog, item.agent, body.modelSelection, { intent: "target" });
+        selection = resolveControlledPrivateModelSelection(privateModelCatalog, item.agent, body.modelSelection, {
+          intent: "target",
+          builtin: codexBuiltinSelectionOptions(),
+        });
         if (!selection) throw Object.assign(new Error("Model selection is unavailable."), { code: "AI_SESSION_MODEL_SELECTION_UNAVAILABLE", statusCode: 409 });
       }
       if (body.reasoningEffort && (item.creationSource !== "ai-session"
@@ -3617,7 +3843,10 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
       // reported with resume/send semantics ("the model previously selected for
       // this session"). The control plane reacts to the target code by re-pushing
       // the instance catalog and retrying once.
-      const selection = resolveControlledPrivateModelSelection(privateModelCatalog, session.agent, body.modelSelection, { intent: "target" });
+      const selection = resolveControlledPrivateModelSelection(privateModelCatalog, session.agent, body.modelSelection, {
+        intent: "target",
+        builtin: codexBuiltinSelectionOptions(),
+      });
       if (!selection) throw Object.assign(new Error("Model selection is unavailable."), { code: "AI_SESSION_MODEL_SELECTION_UNAVAILABLE", statusCode: 409 });
       await aiSessionController.updateModelSelection(session.id, selection);
       publishAiSessionSnapshot("control-action");
@@ -4362,7 +4591,7 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
       if (key !== "CODEX_HOME") delete managedModelEnv[key];
     }
     Object.assign(managedModelEnv, next);
-    const codex = applyManagedCodexModelConfig(managedModelEnv, privateModelCatalog, codexManagedSettings);
+    const codex = applyManagedCodexModelConfig(managedModelEnv, privateModelCatalog, codexManagedSettings, codexModelConfigOptions);
     const claude = applyManagedClaudeModelConfig(managedModelEnv);
     replaceManagedAppEnvironment();
     return { data: {
@@ -4401,7 +4630,7 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
     for (const key of Object.keys(managedModelEnv)) {
       if (key.startsWith("TASK_HANDOFF_CODEX_PROVIDER_")) delete managedModelEnv[key];
     }
-    codexManagedConfig = applyManagedCodexModelConfig(managedModelEnv, privateModelCatalog, codexManagedSettings);
+    codexManagedConfig = applyManagedCodexModelConfig(managedModelEnv, privateModelCatalog, codexManagedSettings, codexModelConfigOptions);
     Object.assign(managedModelEnv, codexManagedConfig.providerEnvironment || {});
     replaceManagedAppEnvironment();
     return { data: { applied: true, configUpdated: codexManagedConfig.applied } };
@@ -4426,8 +4655,51 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
     message: "Instance registration token is required.",
   }), async (request) => {
     codexManagedSettings = CodexInstanceSettingsSchema.parse(request.body || {});
-    codexManagedConfig = applyManagedCodexModelConfig(managedModelEnv, privateModelCatalog, codexManagedSettings);
+    codexManagedConfig = applyManagedCodexModelConfig(managedModelEnv, privateModelCatalog, codexManagedSettings, codexModelConfigOptions);
+    const defaults = codexThreadStartDefaults(codexBuiltinProviderRuntime.state().enabled, codexManagedConfig);
+    threadStartDefaults.model = defaults.model;
+    threadStartDefaults.modelProvider = defaults.modelProvider;
     return { data: { applied: true, configUpdated: codexManagedConfig.applied } };
+  });
+
+  const codexBuiltinProviderRoute = nodeAgentApiRoute({
+    code: "CODEX_BUILTIN_PROVIDER_FORBIDDEN",
+    message: "Instance registration token is required.",
+  });
+  const sendCodexBuiltinProviderError = (reply: any, error: unknown) => {
+    const record = error && typeof error === "object" ? error as Record<string, unknown> : {};
+    return reply.code(typeof record.statusCode === "number" ? record.statusCode : 500).send({
+      error: {
+        code: typeof record.code === "string" ? record.code : "CODEX_BUILTIN_PROVIDER_FAILED",
+        message: error instanceof Error ? error.message : "Codex built-in provider update failed.",
+      },
+    });
+  };
+  app.get("/api/internal/codex-builtin-provider", codexBuiltinProviderRoute, async () => ({
+    data: codexBuiltinProviderRuntime.state(),
+  }));
+  app.put<{ Body: unknown }>("/api/internal/codex-builtin-provider", codexBuiltinProviderRoute, async (request, reply) => {
+    const parsed = z.object({ enabled: z.boolean() }).safeParse(request.body || {});
+    if (!parsed.success) {
+      return reply.code(400).send({
+        error: {
+          code: "CODEX_BUILTIN_PROVIDER_INVALID",
+          message: "Codex built-in provider settings are invalid.",
+        },
+      });
+    }
+    try {
+      return { data: await codexBuiltinProviderRuntime.updateDesired(parsed.data.enabled) };
+    } catch (error) {
+      return sendCodexBuiltinProviderError(reply, error);
+    }
+  });
+  app.post("/api/internal/codex-builtin-provider/apply", codexBuiltinProviderRoute, async (_request, reply) => {
+    try {
+      return { data: await codexBuiltinProviderRuntime.applyPendingRestart() };
+    } catch (error) {
+      return sendCodexBuiltinProviderError(reply, error);
+    }
   });
 
   const configSyncRuntimeOptions = (): ConfigSyncOptions => {
@@ -4479,7 +4751,7 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
       const input = ConfigSyncRequestSchema.parse(request.body || {});
       const result = runConfigSyncBatch(input, configSyncRuntimeOptions());
       if (input.direction === "import") {
-        if (input.programIds.includes("codex")) applyManagedCodexModelConfig(managedModelEnv, privateModelCatalog, codexManagedSettings);
+        if (input.programIds.includes("codex")) applyManagedCodexModelConfig(managedModelEnv, privateModelCatalog, codexManagedSettings, codexModelConfigOptions);
         if (input.programIds.includes("claude")) applyManagedClaudeModelConfig(managedModelEnv);
       }
       return { data: result };
@@ -4504,7 +4776,7 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
       const body = ConfigSyncLegacyRequestSchema.parse(request.body || {});
       const result = runConfigSync(direction, request.params.preset, body.preset, configSyncRuntimeOptions());
       if (direction === "import" && request.params.preset === "codex") {
-        applyManagedCodexModelConfig(managedModelEnv, privateModelCatalog, codexManagedSettings);
+        applyManagedCodexModelConfig(managedModelEnv, privateModelCatalog, codexManagedSettings, codexModelConfigOptions);
       }
       if (direction === "import" && request.params.preset === "claude") {
         applyManagedClaudeModelConfig(managedModelEnv);

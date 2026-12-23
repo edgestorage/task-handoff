@@ -1,4 +1,4 @@
-use crate::{AiSessionModelSelection, AiSessionPermissionMode};
+use crate::{AiSessionEntityModelSelection, AiSessionPermissionMode};
 use controlled_instance_protocol::MANAGED_MODEL_PROVIDER_PREFIX;
 use serde_json::Value;
 
@@ -296,7 +296,7 @@ pub(crate) fn acp_managed_provider_key(model_entity_id: &str) -> String {
     )
 }
 
-pub(crate) fn acp_model_value(agent: &str, selection: &AiSessionModelSelection) -> String {
+pub(crate) fn acp_model_value(agent: &str, selection: &AiSessionEntityModelSelection) -> String {
     let model = selection.upstream_name();
     if agent == "commandcode" {
         return format!(
@@ -353,7 +353,7 @@ mod tests {
 
     #[test]
     fn model_values_preserve_agent_namespaces() {
-        let selection = AiSessionModelSelection {
+        let selection = AiSessionEntityModelSelection {
             model_entity_id: "demo".into(),
             model_name: "Model B".into(),
             model_upstream_name: Some("model-b".into()),

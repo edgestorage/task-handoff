@@ -136,11 +136,13 @@ test("the directory has unique destinations and search never exposes hidden entr
   const full = groups(true);
   assert.deepEqual(full.map((group) => group.label), ["计算资源", "常规", "开发与 AI", "连接与集成", "云平台", "系统管理"]);
   assert.equal(ids(full)[0], "nodes");
-  assert.deepEqual(ids([full[2]]), ["models", "embedded-browser", "projects", "git-credentials", "triggers"]);
+  assert.deepEqual(ids([full[2]]), ["models", "subscriptions", "embedded-browser", "projects", "git-credentials", "triggers"]);
   assert.deepEqual(ids([full[3]]), ["chat", "remote-desktop"]);
   assert.deepEqual(ids([full[4]]), ["cloud-connectivity"]);
-  assert.equal(new Set(ids(full)).size, 18);
-  assert.equal(ids(full).length, 18);
+  assert.equal(new Set(ids(full)).size, 19);
+  assert.equal(ids(full).length, 19);
+  assert.deepEqual(ids(full, "ChatGPT"), ["subscriptions"]);
+  assert.deepEqual(ids(full, "订阅"), ["subscriptions"]);
   for (const [query, target] of [["微信", "chat"], ["ssh", "git-credentials"], ["API KEY", "models"], ["深色", "basic"], ["定时任务", "triggers"], ["CLI", "mobile-sessions"], ["turn", "remote-desktop"], ["日志", "maintenance"]]) {
     assert.deepEqual(ids(full, query), [target]);
   }

@@ -53,6 +53,7 @@ impl AiSessionControlProvider for FakeSideChatProvider {
             reasoning_effort: None,
             hierarchy: None,
             mentions: None,
+            subscription: None,
         }
     }
 

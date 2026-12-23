@@ -234,22 +234,17 @@ fn presets(
                 file_item(
                     "config",
                     "config.toml",
-                    environment.home.join(".codex").join("config.toml"),
-                ),
-                file_item(
-                    "auth",
-                    "auth.json",
-                    environment.home.join(".codex").join("auth.json"),
+                    environment.codex_home.join("config.toml"),
                 ),
                 file_item(
                     "agents",
                     "AGENTS.md",
-                    environment.home.join(".codex").join("AGENTS.md"),
+                    environment.codex_home.join("AGENTS.md"),
                 ),
                 directory_item(
                     "skills",
                     "skills",
-                    environment.home.join(".codex").join("skills"),
+                    environment.codex_home.join("skills"),
                 ),
             ],
         },
@@ -418,6 +413,7 @@ fn run(
         }
     }
 
+    let codex_auth = codex_auth_protection(environment);
     let mut results = Vec::with_capacity(preset.items.len());
     for (item, profile) in preset.items.iter().zip(item_profiles) {
         let project_path =
@@ -427,7 +423,13 @@ fn run(
             ConfigSyncDirection::Import => (&project_path, &container_path),
             ConfigSyncDirection::Export => (&container_path, &project_path),
         };
-        let status = copy_item(item.item_type, source, target, profile.is_some());
+        let status = copy_item(
+            item.item_type,
+            source,
+            target,
+            profile.is_some(),
+            &codex_auth,
+        );
         let (status, error) = match status {
             Ok(status) => (status, None),
             Err(error) => (ConfigSyncItemStatus::Failed, Some(error.message)),
@@ -663,6 +665,69 @@ fn resolve_container_path(
     Ok(resolved)
 }
 
+#[derive(Debug, Clone)]
+struct CodexAuthProtection {
+    paths: Vec<PathBuf>,
+    #[cfg(unix)]
+    identities: BTreeSet<(u64, u64)>,
+}
+
+impl CodexAuthProtection {
+    fn is_protected_path(&self, candidate: &Path) -> bool {
+        self.paths.iter().any(|path| path == candidate)
+    }
+
+    fn is_protected_file(&self, candidate: &Path) -> bool {
+        if self.is_protected_path(candidate) {
+            return true;
+        }
+        let Ok(metadata) = fs::symlink_metadata(candidate) else {
+            return false;
+        };
+        if !metadata.is_file() {
+            return false;
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            return self.identities.contains(&(metadata.dev(), metadata.ino()));
+        }
+        #[cfg(not(unix))]
+        {
+            false
+        }
+    }
+}
+
+fn codex_auth_protection(environment: &ConfigSyncEnvironment) -> CodexAuthProtection {
+    let mut paths = vec![
+        absolute_path(&environment.home.join(".codex").join("auth.json")),
+        absolute_path(&environment.codex_home.join("auth.json")),
+    ];
+    paths.sort();
+    paths.dedup();
+    #[cfg(unix)]
+    let mut identities = BTreeSet::new();
+    for path in &paths {
+        let Ok(metadata) = fs::symlink_metadata(path) else {
+            continue;
+        };
+        if !metadata.is_file() {
+            continue;
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            identities.insert((metadata.dev(), metadata.ino()));
+        }
+    }
+    CodexAuthProtection {
+        paths,
+        #[cfg(unix)]
+        identities,
+    }
+}
+
 fn expand_container_path(environment: &ConfigSyncEnvironment, value: &str) -> String {
     [
         ("${HOME}", &environment.home),
@@ -721,7 +786,15 @@ fn copy_item(
     source: &Path,
     target: &Path,
     browser_profile: bool,
+    codex_auth: &CodexAuthProtection,
 ) -> Result<ConfigSyncItemStatus, ConfigSyncError> {
+    if codex_auth.is_protected_file(source) || codex_auth.is_protected_file(target) {
+        return Err(ConfigSyncError::new(
+            "CONFIG_SYNC_PROTECTED_AUTH_PATH",
+            "Config sync does not copy protected Codex authentication material.",
+            400,
+        ));
+    }
     if !source.exists() {
         return Ok(ConfigSyncItemStatus::SkippedMissingSource);
     }
@@ -729,7 +802,9 @@ fn copy_item(
         fs::create_dir_all(parent)?;
     }
     match item_type {
-        ConfigSyncItemType::Dir => copy_directory(source, target, browser_profile)?,
+        ConfigSyncItemType::Dir => {
+            copy_directory_with_protection(source, target, browser_profile, Some(codex_auth))?
+        }
         ConfigSyncItemType::File => {
             let metadata = fs::symlink_metadata(source)?;
             if metadata.file_type().is_symlink() || !metadata.is_file() {
@@ -822,10 +897,20 @@ fn open_no_follow_new(path: &Path) -> Result<fs::File, ConfigSyncError> {
     options.open(path).map_err(ConfigSyncError::failed)
 }
 
+#[cfg(test)]
 fn copy_directory(
     source: &Path,
     target: &Path,
     browser_profile: bool,
+) -> Result<(), ConfigSyncError> {
+    copy_directory_with_protection(source, target, browser_profile, None)
+}
+
+fn copy_directory_with_protection(
+    source: &Path,
+    target: &Path,
+    browser_profile: bool,
+    codex_auth: Option<&CodexAuthProtection>,
 ) -> Result<(), ConfigSyncError> {
     let source_metadata = fs::symlink_metadata(source)?;
     if source_metadata.file_type().is_symlink() || !source_metadata.is_dir() {
@@ -863,6 +948,13 @@ fn copy_directory(
         }
         let source_entry = entry.path();
         let target_entry = target.join(&name);
+        if let Some(codex_auth) = codex_auth {
+            if codex_auth.is_protected_file(&source_entry)
+                || codex_auth.is_protected_file(&target_entry)
+            {
+                continue;
+            }
+        }
         let file_type = entry.file_type()?;
         if file_type.is_symlink() {
             return Err(ConfigSyncError::new(
@@ -875,7 +967,12 @@ fn copy_directory(
             ));
         }
         if file_type.is_dir() {
-            copy_directory(&source_entry, &target_entry, browser_profile)?;
+            copy_directory_with_protection(
+                &source_entry,
+                &target_entry,
+                browser_profile,
+                codex_auth,
+            )?;
         } else if file_type.is_file() {
             copy_file(&source_entry, &target_entry)?;
         }
@@ -1296,5 +1393,167 @@ mod tests {
             .expect("batch");
         assert_eq!(result.workspace_folder, "project");
         assert_eq!(result.programs[0].preset.project_root, "project/codex");
+    }
+
+    #[test]
+    fn builtin_codex_sync_excludes_both_auth_paths_and_uses_private_home() {
+        let temporary = tempfile::tempdir().expect("temporary directory");
+        let mut environment = environment(temporary.path());
+        environment.codex_home = environment.home.join(".codex-private");
+        let local_auth = environment.home.join(".codex").join("auth.json");
+        let private_auth = environment.codex_home.join("auth.json");
+        fs::create_dir_all(local_auth.parent().expect("local auth parent")).expect("local home");
+        fs::create_dir_all(&environment.codex_home).expect("private home");
+        fs::write(&local_auth, "invalid-local-auth-marker").expect("local auth");
+        fs::write(&private_auth, "invalid-private-auth-marker").expect("private auth");
+        fs::write(environment.codex_home.join("config.toml"), "model = \"private\"\n")
+            .expect("private config");
+
+        let service = ConfigSyncService::new(environment.clone(), Vec::new(), None);
+        let preset = service
+            .presets()
+            .into_iter()
+            .find(|preset| preset.id == "codex")
+            .expect("codex preset");
+        assert!(preset.items.iter().all(|item| item.id != "auth"));
+        assert_eq!(
+            preset
+                .items
+                .iter()
+                .find(|item| item.id == "config")
+                .expect("config item")
+                .container_path,
+            environment.codex_home.join("config.toml").display().to_string()
+        );
+
+        let exported = service
+            .run(ConfigSyncDirection::Export, "codex", Some(&preset))
+            .expect("export");
+        let project_root = environment.workspace.join(".task-handoff/configs/codex");
+        assert_eq!(
+            fs::read_to_string(project_root.join("config.toml")).expect("exported config"),
+            "model = \"private\"\n"
+        );
+        assert!(!project_root.join("auth.json").exists());
+        let serialized = serde_json::to_string(&exported).expect("result json");
+        assert!(!serialized.contains("invalid-local-auth-marker"));
+        assert!(!serialized.contains("invalid-private-auth-marker"));
+        assert_eq!(fs::read_to_string(&local_auth).expect("local auth"), "invalid-local-auth-marker");
+        assert_eq!(fs::read_to_string(&private_auth).expect("private auth"), "invalid-private-auth-marker");
+    }
+
+    #[test]
+    fn custom_sync_cannot_copy_or_overwrite_codex_auth_paths() {
+        let temporary = tempfile::tempdir().expect("temporary directory");
+        let mut environment = environment(temporary.path());
+        environment.codex_home = environment.home.join(".codex-private");
+        let local_auth = environment.home.join(".codex").join("auth.json");
+        let private_auth = environment.codex_home.join("auth.json");
+        fs::create_dir_all(local_auth.parent().expect("local auth parent")).expect("local home");
+        fs::create_dir_all(&environment.codex_home).expect("private home");
+        fs::write(&local_auth, "invalid-local-auth-marker").expect("local auth");
+        fs::write(&private_auth, "invalid-private-auth-marker").expect("private auth");
+        fs::write(environment.home.join(".codex").join("config.toml"), "model = \"local\"\n")
+            .expect("local config");
+        fs::write(environment.codex_home.join("config.toml"), "model = \"private\"\n")
+            .expect("private config");
+        #[cfg(unix)]
+        let alias = environment.home.join("auth-alias.json");
+        #[cfg(unix)]
+        fs::hard_link(&local_auth, &alias).expect("hard link");
+
+        let service = ConfigSyncService::new(environment.clone(), Vec::new(), None);
+        let export_preset = ConfigSyncPreset {
+            id: "custom-export".to_string(),
+            label: "Custom".to_string(),
+            project_root: ".task-handoff/configs/custom-export".to_string(),
+            items: vec![
+                ConfigSyncPresetItem {
+                    id: "home".to_string(),
+                    item_type: ConfigSyncItemType::Dir,
+                    project_path: "home".to_string(),
+                    container_path: environment.home.display().to_string(),
+                    profile_id: None,
+                },
+                ConfigSyncPresetItem {
+                    id: "codex-home".to_string(),
+                    item_type: ConfigSyncItemType::Dir,
+                    project_path: "codex-home".to_string(),
+                    container_path: environment.codex_home.display().to_string(),
+                    profile_id: None,
+                },
+            ],
+        };
+        let exported = service
+            .run(ConfigSyncDirection::Export, "custom-export", Some(&export_preset))
+            .expect("custom export");
+        let project_root = environment.workspace.join(".task-handoff/configs/custom-export");
+        assert!(project_root.join("home/.codex/config.toml").exists());
+        assert!(project_root.join("codex-home/config.toml").exists());
+        assert!(!project_root.join("home/.codex/auth.json").exists());
+        #[cfg(unix)]
+        assert!(!project_root.join("home/auth-alias.json").exists());
+        assert!(!project_root.join("codex-home/auth.json").exists());
+        let serialized = serde_json::to_string(&exported).expect("result json");
+        assert!(!serialized.contains("invalid-local-auth-marker"));
+        assert!(!serialized.contains("invalid-private-auth-marker"));
+
+        fs::write(project_root.join("home/.codex/auth.json"), "import-local-attempt")
+            .expect("implicit import auth");
+        fs::write(project_root.join("codex-home/auth.json"), "import-private-attempt")
+            .expect("implicit import auth");
+        fs::write(project_root.join("home/.codex/config.toml"), "model = \"imported\"\n")
+            .expect("import config");
+        let import_preset = ConfigSyncPreset {
+            id: "custom-import".to_string(),
+            label: "Custom".to_string(),
+            project_root: ".task-handoff/configs/custom-export".to_string(),
+            items: vec![
+                ConfigSyncPresetItem {
+                    id: "home".to_string(),
+                    item_type: ConfigSyncItemType::Dir,
+                    project_path: "home".to_string(),
+                    container_path: environment.home.display().to_string(),
+                    profile_id: None,
+                },
+                ConfigSyncPresetItem {
+                    id: "codex-home".to_string(),
+                    item_type: ConfigSyncItemType::Dir,
+                    project_path: "codex-home".to_string(),
+                    container_path: environment.codex_home.display().to_string(),
+                    profile_id: None,
+                },
+            ],
+        };
+        service
+            .run(ConfigSyncDirection::Import, "custom-import", Some(&import_preset))
+            .expect("custom import");
+        assert_eq!(fs::read_to_string(&local_auth).expect("local auth"), "invalid-local-auth-marker");
+        assert_eq!(fs::read_to_string(&private_auth).expect("private auth"), "invalid-private-auth-marker");
+        assert_eq!(
+            fs::read_to_string(environment.home.join(".codex/config.toml")).expect("imported config"),
+            "model = \"imported\"\n"
+        );
+
+        let direct_preset = ConfigSyncPreset {
+            id: "direct".to_string(),
+            label: "Direct".to_string(),
+            project_root: ".task-handoff/configs/custom-export".to_string(),
+            items: vec![ConfigSyncPresetItem {
+                id: "auth".to_string(),
+                item_type: ConfigSyncItemType::File,
+                project_path: "codex-home/auth.json".to_string(),
+                container_path: private_auth.display().to_string(),
+                profile_id: None,
+            }],
+        };
+        let direct = service
+            .run(ConfigSyncDirection::Import, "direct", Some(&direct_preset))
+            .expect("direct import result");
+        assert_eq!(direct.items[0].status, ConfigSyncItemStatus::Failed);
+        assert_eq!(
+            fs::read_to_string(&private_auth).expect("private auth"),
+            "invalid-private-auth-marker"
+        );
     }
 }

@@ -1,6 +1,7 @@
 import { z } from "zod";
 import {
   AI_SESSION_ATTACHMENT_DRAFT_STREAM_CHUNK_BYTES,
+  AI_SESSION_BUILTIN_PROVIDERS,
   AI_SESSION_MENTIONS_HEADER,
   AI_SESSION_RESOURCE_MENTIONS_HEADER,
   AI_SESSION_BROWSER_TARGET_MENTIONS_HEADER,
@@ -73,6 +74,7 @@ import {
   AiSessionReadResultSchema,
   AiSessionsSnapshotSchema,
   type AiSessionCreateRefInput,
+  type AiSessionBuiltinProvider,
   type AiSessionForkInput,
   type AiSessionSideChatCreateInput,
   type AiSessionCommandInput,
@@ -165,6 +167,8 @@ export type AiSessionAttachmentUploadInput = {
 export type AiSessionAuthorityConsumerOptions = {
   /** Opt into transient side chats. Ordinary clients keep the v0.0.67 root-only projection. */
   sideChats?: boolean;
+  /** Built-in model sources this client can parse. Current clients opt into all known sources. */
+  builtinProviders?: readonly AiSessionBuiltinProvider[];
 };
 
 export function createControlPlaneAiSessionsApi(transport: ControlPlaneClientTransport) {
@@ -173,9 +177,14 @@ export function createControlPlaneAiSessionsApi(transport: ControlPlaneClientTra
   );
   const sessionRoute = (instanceId: string, sessionId: string) => `/api/controlled-instances/${encodeURIComponent(instanceId)}/ai-sessions/${encodeURIComponent(sessionId)}`;
   const toolActivityRoute = (instanceId: string, sessionId: string, turnId: string) => `${sessionRoute(instanceId, sessionId)}/turns/${encodeURIComponent(turnId)}/tool-activity`;
+  const addBuiltinProviderCapabilities = (query: URLSearchParams, consumer?: AiSessionAuthorityConsumerOptions) => {
+    const providers = consumer?.builtinProviders ?? AI_SESSION_BUILTIN_PROVIDERS;
+    if (providers.length) query.set("builtinProviders", providers.join(","));
+  };
   const hierarchyQuery = (consumer?: AiSessionAuthorityConsumerOptions) => {
     const query = new URLSearchParams({ hierarchy: "subagents", nextInputSuggestion: "1" });
     if (consumer?.sideChats) query.set("sideChats", "1");
+    addBuiltinProviderCapabilities(query, consumer);
     return query;
   };
 
@@ -206,18 +215,21 @@ export function createControlPlaneAiSessionsApi(transport: ControlPlaneClientTra
       const query = hierarchyQuery(consumer);
       return requestData(`/api/ai-sessions/sync?${query}`, AiSessionsSyncResponseSchema, jsonRequest("POST", { instances: [...instances] }, signal));
     },
-    history(instanceId: string, signal?: AbortSignal, agents: readonly string[] = ["*", "codex", "claude", "opencode"]) {
+    history(instanceId: string, signal?: AbortSignal, agents: readonly string[] = ["*", "codex", "claude", "opencode"], consumer?: AiSessionAuthorityConsumerOptions) {
       const query = new URLSearchParams({ hierarchy: "subagents" });
       if (agents.length) query.set("agents", agents.join(","));
+      addBuiltinProviderCapabilities(query, consumer);
       return requestData(`/api/controlled-instances/${encodeURIComponent(instanceId)}/ai-sessions/history?${query}`, AiSessionHistoryListSchema, { signal });
     },
-    historyDetail(instanceId: string, aiSessionId: string, signal?: AbortSignal, mentions = false, resourceMentions = false, browserTargetMentions = false) {
+    historyDetail(instanceId: string, aiSessionId: string, signal?: AbortSignal, mentions = false, resourceMentions = false, browserTargetMentions = false, consumer?: AiSessionAuthorityConsumerOptions) {
       const headers = {
         ...(mentions ? { [AI_SESSION_MENTIONS_HEADER]: "1" } : {}),
         ...(resourceMentions ? { [AI_SESSION_RESOURCE_MENTIONS_HEADER]: "1" } : {}),
         ...(browserTargetMentions ? { [AI_SESSION_BROWSER_TARGET_MENTIONS_HEADER]: "1" } : {}),
       };
-      return requestData(`/api/controlled-instances/${encodeURIComponent(instanceId)}/ai-sessions/history/${encodeURIComponent(aiSessionId)}?hierarchy=subagents`, AiSessionHistoryDetailSchema, { signal, ...(Object.keys(headers).length ? { headers } : {}) });
+      const query = new URLSearchParams({ hierarchy: "subagents" });
+      addBuiltinProviderCapabilities(query, consumer);
+      return requestData(`/api/controlled-instances/${encodeURIComponent(instanceId)}/ai-sessions/history/${encodeURIComponent(aiSessionId)}?${query}`, AiSessionHistoryDetailSchema, { signal, ...(Object.keys(headers).length ? { headers } : {}) });
     },
     detail(instanceId: string, aiSessionId: string, revision?: string, signal?: AbortSignal, resourceMentions = false, browserTargetMentions = false) {
       const query = new URLSearchParams();

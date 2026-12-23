@@ -18,7 +18,7 @@ import {
   type InstanceLifecycleHeartbeat,
   type NodeJoinedEvent,
 } from "@task-handoff/protocol/control-plane";
-import { AiSessionEventType as ProtocolAiSessionEventType, AiSessionTimelineItemDeltaEventSchema, AiSessionTimelineItemEventSchema, normalizeAiSessionMessageDeltaEvent, normalizeAiSessionTimelineItemDeltaEvent, type AiSessionMessagePosition, type AiSessionTimelineItemDeltaEvent, type AiSessionTimelineItemEvent } from "@task-handoff/protocol/ai-sessions";
+import { AI_SESSION_BUILTIN_PROVIDERS, AiSessionEventType as ProtocolAiSessionEventType, AiSessionTimelineItemDeltaEventSchema, AiSessionTimelineItemEventSchema, normalizeAiSessionMessageDeltaEvent, normalizeAiSessionTimelineItemDeltaEvent, type AiSessionMessagePosition, type AiSessionTimelineItemDeltaEvent, type AiSessionTimelineItemEvent } from "@task-handoff/protocol/ai-sessions";
 import { safeParseResponse } from "@task-handoff/protocol/response-validation";
 import { ThctlInstanceConnectionsChangedEventSchema, type ThctlInstanceConnectionsChangedEvent } from "@task-handoff/protocol/thctl-instance-connections";
 import { ControlPlaneNodeFleetUpdatedEventSchema } from "@task-handoff/protocol/control-plane-directory";
@@ -312,7 +312,7 @@ export function useControlPlaneEvents(input: {
       v: 1,
       type: "subscribe",
       eventEnvelopeVersion: COMPACT_EVENT_ENVELOPE_VERSION,
-      aiSessionHierarchy: { subagents: true, nextInputSuggestion: true, resourceMentions: true, browserTargetMentions: true, sideChats: true },
+      aiSessionHierarchy: { subagents: true, nextInputSuggestion: true, resourceMentions: true, browserTargetMentions: true, sideChats: true, builtinProviders: [...AI_SESSION_BUILTIN_PROVIDERS] },
       topics: ["*"],
       ...(instanceId ? { instanceIds: [instanceId] } : {}),
       ...(input.resourceMetrics ? { metricInstanceIds: toValue(input.resourceMetricInstanceIds || []) } : {}),
@@ -363,6 +363,7 @@ export function useControlPlaneEvents(input: {
         void input.thctlConnections?.recoverOpen();
         void input.thMiniAppDebug?.recoverOpen();
         void input.thMiniAppWidgets?.recoverOpen();
+        restoreCodexSubscriptions();
         // Browser creation context is per instance and has no global store.
         // Every mounted browser surface refetches its authoritative snapshot.
         dispatchBrowserCreationEvent(BROWSER_CREATION_CONTEXT_CHANGED_EVENT, {});
@@ -392,6 +393,10 @@ export function useControlPlaneEvents(input: {
   }
 
   function applyToCache(event: EventMessage) {
+    if (event.type === AgentSubscriptionEventType.Updated) {
+      applyCodexSubscriptionEvent(event);
+      return true;
+    }
     if (event.topic === UPDATE_CENTER_TOPIC) {
       input.updateCenter?.applyEvent(event.payload);
       return true;
@@ -824,3 +829,5 @@ function eventInstanceId(event: EventMessage) {
   }
   return undefined;
 }
+import { AgentSubscriptionEventType } from "@task-handoff/protocol/agent-subscription";
+import { applyCodexSubscriptionEvent, restoreCodexSubscriptions } from "./useCodexSubscription";

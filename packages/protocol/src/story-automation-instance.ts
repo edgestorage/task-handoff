@@ -3,7 +3,7 @@ import {
   AiAgentKindSchema,
   AiSessionCreateWorkspaceSelectionSchema,
   AiSessionGitSelectionSchema,
-  AiSessionModelSelectionSchema,
+  AiSessionEntityModelSelectionSchema,
   AiSessionPermissionModeSchema,
   AiSessionReasoningEffortSchema,
   AiSessionRuntimePathSchema,
@@ -21,7 +21,7 @@ export const StoryAutomationInstanceCreateInputSchema = z.object({
   message: z.string().trim().min(1).max(32_000),
   permissionMode: AiSessionPermissionModeSchema.optional(),
   clientRequestId: ClientRequestIdSchema,
-  modelSelection: AiSessionModelSelectionSchema.optional(),
+  modelSelection: AiSessionEntityModelSelectionSchema.optional(),
   reasoningEffort: AiSessionReasoningEffortSchema.optional(),
   storyId: StoryIdSchema,
 }).refine((value) => !(value.gitSelection && value.workspaceSelection), {

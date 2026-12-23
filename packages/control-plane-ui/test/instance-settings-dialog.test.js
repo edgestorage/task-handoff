@@ -19,7 +19,7 @@ test("instance settings is one top-level dialog with three independent entry poi
   assert.match(workbench, /@open-instance-settings="openInstanceSettings"/);
   assert.match(list, /\$emit\('openSettings', instance\.id\)/);
   assert.match(detail, /\$emit\('openSettings', instance\.id\)/);
-  assert.match(settings, /openInstanceSettings: \[instanceId: string, section\?: "general" \| "ai" \| "browser" \| "codex" \| "models" \| "git-credentials" \| "remote-desktop" \| "apps" \| "th-mini-apps"\]/);
+  assert.match(settings, /openInstanceSettings: \[instanceId: string, section\?: "general" \| "ai" \| "browser" \| "codex" \| "models" \| "subscriptions" \| "git-credentials" \| "remote-desktop" \| "apps" \| "th-mini-apps"\]/);
   assert.match(nodeDetail, /actions\.openInstanceSettings\(instance\.id\)/);
 });
 
@@ -33,7 +33,7 @@ test("the instance App menu opens settings directly on app management", () => {
   assert.match(preview, /\$emit\('openSettings', instance\.id, 'apps'\)/);
   assert.match(detail, /\$emit\('openSettings', instanceId, section\)/);
   assert.match(workbench, /:initial-section="instanceSettingsSection"/);
-  assert.match(workbench, /function openInstanceSettings\(instanceId: string, section: "general" \| "ai" \| "browser" \| "codex" \| "models" \| "git-credentials" \| "remote-desktop" \| "apps" \| "th-mini-apps" = "general"\)/);
+  assert.match(workbench, /function openInstanceSettings\(instanceId: string, section: "general" \| "ai" \| "browser" \| "codex" \| "models" \| "subscriptions" \| "git-credentials" \| "remote-desktop" \| "apps" \| "th-mini-apps" = "general"\)/);
   assert.match(dialog, /section\.value = props\.initialSection \|\| "general"/);
 });
 
@@ -115,7 +115,7 @@ test("instance name switches between instances without leaving the settings dial
 
 test("instance settings exposes general, models, remote desktop, and apps without the inventory panel", () => {
   const dialog = read("src/apps/control-plane/instance-settings/InstanceSettingsDialog.vue");
-  for (const section of ["general", "models", "remote-desktop", "apps"]) assert.match(dialog, new RegExp(`value=\\"${section}\\"`));
+  for (const section of ["general", "models", "subscriptions", "remote-desktop", "apps"]) assert.match(dialog, new RegExp(`value=\\"${section}\\"`));
   assert.doesNotMatch(dialog, /customLaunchers|appInventory|inventoryState|inventoryBadgeVariant/);
   assert.match(dialog, /:aria-label="t\('instances\.settings\.sections'\)"/);
   assert.match(dialog, /DialogContent/);

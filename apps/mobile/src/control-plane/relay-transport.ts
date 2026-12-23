@@ -21,6 +21,7 @@ import { probeRelayCandidates, startRelayProbeCandidates, RELAY_PROBE_FAST_BUDGE
 import { selectRelayCandidate, type RelayProbeResult, type RelaySelectionFallback } from './relay-scorer';
 import { RelayWinnerCache, type RelayWinnerEntry } from './relay-winner-cache';
 import { COMPACT_EVENT_ENVELOPE_VERSION, type AiSessionTransientSubscription } from '@task-handoff/protocol/events';
+import { AI_SESSION_BUILTIN_PROVIDERS } from '@task-handoff/protocol/ai-sessions';
 import { RELAY_BODY_CHUNK_BYTES, RelayBinaryResponseSchema, type RelayBodyFrame } from '@task-handoff/protocol/relay-body';
 import { MOBILE_CONTROL_PLANE_CLOSED_MESSAGE, MOBILE_EVENT_KEEPALIVE_INTERVAL_MS, MobileControlPlaneTransportError, mobileEventKeepaliveFrame, normalizeMobileControlPlaneEvent, type MobileAppSessionTtyConnection, type MobileAppSessionTtyHandlers, type MobileAuthenticatedWebSocket, type MobileAuthenticatedWebSocketHandlers, type MobileAuthenticatedWebSocketOptions, type MobileControlPlaneEventConnection, type MobileControlPlaneEventHandlers, type MobileControlPlaneTransport } from './transport';
 import { createEphemeralRelayProofKey, type RelayProofKeyProvider, type DeviceAuthInput } from './relay-proof-key';
@@ -655,7 +656,7 @@ export class RelayControlPlaneTransport implements MobileControlPlaneTransport {
       type: 'event-subscribe',
       body: {
         eventEnvelopeVersion: COMPACT_EVENT_ENVELOPE_VERSION,
-        aiSessionHierarchy: { subagents: true, nextInputSuggestion: true, resourceMentions: true },
+        aiSessionHierarchy: { subagents: true, nextInputSuggestion: true, resourceMentions: true, builtinProviders: [...AI_SESSION_BUILTIN_PROVIDERS] },
         topics: wildcard ? undefined : [...topics].sort(),
         ...MOBILE_RESOURCE_METRIC_SCOPE,
         ...(aiSessionTransient ? { aiSessionTransient } : {}),

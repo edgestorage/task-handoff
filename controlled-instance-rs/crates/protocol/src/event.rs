@@ -2,7 +2,7 @@ use chrono::{SecondsFormat, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 
-use crate::{event_id, COMPACT_EVENT_ENVELOPE_VERSION};
+use crate::{event_id, AGENT_SUBSCRIPTION_EVENT_TOPIC, COMPACT_EVENT_ENVELOPE_VERSION};
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -37,6 +37,8 @@ pub struct EventScope {
     pub instance_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub node_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub agent: Option<String>,
 }
 
 impl<T> EventEnvelope<T> {
@@ -212,6 +214,9 @@ pub fn event_topic(event_type: &str) -> &'static str {
     if event_type.starts_with("ai-session.") || event_type.starts_with("ai.session.") {
         return "ai.sessions";
     }
+    if event_type.starts_with("agent-subscription.") {
+        return AGENT_SUBSCRIPTION_EVENT_TOPIC;
+    }
     if event_type.starts_with("app-session.") {
         return "app.sessions";
     }
@@ -273,6 +278,10 @@ mod tests {
     #[test]
     fn topics_match_the_node_projection() {
         assert_eq!(event_topic("app-session.updated"), "app.sessions");
+        assert_eq!(
+            event_topic("agent-subscription.updated"),
+            "agent.subscriptions"
+        );
         assert_eq!(event_topic("trigger.updated"), "triggers");
         assert_eq!(event_topic("browser.access.request.changed"), "browser");
         assert_eq!(event_topic("browser.access.changed"), "browser");
@@ -299,6 +308,7 @@ mod tests {
         event.scope = Some(EventScope {
             instance_id: Some("ins_1".to_string()),
             node_id: None,
+            agent: None,
         });
         let encoded: Value =
             serde_json::from_str(&encode_event(&event, true, true)).expect("compact event");

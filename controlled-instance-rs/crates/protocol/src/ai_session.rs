@@ -1,5 +1,5 @@
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{json, Value};
 
 use crate::EmbeddedBrowserPageHost;
 
@@ -26,6 +26,77 @@ pub const AI_SESSION_TERMINAL_SNAPSHOT_MAX_BYTES: usize = 256 * 1024;
 pub const AI_SESSION_SIDE_CHAT_MAX_ITEMS: usize = 50;
 pub const AI_SESSION_MESSAGE_TRIGGER_NAME_MAX_LENGTH: usize = 160;
 pub const AI_SESSION_MESSAGE_TRIGGER_EVENT_SUMMARY_MAX_LENGTH: usize = 1000;
+pub const AI_SESSION_BUILTIN_PROVIDERS: &[&str] = &["openai"];
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum AiSessionBuiltinProvider {
+    OpenAi,
+}
+
+impl AiSessionBuiltinProvider {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::OpenAi => "openai",
+        }
+    }
+
+    pub fn parse(value: &str) -> Option<Self> {
+        AI_SESSION_BUILTIN_PROVIDERS
+            .iter()
+            .position(|candidate| *candidate == value)
+            .map(|_| Self::OpenAi)
+    }
+
+    pub const fn bit(self) -> u8 {
+        match self {
+            Self::OpenAi => 1,
+        }
+    }
+}
+
+/// Normalize additive built-in provider negotiation data. Unknown or malformed
+/// entries close only that built-in source and never affect entity selections.
+pub fn normalize_ai_session_builtin_providers(
+    value: Option<&Value>,
+) -> Vec<AiSessionBuiltinProvider> {
+    let entries: Vec<&str> = match value {
+        Some(Value::String(value)) => value.split(',').collect(),
+        Some(Value::Array(values)) => values.iter().filter_map(Value::as_str).collect(),
+        _ => Vec::new(),
+    };
+    let mut providers = Vec::new();
+    for entry in entries {
+        let Some(provider) = AiSessionBuiltinProvider::parse(entry.trim()) else {
+            continue;
+        };
+        if !providers.contains(&provider) && providers.len() < 4 {
+            providers.push(provider);
+        }
+    }
+    providers
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct AiSessionBuiltinProviderSet(u8);
+
+impl AiSessionBuiltinProviderSet {
+    pub fn insert(&mut self, provider: AiSessionBuiltinProvider) {
+        self.0 |= provider.bit();
+    }
+
+    pub fn contains(self, provider: AiSessionBuiltinProvider) -> bool {
+        self.0 & provider.bit() != 0
+    }
+
+    pub fn from_providers(providers: impl IntoIterator<Item = AiSessionBuiltinProvider>) -> Self {
+        let mut set = Self::default();
+        for provider in providers {
+            set.insert(provider);
+        }
+        set
+    }
+}
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
@@ -519,6 +590,9 @@ pub struct AiSessionConsumerProjection {
     pub browser_target_mentions: bool,
     /// Compatibility for v0.0.67: transient side chats are hidden by default.
     pub side_chats: bool,
+    /// Compatibility for v0.0.78: built-in selections are omitted unless the
+    /// consumer explicitly opts into the corresponding source.
+    pub builtin_providers: AiSessionBuiltinProviderSet,
 }
 
 pub fn project_ai_sessions_snapshot_for_consumer(
@@ -550,6 +624,13 @@ pub fn project_ai_sessions_snapshot_for_consumer(
                 );
             }
         }
+        if session
+            .model_selection
+            .as_ref()
+            .is_some_and(|selection| !ai_session_model_selection_visible(selection, consumer))
+        {
+            session.model_selection = None;
+        }
     }
     snapshot
 }
@@ -560,6 +641,13 @@ pub fn project_ai_session_history_item_for_consumer(
 ) -> AiSessionHistoryItem {
     if !consumer.subagents && has_subagent_lineage(item.lineage.as_ref()) {
         item.lineage = None;
+    }
+    if item
+        .model_selection
+        .as_ref()
+        .is_some_and(|selection| !ai_session_model_selection_visible(selection, consumer))
+    {
+        item.model_selection = None;
     }
     item
 }
@@ -583,6 +671,12 @@ fn project_ai_session_summary_value(summary: &mut Value, consumer: AiSessionCons
         return;
     };
     object.remove("lastMessageControlPlaneId");
+    if object
+        .get("modelSelection")
+        .is_some_and(|selection| !ai_session_model_selection_visible(selection, consumer))
+    {
+        object.remove("modelSelection");
+    }
     if let Some(items) = object
         .get_mut("queue")
         .and_then(|queue| queue.get_mut("items"))
@@ -614,6 +708,39 @@ fn project_ai_session_summary_value(summary: &mut Value, consumer: AiSessionCons
             }
         }
     }
+}
+
+fn ai_session_model_selection_visible(
+    selection: &Value,
+    consumer: AiSessionConsumerProjection,
+) -> bool {
+    let Some(object) = selection.as_object() else {
+        return true;
+    };
+    let Some(provider_value) = object.get("builtinProvider") else {
+        return true;
+    };
+    provider_value
+        .as_str()
+        .and_then(AiSessionBuiltinProvider::parse)
+        .is_some_and(|provider| consumer.builtin_providers.contains(provider))
+}
+
+fn ai_session_model_selection_hidden(
+    selection: &Value,
+    consumer: AiSessionConsumerProjection,
+) -> bool {
+    selection.get("builtinProvider").is_some()
+        && !ai_session_model_selection_visible(selection, consumer)
+}
+
+fn ai_session_summary_has_hidden_model_selection(
+    session: &Value,
+    consumer: AiSessionConsumerProjection,
+) -> bool {
+    session
+        .get("modelSelection")
+        .is_some_and(|selection| ai_session_model_selection_hidden(selection, consumer))
 }
 
 fn project_ai_session_queue_item_resource_mentions(
@@ -697,9 +824,52 @@ pub fn project_ai_session_stream_event_payload_for_consumer(
     }
 }
 
-pub fn project_ai_session_delta_for_consumer(
+pub struct ProjectedAiSessionStreamEvent {
+    pub event_type: String,
+    pub payload: Value,
+}
+
+/// Compatibility for v0.0.78: an unnegotiated consumer cannot parse a patch
+/// carrying a built-in model selection. Replace that patch with the complete
+/// authority snapshot for the same revision when it is available instead of
+/// dropping a numbered event from the stream.
+pub fn project_ai_session_stream_event_for_consumer(
+    event_type: &str,
+    mut payload: Value,
+    consumer: AiSessionConsumerProjection,
+    authority_snapshot: Option<&AiSessionsSnapshot>,
+) -> ProjectedAiSessionStreamEvent {
+    let patch_hides_selection = event_type == "ai-session.patch"
+        && payload
+            .get("upserted")
+            .and_then(Value::as_array)
+            .is_some_and(|upserted| {
+                upserted
+                    .iter()
+                    .any(|session| ai_session_summary_has_hidden_model_selection(session, consumer))
+            });
+    if patch_hides_selection {
+        if let Some(authority_snapshot) = authority_snapshot {
+            let meta = payload.get("meta").cloned().unwrap_or(Value::Null);
+            let snapshot =
+                project_ai_sessions_snapshot_for_consumer(authority_snapshot.clone(), consumer);
+            return ProjectedAiSessionStreamEvent {
+                event_type: "ai-session.snapshot".to_string(),
+                payload: json!({ "meta": meta, "snapshot": snapshot }),
+            };
+        }
+    }
+    project_ai_session_stream_event_payload_for_consumer(event_type, &mut payload, consumer);
+    ProjectedAiSessionStreamEvent {
+        event_type: event_type.to_string(),
+        payload,
+    }
+}
+
+fn project_ai_session_delta_with_snapshots(
     delta: &mut Value,
     consumer: AiSessionConsumerProjection,
+    snapshots_by_revision: &std::collections::HashMap<u64, AiSessionsSnapshot>,
 ) {
     let Some(events) = delta.get_mut("events").and_then(Value::as_array_mut) else {
         return;
@@ -712,10 +882,35 @@ pub fn project_ai_session_delta_for_consumer(
         else {
             continue;
         };
-        if let Some(payload) = event.get_mut("payload") {
-            project_ai_session_stream_event_payload_for_consumer(&event_type, payload, consumer);
-        }
+        let Some(payload) = event.get("payload").cloned() else {
+            continue;
+        };
+        let revision = payload["meta"]["revision"].as_u64();
+        let authority_snapshot = revision.and_then(|revision| snapshots_by_revision.get(&revision));
+        let projected = project_ai_session_stream_event_for_consumer(
+            &event_type,
+            payload,
+            consumer,
+            authority_snapshot,
+        );
+        event["type"] = Value::String(projected.event_type);
+        event["payload"] = projected.payload;
     }
+}
+
+pub fn project_ai_session_delta_for_consumer(
+    delta: &mut Value,
+    consumer: AiSessionConsumerProjection,
+) {
+    project_ai_session_delta_with_snapshots(delta, consumer, &std::collections::HashMap::new());
+}
+
+pub fn project_ai_session_delta_for_consumer_with_snapshots(
+    delta: &mut Value,
+    consumer: AiSessionConsumerProjection,
+    snapshots_by_revision: &std::collections::HashMap<u64, AiSessionsSnapshot>,
+) {
+    project_ai_session_delta_with_snapshots(delta, consumer, snapshots_by_revision);
 }
 
 // Skill paths name a file on the target runtime host, which may be POSIX or
@@ -1159,6 +1354,7 @@ fn default_history_schema_version() -> u8 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::HashMap;
 
     #[test]
     fn color_tags_ignore_unknown_reads_and_require_an_explicit_boolean_on_write() {
@@ -1463,6 +1659,7 @@ mod tests {
                 resource_mentions: false,
                 browser_target_mentions: false,
                 side_chats: false,
+                builtin_providers: Default::default(),
             },
         );
         let item = &payload["snapshot"]["sessions"][0]["queue"]["items"][0];
@@ -1481,6 +1678,7 @@ mod tests {
                 resource_mentions: true,
                 browser_target_mentions: false,
                 side_chats: false,
+                builtin_providers: Default::default(),
             },
         );
         let item = &retained["snapshot"]["sessions"][0]["queue"]["items"][0];
@@ -1572,6 +1770,7 @@ mod tests {
                     resource_mentions,
                     browser_target_mentions,
                     side_chats: false,
+                    builtin_providers: Default::default(),
                 },
             );
             value["snapshot"]["sessions"][0]["queue"]["items"][0].clone()
@@ -1623,6 +1822,37 @@ mod tests {
         })
     }
 
+    fn summary_with_selection(id: &str, title: &str, selection: Option<Value>) -> AiSessionSummary {
+        let mut value = json!({
+            "id": id,
+            "agent": "codex",
+            "creationSource": "ai-session",
+            "providerSessionId": format!("thread-{id}"),
+            "title": title,
+            "status": "idle",
+            "phase": "unknown",
+            "startedAt": "2026-12-22T00:00:00.000Z",
+            "updatedAt": "2026-12-22T00:00:00.000Z"
+        });
+        if let Some(selection) = selection {
+            value["modelSelection"] = selection;
+        }
+        serde_json::from_value(value).expect("summary")
+    }
+
+    fn builtin_consumer() -> AiSessionConsumerProjection {
+        AiSessionConsumerProjection {
+            subagents: true,
+            next_input_suggestion: true,
+            resource_mentions: true,
+            browser_target_mentions: true,
+            side_chats: true,
+            builtin_providers: AiSessionBuiltinProviderSet::from_providers([
+                AiSessionBuiltinProvider::OpenAi,
+            ]),
+        }
+    }
+
     #[test]
     fn hierarchy_projection_flattens_only_subagent_lineage_for_legacy_consumers() {
         let subagent = Some(serde_json::json!({
@@ -1667,6 +1897,7 @@ mod tests {
                 resource_mentions: false,
                 browser_target_mentions: false,
                 side_chats: false,
+                builtin_providers: Default::default(),
             },
         );
         assert!(flat.sessions[0].lineage.is_none());
@@ -1682,6 +1913,7 @@ mod tests {
                 resource_mentions: true,
                 browser_target_mentions: false,
                 side_chats: true,
+                builtin_providers: Default::default(),
             },
         );
         assert_eq!(nested.sessions[0].lineage, subagent);
@@ -1738,6 +1970,7 @@ mod tests {
                 resource_mentions: false,
                 browser_target_mentions: false,
                 side_chats: false,
+                builtin_providers: Default::default(),
             },
         );
         let projected_session = &snapshot_payload["snapshot"]["sessions"][0];
@@ -1780,6 +2013,7 @@ mod tests {
                 resource_mentions: false,
                 browser_target_mentions: false,
                 side_chats: false,
+                builtin_providers: Default::default(),
             },
         );
         let upserted = delta["events"][0]["payload"]["upserted"]
@@ -1787,6 +2021,323 @@ mod tests {
             .expect("upserted");
         assert_eq!(upserted.len(), 1);
         assert!(upserted[0].get("lineage").is_none());
+    }
+
+    #[test]
+    fn unnegotiated_patch_with_builtin_selection_is_replaced_by_same_revision_snapshot() {
+        let builtin_selection = json!({
+            "builtinProvider": "openai",
+            "modelName": "shared-model",
+            "modelUpstreamName": "shared-upstream"
+        });
+        let entity_selection = json!({
+            "modelEntityId": "mdl_one",
+            "modelName": "shared-model",
+            "modelUpstreamName": "shared-upstream"
+        });
+        let builtin =
+            summary_with_selection("ses_builtin", "Built-in session", Some(builtin_selection));
+        let entity = summary_with_selection(
+            "ses_entity",
+            "Entity session",
+            Some(entity_selection.clone()),
+        );
+        let authority = AiSessionsSnapshot {
+            running_count: 0,
+            waiting_count: 0,
+            stale_count: 0,
+            sessions: vec![builtin.clone(), entity],
+            updated_at: "2026-12-22T00:00:00.000Z".to_string(),
+        };
+        let meta = json!({
+            "streamId": "stream",
+            "instanceId": "instance",
+            "revision": 2,
+            "previousRevision": 1,
+            "traceId": "trace-2",
+            "generatedAt": "2026-12-22T00:00:00.000Z",
+            "reason": "provider-event"
+        });
+        let payload = json!({
+            "meta": meta.clone(),
+            "upserted": [serde_json::to_value(&builtin).expect("builtin")],
+            "removed": []
+        });
+
+        let projected = project_ai_session_stream_event_for_consumer(
+            "ai-session.patch",
+            payload,
+            AiSessionConsumerProjection::default(),
+            Some(&authority),
+        );
+
+        assert_eq!(projected.event_type, "ai-session.snapshot");
+        assert_eq!(projected.payload["meta"], meta);
+        let sessions = projected.payload["snapshot"]["sessions"]
+            .as_array()
+            .expect("sessions");
+        assert_eq!(sessions.len(), 2);
+        assert_eq!(sessions[0]["id"], "ses_builtin");
+        assert!(sessions[0].get("modelSelection").is_none());
+        assert_eq!(sessions[1]["id"], "ses_entity");
+        assert_eq!(sessions[1]["modelSelection"], entity_selection);
+    }
+
+    #[test]
+    fn unnegotiated_patch_without_authority_snapshot_only_strips_builtin_selection() {
+        let builtin_selection = json!({
+            "builtinProvider": "openai",
+            "modelName": "shared-model",
+            "modelUpstreamName": "shared-upstream"
+        });
+        let builtin =
+            summary_with_selection("ses_builtin", "Built-in session", Some(builtin_selection));
+        let meta = json!({
+            "streamId": "stream",
+            "instanceId": "instance",
+            "revision": 2,
+            "previousRevision": 1,
+            "traceId": "trace-2",
+            "generatedAt": "2026-12-22T00:00:00.000Z",
+            "reason": "provider-event"
+        });
+        let payload = json!({
+            "meta": meta.clone(),
+            "upserted": [serde_json::to_value(&builtin).expect("builtin")],
+            "removed": []
+        });
+
+        let projected = project_ai_session_stream_event_for_consumer(
+            "ai-session.patch",
+            payload,
+            AiSessionConsumerProjection::default(),
+            None,
+        );
+
+        assert_eq!(projected.event_type, "ai-session.patch");
+        assert_eq!(projected.payload["meta"], meta);
+        assert!(projected.payload["upserted"][0]
+            .get("modelSelection")
+            .is_none());
+        assert_eq!(
+            projected.payload["upserted"][0]["title"],
+            "Built-in session"
+        );
+    }
+
+    #[test]
+    fn opted_in_consumer_retains_builtin_patch_and_selection() {
+        let builtin = summary_with_selection(
+            "ses_builtin",
+            "Built-in session",
+            Some(json!({
+                "builtinProvider": "openai",
+                "modelName": "shared-model",
+                "modelUpstreamName": "shared-upstream"
+            })),
+        );
+        let authority = AiSessionsSnapshot {
+            running_count: 0,
+            waiting_count: 0,
+            stale_count: 0,
+            sessions: vec![builtin.clone()],
+            updated_at: "2026-12-22T00:00:00.000Z".to_string(),
+        };
+        let meta = json!({ "revision": 2, "previousRevision": 1 });
+        let payload = json!({
+            "meta": meta.clone(),
+            "upserted": [serde_json::to_value(&builtin).expect("builtin")],
+            "removed": []
+        });
+
+        let projected = project_ai_session_stream_event_for_consumer(
+            "ai-session.patch",
+            payload.clone(),
+            builtin_consumer(),
+            Some(&authority),
+        );
+
+        assert_eq!(projected.event_type, "ai-session.patch");
+        assert_eq!(projected.payload, payload);
+    }
+
+    #[test]
+    fn delta_projection_resolves_authority_snapshot_per_revision() {
+        let revision_two = summary_with_selection(
+            "ses_builtin",
+            "Version 2",
+            Some(json!({
+                "builtinProvider": "openai",
+                "modelName": "shared-model"
+            })),
+        );
+        let revision_three = summary_with_selection(
+            "ses_builtin",
+            "Version 3",
+            Some(json!({
+                "builtinProvider": "openai",
+                "modelName": "shared-model"
+            })),
+        );
+        let snapshots = HashMap::from([
+            (
+                2,
+                AiSessionsSnapshot {
+                    running_count: 0,
+                    waiting_count: 0,
+                    stale_count: 0,
+                    sessions: vec![revision_two.clone()],
+                    updated_at: "2026-12-22T00:00:02.000Z".to_string(),
+                },
+            ),
+            (
+                3,
+                AiSessionsSnapshot {
+                    running_count: 0,
+                    waiting_count: 0,
+                    stale_count: 0,
+                    sessions: vec![revision_three.clone()],
+                    updated_at: "2026-12-22T00:00:03.000Z".to_string(),
+                },
+            ),
+        ]);
+        let delta = json!({
+            "streamId": "stream",
+            "instanceId": "instance",
+            "sinceRevision": 1,
+            "latestRevision": 3,
+            "earliestRetainedRevision": 1,
+            "syncRequired": false,
+            "events": [
+                {
+                    "type": "ai-session.patch",
+                    "payload": {
+                        "meta": { "revision": 2 },
+                        "upserted": [serde_json::to_value(&revision_two).expect("two")],
+                        "removed": []
+                    }
+                },
+                {
+                    "type": "ai-session.patch",
+                    "payload": {
+                        "meta": { "revision": 3 },
+                        "upserted": [serde_json::to_value(&revision_three).expect("three")],
+                        "removed": []
+                    }
+                }
+            ]
+        });
+
+        let mut projected = delta.clone();
+        project_ai_session_delta_for_consumer_with_snapshots(
+            &mut projected,
+            AiSessionConsumerProjection::default(),
+            &snapshots,
+        );
+        let events = projected["events"].as_array().expect("events");
+        assert_eq!(events.len(), 2);
+        assert_eq!(events[0]["type"], "ai-session.snapshot");
+        assert_eq!(events[0]["payload"]["meta"]["revision"], 2);
+        assert_eq!(
+            events[0]["payload"]["snapshot"]["sessions"][0]["title"],
+            "Version 2"
+        );
+        assert!(events[0]["payload"]["snapshot"]["sessions"][0]
+            .get("modelSelection")
+            .is_none());
+        assert_eq!(events[1]["type"], "ai-session.snapshot");
+        assert_eq!(events[1]["payload"]["meta"]["revision"], 3);
+        assert_eq!(
+            events[1]["payload"]["snapshot"]["sessions"][0]["title"],
+            "Version 3"
+        );
+        assert!(events[1]["payload"]["snapshot"]["sessions"][0]
+            .get("modelSelection")
+            .is_none());
+
+        let mut opted_in = delta;
+        project_ai_session_delta_for_consumer_with_snapshots(
+            &mut opted_in,
+            builtin_consumer(),
+            &snapshots,
+        );
+        let opted_events = opted_in["events"].as_array().expect("opted events");
+        assert_eq!(opted_events[0]["type"], "ai-session.patch");
+        assert_eq!(opted_events[0]["payload"]["meta"]["revision"], 2);
+        assert_eq!(opted_events[1]["type"], "ai-session.patch");
+        assert_eq!(opted_events[1]["payload"]["meta"]["revision"], 3);
+        assert_eq!(
+            opted_events[0]["payload"]["upserted"][0]["modelSelection"]["builtinProvider"],
+            "openai"
+        );
+    }
+
+    #[test]
+    fn snapshot_and_history_projection_hide_builtin_selection_by_default() {
+        let builtin_selection = json!({
+            "builtinProvider": "openai",
+            "modelName": "shared-model",
+            "modelUpstreamName": "shared-upstream"
+        });
+        let entity_selection = json!({
+            "modelEntityId": "mdl_one",
+            "modelName": "shared-model",
+            "modelUpstreamName": "shared-upstream"
+        });
+        let authority = AiSessionsSnapshot {
+            running_count: 0,
+            waiting_count: 0,
+            stale_count: 0,
+            sessions: vec![
+                summary_with_selection(
+                    "ses_builtin",
+                    "Built-in session",
+                    Some(builtin_selection.clone()),
+                ),
+                summary_with_selection(
+                    "ses_entity",
+                    "Entity session",
+                    Some(entity_selection.clone()),
+                ),
+            ],
+            updated_at: "2026-12-22T00:00:00.000Z".to_string(),
+        };
+
+        let compatible =
+            project_ai_sessions_snapshot_for_consumer(authority.clone(), Default::default());
+        assert!(compatible.sessions[0].model_selection.is_none());
+        assert_eq!(
+            compatible.sessions[1].model_selection,
+            Some(entity_selection)
+        );
+
+        let opted_in = project_ai_sessions_snapshot_for_consumer(authority, builtin_consumer());
+        assert_eq!(
+            opted_in.sessions[0].model_selection,
+            Some(builtin_selection.clone())
+        );
+
+        let history: AiSessionHistoryItem = serde_json::from_value(json!({
+            "id": "ses_builtin",
+            "agent": "codex",
+            "creationSource": "ai-session",
+            "providerSessionId": "thread-ses_builtin",
+            "modelSelection": builtin_selection,
+            "cwd": "/workspace",
+            "lastActiveAt": "2026-12-22T00:00:00.000Z",
+            "archivedAt": "2026-12-22T00:00:00.000Z"
+        }))
+        .expect("history");
+        assert!(
+            project_ai_session_history_item_for_consumer(history.clone(), Default::default())
+                .model_selection
+                .is_none()
+        );
+        assert_eq!(
+            project_ai_session_history_item_for_consumer(history, builtin_consumer())
+                .model_selection,
+            Some(builtin_selection)
+        );
     }
 
     #[test]

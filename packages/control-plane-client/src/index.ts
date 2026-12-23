@@ -52,3 +52,4 @@ export * from "./story-order.ts";
 export * from "./story-sessions.ts";
 export * from "./thctl-instance-connections.ts";
 export * from "./ai-session-message-recovery.ts";
+export * from "./agent-subscriptions.ts";

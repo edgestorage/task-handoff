@@ -33,6 +33,13 @@ import { desiredControlledInstanceVersion } from "../runtime-version-state.ts";
 import { localRuntimeCapabilities } from "../state.ts";
 import { managedLocalWorkspacePath } from "./managed-local-workspace.ts";
 import { fileAccessScopeRuntimeEnvironment, localThMiniAppRuntimeEnvironment, thMiniAppDebugRuntimeEnvironment, thMiniAppsRuntimeEnvironment } from "./runtime-feature-environment.ts";
+import {
+  assertLocalCodexHomeAfterLaunch,
+  assertLocalCodexHomeForLaunch,
+  localInstanceCodexHomePath,
+  usesInstanceCodexHome,
+  removeLocalCodexHome,
+} from "../instances/codex-builtin-provider.ts";
 
 function localWorkspacePath(instance: ControlledInstance) {
   if (instance.source.type !== "local-folder") {
@@ -151,15 +158,19 @@ export class LocalhostRuntimeAdapter implements RuntimeAdapter {
     const port = configuredPort && configuredPortAvailable ? configuredPort : await allocateLocalPort();
     const dataDir = path.join(this.paths.dataDir, "local-instances", context.instance.id);
     const logDir = path.join(dataDir, "logs");
-    const codexHome = (context.instance.config?.codexConfigEnabled ?? true)
-      && (context.instance.config?.codexHomeMode ?? "taskhandoff") === "taskhandoff"
-      ? path.join(dataDir, "configs", "codex")
+    const codexHome = usesInstanceCodexHome("local", context.instance.config)
+      ? localInstanceCodexHomePath(this.paths, context.instance.id)
       : undefined;
+    assertLocalCodexHomeForLaunch(this.paths, context.instance.id, context.instance.config);
     fs.mkdirSync(logDir, { recursive: true, mode: 0o700 });
-    if (codexHome) fs.mkdirSync(codexHome, { recursive: true, mode: 0o700 });
+    if (codexHome) {
+      fs.mkdirSync(codexHome, { recursive: true, mode: 0o700 });
+      restrictToCurrentUser(path.dirname(codexHome), 0o700);
+    }
     restrictToCurrentUser(dataDir, 0o700);
     restrictToCurrentUser(logDir, 0o700);
     if (codexHome) restrictToCurrentUser(codexHome, 0o700);
+    assertLocalCodexHomeAfterLaunch(this.paths, context.instance.id, context.instance.config);
     const [command, ...baseArgs] = localControlledInstanceCommand(this.commandOverride);
     const args = [...baseArgs, "--host", "127.0.0.1", "--port", String(port)];
     const processNonce = crypto.randomUUID();
@@ -343,6 +354,7 @@ export class LocalhostRuntimeAdapter implements RuntimeAdapter {
 
   async delete(context: ExecutorContext, input: InstanceDeleteInput) {
     await this.stop(context);
+    removeLocalCodexHome(this.paths, context.instance.id);
     const results = [];
     if (workspacePlan(context.project).initialization === "empty") {
       const workspace = managedLocalWorkspacePath(this.paths, context.instance.id);

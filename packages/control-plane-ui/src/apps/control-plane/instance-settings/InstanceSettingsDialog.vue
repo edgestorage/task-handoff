@@ -76,6 +76,7 @@
                 <TabsTrigger value="browser"><Globe2 :size="14" />{{ t("instances.settings.browser") }}</TabsTrigger>
                 <TabsTrigger value="codex"><AiAgentIcon agent="codex" :size="14" />{{ t("instances.settings.codex") }}</TabsTrigger>
                 <TabsTrigger value="models"><Cpu :size="14" />{{ t("instances.settings.models") }}</TabsTrigger>
+                <TabsTrigger value="subscriptions"><BadgeCheck :size="14" />{{ t("settings.codexSubscription.navigation") }}</TabsTrigger>
               </div>
               <div class="settings-nav-group">
                 <span class="settings-nav-label">{{ t("instances.settings.sectionGroups.provisioning") }}</span>
@@ -239,6 +240,10 @@
                 @open-session="(sessionId) => emit('open-app-session', instance!.id, sessionId)"
               />
             </section>
+          </TabsContent>
+
+          <TabsContent value="subscriptions" class="instance-settings-section">
+            <CodexSubscriptionSettings v-if="instance" :instances="[instance]" />
           </TabsContent>
 
           <TabsContent value="models" class="instance-settings-section">
@@ -587,8 +592,8 @@
 <script setup lang="ts">
 import { computed, nextTick, reactive, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
-import { Accessibility, AppWindow, Bot, Box, Boxes, Check, ChevronDown, ChevronRight, Clock3, Cpu, Globe2, KeyRound, LoaderCircle, Monitor, MoreHorizontal, RefreshCw, SlidersHorizontal, TerminalSquare, X } from "@lucide/vue";
-import { AI_SESSION_ATTACHMENT_RETENTION_MAX_DAYS, AI_SESSION_HISTORY_MAX_LIMIT, AI_SESSION_MAX_CONFIGURABLE_FILE_ATTACHMENT_BYTES, AI_SESSION_NEXT_INPUT_SUGGESTION_DEFAULT_REASONING_EFFORT, type AiSessionModelSelection, type AiSessionNextInputSuggestionReasoningEffort, type AiSessionPermissionMode, type AiSessionReasoningEffort } from "@task-handoff/protocol/ai-sessions";
+import { Accessibility, AppWindow, BadgeCheck, Bot, Box, Boxes, Check, ChevronDown, ChevronRight, Clock3, Cpu, Globe2, KeyRound, LoaderCircle, Monitor, MoreHorizontal, RefreshCw, SlidersHorizontal, TerminalSquare, X } from "@lucide/vue";
+import { AI_SESSION_ATTACHMENT_RETENTION_MAX_DAYS, AI_SESSION_HISTORY_MAX_LIMIT, AI_SESSION_MAX_CONFIGURABLE_FILE_ATTACHMENT_BYTES, AI_SESSION_NEXT_INPUT_SUGGESTION_DEFAULT_REASONING_EFFORT, type AiSessionEntityModelSelection, type AiSessionNextInputSuggestionReasoningEffort, type AiSessionPermissionMode, type AiSessionReasoningEffort } from "@task-handoff/protocol/ai-sessions";
 import { controlledInstanceAppInstallEnvironmentCapabilities, supportsAiSessionFileSizeLimitSettings, supportsAiSessionNextInputSuggestion, supportsAiSessionNextInputSuggestionModelSelection, supportsAiSessionNextInputSuggestionReasoningEffort, supportsControlledInstanceAppInstallEnvironment, supportsControlledInstanceCodexManagedSettings, supportsControlledInstanceThMiniApps, supportsGitCredentialProxy, supportsNodeAiSessionFileAttachmentLimit, supportsNodeAiSessionNextInputSuggestion, supportsNodeAiSessionNextInputSuggestionModelSelection, supportsNodeAiSessionNextInputSuggestionReasoningEffort, supportsNodeCodexManagedSettings } from "@task-handoff/protocol/control-plane";
 import type { ThMiniAppSettings, ThMiniAppSettingsUpdateInput, ThMiniAppSnapshot } from "@task-handoff/protocol/th-mini-apps";
 import { resolveGitCredential, type GitCredentialPublic } from "@task-handoff/protocol/managed-git-credentials";
@@ -616,6 +621,7 @@ import AppManagementTasks from "./AppManagementTasks.vue";
 import InstanceThMiniAppsSettingsSection from "./InstanceThMiniAppsSettingsSection.vue";
 import { appTaskGroups, appTaskStatusKey, retryableAppTask } from "./appTaskPresentation";
 import ModelEntitySelection from "../../../components/models/ModelEntitySelection.vue";
+import CodexSubscriptionSettings from "../settings/CodexSubscriptionSettings.vue";
 import { connectionStatusKeys, translateStatus } from "../../../i18n/status";
 import { translateApiError } from "../../../i18n/apiError";
 import { runtimeDisplayName } from "../shared/runtimeDisplay";
@@ -631,7 +637,7 @@ import { isFeatureEnabled } from "../../../lib/featureFlags";
 const { t } = useI18n();
 const connectionStatusLabel = (status: string) => translateStatus(connectionStatusKeys, status, t);
 
-type InstanceSettingsSection = "general" | "ai" | "browser" | "codex" | "models" | "git-credentials" | "remote-desktop" | "apps" | "th-mini-apps";
+type InstanceSettingsSection = "general" | "ai" | "browser" | "codex" | "models" | "subscriptions" | "git-credentials" | "remote-desktop" | "apps" | "th-mini-apps";
 type AppFilter = "all" | "available" | "installed";
 type PendingLeave =
   | { type: "section"; section: InstanceSettingsSection }
@@ -700,6 +706,7 @@ const sectionLabelKeys: Record<InstanceSettingsSection, string> = {
   browser: "instances.settings.browser",
   codex: "instances.settings.codex",
   models: "instances.settings.models",
+  subscriptions: "settings.codexSubscription.navigation",
   "git-credentials": "instances.settings.gitCredentials",
   "remote-desktop": "instances.settings.remoteDesktopPage.title",
   apps: "instances.settings.apps",
@@ -726,7 +733,7 @@ const aiSessionMaxFileAttachmentKiB = ref("500");
 const aiSessionNextInputSuggestionEnabled = ref(false);
 const aiSessionNextInputSuggestionReasoningEffort = ref<AiSessionNextInputSuggestionReasoningEffort>(AI_SESSION_NEXT_INPUT_SUGGESTION_DEFAULT_REASONING_EFFORT);
 const aiSessionNextInputSuggestionModelValue = ref("session");
-const aiSessionNextInputSuggestionModelSelection = ref<AiSessionModelSelection>();
+const aiSessionNextInputSuggestionModelSelection = ref<AiSessionEntityModelSelection>();
 const modelSelection = ref<ModelSelection>({});
 const pendingLeave = ref<PendingLeave>();
 const browserProfilesDirty = ref(false);
@@ -966,12 +973,12 @@ const codexInstalled = computed(() => {
   return !app || app.state === "installed";
 });
 const codexControlsDisabled = computed(() => savingCodex.value || !codexConfigEnabled.value || !codexSettingsSupported.value);
-function codexModelValue(selection: AiSessionModelSelection) {
+function codexModelValue(selection: AiSessionEntityModelSelection) {
   return [selection.modelEntityId, selection.modelUpstreamName || selection.modelName, selection.modelName]
     .map((part) => encodeURIComponent(part))
     .join(":");
 }
-function aiSessionNextInputSuggestionModelValueFor(selection: AiSessionModelSelection) {
+function aiSessionNextInputSuggestionModelValueFor(selection: AiSessionEntityModelSelection) {
   return [selection.modelEntityId, selection.modelUpstreamName || selection.modelName, selection.modelName]
     .map((part) => encodeURIComponent(part))
     .join(":");
@@ -999,7 +1006,7 @@ const aiSessionNextInputSuggestionModelGroups = computed<AiSessionModelGroup[]>(
 });
 const aiSessionNextInputSuggestionModelOptions = computed(() => {
   return aiSessionNextInputSuggestionModelGroups.value.flatMap((group) => group.models.map((model) => {
-    const selection: AiSessionModelSelection = {
+    const selection: AiSessionEntityModelSelection = {
       modelEntityId: model.modelEntityId,
       modelName: model.modelName,
       modelUpstreamName: model.modelUpstreamName,
@@ -1023,13 +1030,13 @@ function sameNextInputSuggestionModelSelection() {
   if (!saved || !selected) return saved === selected;
   return sameModelSelectionRef(selected, saved);
 }
-function nextInputSuggestionModelValue(selection: AiSessionModelSelection | undefined) {
+function nextInputSuggestionModelValue(selection: AiSessionEntityModelSelection | undefined) {
   if (!selection) return "session";
   return aiSessionNextInputSuggestionModelOptions.value
     .find((option) => sameModelSelectionRef(option.selection, selection))?.value
     ?? aiSessionNextInputSuggestionModelValueFor(selection);
 }
-function selectNextInputSuggestionModel(selection: AiSessionModelSelection) {
+function selectNextInputSuggestionModel(selection: AiSessionEntityModelSelection) {
   aiSessionNextInputSuggestionModelSelection.value = selection;
   aiSessionNextInputSuggestionModelValue.value = aiSessionNextInputSuggestionModelValueFor(selection);
 }
@@ -1055,7 +1062,7 @@ const codexModelOptions = computed(() => {
       .slice()
       .sort((left, right) => left.order - right.order || left.name.localeCompare(right.name))
       .map((entry) => {
-        const selection: AiSessionModelSelection = {
+        const selection: AiSessionEntityModelSelection = {
           modelEntityId: instanceModelEntityId(model),
           modelName: entry.name,
           modelUpstreamName: entry.upstreamName ?? entry.name,
@@ -1082,7 +1089,7 @@ function currentCodexSettings(): CodexInstanceSettings {
  * Encode a stored subagent pin, resolving it through the catalog first so a
  * rename keeps the pin and the picker shows the entry's current label.
  */
-function storedCodexSubagentModelValue(defaultModel: AiSessionModelSelection): string {
+function storedCodexSubagentModelValue(defaultModel: AiSessionEntityModelSelection): string {
   const option = codexModelOptions.value.find((candidate) => sameModelSelectionRef(candidate.selection, defaultModel));
   return option?.value ?? codexModelValue(defaultModel);
 }

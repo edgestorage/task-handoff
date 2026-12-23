@@ -344,7 +344,7 @@ test("the existing instance event connection delivers app completion without any
   ]);
   const input = Object.assign(new EventEmitter(), {
     readyState: WebSocket.OPEN,
-    send(frame: string) { assert.deepEqual(JSON.parse(frame).topics, ["apps", "browser", "thctl.instance-connections.changed"]); },
+    send(frame: string) { assert.deepEqual(JSON.parse(frame).topics, ["agent.subscriptions", "apps", "browser", "triggers", "thctl.instance-connections.changed"]); },
     close() {},
   });
   const instance = { ...INSTANCE, target: { api: "http://127.0.0.1:43123" } } as ControlledInstance;

@@ -8,6 +8,13 @@ import path from "node:path";
  */
 export const DEFAULT_MANAGED_BACKUP_LIMIT = 10;
 
+function assertBackupTargetAllowed(filePath: string) {
+  if (path.basename(filePath).toLowerCase() !== "auth.json") return;
+  const error = new Error("Managed backups refuse authentication material.");
+  Object.assign(error, { code: "MANAGED_BACKUP_SENSITIVE_FILE" });
+  throw error;
+}
+
 // Same-millisecond writes add a numeric tie suffix so two generations are never
 // collapsed into one file; the ISO stamp itself stays fixed width and sortable.
 const GENERATION_STAMP = /^(\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-\d{3}Z)(?:-(\d+))?$/;
@@ -63,6 +70,7 @@ export function pruneManagedBackupsSync(filePath: string, limit: number = DEFAUL
 
 /** Copies `filePath` to a 0600 timestamped backup and enforces the history limit. */
 export function createManagedBackupSync(filePath: string, options: { limit?: number; now?: Date } = {}) {
+  assertBackupTargetAllowed(filePath);
   const base = backupPath(filePath, options.now ?? new Date());
   let target = base;
   for (let tie = 1; fs.existsSync(target); tie += 1) target = `${base}-${tie}`;

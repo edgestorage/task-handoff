@@ -10,12 +10,14 @@ use controlled_instance_ai_session::{
 };
 use controlled_instance_app_runtime::{
     AppInstallEnvironmentManager, AppManagementManager, AppManagementSession, AppPackageLifecycle,
-    AppRecipeExecutionError, AppRuntime, AppRuntimeError, MANAGED_ACP_AGENTS,
+    AppRecipeExecutionError, AppRuntime, AppRuntimeError, CODEX_BUILTIN_PROVIDER_ENV,
+    MANAGED_ACP_AGENTS,
 };
 use controlled_instance_core::process::process_start_identity;
 use controlled_instance_protocol::{
     is_ai_session_side_chat_lineage, project_ai_sessions_snapshot_for_consumer,
-    AiSessionConsumerProjection, AiSessionHistoryItem, AiSessionsSnapshot, AiSessionsState,
+    AgentSubscriptionSnapshotState, AiSessionConsumerProjection, AiSessionHistoryItem,
+    AiSessionsSnapshot, AiSessionsState,
     AppCounts, AppManagementOperation, ControlledInstanceCapabilities,
     EmbeddedBrowserTargetDetachParams, EventEnvelope, InstanceStatusSnapshot,
     ThMiniAppCapabilities, ThMiniAppDebugCapabilities, ThctlInstanceConnectionsCapabilities,
@@ -43,6 +45,7 @@ use tokio::sync::watch;
 
 use crate::{
     agent_run_bindings::AgentRunMemberBindingStore,
+    agent_subscription_service::AgentSubscriptionService,
     ai_session_authority::AiSessionAuthority,
     ai_session_coordination::{
         AiSessionCloseCoordinator, AiSessionForkCoordinator, AiSessionResumeCoordinator,
@@ -64,14 +67,15 @@ use crate::{
         app_thread_bindings, merge_codex_session, project_new_codex_session,
         recoverable_session_threads,
     },
-    config::InstanceConfig,
+    config::{InstanceConfig, RuntimeKind},
     events::{EventBus, EventClientSubscription},
     instance_shell::InstanceShellRuntime,
     node_agent_client::NodeAgentClient,
     private_model::{
         read_ai_session_next_input_suggestion_enabled,
         read_ai_session_next_input_suggestion_model_selection,
-        read_ai_session_next_input_suggestion_reasoning_effort, ControlledModelConfig,
+        read_ai_session_next_input_suggestion_reasoning_effort, CodexBuiltinCatalogModel,
+        CodexBuiltinCatalogSource, CodexBuiltinUsageGuard, ControlledModelConfig,
     },
     session_titles::SessionTitleCoordinator,
     story_tools::StoryToolService,
@@ -278,6 +282,7 @@ pub struct AppState {
     pub auth: Arc<WebAuthState>,
     pub started_at: String,
     pub events: EventBus,
+    pub agent_subscriptions: Arc<AgentSubscriptionService>,
     pub app_runtime: Arc<AppRuntime>,
     pub browser_control: Arc<BrowserControlService>,
     pub browser_control_relay: BrowserControlRelayRegistry,
@@ -532,10 +537,6 @@ impl AppState {
             .with_app_runtime(app_runtime.clone());
         if node_agent_client.enabled() {
             app_runtime.set_shared_resource_private_environment(
-                "codex",
-                story_tools.runtime_environment(),
-            );
-            app_runtime.set_shared_resource_private_environment(
                 "opencode",
                 story_tools.opencode_runtime_environment(opencode_story_plugin_path().as_deref()),
             );
@@ -644,6 +645,128 @@ impl AppState {
             std::env::vars().collect(),
             &started_at,
         )?);
+        {
+            let runtime_kind = config.runtime_kind;
+            let data_dir = config.storage_paths.data_dir.clone();
+            ai_session_codex.set_subscription_isolation_guard(Some(Arc::new(move || {
+                if std::env::var("TASK_HANDOFF_CONTROL_MODE").ok().as_deref() != Some("controlled") {
+                    return false;
+                }
+                let Some(codex_home) = std::env::var("CODEX_HOME")
+                    .ok()
+                    .map(|value| value.trim().to_string())
+                    .filter(|value| !value.is_empty())
+                else {
+                    return false;
+                };
+                let expected = match runtime_kind {
+                    RuntimeKind::Local => data_dir.join("configs").join("codex"),
+                    RuntimeKind::Docker => PathBuf::from("/home/agent/.codex"),
+                    RuntimeKind::Unknown => return false,
+                };
+                if PathBuf::from(codex_home) != expected {
+                    return false;
+                }
+                let Ok(metadata) = std::fs::symlink_metadata(&expected) else {
+                    return false;
+                };
+                if metadata.file_type().is_symlink() || !metadata.is_dir() {
+                    return false;
+                }
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::MetadataExt;
+                    if metadata.uid() != unsafe { libc::geteuid() } || (metadata.mode() & 0o077) != 0 {
+                        return false;
+                    }
+                }
+                true
+            })));
+            let models = controlled_models.clone();
+            ai_session_codex.set_subscription_official_provider_enabled_guard(Some(Arc::new(
+                move || models.codex_builtin_provider_enabled(),
+            )));
+            let runtime_kind = config.runtime_kind;
+            let data_dir = config.storage_paths.data_dir.clone();
+            ai_session_codex.set_subscription_official_auth_file_path_guard(Some(Arc::new(
+                move || {
+                    if std::env::var("TASK_HANDOFF_CONTROL_MODE").ok().as_deref()
+                        != Some("controlled")
+                    {
+                        return None;
+                    }
+                    let expected_home = match runtime_kind {
+                        RuntimeKind::Local => data_dir.join("configs").join("codex"),
+                        RuntimeKind::Docker => PathBuf::from("/home/agent/.codex"),
+                        RuntimeKind::Unknown => return None,
+                    };
+                    let actual = std::env::var("CODEX_HOME")
+                        .ok()
+                        .map(|value| value.trim().to_string())
+                        .filter(|value| !value.is_empty())?;
+                    (PathBuf::from(actual) == expected_home)
+                        .then(|| expected_home.join("auth.json"))
+                },
+            )));
+            let reload_runtime = app_runtime.clone();
+            let reload_sessions = ai_sessions.clone();
+            let reload_client = ai_session_codex.clone();
+            ai_session_codex.set_subscription_reload_process(Some(Arc::new(move || {
+                let runtime = reload_runtime.clone();
+                let sessions = reload_sessions.clone();
+                let codex = reload_client.clone();
+                Box::pin(async move {
+                    let ai_session_busy = sessions.list().into_iter().any(|session| {
+                        session.agent == "codex"
+                            && matches!(session.status.as_str(), "running" | "waiting")
+                    });
+                    let app_session_busy = runtime.list_sessions().into_iter().any(|session| {
+                        session.app_id == "codex"
+                            && matches!(session.status.as_str(), "running" | "waiting")
+                    });
+                    if ai_session_busy || app_session_busy {
+                        return Err(ProviderError::new(
+                            "AGENT_SUBSCRIPTION_RELOAD_BUSY",
+                            "Codex shared process still has running sessions. Wait until they are idle before reloading.",
+                            409,
+                        ));
+                    }
+                    if !runtime.stop_shared_resource("codex").await {
+                        return Err(ProviderError::new(
+                            "AGENT_SUBSCRIPTION_RELOAD_FAILED",
+                            "The Codex shared process did not exit before the reload deadline.",
+                            409,
+                        ));
+                    }
+                    codex.client().ensure_ready().await.map_err(|error| {
+                        if error.code.starts_with("AGENT_SUBSCRIPTION_") {
+                            error
+                        } else {
+                            ProviderError::new(
+                                "AGENT_SUBSCRIPTION_RELOAD_FAILED",
+                                format!(
+                                    "Codex shared process could not start after reloading: {}",
+                                    error.message
+                                ),
+                                503,
+                            )
+                        }
+                    })
+                })
+            })));
+        }
+        let mut codex_private_environment = if node_agent_client.enabled() {
+            story_tools.runtime_environment()
+        } else {
+            BTreeMap::new()
+        };
+        if controlled_models.codex_builtin_provider_enabled() {
+            codex_private_environment
+                .insert(CODEX_BUILTIN_PROVIDER_ENV.to_string(), "1".to_string());
+        }
+        if !codex_private_environment.is_empty() {
+            app_runtime.set_shared_resource_private_environment("codex", codex_private_environment);
+        }
         let ai_session_acp: BTreeMap<_, _> = MANAGED_ACP_AGENTS
             .iter()
             .filter_map(|agent| {
@@ -727,6 +850,61 @@ impl AppState {
             app_runtime.clone(),
         );
         let events = EventBus::default();
+        let agent_subscriptions = Arc::new(AgentSubscriptionService::new(
+            &config.instance_id,
+            ai_session_controller.clone(),
+            events.clone(),
+        ));
+        {
+            let subscriptions = agent_subscriptions.clone();
+            let usage_subscriptions = subscriptions.clone();
+            let usage_guard: CodexBuiltinUsageGuard = Arc::new(move || {
+                let subscriptions = &usage_subscriptions;
+                let snapshot = subscriptions.cached_snapshot("codex").ok_or_else(|| {
+                    crate::private_model::ManagedModelError::new(
+                        "AI_SESSION_MODEL_SELECTION_UNAVAILABLE",
+                        "Verify the ChatGPT subscription before using a built-in Codex model.",
+                        409,
+                    )
+                })?;
+                if snapshot.login_pending {
+                    return Err(crate::private_model::ManagedModelError::new(
+                        "AI_SESSION_MODEL_SELECTION_UNAVAILABLE",
+                        "Codex subscription login is still waiting for authorization.",
+                        409,
+                    ));
+                }
+                if snapshot.reload_required {
+                    return Err(crate::private_model::ManagedModelError::new(
+                        "AI_SESSION_MODEL_SELECTION_UNAVAILABLE",
+                        "Codex must be reloaded before the official provider can be used.",
+                        409,
+                    ));
+                }
+                if snapshot.state != AgentSubscriptionSnapshotState::Authenticated {
+                    return Err(crate::private_model::ManagedModelError::new(
+                        "AI_SESSION_MODEL_SELECTION_UNAVAILABLE",
+                        "Sign in to a ChatGPT subscription before using a built-in Codex model.",
+                        409,
+                    ));
+                }
+                Ok(())
+            });
+            let catalog: CodexBuiltinCatalogSource = Arc::new(move || {
+                subscriptions.cached_models("codex").map(|models| {
+                    models
+                        .into_iter()
+                        .map(|model| CodexBuiltinCatalogModel {
+                            model_name: model.model_name,
+                            model_upstream_name: model.model_upstream_name,
+                            is_default: model.is_default.unwrap_or(false),
+                            visible: model.visible,
+                        })
+                        .collect()
+                })
+            });
+            controlled_models.set_codex_builtin_runtime(Some(usage_guard), Some(catalog));
+        }
         let browser_control_relay = BrowserControlRelayRegistry::default();
         let delta_window_ms = std::env::var("TASK_HANDOFF_AI_SESSION_DELTA_COALESCE_MS")
             .ok()
@@ -1059,6 +1237,7 @@ impl AppState {
             auth: Arc::new(auth),
             started_at,
             events,
+            agent_subscriptions,
             app_runtime,
             browser_control,
             browser_control_relay,
@@ -1133,6 +1312,35 @@ impl AppState {
         self.ai_session_codex
             .replace_managed_environment(environment)
             .await;
+    }
+
+    pub fn update_codex_builtin_provider_private_environment(&self, enabled: bool) {
+        let mut environment = if self.node_agent_client.enabled() {
+            self.story_tools.runtime_environment()
+        } else {
+            BTreeMap::new()
+        };
+        if enabled {
+            environment.insert(CODEX_BUILTIN_PROVIDER_ENV.to_string(), "1".to_string());
+        }
+        self.app_runtime
+            .set_shared_resource_private_environment_preserve_active("codex", environment);
+    }
+
+    pub fn codex_shared_process_idle(&self) -> bool {
+        let ai_session_busy = self.ai_sessions.list().into_iter().any(|session| {
+            session.agent == "codex" && matches!(session.status.as_str(), "running" | "waiting")
+        });
+        if ai_session_busy {
+            return false;
+        }
+        !self
+            .app_runtime
+            .list_sessions()
+            .into_iter()
+            .any(|session| {
+                session.app_id == "codex" && matches!(session.status.as_str(), "running" | "waiting")
+            })
     }
 
     pub fn is_draining(&self) -> bool {
@@ -2218,6 +2426,10 @@ impl AppState {
     }
 
     pub async fn stop_ai_session_services(&self) {
+        self.agent_subscriptions.dispose().await;
+        self.ai_session_controller
+            .dispose_subscription_adapters()
+            .await;
         let subscriptions = std::mem::take(
             &mut *self
                 .claude_subscriptions
@@ -2515,11 +2727,24 @@ impl AppState {
         authority.state(snapshot)
     }
 
-    pub fn ai_sessions_delta(&self, stream_id: &str, since_revision: f64) -> serde_json::Value {
+    pub fn ai_sessions_delta(
+        &self,
+        stream_id: &str,
+        since_revision: f64,
+        consumer: AiSessionConsumerProjection,
+    ) -> serde_json::Value {
         self.ai_session_authority
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .delta(stream_id, since_revision)
+            .delta_for_consumer(stream_id, since_revision, consumer)
+    }
+
+    pub fn ai_session_snapshot_at_revision(&self, revision: u64) -> Option<AiSessionsSnapshot> {
+        self.ai_session_authority
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .snapshot_at_revision(revision)
+            .cloned()
     }
 
     pub fn ai_session_stream_info(&self) -> (String, u64, u64) {

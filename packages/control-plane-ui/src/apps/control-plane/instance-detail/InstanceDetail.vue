@@ -394,7 +394,7 @@ const emit = defineEmits<{
   openConfigSync: [direction: ConfigSyncDirection, instance: InstanceBoardItem];
   openRepositoryWorkspace: [target: RepositoryWorkspaceTabTarget];
   openWindow: [instance: InstanceBoardItem];
-  openSettings: [instanceId: string, section?: "general" | "ai" | "browser" | "models" | "apps"];
+  openSettings: [instanceId: string, section?: "general" | "ai" | "browser" | "models" | "subscriptions" | "apps"];
   openUrl: [url: string];
   runAction: [action: InstanceAction, instance: InstanceBoardItem];
   saveTemplate: [instance: InstanceBoardItem];

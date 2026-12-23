@@ -25,6 +25,7 @@ import {
   type ControlledInstanceHeartbeat,
 } from "@task-handoff/protocol/control-plane";
 import {
+  AI_SESSION_BUILTIN_PROVIDERS,
   AiSessionEventTopic,
   AiSessionEventType,
   AiSessionPatchEventSchema,
@@ -39,11 +40,13 @@ import {
   normalizeAiSessionTimelineItemDeltaEvent,
   projectAiSessionStreamEventForConsumer,
   type AiSessionSummary,
+  type AiSessionConsumerProjectionContext,
   type AiSessionStreamEvent,
   type AiSessionsSnapshot,
   type AiSessionsState,
 } from "@task-handoff/protocol/ai-sessions";
 import { AiSessionConsumerHierarchyCapabilitiesSchema, type AiSessionConsumerHierarchyCapabilities } from "@task-handoff/protocol/ai-session-provider-capabilities";
+import { AgentSubscriptionEventTopic } from "@task-handoff/protocol/agent-subscription";
 import {
   AppSessionEventTopic,
   AppSessionEventType,
@@ -481,14 +484,19 @@ export class NodeAgentInstanceEventForwarder {
     };
   }
 
-  private sendForwarded(output: WebSocket, event: EventEnvelope) {
+  private sendForwarded(
+    output: WebSocket,
+    event: EventEnvelope,
+    aiSessionProjection?: AiSessionConsumerProjectionContext,
+  ) {
     if (!this.outputAcceptsEvent(output, event)) return false;
     const authorityEvent = parseAiSessionAuthorityEvent(event);
     const projectedAuthorityEvent = authorityEvent
-      ? projectAiSessionStreamEventForConsumer(authorityEvent, this.outputHierarchy.get(output))
+      ? projectAiSessionStreamEventForConsumer(authorityEvent, this.outputHierarchy.get(output), aiSessionProjection)
       : undefined;
-    const outputEvent = projectedAuthorityEvent && projectedAuthorityEvent.payload !== event.payload
-      ? { ...event, payload: projectedAuthorityEvent.payload }
+    const outputEvent = projectedAuthorityEvent
+      && (projectedAuthorityEvent.type !== event.type || projectedAuthorityEvent.payload !== event.payload)
+      ? { ...event, type: projectedAuthorityEvent.type, payload: projectedAuthorityEvent.payload }
       : event;
     const delta = event.type === AiSessionEventType.MessageDelta
       ? AiSessionMessageDeltaEventSchema.safeParse(event.payload)
@@ -838,11 +846,11 @@ export class NodeAgentInstanceEventForwarder {
         for (const output of this.outputs) this.sendOutput(output, encoded);
         return;
       }
-      this.recordAiSessionEvent(instanceId, event);
+      const aiSessionProjection = this.recordAiSessionEvent(instanceId, event);
       this.recordAppSessionEvent(instanceId, event);
       for (const output of this.outputs) {
         if (this.outputAccepts(output, event)) {
-          this.sendForwarded(output, event);
+          this.sendForwarded(output, event, aiSessionProjection);
         }
       }
     });
@@ -871,6 +879,7 @@ export class NodeAgentInstanceEventForwarder {
         eventEnvelopeVersion: COMPACT_EVENT_ENVELOPE_VERSION,
         topics: [
           ...(needsAiSessionAuthority ? [AiSessionEventTopic] : []),
+          AgentSubscriptionEventTopic,
           "apps",
           "browser",
           "triggers",
@@ -884,7 +893,7 @@ export class NodeAgentInstanceEventForwarder {
     const messageSubscriptionRequests = subscriptions.flatMap((entry) => entry?.messageSubscriptionRequests ?? [])
       .filter((entry) => entry.instanceId === instanceId).slice(0, 1_000);
     if (legacyAll) {
-      this.sendInstanceSubscriptionFrame(socket, JSON.stringify({ v: 1, type: "subscribe", eventEnvelopeVersion: COMPACT_EVENT_ENVELOPE_VERSION, aiSessionHierarchy: { subagents: true, nextInputSuggestion: true, resourceMentions: true, browserTargetMentions: true, sideChats: true }, topics: [AiSessionEventTopic, "app.sessions", "apps", "instances", "browser", "triggers"],
+      this.sendInstanceSubscriptionFrame(socket, JSON.stringify({ v: 1, type: "subscribe", eventEnvelopeVersion: COMPACT_EVENT_ENVELOPE_VERSION, aiSessionHierarchy: { subagents: true, nextInputSuggestion: true, resourceMentions: true, browserTargetMentions: true, sideChats: true, builtinProviders: [...AI_SESSION_BUILTIN_PROVIDERS] }, topics: [AiSessionEventTopic, AgentSubscriptionEventTopic, "app.sessions", "apps", "instances", "browser", "triggers"],
         ...(messageSubscriptionRequests.length ? { aiSessionTransient: { messageDeltas: { allInstances: true }, timelineAllSessions: true, messageSubscriptionRequests } } : {}),
       }));
       return;
@@ -899,13 +908,14 @@ export class NodeAgentInstanceEventForwarder {
       v: 1,
       type: "subscribe",
       eventEnvelopeVersion: COMPACT_EVENT_ENVELOPE_VERSION,
-      aiSessionHierarchy: { subagents: true, nextInputSuggestion: true, resourceMentions: true, browserTargetMentions: true, sideChats: true },
+      aiSessionHierarchy: { subagents: true, nextInputSuggestion: true, resourceMentions: true, browserTargetMentions: true, sideChats: true, builtinProviders: [...AI_SESSION_BUILTIN_PROVIDERS] },
       topics: [
         AiSessionEventType.Snapshot,
         AiSessionEventType.Patch,
         AiSessionEventType.Removed,
         ...(messageDeltas ? [AiSessionEventType.MessageDelta] : []),
         ...(timelineAllSessions || timelineSessionIds.length ? [AiSessionEventType.TimelineItem, AiSessionEventType.TimelineItemDelta] : []),
+        AgentSubscriptionEventTopic,
         "app.sessions",
         "apps",
         "instances",
@@ -950,19 +960,28 @@ export class NodeAgentInstanceEventForwarder {
     this.retries.set(instanceId, current);
   }
 
-  private recordAiSessionEvent(instanceId: string, event: ForwardedInstanceEvent) {
+  private recordAiSessionEvent(
+    instanceId: string,
+    event: ForwardedInstanceEvent,
+  ): AiSessionConsumerProjectionContext | undefined {
     if (event.topic !== AiSessionEventTopic) {
-      return;
+      return undefined;
     }
     if (event.type === AiSessionEventType.MessageDelta || event.type === AiSessionEventType.TimelineItem || event.type === AiSessionEventType.TimelineItemDelta) {
-      return;
+      return undefined;
     }
+    let authoritySnapshot: AiSessionsSnapshot | undefined;
     const authorityEvent = parseAiSessionAuthorityEvent(event);
     if (authorityEvent) {
       const previousSessionIds = this.aiSessionProjectionByInstance.get(instanceId)?.snapshot.sessions.map((session) => session.id) ?? [];
       const applied = applyAiSessionStreamEvent(this.aiSessionProjectionByInstance.get(instanceId), authorityEvent);
       if (applied.kind === "applied" || applied.kind === "duplicate" || applied.kind === "stale") {
         this.aiSessionProjectionByInstance.set(instanceId, applied.projection);
+      }
+      if ((applied.kind === "applied" || applied.kind === "duplicate")
+        && applied.projection.streamId === authorityEvent.payload.meta.streamId
+        && applied.projection.revision === authorityEvent.payload.meta.revision) {
+        authoritySnapshot = applied.projection.snapshot;
       }
       const removed = authorityEvent.type === AiSessionEventType.Patch
         ? authorityEvent.payload.removed
@@ -1011,6 +1030,7 @@ export class NodeAgentInstanceEventForwarder {
       streamId: meta.streamId,
       revision: meta.revision,
     }, "ai-session.event.forward.message");
+    return authoritySnapshot ? { authoritySnapshot } : undefined;
   }
 
   private recordAppSessionEvent(instanceId: string, event: ForwardedInstanceEvent) {
@@ -1221,6 +1241,7 @@ function instanceEventUrl(instance: ControlledInstance) {
     url.searchParams.set("resourceMentions", "1");
     url.searchParams.set("browserTargetMentions", "1");
     url.searchParams.set("sideChats", "1");
+    url.searchParams.set("builtinProviders", AI_SESSION_BUILTIN_PROVIDERS.join(","));
     url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
     return url.toString();
   } catch {

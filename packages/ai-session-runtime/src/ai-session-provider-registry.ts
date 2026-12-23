@@ -3,11 +3,13 @@ import type { AiSessionHistoryItem, AiSessionModelSelection } from "@task-handof
 import type { AiSessionControlProvider, AiSessionController } from "./ai-session-control";
 import type { AiSessionAgentToolName } from "@task-handoff/protocol/ai-session-agent-tools";
 import type { AiSessionDiscoveryCoordinator, AiSessionDiscoveryProvider } from "./ai-session-discovery";
+import type { AgentSubscriptionAdapter } from "./agent-subscription-adapter";
 
 export type AiSessionProviderDescriptor = {
   agent: string;
   controlProvider: AiSessionControlProvider;
   discoveryProvider?: AiSessionDiscoveryProvider;
+  subscription?: AgentSubscriptionAdapter;
   ensureReady?: () => void | Promise<void>;
   resume?: (item: AiSessionHistoryItem, storyAgentTools: AiSessionAgentToolName[]) => AiSessionModelSelection | void | Promise<AiSessionModelSelection | void>;
   capability: AiSessionProviderCapability | (() => AiSessionProviderCapability);
@@ -48,6 +50,21 @@ export class AiSessionProviderRegistry {
     return typeof capability === "function" ? capability() : capability;
   }
 
+  subscription(agent: string) {
+    return this.get(agent)?.subscription;
+  }
+
+  requireSubscription(agent: string) {
+    const subscription = this.subscription(agent);
+    if (!subscription) {
+      throw Object.assign(new Error(`${agent} does not support native subscription operations.`), {
+        code: "AGENT_SUBSCRIPTION_UNSUPPORTED",
+        statusCode: 400,
+      });
+    }
+    return subscription;
+  }
+
   require(agent: string) {
     const descriptor = this.get(agent);
     if (!descriptor) {
@@ -74,5 +91,14 @@ export class AiSessionProviderRegistry {
 
   capabilities() {
     return [...this.descriptors.keys()].map((agent) => this.capability(agent)!);
+  }
+
+  async dispose() {
+    const adapters = [...this.descriptors.values()]
+      .map((descriptor) => descriptor.subscription)
+      .filter((adapter): adapter is AgentSubscriptionAdapter => Boolean(adapter));
+    for (const adapter of adapters) {
+      await adapter.dispose();
+    }
   }
 }

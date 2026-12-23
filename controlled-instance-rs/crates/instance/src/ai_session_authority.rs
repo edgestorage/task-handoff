@@ -1,5 +1,8 @@
 use chrono::{SecondsFormat, Utc};
-use controlled_instance_protocol::{AiSessionSummary, AiSessionsSnapshot, AiSessionsState};
+use controlled_instance_protocol::{
+    project_ai_session_delta_for_consumer_with_snapshots, AiSessionConsumerProjection,
+    AiSessionSummary, AiSessionsSnapshot, AiSessionsState,
+};
 use serde_json::{json, Value};
 use std::collections::{HashMap, VecDeque};
 use uuid::Uuid;
@@ -10,6 +13,7 @@ const EVENT_RETENTION_MS: i64 = 60 * 60 * 1000;
 struct RetainedAiSessionEvent {
     event_type: String,
     payload: Value,
+    snapshot: AiSessionsSnapshot,
     revision: u64,
     created_at_ms: i64,
 }
@@ -115,6 +119,14 @@ impl AiSessionAuthority {
         self.history.len()
     }
 
+    pub fn snapshot_at_revision(&self, revision: u64) -> Option<&AiSessionsSnapshot> {
+        self.history
+            .iter()
+            .rev()
+            .find(|event| event.revision == revision)
+            .map(|event| &event.snapshot)
+    }
+
     pub fn prepare(
         &mut self,
         snapshot: AiSessionsSnapshot,
@@ -133,6 +145,7 @@ impl AiSessionAuthority {
         let change = project_authority_change(self.last_snapshot.as_ref(), &snapshot)?;
         self.revision = self.revision.saturating_add(1);
         let meta = self.event_meta_at(reason, generated_at());
+        let snapshot_for_history = snapshot.clone();
         let (event_type, payload) = match change {
             AuthorityChange::Snapshot => (
                 "ai-session.snapshot",
@@ -143,8 +156,8 @@ impl AiSessionAuthority {
                 json!({ "meta": meta, "upserted": upserted, "removed": removed }),
             ),
         };
-        self.last_snapshot = Some(snapshot);
-        self.remember(event_type, &payload, now_ms());
+        self.last_snapshot = Some(snapshot_for_history.clone());
+        self.remember(event_type, &payload, snapshot_for_history, now_ms());
         Some(AiSessionAuthorityEvent {
             event_type: event_type.to_string(),
             payload,
@@ -181,8 +194,32 @@ impl AiSessionAuthority {
         meta
     }
 
+    #[cfg(test)]
     pub fn delta(&mut self, stream_id: &str, since_revision: f64) -> Value {
         self.delta_at(stream_id, since_revision, Utc::now().timestamp_millis())
+    }
+
+    pub fn delta_for_consumer(
+        &mut self,
+        stream_id: &str,
+        since_revision: f64,
+        consumer: AiSessionConsumerProjection,
+    ) -> Value {
+        let now = Utc::now().timestamp_millis();
+        self.prune_history(now);
+        let snapshots_by_revision = self
+            .history
+            .iter()
+            .filter(|event| event.revision as f64 > since_revision)
+            .map(|event| (event.revision, event.snapshot.clone()))
+            .collect();
+        let mut delta = self.delta_at(stream_id, since_revision, now);
+        project_ai_session_delta_for_consumer_with_snapshots(
+            &mut delta,
+            consumer,
+            &snapshots_by_revision,
+        );
+        delta
     }
 
     fn delta_at(&mut self, stream_id: &str, since_revision: f64, now_ms: i64) -> Value {
@@ -244,11 +281,18 @@ impl AiSessionAuthority {
         )
     }
 
-    fn remember(&mut self, event_type: &str, payload: &Value, now: i64) {
+    fn remember(
+        &mut self,
+        event_type: &str,
+        payload: &Value,
+        snapshot: AiSessionsSnapshot,
+        now: i64,
+    ) {
         self.prune_history(now);
         self.history.push_back(RetainedAiSessionEvent {
             event_type: event_type.to_string(),
             payload: payload.clone(),
+            snapshot,
             revision: self.revision,
             created_at_ms: now,
         });
@@ -412,6 +456,26 @@ mod tests {
         serde_json::from_value(value).expect("summary")
     }
 
+    fn summary_with_selection(id: &str, title: &str, selection: Value) -> AiSessionSummary {
+        let mut session = summary(id, title);
+        session.model_selection = Some(selection);
+        session
+    }
+
+    fn builtin_consumer() -> AiSessionConsumerProjection {
+        AiSessionConsumerProjection {
+            subagents: true,
+            next_input_suggestion: true,
+            resource_mentions: true,
+            browser_target_mentions: true,
+            side_chats: true,
+            builtin_providers:
+                controlled_instance_protocol::AiSessionBuiltinProviderSet::from_providers([
+                    controlled_instance_protocol::AiSessionBuiltinProvider::OpenAi,
+                ]),
+        }
+    }
+
     #[test]
     fn trace_ids_use_base36_millis_and_a_short_random_suffix() {
         let trace = event_trace_id("ais_evt");
@@ -514,6 +578,99 @@ mod tests {
         assert_eq!(delta["syncRequired"], false);
         assert_eq!(delta["events"][0]["type"], "ai-session.patch");
         assert_eq!(authority.delta("other", 1.0)["syncRequired"], true);
+    }
+
+    #[test]
+    fn retained_snapshots_project_builtin_selections_for_consumer_deltas() {
+        let builtin_selection = json!({
+            "builtinProvider": "openai",
+            "modelName": "shared-model",
+            "modelUpstreamName": "shared-upstream"
+        });
+        let mut authority =
+            AiSessionAuthority::new("ins_1", "ais_1", "2026-11-02T00:00:00.000Z".to_string());
+        authority
+            .prepare(
+                snapshot(
+                    "2026-11-02T00:00:00.000Z",
+                    vec![summary_with_selection(
+                        "ses_1",
+                        "Version 1",
+                        builtin_selection.clone(),
+                    )],
+                ),
+                "startup",
+            )
+            .expect("snapshot");
+        let version_two = summary_with_selection("ses_1", "Version 2", builtin_selection.clone());
+        let patch_two = authority
+            .prepare(
+                snapshot("2026-11-02T00:00:01.000Z", vec![version_two]),
+                "control-action",
+            )
+            .expect("patch two");
+        assert_eq!(patch_two.event_type, "ai-session.patch");
+        assert_eq!(
+            patch_two.payload["upserted"][0]["modelSelection"],
+            builtin_selection
+        );
+        assert_eq!(
+            authority
+                .snapshot_at_revision(2)
+                .expect("snapshot two")
+                .sessions[0]
+                .model_selection,
+            Some(builtin_selection.clone())
+        );
+
+        let version_three = summary_with_selection("ses_1", "Version 3", builtin_selection.clone());
+        let patch_three = authority
+            .prepare(
+                snapshot("2026-11-02T00:00:02.000Z", vec![version_three]),
+                "control-action",
+            )
+            .expect("patch three");
+        assert_eq!(patch_three.event_type, "ai-session.patch");
+        assert_eq!(patch_three.payload["meta"]["revision"], 3);
+
+        let delta = authority.delta_for_consumer("ais_1", 1.0, Default::default());
+        assert_eq!(delta["syncRequired"], false);
+        let events = delta["events"].as_array().expect("events");
+        assert_eq!(events.len(), 2);
+        assert_eq!(events[0]["type"], "ai-session.snapshot");
+        assert_eq!(events[0]["payload"]["meta"]["revision"], 2);
+        assert_eq!(
+            events[0]["payload"]["snapshot"]["sessions"][0]["title"],
+            "Version 2"
+        );
+        assert!(events[0]["payload"]["snapshot"]["sessions"][0]
+            .get("modelSelection")
+            .is_none());
+        assert_eq!(events[1]["type"], "ai-session.snapshot");
+        assert_eq!(events[1]["payload"]["meta"]["revision"], 3);
+        assert_eq!(
+            events[1]["payload"]["snapshot"]["sessions"][0]["title"],
+            "Version 3"
+        );
+        assert!(events[1]["payload"]["snapshot"]["sessions"][0]
+            .get("modelSelection")
+            .is_none());
+
+        let opted_in = authority.delta_for_consumer("ais_1", 1.0, builtin_consumer());
+        let opted_events = opted_in["events"].as_array().expect("opted events");
+        assert_eq!(opted_events[0]["type"], "ai-session.patch");
+        assert_eq!(opted_events[0]["payload"]["meta"]["revision"], 2);
+        assert_eq!(
+            opted_events[0]["payload"]["upserted"][0]["modelSelection"],
+            builtin_selection
+        );
+        assert_eq!(opted_events[1]["type"], "ai-session.patch");
+        assert_eq!(opted_events[1]["payload"]["meta"]["revision"], 3);
+        assert_eq!(
+            opted_events[1]["payload"]["upserted"][0]["modelSelection"],
+            builtin_selection
+        );
+        assert!(authority.snapshot_at_revision(4).is_none());
     }
 
     #[test]

@@ -223,7 +223,7 @@ defineEmits<{
   openBrowserTarget: [instanceId: string, targetId: string];
   openThMiniApp: [instanceId: string, appId: string];
   openRepositoryWorkspace: [target: RepositoryWorkspaceTabTarget];
-  openSettings: [instanceId: string, section?: "ai" | "apps" | "models"];
+  openSettings: [instanceId: string, section?: "ai" | "apps" | "models" | "subscriptions"];
   openLaunchMenu: [];
   runAction: [action: InstanceAction, instance: InstanceBoardItem];
   selectAiSession: [instanceId: string, sessionId: string];

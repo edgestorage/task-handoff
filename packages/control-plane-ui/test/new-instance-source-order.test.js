@@ -16,7 +16,7 @@ test("new instance offers an independent workspace before folders and repositori
 });
 
 test("new instances omit automatic agent config import controls and always disable them", () => {
-  assert.match(newInstanceModal, /config:\s*\{\s*autoImportAgentConfigs: false,\s*\}/);
+  assert.match(newInstanceModal, /config:\s*\{\s*autoImportAgentConfigs: false,[\s\S]*?\}/);
   assert.doesNotMatch(newInstanceModal, /instanceDraft\.autoImportAgentConfigs/);
   assert.doesNotMatch(runtimeStep, /autoImportAgentConfigs|autoImportConfigs/);
 });

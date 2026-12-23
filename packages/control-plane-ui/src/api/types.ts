@@ -20,6 +20,7 @@ import type {
   AiSessionPermissionMode,
   AiSessionNextInputSuggestionReasoningEffort,
   AiSessionModelSelection,
+  AiSessionEntityModelSelection,
   AiSessionLifecycle as ProtocolAiSessionLifecycle,
   AiSessionMessageAttachmentRef as ProtocolAiSessionAttachmentRef,
   AiSessionMessageDeltaEvent as ProtocolAiSessionMessageDeltaEvent,
@@ -869,7 +870,7 @@ export type ControlledInstance = {
     aiSessionMaxFileAttachmentBytes: number;
     aiSessionNextInputSuggestionEnabled: boolean;
     aiSessionNextInputSuggestionReasoningEffort: AiSessionNextInputSuggestionReasoningEffort;
-    aiSessionNextInputSuggestionModelSelection?: AiSessionModelSelection;
+    aiSessionNextInputSuggestionModelSelection?: AiSessionEntityModelSelection;
     fileAccessScope?: { mode: "unrestricted" | "instance-directory" };
   };
   workspace: {
@@ -1216,7 +1217,7 @@ export type CreateControlledInstanceInput = {
     aiSessionMaxFileAttachmentBytes?: number;
     aiSessionNextInputSuggestionEnabled?: boolean;
     aiSessionNextInputSuggestionReasoningEffort?: AiSessionNextInputSuggestionReasoningEffort;
-    aiSessionNextInputSuggestionModelSelection?: AiSessionModelSelection;
+    aiSessionNextInputSuggestionModelSelection?: AiSessionEntityModelSelection;
   };
   modelSelection?: ModelSelection;
   gitCredentialRetention?: "operation-only" | "instance-retained";
@@ -1244,7 +1245,7 @@ export type UpdateControlledInstanceInput = {
     aiSessionMaxFileAttachmentBytes?: number;
     aiSessionNextInputSuggestionEnabled?: boolean;
     aiSessionNextInputSuggestionReasoningEffort?: AiSessionNextInputSuggestionReasoningEffort;
-    aiSessionNextInputSuggestionModelSelection?: AiSessionModelSelection | null;
+    aiSessionNextInputSuggestionModelSelection?: AiSessionEntityModelSelection | null;
     fileAccessScope?: { mode: "unrestricted" | "instance-directory" };
   };
   modelSelection?: ModelSelection;

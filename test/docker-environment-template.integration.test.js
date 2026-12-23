@@ -75,11 +75,12 @@ test("real Docker commit excludes mounts and supports isolated derived environme
 
   const sourceRun = await docker([
     "run", "-d", "--name", sourceContainer, "--user", "root", "--entrypoint", "sh",
+    "-e", "HOME=/home/agent", "-e", "CODEX_HOME=/home/agent/.codex",
     "--mount", `type=volume,src=${sourceVolumes.workspace},dst=/workspace`,
     "--mount", `type=volume,src=${sourceVolumes.data},dst=/data`,
     "--mount", `type=volume,src=${sourceVolumes["agent-home"]},dst=/home/agent`,
     baseImage, "-c",
-    "printf layer-marker >/opt/environment-template-marker; printf workspace-marker >/workspace/source-marker; printf data-marker >/data/source-marker; printf home-marker >/home/agent/source-marker; sleep 300",
+    "printf layer-marker >/opt/environment-template-marker; printf workspace-marker >/workspace/source-marker; printf data-marker >/data/source-marker; printf home-marker >/home/agent/source-marker; mkdir -p /home/agent/.codex; printf invalid-auth-marker >/home/agent/.codex/auth.json; sleep 300",
   ]);
   const sourceId = sourceRun.stdout.trim();
   assert.match(sourceId, /^[a-f0-9]{64}$/);
@@ -113,7 +114,7 @@ test("real Docker commit excludes mounts and supports isolated derived environme
     "--mount", `type=volume,src=${gitVolumes.data},dst=/data`,
     "--mount", `type=volume,src=${gitVolumes["agent-home"]},dst=/home/agent`,
     imageId, "-c",
-    "test \"$(cat /opt/environment-template-marker)\" = layer-marker && test ! -e /workspace/source-marker && test ! -e /data/source-marker && test ! -e /home/agent/source-marker",
+    "test \"$(cat /opt/environment-template-marker)\" = layer-marker && test ! -e /workspace/source-marker && test ! -e /data/source-marker && test ! -e /home/agent/source-marker && test ! -e /home/agent/.codex/auth.json",
   ]);
   assert.equal((await docker(["start", "-a", gitContainer])).stdout.trim(), "");
 
@@ -131,7 +132,7 @@ test("real Docker commit excludes mounts and supports isolated derived environme
     "--mount", `type=volume,src=${localVolumes.data},dst=/data`,
     "--mount", `type=volume,src=${localVolumes["agent-home"]},dst=/home/agent`,
     imageId, "-c",
-    "test \"$(cat /opt/environment-template-marker)\" = layer-marker && test \"$(cat /workspace/local-marker)\" = local-workspace && test ! -e /workspace/source-marker && test ! -e /data/source-marker && test ! -e /home/agent/source-marker",
+    "test \"$(cat /opt/environment-template-marker)\" = layer-marker && test \"$(cat /workspace/local-marker)\" = local-workspace && test ! -e /workspace/source-marker && test ! -e /data/source-marker && test ! -e /home/agent/source-marker && test ! -e /home/agent/.codex/auth.json",
   ]);
   assert.equal((await docker(["start", "-a", localContainer])).stdout.trim(), "");
 

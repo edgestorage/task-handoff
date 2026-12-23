@@ -6,7 +6,7 @@ import {
   resolveAiSessionNextInputSuggestionReasoningEffort,
 } from "@task-handoff/protocol/ai-sessions";
 import type {
-  AiSessionModelSelection,
+  AiSessionEntityModelSelection,
   AiSessionNextInputSuggestion,
   AiSessionNextInputSuggestionReasoningEffort,
   AiSessionReasoningEffort,
@@ -294,7 +294,7 @@ type CoordinatorOptions = {
   registry: AiSessionRegistry;
   isEnabled: () => boolean;
   reasoningEffort?: () => AiSessionNextInputSuggestionReasoningEffort;
-  modelSelection?: () => AiSessionModelSelection | undefined;
+  modelSelection?: () => AiSessionEntityModelSelection | undefined;
   generate: AiSessionNextInputGenerator;
   debounceMs?: number;
   requestTimeoutMs?: number;
@@ -320,7 +320,7 @@ export class AiSessionNextInputSuggestionCoordinator {
   private readonly requestTimeoutMs: number;
   private readonly options: CoordinatorOptions;
   private reasoningEffort: AiSessionNextInputSuggestionReasoningEffort;
-  private modelSelection: AiSessionModelSelection | undefined;
+  private modelSelection: AiSessionEntityModelSelection | undefined;
 
   constructor(options: CoordinatorOptions) {
     this.options = options;
@@ -434,7 +434,7 @@ export class AiSessionNextInputSuggestionCoordinator {
     for (const session of this.options.registry.list()) this.observeBaseline(session);
   }
 
-  setModelSelection(modelSelection: AiSessionModelSelection | undefined) {
+  setModelSelection(modelSelection: AiSessionEntityModelSelection | undefined) {
     const current = this.modelSelection;
     if (current?.modelEntityId === modelSelection?.modelEntityId
       && (current && modelSelection ? aiSessionModelSelectionIdentity(current) === aiSessionModelSelectionIdentity(modelSelection) : current === modelSelection)) return;

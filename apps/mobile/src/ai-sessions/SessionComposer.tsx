@@ -9,6 +9,8 @@ import Animated, {
 } from 'react-native-reanimated';
 import { AI_SESSION_LONG_PASTE_CODE_POINT_THRESHOLD, commandTokenAt, matchingCommands, replaceCommandToken, type AiSessionCommandCandidate } from '@task-handoff/control-plane-client';
 
+import { isAiSessionBuiltinModelSelection } from '@task-handoff/protocol/ai-sessions';
+import { AiAgentIcon } from '../components/AiAgentIcon';
 import { Icon } from '../components/Icon';
 import { useMobileTheme } from '../components/theme';
 import { mobileWebType } from '../components/mobile-web-typography';
@@ -365,7 +367,10 @@ export function SessionComposer(props: SessionComposerProps) {
         <View style={styles.trailingTools}>
         {modelControlsVisible ? <ModelSettingsMenu noModelHint={noModelHint} provider={props.provider} cancelLabel={t('common.cancel')} disabled={Boolean(props.actionBusy || props.modelSelectionBusy || props.reasoningEffortBusy)} formatModelGroupSummary={(model, count) => t('sessions.modelGroupSummary', { model, count })} modelGroups={modelGroups} modelSelection={props.modelSelection} onModelChange={(selection) => props.onModelSelectionChange?.(selection)} onReasoningChange={(effort) => props.onReasoningEffortChange?.(effort)} reasoningEffort={props.reasoningEffort} reasoningEnabled={Boolean(props.reasoningEffortEnabled)} reasoningTitle={t('sessions.reasoningEffort')} title={t('sessions.model')}>
           {(onPress) => <Pressable accessibilityLabel={displayedModelName} accessibilityRole="button" disabled={props.actionBusy || props.modelSelectionBusy} onPress={onPress} style={({ pressed }) => [styles.modelButton, pressed && styles.pressed]}>
-            {props.modelSelectionBusy || props.reasoningEffortBusy ? <ActivityIndicator color={colors.textMuted} size="small" /> : <Text numberOfLines={1} style={[styles.modelText, { color: colors.textMuted }]}>{displayedModelName}</Text>}
+            {props.modelSelectionBusy || props.reasoningEffortBusy ? <ActivityIndicator color={colors.textMuted} size="small" /> : <>
+              {props.modelSelection && isAiSessionBuiltinModelSelection(props.modelSelection) ? <AiAgentIcon agent="codex" color={colors.textMuted} label={t('sessions.codexSubscription')} /> : null}
+              <Text numberOfLines={1} style={[styles.modelText, { color: colors.textMuted }]}>{displayedModelName}</Text>
+            </>}
             <Icon color={colors.textMuted} name="chevron-down" size={10} />
           </Pressable>}
         </ModelSettingsMenu> : null}

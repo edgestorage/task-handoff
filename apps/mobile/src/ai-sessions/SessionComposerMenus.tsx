@@ -1,7 +1,7 @@
 import type { ReactElement } from 'react';
 
 import type { AiSessionModelSelection, AiSessionPermissionMode, AiSessionReasoningEffort } from '@task-handoff/protocol/ai-sessions';
-import type { AiSessionModelGroup } from '@task-handoff/control-plane-client';
+import type { MobileModelGroup, MobileModelOption } from './model-selection';
 import { AnchoredSelectMenu, type AnchoredSelectOption } from '../components/AnchoredSelectMenu';
 import { FloatingMenuTrigger } from '../components/menu/FloatingMenuTrigger';
 import type { FloatingMenuBlock, FloatingMenuPage } from '../components/menu/menu-model';
@@ -67,7 +67,7 @@ type ModelSettingsMenuProps = {
   cancelLabel: string;
   disabled: boolean;
   formatModelGroupSummary: FormatModelGroupSummary;
-  modelGroups: AiSessionModelGroup[];
+  modelGroups: MobileModelGroup[];
   modelSelection?: AiSessionModelSelection;
   reasoningEffort?: AiSessionReasoningEffort;
   provider?: string;
@@ -80,7 +80,7 @@ type ModelSettingsMenuProps = {
 
 export function ModelSettingsMenu(props: ModelSettingsMenuProps) {
   const { formatModelGroupSummary, modelGroups, modelSelection, noModelHint, reasoningEffort, reasoningEnabled, reasoningTitle, onModelChange, onReasoningChange } = props;
-  const isSelected = (model: AiSessionModelGroup['models'][number]) => (modelSelection ? sameModelSelection(model, modelSelection) : false);
+  const isSelected = (model: MobileModelOption) => (modelSelection ? sameModelSelection(model, modelSelection) : false);
   const blocks: FloatingMenuBlock[] = [];
   if (noModelHint) {
     blocks.push({ item: { disabled: true, icon: 'settings-outline', key: 'no-model-hint', label: noModelHint.label, subtitle: noModelHint.description }, key: 'no-model-hint', type: 'item' });
@@ -88,10 +88,15 @@ export function ModelSettingsMenu(props: ModelSettingsMenuProps) {
   modelGroups.forEach((group, groupIndex) => {
     const selectedModel = group.models.find(isSelected);
     const common = {
+      agentIcon: 'builtinProvider' in group ? 'codex' as const : undefined,
       icon: group.models.length > 1 && selectedModel ? 'checkmark' as const : 'sparkles' as const,
       label: group.providerName,
       subtitle: modelGroupSubtitle(group, modelSelection, formatModelGroupSummary),
     };
+    if (!group.models.length) {
+      blocks.push({ item: { ...common, key: `model:${groupIndex}`, disabled: true }, key: `model:${groupIndex}`, type: 'item' });
+      return;
+    }
     if (group.models.length === 1) {
       blocks.push({ item: { ...common, key: `model:${groupIndex}:0`, onPress: () => onModelChange(modelSelectionFromOption(group.models[0])), selected: isSelected(group.models[0]) }, key: `model:${groupIndex}:0`, type: 'item' });
       return;

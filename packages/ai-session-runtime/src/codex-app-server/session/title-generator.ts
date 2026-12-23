@@ -1,4 +1,4 @@
-import type { AiSessionModelSelection, AiSessionStatus } from "@task-handoff/protocol/ai-sessions";
+import { isAiSessionEntityModelSelection, type AiSessionModelSelection, type AiSessionStatus } from "@task-handoff/protocol/ai-sessions";
 import type { CodexAppServerClientLike, CodexThreadStartOptions } from "../client/contract";
 import type { CodexAppServerEvent, CodexThread, JsonValue } from "../protocol/types";
 import {
@@ -18,6 +18,7 @@ type CodexThreadTitleGeneratorOptions = {
   currentClient: () => CodexAppServerClientLike | undefined;
   findSession: (threadId: string) => AiSessionStatus | undefined;
   applyTitle: (threadId: string, title: string) => void;
+  projectModelSelection?: (modelProvider: string, model: string) => AiSessionModelSelection | undefined;
   resolveModelSelection?: (
     selection: AiSessionModelSelection,
   ) => Pick<CodexThreadStartOptions, "model" | "modelProvider"> | undefined;
@@ -130,6 +131,7 @@ export class CodexThreadTitleGenerator {
 
   private selectedModel(thread: CodexThread, session: AiSessionStatus) {
     if (session.modelSelection) {
+      if (!isAiSessionEntityModelSelection(session.modelSelection)) return undefined;
       const resolved = this.options.resolveModelSelection?.(session.modelSelection);
       const resolvedModel = nonemptyString(resolved?.model);
       const resolvedProvider = nonemptyString(resolved?.modelProvider);
@@ -137,9 +139,18 @@ export class CodexThreadTitleGenerator {
         ? { model: resolvedModel, modelProvider: resolvedProvider }
         : undefined;
     }
-    const model = nonemptyString(thread.model);
-    const modelProvider = nonemptyString(thread.modelProvider);
-    return model && modelProvider ? { model, modelProvider } : undefined;
+    const threadModelProvider = nonemptyString(thread.modelProvider);
+    const threadModel = nonemptyString(thread.model);
+    const projected = threadModelProvider && threadModel
+      ? this.options.projectModelSelection?.(threadModelProvider, threadModel)
+      : undefined;
+    if (!projected || !isAiSessionEntityModelSelection(projected)) return undefined;
+    const resolved = this.options.resolveModelSelection?.(projected);
+    const resolvedModel = nonemptyString(resolved?.model);
+    const resolvedProvider = nonemptyString(resolved?.modelProvider);
+    return resolvedModel && resolvedProvider
+      ? { model: resolvedModel, modelProvider: resolvedProvider }
+      : undefined;
   }
 
   private isCurrent(input: {

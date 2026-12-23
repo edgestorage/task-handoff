@@ -9,6 +9,7 @@ import {
   type InstanceAppInventorySnapshot,
 } from "@task-handoff/protocol/control-plane";
 import { COMPACT_EVENT_ENVELOPE_VERSION, type EventEnvelope, type SessionStreamsHello } from "@task-handoff/protocol/events";
+import { AI_SESSION_BUILTIN_PROVIDERS } from "@task-handoff/protocol/ai-sessions";
 import { bridgeWebSockets, closeWebSocket, normalizeWebSocketCloseCode, normalizeWebSocketCloseReason, type WebSocketLike } from "@task-handoff/protocol/websocket-bridge";
 import type { ControlPlaneService } from "../application/service.ts";
 import type { NodeAgentTransport } from "./client.ts";
@@ -237,6 +238,7 @@ export class ControlPlaneNodeAgentTunnelTransport implements NodeAgentTransport 
   constructor(events?: ControlPlaneEventBus, options: {
     onStreamsHello?: (instanceId: string, hello: SessionStreamsHello) => void | Promise<void>;
     onSessionEvent?: (event: EventEnvelope) => boolean;
+    onSessionEventProjection?: (event: EventEnvelope) => import("@task-handoff/protocol/ai-sessions").AiSessionConsumerProjectionContext | undefined;
     onInstanceAppInventory?: (nodeId: string, inventory: InstanceAppInventorySnapshot) => boolean | Promise<boolean>;
     onInstanceLifecycle?: (nodeId: string, lifecycle: InstanceLifecycleSnapshot) => boolean | Promise<boolean>;
     onInstanceHeartbeat?: (nodeId: string, heartbeat: InstanceLifecycleHeartbeat) => boolean | Promise<boolean>;
@@ -258,6 +260,7 @@ export class ControlPlaneNodeAgentTunnelTransport implements NodeAgentTransport 
       events,
       onStreamsHello: options.onStreamsHello,
       onSessionEvent: options.onSessionEvent,
+      onSessionEventProjection: options.onSessionEventProjection,
       onInstanceAppInventory: options.onInstanceAppInventory,
       onInstanceLifecycle: options.onInstanceLifecycle,
       onInstanceHeartbeat: options.onInstanceHeartbeat,
@@ -335,7 +338,7 @@ export class ControlPlaneNodeAgentTunnelTransport implements NodeAgentTransport 
       current.socket.send(JSON.stringify({
         type: "control-plane.event-subscribe",
         eventEnvelopeVersion: COMPACT_EVENT_ENVELOPE_VERSION,
-        aiSessionHierarchy: { subagents: true, nextInputSuggestion: true, resourceMentions: true, browserTargetMentions: true, sideChats: true },
+        aiSessionHierarchy: { subagents: true, nextInputSuggestion: true, resourceMentions: true, browserTargetMentions: true, sideChats: true, builtinProviders: [...AI_SESSION_BUILTIN_PROVIDERS] },
         ...(subscription.metricInstanceIds === undefined ? {} : { metricInstanceIds: subscription.metricInstanceIds }),
         aiSessionTransient: {
           ...(demand.replaySince ? { replaySince: demand.replaySince } : {}),
@@ -1011,7 +1014,7 @@ export class ControlPlaneNodeEventSubscriber {
       v: 1,
       type: "subscribe",
       eventEnvelopeVersion: COMPACT_EVENT_ENVELOPE_VERSION,
-      aiSessionHierarchy: { subagents: true, nextInputSuggestion: true, resourceMentions: true, browserTargetMentions: true, sideChats: true },
+      aiSessionHierarchy: { subagents: true, nextInputSuggestion: true, resourceMentions: true, browserTargetMentions: true, sideChats: true, builtinProviders: [...AI_SESSION_BUILTIN_PROVIDERS] },
       ...(metricInstanceIds === undefined ? {} : { metricInstanceIds }),
       aiSessionTransient: {
         ...(demand.replaySince ? { replaySince: demand.replaySince } : {}),

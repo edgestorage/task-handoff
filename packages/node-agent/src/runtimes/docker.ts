@@ -16,6 +16,7 @@ import { packagedDockerBootstrapAssetsDir } from "./bootstrap-assets.ts";
 import { INSTANCE_PRIVATE_CONFIG_FILE_NAME } from "../instances/private-config-store.ts";
 import type { ExecutorContext, ExecutorStartResult, RuntimeLiveness } from "./contracts.ts";
 import { fileAccessScopeRuntimeEnvironment, thMiniAppDebugRuntimeEnvironment, thMiniAppsRuntimeEnvironment } from "./runtime-feature-environment.ts";
+import { assertDockerAgentHomeMounts, DOCKER_AGENT_HOME_PATH, DOCKER_CODEX_HOME_PATH } from "../instances/codex-builtin-provider.ts";
 
 export { defaultCommandRunner, type CommandResult, type CommandRunner } from "@task-handoff/runtime-shared/process/command-runner";
 // 共享契约定义在 ./contracts.ts；这里保留同名 re-export，调用点无需改动。
@@ -66,7 +67,7 @@ export type DockerEnvironmentTemplateImage = {
 };
 
 type DockerContainerMount = {
-  type: "volume" | "bind";
+  type: string;
   destination: string;
   name?: string;
   source?: string;
@@ -206,6 +207,53 @@ export function assertDockerConfigHasNoSecrets(
       statusCode: 409,
       code: "ENVIRONMENT_TEMPLATE_SECRET_IN_DOCKER_CONFIG",
       findings: [...findings].sort(),
+    });
+  }
+}
+
+function dockerInspectMounts(input: unknown) {
+  const root = input && typeof input === "object" && !Array.isArray(input) ? input as Record<string, unknown> : {};
+  const mounts = Array.isArray(root.Mounts) ? root.Mounts : [];
+  return mounts.flatMap((mount) => {
+    if (!mount || typeof mount !== "object" || Array.isArray(mount)) return [];
+    const record = mount as Record<string, unknown>;
+    const type = typeof record.Type === "string"
+      ? record.Type.toLowerCase()
+      : typeof record.type === "string" ? record.type.toLowerCase() : "";
+    const destination = typeof record.Destination === "string"
+      ? record.Destination
+      : typeof record.destination === "string" ? record.destination : "";
+    if (!destination) return [];
+    const name = typeof record.Name === "string" ? record.Name : typeof record.name === "string" ? record.name : undefined;
+    const source = typeof record.Source === "string" ? record.Source : typeof record.source === "string" ? record.source : undefined;
+    return [{ type, destination, ...(name ? { name } : {}), ...(source ? { source } : {}) }];
+  });
+}
+
+function assertTemplateContainerCodexHomeIsolation(input: unknown) {
+  const root = input && typeof input === "object" && !Array.isArray(input) ? input as Record<string, unknown> : {};
+  const config = root.Config && typeof root.Config === "object" && !Array.isArray(root.Config)
+    ? root.Config as Record<string, unknown>
+    : {};
+  const env = new Map<string, string>();
+  for (const item of Array.isArray(config.Env) ? config.Env : []) {
+    if (typeof item !== "string") continue;
+    const separator = item.indexOf("=");
+    if (separator === -1) env.set(item, "");
+    else env.set(item.slice(0, separator), item.slice(separator + 1));
+  }
+  if (env.get("HOME") !== DOCKER_AGENT_HOME_PATH || env.get("CODEX_HOME") !== DOCKER_CODEX_HOME_PATH) {
+    throw Object.assign(new Error("Environment templates require the fixed private HOME and CODEX_HOME paths so authentication material cannot enter the image layer."), {
+      statusCode: 409,
+      code: "ENVIRONMENT_TEMPLATE_CODEX_HOME_MOUNT_UNSAFE",
+    });
+  }
+  try {
+    assertDockerAgentHomeMounts(dockerInspectMounts(root));
+  } catch (error) {
+    throw Object.assign(new Error(error instanceof Error ? error.message : "Environment template source does not isolate the Codex home volume."), {
+      statusCode: 409,
+      code: "ENVIRONMENT_TEMPLATE_CODEX_HOME_MOUNT_UNSAFE",
     });
   }
 }
@@ -368,6 +416,7 @@ export class LocalDockerExecutor implements NodeRuntimeExecutor {
       .catch((cause) => {
         throw runtimeExecutorError("ENVIRONMENT_TEMPLATE_CONTAINER_INSPECT_FAILED", `Could not inspect Docker container ${containerName}.`, cause);
       });
+    assertTemplateContainerCodexHomeIsolation(inspected);
     assertDockerConfigHasNoSecrets(inspected, secretValues);
   }
 
@@ -496,6 +545,8 @@ export class LocalDockerExecutor implements NodeRuntimeExecutor {
     }
     const agentRunVolume = agentRunRuntimeVolumeForContext(context);
     await this.validateAgentRunRuntimeVolume(context, agentRunVolume);
+    const agentHomeVolume = persistentVolumesForContext(context).find((volume) => volume.role === "agent-home");
+    if (agentHomeVolume) assertDockerAgentHomeMounts(mounts, agentHomeVolume.name);
     // Compatibility for v0.0.32: existing containers cannot acquire a new mount.
     // Keep startup and upgrade recovery available, but reject any foreign mount at this path.
     const agentRunMount = mounts.find((item) => item.destination === agentRunVolume.mountPath);
@@ -773,7 +824,38 @@ export class LocalDockerExecutor implements NodeRuntimeExecutor {
     const volumeResults = [];
     for (const volume of persistentVolumesForContext(context)) {
       if (!input.deleteVolumes) {
-        volumeResults.push({ role: volume.role, name: volume.name, mountPath: volume.mountPath, status: "retained" as const });
+        try {
+          if (volume.role === "agent-home") {
+            const inspected = await this.inspectVolumeForDelete(volume.name);
+            if (inspected) {
+              const owned = inspected.name === volume.name
+                && inspected.labels["task-handoff.owner"] === "task-handoff"
+                && inspected.labels["task-handoff.instance-id"] === context.instance.id
+                && inspected.labels["task-handoff.volume-role"] === volume.role;
+              const legacyUnlabeled = legacyMountedVolumeNames.has(volume.name)
+                && inspected.name === volume.name
+                && Object.keys(inspected.labels).length === 0;
+              if (!owned && !legacyUnlabeled) {
+                throw Object.assign(new Error(`Managed volume ${volume.name} ownership does not match instance ${context.instance.id}.`), {
+                  code: "INSTANCE_VOLUME_IDENTITY_MISMATCH",
+                });
+              }
+              await this.clearRetainedAgentHomeCodexAuth(context, volume.name);
+            }
+          }
+          volumeResults.push({ role: volume.role, name: volume.name, mountPath: volume.mountPath, status: "retained" as const });
+        } catch (error) {
+          volumeResults.push({
+            role: volume.role,
+            name: volume.name,
+            mountPath: volume.mountPath,
+            status: "failed" as const,
+            error: {
+              code: typeof error === "object" && error && "code" in error && typeof error.code === "string" ? error.code : "INSTANCE_VOLUME_DELETE_FAILED",
+              message: error instanceof Error ? error.message : String(error),
+            },
+          });
+        }
         continue;
       }
       try {
@@ -836,6 +918,32 @@ export class LocalDockerExecutor implements NodeRuntimeExecutor {
       await this.runCommand("docker", ["volume", "rm", volume.name]);
     } catch (cause) {
       throw runtimeExecutorError("INSTANCE_VOLUME_DELETE_FAILED", `Could not delete runtime volume ${volume.name}.`, cause);
+    }
+  }
+
+  private async clearRetainedAgentHomeCodexAuth(context: ExecutorContext, volumeName: string) {
+    const imageReference = context.instance.environmentTemplateOrigin?.imageId
+      || context.image.resolvedReference
+      || context.image.requestedReference;
+    if (!imageReference) {
+      throw runtimeExecutorError("INSTANCE_CODEX_AUTH_CLEANUP_UNAVAILABLE", `Cannot clear retained Codex credentials without an instance image for volume ${volumeName}.`);
+    }
+    try {
+      await this.runCommand("docker", [
+        "run", "--rm",
+        "--user", "0:0",
+        "--network", "none",
+        "--security-opt", "no-new-privileges",
+        "--cap-drop", "ALL",
+        "--cap-add", "DAC_OVERRIDE",
+        "--mount", `type=volume,src=${volumeName},dst=${DOCKER_AGENT_HOME_PATH}`,
+        "--entrypoint", "/bin/sh",
+        imageReference,
+        "-c",
+        "if [ -L /home/agent/.codex ]; then rm -f /home/agent/.codex; elif [ -L /home/agent/.codex/auth.json ] || [ -e /home/agent/.codex/auth.json ]; then rm -f /home/agent/.codex/auth.json; fi; if [ -L /home/agent/.codex ] || [ -L /home/agent/.codex/auth.json ] || [ -e /home/agent/.codex/auth.json ]; then exit 1; fi",
+      ]);
+    } catch (cause) {
+      throw runtimeExecutorError("INSTANCE_CODEX_AUTH_CLEANUP_FAILED", `Could not clear retained Codex credentials from volume ${volumeName}.`, cause);
     }
   }
 
@@ -1105,7 +1213,7 @@ export class LocalDockerExecutor implements NodeRuntimeExecutor {
       const mounts: DockerContainerMount[] = Array.isArray(parsed.Mounts) ? parsed.Mounts.flatMap((mount): DockerContainerMount[] => {
         if (!mount || typeof mount !== "object" || Array.isArray(mount)) return [];
         const value = mount as Record<string, unknown>;
-        const type = value.Type === "volume" || value.Type === "bind" ? value.Type : undefined;
+        const type = typeof value.Type === "string" && value.Type ? value.Type : undefined;
         const destination = typeof value.Destination === "string" ? value.Destination : undefined;
         if (!type || !destination) return [];
         return [{
@@ -1388,6 +1496,8 @@ export function dockerRunArgs(context: ExecutorContext, containerName: string, o
     TASK_HANDOFF_WORKSPACE: context.project.workspacePolicy.path || "/workspace",
     TASK_HANDOFF_WORKSPACE_MODE: context.project.workspacePolicy.mode,
     TASK_HANDOFF_INSTANCE_PRIVATE_CONFIG_PATH: DOCKER_PRIVATE_CONFIG_CONTAINER_PATH,
+    HOME: DOCKER_AGENT_HOME_PATH,
+    CODEX_HOME: DOCKER_CODEX_HOME_PATH,
     ...(context.project.workspacePolicy.mode === "local-bind" ? {} : { TASK_HANDOFF_SKIP_WORKSPACE_BOOTSTRAP: "true" }),
   };
   for (const [key, value] of Object.entries(runtimeEnv)) appendDockerEnv(args, key, value);
@@ -1421,7 +1531,7 @@ export function dockerRunArgs(context: ExecutorContext, containerName: string, o
     TASK_HANDOFF_IMAGE_CAPABILITIES: context.image.capabilities.join(","),
   };
   for (const [key, value] of Object.entries(context.image.defaultEnv)) {
-    if (key in imageRuntimeMetadata) continue;
+    if (key in imageRuntimeMetadata || key === "HOME" || key === "CODEX_HOME") continue;
     appendDockerEnv(args, key, value);
   }
   for (const [key, value] of Object.entries(imageRuntimeMetadata)) appendDockerEnv(args, key, value);

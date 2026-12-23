@@ -167,7 +167,7 @@ import { useI18n } from "vue-i18n";
 import { ChevronDown, FolderCheck, X } from "@lucide/vue";
 import { defaultAiSessionModelSelection, deriveAiSessionModelGroups, type AiSessionModelOption } from "@task-handoff/control-plane-client";
 import { AI_SESSION_DEFAULT_REASONING_EFFORT } from "@task-handoff/protocol/ai-sessions";
-import type { AiSessionModelSelection, AiSessionPermissionMode, AiSessionReasoningEffort } from "@task-handoff/protocol/ai-sessions";
+import type { AiSessionEntityModelSelection, AiSessionPermissionMode, AiSessionReasoningEffort } from "@task-handoff/protocol/ai-sessions";
 import { normalizeAiSessionModelSelectionCapabilities, normalizeAiSessionReasoningEffortCapabilities } from "@task-handoff/protocol/ai-session-provider-capabilities";
 import { directoryAiSessionProviderCapability } from "@task-handoff/protocol/control-plane-directory";
 import { createNodeLocalFolder, listNodeFolderTree, useModelsQuery, useNodeLocalFoldersQuery } from "@/api/queries";
@@ -271,7 +271,7 @@ const reasoningEffortUnavailable = computed(() => Boolean(selectedInstance.value
 const modelGroups = computed(() => modelGroupsFor(draft.value.providerId));
 const modelOptions = computed(() => modelGroups.value.flatMap((group) => group.models));
 const currentModelOption = computed(() => modelOptions.value.find(matchesDraftModel));
-const draftModelSelection = computed<AiSessionModelSelection | undefined>(() => {
+const draftModelSelection = computed<AiSessionEntityModelSelection | undefined>(() => {
   const option = currentModelOption.value;
   return option
     ? { modelEntityId: option.modelEntityId, modelName: option.modelName, modelUpstreamName: option.modelUpstreamName }
@@ -361,7 +361,7 @@ function permissionLabelKey(mode: AiSessionPermissionMode) {
   return mode === "auto-review" ? "autoReview" : mode === "full-access" ? "fullAccess" : "ask";
 }
 
-function applyAgent(agentId: string, storedSelection?: AiSessionModelSelection) {
+function applyAgent(agentId: string, storedSelection?: AiSessionEntityModelSelection) {
   draft.value.providerId = agentId;
   const options = modelOptionsFor(agentId);
   const groups = modelGroupsFor(agentId);
@@ -435,7 +435,7 @@ function selectAgent(agentId: string) {
   applyAgent(agentId);
 }
 
-function selectModel(selection: AiSessionModelSelection) {
+function selectModel(selection: AiSessionEntityModelSelection) {
   draft.value.modelEntityId = selection.modelEntityId;
   draft.value.modelName = selection.modelName;
   draft.value.modelUpstreamName = selection.modelUpstreamName || "";

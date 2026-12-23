@@ -31,6 +31,7 @@ impl controlled_instance_ai_session::AiSessionControlProvider for SessionHttpPro
             reasoning_effort: None,
             hierarchy: None,
             mentions: None,
+            subscription: None,
         }
     }
 

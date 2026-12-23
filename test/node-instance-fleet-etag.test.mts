@@ -6,7 +6,12 @@ import { ControlPlaneService } from "../packages/control-plane/src/control-plane
 import { ControlPlaneNodeAgentClient } from "../packages/control-plane/src/control-plane/nodes/client.ts";
 import { ControlPlaneNodeAgentGateway } from "../packages/control-plane/src/control-plane/nodes/gateway.ts";
 import { registerInstanceManagementRoutes } from "../packages/node-agent/src/instances/routes.ts";
-import { INSTANCE_DIRECTORY_PROJECTION, INSTANCE_PROJECTION_HEADER } from "../packages/runtime-shared/src/instances/fleet-projection.ts";
+import {
+  INSTANCE_BUILTIN_PROVIDERS_ALL,
+  INSTANCE_BUILTIN_PROVIDERS_HEADER,
+  INSTANCE_DIRECTORY_PROJECTION,
+  INSTANCE_PROJECTION_HEADER,
+} from "../packages/runtime-shared/src/instances/fleet-projection.ts";
 
 const shellCapability = {
   protocolVersion: "2026-10-31",
@@ -203,8 +208,132 @@ test("directory projections omit Session detail and ignore Session-only ETag cha
   assert.deepEqual(countChange.json().data[0].aiSessions.sessions, []);
 });
 
+test("built-in provider negotiation projects instance selections and separates ETags", async (t) => {
+  const app = Fastify();
+  t.after(() => app.close());
+  const builtinSelection = {
+    builtinProvider: "openai",
+    modelName: "gpt-5",
+    modelUpstreamName: "gpt-5",
+  };
+  const entitySelection = {
+    modelEntityId: "mdl_entity",
+    modelName: "custom-model",
+    modelUpstreamName: "custom-upstream",
+  };
+  const session = (id: string, modelSelection: Record<string, unknown>) => ({
+    id,
+    agent: "codex",
+    creationSource: "app-session",
+    providerSessionId: `thread-${id}`,
+    status: "running",
+    phase: "thinking",
+    startedAt: "2026-10-24T00:00:00.000Z",
+    updatedAt: "2026-10-24T00:00:00.000Z",
+    modelSelection,
+  });
+  let instances = [instance({
+    aiSessions: {
+      runningCount: 1,
+      waitingCount: 0,
+      staleCount: 0,
+      sessions: [
+        session("session_builtin", builtinSelection),
+        session("session_entity", entitySelection),
+      ],
+      updatedAt: "2026-10-24T00:00:00.000Z",
+    },
+  })];
+  const unused = () => { throw new Error("not used"); };
+  registerInstanceManagementRoutes(app, {
+    list: () => instances,
+    create: unused,
+    retryImageProvisioning: unused,
+    retryGitProvisioning: unused,
+    update: unused,
+    register: unused,
+    heartbeat: unused,
+    sanitizeReport: (_id: string, _report: string, input: unknown) => input,
+    afterCreate: () => undefined,
+    afterImageRetry: () => undefined,
+    afterGitRetry: () => undefined,
+    afterUpdate: () => undefined,
+    afterReport: () => undefined,
+  } as Parameters<typeof registerInstanceManagementRoutes>[1]);
+
+  const legacy = await app.inject({ method: "GET", url: "/api/node-agent/instances" });
+  assert.equal(legacy.statusCode, 200);
+  assert.equal(legacy.json().data[0].aiSessions.sessions[0].modelSelection, undefined);
+  assert.deepEqual(legacy.json().data[0].aiSessions.sessions[1].modelSelection, entitySelection);
+  const vary = String(legacy.headers.vary).split(",").map((value) => value.trim().toLowerCase());
+  assert.ok(vary.includes(INSTANCE_PROJECTION_HEADER));
+  assert.ok(vary.includes(INSTANCE_BUILTIN_PROVIDERS_HEADER));
+
+  const optedHeaders = { [INSTANCE_BUILTIN_PROVIDERS_HEADER]: "openai" };
+  const optedIn = await app.inject({
+    method: "GET",
+    url: "/api/node-agent/instances",
+    headers: optedHeaders,
+  });
+  assert.equal(optedIn.statusCode, 200);
+  assert.deepEqual(optedIn.json().data[0].aiSessions.sessions[0].modelSelection, builtinSelection);
+  assert.notEqual(optedIn.headers.etag, legacy.headers.etag);
+
+  const legacyUnchanged = await app.inject({
+    method: "GET",
+    url: "/api/node-agent/instances",
+    headers: { "if-none-match": legacy.headers.etag },
+  });
+  assert.equal(legacyUnchanged.statusCode, 304);
+  const crossProtocolValidator = await app.inject({
+    method: "GET",
+    url: "/api/node-agent/instances",
+    headers: { ...optedHeaders, "if-none-match": legacy.headers.etag },
+  });
+  assert.equal(crossProtocolValidator.statusCode, 200);
+
+  instances = [instance({
+    aiSessions: {
+      runningCount: 1,
+      waitingCount: 0,
+      staleCount: 0,
+      sessions: [
+        session("session_builtin", { ...builtinSelection, modelName: "gpt-5.1" }),
+        session("session_entity", entitySelection),
+      ],
+      updatedAt: "2026-10-24T00:00:05.000Z",
+    },
+  })];
+  const legacyStillUnchanged = await app.inject({
+    method: "GET",
+    url: "/api/node-agent/instances",
+    headers: { "if-none-match": legacy.headers.etag },
+  });
+  assert.equal(legacyStillUnchanged.statusCode, 304);
+  const optedChanged = await app.inject({
+    method: "GET",
+    url: "/api/node-agent/instances",
+    headers: { ...optedHeaders, "if-none-match": optedIn.headers.etag },
+  });
+  assert.equal(optedChanged.statusCode, 200);
+  assert.notEqual(optedChanged.headers.etag, optedIn.headers.etag);
+  assert.equal(
+    optedChanged.json().data[0].aiSessions.sessions[0].modelSelection.modelName,
+    "gpt-5.1",
+  );
+
+  const unsupported = await app.inject({
+    method: "GET",
+    url: "/api/node-agent/instances",
+    headers: { [INSTANCE_BUILTIN_PROVIDERS_HEADER]: "future-provider" },
+  });
+  assert.equal(unsupported.statusCode, 200);
+  assert.equal(unsupported.json().data[0].aiSessions.sessions[0].modelSelection, undefined);
+  assert.equal(unsupported.headers.etag, legacy.headers.etag);
+});
+
 test("Session bootstrap requests full summaries while the instance directory stays compact", async () => {
-  const requests: Array<string | null> = [];
+  const requests: Array<{ projection: string | null; builtinProviders: string | null }> = [];
   const session = {
     id: "session_bootstrap",
     agent: "codex",
@@ -229,8 +358,12 @@ test("Session bootstrap requests full summaries while the instance directory sta
   const client = new ControlPlaneNodeAgentClient({
     request: async (_node, route, init) => {
       assert.equal(route, "/instances");
-      const projection = new Headers(init.headers).get(INSTANCE_PROJECTION_HEADER);
-      requests.push(projection);
+      const headers = new Headers(init.headers);
+      const projection = headers.get(INSTANCE_PROJECTION_HEADER);
+      requests.push({
+        projection,
+        builtinProviders: headers.get(INSTANCE_BUILTIN_PROVIDERS_HEADER),
+      });
       return new Response(JSON.stringify({ data: [projection === INSTANCE_DIRECTORY_PROJECTION ? directoryInstance : fullInstance] }), {
         status: 200,
         headers: { "content-type": "application/json", etag: `"${projection || "full"}"` },
@@ -256,7 +389,10 @@ test("Session bootstrap requests full summaries while the instance directory sta
   const directory = await service.listControlledInstances();
   const bootstrap = await service.bootstrapAiSessionsFromInstances();
 
-  assert.deepEqual(requests, [INSTANCE_DIRECTORY_PROJECTION, null]);
+  assert.deepEqual(requests, [
+    { projection: INSTANCE_DIRECTORY_PROJECTION, builtinProviders: null },
+    { projection: null, builtinProviders: INSTANCE_BUILTIN_PROVIDERS_ALL },
+  ]);
   assert.deepEqual(directory[0].aiSessions.sessions, []);
   assert.equal(bootstrap.instances[0].aiSessions.sessions[0].title, "Full Session title");
 });

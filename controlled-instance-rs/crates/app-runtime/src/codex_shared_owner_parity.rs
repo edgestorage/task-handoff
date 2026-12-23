@@ -298,6 +298,41 @@ async fn c03_replacement_survives_old_exit() {
     compare("C03").await;
 }
 #[tokio::test]
+async fn preserve_active_private_environment_keeps_the_shared_codex_owner() {
+    let harness = Harness::new("ready", "one");
+    let first = harness.acquire("consumer-a").await.unwrap();
+    let pid = first["pid"].as_u64().unwrap() as u32;
+    let launches_before = harness.records().len();
+    harness
+        .runtime
+        .set_shared_resource_private_environment_preserve_active(
+            "codex",
+            BTreeMap::from([
+                (
+                    "OWNER_PARITY_ROOT".to_string(),
+                    harness.root.path().display().to_string(),
+                ),
+                ("OWNER_PARITY_MODE".to_string(), "ready".to_string()),
+                ("OWNER_PARITY_MARKER".to_string(), "two".to_string()),
+            ]),
+        );
+    assert!(alive(pid));
+    assert_eq!(harness.records().len(), launches_before);
+    let second = harness.acquire("consumer-b").await.unwrap();
+    assert_eq!(second["pid"], first["pid"]);
+    assert_eq!(harness.records().len(), launches_before);
+    assert_eq!(harness.greeting().await, "one");
+
+    harness.runtime.stop_shared_codex();
+    harness.stopped().await;
+    let restarted = harness.acquire("consumer-c").await.unwrap();
+    assert_ne!(restarted["pid"], first["pid"]);
+    assert_eq!(harness.greeting().await, "two");
+    harness.runtime.release_shared_codex("consumer-c");
+    harness.stopped().await;
+}
+
+#[tokio::test]
 async fn c04_cancel_pending_start_reaps_group_and_artifacts() {
     let harness = Harness::new("cancel", "one");
     let runtime = harness.runtime.clone();

@@ -98,6 +98,30 @@ const MAINTENANCE_INTERVAL: std::time::Duration = std::time::Duration::from_secs
 const SHARED_OPENCODE_CONSUMER: &str = "__shared_opencode_server__";
 const SHARED_CODEX_CONSUMER: &str = "__shared_codex_app_server__";
 pub const SHARED_CODEX_APP_SESSION_ID: &str = "__shared_codex_app_server__";
+pub const CODEX_BUILTIN_PROVIDER_ENV: &str = "TASK_HANDOFF_CODEX_BUILTIN_PROVIDER_ENABLED";
+const CODEX_BUILTIN_PROVIDER_ISOLATED_ENV: [&str; 21] = [
+    CODEX_BUILTIN_PROVIDER_ENV,
+    "OPENAI_API_KEY",
+    "OPENAI_BASE_URL",
+    "OPENAI_ORGANIZATION",
+    "OPENAI_PROJECT",
+    "CODEX_API_KEY",
+    "CODEX_ACCESS_TOKEN",
+    "CODEX_APP_SERVER_CHATGPT_BASE_URL",
+    "CODEX_REFRESH_TOKEN_URL_OVERRIDE",
+    "CODEX_REVOKE_TOKEN_URL_OVERRIDE",
+    "CODEX_APP_SERVER_LOGIN_CLIENT_ID",
+    "CODEX_APP_SERVER_LOGIN_ISSUER",
+    "CODEX_APP_SERVER_DEV_OPEN_APP_URL",
+    "CODEX_AUTHAPI_BASE_URL",
+    "CODEX_AGENT_IDENTITY_AUTHAPI_BASE_URL",
+    "CODEX_AGENT_IDENTITY_JWKS_BASE_URL",
+    "OPENAI_FEDERATION_RULE_ID",
+    "OPENAI_IDENTITY_TOKEN_FILE",
+    "OPENAI_WORKLOAD_IDENTITY_CONTEXT",
+    "TASK_HANDOFF_CODEX_BASE_URL",
+    "TASK_HANDOFF_CODEX_MODEL",
+];
 static TTY_ATTACHMENT_SEQUENCE: AtomicU64 = AtomicU64::new(1);
 
 fn command_options(cwd: &Path, env: &BTreeMap<String, String>) -> CommandInvocationOptions {
@@ -129,6 +153,33 @@ fn merge_app_environment(
         env.insert("TERM".to_string(), "xterm-256color".to_string());
     }
     env
+}
+
+fn codex_builtin_provider_enabled(private_environment: Option<&BTreeMap<String, String>>) -> bool {
+    private_environment
+        .and_then(|environment| environment.get(CODEX_BUILTIN_PROVIDER_ENV))
+        .is_some_and(|value| matches!(value.trim().to_ascii_lowercase().as_str(), "1" | "true"))
+}
+
+fn isolate_codex_builtin_provider_environment(environment: &mut BTreeMap<String, String>) {
+    for name in CODEX_BUILTIN_PROVIDER_ISOLATED_ENV {
+        environment.remove(name);
+    }
+}
+
+fn codex_app_server_args(
+    environment: &BTreeMap<String, String>,
+    builtin_enabled: bool,
+    listen_args: Vec<String>,
+) -> Vec<String> {
+    let mut args = story_mcp_args(environment);
+    if builtin_enabled {
+        args.push("-c".to_string());
+        args.push("model_provider='openai'".to_string());
+    }
+    args.push("app-server".to_string());
+    args.extend(listen_args);
+    args
 }
 
 async fn stop_process_groups_with_escalation(pids: Vec<u32>) -> Vec<u32> {
@@ -954,6 +1005,23 @@ impl AppRuntime {
         resource: &str,
         environment: BTreeMap<String, String>,
     ) {
+        self.set_shared_resource_private_environment_inner(resource, environment, false);
+    }
+
+    pub fn set_shared_resource_private_environment_preserve_active(
+        &self,
+        resource: &str,
+        environment: BTreeMap<String, String>,
+    ) {
+        self.set_shared_resource_private_environment_inner(resource, environment, true);
+    }
+
+    fn set_shared_resource_private_environment_inner(
+        &self,
+        resource: &str,
+        environment: BTreeMap<String, String>,
+        preserve_active: bool,
+    ) {
         let mut environments = self
             .inner
             .shared_resource_private_environment
@@ -964,6 +1032,9 @@ impl AppRuntime {
         }
         environments.insert(resource.to_string(), environment);
         drop(environments);
+        if preserve_active {
+            return;
+        }
         if resource == "opencode" {
             self.stop_shared_opencode();
         } else if resource == "codex" {
@@ -1220,15 +1291,19 @@ impl AppRuntime {
                 environment
             }
         };
-        if let Some(private) = self
+        let private_environment = self
             .inner
             .shared_resource_private_environment
             .read()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .get("codex")
-            .cloned()
-        {
+            .cloned();
+        let builtin_enabled = codex_builtin_provider_enabled(private_environment.as_ref());
+        if let Some(private) = private_environment {
             environment.extend(private);
+        }
+        if builtin_enabled {
+            isolate_codex_builtin_provider_environment(&mut environment);
         }
         let executable = if command == catalog_command {
             entry
@@ -1267,9 +1342,7 @@ impl AppRuntime {
         } else {
             listen_plan(transport, &runtime_dir, || self.allocate_web_port())?
         };
-        let mut args = story_mcp_args(&environment);
-        args.push("app-server".to_string());
-        args.extend(plan.listen_args.clone());
+        let args = codex_app_server_args(&environment, builtin_enabled, plan.listen_args.clone());
         let mut pending = PendingCodexAppServer {
             child: None,
             pid: None,
@@ -6901,6 +6974,44 @@ mod tests {
         assert_eq!(decode_utf8_stream(&mut pending, &[0xe4, 0xb8]), "");
         assert_eq!(decode_utf8_stream(&mut pending, &[0xad]), "中");
         assert_eq!(decode_utf8_stream(&mut pending, b"ok"), "ok");
+    }
+
+    #[test]
+    fn codex_builtin_provider_uses_only_the_private_resource_switch() {
+        let private_environment =
+            BTreeMap::from([(CODEX_BUILTIN_PROVIDER_ENV.to_string(), "1".to_string())]);
+        assert!(codex_builtin_provider_enabled(Some(&private_environment)));
+        assert!(!codex_builtin_provider_enabled(None));
+
+        let mut launch_environment = BTreeMap::from([
+            (CODEX_BUILTIN_PROVIDER_ENV.to_string(), "1".to_string()),
+            ("OPENAI_API_KEY".to_string(), "ambient-key".to_string()),
+            (
+                "TASK_HANDOFF_CODEX_PROVIDER_MDL_PRIMARY_API_KEY".to_string(),
+                "custom-key".to_string(),
+            ),
+        ]);
+        isolate_codex_builtin_provider_environment(&mut launch_environment);
+        assert_eq!(
+            launch_environment,
+            BTreeMap::from([(
+                "TASK_HANDOFF_CODEX_PROVIDER_MDL_PRIMARY_API_KEY".to_string(),
+                "custom-key".to_string(),
+            )])
+        );
+    }
+
+    #[test]
+    fn codex_app_server_args_force_the_builtin_provider_only_when_enabled() {
+        let environment = BTreeMap::new();
+        assert_eq!(
+            codex_app_server_args(&environment, true, vec!["--listen".to_string()]),
+            vec!["-c", "model_provider='openai'", "app-server", "--listen"]
+        );
+        assert_eq!(
+            codex_app_server_args(&environment, false, vec!["--listen".to_string()]),
+            vec!["app-server", "--listen"]
+        );
     }
 
     #[cfg(unix)]

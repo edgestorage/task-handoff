@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { aiSessionModelSelectionAllowed, aiSessionProviderSelectionAllowed, defaultAiSessionModelSelection, deriveAiSessionModelGroups } from "../src/ai-session-model-catalog.ts";
+import { aiSessionModelSelectionAllowed, aiSessionProviderSelectionAllowed, defaultAiSessionBuiltinModelSelection, defaultAiSessionModelSelection, deriveAiSessionBuiltinModelGroup, deriveAiSessionModelGroups, resolveAiSessionModelSelection } from "../src/ai-session-model-catalog.ts";
 
 const entities = [
   { id: "one", name: "One", model: "fallback", enabled: true, order: 1, protocols: ["openai-responses"], modelNames: [{ name: "large", order: 2 }, { name: "small", order: 1 }], locations: [{ type: "control-plane" as const, enabled: true }] },
@@ -11,6 +11,21 @@ test("derives create choices in assignment and model-name order", () => {
   const groups = deriveAiSessionModelGroups({ entities, assignment: { modelEntityIds: ["two", "one"] }, agent: "codex", nodeId: "node-1", mode: "create", capability: { selectModelAtCreate: true, selectProviderAtCreate: true } });
   assert.deepEqual(groups.map((group) => [group.modelEntityId, group.models.map((model) => model.modelName)]), [["two", ["same"]], ["one", ["small", "large"]]]);
   assert.deepEqual(defaultAiSessionModelSelection(groups), { modelEntityId: "two", modelName: "same", modelUpstreamName: "same" });
+});
+
+test("a chosen Codex model survives entity refresh and late catalog delivery until it is actually removed", () => {
+  const groups = deriveAiSessionModelGroups({ entities, assignment: { modelEntityIds: ["two", "one"] }, agent: "codex", nodeId: "node-1", mode: "create", capability: { selectModelAtCreate: true, selectProviderAtCreate: true } });
+  const selection = { builtinProvider: "openai" as const, modelName: "same", modelUpstreamName: "same" };
+  const builtin = deriveAiSessionBuiltinModelGroup({
+    agent: "codex", mode: "create", capability: { selectModelAtCreate: true, builtinProviders: ["openai"] },
+    models: [{ modelName: "First", modelUpstreamName: "first", isDefault: true }, { modelName: "Renamed", modelUpstreamName: "same" }],
+  });
+  assert.equal(resolveAiSessionModelSelection(selection, groups, undefined, true), selection);
+  assert.equal(resolveAiSessionModelSelection(selection, groups, builtin, false), selection);
+  assert.equal(resolveAiSessionModelSelection(selection, [...groups].reverse(), builtin, false), selection);
+  assert.equal(resolveAiSessionModelSelection(selection, [], builtin, false), selection);
+  assert.deepEqual(resolveAiSessionModelSelection(selection, groups, undefined, false), defaultAiSessionModelSelection(groups));
+  assert.deepEqual(resolveAiSessionModelSelection(undefined, [], builtin, false), defaultAiSessionBuiltinModelSelection(builtin));
 });
 
 test("restricts existing Codex choices to the current provider", () => {
@@ -92,4 +107,23 @@ test("an instance that only supports create-time selection derives no in-session
   const capability = { selectModelAtCreate: true, selectProviderAtCreate: true };
   const groups = deriveAiSessionModelGroups({ entities, assignment: { modelEntityIds: ["one"] }, agent: "codex", nodeId: "node-1", mode: "existing", currentSelection: { modelEntityId: "one", modelName: "small" }, capability });
   assert.deepEqual(groups, []);
+});
+
+test("derives the Codex built-in group only from an advertised source", () => {
+  const models = [
+    { modelName: "GPT-5 Mini", modelUpstreamName: "gpt-5-mini", isDefault: false, visible: true },
+    { modelName: "GPT-5", modelUpstreamName: "gpt-5", isDefault: true, visible: true },
+    { modelName: "Hidden", modelUpstreamName: "hidden", isDefault: false, visible: false },
+  ];
+  const capability = { selectModelAtCreate: true, builtinProviders: ["openai" as const] };
+  const group = deriveAiSessionBuiltinModelGroup({ agent: "codex", models, mode: "create", capability });
+  assert.deepEqual(group?.models.map((model) => model.modelUpstreamName), ["gpt-5", "gpt-5-mini"]);
+  assert.deepEqual(defaultAiSessionBuiltinModelSelection(group), {
+    builtinProvider: "openai",
+    modelName: "GPT-5",
+    modelUpstreamName: "gpt-5",
+  });
+  assert.equal(deriveAiSessionBuiltinModelGroup({ agent: "codex", models, mode: "create", capability: { selectModelAtCreate: true } }), undefined);
+  assert.equal(deriveAiSessionBuiltinModelGroup({ agent: "opencode", models, mode: "create", capability }), undefined);
+  assert.equal(deriveAiSessionBuiltinModelGroup({ agent: "codex", models, mode: "existing", capability }), undefined);
 });

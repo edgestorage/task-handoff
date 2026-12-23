@@ -250,6 +250,7 @@ test("Docker entrypoints project managed Codex settings before dropping privileg
   const decoder = fs.readFileSync(path.join(__dirname, "../docker/private-config.mjs"), "utf8");
   assert.match(source, /js-runtime\.sh" "\$\{script_dir\}\/private-config\.mjs"/);
   assert.match(decoder, /TASK_HANDOFF_PRIVATE_CODEX_SETTINGS_JSON = JSON\.stringify\(value\.codexSettings\)/);
+  assert.match(decoder, /TASK_HANDOFF_PRIVATE_CODEX_BUILTIN_PROVIDER_ENABLED = "1"/);
   // The container reads the private config from the directory mount, the
   // explicit env override, or the retired single-file mount that containers
   // created by older node agents still bind.
@@ -1141,4 +1142,34 @@ test("docker configuration security check reports fields without exposing values
       && !error.message.includes("historical-secret"),
   );
   assert.doesNotThrow(() => assertDockerConfigHasNoSecrets({ Config: { Env: ["TASK_HANDOFF_INSTANCE_ID=inst_one"], Labels: {} } }, ["secret"]));
+});
+
+test("environment template container security requires the isolated Codex home volume", async () => {
+  const inspected = (overrides = {}) => ({
+    Config: {
+      Env: ["HOME=/home/agent", "CODEX_HOME=/home/agent/.codex", "TASK_HANDOFF_INSTANCE_ID=inst_one"],
+      Labels: {},
+    },
+    Mounts: [{ Type: "volume", Name: "instance-agent-home", Destination: "/home/agent" }],
+    ...overrides,
+  });
+  const executorFor = (value) => new LocalDockerExecutor(async () => ({ stdout: JSON.stringify(value), stderr: "" }));
+
+  await executorFor(inspected()).inspectContainerConfigSecurity("task-handoff-inst_one", []);
+  await assert.rejects(
+    executorFor(inspected({ Mounts: [] })).inspectContainerConfigSecurity("task-handoff-inst_one", []),
+    (error) => error.code === "ENVIRONMENT_TEMPLATE_CODEX_HOME_MOUNT_UNSAFE",
+  );
+  await assert.rejects(
+    executorFor(inspected({ Mounts: [
+      { Type: "volume", Name: "instance-agent-home", Destination: "/home/agent" },
+      { Type: "volume", Name: "codex-override", Destination: "/home/agent/.codex" },
+    ] })).inspectContainerConfigSecurity("task-handoff-inst_one", []),
+    (error) => error.code === "ENVIRONMENT_TEMPLATE_CODEX_HOME_MOUNT_UNSAFE",
+  );
+  await assert.rejects(
+    executorFor(inspected({ Config: { Env: ["HOME=/root", "CODEX_HOME=/root/.codex"], Labels: {} } }))
+      .inspectContainerConfigSecurity("task-handoff-inst_one", []),
+    (error) => error.code === "ENVIRONMENT_TEMPLATE_CODEX_HOME_MOUNT_UNSAFE",
+  );
 });

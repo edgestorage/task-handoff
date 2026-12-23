@@ -1,4 +1,4 @@
-import type { AiSessionModelSelection } from "@task-handoff/protocol/ai-sessions";
+import { isAiSessionEntityModelSelection, sameAiSessionModelSelection, type AiSessionBuiltinModelSelection, type AiSessionEntityModelSelection, type AiSessionModelSelection } from "@task-handoff/protocol/ai-sessions";
 import type { AiSessionModelSelectionCapabilities } from "@task-handoff/protocol/ai-session-provider-capabilities";
 
 export type AiSessionCatalogAgent = "codex" | "claude" | "opencode" | string;
@@ -22,7 +22,7 @@ export type AiSessionCatalogAssignment = {
   opencodeModelHash?: string | null;
 };
 
-export type AiSessionModelOption = AiSessionModelSelection & {
+export type AiSessionModelOption = AiSessionEntityModelSelection & {
   providerName: string;
 };
 
@@ -88,9 +88,12 @@ export function deriveAiSessionModelGroups(input: {
   const providerSelectionAllowed = aiSessionProviderSelectionAllowed(capability, input.mode);
   const modelSelectionAllowed = aiSessionModelSelectionAllowed(capability, input.mode);
   if (!modelSelectionAllowed) return [];
+  const currentEntityId = input.currentSelection && isAiSessionEntityModelSelection(input.currentSelection)
+    ? input.currentSelection.modelEntityId
+    : undefined;
 
   return ids.flatMap((id) => {
-    if (!providerSelectionAllowed && input.currentSelection?.modelEntityId !== id) return [];
+    if (!providerSelectionAllowed && currentEntityId !== id) return [];
     const entity = entityById.get(id);
     if (!entity || !entityAvailable(entity, input.nodeId) || !entitySupportsAgent(entity, input.agent)) return [];
     const names = [...(entity.modelNames?.length ? entity.modelNames : [{ name: entity.model, order: 0 }])]
@@ -112,7 +115,7 @@ export function deriveAiSessionModelGroups(input: {
   });
 }
 
-export function defaultAiSessionModelSelection(groups: AiSessionModelGroup[]): AiSessionModelSelection | undefined {
+export function defaultAiSessionModelSelection(groups: AiSessionModelGroup[]): AiSessionEntityModelSelection | undefined {
   const first = groups[0]?.models[0];
   return first
     ? { modelEntityId: first.modelEntityId, modelName: first.modelName, modelUpstreamName: first.modelUpstreamName }
@@ -130,4 +133,77 @@ function entitySupportsAgent(entity: AiSessionCatalogModelEntity, agent: string)
   if (entity.protocols?.length) return protocols.some((protocol) => entity.protocols!.includes(protocol));
   // Compatibility for v0.0.23 model records: app was the only compatibility marker.
   return entity.app === agent;
+}
+
+export type AiSessionBuiltinCatalogModel = {
+  modelName: string;
+  modelUpstreamName: string;
+  isDefault?: boolean;
+  visible?: boolean;
+};
+
+export type AiSessionBuiltinModelOption = AiSessionBuiltinModelSelection & {
+  providerName: string;
+  isDefault: boolean;
+};
+
+export type AiSessionBuiltinModelGroup = {
+  builtinProvider: "openai";
+  providerName: string;
+  models: AiSessionBuiltinModelOption[];
+};
+
+/**
+ * Build the built-in Codex group from the instance's authoritative native
+ * catalog. It is only available for Codex, only when the negotiated capability
+ * advertises the source, and never replaces custom entity groups.
+ */
+export function deriveAiSessionBuiltinModelGroup(input: {
+  agent: AiSessionCatalogAgent;
+  models: readonly AiSessionBuiltinCatalogModel[];
+  mode: "create" | "existing" | "resume";
+  providerName?: string;
+  capability?: Partial<AiSessionModelSelectionCapabilities>;
+  currentSelection?: AiSessionModelSelection;
+}): AiSessionBuiltinModelGroup | undefined {
+  if (input.agent !== "codex") return undefined;
+  const capability = input.capability || {};
+  if (!capability.builtinProviders?.includes("openai")) return undefined;
+  if (!aiSessionModelSelectionAllowed(capability, input.mode)) return undefined;
+  const models = input.models
+    .filter((model) => model.visible !== false && model.modelUpstreamName.trim().length > 0)
+    .map((model) => ({
+      builtinProvider: "openai" as const,
+      modelName: model.modelName.trim() || model.modelUpstreamName,
+      modelUpstreamName: model.modelUpstreamName,
+      providerName: input.providerName || "Codex",
+      isDefault: model.isDefault === true,
+    }))
+    .sort((left, right) => Number(right.isDefault) - Number(left.isDefault) || left.modelName.localeCompare(right.modelName));
+  if (!models.length) return undefined;
+  return { builtinProvider: "openai", providerName: input.providerName || "Codex", models };
+}
+
+export function defaultAiSessionBuiltinModelSelection(
+  group: AiSessionBuiltinModelGroup | undefined,
+): AiSessionBuiltinModelSelection | undefined {
+  const first = group?.models[0];
+  return first
+    ? { builtinProvider: first.builtinProvider, modelName: first.modelName, modelUpstreamName: first.modelUpstreamName }
+    : undefined;
+}
+
+export function resolveAiSessionModelSelection(
+  current: AiSessionModelSelection | undefined,
+  groups: AiSessionModelGroup[],
+  builtin: AiSessionBuiltinModelGroup | undefined,
+  builtinLoading: boolean,
+): AiSessionModelSelection | undefined {
+  if (current) {
+    const matches = (model: AiSessionModelSelection) => sameAiSessionModelSelection(model, current);
+    if (isAiSessionEntityModelSelection(current)
+      ? groups.some((group) => group.models.some(matches))
+      : builtinLoading || builtin?.models.some(matches)) return current;
+  }
+  return defaultAiSessionModelSelection(groups) ?? defaultAiSessionBuiltinModelSelection(builtin);
 }

@@ -1439,7 +1439,7 @@ import { createWebInstanceWindowCoordinator } from "./instance-detail/instanceWi
 import { identityKeyForView, instanceIdForIdentityKey, instanceIdentityKey, parseSimpleWindowIdentityKey, simpleWindowPath, type SimpleWindowIdentityKey, type WorkbenchView } from "./simple-window/simpleWindowIdentity";
 import SimpleWindowTitlebar from "./simple-window/SimpleWindowTitlebar.vue";
 import { canUseNativeProjectFolderPicker } from "./nodePath";
-import { canUseDesktopThMiniAppDebug, listDesktopBrowserTabs, onDesktopBrowserGuestPointerDown, onDesktopWorkbenchSearchOpen, openDesktopExternalUrl } from "../../lib/desktopBridge";
+import { canUseDesktopBrowserContext, canUseDesktopThMiniAppDebug, listDesktopBrowserTabs, onDesktopBrowserGuestPointerDown, onDesktopWorkbenchSearchOpen, openDesktopExternalUrl } from "../../lib/desktopBridge";
 import { dismissHostFloatingLayersForBrowserGuest } from "../../lib/browserGuestDismissal";
 import WorkbenchLayoutContextMenu from "./shared/WorkbenchLayoutContextMenu.vue";
 import { closeAiSessionBatch } from "./closeAiSessionBatch";
@@ -1810,7 +1810,7 @@ const configSyncDialogOpen = computed({
   },
 });
 const instanceSettingsId = ref("");
-const instanceSettingsSection = ref<"general" | "ai" | "browser" | "codex" | "models" | "git-credentials" | "remote-desktop" | "apps" | "th-mini-apps">("general");
+const instanceSettingsSection = ref<"general" | "ai" | "browser" | "codex" | "models" | "subscriptions" | "git-credentials" | "remote-desktop" | "apps" | "th-mini-apps">("general");
 const instanceSettingsOpen = computed({
   get: () => Boolean(instanceSettingsId.value),
   set: (open: boolean) => {
@@ -4110,7 +4110,7 @@ async function runInstanceAppUpdateCheck(instanceId: string, appId: string) {
   instanceAppManagement.applyUpdateCheck(instanceId, response.check);
 }
 
-function openInstanceSettings(instanceId: string, section: "general" | "ai" | "browser" | "codex" | "models" | "git-credentials" | "remote-desktop" | "apps" | "th-mini-apps" = "general") {
+function openInstanceSettings(instanceId: string, section: "general" | "ai" | "browser" | "codex" | "models" | "subscriptions" | "git-credentials" | "remote-desktop" | "apps" | "th-mini-apps" = "general") {
   if (!boardInstancesWithAppSessions.value.some((instance) => instance.id === instanceId)) return;
   instanceSettingsSection.value = section;
   instanceSettingsId.value = instanceId;
@@ -4512,6 +4512,24 @@ watch(sessionRemoteDesktopLinks, (next, previous) => {
 });
 onMounted(() => window.addEventListener(CLOSE_SESSION_REMOTE_DESKTOP_EVENT, closeStoryRemoteDesktop));
 onBeforeUnmount(() => window.removeEventListener(CLOSE_SESSION_REMOTE_DESKTOP_EVENT, closeStoryRemoteDesktop));
+
+async function openInstanceSubscriptionBrowser(detail: { instanceId?: string; url?: string }) {
+  if (!canUseDesktopBrowserContext()) return;
+  const instanceId = detail.instanceId;
+  const url = detail.url?.trim();
+  if (!instanceId || !url) return;
+  if (settingsMode.value) closeSettings();
+  instanceSettingsOpen.value = false;
+  const switched = await openInstanceViewFor(instanceId);
+  if (switched) openBrowserTab(instanceId, url);
+}
+
+function handleInstanceSubscriptionBrowser(event: Event) {
+  void openInstanceSubscriptionBrowser((event as CustomEvent<{ instanceId?: string; url?: string }>).detail || {});
+}
+
+onMounted(() => window.addEventListener("task-handoff:open-instance-browser", handleInstanceSubscriptionBrowser));
+onBeforeUnmount(() => window.removeEventListener("task-handoff:open-instance-browser", handleInstanceSubscriptionBrowser));
 
 function openStoryEmbeddedBrowser(instanceId: string, url?: string) {
   if (!storyResourceTargetAiSessionId.value || storyResourceTargetInstanceId.value !== instanceId) return;

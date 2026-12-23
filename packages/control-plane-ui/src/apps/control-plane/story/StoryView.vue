@@ -775,7 +775,7 @@ const emit = defineEmits<{
   "open-session": [instance: InstanceWithAiSessions, session: AiSessionSummary | undefined];
   "select-ai-session": [instanceId: string, sessionId: string];
   "open-repository-workspace": [target: RepositoryWorkspaceTabTarget & { instanceId: string }];
-  "open-settings": [instanceId: string, section?: "ai" | "apps" | "models"];
+  "open-settings": [instanceId: string, section?: "ai" | "apps" | "models" | "subscriptions"];
   "run-action": [story: Story, action: StoryAction, onCreated: (instanceId: string, sessionId: string) => void];
 }>();
 provide(storyBrowserRequestKey, (instanceId, url) => emit("open-browser", instanceId, url));

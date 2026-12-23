@@ -13,8 +13,12 @@ import {
 import { CreateNodeInstanceSchema, UpdateNodeInstanceSchema } from "../schemas.ts";
 import {
   INSTANCE_DIRECTORY_PROJECTION,
+  INSTANCE_BUILTIN_PROVIDERS_HEADER,
   INSTANCE_PROJECTION_HEADER,
+  instanceBuiltinProvidersFromHeaders,
+  projectControlledInstanceForBuiltinProviders,
   projectInstancesForConditionalGet,
+  projectInstancesForBuiltinProviders,
   projectInstancesForDirectory,
 } from "@task-handoff/runtime-shared/instances/fleet-projection";
 
@@ -71,12 +75,16 @@ export function registerInstanceManagementRoutes(app: FastifyInstance, operation
     const listed = operations.list();
     const directory = query.projection === INSTANCE_DIRECTORY_PROJECTION
       || request.headers[INSTANCE_PROJECTION_HEADER] === INSTANCE_DIRECTORY_PROJECTION;
-    const instances = directory ? projectInstancesForDirectory(listed) : listed;
+    const builtinProviders = instanceBuiltinProvidersFromHeaders(request.headers);
+    const instances = projectInstancesForBuiltinProviders(
+      directory ? projectInstancesForDirectory(listed) : listed,
+      builtinProviders,
+    );
     const etag = instanceFleetEtag(instances);
     reply
       .header("etag", etag)
       .header("cache-control", "no-cache")
-      .header("vary", INSTANCE_PROJECTION_HEADER);
+      .header("vary", `${INSTANCE_PROJECTION_HEADER}, ${INSTANCE_BUILTIN_PROVIDERS_HEADER}`);
     if (ifNoneMatchMatches(request.headers["if-none-match"], etag)) return reply.code(304).send();
     return { data: instances };
   });
@@ -86,19 +94,21 @@ export function registerInstanceManagementRoutes(app: FastifyInstance, operation
     rejectHiddenFileAccessScope(input);
     const instance = await operations.create(input);
     operations.afterCreate(instance);
-    return reply.code(201).send({ data: instance });
+    return reply.code(201).send({
+      data: projectControlledInstanceForBuiltinProviders(instance, instanceBuiltinProvidersFromHeaders(request.headers)),
+    });
   });
 
   app.post("/api/node-agent/instances/:id/image-provisioning/retry", async (request) => {
     const instance = operations.retryImageProvisioning((request.params as { id: string }).id);
     operations.afterImageRetry(instance);
-    return { data: instance };
+    return { data: projectControlledInstanceForBuiltinProviders(instance, instanceBuiltinProvidersFromHeaders(request.headers)) };
   });
 
   app.post("/api/node-agent/instances/:id/git-provisioning/retry", async (request) => {
     const instance = operations.retryGitProvisioning((request.params as { id: string }).id);
     operations.afterGitRetry(instance);
-    return { data: instance };
+    return { data: projectControlledInstanceForBuiltinProviders(instance, instanceBuiltinProvidersFromHeaders(request.headers)) };
   });
 
   app.patch("/api/node-agent/instances/:id", async (request) => {
@@ -109,7 +119,7 @@ export function registerInstanceManagementRoutes(app: FastifyInstance, operation
       input,
     );
     await operations.afterUpdate(instance);
-    return { data: instance };
+    return { data: projectControlledInstanceForBuiltinProviders(instance, instanceBuiltinProvidersFromHeaders(request.headers)) };
   });
 
   app.post("/api/node-agent/instances/:id/register", async (request, reply) => {
@@ -120,7 +130,7 @@ export function registerInstanceManagementRoutes(app: FastifyInstance, operation
     return reply
       .header(NODE_AGENT_PROTOCOL_VERSION_HEADER, CONTROL_PLANE_PROTOCOL_VERSION)
       .code(201)
-      .send({ data: instance });
+      .send({ data: projectControlledInstanceForBuiltinProviders(instance, instanceBuiltinProvidersFromHeaders(request.headers)) });
   });
 
   app.post("/api/node-agent/instances/:id/heartbeat", async (request) => {
@@ -128,7 +138,7 @@ export function registerInstanceManagementRoutes(app: FastifyInstance, operation
     const payload = operations.sanitizeReport(id, "heartbeat", request.body);
     const instance = operations.heartbeat(id, ControlledInstanceHeartbeatSchema.parse(payload), bearerToken(request.headers));
     operations.afterReport(instance, "heartbeat");
-    return { data: instance };
+    return { data: projectControlledInstanceForBuiltinProviders(instance, instanceBuiltinProvidersFromHeaders(request.headers)) };
   });
 }
 

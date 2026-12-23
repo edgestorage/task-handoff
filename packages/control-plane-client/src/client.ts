@@ -24,6 +24,7 @@ import { createOperationApprovalsApi } from "./operation-approvals.ts";
 import { createControlPlaneDeviceTrustApi } from "./device-trust.ts";
 import { createControlPlaneThctlInstanceConnectionsApi } from "./thctl-instance-connections.ts";
 import { createControlPlaneUpdateCenterApi } from "./update-center.ts";
+import { createControlPlaneAgentSubscriptionsApi } from "./agent-subscriptions.ts";
 
 export function createControlPlaneClient(transport: ControlPlaneClientTransport) {
   const compatibleTransport: ControlPlaneClientTransport = {
@@ -42,6 +43,7 @@ export function createControlPlaneClient(transport: ControlPlaneClientTransport)
     auth: createControlPlaneAuthApi(compatibleTransport),
     users: createControlPlaneUsersApi(compatibleTransport),
     aiSessions: createControlPlaneAiSessionsApi(compatibleTransport),
+    agentSubscriptions: createControlPlaneAgentSubscriptionsApi(compatibleTransport),
     appSessions: createControlPlaneAppSessionsApi(compatibleTransport),
     appProfiles: createControlPlaneAppProfilesApi(compatibleTransport),
     apps: createControlPlaneAppManagementApi(compatibleTransport),

@@ -11,6 +11,7 @@ const { InstanceOperationGate } = require("../packages/node-agent/src/instances/
 const { LocalhostRuntimeAdapter } = require("../packages/node-agent/src/runtimes/local-adapter.ts");
 const { createLocalIpcTempEndpoint } = require("../packages/core/src/core/local-ipc-endpoint.ts");
 const { ControlledInstanceSchema, NodeAgentInstanceLifecycleResultSchema } = require("../packages/protocol/src/control-plane.ts");
+const { INSTANCE_BUILTIN_PROVIDERS_HEADER } = require("../packages/runtime-shared/src/instances/fleet-projection.ts");
 const { EventEmitter } = require("node:events");
 
 test("node-agent app wires local runtime exits into immediate recovery", () => {
@@ -753,6 +754,47 @@ test("a cancelled restart commits its runtime identity before stop consumes it",
     assert.equal(stoppedInstance.runtime.port, 45679);
   } finally {
     restart.resolve();
+    await harness.app.close();
+  }
+});
+
+test("node-agent lifecycle responses negotiate built-in provider selections", async () => {
+  const harness = lifecycleRouteHarness({ runtimeType: "kubernetes" });
+  const selection = { builtinProvider: "openai", modelName: "gpt-5", modelUpstreamName: "gpt-5" };
+  harness.replaceInstance({
+    ...harness.baselineInstance,
+    aiSessions: {
+      runningCount: 1,
+      waitingCount: 0,
+      staleCount: 0,
+      sessions: [{
+        id: "session_lifecycle_builtin",
+        agent: "codex",
+        creationSource: "app-session",
+        providerSessionId: "thread-lifecycle-builtin",
+        status: "running",
+        phase: "thinking",
+        startedAt: "2026-08-02T00:00:00.000Z",
+        updatedAt: "2026-08-02T00:00:00.000Z",
+        modelSelection: selection,
+      }],
+      updatedAt: "2026-08-02T00:00:00.000Z",
+    },
+  });
+  try {
+    const legacy = await harness.app.inject({ method: "POST", url: "/api/node-agent/instances/inst_routes/restart", payload: {} });
+    assert.equal(legacy.statusCode, 202);
+    assert.equal(legacy.json().data.aiSessions.sessions[0].modelSelection, undefined);
+
+    const optedIn = await harness.app.inject({
+      method: "POST",
+      url: "/api/node-agent/instances/inst_routes/restart",
+      payload: {},
+      headers: { [INSTANCE_BUILTIN_PROVIDERS_HEADER]: "openai" },
+    });
+    assert.equal(optedIn.statusCode, 202);
+    assert.deepEqual(optedIn.json().data.aiSessions.sessions[0].modelSelection, selection);
+  } finally {
     await harness.app.close();
   }
 });

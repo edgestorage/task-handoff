@@ -2,9 +2,11 @@ mod acp;
 mod acp_connection;
 mod acp_model;
 mod acp_timeline;
+mod agent_subscription;
 mod attachments;
 mod claude_control_sock;
 mod codex_app_server;
+mod codex_subscription;
 mod codex_thread_history;
 mod history;
 mod mention_spans;
@@ -23,6 +25,12 @@ mod title;
 mod workspace_mentions;
 
 pub use acp::{AcpLaunch, AcpSessionHome, AcpSessionProvider};
+pub use agent_subscription::{
+    AgentSubscriptionAccountDetails, AgentSubscriptionAdapter, AgentSubscriptionLoginInteraction,
+    AgentSubscriptionModel, AgentSubscriptionModelPage, AgentSubscriptionNotification,
+    AgentSubscriptionState, AgentSubscriptionStatus, AgentSubscriptionUsage,
+    AgentSubscriptionUsageWindow,
+};
 
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 use chrono::{SecondsFormat, Utc};
@@ -92,15 +100,17 @@ pub use persistence_settings::{
 };
 pub use provider::{
     invalidate_disconnected_provider_session, AiSessionActionResult, AiSessionAttachmentInput,
-    AiSessionAttachmentSourceInput, AiSessionControlProvider, AiSessionController,
-    AiSessionCreateInput, AiSessionCreateResult, AiSessionForkResult,
-    AiSessionManagedCreateOptions, AiSessionMessageDeliveryState, AiSessionMessageInput,
-    AiSessionModelSelection, AiSessionModelSelectionIntent, AiSessionModelSelectionResolver,
+    AiSessionAttachmentSourceInput, AiSessionBuiltinModelSelection, AiSessionBuiltinProvider,
+    AiSessionControlProvider, AiSessionController, AiSessionCreateInput, AiSessionCreateResult,
+    AiSessionEntityModelSelection, AiSessionForkResult, AiSessionManagedCreateOptions,
+    AiSessionMessageDeliveryState, AiSessionMessageInput, AiSessionModelSelection,
+    AiSessionModelSelectionIntent, AiSessionModelSelectionResolver, AiSessionModelSelectionSource,
     AiSessionPermissionMode, AiSessionReference, AiSessionResumeResult, AiSessionRuntimePathInput,
     AiSessionSendMode, AiSessionStoryAgentToolResolver, ProviderAction, ProviderApprovalObserver,
     ProviderApprovalUpdate, ProviderAttachment, ProviderCreateInput, ProviderCreateResult,
     ProviderError, ProviderEvent, ProviderForkCreation, ProviderForkInput, ProviderMessage,
     ProviderMessageInput, ProviderResumeResult, ProviderSideChatForkInput, TriggerDispatchGate,
+    AI_SESSION_BUILTIN_PROVIDERS,
 };
 pub use provider_snapshot::ProviderSessionSnapshot;
 pub use references::is_workspace_reference_path;

@@ -14,6 +14,11 @@ import { runtimeVersionStateForActual } from "../runtime-version-state.ts";
 import { InstanceOperationGate } from "./instance-operation-gate.ts";
 import { nowIso as now } from "@task-handoff/core/core/time";
 import { GitWorkspaceProvisioningInputSchema, type GitWorkspaceProvisioningInput } from "@task-handoff/protocol/managed-git-credentials";
+import {
+  instanceBuiltinProvidersFromHeaders,
+  projectControlledInstanceForBuiltinProviders,
+  type InstanceBuiltinProviderConsumer,
+} from "@task-handoff/runtime-shared/instances/fleet-projection";
 
 const LifecycleRequestSchema = z.object({
   // Compatibility for v0.0.21: control planes only send this after the managed-Git capability gate.
@@ -94,17 +99,23 @@ export function registerInstanceLifecycleRoutes(
     }
     state.setGitWorkspaceProvisioning(input);
   };
-  const lifecycleResult = (instance: ControlledInstance, input?: GitWorkspaceProvisioningInput) => {
-    if (!input) return instance;
+  const lifecycleResult = (
+    instance: ControlledInstance,
+    input?: GitWorkspaceProvisioningInput,
+    consumer?: InstanceBuiltinProviderConsumer,
+  ) => {
+    const projected = projectControlledInstanceForBuiltinProviders(instance, consumer);
+    if (!input) return projected;
     const status = state.gitWorkspaceProvisioningStatus(instance.id);
     return status?.status === "consumed" && status.operationId === input.operationId
-      ? { instance, gitWorkspaceProvisioningOperationId: input.operationId }
-      : instance;
+      ? { instance: projected, gitWorkspaceProvisioningOperationId: input.operationId }
+      : projected;
   };
 
   app.post("/api/node-agent/instances/:id/start", async (request, reply) => {
     const body = LifecycleRequestSchema.parse(request.body);
     const id = (request.params as { id: string }).id;
+    const builtinProviders = instanceBuiltinProvidersFromHeaders(request.headers);
     const current = state.requireInstance(id);
     if (state.requireRuntime(current.runtimeId).type === "kubernetes") {
       hooks.assertOperation?.(id, "start");
@@ -114,12 +125,12 @@ export function registerInstanceLifecycleRoutes(
       }
       applyGitProvisioning(id, body.gitWorkspaceProvisioning);
       if ((previous?.action === "start" || previous?.action === "restart") && ["starting", "registering", "registered", "running"].includes(current.status)) {
-        return reply.code(current.ready ? 200 : 202).send({ data: lifecycleResult(current, body.gitWorkspaceProvisioning) });
+        return reply.code(current.ready ? 200 : 202).send({ data: lifecycleResult(current, body.gitWorkspaceProvisioning, builtinProviders) });
       }
       const accepted = state.requestOperation(id, { action: "start" });
       hooks.allowRecovery(id);
       hooks.sync();
-      return reply.code(202).send({ data: lifecycleResult(accepted, body.gitWorkspaceProvisioning) });
+      return reply.code(202).send({ data: lifecycleResult(accepted, body.gitWorkspaceProvisioning, builtinProviders) });
     }
     const intent = intentFor(id);
     return operations.run(id, async () => {
@@ -128,12 +139,13 @@ export function registerInstanceLifecycleRoutes(
       state.requestOperation(id, { action: "start" });
       applyGitProvisioning(id, body.gitWorkspaceProvisioning);
       hooks.allowRecovery(id);
-      return { data: lifecycleResult(await hooks.start(id, () => operations.isIntentCurrent(id, intent), signalFor(id, intent)), body.gitWorkspaceProvisioning) };
+      return { data: lifecycleResult(await hooks.start(id, () => operations.isIntentCurrent(id, intent), signalFor(id, intent)), body.gitWorkspaceProvisioning, builtinProviders) };
     });
   });
 
   app.post("/api/node-agent/instances/:id/runtime/reconcile", async (request) => {
     const id = (request.params as { id: string }).id;
+    const builtinProviders = instanceBuiltinProvidersFromHeaders(request.headers);
     LifecycleRequestSchema.parse(request.body);
     const intent = intentFor(id);
     return operations.run(id, async () => {
@@ -153,7 +165,7 @@ export function registerInstanceLifecycleRoutes(
       });
       assertIntentCurrent(id, intent);
       hooks.sync();
-      return { data: instance };
+      return { data: projectControlledInstanceForBuiltinProviders(instance, builtinProviders) };
     });
   });
 
@@ -163,7 +175,11 @@ export function registerInstanceLifecycleRoutes(
       statusCode: 409, code: "INSTANCE_OPERATION_SUPERSEDED",
     });
   };
-  const stop = async (id: string, replayRevision?: number) => {
+  const stop = async (
+    id: string,
+    replayRevision?: number,
+    consumer?: InstanceBuiltinProviderConsumer,
+  ) => {
     // Persist before waiting on the operation queue: a crash after accepting stop
     // cannot leave the older start request as the recovery authority.
     const accepted = replayRevision === undefined
@@ -187,7 +203,7 @@ export function registerInstanceLifecycleRoutes(
         const stored = state.applyLifecycle(id, { type: "stop-completed" });
         hooks.completeSuppressedRecovery(id);
         hooks.sync();
-        return { data: stored };
+        return { data: projectControlledInstanceForBuiltinProviders(stored, consumer) };
       } catch (error) {
         // Keep accepted intent and stopping observation; recovery may retry this
         // operation, but must never compensate by starting the instance.
@@ -198,33 +214,39 @@ export function registerInstanceLifecycleRoutes(
   };
   app.post("/api/node-agent/instances/:id/stop", async (request, reply) => {
     const id = (request.params as { id: string }).id;
+    const builtinProviders = instanceBuiltinProvidersFromHeaders(request.headers);
     const current = state.requireInstance(id);
-    if (state.requireRuntime(current.runtimeId).type !== "kubernetes") return stop(id);
+    if (state.requireRuntime(current.runtimeId).type !== "kubernetes") return stop(id, undefined, builtinProviders);
     const previous = state.operationIntent(id);
-    if (previous?.action === "stop" && current.status === "stopped") return { data: current };
+    if (previous?.action === "stop" && current.status === "stopped") {
+      return { data: projectControlledInstanceForBuiltinProviders(current, builtinProviders) };
+    }
     if (previous?.action === "delete") {
       throw Object.assign(new Error(`Instance ${id} is being deleted.`), { statusCode: 409, code: "INSTANCE_OPERATION_SUPERSEDED" });
     }
-    if (previous?.action === "stop" && current.status === "stopping") return reply.code(202).send({ data: current });
+    if (previous?.action === "stop" && current.status === "stopping") {
+      return reply.code(202).send({ data: projectControlledInstanceForBuiltinProviders(current, builtinProviders) });
+    }
     const accepted = state.requestOperation(id, { action: "stop" });
     state.discardGitWorkspaceProvisioning(id);
     operations.invalidate(id);
     // Interrupt any running start/upgrade immediately. The supervisor uses the
     // persisted revision to finish stopping, including across agent restarts.
     void settledCancellation(id);
-    return reply.code(202).send({ data: accepted });
+    return reply.code(202).send({ data: projectControlledInstanceForBuiltinProviders(accepted, builtinProviders) });
   });
 
   app.post("/api/node-agent/instances/:id/restart", async (request, reply) => {
     const id = (request.params as { id: string }).id;
     const body = LifecycleRequestSchema.parse(request.body);
+    const builtinProviders = instanceBuiltinProvidersFromHeaders(request.headers);
     const current = state.requireInstance(id);
     if (state.requireRuntime(current.runtimeId).type === "kubernetes") {
       hooks.assertOperation?.(id, "restart");
       const previous = state.operationIntent(id);
       if (previous?.action === "restart" && !current.ready && ["stopping", "starting", "registering", "registered", "running"].includes(current.status)) {
         applyGitProvisioning(id, body.gitWorkspaceProvisioning);
-        return reply.code(202).send({ data: lifecycleResult(current, body.gitWorkspaceProvisioning) });
+        return reply.code(202).send({ data: lifecycleResult(current, body.gitWorkspaceProvisioning, builtinProviders) });
       }
       if (current.status === "stopping" || current.status === "deleting") {
         throw Object.assign(new Error(`Instance ${id} is ${current.status}.`), { statusCode: 409, code: "INSTANCE_OPERATION_SUPERSEDED" });
@@ -233,7 +255,7 @@ export function registerInstanceLifecycleRoutes(
       const accepted = state.requestOperation(id, { action: "restart" });
       operations.invalidate(id);
       void settledCancellation(id);
-      return reply.code(202).send({ data: lifecycleResult(accepted, body.gitWorkspaceProvisioning) });
+      return reply.code(202).send({ data: lifecycleResult(accepted, body.gitWorkspaceProvisioning, builtinProviders) });
     }
     const intent = intentFor(id);
     return operations.run(id, async () => {
@@ -255,7 +277,7 @@ export function registerInstanceLifecycleRoutes(
         const instance = await convergence.schedule(id, { startRequested: true });
         assertIntentCurrent(id, intent);
         hooks.sync();
-        return { data: lifecycleResult(instance, body.gitWorkspaceProvisioning) };
+        return { data: lifecycleResult(instance, body.gitWorkspaceProvisioning, builtinProviders) };
       }
       hooks.diagnostic({ instanceId: id, action: "restart", runtimeId: current.runtimeId, imageId: current.imageSelection?.imageId, containerName: current.runtime.containerName }, "node instance restart requested");
       const result = await adapters.forRuntime(state.requireRuntime(current.runtimeId)).restart(state.context(current));
@@ -284,7 +306,7 @@ export function registerInstanceLifecycleRoutes(
       await hooks.autoImport(stored);
       hooks.sync();
       hooks.diagnostic({ instanceId: id, action: "restart", status: stored.status, connectionStatus: stored.connectionStatus, targetStatus: stored.targetStatus, targetWeb: stored.target.web, containerName: stored.runtime.containerName }, "node instance restart completed");
-      return { data: lifecycleResult(stored, body.gitWorkspaceProvisioning) };
+      return { data: lifecycleResult(stored, body.gitWorkspaceProvisioning, builtinProviders) };
     });
   });
 

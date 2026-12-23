@@ -17,7 +17,7 @@ use std::{
 };
 use thiserror::Error;
 
-use crate::AiSession;
+use crate::{AiSession, AiSessionModelSelection};
 
 const HISTORY_TURN_FIELDS: [&str; 12] = [
     "id",
@@ -871,28 +871,8 @@ fn sanitize_item_value(value: &Value) -> Option<AiSessionHistoryItem> {
 }
 
 fn sanitize_model_selection(value: &Value) -> Option<Value> {
-    let record = value.as_object()?;
-    if record.keys().any(|key| {
-        !matches!(
-            key.as_str(),
-            "modelEntityId" | "modelName" | "modelUpstreamName"
-        )
-    }) {
-        return None;
-    }
-    let model_entity_id = required_trimmed(record.get("modelEntityId"), 120)?;
-    let model_name = required_trimmed(record.get("modelName"), 240)?;
-    let model_upstream_name = match record.get("modelUpstreamName") {
-        None => None,
-        Some(_) => Some(required_trimmed(record.get("modelUpstreamName"), 240)?),
-    };
-    let mut selection = Map::new();
-    selection.insert("modelEntityId".to_string(), Value::String(model_entity_id));
-    selection.insert("modelName".to_string(), Value::String(model_name));
-    if let Some(value) = model_upstream_name {
-        selection.insert("modelUpstreamName".to_string(), Value::String(value));
-    }
-    Some(Value::Object(selection))
+    let selection = serde_json::from_value::<AiSessionModelSelection>(value.clone()).ok()?;
+    serde_json::to_value(selection).ok()
 }
 
 fn sanitize_reasoning_effort(value: &Value) -> Option<String> {
@@ -1501,12 +1481,21 @@ mod tests {
             serde_json::to_value(item("ses_0000000000402", "provider-time")).expect("time item");
         offset_time["lastActiveAt"] = Value::String("2026-11-02T00:00:00+08:00".to_string());
 
-        let mut bad_model =
+        let mut future_model =
             serde_json::to_value(item("ses_0000000000403", "provider-model")).expect("model item");
+        future_model["modelSelection"] = json!({
+            "builtinProvider": "openai",
+            "modelName": "Model",
+            "modelUpstreamName": "model-upstream",
+            "futureField": true,
+        });
+
+        let mut bad_model = serde_json::to_value(item("ses_0000000000405", "provider-bad-model"))
+            .expect("bad model item");
         bad_model["modelSelection"] = json!({
             "modelEntityId": "model-1",
+            "builtinProvider": "openai",
             "modelName": "Model",
-            "futureField": true,
         });
 
         let mut bad_effort = serde_json::to_value(item("ses_0000000000404", "provider-effort"))
@@ -1518,6 +1507,11 @@ mod tests {
         long_id["id"] = Value::String("x".repeat(121));
 
         let invalid = [empty_agent, offset_time, bad_model, bad_effort, long_id];
+        write_detail(
+            root.path(),
+            "ses_0000000000403",
+            json!({"item": future_model.clone(), "turns": []}),
+        );
         for value in &invalid {
             let id = value["id"].as_str().expect("invalid id");
             write_detail(root.path(), id, json!({"item": value, "turns": []}));
@@ -1526,6 +1520,7 @@ mod tests {
             root.path(),
             vec![
                 valid,
+                future_model,
                 invalid[0].clone(),
                 invalid[1].clone(),
                 invalid[2].clone(),
@@ -1535,18 +1530,23 @@ mod tests {
         );
 
         let listed = store.list(None);
-        assert_eq!(
-            listed
-                .iter()
-                .map(|item| item.id.as_str())
-                .collect::<Vec<_>>(),
-            vec!["ses_0000000000400"]
-        );
+        let mut listed_ids = listed
+            .iter()
+            .map(|item| item.id.as_str())
+            .collect::<Vec<_>>();
+        listed_ids.sort_unstable();
+        assert_eq!(listed_ids, vec!["ses_0000000000400", "ses_0000000000403"]);
         let index = read_index(root.path());
         let items = index["items"].as_array().expect("items");
-        assert_eq!(items.len(), 1);
-        assert_eq!(items[0]["id"], "ses_0000000000400");
-        assert!(items[0].get("futureField").is_none());
+        assert_eq!(items.len(), 2);
+        let future_item = items
+            .iter()
+            .find(|item| item["id"] == "ses_0000000000403")
+            .expect("future-compatible item");
+        assert!(future_item.get("futureField").is_none());
+        assert_eq!(future_item["modelSelection"]["builtinProvider"], "openai");
+        assert!(future_item["modelSelection"].get("futureField").is_none());
+        assert!(detail_path_for(root.path(), "ses_0000000000403").exists());
         for value in &invalid {
             let id = value["id"].as_str().expect("invalid id");
             assert!(!detail_path_for(root.path(), id).exists());

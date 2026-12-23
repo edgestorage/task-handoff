@@ -62,7 +62,7 @@ pub use registry_native_package::{resolve_registry_native_package, RegistryNativ
 pub use runtime::{
     AppProfileLocation, AppRuntime, AppRuntimeChange, AppRuntimeChangeKind, AppRuntimeError,
     AppSessionWorkspacePresence, SharedCodexConnection, SharedOpenCodeConnection, TtyAttachment,
-    TtyEvent, SHARED_CODEX_APP_SESSION_ID,
+    TtyEvent, CODEX_BUILTIN_PROVIDER_ENV, SHARED_CODEX_APP_SESSION_ID,
 };
 pub use terminal_screen::TerminalScreenSnapshot;
 pub use update_check::{

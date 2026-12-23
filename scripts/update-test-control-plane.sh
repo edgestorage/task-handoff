@@ -271,9 +271,11 @@ else
   pnpm run control-plane-ui:typecheck
   if [ "$CONTROLLED_INSTANCE_IMPLEMENTATION" = "rust" ]; then
     TASK_HANDOFF_THCTL_MANAGED_VERSION="$VERSION" "$ROOT/scripts/build-rust-controlled-instance-linux.sh"
-  fi
-  TASK_HANDOFF_VERSION="$VERSION" TASK_HANDOFF_THCTL_MANAGED_VERSION="$VERSION" pnpm run runtime:pack --target controlled-instance
-  if [ "$CONTROLLED_INSTANCE_IMPLEMENTATION" = "node" ]; then
+  else
+    # The Node artifact build consumes the assembled controlled-instance
+    # package. Rust skips this targeted pass: the full pack below builds the
+    # same UI, rollup output, artifact and npm tarball a second time.
+    TASK_HANDOFF_VERSION="$VERSION" TASK_HANDOFF_THCTL_MANAGED_VERSION="$VERSION" pnpm run runtime:pack --target controlled-instance
     TASK_HANDOFF_VERSION="$VERSION" pnpm run runtime:artifact -- --version "$VERSION" --prebuilds-dir release/node-pty-prebuilds
   fi
   TASK_HANDOFF_VERSION="$VERSION" TASK_HANDOFF_THCTL_MANAGED_VERSION="$VERSION" pnpm run runtime:pack

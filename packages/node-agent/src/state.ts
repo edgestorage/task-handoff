@@ -51,6 +51,7 @@ import { NodeModelRelaySwitch } from "./models/relay-settings.ts";
 import { NodeUpdateJobs } from "./updates.ts";
 import { EnvironmentTemplateStore } from "./environment-templates/store.ts";
 import { InstancePrivateConfigStore } from "./instances/private-config-store.ts";
+import { assertCodexBuiltinProviderTransition, usesInstanceCodexHome } from "./instances/codex-builtin-provider.ts";
 import { NodeGitCredentialStore } from "./git-credentials/store.ts";
 import {
   desiredControlledInstanceVersion,
@@ -774,6 +775,7 @@ export class NodeAgentState {
       },
       this.modelRegistry.privateCatalog(instance.id),
       instance.config.codexSettings,
+      usesInstanceCodexHome(this.requireRuntime(instance.runtimeId).type, instance.config),
       instance.config.aiSessionNextInputSuggestionEnabled,
       instance.config.aiSessionNextInputSuggestionReasoningEffort,
       instance.config.aiSessionNextInputSuggestionModelSelection,
@@ -785,6 +787,15 @@ export class NodeAgentState {
     const runtime = this.requireRuntime(input.runtimeId);
     const timestamp = now();
     const id = input.id || createId("inst");
+    assertCodexBuiltinProviderTransition({
+      paths: this.paths,
+      runtimeType: runtime.type,
+      instanceId: id,
+      next: {
+        codexConfigEnabled: input.config?.codexConfigEnabled,
+        codexHomeMode: input.config?.codexHomeMode,
+      },
+    });
     if (!supportsRuntimeWorkspace(projectRuntime(runtime), input.source.type)) {
       throw Object.assign(new Error(`Unsupported workspace for ${runtime.name}.`), { code: "CAPABILITY_UNAVAILABLE", statusCode: 409 });
     }

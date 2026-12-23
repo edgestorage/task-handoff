@@ -14,7 +14,7 @@ import type { AppProfile } from "@task-handoff/protocol/app-profiles";
 import { AppCatalogRepository } from "./catalog";
 import { builtinManagedAppRegistry } from "./managed-app-definitions";
 import type { ManagedAppRegistry } from "./managed-app-definitions/registry";
-import type { ManagedAppPreparedTtyLaunch, ManagedAppProfileRecord, ManagedAppProfilesRuntime, ManagedAppRuntimeExtension, ManagedAppRuntimeHost } from "./managed-app-definitions/types";
+import type { ManagedAppPreparedTtyLaunch, ManagedAppPrivateEnvironmentOptions, ManagedAppProfileRecord, ManagedAppProfilesRuntime, ManagedAppRuntimeExtension, ManagedAppRuntimeHost } from "./managed-app-definitions/types";
 import { formatGuiScale, guiAppHomeDir, guiScaleFromEnv, guiVncBackend, type GuiVncBackend } from "./runtime-utils";
 import type { AppAutomationStatus, AppCatalogItem, AppDisplayTarget, AppLaunchOptions, AppSession, AppSessionStatus, AppTerminalSnapshot } from "./types";
 import { enforceInstanceLogBudget, RotatingLogWriter } from "./log-retention";
@@ -151,7 +151,7 @@ export class AppRuntimeManager extends EventEmitter {
       paths,
       allocatePort: (kind) => this.allocatePort(kind),
       hasCommand: (command, env, cwd) => this.hasCommand(command, env, cwd),
-      spawnLogged: (command, args, env, logDir, logName, cwd, logHeader) => this.spawnLogged(command, args, env, logDir, logName, cwd, logHeader),
+      spawnLogged: (command, args, env, logDir, logName, cwd, logHeader, unsetEnvironment) => this.spawnLogged(command, args, env, logDir, logName, cwd, logHeader, unsetEnvironment),
       stopProcessTree: (child, signal) => this.managedProcessTrees.requestStop(child.pid, signal || "SIGTERM", child),
       waitForUnixSocket: (socketPath, timeoutMs, getError) => this.waitForUnixSocket(socketPath, timeoutMs, getError),
       waitForHttp: (url, headers, timeoutMs, getError) => this.waitForHttp(url, headers, timeoutMs, getError),
@@ -323,8 +323,8 @@ export class AppRuntimeManager extends EventEmitter {
     return this.sharedAppResource(appId)?.privateConnection?.();
   }
 
-  replaceSharedResourcePrivateEnvironment(appId: string, env: NodeJS.ProcessEnv) {
-    this.sharedAppResource(appId)?.replacePrivateEnvironment?.(env);
+  replaceSharedResourcePrivateEnvironment(appId: string, env: NodeJS.ProcessEnv, options?: ManagedAppPrivateEnvironmentOptions) {
+    this.sharedAppResource(appId)?.replacePrivateEnvironment?.(env, options);
   }
 
   setAppLaunchAdmission(allowed: (appId: string) => boolean) {
@@ -2197,9 +2197,19 @@ export class AppRuntimeManager extends EventEmitter {
     }
   }
 
-  private spawnLogged(command: string, args: string[], env: NodeJS.ProcessEnv, logDir: string, logName: string, cwd?: string, logHeader?: string) {
+  private spawnLogged(
+    command: string,
+    args: string[],
+    env: NodeJS.ProcessEnv,
+    logDir: string,
+    logName: string,
+    cwd?: string,
+    logHeader?: string,
+    unsetEnvironment: readonly string[] = [],
+  ) {
     const logStream = new RotatingLogWriter(path.join(logDir, logName));
     env = this.processEnvironment(env);
+    for (const name of unsetEnvironment) delete env[name];
     const invocation = commandInvocation(command, args, { env, cwd });
     const child = spawn(invocation.executable, invocation.args, {
       cwd,

@@ -604,6 +604,10 @@
             :provider="historyDetail.item.agent"
             :permission-modes="providerPermissionModes(historyDetail.item.agent)"
             :model-groups="historyModelGroups"
+            :builtin-model-groups="historyBuiltinModelGroup ? [historyBuiltinModelGroup] : []"
+            :builtin-provider-supported="builtinProviderSupported(historyDetail.item.agent)"
+            :builtin-provider-state="codexSubscriptionState"
+            :codex-subscription="codexSubscription"
             :model-selection="historyModelDisplay"
             :model-selection-enabled="historyModelSelectionEnabled"
             :reasoning-effort="historyReasoningEffort"
@@ -618,6 +622,7 @@
             @select-model="historyModelSelection = $event"
             @select-reasoning-effort="historyReasoningEffort = $event"
             @open-model-settings="emit('openSettings', instance.id, 'models')"
+            @open-subscription-settings="emit('openSettings', instance.id, 'subscriptions')"
           />
         </template>
       </section>
@@ -837,6 +842,10 @@
               :provider="newSessionApp"
               :permission-modes="providerPermissionModes(newSessionApp)"
               :model-groups="newSessionModelGroups"
+              :builtin-model-groups="newSessionBuiltinModelGroup ? [newSessionBuiltinModelGroup] : []"
+              :builtin-provider-supported="builtinProviderSupported(newSessionApp)"
+              :builtin-provider-state="codexSubscriptionState"
+              :codex-subscription="codexSubscription"
               :model-selection="newSessionModelSelection"
               :reasoning-effort="newSessionReasoningEffort"
               :reasoning-effort-enabled="newSessionReasoningEffortCapability.selectAtCreate"
@@ -851,6 +860,7 @@
               @update:permission-mode="updateNewSessionPermissionMode"
               @select-model="selectNewSessionModel"
               @open-model-settings="emit('openSettings', instance.id, 'models')"
+              @open-subscription-settings="emit('openSettings', instance.id, 'subscriptions')"
               @select-reasoning-effort="selectNewSessionReasoningEffort"
               @run="createNewSession"
             >
@@ -1364,6 +1374,10 @@
             :provider="selectedSession.agent"
             :permission-modes="providerPermissionModes(selectedSession.agent)"
             :model-groups="selectedSessionModelGroups"
+            :builtin-model-groups="selectedSessionBuiltinModelGroup ? [selectedSessionBuiltinModelGroup] : []"
+            :builtin-provider-supported="builtinProviderSupported(selectedSession.agent)"
+            :builtin-provider-state="codexSubscriptionState"
+            :codex-subscription="codexSubscription"
             :model-selection="selectedSessionModelDisplay"
             :model-selection-pending="modelSelectionPendingSessionId === selectedSession.id"
             :model-selection-enabled="selectedSessionModelSelectionEnabled"
@@ -1398,6 +1412,7 @@
             @remove-session-trigger="removeSelectedSessionTrigger"
             @select-model="selectExistingSessionModel"
             @open-model-settings="emit('openSettings', instance.id, 'models')"
+            @open-subscription-settings="emit('openSettings', instance.id, 'subscriptions')"
             @open-suggestion-settings="emit('openSettings', instance.id, 'ai')"
             @select-reasoning-effort="selectExistingSessionReasoningEffort"
             @steer="steerMessageDraft"
@@ -1614,7 +1629,8 @@ import { checkoutAiSessionWorkspaceBranch, closeAiSession, createAiSession, crea
 import { createRepositoryWorkspaceWorktree, getRepositoryContext } from "../../../api/repository";
 import { controlPlaneQueryKeys } from "../../../api/queryKeys.ts";
 import { executeAiSessionCommand } from "../../../api/ai-session-commands";
-import { AI_SESSION_DEFAULT_REASONING_EFFORT, isAiSessionSideChat, type AiSessionCommandInput, type AiSessionCreateWorkspaceSelection, type AiSessionGitSelection, type AiSessionHistoryDetail, type AiSessionHistoryItem, type AiSessionMessageAttachmentRef, type AiSessionModelSelection, type AiSessionPermissionMode, type AiSessionReasoningEffort, type AiSessionReference, type AiSessionUserMessageDetail } from "@task-handoff/protocol/ai-sessions";
+import { AI_SESSION_DEFAULT_REASONING_EFFORT, isAiSessionEntityModelSelection, isAiSessionSideChat, type AiSessionCommandInput, type AiSessionCreateWorkspaceSelection, type AiSessionGitSelection, type AiSessionHistoryDetail, type AiSessionHistoryItem, type AiSessionMessageAttachmentRef, type AiSessionModelSelection, type AiSessionPermissionMode, type AiSessionReasoningEffort, type AiSessionReference, type AiSessionUserMessageDetail } from "@task-handoff/protocol/ai-sessions";
+import { useCodexSubscription } from "../useCodexSubscription";
 import {
   aiSessionAncestorIds,
   aiSessionRootNode,
@@ -1628,7 +1644,6 @@ import type { AiSessionWorkspaceSelection, RepositoryAiSessionWorkspace, Reposit
 import { directoryAiSessionProviderCapability, supportsDirectoryBrowserTunnel } from "@task-handoff/protocol/control-plane-directory";
 import { supportsAiSessionAttachmentOnlyMessages, supportsAiSessionMessageMentions, supportsAiSessionQueuePause, supportsAiSessionWorkspaceCheckout, supportsBrowserTunnel, supportsControlledInstanceRuntimeFiles } from "@task-handoff/protocol/control-plane";
 import { supportsControlledInstanceThMiniAppWidgets } from "@task-handoff/protocol/control-plane";
-import { sharedControlPlaneClient } from "../../../api/sharedClient.ts";
 import { isFeatureEnabled } from "../../../lib/featureFlags";
 import SessionThMiniAppWidget from "./SessionThMiniAppWidget.vue";
 import { useThMiniAppWidgetStore } from "./useThMiniAppWidgetStore.ts";
@@ -1729,7 +1744,8 @@ import {
   aiSessionStatusGroup as sessionStatusGroup,
   aiSessionTurnDisplayPrompt,
   canInterruptAiSession,
-  defaultAiSessionModelSelection,
+  resolveAiSessionModelSelection,
+  deriveAiSessionBuiltinModelGroup,
   deriveAiSessionModelGroups,
   isAiSessionApprovalPending,
 } from "@task-handoff/control-plane-client";
@@ -1891,7 +1907,7 @@ const emit = defineEmits<{
   createDockSession: [defaults: { storyId?: string; cwdFolderId?: string; agent?: string }];
   sessionCreated: [instanceId: string, sessionId: string];
   "update:creationInstance": [instanceId: string];
-  openSettings: [instanceId: string, section?: "ai" | "apps" | "models"];
+  openSettings: [instanceId: string, section?: "ai" | "apps" | "models" | "subscriptions"];
   "update:creationSubmitReady": [ready: boolean];
 }>();
 const { locale, t } = useI18n();
@@ -2034,7 +2050,7 @@ function saveTurnAsPresetAction(payload: { turnId: string; prompt: string }) {
   if (session.agent) preset.agent = session.agent;
   const permission = loadAiSessionPermissionMode(aiSessionPermissionKey(props.instance.id, session.id));
   if (permission) preset.permissionMode = permission;
-  if (session.modelSelection) preset.modelSelection = session.modelSelection;
+  if (session.modelSelection && isAiSessionEntityModelSelection(session.modelSelection)) preset.modelSelection = session.modelSelection;
   if (session.reasoningEffort) preset.reasoningEffort = session.reasoningEffort;
   if (session.cwdFolderId) preset.cwdFolderId = session.cwdFolderId;
   presetSaveInitial.value = {
@@ -2400,6 +2416,19 @@ const selectedListSessionId = computed(() => showNewSession.value ? undefined : 
 const newSessionApp = ref(props.creationMode === "preset" ? props.creationInitialPreset?.agent || "" : "");
 const modelsQuery = useModelsQuery();
 const newSessionModelSelection = ref<AiSessionModelSelection | undefined>(props.creationMode === "preset" ? props.creationInitialPreset?.modelSelection : undefined);
+const { models: codexSubscriptionCatalog, snapshot: codexAccount, capabilities: subscriptionCapabilities, modelsLoading, ready: codexReady, usage: codexUsage } = useCodexSubscription(() => props.instance, "models");
+const codexSubscription = computed(() => codexReady.value ? {
+  email: codexAccount.value?.account?.email,
+  windows: subscriptionCapabilities.value.usage ? codexUsage.value?.windows : undefined,
+} : undefined);
+const codexSubscriptionState = computed(() => {
+  const account = codexAccount.value;
+  if (modelsLoading.value) return "loading";
+  if (account?.reloadRequired) return "reload";
+  if (account?.loginPending) return "pending";
+  if (account?.state === "authenticated") return "authenticated";
+  return account?.state === "not-authenticated" ? "signed-out" : "unavailable";
+});
 const modelSelectionPendingSessionId = ref("");
 const newSessionReasoningEffort = ref<AiSessionReasoningEffort>(AI_SESSION_DEFAULT_REASONING_EFFORT);
 if (props.creationMode === "preset" && props.creationInitialPreset?.reasoningEffort) {
@@ -2414,6 +2443,13 @@ const newSessionModelGroups = computed(() => deriveAiSessionModelGroups({
   mode: "create",
   capability: modelSelectionCapability(newSessionApp.value),
 }));
+const newSessionBuiltinModelGroup = computed(() => deriveAiSessionBuiltinModelGroup({
+  agent: newSessionApp.value,
+  models: codexSubscriptionCatalog.value,
+  mode: "create",
+  providerName: t("sessions.composer.codexSubscription"),
+  capability: modelSelectionCapability(newSessionApp.value),
+}));
 const selectedSessionModelGroups = computed(() => {
   const session = selectedSession.value;
   if (!session) return [];
@@ -2423,6 +2459,18 @@ const selectedSessionModelGroups = computed(() => {
     agent: session.agent,
     nodeId: props.instance.nodeId,
     mode: "existing",
+    currentSelection: session.modelSelection,
+    capability: modelSelectionCapability(session.agent),
+  });
+});
+const selectedSessionBuiltinModelGroup = computed(() => {
+  const session = selectedSession.value;
+  if (!session) return undefined;
+  return deriveAiSessionBuiltinModelGroup({
+    agent: session.agent,
+    models: codexSubscriptionCatalog.value,
+    mode: "existing",
+    providerName: t("sessions.composer.codexSubscription"),
     currentSelection: session.modelSelection,
     capability: modelSelectionCapability(session.agent),
   });
@@ -2506,6 +2554,10 @@ function modelSelectionCapability(agent: string) {
   return normalizeAiSessionModelSelectionCapabilities(directoryAiSessionProviderCapability(props.instance.capabilities?.features, agent));
 }
 
+function builtinProviderSupported(agent: string) {
+  return agent === "codex" && subscriptionCapabilities.value.status;
+}
+
 function reasoningEffortCapability(agent: string) {
   return normalizeAiSessionReasoningEffortCapabilities(directoryAiSessionProviderCapability(props.instance.capabilities?.features, agent));
 }
@@ -2518,16 +2570,12 @@ function providerPermissionModes(agent: string) {
   return directoryAiSessionProviderCapability(props.instance.capabilities?.features, agent)?.permissionModes || [];
 }
 
-watch(newSessionModelGroups, (groups) => {
+watch([newSessionModelGroups, newSessionBuiltinModelGroup, modelsLoading], ([groups, builtin, loading]) => {
   const current = newSessionModelSelection.value;
-  if (current && groups.some((group) => group.models.some((model) => sameModelSelectionRef(model, current)))) {
-    newSessionModelSelection.value = current;
-    return;
-  }
   if (props.creationMode === "preset" && props.instance.id === initialCreationInstanceId && current
     && Boolean(props.creationInitialPreset?.modelSelection)
     && sameModelSelectionRef(current, props.creationInitialPreset!.modelSelection!)) return;
-  newSessionModelSelection.value = defaultAiSessionModelSelection(groups);
+  newSessionModelSelection.value = resolveAiSessionModelSelection(current, groups, builtin, loading && builtinProviderSupported(newSessionApp.value));
 }, { immediate: true });
 watch([() => props.instance.id, newSessionApp, newSessionReasoningEffortCapability], ([, agent, capability]) => {
   if (!capability.selectAtCreate) newSessionReasoningEffort.value = undefined;
@@ -2796,6 +2844,18 @@ const historyModelGroups = computed(() => {
     capability: modelSelectionCapability(item.agent),
   });
 });
+const historyBuiltinModelGroup = computed(() => {
+  const item = historyDetail.value?.item;
+  if (!item || item.creationSource !== "ai-session") return undefined;
+  return deriveAiSessionBuiltinModelGroup({
+    agent: item.agent,
+    models: codexSubscriptionCatalog.value,
+    mode: "resume",
+    providerName: t("sessions.composer.codexSubscription"),
+    currentSelection: item.modelSelection,
+    capability: modelSelectionCapability(item.agent),
+  });
+});
 const historyModelSelectionEnabled = computed(() => aiSessionModelSelectionAllowed(
   modelSelectionCapability(historyDetail.value?.item.agent || ""),
   "resume",
@@ -2811,15 +2871,16 @@ const historyReasoningEffortEnabled = computed(() => Boolean(
 const historyModelDisplay = computed(() => {
   const selection = historyModelSelection.value || historyDetail.value?.item.modelSelection;
   if (!selection) return undefined;
-  const option = historyModelGroups.value.flatMap((group) => group.models).find((model) => sameModelSelectionRef(model, selection));
+  const options = [...historyModelGroups.value.flatMap((group) => group.models), ...(historyBuiltinModelGroup.value?.models ?? [])];
+  const option = options.find((model) => sameModelSelectionRef(model, selection));
   return option
     ? { ...selection, modelName: option.modelName, modelUpstreamName: option.modelUpstreamName ?? selection.modelUpstreamName }
     : selection;
 });
-watch(historyModelGroups, (groups) => {
-  const current = historyModelSelection.value;
-  if (current && groups.some((group) => group.models.some((model) => sameModelSelectionRef(model, current)))) return;
-  historyModelSelection.value = defaultAiSessionModelSelection(groups);
+watch([historyModelGroups, historyBuiltinModelGroup, modelsLoading], ([groups, builtin, loading]) => {
+  historyModelSelection.value = resolveAiSessionModelSelection(
+    historyModelSelection.value, groups, builtin, loading && builtinProviderSupported(historyDetail.value?.item.agent || ""),
+  );
 });
 let currentListScrollTop = 0;
 let historyDetailRevision = 0;
@@ -3838,7 +3899,7 @@ function relativeHistoryTime(value: string) {
 }
 
 async function resumeHistorySession(item: AiSessionHistoryItem) {
-  const selection = historyModelGroups.value.length ? historyModelSelection.value : undefined;
+  const selection = historyModelSelectionEnabled.value ? historyModelSelection.value : undefined;
   const reasoningEffort = historyReasoningEffortEnabled.value ? historyReasoningEffort.value : undefined;
   const result = await resumeAiSession(props.instance.id, item.id, {
     ...(selection ? { modelSelection: selection } : {}),
@@ -4353,7 +4414,9 @@ async function createNewSession(permissionMode?: AiSessionPermissionMode) {
         ...(gitSelection ? { gitSelection } : {}),
         ...(workspaceSelection ? { workspaceSelection } : {}),
         ...(permissionMode ? { permissionMode } : {}),
-        ...(newSessionModelSelection.value ? { modelSelection: newSessionModelSelection.value } : {}),
+        ...(newSessionModelSelection.value && isAiSessionEntityModelSelection(newSessionModelSelection.value)
+          ? { modelSelection: newSessionModelSelection.value }
+          : {}),
         ...(newSessionReasoningEffortCapability.value.selectAtCreate && newSessionReasoningEffort.value
           ? { reasoningEffort: newSessionReasoningEffort.value }
           : {}),

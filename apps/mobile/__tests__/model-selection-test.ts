@@ -1,5 +1,6 @@
 import type { AiSessionModelGroup } from '@task-handoff/control-plane-client';
 import {
+  findModelOption,
   modelSelectionFromOption,
   modelSelectionLabel,
   resolveAiSessionCreationModelSelection,
@@ -58,4 +59,34 @@ test('creation preferences fall back to the instance default when the stored mod
     modelName: 'fast',
     modelUpstreamName: 'provider-model-a',
   });
+});
+
+test('built-in selections stay distinct from entity models with the same name', () => {
+  const builtIn = {
+    builtinProvider: 'openai' as const,
+    modelName: 'fast',
+    modelUpstreamName: 'provider-model-a',
+  };
+  expect(sameModelSelection(builtIn, modelGroups[0].models[0])).toBe(false);
+  expect(sameModelSelection(builtIn, { ...builtIn, modelName: 'renamed-fast' })).toBe(true);
+  expect(findModelOption(modelGroups, builtIn)).toBeUndefined();
+  expect(resolveModelSelection(modelGroups, builtIn)).toBeUndefined();
+  expect(modelSelectionLabel(modelGroups, builtIn)).toBe('fast');
+});
+
+test('creation preferences preserve a built-in selection instead of switching sources', () => {
+  const builtIn = {
+    builtinProvider: 'openai' as const,
+    modelName: 'GPT-5',
+    modelUpstreamName: 'gpt-5',
+  };
+  expect(resolveAiSessionCreationModelSelection(modelGroups, { modelSelection: builtIn })).toEqual(builtIn);
+  expect(resolveAiSessionCreationModelSelection(modelGroups, { modelSelection: builtIn }, false)).toEqual(modelSelectionFromOption(modelGroups[0].models[0]));
+  const option = { ...builtIn, modelName: 'Updated label', providerName: 'user@example.com', isDefault: true };
+  const official = { builtinProvider: 'openai' as const, providerName: 'user@example.com', models: [option] };
+  const expected = { ...builtIn, modelName: 'Updated label' };
+  expect(modelSelectionFromOption(option)).toEqual(expected);
+  expect(resolveModelSelection([official, ...modelGroups], builtIn)).toEqual(expected);
+  expect(resolveAiSessionCreationModelSelection([official], {}, false)).toEqual(expected);
+  expect(resolveAiSessionCreationModelSelection([official, ...modelGroups], {}, false)).toEqual(modelSelectionFromOption(modelGroups[0].models[0]));
 });

@@ -198,6 +198,16 @@ describe('<NewSessionForm />', () => {
     expect(modelGroupSubtitle(modelGroups[0], { modelEntityId: 'provider-one', modelName: 'large' }, formatModelGroupSummary)).toBe('large');
     expect(modelGroupSubtitle(modelGroups[0], undefined, formatModelGroupSummary)).toBe('small and 2 models');
     expect(modelGroupSubtitle(modelGroups[1], undefined, formatModelGroupSummary)).toBe('only');
+    const subscription = { builtinProvider: 'openai' as const, providerName: 'user@example.com', quota: 'Remaining: 5h 75%', models: ['first', 'second'].map((name) => ({
+      builtinProvider: 'openai' as const, modelName: name, modelUpstreamName: name, providerName: 'Codex subscription', isDefault: name === 'first',
+    })) };
+    expect(modelSettingsMenuActions({
+      formatModelGroupSummary, imageColor: '#aeaeb2', selectedImageColor: '#0a84ff', modelGroups: [subscription, ...modelGroups],
+      modelSelection: subscription.models[1], provider: 'codex', reasoningEnabled: false, reasoningTitle: 'Reasoning effort',
+    })[0]).toMatchObject({
+      title: 'user@example.com', subtitle: 'second · Remaining: 5h 75%',
+      subactions: [{ id: 'model:builtin:openai:first', state: 'off' }, { id: 'model:builtin:openai:second', state: 'on' }],
+    });
     const renamedGroups = [{
       modelEntityId: 'provider-one',
       providerName: 'Provider One',

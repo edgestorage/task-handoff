@@ -164,7 +164,7 @@ test("instance settings combine model and reasoning into the grouped selector", 
   assert.match(settings, /supportsNodeAiSessionNextInputSuggestionModelSelection\(nodeCapabilities\)[\s\S]*&& supportsAiSessionNextInputSuggestionModelSelection\(props\.instance\?\.capabilities\)/);
   assert.match(settings, /function selectNextInputSuggestionFollowSession\(\) \{[\s\S]*?aiSessionNextInputSuggestionModelSelection\.value = undefined;[\s\S]*?aiSessionNextInputSuggestionReasoningEffort\.value = "session";/);
   assert.match(settings, /aiSessionNextInputSuggestionModelSelection: selectedNextInputSuggestionModelSelection\(\) \?\? null/);
-  assert.match(settings, /const selection: AiSessionModelSelection = \{\s*modelEntityId: model\.modelEntityId,\s*modelName: model\.modelName,\s*modelUpstreamName: model\.modelUpstreamName,\s*\};/);
+  assert.match(settings, /const selection: AiSessionEntityModelSelection = \{\s*modelEntityId: model\.modelEntityId,\s*modelName: model\.modelName,\s*modelUpstreamName: model\.modelUpstreamName,\s*\};/);
   assert.match(settings, /catch \(cause\) \{[\s\S]*aiSessionNextInputSuggestionModelValue\.value = nextInputSuggestionModelValue\(props\.instance\.config\.aiSessionNextInputSuggestionModelSelection\);/);
   assert.match(enInstances, /aiSessionNextInputSuggestionModel: "Suggestion model"/);
   assert.match(zhInstances, /aiSessionNextInputSuggestionModel: "建议模型"/);

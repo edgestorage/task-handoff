@@ -108,6 +108,7 @@ test("model capabilities default to unsupported for v0.0.23 peers and ignore fut
     // stableIdentity is additive as well: absence means the peer rejects the
     // newer `modelUpstreamName` field.
     stableIdentity: false,
+    builtinProviders: [],
   });
   assert.deepEqual(normalizeAiSessionModelSelectionCapabilities({
     agent: "codex",
@@ -128,6 +129,7 @@ test("model capabilities default to unsupported for v0.0.23 peers and ignore fut
     switchModelWithinProvider: true,
     switchProviderDuringSession: false,
     stableIdentity: false,
+    builtinProviders: [],
   });
   assert.equal(normalizeAiSessionModelSelectionCapabilities({
     agent: "codex",

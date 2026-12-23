@@ -1,7 +1,7 @@
 import {
   AI_SESSION_NEXT_INPUT_SUGGESTION_DEFAULT_REASONING_EFFORT,
   aiSessionModelSelectionIdentity,
-  type AiSessionModelSelection,
+  type AiSessionEntityModelSelection,
   type AiSessionNextInputSuggestionReasoningEffort,
 } from "@task-handoff/protocol/ai-sessions";
 
@@ -22,7 +22,7 @@ export async function syncAiSessionNextInputSuggestionSettings(input: {
   enabled: boolean;
   reasoningEffort?: AiSessionNextInputSuggestionReasoningEffort;
   reasoningEffortSupported?: boolean;
-  modelSelection?: AiSessionModelSelection;
+  modelSelection?: AiSessionEntityModelSelection;
   modelSelectionSupported?: boolean;
   processIncarnationId?: string;
   syncKeys: Map<string, string>;
@@ -33,7 +33,7 @@ export async function syncAiSessionNextInputSuggestionSettings(input: {
   const reasoningEffortSyncKey = input.reasoningEffortSupported ? reasoningEffort : "unsupported";
   const modelSelectionSyncKey = input.modelSelectionSupported
     ? input.modelSelection
-      ? `${input.modelSelection.modelEntityId}:${aiSessionModelSelectionIdentity(input.modelSelection)}`
+      ? aiSessionModelSelectionIdentity(input.modelSelection)
       : "session"
     : "unsupported";
   const syncKey = `${input.processIncarnationId || "unknown"}:${input.enabled}:${reasoningEffortSyncKey}:${modelSelectionSyncKey}`;

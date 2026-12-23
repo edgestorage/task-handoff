@@ -12,7 +12,7 @@ import type {
 } from "@task-handoff/protocol/ai-sessions";
 import type { Story } from "@task-handoff/protocol/stories";
 import type { AiSessionAgentToolName } from "@task-handoff/protocol/ai-session-agent-tools";
-import { AiSessionCreateResultSchema } from "@task-handoff/protocol/ai-sessions";
+import { AiSessionCreateResultSchema, isAiSessionModelSelectionAllowedForAgent } from "@task-handoff/protocol/ai-sessions";
 import { normalizeAiSessionReasoningEffortCapabilities } from "@task-handoff/protocol/ai-session-provider-capabilities";
 import { aiSessionControlError, type AiSessionController } from "./ai-session-control";
 import type { AiSessionRegistry } from "./ai-session-registry";
@@ -109,6 +109,9 @@ export class AiSessionCreateCoordinator {
   }
 
   private async perform(input: AiSessionCreateCoordinatorInput): Promise<AiSessionCreateResult> {
+    if (input.modelSelection && !isAiSessionModelSelectionAllowedForAgent(input.modelSelection, input.agent)) {
+      throw aiSessionControlError("AI_SESSION_MODEL_SELECTION_UNSUPPORTED", `${input.agent} does not support the selected built-in model provider.`, 409);
+    }
     await this.measure(input, "ensure-provider", () => this.options.ensureProvider?.(input.agent));
     if (input.reasoningEffort && this.options.getProviderCapability
       && !normalizeAiSessionReasoningEffortCapabilities(this.options.getProviderCapability(input.agent)).selectAtCreate) {
@@ -119,6 +122,9 @@ export class AiSessionCreateCoordinator {
       throw aiSessionControlError("AI_SESSION_CREATE_UNSUPPORTED", `${input.agent} does not support direct AI session creation.`, 400);
     }
     const modelSelection = this.options.resolveModelSelection?.(input.agent, input.modelSelection) || input.modelSelection;
+    if (modelSelection && !isAiSessionModelSelectionAllowedForAgent(modelSelection, input.agent)) {
+      throw aiSessionControlError("AI_SESSION_MODEL_SELECTION_UNSUPPORTED", `${input.agent} does not support the selected built-in model provider.`, 409);
+    }
     const storyAgentTools = await this.measure(input, "story-agent-tools", async () => (
       input.agentTools !== undefined
         ? input.agentTools

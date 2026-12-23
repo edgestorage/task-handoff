@@ -9,7 +9,7 @@ import { AppWindow, ArrowUp, Box, Check, Copy, CornerDownRight, File, FileDiff, 
 import { PopoverAnchor } from "reka-ui";
 import type { AiSessionCommandInput, AiSessionPermissionMode, AiSessionReference } from "@task-handoff/protocol/ai-sessions";
 import type { AiSessionModelSelection, AiSessionNextInputSuggestion, AiSessionNextInputSuggestionError, AiSessionReasoningEffort } from "@task-handoff/protocol/ai-sessions";
-import type { AiSessionModelGroup } from "@task-handoff/control-plane-client";
+import type { AiSessionBuiltinModelGroup, AiSessionModelGroup } from "@task-handoff/control-plane-client";
 import type { SessionTriggerView } from "@task-handoff/protocol/triggers";
 import type { ControlPlaneTriggerTemplate } from "../../api/types";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger } from "../ui/dropdown-menu";
@@ -37,6 +37,7 @@ import { AI_SESSION_DEFAULT_MAX_FILE_ATTACHMENT_BYTES } from "@task-handoff/prot
 import { scrollHorizontalOverflow, updateHorizontalOverflowFromEvent, vHorizontalOverflow } from "../../lib/horizontalOverflow";
 import AiSessionImagePreview from "./AiSessionImagePreview.vue";
 import AiSessionModelMenu from "./AiSessionModelMenu.vue";
+import type { CodexMenuSubscription } from "./codexMenuSubscription";
 import AiSessionComposerInput from "./AiSessionComposerInput.vue";
 import type { composerDraft } from "./composerDocument";
 import { composerInputOverflowsSingleRow, fitComposerInputHeight } from "./composerInputLayout";
@@ -89,6 +90,10 @@ const props = defineProps<{
   editingLabel?: string;
   cancelEditLabel?: string;
   modelGroups?: AiSessionModelGroup[];
+  builtinModelGroups?: AiSessionBuiltinModelGroup[];
+  codexSubscription?: CodexMenuSubscription;
+  builtinProviderSupported?: boolean;
+  builtinProviderState?: "authenticated" | "signed-out" | "pending" | "reload" | "unavailable" | "loading";
   modelSelection?: AiSessionModelSelection;
   modelSelectionPending?: boolean;
   modelSelectionEnabled?: boolean;
@@ -120,6 +125,7 @@ const emit = defineEmits<{
   (event: "cancelEdit"): void;
   (event: "selectModel", value: AiSessionModelSelection): void;
   (event: "openModelSettings"): void;
+  (event: "openSubscriptionSettings"): void;
   (event: "openSuggestionSettings"): void;
   (event: "selectReasoningEffort", value: AiSessionReasoningEffort): void;
   (event: "removeSessionTrigger", sessionTriggerId: string): void;
@@ -410,7 +416,10 @@ const permissionOptions = computed(() => {
 });
 const selectedPermission = computed(() => permissionOptions.value.find((option) => option.value === permissionMode.value) || permissionOptions.value[0]);
 const modelGroups = computed(() => props.modelGroups || []);
-const modelOptions = computed(() => modelGroups.value.flatMap((group) => group.models));
+const modelOptions = computed(() => [
+  ...modelGroups.value.flatMap((group) => group.models),
+  ...(props.builtinModelGroups || []).flatMap((group) => group.models),
+]);
 const displayedModelSelection = computed(() => props.modelSelection || modelOptions.value[0]);
 // Resolve the catalog option so a stored selection shows the entry's current
 // display label after a rename; the stored label is only the last resort.
@@ -421,6 +430,7 @@ const displayedModelOption = computed(() => {
 const displayedModelName = computed(() => displayedModelOption.value?.modelName
   || displayedModelSelection.value?.modelName
   || (props.reasoningEffortEnabled ? t("sessions.composer.reasoningEffort") : undefined)
+  || (showSubscriptionEntry.value ? t("sessions.composer.noModelConfigured") : undefined)
   || t("sessions.composer.modelSelectionUnavailable"));
 // The trigger may fall back to the reasoning-effort label when nothing is
 // selected, but the summary keeps the model row truthful.
@@ -432,14 +442,15 @@ const displayedProviderName = computed(() => displayedModelOption.value?.provide
 const modelTriggerEl = ref<HTMLButtonElement>();
 const modelMenuOpen = ref(false);
 const modelSummaryTooltipOpen = ref(false);
+const showSubscriptionEntry = computed(() => props.builtinProviderSupported && !props.builtinModelGroups?.length && props.modelSelectionEnabled !== false);
 const modelMenuDisabled = computed(() => Boolean(
   props.busy
   || props.sessionBusy
   || props.modelSelectionPending
   || props.reasoningEffortPending
-  || (modelOptions.value.length <= 1 && !props.reasoningEffortEnabled),
+  || (modelOptions.value.length <= 1 && !props.reasoningEffortEnabled && !showSubscriptionEntry.value),
 ));
-const noModelAvailable = computed(() => modelOptions.value.length === 0 && !props.reasoningEffortEnabled);
+const noModelAvailable = computed(() => modelOptions.value.length === 0 && !props.reasoningEffortEnabled && !showSubscriptionEntry.value);
 // An empty catalog with nothing selected means no model is configured, so the
 // menu offers a direct path to the instance model settings.
 const noModelConfigured = computed(() => modelOptions.value.length === 0 && !displayedModelSelection.value);
@@ -1615,6 +1626,10 @@ watch(() => props.busy, (busy) => {
       <AiSessionModelMenu
         :agent="provider"
         :model-groups="modelGroups"
+        :builtin-model-groups="builtinModelGroups"
+        :codex-subscription="codexSubscription"
+        :builtin-provider-supported="builtinProviderSupported"
+        :builtin-provider-state="builtinProviderState"
         :model-selection="displayedModelSelection"
         :reasoning-effort="reasoningEffort"
         :reasoning-effort-enabled="reasoningEffortEnabled"
@@ -1623,6 +1638,7 @@ watch(() => props.busy, (busy) => {
         @select-model="emit('selectModel', $event)"
         @select-reasoning-effort="emit('selectReasoningEffort', $event)"
         @open-model-settings="emit('openModelSettings')"
+        @open-subscription-settings="emit('openSubscriptionSettings')"
       />
     </DefineModels>
     <div class="ai-session-composer__toolbar">
@@ -1777,7 +1793,7 @@ watch(() => props.busy, (busy) => {
               <TooltipContent side="top" :side-offset="8">{{ t("sessions.composer.openModelSettings") }}</TooltipContent>
             </Tooltip>
           </TooltipProvider>
-          <DropdownMenu v-else-if="modelOptions.length || reasoningEffortEnabled" @update:open="updateModelMenuOpen">
+          <DropdownMenu v-else-if="modelOptions.length || reasoningEffortEnabled || showSubscriptionEntry" @update:open="updateModelMenuOpen">
             <DropdownMenuTrigger as-child>
               <button
                 ref="modelTriggerEl"

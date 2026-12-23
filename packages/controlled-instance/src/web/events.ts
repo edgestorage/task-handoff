@@ -1,5 +1,5 @@
-import { AiSessionEventType, AiSessionMessageDeltaEventSchema, AiSessionPatchEventSchema, AiSessionRemovedEventSchema, AiSessionSnapshotEventSchema, AiSessionTimelineItemDeltaEventSchema, compactAiSessionMessageDeltaEvent, compactAiSessionTimelineItemDeltaEvent, projectAiSessionStreamEventForConsumer, type AiSessionStreamEvent } from "@task-handoff/protocol/ai-sessions";
-import { COMPACT_EVENT_ENVELOPE_VERSION, AiSessionMessageSubscriptionReadyEventType, AiSessionTransientSubscriptionSchema, aiSessionTransientSubscriptionAccepts, eventTopic, projectEventEnvelope, type AiSessionTransientSubscription, type EventEnvelope } from "@task-handoff/protocol/events";
+import { AiSessionEventType, AiSessionMessageDeltaEventSchema, AiSessionPatchEventSchema, AiSessionRemovedEventSchema, AiSessionSnapshotEventSchema, AiSessionTimelineItemDeltaEventSchema, compactAiSessionMessageDeltaEvent, compactAiSessionTimelineItemDeltaEvent, projectAiSessionStreamEventForConsumer, type AiSessionConsumerProjectionContext, type AiSessionStreamEvent } from "@task-handoff/protocol/ai-sessions";
+import { COMPACT_EVENT_ENVELOPE_VERSION, AiSessionMessageSubscriptionReadyEventType, AiSessionTransientSubscriptionSchema, aiSessionTransientSubscriptionAccepts, eventTopic, projectEventEnvelope, type AiSessionTransientSubscription, type EventEnvelope, type EventScope } from "@task-handoff/protocol/events";
 import { AiSessionConsumerHierarchyCapabilitiesSchema, type AiSessionConsumerHierarchyCapabilities } from "@task-handoff/protocol/ai-session-provider-capabilities";
 
 export type WebEvent<T = unknown> = EventEnvelope<T>;
@@ -117,9 +117,15 @@ export class WebEventBus {
     });
   }
 
-  publish<T>(type: string, payload: T, messagePosition?: EventEnvelope["messagePosition"]): WebEvent<T> {
+  publish<T>(
+    type: string,
+    payload: T,
+    messagePosition?: EventEnvelope["messagePosition"],
+    projection?: AiSessionConsumerProjectionContext,
+    scope?: EventScope,
+  ): WebEvent<T> {
     this.pruneSettledMessageReplay(type, payload);
-    const event = this.createEvent(type, payload);
+    const event = this.createEvent(type, payload, scope);
     if (messagePosition) event.messagePosition = messagePosition;
     const topic = event.topic;
     const encoded = JSON.stringify(event);
@@ -127,7 +133,7 @@ export class WebEventBus {
     this.retainTransient(event, encoded, encodedBytes);
     for (const client of this.clients) {
       if (client.readyState === client.OPEN && subscribed(client.topics, topic, type) && aiSessionTransientSubscriptionAccepts(client.aiSessionTransient, event)) {
-        const projected = projectAuthorityEvent(event, client.aiSessionHierarchy);
+        const projected = projectAuthorityEvent(event, client.aiSessionHierarchy, projection);
         const frame = projected === event
           ? client.eventEnvelopeVersion === COMPACT_EVENT_ENVELOPE_VERSION ? encodedCompactEvent(event) : { encoded, bytes: encodedBytes }
           : encodedEvent(projected, client.eventEnvelopeVersion);
@@ -290,7 +296,7 @@ export class WebEventBus {
     return event;
   }
 
-  private createEvent<T>(type: string, payload: T): EventEnvelope<T> {
+  private createEvent<T>(type: string, payload: T, scope?: EventScope): EventEnvelope<T> {
     return {
       v: 1,
       id: eventId(),
@@ -299,6 +305,7 @@ export class WebEventBus {
       topic: eventTopic(type),
       createdAt: new Date(this.now()).toISOString(),
       payload,
+      ...(scope ? { scope } : {}),
     };
   }
 }
@@ -326,15 +333,25 @@ function parseClientMessage(value: unknown): { type?: string; topics?: string[];
   }
 }
 
-function projectAuthorityEvent(event: EventEnvelope, hierarchy: AiSessionConsumerHierarchyCapabilities | undefined): EventEnvelope {
+function projectAuthorityEvent(
+  event: EventEnvelope,
+  hierarchy: AiSessionConsumerHierarchyCapabilities | undefined,
+  projection?: AiSessionConsumerProjectionContext,
+): EventEnvelope {
   if (event.type !== AiSessionEventType.Snapshot && event.type !== AiSessionEventType.Patch && event.type !== AiSessionEventType.Removed) return event;
   const schema = event.type === AiSessionEventType.Snapshot ? AiSessionSnapshotEventSchema
     : event.type === AiSessionEventType.Patch ? AiSessionPatchEventSchema
       : AiSessionRemovedEventSchema;
   const payload = schema.safeParse(event.payload);
   if (!payload.success) return event;
-  const projected = projectAiSessionStreamEventForConsumer({ type: event.type, payload: payload.data } as AiSessionStreamEvent, hierarchy);
-  return projected.payload === event.payload ? event : { ...event, payload: projected.payload };
+  const projected = projectAiSessionStreamEventForConsumer(
+    { type: event.type, payload: payload.data } as AiSessionStreamEvent,
+    hierarchy,
+    projection,
+  );
+  return projected.type === event.type && projected.payload === event.payload
+    ? event
+    : { ...event, type: projected.type, payload: projected.payload };
 }
 
 function encodedEvent(event: EventEnvelope, version: 1 | typeof COMPACT_EVENT_ENVELOPE_VERSION | undefined) {

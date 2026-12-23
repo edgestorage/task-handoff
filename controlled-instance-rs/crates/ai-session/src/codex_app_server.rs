@@ -1,3 +1,5 @@
+use crate::agent_subscription::AgentSubscriptionAdapter;
+use crate::codex_subscription::CodexAppServerSubscriptionAdapter;
 use crate::references::{append_reference_paths, resolve_references};
 use crate::{
     provider::default_provider_actions, AiSession, AiSessionControlProvider,
@@ -18,8 +20,8 @@ use controlled_instance_protocol::{
     AiSessionModelSelectionCapabilities, AiSessionProviderActions, AiSessionProviderCapability,
     AiSessionProviderTimelineCapabilities, AiSessionReasoningEffortCapabilities,
     AiSessionSideChatCapabilities, AiSessionTimeline, AiSessionTimelineActivityStatus,
-    AiSessionTimelineItem, AiSessionTurnTimeline, AI_SESSION_MAX_INLINE_FILE_BYTES,
-    AI_SESSION_MENTION_DESCRIPTION_MAX_LENGTH,
+    AiSessionTimelineItem, AiSessionTurnTimeline, AiSessionBuiltinProvider,
+    AI_SESSION_MAX_INLINE_FILE_BYTES, AI_SESSION_MENTION_DESCRIPTION_MAX_LENGTH,
 };
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{json, Map, Value};
@@ -999,12 +1001,16 @@ impl CodexAppServerClient {
         self.inner.events.subscribe()
     }
 
-    fn subscribe_notifications(&self) -> broadcast::Receiver<Value> {
+    pub(crate) fn subscribe_notifications(&self) -> broadcast::Receiver<Value> {
         self.inner.notifications.subscribe()
     }
 
     pub fn is_connected(&self) -> bool {
         self.inner.connected.load(Ordering::SeqCst)
+    }
+
+    pub(crate) fn connection_generation(&self) -> u64 {
+        self.inner.generation.load(Ordering::SeqCst)
     }
 
     pub fn capability_version(&self) -> Option<String> {
@@ -1544,6 +1550,137 @@ impl CodexAppServerClient {
     async fn request(&self, method: &str, params: Value) -> Result<Value, ProviderError> {
         self.ensure_connected().await?;
         self.request_raw(method, params).await
+    }
+
+    pub(crate) async fn request_existing(
+        &self,
+        method: &str,
+        params: Value,
+    ) -> Result<Option<Value>, ProviderError> {
+        if !self.is_connected() {
+            return Ok(None);
+        }
+        self.request_raw(method, params).await.map(Some)
+    }
+
+    pub async fn read_codex_account(&self) -> Result<Value, ProviderError> {
+        self.request("account/read", json!({ "refreshToken": false }))
+            .await
+    }
+
+    pub async fn read_codex_auth_status(&self) -> Result<Value, ProviderError> {
+        self.request(
+            "getAuthStatus",
+            json!({ "includeToken": false, "refreshToken": false }),
+        )
+        .await
+    }
+
+    pub async fn read_codex_config(&self) -> Result<Value, ProviderError> {
+        self.request(
+            "config/read",
+            json!({ "includeLayers": false, "cwd": null }),
+        )
+        .await
+    }
+
+    pub(crate) async fn read_codex_account_existing(
+        &self,
+    ) -> Result<Option<Value>, ProviderError> {
+        self.request_existing("account/read", json!({ "refreshToken": false }))
+            .await
+    }
+
+    pub(crate) async fn read_codex_auth_status_existing(
+        &self,
+    ) -> Result<Option<Value>, ProviderError> {
+        self.request_existing(
+            "getAuthStatus",
+            json!({ "includeToken": false, "refreshToken": false }),
+        )
+        .await
+    }
+
+    pub(crate) async fn read_codex_config_existing(
+        &self,
+    ) -> Result<Option<Value>, ProviderError> {
+        self.request_existing(
+            "config/read",
+            json!({ "includeLayers": false, "cwd": null }),
+        )
+        .await
+    }
+
+    pub async fn start_chatgpt_device_code_login(&self) -> Result<Value, ProviderError> {
+        self.request(
+            "account/login/start",
+            json!({ "type": "chatgptDeviceCode" }),
+        )
+        .await
+    }
+
+    pub async fn start_chatgpt_browser_login(&self) -> Result<Value, ProviderError> {
+        self.request("account/login/start", json!({ "type": "chatgpt" }))
+            .await
+    }
+
+    pub async fn cancel_account_login(&self, login_id: &str) -> Result<Value, ProviderError> {
+        self.request("account/login/cancel", json!({ "loginId": login_id }))
+            .await
+    }
+
+    pub async fn logout_account(&self) -> Result<Value, ProviderError> {
+        self.request("account/logout", Value::Null).await
+    }
+
+    pub async fn list_codex_models(
+        &self,
+        cursor: Option<&str>,
+        limit: Option<u32>,
+        include_hidden: Option<bool>,
+    ) -> Result<Value, ProviderError> {
+        let mut params = serde_json::Map::new();
+        if let Some(cursor) = cursor {
+            params.insert("cursor".to_string(), Value::String(cursor.to_string()));
+        }
+        if let Some(limit) = limit {
+            params.insert("limit".to_string(), Value::from(limit));
+        }
+        if let Some(include_hidden) = include_hidden {
+            params.insert("includeHidden".to_string(), Value::Bool(include_hidden));
+        }
+        self.request("model/list", Value::Object(params)).await
+    }
+
+    pub async fn read_account_rate_limits(&self) -> Result<Value, ProviderError> {
+        self.request("account/rateLimits/read", json!({})).await
+    }
+
+    pub(crate) async fn list_codex_models_existing(
+        &self,
+        cursor: Option<&str>,
+        limit: Option<u32>,
+        include_hidden: Option<bool>,
+    ) -> Result<Option<Value>, ProviderError> {
+        let mut params = serde_json::Map::new();
+        if let Some(cursor) = cursor {
+            params.insert("cursor".to_string(), Value::String(cursor.to_string()));
+        }
+        if let Some(limit) = limit {
+            params.insert("limit".to_string(), Value::from(limit));
+        }
+        if let Some(include_hidden) = include_hidden {
+            params.insert("includeHidden".to_string(), Value::Bool(include_hidden));
+        }
+        self.request_existing("model/list", Value::Object(params))
+            .await
+    }
+
+    pub(crate) async fn read_account_rate_limits_existing(
+        &self,
+    ) -> Result<Option<Value>, ProviderError> {
+        self.request_existing("account/rateLimits/read", json!({}))
+            .await
     }
 
     async fn request_raw(&self, method: &str, params: Value) -> Result<Value, ProviderError> {
@@ -2254,7 +2391,7 @@ impl CodexAppServerClient {
                 "limit": 100,
                 "sortKey": Value::Null,
                 "sortDirection": Value::Null,
-                "modelProviders": Value::Null,
+                "modelProviders": json!([]),
                 "sourceKinds": if include_sources { json!(source_kinds) } else { json!([]) },
                 "archived": false,
                 "cwd": Value::Null,
@@ -2588,7 +2725,7 @@ impl CodexAppServerClient {
         let provider_session_id = require_provider_session(session)?;
         let mut approval = self.latest_approval(provider_session_id).await;
         if approval.is_none() {
-            self.ensure_thread_ready(provider_session_id, session_resume_options(session))
+            self.ensure_thread_ready(provider_session_id, session_resume_options(session)?)
                 .await?;
             let deadline = tokio::time::Instant::now() + Duration::from_secs(1);
             while approval.is_none() && tokio::time::Instant::now() < deadline {
@@ -3172,6 +3309,7 @@ impl Default for CodexAppServerClient {
 pub struct CodexAppServerProvider {
     client: CodexAppServerClient,
     timeline_store: Option<AiSessionTimelineStore>,
+    subscription: Arc<CodexAppServerSubscriptionAdapter>,
 }
 
 impl CodexAppServerProvider {
@@ -3182,9 +3320,11 @@ impl CodexAppServerProvider {
         if let Some(store) = timeline_store.as_ref() {
             client.set_timeline_store(store.clone());
         }
+        let subscription = Arc::new(CodexAppServerSubscriptionAdapter::new(client.clone()));
         Self {
             client,
             timeline_store,
+            subscription,
         }
     }
 
@@ -3232,6 +3372,38 @@ impl CodexAppServerProvider {
         &self.client
     }
 
+    pub fn set_subscription_isolation_guard(
+        &self,
+        guard: Option<crate::codex_subscription::SubscriptionGuard>,
+    ) {
+        self.subscription.set_isolation_guard(guard);
+    }
+
+    pub fn subscription_official_provider_enabled(&self) -> bool {
+        self.subscription.official_provider_enabled()
+    }
+
+    pub fn set_subscription_official_provider_enabled_guard(
+        &self,
+        guard: Option<crate::codex_subscription::SubscriptionGuard>,
+    ) {
+        self.subscription.set_official_provider_enabled_guard(guard);
+    }
+
+    pub fn set_subscription_official_auth_file_path_guard(
+        &self,
+        guard: Option<crate::codex_subscription::AuthFilePathGuard>,
+    ) {
+        self.subscription.set_auth_file_path_guard(guard);
+    }
+
+    pub fn set_subscription_reload_process(
+        &self,
+        process: Option<crate::codex_subscription::ReloadProcess>,
+    ) {
+        self.subscription.set_reload_process(process);
+    }
+
     pub async fn replace_managed_environment(&self, environment: BTreeMap<String, String>) -> bool {
         let changed = self.client.replace_managed_environment(environment);
         if changed {
@@ -3252,9 +3424,10 @@ impl CodexAppServerProvider {
 
     async fn ensure_session_thread_ready(&self, session: &AiSession) -> Result<(), ProviderError> {
         let provider_session_id = require_provider_session(session)?;
+        let resume_options = session_resume_options(session)?;
         self.client.ensure_ready().await?;
         self.client
-            .ensure_thread_ready(provider_session_id, session_resume_options(session))
+            .ensure_thread_ready(provider_session_id, resume_options)
             .await
     }
 
@@ -3264,11 +3437,11 @@ impl CodexAppServerProvider {
         story_agent_tools: Option<Vec<String>>,
     ) -> Result<ProviderResumeResult, ProviderError> {
         let provider_session_id = require_provider_session(session)?;
-        self.client.ensure_ready().await?;
         let requested = session
             .model_selection
             .clone()
             .and_then(|value| serde_json::from_value::<AiSessionModelSelection>(value).ok());
+        self.client.ensure_ready().await?;
         let model = requested
             .as_ref()
             .map(AiSessionModelSelection::upstream_name);
@@ -3487,6 +3660,11 @@ impl AiSessionControlProvider for CodexAppServerProvider {
                 switch_model_within_provider: thread_settings,
                 switch_provider_during_session: provider_reload,
                 stable_identity: true,
+                builtin_providers: if self.subscription_official_provider_enabled() {
+                    vec![AiSessionBuiltinProvider::OpenAi]
+                } else {
+                    Vec::new()
+                },
             }),
             reasoning_effort: Some(AiSessionReasoningEffortCapabilities {
                 select_at_create: true,
@@ -3499,7 +3677,12 @@ impl AiSessionControlProvider for CodexAppServerProvider {
                 browser_target_mentions: true,
             }),
             mentions: Some(AiSessionMentionCapabilities::all()),
+            subscription: Some(self.subscription.capabilities()),
         }
+    }
+
+    fn subscription_adapter(&self) -> Option<Arc<dyn AgentSubscriptionAdapter>> {
+        Some(self.subscription.clone())
     }
 
     fn subscribe_events(&self) -> Option<broadcast::Receiver<ProviderEvent>> {
@@ -3630,8 +3813,12 @@ impl AiSessionControlProvider for CodexAppServerProvider {
         source: &AiSession,
         input: ProviderForkInput,
     ) -> Result<ProviderCreateResult, ProviderError> {
-        self.client.ensure_ready().await?;
         let provider_session_id = require_provider_session(source)?;
+        let model_selection = source
+            .model_selection
+            .clone()
+            .and_then(|value| serde_json::from_value::<AiSessionModelSelection>(value).ok());
+        self.client.ensure_ready().await?;
         let create_input = ProviderCreateInput {
             cwd: input
                 .cwd
@@ -3645,10 +3832,7 @@ impl AiSessionControlProvider for CodexAppServerProvider {
                 })?,
             runtime_workspace_roots: vec![],
             permission_mode: None,
-            model_selection: source
-                .model_selection
-                .clone()
-                .and_then(|value| serde_json::from_value(value).ok()),
+            model_selection,
             reasoning_effort: source.reasoning_effort.clone(),
             story_agent_tools: input.story_agent_tools,
             appended_prompt: None,
@@ -3687,8 +3871,12 @@ impl AiSessionControlProvider for CodexAppServerProvider {
         source: &AiSession,
         input: ProviderSideChatForkInput,
     ) -> Result<ProviderCreateResult, ProviderError> {
-        self.client.ensure_ready().await?;
         let provider_session_id = require_provider_session(source)?;
+        let model_selection = source
+            .model_selection
+            .clone()
+            .and_then(|value| serde_json::from_value::<AiSessionModelSelection>(value).ok());
+        self.client.ensure_ready().await?;
         let create_input = ProviderCreateInput {
             cwd: source.cwd.clone().map(PathBuf::from).ok_or_else(|| {
                 ProviderError::conflict(
@@ -3698,10 +3886,7 @@ impl AiSessionControlProvider for CodexAppServerProvider {
             })?,
             runtime_workspace_roots: vec![],
             permission_mode: None,
-            model_selection: source
-                .model_selection
-                .clone()
-                .and_then(|value| serde_json::from_value(value).ok()),
+            model_selection,
             reasoning_effort: source.reasoning_effort.clone(),
             story_agent_tools: input.story_agent_tools,
             appended_prompt: None,
@@ -3734,15 +3919,15 @@ impl AiSessionControlProvider for CodexAppServerProvider {
         session: &AiSession,
         selection: &AiSessionModelSelection,
     ) -> Result<Option<AiSessionModelSelection>, ProviderError> {
-        self.client.ensure_ready().await?;
         let current = session
             .model_selection
             .clone()
             .and_then(|value| serde_json::from_value::<AiSessionModelSelection>(value).ok());
+        self.client.ensure_ready().await?;
         let provider_session_id = require_provider_session(session)?;
         if current
             .as_ref()
-            .is_none_or(|current| current.model_entity_id != selection.model_entity_id)
+            .is_none_or(|current| !current.same_provider(selection))
         {
             let previous = current.ok_or_else(|| {
                 ProviderError::new(
@@ -3863,7 +4048,6 @@ impl AiSessionControlProvider for CodexAppServerProvider {
         session: &AiSession,
         reasoning_effort: &str,
     ) -> Result<Option<String>, ProviderError> {
-        self.client.ensure_ready().await?;
         if !self.client.supports_thread_settings_update() {
             return Err(ProviderError::new(
                 "AI_SESSION_REASONING_EFFORT_UNSUPPORTED",
@@ -3872,15 +4056,11 @@ impl AiSessionControlProvider for CodexAppServerProvider {
             ));
         }
         let provider_session_id = require_provider_session(session)?;
+        let mut resume_options = session_resume_options(session)?;
+        resume_options.reasoning_effort = Some(reasoning_effort.to_string());
+        self.client.ensure_ready().await?;
         self.client
-            .ensure_thread_ready(
-                provider_session_id,
-                CodexThreadResumeOptions {
-                    exclude_turns: false,
-                    reasoning_effort: Some(reasoning_effort.to_string()),
-                    ..session_resume_options(session)
-                },
-            )
+            .ensure_thread_ready(provider_session_id, resume_options)
             .await?;
         let updated = self
             .client
@@ -6559,22 +6739,27 @@ fn parse_codex_version(output: &str) -> Option<String> {
 }
 
 fn codex_model_provider_for_selection(selection: &AiSessionModelSelection) -> String {
-    non_empty(&selection.model_entity_id)
-        .map(|entity_id| codex_model_provider_id(&entity_id))
-        .or_else(|| {
-            std::env::var("TASK_HANDOFF_CODEX_MODEL_PROVIDER")
-                .ok()
-                .and_then(non_empty)
-        })
-        .unwrap_or_else(|| "openai".to_string())
+    match selection {
+        AiSessionModelSelection::Entity(selection) => non_empty(&selection.model_entity_id)
+            .map(|entity_id| codex_model_provider_id(&entity_id))
+            .or_else(|| {
+                std::env::var("TASK_HANDOFF_CODEX_MODEL_PROVIDER")
+                    .ok()
+                    .and_then(non_empty)
+            })
+            .unwrap_or_else(|| "openai".to_string()),
+        AiSessionModelSelection::Builtin(selection) => {
+            selection.builtin_provider.as_str().to_string()
+        }
+    }
 }
 
-fn session_resume_options(session: &AiSession) -> CodexThreadResumeOptions {
+fn session_resume_options(session: &AiSession) -> Result<CodexThreadResumeOptions, ProviderError> {
     let selection = session
         .model_selection
         .clone()
         .and_then(|value| serde_json::from_value::<AiSessionModelSelection>(value).ok());
-    CodexThreadResumeOptions {
+    Ok(CodexThreadResumeOptions {
         exclude_turns: false,
         model: selection
             .as_ref()
@@ -6587,7 +6772,7 @@ fn session_resume_options(session: &AiSession) -> CodexThreadResumeOptions {
                 .unwrap_or_else(|| DEFAULT_REASONING_EFFORT.to_string()),
         ),
         story_agent_tools: None,
-    }
+    })
 }
 
 fn verify_thread_selection(
@@ -7766,6 +7951,35 @@ mod tests {
         }
     }
 
+    #[test]
+    fn codex_model_provider_mapping_keeps_builtin_openai_explicit() {
+        assert_eq!(
+            codex_model_provider_for_selection(&AiSessionModelSelection::entity(
+                "mdl_1",
+                "shared-model",
+                Some("shared-upstream".to_string()),
+            )),
+            controlled_instance_protocol::codex_model_provider_id("mdl_1"),
+        );
+        assert_eq!(
+            codex_model_provider_for_selection(&AiSessionModelSelection::builtin(
+                "shared-model",
+                "shared-upstream",
+            )),
+            "openai",
+        );
+    }
+
+    #[test]
+    fn codex_builtin_selection_resumes_with_explicit_openai_provider() {
+        let builtin = AiSessionModelSelection::builtin("shared-model", "shared-upstream");
+        let mut builtin_session = test_session();
+        builtin_session.model_selection = Some(serde_json::to_value(&builtin).expect("builtin"));
+        let options = session_resume_options(&builtin_session).expect("builtin options");
+        assert_eq!(options.model.as_deref(), Some("shared-upstream"));
+        assert_eq!(options.model_provider.as_deref(), Some("openai"));
+    }
+
     fn drain_events(events: &mut broadcast::Receiver<ProviderEvent>) -> Vec<ProviderEvent> {
         let mut drained = Vec::new();
         while let Ok(event) = events.try_recv() {
@@ -8147,11 +8361,11 @@ mod tests {
 
     #[test]
     fn managed_provider_id_comes_from_the_model_entity_not_display_name() {
-        let selection = AiSessionModelSelection {
-            model_entity_id: "Model.Primary/One".to_string(),
-            model_name: "Friendly Label".to_string(),
-            model_upstream_name: Some("upstream-primary".to_string()),
-        };
+        let selection = AiSessionModelSelection::entity(
+            "Model.Primary/One",
+            "Friendly Label",
+            Some("upstream-primary".to_string()),
+        );
         assert_eq!(
             codex_model_provider_for_selection(&selection),
             "task-handoff-model-primary-one"
@@ -8160,11 +8374,11 @@ mod tests {
 
     #[test]
     fn created_threads_must_acknowledge_the_requested_provider_and_model() {
-        let selection = AiSessionModelSelection {
-            model_entity_id: "model-primary".to_string(),
-            model_name: "Primary".to_string(),
-            model_upstream_name: Some("upstream-primary".to_string()),
-        };
+        let selection = AiSessionModelSelection::entity(
+            "model-primary",
+            "Primary",
+            Some("upstream-primary".to_string()),
+        );
         let mut snapshot = CodexThreadSnapshot {
             provider_session_id: "thread-1".to_string(),
             cwd: "/workspace".to_string(),
@@ -9111,5 +9325,1188 @@ mod tests {
             .expect("Unix target closed after stop")
             .expect("Unix target close notification");
         server.await.expect("Unix server");
+    }
+
+    struct SubscriptionRpcFixture {
+        config: Value,
+        account: Value,
+        auth: Value,
+        login_response: Result<Value, CodexRpcError>,
+        cancel_response: Result<Value, CodexRpcError>,
+        model_response: Result<Value, CodexRpcError>,
+        usage_response: Result<Value, CodexRpcError>,
+        calls: Vec<(String, Value)>,
+    }
+
+    fn subscription_rpc_fixture(config: Value, account: Value, auth: Value) -> Arc<std::sync::Mutex<SubscriptionRpcFixture>> {
+        Arc::new(std::sync::Mutex::new(SubscriptionRpcFixture {
+            config,
+            account,
+            auth,
+            login_response: Ok(json!({
+                "type": "chatgptDeviceCode",
+                "loginId": "login-1",
+                "verificationUrl": "https://chatgpt.com/device",
+                "userCode": "ABCD-EFGH"
+            })),
+            cancel_response: Ok(json!({ "status": "canceled" })),
+            model_response: Ok(json!({
+                "data": [
+                    { "model": "gpt-5", "displayName": "GPT-5", "isDefault": true },
+                    { "model": "hidden-model", "displayName": "Hidden", "hidden": true }
+                ],
+                "nextCursor": null
+            })),
+            usage_response: Ok(json!({
+                "rateLimitsByLimitId": {
+                    "codex": {
+                        "primary": {
+                            "usedPercent": 12,
+                            "windowDurationMins": 300,
+                            "resetsAt": 1700000000
+                        },
+                        "secondary": { "usedPercent": 4, "windowDurationMins": 10080 }
+                    }
+                }
+            })),
+            calls: Vec::new(),
+        }))
+    }
+
+    async fn start_subscription_rpc_fixture(
+        client: &CodexAppServerClient,
+        state: Arc<std::sync::Mutex<SubscriptionRpcFixture>>,
+    ) -> tokio::task::JoinHandle<()> {
+        let mut written = rpc_test_transport(client).await;
+        let server = client.clone();
+        tokio::spawn(async move {
+            while let Some(line) = written.recv().await {
+                let Ok(request) = serde_json::from_str::<Value>(&line) else { continue; };
+                let method = request
+                    .get("method")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_string();
+                let params = request.get("params").cloned().unwrap_or(Value::Null);
+                let response = {
+                    let mut fixture = state.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+                    fixture.calls.push((method.clone(), params));
+                    match method.as_str() {
+                        "config/read" => Ok(fixture.config.clone()),
+                        "account/read" => Ok(fixture.account.clone()),
+                        "getAuthStatus" => Ok(fixture.auth.clone()),
+                        "account/login/start" => fixture.login_response.clone(),
+                        "account/login/cancel" => fixture.cancel_response.clone(),
+                        "model/list" => fixture.model_response.clone(),
+                        "account/rateLimits/read" => fixture.usage_response.clone(),
+                        "account/logout" => {
+                            fixture.account = json!({
+                                "requiresOpenaiAuth": true,
+                                "account": null
+                            });
+                            fixture.auth = json!({
+                                "requiresOpenaiAuth": true,
+                                "authMethod": null
+                            });
+                            Ok(json!({}))
+                        }
+                        _ => Err(CodexRpcError {
+                            message: format!("unexpected {method}"),
+                            code: Some(-32601),
+                            data: None,
+                        }),
+                    }
+                };
+                respond_to_rpc(&server, &request, response).await;
+            }
+        })
+    }
+
+    async fn next_subscription_status(
+        receiver: &mut broadcast::Receiver<crate::agent_subscription::AgentSubscriptionNotification>,
+        predicate: impl Fn(&crate::agent_subscription::AgentSubscriptionStatus) -> bool,
+    ) -> crate::agent_subscription::AgentSubscriptionStatus {
+        tokio::time::timeout(Duration::from_secs(3), async {
+            loop {
+                match receiver.recv().await.expect("subscription notification") {
+                    crate::agent_subscription::AgentSubscriptionNotification::Status(status)
+                        if predicate(&status) => return status,
+                    _ => {}
+                }
+            }
+        })
+        .await
+        .expect("subscription status notification")
+    }
+
+    #[tokio::test]
+    async fn codex_subscription_adapter_projects_status_and_rejects_mode_mismatch() {
+        use crate::agent_subscription::AgentSubscriptionAdapter;
+        use crate::agent_subscription::AgentSubscriptionState;
+
+        let client = test_client();
+        *client.inner.capability_version.write().unwrap() = Some("0.165.0".into());
+        let state = subscription_rpc_fixture(
+            json!({"config": {"model_provider": "openai", "cli_auth_credentials_store": "file"}}),
+            json!({"requiresOpenaiAuth": true, "account": {"type": "chatgpt", "email": "person@example.com", "planType": "plus"}}),
+            json!({"requiresOpenaiAuth": true, "authMethod": "chatgpt"}),
+        );
+        let responder = start_subscription_rpc_fixture(&client, state.clone()).await;
+        let adapter = crate::codex_subscription::CodexAppServerSubscriptionAdapter::new(client.clone());
+
+        let status = adapter.read_status().await.expect("status");
+        assert_eq!(status.state, AgentSubscriptionState::Authenticated);
+        assert_eq!(status.account.and_then(|account| account.email).as_deref(), Some("person@example.com"));
+        {
+            let fixture = state.lock().unwrap();
+            let config = fixture.calls.iter().find(|(method, _)| method == "config/read").unwrap();
+            assert_eq!(config.1["includeLayers"], false);
+            assert_eq!(config.1["cwd"], Value::Null);
+            let account = fixture.calls.iter().find(|(method, _)| method == "account/read").unwrap();
+            assert_eq!(account.1["refreshToken"], false);
+            let auth = fixture.calls.iter().find(|(method, _)| method == "getAuthStatus").unwrap();
+            assert_eq!(auth.1["includeToken"], false);
+            assert_eq!(auth.1["refreshToken"], false);
+            assert!(!fixture.calls.iter().any(|(method, _)| method == "account/login/start"));
+        }
+
+        {
+            let mut fixture = state.lock().unwrap();
+            fixture.config = json!({"config": {
+                "model_provider": "task-handoff-model",
+                "cli_auth_credentials_store": "file"
+            }});
+            fixture.calls.clear();
+        }
+        let unavailable = adapter.read_status().await.expect("unavailable status");
+        assert_eq!(unavailable.state, AgentSubscriptionState::Unavailable);
+        let error = adapter.start_login().await.expect_err("mode mismatch must refuse login");
+        assert_eq!(error.code, "AGENT_SUBSCRIPTION_UNAVAILABLE");
+        assert_eq!(error.status_code, 409);
+        assert!(!state
+            .lock()
+            .unwrap()
+            .calls
+            .iter()
+            .any(|(method, _)| method == "account/login/start"));
+
+        adapter.dispose().await;
+        responder.abort();
+    }
+
+    #[tokio::test]
+    async fn codex_subscription_adapter_serializes_login_and_cancels_or_logs_out() {
+        use crate::agent_subscription::{
+            AgentSubscriptionAdapter, AgentSubscriptionLoginInteraction, AgentSubscriptionState,
+        };
+
+        let client = test_client();
+        *client.inner.capability_version.write().unwrap() = Some("0.165.0".into());
+        let state = subscription_rpc_fixture(
+            json!({"config": {"model_provider": "openai", "cli_auth_credentials_store": "file"}}),
+            json!({"requiresOpenaiAuth": true, "account": null}),
+            json!({"requiresOpenaiAuth": true, "authMethod": null}),
+        );
+        let responder = start_subscription_rpc_fixture(&client, state.clone()).await;
+        let adapter = crate::codex_subscription::CodexAppServerSubscriptionAdapter::new(client.clone());
+
+        let (first, second) = tokio::join!(adapter.start_login(), adapter.start_login());
+        let interaction = match (first, second) {
+            (Ok(interaction), Err(error)) | (Err(error), Ok(interaction)) => {
+                assert_eq!(error.code, "AGENT_SUBSCRIPTION_LOGIN_PENDING");
+                assert_eq!(error.status_code, 409);
+                interaction
+            }
+            other => panic!("expected one login and one conflict, got {other:?}"),
+        };
+        assert!(matches!(
+            interaction,
+            AgentSubscriptionLoginInteraction::DeviceCode { ref user_code, .. } if user_code == "ABCD-EFGH"
+        ));
+        {
+            let fixture = state.lock().unwrap();
+            let starts: Vec<_> = fixture
+                .calls
+                .iter()
+                .filter(|(method, _)| method == "account/login/start")
+                .collect();
+            assert_eq!(starts.len(), 1);
+            assert_eq!(starts[0].1["type"], "chatgptDeviceCode");
+        }
+
+        adapter.cancel_login().await.expect("cancel login");
+        assert!(state
+            .lock()
+            .unwrap()
+            .calls
+            .iter()
+            .any(|(method, params)| method == "account/login/cancel" && params["loginId"] == "login-1"));
+
+        adapter.start_login().await.expect("login again");
+        state.lock().unwrap().cancel_response = Ok(json!({ "status": "unexpected" }));
+        let invalid = adapter.cancel_login().await.expect_err("invalid cancellation");
+        assert_eq!(invalid.code, "AGENT_SUBSCRIPTION_INVALID_RESPONSE");
+        assert_eq!(invalid.status_code, 502);
+        state.lock().unwrap().cancel_response = Ok(json!({ "status": "canceled" }));
+        adapter.cancel_login().await.expect("valid cancellation");
+
+        state.lock().unwrap().login_response = Err(CodexRpcError {
+            message: "device code disabled by policy".to_string(),
+            code: Some(-32603),
+            data: None,
+        });
+        let rejected = adapter.start_login().await.expect_err("native rejection");
+        assert_eq!(rejected.code, "AGENT_SUBSCRIPTION_NATIVE_ERROR");
+        assert_eq!(rejected.status_code, 502);
+
+        state.lock().unwrap().login_response = Ok(json!({
+            "type": "chatgptDeviceCode",
+            "loginId": "login-1",
+            "verificationUrl": "https://chatgpt.com/device",
+            "userCode": "ABCD-EFGH"
+        }));
+        adapter.start_login().await.expect("pending login before logout");
+        adapter.logout().await.expect("logout");
+        assert!(state
+            .lock()
+            .unwrap()
+            .calls
+            .iter()
+            .any(|(method, _)| method == "account/logout"));
+        assert_eq!(
+            adapter.read_status().await.expect("status after logout").state,
+            AgentSubscriptionState::NotAuthenticated
+        );
+
+        adapter.dispose().await;
+        responder.abort();
+    }
+
+    #[tokio::test]
+    async fn codex_subscription_adapter_handles_login_notifications_and_completion_outcomes() {
+        use crate::agent_subscription::{
+            AgentSubscriptionAdapter, AgentSubscriptionState,
+        };
+
+        let client = test_client();
+        *client.inner.capability_version.write().unwrap() = Some("0.165.0".into());
+        let state = subscription_rpc_fixture(
+            json!({"config": {"model_provider": "openai", "cli_auth_credentials_store": "file"}}),
+            json!({"requiresOpenaiAuth": true, "account": null}),
+            json!({"requiresOpenaiAuth": true, "authMethod": null}),
+        );
+        let responder = start_subscription_rpc_fixture(&client, state.clone()).await;
+        let adapter = crate::codex_subscription::CodexAppServerSubscriptionAdapter::new(client.clone());
+        let initial = adapter.read_status().await.expect("initial status");
+        assert_eq!(initial.state, AgentSubscriptionState::NotAuthenticated);
+        let mut notifications = adapter.subscribe().expect("subscribe");
+        adapter.start_login().await.expect("login start");
+        let pending = next_subscription_status(&mut notifications, |status| {
+            status.login_pending == Some(true)
+        })
+        .await;
+        assert_eq!(pending.state, AgentSubscriptionState::NotAuthenticated);
+
+        {
+            let mut fixture = state.lock().unwrap();
+            fixture.account = json!({
+                "requiresOpenaiAuth": true,
+                "account": {"type": "chatgpt", "email": "person@example.com", "planType": "plus"}
+            });
+            fixture.auth = json!({"requiresOpenaiAuth": true, "authMethod": "chatgpt"});
+        }
+        let _ = client.inner.notifications.send(json!({
+            "method": "account/login/completed",
+            "params": {"loginId": "login-1", "success": true}
+        }));
+        let authenticated = next_subscription_status(&mut notifications, |status| {
+            status.state == AgentSubscriptionState::Authenticated && status.login_pending == Some(false)
+        })
+        .await;
+        assert_eq!(authenticated.account.and_then(|account| account.email).as_deref(), Some("person@example.com"));
+
+        {
+            let mut fixture = state.lock().unwrap();
+            fixture.account = json!({"requiresOpenaiAuth": true, "account": null});
+            fixture.auth = json!({"requiresOpenaiAuth": true, "authMethod": null});
+        }
+        adapter.start_login().await.expect("second login");
+        let _ = client.inner.notifications.send(json!({
+            "method": "account/login/completed",
+            "params": {"loginId": "login-1", "success": false}
+        }));
+        let rejected = next_subscription_status(&mut notifications, |status| {
+            status.login_pending == Some(false)
+                && status.state == AgentSubscriptionState::NotAuthenticated
+        })
+        .await;
+        assert_eq!(rejected.state, AgentSubscriptionState::NotAuthenticated);
+
+        adapter.dispose().await;
+        responder.abort();
+    }
+
+    #[tokio::test]
+    async fn codex_subscription_adapter_rejects_late_login_result_after_generation_change() {
+        use crate::agent_subscription::AgentSubscriptionAdapter;
+
+        let client = test_client();
+        *client.inner.capability_version.write().unwrap() = Some("0.165.0".into());
+        let mut written = rpc_test_transport(&client).await;
+        let server = client.clone();
+        let (seen_tx, seen_rx) = oneshot::channel();
+        let (release_tx, release_rx) = oneshot::channel::<()>();
+        let responder = tokio::spawn(async move {
+            loop {
+                let Some(line) = written.recv().await else { break; };
+                let Ok(request) = serde_json::from_str::<Value>(&line) else { continue; };
+                let method = request.get("method").and_then(Value::as_str).unwrap_or_default();
+                match method {
+                    "config/read" => {
+                        respond_to_rpc(
+                            &server,
+                            &request,
+                            Ok(json!({"config": {
+                                "model_provider": "openai",
+                                "cli_auth_credentials_store": "file"
+                            }})),
+                        )
+                        .await;
+                    }
+                    "account/login/start" => {
+                        let _ = seen_tx.send(());
+                        let _ = release_rx.await;
+                        respond_to_rpc(
+                            &server,
+                            &request,
+                            Ok(json!({
+                                "type": "chatgptDeviceCode",
+                                "loginId": "login-old",
+                                "verificationUrl": "https://chatgpt.com/device",
+                                "userCode": "OLD-CODE"
+                            })),
+                        )
+                        .await;
+                        break;
+                    }
+                    _ => {
+                        respond_to_rpc(
+                            &server,
+                            &request,
+                            Err(CodexRpcError {
+                                message: format!("unexpected {method}"),
+                                code: Some(-32601),
+                                data: None,
+                            }),
+                        )
+                        .await;
+                    }
+                }
+            }
+        });
+        let adapter = crate::codex_subscription::CodexAppServerSubscriptionAdapter::new(client.clone());
+        let login = {
+            let adapter = adapter.clone();
+            tokio::spawn(async move { adapter.start_login().await })
+        };
+        seen_rx.await.expect("login request observed");
+        client.inner.generation.fetch_add(1, Ordering::SeqCst);
+        release_tx.send(()).expect("release login response");
+        let error = login.await.expect("login task").expect_err("late result must be rejected");
+        assert_eq!(error.code, "AGENT_SUBSCRIPTION_STALE_RESULT");
+        assert_eq!(error.status_code, 409);
+
+        adapter.dispose().await;
+        responder.abort();
+    }
+
+    #[tokio::test]
+    async fn codex_provider_registers_subscription_adapter_and_capability() {
+        use controlled_instance_protocol::AiSessionSubscriptionLoginInteraction;
+
+        let provider = CodexAppServerProvider::new(test_client(), None);
+        assert!(provider.subscription_adapter().is_some());
+        let capability = provider.capability();
+        let subscription = capability.subscription.expect("subscription capability");
+        assert!(subscription.status);
+        assert_eq!(
+            subscription.login_interactions,
+            vec![
+                AiSessionSubscriptionLoginInteraction::DeviceCode,
+                AiSessionSubscriptionLoginInteraction::Browser,
+            ]
+        );
+        assert!(subscription.cancel_login);
+        assert!(subscription.logout);
+        assert!(subscription.notifications);
+        assert!(subscription.models);
+        assert!(subscription.usage);
+    }
+
+    async fn next_usage_notification(
+        receiver: &mut broadcast::Receiver<crate::agent_subscription::AgentSubscriptionNotification>,
+    ) -> crate::agent_subscription::AgentSubscriptionUsage {
+        tokio::time::timeout(Duration::from_secs(3), async {
+            loop {
+                match receiver.recv().await.expect("subscription notification") {
+                    crate::agent_subscription::AgentSubscriptionNotification::Usage(usage) => {
+                        return usage;
+                    }
+                    _ => {}
+                }
+            }
+        })
+        .await
+        .expect("subscription usage notification")
+    }
+
+    #[tokio::test]
+    async fn codex_subscription_adapter_lists_models_reads_usage_and_handles_updates() {
+        use crate::agent_subscription::{AgentSubscriptionAdapter, AgentSubscriptionState};
+
+        let client = test_client();
+        *client.inner.capability_version.write().unwrap() = Some("0.165.0".into());
+        let state = subscription_rpc_fixture(
+            json!({"config": {"model_provider": "openai", "cli_auth_credentials_store": "file"}}),
+            json!({"requiresOpenaiAuth": true, "account": {"type": "chatgpt", "email": "person@example.com"}}),
+            json!({"requiresOpenaiAuth": true, "authMethod": "chatgpt"}),
+        );
+        let responder = start_subscription_rpc_fixture(&client, state.clone()).await;
+        let adapter = crate::codex_subscription::CodexAppServerSubscriptionAdapter::new(client.clone());
+        let mut notifications = adapter.subscribe().expect("subscribe");
+        assert_eq!(
+            adapter.read_status().await.expect("status").state,
+            AgentSubscriptionState::Authenticated
+        );
+        // Without a cached usage snapshot, one rate-limits notification triggers
+        // a native read and publishes the resulting usage.
+        let _ = client.inner.notifications.send(json!({
+            "method": "account/rateLimits/updated",
+            "params": {
+                "rateLimits": {
+                    "limitId": "codex",
+                    "primary": { "usedPercent": 99 }
+                }
+            }
+        }));
+        let initial_usage = next_usage_notification(&mut notifications).await;
+        assert_eq!(initial_usage.windows.len(), 2);
+        assert_eq!(
+            initial_usage
+                .windows
+                .iter()
+                .find(|window| window.id.as_deref() == Some("codex:primary"))
+                .and_then(|window| window.used_percent),
+            Some(12.0)
+        );
+
+        state.lock().unwrap().model_response = Ok(json!({
+            "data": [
+                { "model": "gpt-5", "displayName": "GPT-5", "isDefault": true },
+                { "model": "hidden-model", "displayName": "Hidden", "hidden": true }
+            ],
+            "nextCursor": "next-page"
+        }));
+        let first = adapter.list_models(None).await.expect("first model page");
+        assert_eq!(first.next_cursor.as_deref(), Some("next-page"));
+        assert_eq!(first.models.len(), 2);
+        assert_eq!(first.models[0].model_name, "GPT-5");
+        assert_eq!(first.models[0].model_upstream_name, "gpt-5");
+        assert_eq!(first.models[0].is_default, Some(true));
+        assert_eq!(first.models[0].visible, Some(true));
+        assert_eq!(first.models[1].visible, Some(false));
+        {
+            let fixture = state.lock().unwrap();
+            let list = fixture.calls.iter().find(|(method, _)| method == "model/list").unwrap();
+            assert_eq!(list.1["limit"], 100);
+            assert_eq!(list.1["includeHidden"], true);
+            assert!(list.1.get("cursor").is_none());
+        }
+
+        state.lock().unwrap().model_response = Ok(json!({
+            "data": [{ "model": "gpt-5-mini", "displayName": "GPT-5 Mini" }],
+            "nextCursor": null
+        }));
+        let second = adapter.list_models(Some("next-page")).await.expect("second page");
+        assert_eq!(second.models.len(), 1);
+        assert_eq!(second.models[0].model_name, "GPT-5 Mini");
+        assert!(second.next_cursor.is_none());
+        assert!(state
+            .lock()
+            .unwrap()
+            .calls
+            .iter()
+            .any(|(method, params)| method == "model/list" && params["cursor"] == "next-page"));
+
+        state.lock().unwrap().model_response = Ok(json!({
+            "data": [],
+            "nextCursor": "loop"
+        }));
+        let repeated = adapter.list_models(Some("loop")).await.expect_err("repeated cursor");
+        assert_eq!(repeated.code, "AGENT_SUBSCRIPTION_INVALID_RESPONSE");
+        assert_eq!(repeated.status_code, 502);
+
+        let usage = adapter.read_usage().await.expect("usage");
+        assert_eq!(usage.windows.len(), 2);
+        let primary = usage.windows.iter().find(|window| window.id.as_deref() == Some("codex:primary")).unwrap();
+        assert_eq!(primary.used_percent, Some(12.0));
+        assert_eq!(primary.window_duration_minutes, Some(300));
+        assert_eq!(primary.resets_at.as_deref(), Some("2023-11-14T22:13:20.000Z"));
+        let secondary = usage.windows.iter().find(|window| window.id.as_deref() == Some("codex:secondary")).unwrap();
+        assert_eq!(secondary.used_percent, Some(4.0));
+
+        let _ = client.inner.notifications.send(json!({
+            "method": "account/rateLimits/updated",
+            "params": {
+                "rateLimits": {
+                    "limitId": "codex",
+                    "primary": {
+                        "usedPercent": 20,
+                        "windowDurationMins": 300,
+                        "resetsAt": 1700000300
+                    }
+                }
+            }
+        }));
+        let merged = next_usage_notification(&mut notifications).await;
+        let primary = merged.windows.iter().find(|window| window.id.as_deref() == Some("codex:primary")).unwrap();
+        assert_eq!(primary.used_percent, Some(20.0));
+        assert_eq!(primary.resets_at.as_deref(), Some("2023-11-14T22:18:20.000Z"));
+        let secondary = merged.windows.iter().find(|window| window.id.as_deref() == Some("codex:secondary")).unwrap();
+        assert_eq!(secondary.used_percent, Some(4.0));
+
+        state.lock().unwrap().usage_response = Ok(json!({ "unexpected": true }));
+        let invalid_usage = adapter.read_usage().await.expect_err("invalid usage");
+        assert_eq!(invalid_usage.code, "AGENT_SUBSCRIPTION_INVALID_RESPONSE");
+        assert_eq!(invalid_usage.status_code, 502);
+        state.lock().unwrap().usage_response = Ok(json!({
+            "rateLimitsByLimitId": {
+                "codex": { "primary": { "usedPercent": 12 } }
+            }
+        }));
+
+        {
+            let mut fixture = state.lock().unwrap();
+            fixture.account = json!({"requiresOpenaiAuth": true, "account": null});
+            fixture.auth = json!({"requiresOpenaiAuth": true, "authMethod": null});
+        }
+        let _ = client.inner.notifications.send(json!({
+            "method": "account/updated",
+            "params": {}
+        }));
+        let _ = next_subscription_status(&mut notifications, |status| {
+            status.state == AgentSubscriptionState::NotAuthenticated
+        })
+        .await;
+        let models_error = adapter.list_models(None).await.expect_err("account invalid");
+        assert_eq!(models_error.code, "AGENT_SUBSCRIPTION_NOT_AUTHENTICATED");
+        assert_eq!(models_error.status_code, 409);
+        let usage_error = adapter.read_usage().await.expect_err("account invalid");
+        assert_eq!(usage_error.code, "AGENT_SUBSCRIPTION_NOT_AUTHENTICATED");
+        assert_eq!(usage_error.status_code, 409);
+
+        adapter.dispose().await;
+        responder.abort();
+    }
+
+    #[tokio::test]
+    async fn codex_subscription_adapter_discards_status_read_across_generation_change() {
+        use crate::agent_subscription::{AgentSubscriptionAdapter, AgentSubscriptionState};
+
+        let client = test_client();
+        *client.inner.capability_version.write().unwrap() = Some("0.165.0".into());
+        let mut written = rpc_test_transport(&client).await;
+        let server = client.clone();
+        let (seen_tx, seen_rx) = oneshot::channel();
+        let (release_tx, release_rx) = oneshot::channel::<()>();
+        let responder = tokio::spawn(async move {
+            let Some(line) = written.recv().await else { return; };
+            let request: Value = serde_json::from_str(&line).expect("request");
+            assert_eq!(request["method"], "config/read");
+            let _ = seen_tx.send(());
+            let _ = release_rx.await;
+            respond_to_rpc(
+                &server,
+                &request,
+                Ok(json!({"config": {
+                    "model_provider": "openai",
+                    "cli_auth_credentials_store": "file"
+                }})),
+            )
+            .await;
+            // No account reads may follow after the generation changed.
+            assert!(tokio::time::timeout(Duration::from_millis(100), written.recv()).await.is_err());
+        });
+        let adapter = crate::codex_subscription::CodexAppServerSubscriptionAdapter::new(client.clone());
+        let read = {
+            let adapter = adapter.clone();
+            tokio::spawn(async move { adapter.read_status().await })
+        };
+        seen_rx.await.expect("config read started");
+        client.inner.generation.fetch_add(1, Ordering::SeqCst);
+        release_tx.send(()).expect("release config read");
+        let status = read.await.expect("read task").expect("read result");
+        assert_ne!(status.state, AgentSubscriptionState::Authenticated);
+        assert_eq!(status.state, AgentSubscriptionState::Unverified);
+        responder.await.expect("responder");
+
+        adapter.dispose().await;
+    }
+
+    #[tokio::test]
+    async fn codex_subscription_adapter_honors_isolation_and_disable_guards() {
+        use crate::agent_subscription::{AgentSubscriptionAdapter, AgentSubscriptionState};
+
+        let client = test_client();
+        *client.inner.capability_version.write().unwrap() = Some("0.165.0".into());
+        let state = subscription_rpc_fixture(
+            json!({"config": {"model_provider": "task-handoff-model", "cli_auth_credentials_store": "file"}}),
+            json!({"requiresOpenaiAuth": true, "account": {"type": "chatgpt", "email": "person@example.com"}}),
+            json!({"requiresOpenaiAuth": true, "authMethod": "chatgpt"}),
+        );
+        let responder = start_subscription_rpc_fixture(&client, state.clone()).await;
+        let adapter = crate::codex_subscription::CodexAppServerSubscriptionAdapter::new(client.clone());
+
+        adapter.set_isolation_guard(Some(Arc::new(|| false)));
+        assert_eq!(adapter.read_status().await.expect("status").state, AgentSubscriptionState::Unavailable);
+        for error in [
+            adapter.start_login().await.expect_err("isolated guard"),
+            adapter.cancel_login().await.expect_err("isolated cancel"),
+            adapter.logout().await.expect_err("isolated logout"),
+            adapter.list_models(None).await.expect_err("isolated models"),
+            adapter.read_usage().await.expect_err("isolated usage"),
+        ] {
+            assert_eq!(error.code, "AGENT_SUBSCRIPTION_ISOLATION_UNAVAILABLE");
+            assert_eq!(error.status_code, 409);
+        }
+        assert!(state.lock().unwrap().calls.is_empty());
+
+        adapter.set_isolation_guard(None);
+        adapter.set_official_provider_enabled_guard(Some(Arc::new(|| false)));
+        assert_eq!(
+            adapter.read_status().await.expect("status while disabled").state,
+            AgentSubscriptionState::Authenticated
+        );
+        for error in [
+            adapter.start_login().await.expect_err("disabled login"),
+            adapter.list_models(None).await.expect_err("disabled models"),
+            adapter.read_usage().await.expect_err("disabled usage"),
+        ] {
+            assert_eq!(error.code, "AGENT_SUBSCRIPTION_DISABLED");
+            assert_eq!(error.status_code, 409);
+        }
+        adapter.logout().await.expect("disabled safe logout");
+        assert!(state
+            .lock()
+            .unwrap()
+            .calls
+            .iter()
+            .any(|(method, _)| method == "account/logout"));
+        assert!(!state
+            .lock()
+            .unwrap()
+            .calls
+            .iter()
+            .any(|(method, _)| method == "account/login/start"));
+        assert_eq!(
+            adapter.read_status().await.expect("status after logout").state,
+            AgentSubscriptionState::NotAuthenticated
+        );
+
+        adapter.dispose().await;
+        responder.abort();
+    }
+
+    fn subscription_auth_directory(label: &str) -> (tempfile::TempDir, std::path::PathBuf) {
+        let root = tempfile::tempdir().expect("temp auth root");
+        let directory = root.path().join(label).join(".codex");
+        std::fs::create_dir_all(&directory).expect("auth directory");
+        let auth = directory.join("auth.json");
+        std::fs::write(&auth, "invalid-marker-initial").expect("auth marker");
+        (root, auth)
+    }
+
+    #[tokio::test]
+    async fn codex_subscription_adapter_watches_private_auth_directory_before_snapshot() {
+        use crate::agent_subscription::{AgentSubscriptionAdapter, AgentSubscriptionState};
+
+        let (_storage_root, storage_auth) = subscription_auth_directory("instance-a");
+        let (_other_root, other_auth) = subscription_auth_directory("instance-b");
+        let client = test_client();
+        *client.inner.capability_version.write().unwrap() = Some("0.165.0".into());
+        let state = subscription_rpc_fixture(
+            json!({"config": {"model_provider": "openai", "cli_auth_credentials_store": "file"}}),
+            json!({"requiresOpenaiAuth": true, "account": {"type": "chatgpt", "email": "person@example.com", "planType": "plus"}}),
+            json!({"requiresOpenaiAuth": true, "authMethod": "chatgpt"}),
+        );
+        let responder = start_subscription_rpc_fixture(&client, state.clone()).await;
+        let adapter = crate::codex_subscription::CodexAppServerSubscriptionAdapter::new(client.clone());
+        let watched_auth = storage_auth.clone();
+        adapter.set_auth_file_path_guard(Some(Arc::new(move || Some(watched_auth.clone()))));
+
+        let mut notifications = adapter.subscribe().expect("subscribe");
+        assert_eq!(
+            adapter.read_status().await.expect("status").state,
+            AgentSubscriptionState::Authenticated
+        );
+        let reads_before = state
+            .lock()
+            .unwrap()
+            .calls
+            .iter()
+            .filter(|(method, _)| method == "account/read")
+            .count();
+
+        std::fs::write(&other_auth, "invalid-marker-other-storage-longer").expect("other storage marker");
+        tokio::time::sleep(Duration::from_millis(120)).await;
+        let reads_after_other = state
+            .lock()
+            .unwrap()
+            .calls
+            .iter()
+            .filter(|(method, _)| method == "account/read")
+            .count();
+        assert_eq!(reads_after_other, reads_before, "another storage must not trigger this instance");
+        assert!(!notifications
+            .try_recv()
+            .is_ok_and(|notification| matches!(
+                notification,
+                crate::agent_subscription::AgentSubscriptionNotification::Status(status)
+                    if status.state == AgentSubscriptionState::Unverified
+            )));
+
+        std::fs::write(&storage_auth, "invalid-marker-same-storage-replaced").expect("same storage marker");
+        let changed = adapter.read_status().await.expect("changed status");
+        assert_eq!(changed.state, AgentSubscriptionState::Unverified);
+        assert_eq!(changed.reload_required, Some(true));
+        let _ = client.inner.notifications.send(json!({
+            "method": "account/updated",
+            "params": {}
+        }));
+        let authenticated = next_subscription_status(&mut notifications, |status| {
+            status.state == AgentSubscriptionState::Authenticated
+        })
+        .await;
+        assert_eq!(
+            authenticated.account.and_then(|account| account.email).as_deref(),
+            Some("person@example.com")
+        );
+        assert_eq!(
+            adapter.read_status().await.expect("final status").state,
+            AgentSubscriptionState::Authenticated
+        );
+
+        adapter.dispose().await;
+        responder.abort();
+    }
+
+    #[tokio::test]
+    async fn codex_subscription_adapter_coalesces_replacement_and_short_truncation() {
+        use crate::agent_subscription::{AgentSubscriptionAdapter, AgentSubscriptionNotification, AgentSubscriptionState};
+
+        let (_storage_root, storage_auth) = subscription_auth_directory("instance-a");
+        let client = test_client();
+        *client.inner.capability_version.write().unwrap() = Some("0.165.0".into());
+        let state = subscription_rpc_fixture(
+            json!({"config": {"model_provider": "openai", "cli_auth_credentials_store": "file"}}),
+            json!({"requiresOpenaiAuth": true, "account": {"type": "chatgpt", "email": "person@example.com"}}),
+            json!({"requiresOpenaiAuth": true, "authMethod": "chatgpt"}),
+        );
+        let responder = start_subscription_rpc_fixture(&client, state.clone()).await;
+        let adapter = crate::codex_subscription::CodexAppServerSubscriptionAdapter::new(client.clone());
+        let watched_auth = storage_auth.clone();
+        adapter.set_auth_file_path_guard(Some(Arc::new(move || Some(watched_auth.clone()))));
+        let mut notifications = adapter.subscribe().expect("subscribe");
+        assert_eq!(
+            adapter.read_status().await.expect("status").state,
+            AgentSubscriptionState::Authenticated
+        );
+
+        std::fs::write(&storage_auth, "").expect("truncate marker");
+        tokio::time::sleep(Duration::from_millis(2)).await;
+        let replacement = storage_auth.with_file_name("auth.json.tmp");
+        std::fs::write(&replacement, "invalid-marker-replacement-longer").expect("replacement marker");
+        std::fs::rename(&replacement, &storage_auth).expect("replace auth marker");
+        let mut saw_unverified = false;
+        let deadline = tokio::time::Instant::now() + Duration::from_millis(800);
+        loop {
+            match tokio::time::timeout_at(deadline, notifications.recv()).await {
+                Ok(Ok(AgentSubscriptionNotification::Status(status))) => {
+                    assert_ne!(status.state, AgentSubscriptionState::NotAuthenticated);
+                    if status.state == AgentSubscriptionState::Unverified {
+                        saw_unverified = true;
+                    }
+                }
+                _ => break,
+            }
+        }
+        assert!(saw_unverified, "storage change should mark authorization unverified");
+        let stale = adapter.read_status().await.expect("stale status");
+        assert_eq!(stale.state, AgentSubscriptionState::Unverified);
+        assert_eq!(stale.reload_required, Some(true));
+        let _ = client.inner.notifications.send(json!({
+            "method": "account/updated",
+            "params": {}
+        }));
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert_eq!(
+            adapter.read_status().await.expect("final status").state,
+            AgentSubscriptionState::Authenticated
+        );
+
+        adapter.dispose().await;
+        responder.abort();
+    }
+
+    #[tokio::test]
+    async fn codex_subscription_adapter_preflights_changed_storage_before_usage_read() {
+        use crate::agent_subscription::{AgentSubscriptionAdapter, AgentSubscriptionState};
+
+        let (_storage_root, storage_auth) = subscription_auth_directory("instance-a");
+        let client = test_client();
+        *client.inner.capability_version.write().unwrap() = Some("0.165.0".into());
+        let state = subscription_rpc_fixture(
+            json!({"config": {"model_provider": "openai", "cli_auth_credentials_store": "file"}}),
+            json!({"requiresOpenaiAuth": true, "account": {"type": "chatgpt", "email": "person@example.com"}}),
+            json!({"requiresOpenaiAuth": true, "authMethod": "chatgpt"}),
+        );
+        let responder = start_subscription_rpc_fixture(&client, state.clone()).await;
+        let adapter = crate::codex_subscription::CodexAppServerSubscriptionAdapter::new(client.clone());
+        let watched_auth = storage_auth.clone();
+        adapter.set_auth_file_path_guard(Some(Arc::new(move || Some(watched_auth.clone()))));
+        assert_eq!(
+            adapter.read_status().await.expect("status").state,
+            AgentSubscriptionState::Authenticated
+        );
+
+        {
+            let mut fixture = state.lock().unwrap();
+            fixture.account = json!({"requiresOpenaiAuth": true, "account": null});
+            fixture.auth = json!({"requiresOpenaiAuth": true, "authMethod": null});
+        }
+        std::fs::write(&storage_auth, "invalid-marker-external-logout-longer").expect("external logout marker");
+        let error = adapter.read_usage().await.expect_err("changed storage must reject cached usage");
+        assert_eq!(error.code, "AGENT_SUBSCRIPTION_UNAVAILABLE");
+        assert_eq!(error.status_code, 503);
+
+        adapter.dispose().await;
+        responder.abort();
+    }
+
+    #[tokio::test]
+    async fn codex_subscription_adapter_external_change_competes_with_pending_login() {
+        use crate::agent_subscription::{AgentSubscriptionAdapter, AgentSubscriptionState};
+
+        let (_storage_root, storage_auth) = subscription_auth_directory("instance-a");
+        let client = test_client();
+        *client.inner.capability_version.write().unwrap() = Some("0.165.0".into());
+        let state = subscription_rpc_fixture(
+            json!({"config": {"model_provider": "openai", "cli_auth_credentials_store": "file"}}),
+            json!({"requiresOpenaiAuth": true, "account": null}),
+            json!({"requiresOpenaiAuth": true, "authMethod": null}),
+        );
+        let responder = start_subscription_rpc_fixture(&client, state.clone()).await;
+        let adapter = crate::codex_subscription::CodexAppServerSubscriptionAdapter::new(client.clone());
+        let watched_auth = storage_auth.clone();
+        adapter.set_auth_file_path_guard(Some(Arc::new(move || Some(watched_auth.clone()))));
+        let mut notifications = adapter.subscribe().expect("subscribe");
+        assert_eq!(
+            adapter.read_status().await.expect("initial status").state,
+            AgentSubscriptionState::NotAuthenticated
+        );
+
+        adapter.start_login().await.expect("login start");
+        next_subscription_status(&mut notifications, |status| status.login_pending == Some(true)).await;
+        {
+            let mut fixture = state.lock().unwrap();
+            fixture.account = json!({"requiresOpenaiAuth": true, "account": {"type": "chatgpt", "email": "external@example.com", "planType": "pro"}});
+            fixture.auth = json!({"requiresOpenaiAuth": true, "authMethod": "chatgpt"});
+        }
+        std::fs::write(&storage_auth, "invalid-marker-external-cli-login").expect("external login marker");
+        tokio::time::sleep(Duration::from_millis(160)).await;
+        let during_external = adapter.read_status().await.expect("external status");
+        assert_eq!(during_external.state, AgentSubscriptionState::Unverified);
+        assert_eq!(during_external.reload_required, Some(true));
+        assert_eq!(during_external.login_pending, Some(true));
+        let _ = client.inner.notifications.send(json!({
+            "method": "account/updated",
+            "params": {}
+        }));
+        tokio::time::sleep(Duration::from_millis(120)).await;
+        let adopted_external = adapter.read_status().await.expect("adopted external status");
+        assert_eq!(adopted_external.state, AgentSubscriptionState::Authenticated);
+        assert_eq!(
+            adopted_external.account.and_then(|account| account.email).as_deref(),
+            Some("external@example.com")
+        );
+        assert_eq!(adopted_external.login_pending, Some(true));
+
+        let _ = client.inner.notifications.send(json!({
+            "method": "account/login/completed",
+            "params": {"loginId": "login-1", "success": true}
+        }));
+        tokio::time::sleep(Duration::from_millis(120)).await;
+        let after_completion = adapter.read_status().await.expect("status after completion");
+        assert_eq!(
+            after_completion.account.and_then(|account| account.email).as_deref(),
+            Some("external@example.com")
+        );
+        assert_eq!(after_completion.login_pending, Some(false));
+
+        {
+            let mut fixture = state.lock().unwrap();
+            fixture.login_response = Ok(json!({
+                "type": "chatgptDeviceCode",
+                "loginId": "login-2",
+                "verificationUrl": "https://chatgpt.com/device",
+                "userCode": "EFGH-ABCD"
+            }));
+        }
+        adapter.start_login().await.expect("second login start");
+        {
+            let mut fixture = state.lock().unwrap();
+            fixture.account = json!({"requiresOpenaiAuth": true, "account": {"type": "chatgpt", "email": "external-cancelled@example.com", "planType": "pro"}});
+        }
+        std::fs::write(&storage_auth, "invalid-marker-external-before-cancel").expect("external before cancel marker");
+        tokio::time::sleep(Duration::from_millis(160)).await;
+        let _ = client.inner.notifications.send(json!({
+            "method": "account/updated",
+            "params": {}
+        }));
+        tokio::time::sleep(Duration::from_millis(120)).await;
+        let before_cancel = adapter.read_status().await.expect("status before cancel");
+        assert_eq!(before_cancel.state, AgentSubscriptionState::Authenticated);
+        assert_eq!(before_cancel.login_pending, Some(true));
+        adapter.cancel_login().await.expect("cancel login");
+        let after_cancel = adapter.read_status().await.expect("status after cancel");
+        assert_eq!(after_cancel.state, AgentSubscriptionState::Authenticated);
+        assert_eq!(
+            after_cancel.account.and_then(|account| account.email).as_deref(),
+            Some("external-cancelled@example.com")
+        );
+        assert_eq!(after_cancel.login_pending, Some(false));
+
+        adapter.dispose().await;
+        responder.abort();
+    }
+
+    #[tokio::test]
+    async fn codex_subscription_adapter_dispose_releases_auth_directory_watcher() {
+        use crate::agent_subscription::AgentSubscriptionAdapter;
+
+        let (_storage_root, storage_auth) = subscription_auth_directory("instance-a");
+        let client = test_client();
+        *client.inner.capability_version.write().unwrap() = Some("0.165.0".into());
+        let state = subscription_rpc_fixture(
+            json!({"config": {"model_provider": "openai", "cli_auth_credentials_store": "file"}}),
+            json!({"requiresOpenaiAuth": true, "account": {"type": "chatgpt", "email": "person@example.com"}}),
+            json!({"requiresOpenaiAuth": true, "authMethod": "chatgpt"}),
+        );
+        let responder = start_subscription_rpc_fixture(&client, state.clone()).await;
+        let adapter = crate::codex_subscription::CodexAppServerSubscriptionAdapter::new(client.clone());
+        let watched_auth = storage_auth.clone();
+        adapter.set_auth_file_path_guard(Some(Arc::new(move || Some(watched_auth.clone()))));
+        let _ = adapter.read_status().await.expect("status");
+        adapter.dispose().await;
+        let reads_after_dispose = state
+            .lock()
+            .unwrap()
+            .calls
+            .iter()
+            .filter(|(method, _)| method == "account/read")
+            .count();
+        std::fs::write(&storage_auth, "invalid-marker-after-dispose").expect("after dispose marker");
+        tokio::time::sleep(Duration::from_millis(120)).await;
+        assert_eq!(
+            state
+                .lock()
+                .unwrap()
+                .calls
+                .iter()
+                .filter(|(method, _)| method == "account/read")
+                .count(),
+            reads_after_dispose
+        );
+        responder.abort();
+    }
+
+    #[tokio::test]
+    async fn codex_subscription_adapter_reloads_stale_cache_and_confirms_identity_once_per_generation() {
+        use crate::agent_subscription::{AgentSubscriptionAdapter, AgentSubscriptionState};
+        use std::sync::atomic::{AtomicUsize, Ordering as AtomicOrdering};
+
+        let (_storage_root, storage_auth) = subscription_auth_directory("instance-a");
+        let client = test_client();
+        *client.inner.capability_version.write().unwrap() = Some("0.165.0".into());
+        let state = subscription_rpc_fixture(
+            json!({"config": {"model_provider": "openai", "cli_auth_credentials_store": "file"}}),
+            json!({"requiresOpenaiAuth": true, "account": {"type": "chatgpt", "email": "person@example.com", "planType": "plus"}}),
+            json!({"requiresOpenaiAuth": true, "authMethod": "chatgpt"}),
+        );
+        let responder = start_subscription_rpc_fixture(&client, state.clone()).await;
+        let adapter = crate::codex_subscription::CodexAppServerSubscriptionAdapter::new(client.clone());
+        let watched_auth = storage_auth.clone();
+        adapter.set_auth_file_path_guard(Some(Arc::new(move || Some(watched_auth.clone()))));
+        let reloads = Arc::new(AtomicUsize::new(0));
+        let reloads_for_process = reloads.clone();
+        adapter.set_reload_process(Some(Arc::new(move || {
+            let reloads = reloads_for_process.clone();
+            Box::pin(async move {
+                reloads.fetch_add(1, AtomicOrdering::SeqCst);
+                Ok(())
+            })
+        })));
+        assert_eq!(
+            adapter.read_status().await.expect("status").state,
+            AgentSubscriptionState::Authenticated
+        );
+
+        std::fs::write(&storage_auth, "invalid-marker-stale-cache").expect("stale cache marker");
+        let stale = adapter.read_status().await.expect("stale status");
+        assert_eq!(stale.state, AgentSubscriptionState::Unverified);
+        assert_eq!(stale.reload_required, Some(true));
+        assert!(stale.account.is_none());
+        for error in [
+            adapter.list_models(None).await.expect_err("models reload required"),
+            adapter.read_usage().await.expect_err("usage reload required"),
+            adapter.start_login().await.expect_err("login reload required"),
+            adapter.logout().await.expect_err("logout reload required"),
+        ] {
+            assert!(matches!(
+                error.code.as_str(),
+                "AGENT_SUBSCRIPTION_UNAVAILABLE" | "AGENT_SUBSCRIPTION_RELOAD_REQUIRED"
+            ));
+            assert!(matches!(error.status_code, 409 | 503));
+        }
+        assert_eq!(reloads.load(AtomicOrdering::SeqCst), 0);
+
+        let reloaded = adapter.reload().await.expect("reload");
+        assert_eq!(reloaded.state, AgentSubscriptionState::Authenticated);
+        assert_eq!(reloaded.reload_required, Some(false));
+        assert_eq!(reloads.load(AtomicOrdering::SeqCst), 1);
+        assert!(adapter.identity_continuity_confirmation_required());
+        adapter.confirm_identity_continuity();
+        assert!(!adapter.identity_continuity_confirmation_required());
+        adapter.confirm_identity_continuity();
+        assert!(!adapter.identity_continuity_confirmation_required());
+
+        std::fs::write(&storage_auth, "invalid-marker-second-generation").expect("second generation marker");
+        assert_eq!(
+            adapter.read_status().await.expect("second stale").reload_required,
+            Some(true)
+        );
+        let reloaded_again = adapter.reload().await.expect("second reload");
+        assert_eq!(reloaded_again.state, AgentSubscriptionState::Authenticated);
+        assert_eq!(reloads.load(AtomicOrdering::SeqCst), 2);
+        assert!(adapter.identity_continuity_confirmation_required());
+
+        adapter.dispose().await;
+        responder.abort();
+    }
+
+    #[tokio::test]
+    async fn codex_subscription_adapter_normal_restart_keeps_continuity_without_confirmation() {
+        use crate::agent_subscription::{AgentSubscriptionAdapter, AgentSubscriptionState};
+        use std::sync::atomic::{AtomicUsize, Ordering as AtomicOrdering};
+
+        let (_storage_root, storage_auth) = subscription_auth_directory("instance-a");
+        let client = test_client();
+        *client.inner.capability_version.write().unwrap() = Some("0.165.0".into());
+        let state = subscription_rpc_fixture(
+            json!({"config": {"model_provider": "openai", "cli_auth_credentials_store": "file"}}),
+            json!({"requiresOpenaiAuth": true, "account": {"type": "chatgpt", "email": "person@example.com"}}),
+            json!({"requiresOpenaiAuth": true, "authMethod": "chatgpt"}),
+        );
+        let responder = start_subscription_rpc_fixture(&client, state.clone()).await;
+        let adapter = crate::codex_subscription::CodexAppServerSubscriptionAdapter::new(client.clone());
+        let watched_auth = storage_auth.clone();
+        adapter.set_auth_file_path_guard(Some(Arc::new(move || Some(watched_auth.clone()))));
+        let reloads = Arc::new(AtomicUsize::new(0));
+        let reloads_for_process = reloads.clone();
+        adapter.set_reload_process(Some(Arc::new(move || {
+            let reloads = reloads_for_process.clone();
+            Box::pin(async move {
+                reloads.fetch_add(1, AtomicOrdering::SeqCst);
+                Ok(())
+            })
+        })));
+        assert_eq!(
+            adapter.read_status().await.expect("status").state,
+            AgentSubscriptionState::Authenticated
+        );
+        let resumed = adapter.reload().await.expect("normal restart");
+        assert_eq!(resumed.state, AgentSubscriptionState::Authenticated);
+        assert_eq!(resumed.reload_required, Some(false));
+        assert_eq!(reloads.load(AtomicOrdering::SeqCst), 1);
+        assert!(!adapter.identity_continuity_confirmation_required());
+
+        adapter.dispose().await;
+        responder.abort();
+    }
+
+    #[tokio::test]
+    async fn codex_subscription_adapter_listener_gap_reloads_with_busy_rejection_and_one_confirmation() {
+        use crate::agent_subscription::{AgentSubscriptionAdapter, AgentSubscriptionState};
+        use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering as AtomicOrdering};
+
+        let (_storage_root, storage_auth) = subscription_auth_directory("instance-a");
+        let client = test_client();
+        *client.inner.capability_version.write().unwrap() = Some("0.165.0".into());
+        let state = subscription_rpc_fixture(
+            json!({"config": {"model_provider": "openai", "cli_auth_credentials_store": "file"}}),
+            json!({"requiresOpenaiAuth": true, "account": {"type": "chatgpt", "email": "person@example.com"}}),
+            json!({"requiresOpenaiAuth": true, "authMethod": "chatgpt"}),
+        );
+        let responder = start_subscription_rpc_fixture(&client, state.clone()).await;
+        let adapter = crate::codex_subscription::CodexAppServerSubscriptionAdapter::new(client.clone());
+        let watched_auth = storage_auth.clone();
+        adapter.set_auth_file_path_guard(Some(Arc::new(move || Some(watched_auth.clone()))));
+        let reloads = Arc::new(AtomicUsize::new(0));
+        let busy = Arc::new(AtomicBool::new(true));
+        let reloads_for_process = reloads.clone();
+        let busy_for_process = busy.clone();
+        adapter.set_reload_process(Some(Arc::new(move || {
+            let reloads = reloads_for_process.clone();
+            let busy = busy_for_process.clone();
+            Box::pin(async move {
+                if busy.load(AtomicOrdering::SeqCst) {
+                    return Err(ProviderError::new(
+                        "AGENT_SUBSCRIPTION_RELOAD_BUSY",
+                        "Codex shared process still has running sessions.",
+                        409,
+                    ));
+                }
+                reloads.fetch_add(1, AtomicOrdering::SeqCst);
+                Ok(())
+            })
+        })));
+        assert_eq!(
+            adapter.read_status().await.expect("status").state,
+            AgentSubscriptionState::Authenticated
+        );
+        adapter.handle_storage_watcher_interrupted();
+        let interrupted = adapter.read_status().await.expect("interrupted status");
+        assert_eq!(interrupted.state, AgentSubscriptionState::Unverified);
+        assert_eq!(interrupted.reload_required, Some(true));
+        let error = adapter.reload().await.expect_err("busy reload rejected");
+        assert_eq!(error.code, "AGENT_SUBSCRIPTION_RELOAD_BUSY");
+        assert_eq!(error.status_code, 409);
+        assert_eq!(
+            adapter.read_status().await.expect("still stale").reload_required,
+            Some(true)
+        );
+        busy.store(false, AtomicOrdering::SeqCst);
+        let recovered = adapter.reload().await.expect("recovered reload");
+        assert_eq!(recovered.state, AgentSubscriptionState::Authenticated);
+        assert_eq!(recovered.reload_required, Some(false));
+        assert_eq!(reloads.load(AtomicOrdering::SeqCst), 1);
+        assert!(adapter.identity_continuity_confirmation_required());
+        adapter.confirm_identity_continuity();
+        let second_recovery = adapter.reload().await.expect("second reload");
+        assert_eq!(second_recovery.state, AgentSubscriptionState::Authenticated);
+        assert!(!adapter.identity_continuity_confirmation_required());
+
+        adapter.dispose().await;
+        responder.abort();
     }
 }

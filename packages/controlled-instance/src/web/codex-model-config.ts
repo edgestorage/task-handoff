@@ -28,6 +28,10 @@ export type ManagedCodexModelConfigResult = {
   providerEnvironment?: Record<string, string>;
 };
 
+export type ManagedCodexModelConfigOptions = {
+  codexBuiltinProviderEnabled?: boolean;
+};
+
 const MANAGED_PROVIDER_PREFIX = "task-handoff-";
 
 export function codexProviderId(modelEntityId: string) {
@@ -98,6 +102,40 @@ function atomicWrite(filePath: string, contents: string) {
   atomicWriteFileSync(filePath, contents);
 }
 
+type LegacyCodexAuthSnapshot =
+  | { kind: "missing" }
+  | { kind: "api-key"; apiKey?: string }
+  | { kind: "other" };
+
+function inspectLegacyCodexAuth(authPath: string): LegacyCodexAuthSnapshot {
+  let stat: fs.Stats;
+  try {
+    stat = fs.lstatSync(authPath);
+  } catch (error: unknown) {
+    if (error && typeof error === "object" && "code" in error && error.code === "ENOENT") {
+      return { kind: "missing" };
+    }
+    return { kind: "other" };
+  }
+  if (stat.isSymbolicLink() || !stat.isFile()) return { kind: "other" };
+  try {
+    const parsed = JSON.parse(fs.readFileSync(authPath, "utf8")) as unknown;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return { kind: "other" };
+    const record = parsed as Record<string, unknown>;
+    if (record.auth_mode !== "apikey") return { kind: "other" };
+    return {
+      kind: "api-key",
+      apiKey: typeof record.OPENAI_API_KEY === "string" ? record.OPENAI_API_KEY : undefined,
+    };
+  } catch {
+    return { kind: "other" };
+  }
+}
+
+function normalizedBaseUrl(value: unknown) {
+  return typeof value === "string" ? value.trim().replace(/\/+$/, "") : "";
+}
+
 /**
  * Applies the instance-selected Codex model to the user's durable Codex config.
  * This intentionally updates config.toml rather than relying on non-standard
@@ -108,10 +146,12 @@ export function applyManagedCodexModelConfig(
   env: NodeJS.ProcessEnv = process.env,
   catalog?: ControlledPrivateModelCatalog,
   settings?: CodexInstanceSettings,
+  options: ManagedCodexModelConfigOptions = {},
 ): ManagedCodexModelConfigResult {
   if (env.TASK_HANDOFF_CONTROL_MODE !== "controlled") {
     return { applied: false };
   }
+  const builtinEnabled = options.codexBuiltinProviderEnabled === true;
   // Entities without a provider base URL (for example a relay catalog whose
   // instance does not declare the Responses protocol) must not become the
   // default provider.
@@ -125,27 +165,25 @@ export function applyManagedCodexModelConfig(
   const baseUrl = (env.TASK_HANDOFF_CODEX_BASE_URL || "").trim();
   const apiKey = (env.OPENAI_API_KEY || "").trim();
   const hasManagedModel = catalog ? Boolean(defaultEntity && model) : Boolean(model && baseUrl && apiKey);
-  if (!hasManagedModel && !settings) {
-    return { applied: false };
-  }
   const home = codexHome(env);
-  fs.mkdirSync(home, { recursive: true, mode: 0o700 });
   const configPath = path.join(home, "config.toml");
   const authPath = path.join(home, "auth.json");
+  const legacyAuth = !builtinEnabled && hasManagedModel && !catalog && apiKey
+    ? inspectLegacyCodexAuth(authPath)
+    : undefined;
+  const preserveLegacyAuth = legacyAuth?.kind === "other";
+  const applyManagedModel = hasManagedModel && !preserveLegacyAuth;
+  if (!builtinEnabled && !applyManagedModel && !settings) {
+    return { applied: false };
+  }
+  fs.mkdirSync(home, { recursive: true, mode: 0o700 });
+  if (process.platform !== "win32") fs.chmodSync(home, 0o700);
   // Retain a bounded history even when this apply is a no-op, so instances
   // that predate backup retention converge on their next start.
   pruneManagedBackupsSync(configPath);
   let applied = false;
-  if (hasManagedModel && !catalog && apiKey) {
-    let currentKey = "";
-    try {
-      const currentAuth = JSON.parse(fs.readFileSync(authPath, "utf8")) as Record<string, unknown>;
-      currentKey = currentAuth.auth_mode === "apikey" && typeof currentAuth.OPENAI_API_KEY === "string"
-        ? currentAuth.OPENAI_API_KEY
-        : "";
-    } catch {
-      currentKey = "";
-    }
+  if (!builtinEnabled && applyManagedModel && !catalog && apiKey) {
+    const currentKey = legacyAuth?.kind === "api-key" ? legacyAuth.apiKey || "" : "";
     if (currentKey !== apiKey) {
       atomicWrite(authPath, `${JSON.stringify({ auth_mode: "apikey", OPENAI_API_KEY: apiKey }, null, 2)}\n`);
       applied = true;
@@ -154,7 +192,7 @@ export function applyManagedCodexModelConfig(
 
   const current = readConfig(configPath);
   const providerEnvironment = codexProviderEnvironment(catalog, env);
-  const modelProvider = defaultEntity ? codexProviderId(defaultEntity.id) : "openai";
+  const configuredModelProvider = defaultEntity ? codexProviderId(defaultEntity.id) : "openai";
   const existingProviders = asConfigObject(current.config.model_providers);
   const retainedProviders = Object.fromEntries(Object.entries(existingProviders).filter(([id]) => !id.startsWith(MANAGED_PROVIDER_PREFIX)));
   const managedProviders = Object.fromEntries(entities.map((entity) => {
@@ -168,26 +206,53 @@ export function applyManagedCodexModelConfig(
       wire_api: "responses",
     }];
   }));
-  const next: ConfigObject = {
-    ...current.config,
-    ...(hasManagedModel ? {
-      model,
-      model_provider: modelProvider,
-    } : {}),
-    ...(hasManagedModel && !catalog ? { openai_base_url: baseUrl } : hasManagedModel ? {
-      model_providers: { ...retainedProviders, ...managedProviders },
-    } : {}),
-  };
+  const next: ConfigObject = { ...current.config };
+  if (builtinEnabled) {
+    delete next.model;
+    next.model_provider = "openai";
+    if (current.config.cli_auth_credentials_store === undefined) {
+      next.cli_auth_credentials_store = "file";
+    }
+    const nextProviders = { ...retainedProviders, ...managedProviders };
+    if (Object.keys(nextProviders).length > 0) next.model_providers = nextProviders;
+    else delete next.model_providers;
+    const managedBaseUrls = new Set<string>();
+    const rememberBaseUrl = (value: unknown) => {
+      const normalized = normalizedBaseUrl(value);
+      if (normalized) managedBaseUrls.add(normalized);
+    };
+    rememberBaseUrl(baseUrl);
+    for (const entity of entities) rememberBaseUrl(codexEntityBaseUrl(catalog, entity.id));
+    for (const [id, provider] of Object.entries(existingProviders)) {
+      if (id.startsWith(MANAGED_PROVIDER_PREFIX)) rememberBaseUrl(asConfigObject(provider).base_url);
+    }
+    if (managedBaseUrls.has(normalizedBaseUrl(next.openai_base_url))) delete next.openai_base_url;
+  } else if (applyManagedModel) {
+    next.model = model;
+    next.model_provider = configuredModelProvider;
+    if (catalog) {
+      next.model_providers = { ...retainedProviders, ...managedProviders };
+    } else {
+      next.openai_base_url = baseUrl;
+    }
+  }
   if (settings) applyManagedSettings(next, settings, catalog);
+  const customDefault = builtinEnabled && defaultEntity && defaultIdentity
+    ? { model: defaultIdentity, modelProvider: codexProviderId(defaultEntity.id) }
+    : undefined;
+  const resultModel = builtinEnabled ? customDefault?.model : model || undefined;
+  const resultModelProvider = builtinEnabled
+    ? customDefault?.modelProvider || "openai"
+    : applyManagedModel ? configuredModelProvider : undefined;
   if (isDeepStrictEqual(current.config, next)) {
-    return { applied, configPath, authPath, model: model || undefined, modelProvider: hasManagedModel ? modelProvider : undefined, providerEnvironment };
+    return { applied, configPath, authPath, model: resultModel, modelProvider: resultModelProvider, providerEnvironment };
   }
   let backupPath: string | undefined;
   if (current.contents) {
     backupPath = createManagedBackupSync(configPath);
   }
   atomicWrite(configPath, TOML.stringify(next as TomlMap));
-  return { applied: true, configPath, authPath, backupPath, model, modelProvider, providerEnvironment };
+  return { applied: true, configPath, authPath, backupPath, model: resultModel, modelProvider: resultModelProvider, providerEnvironment };
 }
 
 function applyManagedSettings(config: ConfigObject, settings: CodexInstanceSettings, catalog?: ControlledPrivateModelCatalog) {

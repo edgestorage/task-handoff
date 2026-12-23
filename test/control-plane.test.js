@@ -8349,6 +8349,18 @@ test("node agent persists and live-syncs managed Codex settings", async (t) => {
   assert.deepEqual(sync.body, settings);
   assert.equal(sync.headers.authorization, "Bearer instance-registration-secret");
   assert.deepEqual(app.nodeAgentState.instancePrivateConfigs.inspectMaterialized("inst_codex_settings_sync").codexSettings, settings);
+
+  requests.length = 0;
+  const enabled = await app.inject({
+    method: "PATCH",
+    url: "/api/node-agent/instances/inst_codex_settings_sync",
+    headers: { authorization: "Bearer agent-secret" },
+    payload: { config: { codexBuiltinProviderEnabled: true } },
+  });
+  assert.equal(enabled.statusCode, 200, enabled.body);
+  assert.equal("codexBuiltinProviderEnabled" in enabled.json().data.config, false);
+  assert.equal(requests.some((request) => request.url.endsWith("/api/internal/codex-builtin-provider")), false);
+  assert.equal(app.nodeAgentState.instancePrivateConfigs.inspectMaterialized("inst_codex_settings_sync").codexBuiltinProviderEnabled, true);
 });
 
 test("node agent provisions one built-in local runtime and creates local instances without images", async (t) => {

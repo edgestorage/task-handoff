@@ -4,7 +4,7 @@ import {
   relayInstancePrivateModelCatalog,
   type InstancePrivateModelCatalog,
 } from "@task-handoff/core/core/instance-private-model-catalog";
-import type { AiSessionModelSelection, AiSessionReasoningEffort } from "@task-handoff/protocol/ai-sessions";
+import { isAiSessionEntityModelSelection, type AiSessionModelSelection, type AiSessionReasoningEffort } from "@task-handoff/protocol/ai-sessions";
 
 type TitleProtocol = "openai-responses" | "openai-chat-completions";
 
@@ -48,8 +48,11 @@ export async function requestControlledAiSessionTitle(input: ControlledSessionTi
 
 export async function requestControlledAiSessionStructuredModel(input: ControlledSessionStructuredModelRequest) {
   const { catalog, modelSelection } = input;
-  const entity = catalog?.entities.find((candidate) => candidate.id === modelSelection.modelEntityId);
   const errorCode = (suffix: string) => `${input.errorCodePrefix || "AI_SESSION_STRUCTURED_MODEL"}_${suffix}`;
+  if (!isAiSessionEntityModelSelection(modelSelection)) {
+    throw titleModelError(errorCode("PROVIDER_UNSUPPORTED"), "Structured background requests require an assigned model entity and cannot use the Codex built-in provider.");
+  }
+  const entity = catalog?.entities.find((candidate) => candidate.id === modelSelection.modelEntityId);
   if (!catalog || !entity) throw titleModelError(errorCode("MODEL_UNAVAILABLE"), "The selected model is unavailable in this instance.");
 
   const protocol = (["openai-responses", "openai-chat-completions"] as const).find((candidate) => (

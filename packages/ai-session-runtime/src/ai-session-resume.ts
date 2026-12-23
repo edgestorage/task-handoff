@@ -1,5 +1,6 @@
 import {
   AiSessionResumeResultSchema,
+  isAiSessionModelSelectionAllowedForAgent,
   sameAiSessionModelSelection,
   type AiSessionHistoryItem,
   type AiSessionModelSelection,
@@ -57,6 +58,10 @@ export class AiSessionResumeCoordinator {
   }
 
   private async perform(item: AiSessionHistoryItem, requestedModelSelection?: AiSessionModelSelection, requestedReasoningEffort?: AiSessionReasoningEffort): Promise<AiSessionResumeResult> {
+    const effectiveSelection = requestedModelSelection ?? item.modelSelection;
+    if (effectiveSelection && !isAiSessionModelSelectionAllowedForAgent(effectiveSelection, item.agent)) {
+      throw resumeError("AI_SESSION_MODEL_SELECTION_UNSUPPORTED", `${item.agent} does not support the selected built-in model provider.`, 409);
+    }
     const resumeItem = {
       ...item,
       ...(requestedModelSelection ? { modelSelection: requestedModelSelection } : {}),

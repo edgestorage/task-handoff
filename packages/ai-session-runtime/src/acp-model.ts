@@ -1,4 +1,4 @@
-import type { AiSessionModelSelection, AiSessionPermissionMode, AiSessionReasoningEffort } from "@task-handoff/protocol/ai-sessions";
+import type { AiSessionEntityModelSelection, AiSessionPermissionMode, AiSessionReasoningEffort } from "@task-handoff/protocol/ai-sessions";
 
 export type AcpAgentId = "gemini" | "commandcode" | "dsh";
 
@@ -28,7 +28,7 @@ export function acpManagedProviderKey(modelEntityId: string) {
   return `task-handoff-${normalized || "model"}`;
 }
 
-export function acpModelValue(agent: string, selection: AiSessionModelSelection) {
+export function acpModelValue(agent: string, selection: AiSessionEntityModelSelection) {
   const model = selection.modelUpstreamName || selection.modelName;
   if (agent === "commandcode") return `${acpManagedProviderKey(selection.modelEntityId)}/${model}`;
   if (agent === "dsh") return JSON.stringify([acpManagedProviderKey(selection.modelEntityId), model]);

@@ -12,9 +12,9 @@ import {
 } from "@task-handoff/protocol/control-plane";
 import {
   AI_SESSION_NEXT_INPUT_SUGGESTION_DEFAULT_REASONING_EFFORT,
-  AiSessionModelSelectionSchema,
+  AiSessionEntityModelSelectionSchema,
   AiSessionNextInputSuggestionReasoningEffortSchema,
-  type AiSessionModelSelection,
+  type AiSessionEntityModelSelection,
   type AiSessionNextInputSuggestionReasoningEffort,
 } from "@task-handoff/protocol/ai-sessions";
 import {
@@ -35,9 +35,10 @@ export const InstancePrivateConfigSchema = z.object({
   environment: PrivateEnvironmentSchema,
   modelCatalog: InstancePrivateModelCatalogSchema.optional(),
   codexSettings: CodexInstanceSettingsSchema.optional(),
+  codexBuiltinProviderEnabled: z.boolean().default(false),
   aiSessionNextInputSuggestionEnabled: z.boolean().optional(),
   aiSessionNextInputSuggestionReasoningEffort: AiSessionNextInputSuggestionReasoningEffortSchema.default(AI_SESSION_NEXT_INPUT_SUGGESTION_DEFAULT_REASONING_EFFORT),
-  aiSessionNextInputSuggestionModelSelection: AiSessionModelSelectionSchema.optional(),
+  aiSessionNextInputSuggestionModelSelection: AiSessionEntityModelSelectionSchema.optional(),
   fileAccessScope: InstanceFileAccessScopeSchema.optional(),
   updatedAt: z.string().datetime(),
 });
@@ -70,6 +71,7 @@ function samePrivateConfigPayload(left: InstancePrivateConfig, right: InstancePr
     environment: value.environment,
     modelCatalog: value.modelCatalog,
     codexSettings: value.codexSettings,
+    codexBuiltinProviderEnabled: value.codexBuiltinProviderEnabled,
     aiSessionNextInputSuggestionEnabled: value.aiSessionNextInputSuggestionEnabled,
     aiSessionNextInputSuggestionReasoningEffort: value.aiSessionNextInputSuggestionReasoningEffort,
     aiSessionNextInputSuggestionModelSelection: value.aiSessionNextInputSuggestionModelSelection,
@@ -122,9 +124,10 @@ export class InstancePrivateConfigStore {
       environment: source.environment,
       modelCatalog: source.modelCatalog === undefined ? undefined : sanitizeInstancePrivateModelCatalog(source.modelCatalog),
       codexSettings: source.codexSettings === undefined ? undefined : parseCodexInstanceSettings(source.codexSettings),
+      codexBuiltinProviderEnabled: source.codexBuiltinProviderEnabled === true,
       aiSessionNextInputSuggestionEnabled: source.aiSessionNextInputSuggestionEnabled === true,
       aiSessionNextInputSuggestionReasoningEffort: AiSessionNextInputSuggestionReasoningEffortSchema.safeParse(source.aiSessionNextInputSuggestionReasoningEffort).data ?? AI_SESSION_NEXT_INPUT_SUGGESTION_DEFAULT_REASONING_EFFORT,
-      aiSessionNextInputSuggestionModelSelection: AiSessionModelSelectionSchema.safeParse(source.aiSessionNextInputSuggestionModelSelection).data,
+      aiSessionNextInputSuggestionModelSelection: AiSessionEntityModelSelectionSchema.safeParse(source.aiSessionNextInputSuggestionModelSelection).data,
       fileAccessScope: InstanceFileAccessScopeSchema.safeParse(source.fileAccessScope).data ?? { mode: "unrestricted" },
       updatedAt: source.updatedAt,
     });
@@ -181,9 +184,10 @@ export class InstancePrivateConfigStore {
     environment: Record<string, string>,
     modelCatalog?: InstancePrivateModelCatalog,
     codexSettings?: CodexInstanceSettings,
+    codexBuiltinProviderEnabled = false,
     aiSessionNextInputSuggestionEnabled = false,
     aiSessionNextInputSuggestionReasoningEffort: AiSessionNextInputSuggestionReasoningEffort = AI_SESSION_NEXT_INPUT_SUGGESTION_DEFAULT_REASONING_EFFORT,
-    aiSessionNextInputSuggestionModelSelection?: AiSessionModelSelection,
+    aiSessionNextInputSuggestionModelSelection?: AiSessionEntityModelSelection,
     fileAccessScope: InstanceFileAccessScope = { mode: "unrestricted" },
   ) {
     if (!instanceCredential) {
@@ -199,6 +203,7 @@ export class InstancePrivateConfigStore {
       environment,
       ...(modelCatalog ? { modelCatalog } : {}),
       ...(codexSettings ? { codexSettings } : {}),
+      codexBuiltinProviderEnabled,
       aiSessionNextInputSuggestionEnabled,
       aiSessionNextInputSuggestionReasoningEffort,
       ...(aiSessionNextInputSuggestionModelSelection ? { aiSessionNextInputSuggestionModelSelection } : {}),

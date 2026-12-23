@@ -5,6 +5,7 @@ import {
   aiSessionMessageHasContent,
   isAiSessionResourceMentionKind,
   isAiSessionRootSession,
+  isAiSessionModelSelectionAllowedForAgent,
   sameAiSessionModelSelection,
 } from "@task-handoff/protocol/ai-sessions";
 import type {
@@ -379,6 +380,9 @@ export class AiSessionController {
       const session = this.requireSession(sessionId);
       if (session.creationSource !== "ai-session") {
         throw aiSessionControlError("AI_SESSION_MODEL_SELECTION_UNSUPPORTED", "Only Direct AI Sessions support model switching.", 409);
+      }
+      if (!isAiSessionModelSelectionAllowedForAgent(selection, session.agent)) {
+        throw aiSessionControlError("AI_SESSION_MODEL_SELECTION_UNSUPPORTED", `${session.agent} does not support the selected built-in model provider.`, 409);
       }
       if (isSessionBusy(session)) {
         throw aiSessionControlError("AI_SESSION_MODEL_SELECTION_CONFLICT", "The model cannot be changed while a turn is active.", 409);

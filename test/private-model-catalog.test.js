@@ -6,6 +6,7 @@ const test = require("node:test");
 
 const {
   ControlledPrivateModelCatalogSchema,
+  readControlledPrivateCodexBuiltinProviderEnabled,
   readControlledPrivateCodexSettings,
   readControlledPrivateModelCatalog,
   readControlledPrivateModelCatalogSource,
@@ -166,6 +167,43 @@ test("managed Docker config consumes Codex settings loaded before privilege drop
     modelVerbosity: "high",
     multiAgent: { enabled: true, maxConcurrentThreads: 4 },
   });
+});
+
+test("managed Docker and local configs project the Codex built-in provider switch", () => {
+  assert.equal(readControlledPrivateCodexBuiltinProviderEnabled({
+    TASK_HANDOFF_PRIVATE_CONFIG_LOADED: "1",
+    TASK_HANDOFF_PRIVATE_CODEX_BUILTIN_PROVIDER_ENABLED: "1",
+    TASK_HANDOFF_INSTANCE_PRIVATE_CONFIG_PATH: "/root/unreadable-private-config.json",
+  }), true);
+  assert.equal(readControlledPrivateCodexBuiltinProviderEnabled({
+    TASK_HANDOFF_PRIVATE_CONFIG_LOADED: "1",
+    TASK_HANDOFF_PRIVATE_CODEX_BUILTIN_PROVIDER_ENABLED: " true ",
+  }), true);
+  assert.equal(readControlledPrivateCodexBuiltinProviderEnabled({
+    TASK_HANDOFF_PRIVATE_CONFIG_LOADED: "1",
+    TASK_HANDOFF_PRIVATE_CODEX_BUILTIN_PROVIDER_ENABLED: "0",
+  }), false);
+  assert.equal(readControlledPrivateCodexBuiltinProviderEnabled({
+    TASK_HANDOFF_PRIVATE_CONFIG_LOADED: "1",
+    TASK_HANDOFF_INSTANCE_PRIVATE_CONFIG_PATH: "/root/unreadable-private-config.json",
+  }), false);
+
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "task-handoff-private-codex-builtin-"));
+  const filePath = path.join(directory, "private-config.json");
+  try {
+    fs.writeFileSync(filePath, JSON.stringify({ codexBuiltinProviderEnabled: true }), { mode: 0o600 });
+    assert.equal(readControlledPrivateCodexBuiltinProviderEnabled({
+      TASK_HANDOFF_RUNTIME_KIND: "local",
+      TASK_HANDOFF_INSTANCE_PRIVATE_CONFIG_PATH: filePath,
+    }), true);
+    fs.writeFileSync(filePath, JSON.stringify({ codexBuiltinProviderEnabled: "yes" }), { mode: 0o600 });
+    assert.equal(readControlledPrivateCodexBuiltinProviderEnabled({
+      TASK_HANDOFF_RUNTIME_KIND: "local",
+      TASK_HANDOFF_INSTANCE_PRIVATE_CONFIG_PATH: filePath,
+    }), false);
+  } finally {
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
 });
 
 test("managed Docker config treats an omitted loaded catalog as authoritative", () => {
@@ -341,4 +379,32 @@ test("private model catalog source and identity errors match the shared fixture"
   } finally {
     fs.rmSync(directory, { recursive: true, force: true });
   }
+});
+
+test("built-in selections are source-gated and never resolve to a model entity", () => {
+  const builtin = { builtinProvider: "openai", modelName: "GPT-5", modelUpstreamName: "gpt-5" };
+  assert.throws(
+    () => resolveControlledPrivateModelSelection(catalog, "codex", builtin),
+    (error) => error.code === "AI_SESSION_MODEL_SELECTION_UNSUPPORTED" && error.statusCode === 409,
+  );
+  assert.throws(
+    () => resolveControlledPrivateModelSelection(catalog, "codex", builtin, { builtin: { enabled: false } }),
+    (error) => error.code === "AI_SESSION_MODEL_SELECTION_UNSUPPORTED",
+  );
+  assert.deepEqual(
+    resolveControlledPrivateModelSelection(catalog, "codex", builtin, { builtin: { enabled: true } }),
+    builtin,
+  );
+  let verified = false;
+  assert.deepEqual(
+    resolveControlledPrivateModelSelection(catalog, "codex", builtin, {
+      builtin: { enabled: true, verify: (selection) => { verified = selection === builtin; } },
+    }),
+    builtin,
+  );
+  assert.equal(verified, true);
+  assert.throws(
+    () => resolveControlledPrivateModelSelection(catalog, "opencode", builtin, { builtin: { enabled: true } }),
+    (error) => error.code === "AI_SESSION_MODEL_SELECTION_UNSUPPORTED",
+  );
 });

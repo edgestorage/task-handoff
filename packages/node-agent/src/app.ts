@@ -122,6 +122,8 @@ import { StoryChangedEventType, StoryDecisionChangedEventType } from "@task-hand
 import { AssistantStoryChangedEventType } from "@task-handoff/protocol/assistant-stories";
 import { registerRuntimeRoutes } from "./runtimes/routes.ts";
 import { registerInstanceManagementRoutes } from "./instances/routes.ts";
+import { mergeControlledInstanceConfig } from "./instances/config-patch.ts";
+import { assertCodexBuiltinProviderTransition } from "./instances/codex-builtin-provider.ts";
 import { registerInstanceLifecycleRoutes } from "./instances/lifecycle-routes.ts";
 import { InstanceImageProvisioningController } from "./instances/image-provisioning.ts";
 import { InstanceGitWorkspaceProvisioningController } from "./instances/git-provisioning.ts";
@@ -507,7 +509,7 @@ function loadBuiltinProjectsForApp(loggers: NodeAgentLifecycleLoggers, sourceDir
   return undefined;
 }
 
-async function autoImportAgentConfig(fetchImpl: typeof fetch, instance: ControlledInstance, action: "start" | "restart", loggers: NodeAgentLifecycleLoggers, resolveInstanceWeb: ResolveInstanceWeb) {
+export async function autoImportAgentConfig(fetchImpl: typeof fetch, instance: ControlledInstance, action: "start" | "restart", loggers: NodeAgentLifecycleLoggers, resolveInstanceWeb: ResolveInstanceWeb) {
   if (!instance.config.autoImportAgentConfigs) {
     loggers.diagnostic({ instanceId: instance.id, action }, "node instance config auto-import skipped");
     return;
@@ -2449,10 +2451,14 @@ export async function createNodeAgentApp(options: CreateNodeAgentAppOptions = {}
           });
         }
       }
-      const nextConfig = input.config ? { ...current.config, ...input.config } : current.config;
-      if (input.config?.aiSessionNextInputSuggestionModelSelection === null) {
-        delete (nextConfig as { aiSessionNextInputSuggestionModelSelection?: unknown }).aiSessionNextInputSuggestionModelSelection;
-      }
+      const nextConfig = mergeControlledInstanceConfig(current.config, input.config);
+      assertCodexBuiltinProviderTransition({
+        paths,
+        runtimeType: state.requireRuntime(current.runtimeId).type,
+        instanceId: current.id,
+        current: current.config,
+        next: nextConfig,
+      });
       return state.controlledInstances.put(ControlledInstanceSchema.parse({
         ...current,
         ...input,

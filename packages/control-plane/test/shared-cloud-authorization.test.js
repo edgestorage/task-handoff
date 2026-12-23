@@ -140,6 +140,14 @@ test("shared event streams follow resolved permissions and unknown families fail
   ), true);
   const ownerActor = sharedActor("role_admin", ["settings:manage"], { accessMode: "owner", accountId: "account_owner", ownerUserId: "usr_owner" });
   assert.equal(cloudEventAllowed(ownerActor, { type: "operation-approval.changed", topic: "operation.approvals" }), true);
+  assert.equal(cloudEventAllowed(
+    sharedActor("role_custom", ["instances:read"]),
+    { type: "agent-subscription.updated", topic: "agent.subscriptions" },
+  ), true);
+  assert.equal(cloudEventAllowed(
+    sharedActor("role_custom", ["ai-sessions:read"]),
+    { type: "agent-subscription.updated", topic: "agent.subscriptions" },
+  ), true);
 });
 
 test("only the personal operation approval snapshot and decision routes are relay reachable", () => {

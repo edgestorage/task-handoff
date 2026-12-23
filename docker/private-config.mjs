@@ -12,6 +12,7 @@ const environment = {
 };
 if (value.modelCatalog !== undefined) environment.TASK_HANDOFF_PRIVATE_MODEL_CATALOG_JSON = JSON.stringify(value.modelCatalog);
 if (value.codexSettings !== undefined) environment.TASK_HANDOFF_PRIVATE_CODEX_SETTINGS_JSON = JSON.stringify(value.codexSettings);
+if (value.codexBuiltinProviderEnabled === true) environment.TASK_HANDOFF_PRIVATE_CODEX_BUILTIN_PROVIDER_ENABLED = "1";
 if (value.aiSessionNextInputSuggestionEnabled === true) environment.TASK_HANDOFF_PRIVATE_AI_SESSION_NEXT_INPUT_SUGGESTION_ENABLED = "1";
 if (typeof value.aiSessionNextInputSuggestionReasoningEffort === "string") environment.TASK_HANDOFF_PRIVATE_AI_SESSION_NEXT_INPUT_SUGGESTION_REASONING_EFFORT = value.aiSessionNextInputSuggestionReasoningEffort;
 if (value.aiSessionNextInputSuggestionModelSelection !== undefined) environment.TASK_HANDOFF_PRIVATE_AI_SESSION_NEXT_INPUT_SUGGESTION_MODEL_SELECTION_JSON = JSON.stringify(value.aiSessionNextInputSuggestionModelSelection);

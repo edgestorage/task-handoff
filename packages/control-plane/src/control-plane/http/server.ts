@@ -41,7 +41,9 @@ import {
   DEFAULT_MARKET_CATALOG_URL,
 } from "../catalog/remote-market.ts";
 import { ControlPlaneChatGatewayRuntime } from "../chat/gateway/runtime.ts";
-import { acceptsResourceMetricInstance, ControlPlaneEventBus } from "../events/bus.ts";
+import { acceptsResourceMetricInstance, ControlPlaneEventBus, projectAuthorityEvent } from "../events/bus.ts";
+import type { AiSessionConsumerHierarchyCapabilities } from "@task-handoff/protocol/ai-session-provider-capabilities";
+import { AiSessionEventTopic, AiSessionEventType, type AiSessionConsumerProjectionContext, type AiSessionsSnapshot } from "@task-handoff/protocol/ai-sessions";
 import { OperationApprovals, type OperationApprovalPolicy } from "../approvals/operation-approvals.ts";
 import { registerOperationApprovalRoutes } from "./operation-approval-routes.ts";
 import { AiSessionAttachmentStore } from "../sessions/ai-session-attachments.ts";
@@ -66,6 +68,7 @@ import { controlPlaneAuthSession } from "./auth-session.ts";
 import { THCTL_INTERNAL_ACTOR_HEADER, THCTL_INTERNAL_APPROVAL_OWNER_HEADER } from "./internal-headers.ts";
 import { registerControlPlaneManagementRoutes } from "./management-routes.ts";
 import { registerInstanceProxyRoutes } from "./instance-proxy-routes.ts";
+import { registerAgentSubscriptionRoutes } from "./agent-subscription-routes.ts";
 import { InstanceShellSessionManager, registerInstanceShellRoutes } from "./instance-shell-routes.ts";
 import { ControlPlaneAiSessionAggregator } from "../sessions/ai-session-aggregator.ts";
 import { ControlPlaneSessionTriggerSourceRouter } from "../triggers/source-router.ts";
@@ -797,7 +800,7 @@ export async function createControlPlaneApp(options: CreateControlPlaneAppOption
         return { status: response.statusCode, body };
       } finally { cloudRelayActors.delete(token); }
     },
-    subscribe(actor: ControlPlaneActor, topics: string[], listener: (event: EventEnvelope) => void, aiSessionTransient?: AiSessionTransientSubscription, resourceMetricInstanceIds?: string[]) {
+    subscribe(actor: ControlPlaneActor, topics: string[], listener: (event: EventEnvelope) => void, aiSessionTransient?: AiSessionTransientSubscription, resourceMetricInstanceIds?: string[], aiSessionHierarchy?: AiSessionConsumerHierarchyCapabilities) {
       if (actor.type !== "cloud-account") throw Object.assign(new Error("Cloud account actor required."), { code: "CLOUD_ACTOR_REQUIRED" });
       // The relay decoder supplies ["*"] when the legacy field is absent.
       // An explicit empty list means the last consumer has unsubscribed.
@@ -810,14 +813,14 @@ export async function createControlPlaneApp(options: CreateControlPlaneAppOption
       const metricScope = resourceMetricInstanceIds === undefined ? undefined : new Set(resourceMetricInstanceIds);
       // Compatibility for v0.0.21 cloud clients: absence of the additive model
       // retains topic-derived legacy demand. Current mobile clients are precise.
-      const stopEvents = events.on((event) => {
+      const stopEvents = events.on((event, projection) => {
         if (!acceptsResourceMetricInstance(metricScope, event)) return;
         if (!cloudEventAllowed(actor, event)) return;
         if (event.topic === "update-center") {
           const { nodeId, instanceId } = event.scope || {};
           if (!nodeId || !scopeAllows(actor, instanceId ? { kind: "instance-derived", instanceId, nodeId } : { kind: "node", nodeId })) return;
         }
-        if ((selected.has("*") || selected.has(event.topic) || selected.has(event.type)) && aiSessionTransientSubscriptionAccepts(aiSessionTransient, event)) listener(event);
+        if ((selected.has("*") || selected.has(event.topic) || selected.has(event.type)) && aiSessionTransientSubscriptionAccepts(aiSessionTransient, event)) listener(projectAuthorityEvent(event, aiSessionHierarchy, projection));
       }, actor.ownerUserId ? {
         audienceUserId: actor.ownerUserId,
         authorizationRevision: actor.ownerAuthorizationRevision,
@@ -937,12 +940,13 @@ export async function createControlPlaneApp(options: CreateControlPlaneAppOption
   // A recovered Session snapshot has no tunnel behind it, so its scope is rebuilt from the
   // instance it belongs to. Without this the bus derives a scope from the payload alone,
   // which drops the nodeId every tunnel-forwarded Session event carries.
-  const publishRecoveredSessionEvent = (event: { type: string; payload: unknown }) => {
+  const publishRecoveredSessionEvent = (event: { type: string; payload: unknown }, snapshot?: AiSessionsSnapshot) => {
     const meta = (event.payload as { meta?: { instanceId?: unknown } } | undefined)?.meta;
     const instanceId = typeof meta?.instanceId === "string" && meta.instanceId ? meta.instanceId : undefined;
-    if (!instanceId) return events.publish(event.type, event.payload);
+    const sessionProjection = snapshot ? { aiSessionProjection: { authoritySnapshot: snapshot } } : {};
+    if (!instanceId) return events.publish(event.type, event.payload, sessionProjection);
     const nodeId = service.nodeIdForInstance(instanceId);
-    return events.publish(event.type, event.payload, { scope: { instanceId, ...(nodeId ? { nodeId } : {}) } });
+    return events.publish(event.type, event.payload, { scope: { instanceId, ...(nodeId ? { nodeId } : {}) }, ...sessionProjection });
   };
   const aiSessionAggregator = new ControlPlaneAiSessionAggregator({
     bootstrap: () => service.bootstrapAiSessionsFromInstances(),
@@ -1013,6 +1017,12 @@ export async function createControlPlaneApp(options: CreateControlPlaneAppOption
     onSessionEvent: (event) => event.type.startsWith("app-session.")
       ? appSessionAggregator.handleEvent(event)
       : aiSessionAggregator.handleEvent(event),
+    onSessionEventProjection: (event): AiSessionConsumerProjectionContext | undefined => {
+      if (event.topic !== AiSessionEventTopic || event.type !== AiSessionEventType.Patch) return undefined;
+      const instanceId = event.scope?.instanceId;
+      const snapshot = instanceId ? aiSessionAggregator.snapshotForInstance(instanceId) : undefined;
+      return snapshot ? { authoritySnapshot: snapshot } : undefined;
+    },
     onAgentEvent: (nodeId, type, payload) => agentAggregator.handleEvent(nodeId, type, payload),
     onCapabilitiesChanged: refreshNodeCapabilities,
   });
@@ -2103,6 +2113,7 @@ export async function createControlPlaneApp(options: CreateControlPlaneAppOption
   });
 
   registerInstanceProxyRoutes({ app, service, auth, authorizationConnections });
+  registerAgentSubscriptionRoutes({ app, service, auth });
   const instanceShellSessions = new InstanceShellSessionManager(service, authorizationConnections, events);
   registerInstanceShellRoutes({ app, service, authorizationConnections, events, sessions: instanceShellSessions });
   desktopAccess = registerRemoteDesktopRoutes({

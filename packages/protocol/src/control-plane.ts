@@ -20,12 +20,15 @@ import {
   AI_SESSION_MAX_MESSAGE_ATTACHMENTS,
   AI_SESSION_NEXT_INPUT_SUGGESTION_DEFAULT_REASONING_EFFORT,
   AiSessionMessageAttachmentSchema,
+  AiSessionEntityModelSelectionSchema,
   AiSessionModelSelectionSchema,
   AiSessionNextInputSuggestionReasoningEffortSchema,
   AiSessionPermissionModeSchema,
   AiSessionReasoningEffortSchema,
   AiSessionSummarySchema,
   AiSessionsSnapshotSchema,
+  isAiSessionBuiltinModelSelection,
+  type AiSessionModelSelection,
 } from "./ai-sessions.ts";
 import { TriggerCapabilitiesSchema, TriggerConfigSchema, TriggerDeploymentSchema, TriggerRunSchema, TriggerRuntimeStateSchema, emptyTriggerCapabilities, type TriggerCapabilities } from "./triggers.ts";
 import { ControlPlaneProxyErrorSchema, ProxyTargetStateSchema } from "./control-plane-proxy.ts";
@@ -57,6 +60,7 @@ import { ModelProtocolSchema, type ModelProtocol } from "./model-protocol.ts";
 export * from "./model-protocol.ts";
 import {
   AiSessionProviderCapabilitiesSchema,
+  normalizeAiSessionModelSelectionCapabilities,
   type AiSessionProviderCapability,
 } from "./ai-session-provider-capabilities.ts";
 export {
@@ -861,13 +865,24 @@ export function aiSessionProviderCapability(capabilities: unknown, agent: string
  * stable-identity support; those instances resolve identity from their own
  * model catalog anyway.
  */
-export function modelSelectionForInstance<T extends { modelUpstreamName?: string }>(
+export function modelSelectionForInstance<T extends AiSessionModelSelection>(
   capabilities: unknown,
   agent: string,
   selection: T,
 ): T {
-  if (selection.modelUpstreamName === undefined) return selection;
-  if (aiSessionProviderCapability(capabilities, agent)?.modelSelection?.stableIdentity) return selection;
+  const normalizedSelection = AiSessionModelSelectionSchema.parse(selection);
+  const capability = normalizeAiSessionModelSelectionCapabilities(aiSessionProviderCapability(capabilities, agent));
+  if (isAiSessionBuiltinModelSelection(normalizedSelection)) {
+    if (!capability.builtinProviders.includes(normalizedSelection.builtinProvider)) {
+      throw Object.assign(new Error(`${agent} does not support the selected built-in model provider.`), {
+        statusCode: 409,
+        code: "AI_SESSION_MODEL_SELECTION_UNSUPPORTED",
+      });
+    }
+    return selection;
+  }
+  if (normalizedSelection.modelUpstreamName === undefined) return selection;
+  if (capability.stableIdentity) return selection;
   const { modelUpstreamName: _omitted, ...legacy } = selection;
   return legacy as T;
 }
@@ -3387,7 +3402,7 @@ export const ControlledInstanceSchema = z
         aiSessionMaxFileAttachmentBytes: z.number().int().positive().max(AI_SESSION_MAX_CONFIGURABLE_FILE_ATTACHMENT_BYTES).default(AI_SESSION_DEFAULT_MAX_FILE_ATTACHMENT_BYTES),
         aiSessionNextInputSuggestionEnabled: z.boolean().default(false),
         aiSessionNextInputSuggestionReasoningEffort: AiSessionNextInputSuggestionReasoningEffortSchema.default(AI_SESSION_NEXT_INPUT_SUGGESTION_DEFAULT_REASONING_EFFORT),
-        aiSessionNextInputSuggestionModelSelection: AiSessionModelSelectionSchema.optional(),
+        aiSessionNextInputSuggestionModelSelection: AiSessionEntityModelSelectionSchema.optional(),
         fileAccessScope: InstanceFileAccessScopeSchema.optional(),
       })
       .default({ autoImportAgentConfigs: true, codexConfigEnabled: true, codexHomeMode: "taskhandoff", defaultCodexPermissionMode: "ask", aiSessionHistoryLimit: AI_SESSION_HISTORY_DEFAULT_LIMIT, aiSessionAttachmentRetentionDays: AI_SESSION_ATTACHMENT_RETENTION_DEFAULT_DAYS, aiSessionMaxFileAttachmentBytes: AI_SESSION_DEFAULT_MAX_FILE_ATTACHMENT_BYTES, aiSessionNextInputSuggestionEnabled: false, aiSessionNextInputSuggestionReasoningEffort: AI_SESSION_NEXT_INPUT_SUGGESTION_DEFAULT_REASONING_EFFORT }),
@@ -3454,13 +3469,13 @@ export const InstanceConfigInputSchema = z.object({
   aiSessionMaxFileAttachmentBytes: z.number().int().positive().max(AI_SESSION_MAX_CONFIGURABLE_FILE_ATTACHMENT_BYTES).optional(),
   aiSessionNextInputSuggestionEnabled: z.boolean().optional(),
   aiSessionNextInputSuggestionReasoningEffort: AiSessionNextInputSuggestionReasoningEffortSchema.optional(),
-  aiSessionNextInputSuggestionModelSelection: AiSessionModelSelectionSchema.optional(),
+  aiSessionNextInputSuggestionModelSelection: AiSessionEntityModelSelectionSchema.optional(),
   fileAccessScope: InstanceFileAccessScopeSchema.optional(),
 });
 
 const UpdateInstanceConfigInputSchema = InstanceConfigInputSchema.extend({
   // Public update input uses null to clear the override and follow the session.
-  aiSessionNextInputSuggestionModelSelection: AiSessionModelSelectionSchema.nullable().optional(),
+  aiSessionNextInputSuggestionModelSelection: AiSessionEntityModelSelectionSchema.nullable().optional(),
 });
 
 // 公开 API：PATCH /api/controlled-instances/:id 请求体（control plane 边界）。

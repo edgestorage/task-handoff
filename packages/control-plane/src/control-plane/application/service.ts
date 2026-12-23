@@ -2598,7 +2598,7 @@ export class ControlPlaneService {
           return { streamId: `bootstrap:${instance.id}:ai.sessions`, revision: 0, lastEventAt: instance.aiSessions.updatedAt, snapshot: instance.aiSessions };
         }
         try {
-          return parseResponse(AiSessionsStateSchema, await this.instanceRequest(instance, "/ai-sessions/state?hierarchy=subagents&nextInputSuggestion=1&sideChats=1"));
+          return parseResponse(AiSessionsStateSchema, await this.instanceRequest(instance, "/ai-sessions/state?hierarchy=subagents&nextInputSuggestion=1&sideChats=1&builtinProviders=openai"));
         } catch (error) {
           this.logWarn(
             { instanceId: instance.id, error: errorMessage(error), errorCode: "AI_SESSION_LIVE_REFRESH_FAILED" },
@@ -2654,13 +2654,13 @@ export class ControlPlaneService {
 
   async recoverAiSessionDelta(instanceId: string, streamId: string, sinceRevision: number): Promise<AiSessionDeltaResponse> {
     const instance = await this.requireControlledInstance(instanceId, true) as ControlledInstance;
-    const query = new URLSearchParams({ streamId, sinceRevision: String(sinceRevision), hierarchy: "subagents", nextInputSuggestion: "1", sideChats: "1" });
+    const query = new URLSearchParams({ streamId, sinceRevision: String(sinceRevision), hierarchy: "subagents", nextInputSuggestion: "1", sideChats: "1", builtinProviders: "openai" });
     return parseResponse(AiSessionDeltaResponseSchema, await this.instanceRequest(instance, `/ai-sessions?${query}`));
   }
 
   async recoverAiSessionSnapshot(instanceId: string) {
     const instance = await this.requireControlledInstance(instanceId, true) as ControlledInstance;
-    return parseResponse(AiSessionsStateSchema, await this.instanceRequest(instance, "/ai-sessions/state?hierarchy=subagents&nextInputSuggestion=1&sideChats=1"));
+    return parseResponse(AiSessionsStateSchema, await this.instanceRequest(instance, "/ai-sessions/state?hierarchy=subagents&nextInputSuggestion=1&sideChats=1&builtinProviders=openai"));
   }
 
   async recoverAppSessionDelta(instanceId: string, streamId: string, sinceRevision: number): Promise<AppSessionDeltaResponse> {

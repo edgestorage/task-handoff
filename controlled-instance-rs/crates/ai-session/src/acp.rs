@@ -5,9 +5,9 @@ use crate::acp_model::{
 };
 use crate::acp_timeline::AcpToolSnapshot;
 use crate::provider::{
-    AiSessionControlProvider, AiSessionModelSelection, ProviderAction, ProviderApprovalObserver,
-    ProviderApprovalUpdate, ProviderCreateInput, ProviderCreateResult, ProviderError,
-    ProviderEvent, ProviderMessage, ProviderResumeResult,
+    AiSessionControlProvider, AiSessionEntityModelSelection, AiSessionModelSelection,
+    ProviderAction, ProviderApprovalObserver, ProviderApprovalUpdate, ProviderCreateInput,
+    ProviderCreateResult, ProviderError, ProviderEvent, ProviderMessage, ProviderResumeResult,
 };
 use crate::references::{append_reference_paths, resolve_references};
 use crate::{
@@ -144,7 +144,7 @@ struct SessionState {
     configuration: AcpSessionConfiguration,
     modes: Option<AcpSessionModes>,
     permission_mode: Option<AiSessionPermissionMode>,
-    model_selection: Option<AiSessionModelSelection>,
+    model_selection: Option<AiSessionEntityModelSelection>,
     reasoning_effort: Option<String>,
 }
 
@@ -159,6 +159,19 @@ struct OpenedSession {
     id: String,
     model_selection: Option<AiSessionModelSelection>,
     reasoning_effort: Option<String>,
+}
+
+fn require_acp_entity_selection(
+    agent: &str,
+    selection: &AiSessionModelSelection,
+) -> Result<AiSessionEntityModelSelection, ProviderError> {
+    selection.entity_selection().cloned().ok_or_else(|| {
+        ProviderError::new(
+            "AI_SESSION_MODEL_SELECTION_UNSUPPORTED",
+            format!("{agent} does not support the Codex built-in model provider."),
+            409,
+        )
+    })
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonRpcRequest)]
@@ -327,7 +340,7 @@ impl AcpSessionProvider {
         cwd: PathBuf,
         load: Option<&str>,
         permission_mode: Option<AiSessionPermissionMode>,
-        model_selection: Option<AiSessionModelSelection>,
+        model_selection: Option<AiSessionEntityModelSelection>,
         reasoning_effort: Option<String>,
         appended_prompt: Option<String>,
     ) -> Result<OpenedSession, ProviderError> {
@@ -343,7 +356,10 @@ impl AcpSessionProvider {
                 let state = binding.state.lock().unwrap();
                 return Ok(OpenedSession {
                     id: id.into(),
-                    model_selection: state.model_selection.clone(),
+                    model_selection: state
+                        .model_selection
+                        .clone()
+                        .map(AiSessionModelSelection::from),
                     reasoning_effort: state.reasoning_effort.clone(),
                 });
             }
@@ -352,7 +368,7 @@ impl AcpSessionProvider {
         let launch = (self.launch)(AcpLaunchInput {
             cwd: cwd.clone(),
             provider_session_id: load.map(ToString::to_string),
-            model_selection: model_selection.clone(),
+            model_selection: model_selection.clone().map(AiSessionModelSelection::from),
             reasoning_effort: reasoning_effort.clone(),
         })?;
         let cleanup_path = launch.cleanup_dir.clone();
@@ -529,7 +545,7 @@ impl AcpSessionProvider {
                 cleanup_launch_dir(&cleanup_dir).await;
                 return Err(error);
             }
-            applied_model = Some(selection.clone());
+            applied_model = Some(AiSessionModelSelection::from(selection.clone()));
         }
         if let Some(effort) = reasoning_effort.as_ref() {
             if let Err(error) =
@@ -555,7 +571,10 @@ impl AcpSessionProvider {
             state.configuration = configuration;
             state.modes = modes;
             state.permission_mode = applied_mode;
-            state.model_selection = applied_model.clone();
+            state.model_selection = applied_model
+                .as_ref()
+                .and_then(AiSessionModelSelection::entity_selection)
+                .cloned();
             state.reasoning_effort = applied_effort.clone();
         }
         let mut closed = connection.closed.clone();
@@ -637,7 +656,7 @@ async fn apply_model_selection(
     session_id: &SessionId,
     configuration: &mut AcpSessionConfiguration,
     agent: &str,
-    selection: &AiSessionModelSelection,
+    selection: &AiSessionEntityModelSelection,
 ) -> Result<(), ProviderError> {
     let value = acp_model_value(agent, selection);
     if !configuration.model_value_selectable(&value) {
@@ -965,6 +984,7 @@ impl AiSessionControlProvider for AcpSessionProvider {
                 switch_model_within_provider: true,
                 switch_provider_during_session: self.agent != "gemini",
                 stable_identity: true,
+                builtin_providers: Vec::new(),
             }),
             reasoning_effort: Some(AiSessionReasoningEffortCapabilities {
                 select_at_create: self.agent != "gemini",
@@ -972,6 +992,7 @@ impl AiSessionControlProvider for AcpSessionProvider {
             }),
             hierarchy: None,
             mentions: Some(AiSessionMentionCapabilities::files_and_directories()),
+            subscription: None,
         }
     }
 
@@ -1042,12 +1063,17 @@ impl AiSessionControlProvider for AcpSessionProvider {
         &self,
         input: ProviderCreateInput,
     ) -> Result<ProviderCreateResult, ProviderError> {
+        let model_selection = input
+            .model_selection
+            .as_ref()
+            .map(|selection| require_acp_entity_selection(&self.agent, selection))
+            .transpose()?;
         let opened = self
             .open_session(
                 input.cwd.clone(),
                 None,
                 input.permission_mode,
-                input.model_selection,
+                model_selection,
                 input.reasoning_effort,
                 input.appended_prompt,
             )
@@ -1076,7 +1102,10 @@ impl AiSessionControlProvider for AcpSessionProvider {
         let model_selection = session
             .model_selection
             .clone()
-            .and_then(|value| serde_json::from_value(value).ok());
+            .and_then(|value| serde_json::from_value::<AiSessionModelSelection>(value).ok())
+            .as_ref()
+            .map(|selection| require_acp_entity_selection(&self.agent, selection))
+            .transpose()?;
         let appended_prompt = self.instructions.lock().unwrap().get(remote_id).cloned();
         let opened = self
             .open_session(
@@ -1402,6 +1431,7 @@ impl AiSessionControlProvider for AcpSessionProvider {
         session: &AiSession,
         selection: &AiSessionModelSelection,
     ) -> Result<Option<AiSessionModelSelection>, ProviderError> {
+        let selection = require_acp_entity_selection(&self.agent, selection)?;
         let remote_id = session
             .provider_session_id
             .as_deref()
@@ -1446,7 +1476,7 @@ impl AiSessionControlProvider for AcpSessionProvider {
             &session_id,
             &mut configuration,
             &self.agent,
-            selection,
+            &selection,
         )
         .await?;
         if let Some(binding) = self.sessions.lock().unwrap().get(remote_id) {
@@ -1454,7 +1484,7 @@ impl AiSessionControlProvider for AcpSessionProvider {
             state.configuration = configuration;
             state.model_selection = Some(selection.clone());
         }
-        Ok(Some(selection.clone()))
+        Ok(Some(selection.into()))
     }
 
     async fn update_reasoning_effort(

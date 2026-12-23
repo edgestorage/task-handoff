@@ -1,5 +1,5 @@
 import type { AiSessionMentionSpan, AiSessionModelSelection, AiSessionPermissionMode, AiSessionReasoningEffort } from '@task-handoff/protocol/ai-sessions';
-import type { AiSessionModelGroup } from '@task-handoff/control-plane-client';
+import type { MobileModelGroup } from './model-selection';
 import type { SharedValue } from 'react-native-reanimated';
 import type { ComposerMentionContext } from './use-composer-mentions';
 
@@ -27,7 +27,7 @@ export type SessionComposerProps = {
   permissionMode: AiSessionPermissionMode;
   permissionModes: AiSessionPermissionMode[];
   provider?: string;
-  modelGroups?: AiSessionModelGroup[];
+  modelGroups?: MobileModelGroup[];
   modelSelection?: AiSessionModelSelection;
   modelSelectionBusy?: boolean;
   reasoningEffort?: AiSessionReasoningEffort;

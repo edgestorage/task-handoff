@@ -121,6 +121,15 @@ export type CodexAppServerClientLike = EventEmitter & {
    */
   isConnected?: () => boolean;
   listLoadedThreadIds: () => Promise<string[]>;
+  readCodexAccount?: () => Promise<JsonValue>;
+  readCodexAuthStatus?: () => Promise<JsonValue>;
+  readCodexConfig?: () => Promise<JsonValue>;
+  startChatgptDeviceCodeLogin?: () => Promise<JsonValue>;
+  startChatgptBrowserLogin?: () => Promise<JsonValue>;
+  cancelAccountLogin?: (loginId: string) => Promise<JsonValue>;
+  logoutAccount?: () => Promise<JsonValue>;
+  listCodexModels?: (options?: { cursor?: string; limit?: number; includeHidden?: boolean }) => Promise<JsonValue>;
+  readAccountRateLimits?: () => Promise<JsonValue>;
   resolveAppServerVersion?: () => Promise<string>;
   threadForkCapabilities?: () => CodexThreadForkCapabilities;
   threadSideChatCapabilities?: () => CodexSideChatCapabilities;

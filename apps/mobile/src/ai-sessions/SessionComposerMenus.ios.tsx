@@ -3,12 +3,12 @@ import { MenuView, type MenuAction } from '@react-native-menu/menu';
 import { Button, Host, Menu, RNHostView } from '@expo/ui/swift-ui';
 import { disabled as disabledModifier } from '@expo/ui/swift-ui/modifiers';
 import type { AiSessionModelSelection, AiSessionPermissionMode, AiSessionReasoningEffort } from '@task-handoff/protocol/ai-sessions';
-import type { AiSessionModelGroup, AiSessionModelOption } from '@task-handoff/control-plane-client';
+import { aiSessionModelSelectionIdentity } from '@task-handoff/protocol/ai-sessions';
 
 import { AnchoredSelectMenu } from '../components/AnchoredSelectMenu';
 import { useMobileTheme } from '../components/theme';
 import { modelGroupSubtitle, reasoningEfforts, type FormatModelGroupSummary, type ModelSettingsMenuHint } from './model-settings-menu';
-import { modelSelectionFromOption, sameModelSelection } from './model-selection';
+import { modelSelectionFromOption, sameModelSelection, type MobileModelGroup, type MobileModelOption } from './model-selection';
 
 type Trigger = (onPress?: () => void) => React.ReactElement;
 
@@ -77,7 +77,7 @@ type ModelSettingsMenuProps = {
   cancelLabel: string;
   disabled: boolean;
   formatModelGroupSummary: FormatModelGroupSummary;
-  modelGroups: AiSessionModelGroup[];
+  modelGroups: MobileModelGroup[];
   modelSelection?: AiSessionModelSelection;
   reasoningEffort?: AiSessionReasoningEffort;
   provider?: string;
@@ -95,7 +95,7 @@ type ModelSettingsMenuActionInput = Pick<ModelSettingsMenuProps,
 export const NO_MODEL_HINT_ACTION_ID = 'no-model-hint';
 
 export function modelSettingsMenuActions(input: ModelSettingsMenuActionInput): MenuAction[] {
-  const isSelected = (model: AiSessionModelOption) =>
+  const isSelected = (model: MobileModelOption) =>
     input.modelSelection ? sameModelSelection(model, input.modelSelection) : false;
   // 移动端没有模型设置，空目录时把菜单第一项留给"回控制面板配置"的提示。
   const hintActions: MenuAction[] = input.noModelHint ? [{
@@ -104,25 +104,26 @@ export function modelSettingsMenuActions(input: ModelSettingsMenuActionInput): M
     imageColor: input.imageColor,
     title: input.noModelHint.label,
   }] : [];
-  const modelActions = input.modelGroups.map((group, groupIndex): MenuAction => {
+  const modelActions = input.modelGroups.map((group): MenuAction => {
     const groupHasSelected = group.models.some(isSelected);
     const common = {
-      image: group.models.length > 1 && groupHasSelected ? 'checkmark' : 'sparkles',
+      image: 'builtinProvider' in group ? 'chevron.left.forwardslash.chevron.right' : group.models.length > 1 && groupHasSelected ? 'checkmark' : 'sparkles',
       imageColor: group.models.length > 1 && groupHasSelected ? input.selectedImageColor : input.imageColor,
       subtitle: modelGroupSubtitle(group, input.modelSelection, input.formatModelGroupSummary),
       title: group.providerName,
     };
+    if (!group.models.length) return { ...common, attributes: { disabled: true } };
     if (group.models.length === 1) {
       return {
         ...common,
-        id: `model:${groupIndex}:0`,
+        id: `model:${aiSessionModelSelectionIdentity(group.models[0])}`,
         state: isSelected(group.models[0]) ? 'on' : 'off',
       };
     }
     return {
       ...common,
-      subactions: group.models.map((model, modelIndex) => ({
-        id: `model:${groupIndex}:${modelIndex}`,
+      subactions: group.models.map((model) => ({
+        id: `model:${aiSessionModelSelectionIdentity(model)}`,
         state: isSelected(model) ? 'on' : 'off',
         title: model.modelName,
       })),
@@ -171,10 +172,10 @@ export function ModelSettingsMenu(props: ModelSettingsMenuProps) {
       props.onReasoningChange(id.slice('reasoning:'.length) as AiSessionReasoningEffort);
       return;
     }
-    const match = /^model:(\d+):(\d+)$/.exec(id);
-    if (!match) return;
-    const model = props.modelGroups[Number(match[1])]?.models[Number(match[2])];
-    if (model) props.onModelChange(modelSelectionFromOption(model));
+    for (const group of props.modelGroups) {
+      const model = group.models.find((option) => `model:${aiSessionModelSelectionIdentity(option)}` === id);
+      if (model) return props.onModelChange(modelSelectionFromOption(model));
+    }
   };
   return <MenuView
     actions={actions}

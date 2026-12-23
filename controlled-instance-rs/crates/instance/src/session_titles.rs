@@ -926,6 +926,7 @@ mod tests {
                 reasoning_effort: None,
                 hierarchy: None,
                 mentions: None,
+                subscription: None,
             }
         }
 

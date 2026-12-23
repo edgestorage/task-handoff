@@ -1086,26 +1086,123 @@ export const AiSessionRuntimePathSchema = z.object({
 // the display label and is refreshed from the catalog whenever the selection is
 // resolved. Records written before this field existed fall back to matching by
 // `modelName`.
-export const AiSessionModelSelectionSchema = z.object({
+export const AiSessionEntityModelSelectionSchema = z.object({
   modelEntityId: NonEmptyTrimmedTextSchema.max(120),
   modelName: NonEmptyTrimmedTextSchema.max(240),
   modelUpstreamName: NonEmptyTrimmedTextSchema.max(240).optional(),
 });
 
-/** Stable model identity of a selection; `modelName` is only the display label. */
+export const AI_SESSION_BUILTIN_PROVIDERS = ["openai"] as const;
+export const AiSessionBuiltinProviderSchema = z.enum(AI_SESSION_BUILTIN_PROVIDERS);
+
+/**
+ * Normalize the additive built-in provider list from either a capability
+ * document or the query/WebSocket negotiation fields. Unknown or malformed
+ * entries close only that built-in source; they never disable entity
+ * selections or unrelated capabilities.
+ */
+export function normalizeAiSessionBuiltinProviders(value: unknown): AiSessionBuiltinProvider[] {
+  const raw = Array.isArray(value)
+    ? value
+    : typeof value === "string"
+      ? value.split(",")
+      : [];
+  const providers: AiSessionBuiltinProvider[] = [];
+  const seen = new Set<AiSessionBuiltinProvider>();
+  for (const entry of raw) {
+    if (typeof entry !== "string") continue;
+    const parsed = AiSessionBuiltinProviderSchema.safeParse(entry.trim());
+    if (!parsed.success || seen.has(parsed.data)) continue;
+    seen.add(parsed.data);
+    providers.push(parsed.data);
+  }
+  return providers;
+}
+
+// A built-in selection has no assigned entity id. Its stable name is the
+// executable model name reported by the agent catalog, never a display-only
+// alias or the process default.
+export const AiSessionBuiltinModelSelectionSchema = z.object({
+  builtinProvider: AiSessionBuiltinProviderSchema,
+  modelName: NonEmptyTrimmedTextSchema.max(240),
+  modelUpstreamName: NonEmptyTrimmedTextSchema.max(240),
+});
+
+export type AiSessionEntityModelSelection = z.infer<typeof AiSessionEntityModelSelectionSchema>;
+export type AiSessionBuiltinProvider = z.infer<typeof AiSessionBuiltinProviderSchema>;
+export type AiSessionBuiltinModelSelection = z.infer<typeof AiSessionBuiltinModelSelectionSchema>;
+
+function isExclusiveAiSessionModelSelectionInput(value: unknown) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return value;
+  const record = value as Record<string, unknown>;
+  if (record.modelEntityId !== undefined && record.builtinProvider !== undefined) {
+    return { __invalidAiSessionModelSelection: "dual-source" };
+  }
+  return value;
+}
+
+export const AiSessionModelSelectionSchema = z.preprocess(
+  isExclusiveAiSessionModelSelectionInput,
+  z.union([AiSessionEntityModelSelectionSchema, AiSessionBuiltinModelSelectionSchema]),
+);
+
+export function isAiSessionEntityModelSelection(
+  selection: AiSessionModelSelection,
+): selection is AiSessionEntityModelSelection {
+  return "modelEntityId" in selection;
+}
+
+export function isAiSessionBuiltinModelSelection(
+  selection: AiSessionModelSelection,
+): selection is AiSessionBuiltinModelSelection {
+  return "builtinProvider" in selection;
+}
+
+export function aiSessionModelSelectionSource(selection: AiSessionModelSelection) {
+  return isAiSessionBuiltinModelSelection(selection) ? "builtin" as const : "entity" as const;
+}
+
+export function aiSessionModelSelectionProviderIdentity(selection: AiSessionModelSelection) {
+  return isAiSessionBuiltinModelSelection(selection)
+    ? `builtin:${selection.builtinProvider}`
+    : `entity:${selection.modelEntityId}`;
+}
+
+export function sameAiSessionModelSelectionProvider(left: AiSessionModelSelection, right: AiSessionModelSelection) {
+  return aiSessionModelSelectionProviderIdentity(left) === aiSessionModelSelectionProviderIdentity(right);
+}
+
+/** Stable model identity including its source; `modelName` is only the display label. */
 export function aiSessionModelSelectionIdentity(selection: AiSessionModelSelection) {
-  return selection.modelUpstreamName || selection.modelName;
+  if (isAiSessionBuiltinModelSelection(selection)) {
+    return `builtin:${selection.builtinProvider}:${selection.modelUpstreamName}`;
+  }
+  return `entity:${selection.modelEntityId}:${selection.modelUpstreamName || selection.modelName}`;
 }
 
 /**
- * True when two selections refer to the same model. Comparison is by entity id
- * plus stable identity, with the display label accepted as a fallback so
+ * True when two selections refer to the same model from the same source.
+ * Entity comparisons keep accepting the legacy display-label fallback so
  * records written before `modelUpstreamName` existed still match.
  */
 export function sameAiSessionModelSelection(left: AiSessionModelSelection, right: AiSessionModelSelection) {
+  if (aiSessionModelSelectionSource(left) !== aiSessionModelSelectionSource(right)) return false;
+  if (isAiSessionBuiltinModelSelection(left) && isAiSessionBuiltinModelSelection(right)) {
+    return left.builtinProvider === right.builtinProvider
+      && left.modelUpstreamName === right.modelUpstreamName;
+  }
+  if (!isAiSessionEntityModelSelection(left) || !isAiSessionEntityModelSelection(right)) return false;
   if (left.modelEntityId !== right.modelEntityId) return false;
+  if (left.modelUpstreamName !== undefined && right.modelUpstreamName !== undefined) {
+    return left.modelUpstreamName === right.modelUpstreamName;
+  }
   return aiSessionModelSelectionIdentity(left) === aiSessionModelSelectionIdentity(right)
     || left.modelName === right.modelName;
+}
+
+export function isAiSessionModelSelectionAllowedForAgent(selection: AiSessionModelSelection, agent: AiAgentKind) {
+  if (isAiSessionEntityModelSelection(selection)) return true;
+  return agent === "codex" && selection.builtinProvider === "openai";
 }
 
 export const AI_SESSION_REASONING_EFFORTS = [
@@ -2247,22 +2344,61 @@ export type AiSessionHierarchyConsumer = {
    * ordinary sessions. Consumers that do not opt in never receive them.
    */
   sideChats?: boolean;
+  /**
+   * Compatibility for v0.0.78: absence keeps the entity-only selection shape.
+   * A consumer opts into each built-in source it can parse and safely use.
+   */
+  builtinProviders?: readonly AiSessionBuiltinProvider[];
 } | undefined;
+
+export type AiSessionConsumerProjectionContext = {
+  /**
+   * Compatibility for v0.0.78: a consumer without built-in provider support
+   * cannot parse a patch that carries an unsupported selection. Replace that
+   * patch with the complete authority snapshot for the same revision instead
+   * of dropping a numbered event from the stream.
+   */
+  authoritySnapshot?: AiSessionsSnapshot;
+};
+
+export type AiSessionDeltaConsumerProjectionContext = {
+  authoritySnapshotsByRevision?:
+    | ReadonlyMap<number, AiSessionsSnapshot>
+    | ((revision: number) => AiSessionsSnapshot | undefined);
+};
 
 function consumerRetainsAllAiSessionFields(consumer: AiSessionHierarchyConsumer) {
   return consumer?.subagents === true
     && consumer.nextInputSuggestion === true
     && consumer.resourceMentions === true
     && consumer.browserTargetMentions === true
-    && consumer.sideChats === true;
+    && consumer.sideChats === true
+    && AI_SESSION_BUILTIN_PROVIDERS.every((provider) => consumer.builtinProviders?.includes(provider) === true);
+}
+
+function consumerSupportsBuiltinProvider(
+  consumer: AiSessionHierarchyConsumer,
+  provider: AiSessionBuiltinProvider,
+) {
+  return consumer?.builtinProviders?.includes(provider) === true;
+}
+
+function sessionHasHiddenBuiltinModelSelection(session: {
+  modelSelection?: AiSessionModelSelection;
+}, consumer: AiSessionHierarchyConsumer) {
+  return session.modelSelection !== undefined
+    && isAiSessionBuiltinModelSelection(session.modelSelection)
+    && !consumerSupportsBuiltinProvider(consumer, session.modelSelection.builtinProvider);
 }
 
 function sessionNeedsConsumerProjection(session: {
   lastMessageControlPlaneId?: string;
   queue?: z.infer<typeof AiSessionQueueSchema>;
-}) {
+  modelSelection?: AiSessionModelSelection;
+}, consumer: AiSessionHierarchyConsumer) {
   return session.lastMessageControlPlaneId !== undefined
-    || session.queue?.items.some((item) => item.senderControlPlaneId !== undefined) === true;
+    || session.queue?.items.some((item) => item.senderControlPlaneId !== undefined) === true
+    || sessionHasHiddenBuiltinModelSelection(session, consumer);
 }
 
 function projectSessionForConsumer<T extends {
@@ -2271,6 +2407,7 @@ function projectSessionForConsumer<T extends {
   nextInputSuggestionError?: z.infer<typeof AiSessionNextInputSuggestionErrorSchema>;
   lastMessageControlPlaneId?: string;
   queue?: z.infer<typeof AiSessionQueueSchema>;
+  modelSelection?: AiSessionModelSelection;
 }>(
   session: T,
   consumer: AiSessionHierarchyConsumer,
@@ -2304,10 +2441,17 @@ function projectSessionForConsumer<T extends {
     );
     if (queue !== projected.queue) projected = { ...projected, queue } as T;
   }
+  if (sessionHasHiddenBuiltinModelSelection(projected, consumer)) {
+    const { modelSelection: _modelSelection, ...withoutSelection } = projected;
+    projected = withoutSelection as T;
+  }
   return projected;
 }
 
-function visibleSessionsForConsumer<T extends { lineage?: z.infer<typeof AiSessionLineageSchema> }>(
+function visibleSessionsForConsumer<T extends {
+  lineage?: z.infer<typeof AiSessionLineageSchema>;
+  modelSelection?: AiSessionModelSelection;
+}>(
   sessions: readonly T[],
   consumer: AiSessionHierarchyConsumer,
 ) {
@@ -2321,7 +2465,7 @@ export function projectAiSessionsSnapshotForConsumer<T extends AiSessionsSnapsho
   snapshot: T,
   consumer: AiSessionHierarchyConsumer,
 ): T {
-  if (consumerRetainsAllAiSessionFields(consumer) && !snapshot.sessions.some(sessionNeedsConsumerProjection)) {
+  if (consumerRetainsAllAiSessionFields(consumer) && !snapshot.sessions.some((session) => sessionNeedsConsumerProjection(session, consumer))) {
     return snapshot;
   }
   return {
@@ -2335,39 +2479,30 @@ export function projectAiSessionsSnapshotForConsumer<T extends AiSessionsSnapsho
 export function projectAiSessionDeltaForConsumer(
   delta: z.infer<typeof AiSessionDeltaResponseSchema>,
   consumer: AiSessionHierarchyConsumer,
+  context?: AiSessionDeltaConsumerProjectionContext,
 ): z.infer<typeof AiSessionDeltaResponseSchema> {
   if (consumerRetainsAllAiSessionFields(consumer) && !delta.events.some((event) => {
     if (event.type === AiSessionEventType.Removed) return false;
     if (event.type === AiSessionEventType.Snapshot) {
-      return event.payload.snapshot.sessions.some(sessionNeedsConsumerProjection);
+      return event.payload.snapshot.sessions.some((session) => sessionNeedsConsumerProjection(session, consumer));
     }
-    return event.payload.upserted.some(sessionNeedsConsumerProjection);
+    return event.payload.upserted.some((session) => sessionNeedsConsumerProjection(session, consumer));
   })) {
     return delta;
   }
   return AiSessionDeltaResponseSchema.parse({
     ...delta,
     events: delta.events.map((event) => {
-      if (event.type === AiSessionEventType.Snapshot) {
-        return {
-          ...event,
-          payload: {
-            ...event.payload,
-            snapshot: projectAiSessionsSnapshotForConsumer(event.payload.snapshot, consumer),
-          },
-        };
-      }
-      if (event.type === AiSessionEventType.Patch) {
-        return {
-          ...event,
-          payload: {
-            ...event.payload,
-            upserted: visibleSessionsForConsumer(event.payload.upserted, consumer)
-              .map((session) => projectSessionForConsumer(session, consumer)),
-          },
-        };
-      }
-      return event;
+      if (event.type === AiSessionEventType.Removed) return event;
+      const resolver = context?.authoritySnapshotsByRevision;
+      const authoritySnapshot = typeof resolver === "function"
+        ? resolver(event.payload.meta.revision)
+        : resolver?.get(event.payload.meta.revision);
+      return projectAiSessionStreamEventForConsumer(
+        event as AiSessionStreamEvent,
+        consumer,
+        { authoritySnapshot },
+      );
     }),
   });
 }
@@ -2376,13 +2511,25 @@ export function projectAiSessionDeltaForConsumer(
 export function projectAiSessionStreamEventForConsumer(
   event: AiSessionStreamEvent,
   consumer: AiSessionHierarchyConsumer,
+  context?: AiSessionConsumerProjectionContext,
 ): AiSessionStreamEvent {
   if (event.type === AiSessionEventType.Removed) return event;
+  if (event.type === AiSessionEventType.Patch
+    && event.payload.upserted.some((session) => sessionHasHiddenBuiltinModelSelection(session, consumer))
+    && context?.authoritySnapshot) {
+    return {
+      type: AiSessionEventType.Snapshot,
+      payload: {
+        meta: event.payload.meta,
+        snapshot: projectAiSessionsSnapshotForConsumer(context.authoritySnapshot, consumer),
+      },
+    };
+  }
   if (consumerRetainsAllAiSessionFields(consumer)) {
-    if (event.type === AiSessionEventType.Snapshot && !event.payload.snapshot.sessions.some(sessionNeedsConsumerProjection)) {
+    if (event.type === AiSessionEventType.Snapshot && !event.payload.snapshot.sessions.some((session) => sessionNeedsConsumerProjection(session, consumer))) {
       return event;
     }
-    if (event.type === AiSessionEventType.Patch && !event.payload.upserted.some(sessionNeedsConsumerProjection)) {
+    if (event.type === AiSessionEventType.Patch && !event.payload.upserted.some((session) => sessionNeedsConsumerProjection(session, consumer))) {
       return event;
     }
   }

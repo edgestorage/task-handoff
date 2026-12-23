@@ -18,16 +18,7 @@ export type AiSessionCreationPreferences = {
 export function sanitizeAiSessionCreationPreferences(input: unknown): AiSessionCreationPreferences {
   if (!input || typeof input !== "object" || Array.isArray(input)) return {};
   const record = input as Record<string, unknown>;
-  const storedModel = record.modelSelection && typeof record.modelSelection === "object" && !Array.isArray(record.modelSelection)
-    ? record.modelSelection as Record<string, unknown>
-    : {};
-  const modelSelection = AiSessionModelSelectionSchema.safeParse({
-    modelEntityId: storedModel.modelEntityId,
-    modelName: storedModel.modelName,
-    // Keep the optional identity absent when it was never stored; an explicit
-    // undefined would leave an empty own-key on the parsed object.
-    ...(typeof storedModel.modelUpstreamName === "string" ? { modelUpstreamName: storedModel.modelUpstreamName } : {}),
-  });
+  const modelSelection = AiSessionModelSelectionSchema.safeParse(record.modelSelection);
   const reasoningEffort = AiSessionReasoningEffortSchema.safeParse(record.reasoningEffort);
   return {
     ...(modelSelection.success ? { modelSelection: modelSelection.data } : {}),

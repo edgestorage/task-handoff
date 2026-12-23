@@ -29,8 +29,9 @@ import { useTaskStatusSettings } from '../task-status/settings';
 import { useActiveTriggers } from '../triggers/use-active-triggers';
 import { useSessionTriggers } from '../triggers/use-session-triggers';
 import { sessionTriggerPresenceKey } from '../triggers/presence';
-import { deriveAiSessionModelGroups, type AiSessionCatalogModelEntity } from '@task-handoff/control-plane-client';
-import { directoryAiSessionProviderCapability, directoryRemoteDesktopCapabilities, directoryTriggerCapabilities } from '@task-handoff/protocol/control-plane-directory';
+import type { AiSessionCatalogModelEntity } from '@task-handoff/control-plane-client';
+import { directoryRemoteDesktopCapabilities, directoryTriggerCapabilities } from '@task-handoff/protocol/control-plane-directory';
+import { useSessionModelGroups } from './use-session-model-groups';
 import { createMobileControlPlaneClient } from '../control-plane/client';
 import { PaneHeaderRestore } from '../master-detail/use-pane-header-restore';
 import { closeRemoteDesktopControllersForSession, remoteDesktopControllerFor } from '../remote-desktop/controller-registry';
@@ -219,15 +220,7 @@ export function AiSessionDetailScreen({
     && trackedSession.sessionId === sessionId);
   const canTrack = session?.status === 'running' || session?.status === 'waiting';
   const canRename = session?.actions?.rename === true;
-  const modelGroups = instance && session ? deriveAiSessionModelGroups({
-    entities: modelEntities,
-    assignment: instance.modelSelection,
-    agent: session.agent,
-    nodeId: instance.nodeId,
-    mode: 'existing',
-    currentSelection: session.modelSelection,
-    capability: directoryAiSessionProviderCapability(instance.capabilities, session.agent)?.modelSelection,
-  }) : [];
+  const { modelGroups } = useSessionModelGroups(instance, session?.agent, modelEntities, 'existing', session?.modelSelection);
   useEffect(() => {
     const abort = new AbortController();
     void mobileProfileStore.active().then(async (profile) => {

@@ -1,7 +1,7 @@
 import { z } from "zod";
 import {
   AiAgentKindSchema,
-  AiSessionModelSelectionSchema,
+  AiSessionEntityModelSelectionSchema,
   AiSessionPermissionModeSchema,
   AiSessionReasoningEffortSchema,
 } from "./ai-sessions.ts";
@@ -25,7 +25,7 @@ export const AgentRunMemberInstanceCreateInputSchema = z.object({
   prompt: z.string().trim().min(1).max(128_000),
   appendedPrompt: z.string().max(32_000),
   permissionMode: AiSessionPermissionModeSchema.optional(),
-  modelSelection: AiSessionModelSelectionSchema.optional(),
+  modelSelection: AiSessionEntityModelSelectionSchema.optional(),
   reasoningEffort: AiSessionReasoningEffortSchema.optional(),
   enabledTools: z.array(AiSessionAgentToolNameSchema).max(100).default([]),
 }).superRefine((input, context) => {

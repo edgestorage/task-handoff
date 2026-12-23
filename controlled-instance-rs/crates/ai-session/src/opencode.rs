@@ -1731,7 +1731,12 @@ impl OpenCodeSessionProvider {
         let Some(projection) = self.projection_for_provider(provider_session_id) else {
             return;
         };
-        let Some(model_selection) = projection.model_selection else {
+        let Some(model_selection) = projection
+            .model_selection
+            .as_ref()
+            .and_then(AiSessionModelSelection::entity_selection)
+            .cloned()
+        else {
             tracing::debug!(
                 provider_session_id,
                 "OpenCode title generation skipped because no model is resolved"
@@ -1780,7 +1785,7 @@ impl OpenCodeSessionProvider {
         directory: &str,
         generation: u64,
         prompt: String,
-        model_selection: AiSessionModelSelection,
+        model_selection: crate::AiSessionEntityModelSelection,
         reasoning_effort: Option<String>,
         generator: Arc<dyn AiSessionTitleGenerator>,
     ) -> Result<(), ProviderError> {
@@ -1940,6 +1945,7 @@ impl OpenCodeSessionProvider {
         &self,
         selection: &AiSessionModelSelection,
     ) -> Option<AiSessionModelSelection> {
+        selection.entity_selection()?;
         match self
             .model_selection_resolver
             .read()
@@ -1964,8 +1970,9 @@ impl OpenCodeSessionProvider {
         effort: Option<&str>,
     ) -> Option<OpenCodeModelRef> {
         let selection = self.resolve_selection(selection)?;
+        let entity = selection.entity_selection()?;
         Some(OpenCodeModelRef {
-            provider_id: opencode_provider_id(&selection),
+            provider_id: opencode_provider_id(entity),
             model_id: selection.upstream_name().to_string(),
             variant: effort.map(ToString::to_string),
         })
@@ -2401,6 +2408,7 @@ impl AiSessionControlProvider for OpenCodeSessionProvider {
                 switch_model_within_provider: true,
                 switch_provider_during_session: true,
                 stable_identity: true,
+                builtin_providers: Vec::new(),
             }),
             reasoning_effort: Some(AiSessionReasoningEffortCapabilities {
                 select_at_create: true,
@@ -2413,6 +2421,7 @@ impl AiSessionControlProvider for OpenCodeSessionProvider {
                 browser_target_mentions: true,
             }),
             mentions: Some(AiSessionMentionCapabilities::workspace_and_skills()),
+            subscription: None,
         }
     }
 
@@ -2440,6 +2449,13 @@ impl AiSessionControlProvider for OpenCodeSessionProvider {
             .model_selection
             .as_ref()
             .and_then(|selection| self.model_ref(selection, input.reasoning_effort.as_deref()));
+        if input.model_selection.is_some() && model.is_none() {
+            return Err(ProviderError::new(
+                "AI_SESSION_MODEL_SELECTION_INVALID",
+                "OpenCode model selection is unavailable.",
+                409,
+            ));
+        }
         let permission = permission_rules(
             input.permission_mode,
             input.story_agent_tools.as_deref(),
@@ -4015,11 +4031,10 @@ fn permission_rules(
 }
 
 fn same_model_selection(left: &AiSessionModelSelection, right: &AiSessionModelSelection) -> bool {
-    left.model_entity_id == right.model_entity_id
-        && (left.upstream_name() == right.upstream_name() || left.model_name == right.model_name)
+    left.same_selection(right)
 }
 
-fn opencode_provider_id(selection: &AiSessionModelSelection) -> String {
+fn opencode_provider_id(selection: &crate::AiSessionEntityModelSelection) -> String {
     format!("task-handoff-{}", selection.model_entity_id)
 }
 

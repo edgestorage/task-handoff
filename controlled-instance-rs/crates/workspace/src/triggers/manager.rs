@@ -2513,6 +2513,7 @@ mod tests {
                 model_selection: None,
                 reasoning_effort: None,
                 hierarchy: None,
+                subscription: None,
             }
         }
 
@@ -2579,6 +2580,7 @@ mod tests {
                 model_selection: None,
                 reasoning_effort: None,
                 hierarchy: None,
+                subscription: None,
             }
         }
 
@@ -2656,6 +2658,7 @@ mod tests {
                 model_selection: None,
                 reasoning_effort: None,
                 hierarchy: None,
+                subscription: None,
             }
         }
 
@@ -6453,6 +6456,7 @@ mod tests {
                 model_selection: None,
                 reasoning_effort: None,
                 hierarchy: None,
+                subscription: None,
             }
         }
 

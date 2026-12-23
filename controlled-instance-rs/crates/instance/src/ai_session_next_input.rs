@@ -3,7 +3,7 @@ use chrono::{SecondsFormat, Utc};
 use controlled_instance_ai_session::{
     ai_session_next_input_messages_are_strict_prefix, ai_session_next_input_output_schema,
     create_ai_session_next_input_message_plan, parse_ai_session_next_input_suggestion, AiSession,
-    AiSessionModelSelection, AiSessionNextInputMessage,
+    AiSessionEntityModelSelection, AiSessionModelSelection, AiSessionNextInputMessage,
     AiSessionNextInputSuggestionReasoningEffort, AiSessionNextInputTurnSnapshot,
     AiSessionStructuredMessage, AiSessionStructuredModelGenerator, AiSessionStructuredModelInput,
     ProviderError, ProviderEvent,
@@ -63,7 +63,7 @@ type TestSuggestionGenerator = Arc<
 pub struct AiSessionNextInputSuggestionCoordinator {
     enabled: AtomicBool,
     reasoning_effort: RwLock<AiSessionNextInputSuggestionReasoningEffort>,
-    model_selection: RwLock<Option<AiSessionModelSelection>>,
+    model_selection: RwLock<Option<AiSessionEntityModelSelection>>,
     debounce: Duration,
     states: Mutex<HashMap<String, SessionState>>,
     seen: Mutex<HashSet<String>>,
@@ -124,13 +124,13 @@ impl AiSessionNextInputSuggestionCoordinator {
 
     pub fn with_model_selection(
         mut self,
-        model_selection: Option<AiSessionModelSelection>,
+        model_selection: Option<AiSessionEntityModelSelection>,
     ) -> Self {
         self.model_selection = RwLock::new(model_selection);
         self
     }
 
-    pub async fn model_selection(&self) -> Option<AiSessionModelSelection> {
+    pub async fn model_selection(&self) -> Option<AiSessionEntityModelSelection> {
         self.model_selection.read().await.clone()
     }
 
@@ -187,7 +187,7 @@ impl AiSessionNextInputSuggestionCoordinator {
     pub async fn set_model_selection(
         self: &Arc<Self>,
         state: &AppState,
-        model_selection: Option<AiSessionModelSelection>,
+        model_selection: Option<AiSessionEntityModelSelection>,
     ) {
         let mut current = self.model_selection.write().await;
         if *current == model_selection {
@@ -1008,7 +1008,7 @@ impl AppState {
         session: &AiSession,
         messages: Vec<AiSessionNextInputMessage>,
         reasoning_effort: AiSessionNextInputSuggestionReasoningEffort,
-        suggestion_model_selection: Option<AiSessionModelSelection>,
+        suggestion_model_selection: Option<AiSessionEntityModelSelection>,
         cancel: watch::Receiver<bool>,
     ) -> Result<Option<String>, ProviderError> {
         if !matches!(session.agent.as_str(), "codex" | "opencode") {
@@ -1022,6 +1022,7 @@ impl AppState {
                 .model_selection
                 .clone()
                 .and_then(|value| serde_json::from_value::<AiSessionModelSelection>(value).ok())
+                .and_then(|selection| selection.entity_selection().cloned())
         }) else {
             tracing::warn!(
                 ai_session_id = %session.id,
@@ -1301,6 +1302,7 @@ mod tests {
                         .as_bool()
                         .unwrap_or(false),
                     side_chats: false,
+                    builtin_providers: Default::default(),
                 },
             );
             let projected = &projected.sessions[0];
@@ -1818,7 +1820,7 @@ mod tests {
         coordinator
             .set_model_selection(
                 &state,
-                Some(AiSessionModelSelection {
+                Some(AiSessionEntityModelSelection {
                     model_entity_id: "model-suggestion".to_string(),
                     model_name: "Suggestion".to_string(),
                     model_upstream_name: Some("suggestion-upstream".to_string()),

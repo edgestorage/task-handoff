@@ -14,6 +14,7 @@ controlled-instance-protocol = { path = "../protocol" }
 futures-util.workspace = true
 hex.workspace = true
 libc.workspace = true
+notify.workspace = true
 reqwest.workspace = true
 serde.workspace = true
 serde_json.workspace = true

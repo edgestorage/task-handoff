@@ -365,6 +365,46 @@ export class CodexAppServerClient extends EventEmitter {
     return ids;
   }
 
+  readCodexAccount() {
+    return this.request("account/read", { refreshToken: false });
+  }
+
+  readCodexAuthStatus() {
+    return this.request("getAuthStatus", { includeToken: false, refreshToken: false });
+  }
+
+  readCodexConfig() {
+    return this.request("config/read", { includeLayers: false, cwd: null });
+  }
+
+  startChatgptDeviceCodeLogin() {
+    return this.request("account/login/start", { type: "chatgptDeviceCode" });
+  }
+
+  startChatgptBrowserLogin() {
+    return this.request("account/login/start", { type: "chatgpt" });
+  }
+
+  cancelAccountLogin(loginId: string) {
+    return this.request("account/login/cancel", { loginId });
+  }
+
+  logoutAccount() {
+    return this.request("account/logout", undefined);
+  }
+
+  listCodexModels(options: { cursor?: string; limit?: number; includeHidden?: boolean } = {}) {
+    return this.request("model/list", {
+      ...(options.cursor ? { cursor: options.cursor } : {}),
+      ...(options.limit ? { limit: options.limit } : {}),
+      ...(options.includeHidden === undefined ? {} : { includeHidden: options.includeHidden }),
+    });
+  }
+
+  readAccountRateLimits() {
+    return this.request("account/rateLimits/read", {});
+  }
+
   async startThread(options: CodexThreadStartOptions) {
     const result = await this.request("thread/start", {
       model: options.model || null,
@@ -639,7 +679,9 @@ export class CodexAppServerClient extends EventEmitter {
         limit: 100,
         sortKey: null,
         sortDirection: null,
-        modelProviders: null,
+        // An empty provider list disables Codex's process-default filter so
+        // threads from both the built-in and custom providers are discoverable.
+        modelProviders: [],
         sourceKinds: this.subagentThreadListAvailable ? [...CODEX_THREAD_SOURCE_KINDS] : [],
         archived: false,
         cwd: null,
@@ -682,7 +724,9 @@ export class CodexAppServerClient extends EventEmitter {
         limit: 100,
         sortKey: null,
         sortDirection: null,
-        modelProviders: null,
+        // An empty provider list disables Codex's process-default filter so
+        // threads from both the built-in and custom providers are discoverable.
+        modelProviders: [],
         sourceKinds: this.subagentThreadListAvailable ? [...CODEX_THREAD_SOURCE_KINDS] : [],
         archived: false,
         cwd: null,
@@ -929,7 +973,7 @@ export class CodexAppServerClient extends EventEmitter {
     this.sendResponse(request.id, approvalResponseForRequest(request, decision));
   }
 
-  private request(method: string, params: JsonValue) {
+  private request(method: string, params: JsonValue | undefined) {
     const canWriteStdio = this.child?.stdin.writable;
     const canWriteSocket = this.socket?.readyState === WebSocket.OPEN;
     if (!canWriteStdio && !canWriteSocket) {

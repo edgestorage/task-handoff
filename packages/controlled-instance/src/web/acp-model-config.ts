@@ -8,7 +8,7 @@ import {
   modelNameEntryIdentity,
   type InstancePrivateModelCatalog,
 } from "@task-handoff/core/core/instance-private-model-catalog";
-import type { AiSessionModelSelection } from "@task-handoff/protocol/ai-sessions";
+import { isAiSessionEntityModelSelection, type AiSessionModelSelection } from "@task-handoff/protocol/ai-sessions";
 import { acpAgentProtocols, acpManagedProviderKey, isAcpAgentId, type AcpModelProtocol } from "@task-handoff/ai-session-runtime/acp-model";
 
 export type AcpLaunchConfig = {
@@ -189,6 +189,15 @@ export function prepareAcpLaunchConfig(input: {
   cwd?: string;
 }): AcpLaunchConfig {
   if (!isAcpAgentId(input.agent)) return { env: {}, args: [] };
+  if (input.modelSelection && !isAiSessionEntityModelSelection(input.modelSelection)) {
+    throw Object.assign(new Error("The ACP Agent does not support the Codex built-in model provider."), {
+      code: "AI_SESSION_MODEL_SELECTION_UNSUPPORTED",
+      statusCode: 409,
+    });
+  }
+  const requestedEntity = input.modelSelection && isAiSessionEntityModelSelection(input.modelSelection)
+    ? input.modelSelection
+    : undefined;
   const entities = input.catalog ? compatibleEntities(input.catalog, input.agent) : [];
   // Gemini needs the workspace trust entry even when no TaskHandoff model is
   // configured, because its privileged approval modes reject untrusted cwd.
@@ -211,13 +220,13 @@ export function prepareAcpLaunchConfig(input: {
         );
       }
       if (!entities.length) return { env, args: [], cleanupDir: root };
-      const selected = input.modelSelection
-        ? entities.find(({ entity }) => entity.id === input.modelSelection?.modelEntityId)
+      const selected = requestedEntity
+        ? entities.find(({ entity }) => entity.id === requestedEntity.modelEntityId)
         : undefined;
       const target = selected || entities[0];
       const baseUrl = geminiBaseUrl(input.catalog!, target.entity.id, target.protocol);
       if (!baseUrl) throw Object.assign(new Error("The selected Gemini model has no relay route."), { code: "AI_SESSION_MODEL_TARGET_UNAVAILABLE", statusCode: 409 });
-      const model = (input.modelSelection?.modelUpstreamName || input.modelSelection?.modelName
+      const model = (requestedEntity?.modelUpstreamName || requestedEntity?.modelName
         || modelNameEntryIdentity(target.entity.modelNames[0]));
       return {
         env: {

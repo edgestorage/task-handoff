@@ -154,7 +154,7 @@ fn validate_story_automation_create(body: &Value) -> Result<Value, Vec<Issue>> {
     ) {
         normalized.insert("clientRequestId".to_string(), Value::String(value));
     }
-    if let Some(value) = model_selection(object.get("modelSelection"), &mut issues) {
+    if let Some(value) = entity_model_selection(object.get("modelSelection"), &mut issues) {
         normalized.insert("modelSelection".to_string(), value);
     }
     if let Some(value) = optional_enum(
@@ -242,7 +242,7 @@ fn validate_agent_run_member_create(body: &Value) -> Result<Value, Vec<Issue>> {
     ) {
         normalized.insert("permissionMode".to_string(), Value::String(value));
     }
-    if let Some(value) = model_selection(object.get("modelSelection"), &mut issues) {
+    if let Some(value) = entity_model_selection(object.get("modelSelection"), &mut issues) {
         normalized.insert("modelSelection".to_string(), value);
     }
     if let Some(value) = optional_enum(
@@ -1450,22 +1450,22 @@ fn model_selection(value: Option<&Value>, issues: &mut Vec<Issue>) -> Option<Val
     model_selection_at(value, &path(&["modelSelection"]), false, issues)
 }
 
-fn model_selection_at(
-    value: Option<&Value>,
+fn entity_model_selection(value: Option<&Value>, issues: &mut Vec<Issue>) -> Option<Value> {
+    entity_model_selection_at(value, &path(&["modelSelection"]), false, issues)
+}
+
+fn entity_model_selection_fields(
+    object: &Map<String, Value>,
     base: &[String],
-    required: bool,
     issues: &mut Vec<Issue>,
 ) -> Option<Value> {
-    let Some(value) = value else {
-        if required {
-            issues.push(invalid_type(base.to_vec(), "object", "undefined"));
-        }
+    if object.contains_key("builtinProvider") {
+        issues.push(Issue::new(
+            base.to_vec(),
+            "Invalid input: expected an assigned model entity selection",
+        ));
         return None;
-    };
-    let Some(object) = value.as_object() else {
-        issues.push(invalid_type(base.to_vec(), "object", received_type(value)));
-        return None;
-    };
+    }
     let mut local = Vec::new();
     let mut normalized = Map::new();
     for (key, maximum, required) in [
@@ -1483,6 +1483,74 @@ fn model_selection_at(
         }
     }
     extend_nested(issues, local, Some(normalized))
+}
+
+fn entity_model_selection_at(
+    value: Option<&Value>,
+    base: &[String],
+    required: bool,
+    issues: &mut Vec<Issue>,
+) -> Option<Value> {
+    let Some(value) = value else {
+        if required {
+            issues.push(invalid_type(base.to_vec(), "object", "undefined"));
+        }
+        return None;
+    };
+    let Some(object) = value.as_object() else {
+        issues.push(invalid_type(base.to_vec(), "object", received_type(value)));
+        return None;
+    };
+    entity_model_selection_fields(object, base, issues)
+}
+
+fn model_selection_at(
+    value: Option<&Value>,
+    base: &[String],
+    required: bool,
+    issues: &mut Vec<Issue>,
+) -> Option<Value> {
+    let Some(value) = value else {
+        if required {
+            issues.push(invalid_type(base.to_vec(), "object", "undefined"));
+        }
+        return None;
+    };
+    let Some(object) = value.as_object() else {
+        issues.push(invalid_type(base.to_vec(), "object", received_type(value)));
+        return None;
+    };
+    let has_entity = object.contains_key("modelEntityId");
+    let has_builtin = object.contains_key("builtinProvider");
+    if has_entity && has_builtin {
+        issues.push(Issue::new(
+            base.to_vec(),
+            "Invalid input: model selection must have exactly one source",
+        ));
+        return None;
+    }
+    if has_builtin {
+        let mut local = Vec::new();
+        let mut normalized = Map::new();
+        if let Some(provider) = required_enum(
+            object,
+            "builtinProvider",
+            &append_path(base, "builtinProvider"),
+            controlled_instance_ai_session::AI_SESSION_BUILTIN_PROVIDERS,
+            &mut local,
+        ) {
+            normalized.insert("builtinProvider".to_string(), Value::String(provider));
+        }
+        for (key, maximum) in [("modelName", 240), ("modelUpstreamName", 240)] {
+            if let Some(value) =
+                required_text(object, key, &append_path(base, key), 1, maximum, &mut local)
+            {
+                normalized.insert(key.to_string(), Value::String(value));
+            }
+        }
+        return extend_nested(issues, local, Some(normalized));
+    }
+    entity_model_selection_fields(object, base, issues)
 }
 
 fn required_revision<P: AsRef<str>>(

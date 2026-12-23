@@ -20,7 +20,16 @@ export type ManagedAppRuntimeHost = {
    * `logHeader` labels a launch that must stay diagnosable from its log alone:
    * the invocation and lookup environment are written ahead of the child output.
    */
-  spawnLogged(command: string, args: string[], env: NodeJS.ProcessEnv, logDir: string, logName: string, cwd?: string, logHeader?: string): ChildProcessWithoutNullStreams;
+  spawnLogged(
+    command: string,
+    args: string[],
+    env: NodeJS.ProcessEnv,
+    logDir: string,
+    logName: string,
+    cwd?: string,
+    logHeader?: string,
+    unsetEnvironment?: readonly string[],
+  ): ChildProcessWithoutNullStreams;
   /** Resolves true once the owned process tree has exited, or false when it survived the kill deadline. */
   stopProcessTree(child: ChildProcessWithoutNullStreams, signal?: NodeJS.Signals): Promise<boolean>;
   waitForUnixSocket(socketPath: string, timeoutMs: number, getError?: () => Error | undefined): void;
@@ -98,8 +107,12 @@ export type ManagedAppSharedResourceInfo = {
   details: Record<string, unknown>;
 };
 
+export type ManagedAppPrivateEnvironmentOptions = {
+  preserveActive?: boolean;
+};
+
 export type ManagedAppSharedResource = {
-  replacePrivateEnvironment?(env: NodeJS.ProcessEnv): void;
+  replacePrivateEnvironment?(env: NodeJS.ProcessEnv, options?: ManagedAppPrivateEnvironmentOptions): void;
   ensure(input: { app: AppCatalogItem; cwd: string; env: NodeJS.ProcessEnv }): ManagedAppSharedResourceInfo;
   acquire(command: string, cwd: string, env: NodeJS.ProcessEnv, consumerId: string): ManagedAppSharedResourceInfo;
   release(consumerId: string): void;

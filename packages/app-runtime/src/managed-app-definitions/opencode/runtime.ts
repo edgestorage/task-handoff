@@ -24,10 +24,10 @@ export class OpenCodeRuntimeExtension implements ManagedAppRuntimeExtension {
   constructor(private readonly host: ManagedAppRuntimeHost) {}
 
   readonly sharedResource = {
-    replacePrivateEnvironment: (env: NodeJS.ProcessEnv) => {
+    replacePrivateEnvironment: (env: NodeJS.ProcessEnv, options?: { preserveActive?: boolean }) => {
       if (JSON.stringify(this.privateEnvironment) === JSON.stringify(env)) return;
       this.privateEnvironment = { ...env };
-      this.stopAll();
+      if (!options?.preserveActive) this.stopAll();
     },
     ensure: ({ app, cwd, env }: { app: ManagedAppTtyLaunchInput["app"]; cwd: string; env: NodeJS.ProcessEnv }) => {
       const command = app.command || process.env.TASK_HANDOFF_OPENCODE_COMMAND || "opencode";

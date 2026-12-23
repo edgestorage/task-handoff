@@ -65,6 +65,8 @@ import {
 } from "@task-handoff/protocol/managed-git-credentials";
 import {
   INSTANCE_DIRECTORY_PROJECTION,
+  INSTANCE_BUILTIN_PROVIDERS_ALL,
+  INSTANCE_BUILTIN_PROVIDERS_HEADER,
   INSTANCE_PROJECTION_HEADER,
   projectInstancesForFleetComparison,
 } from "@task-handoff/runtime-shared/instances/fleet-projection";
@@ -631,11 +633,11 @@ export class ControlPlaneNodeAgentGateway {
     const result = await this.client.requestSchema(node, `/instances/${encodeURIComponent(instanceId)}/model-assignment`, z.object({
       assignment: NodeModelAssignmentSchema,
       instance: ControlledInstanceSchema,
-    }), {
+    }), this.instanceResponseInit({
       method: "PUT",
       headers: { "content-type": "application/json" },
       body: JSON.stringify(input),
-    });
+    }));
     const instance = this.projectInstanceNodeId(node, result.instance);
     this.upsertInstanceSnapshot(node, instance);
     return { ...result, instance };
@@ -734,7 +736,11 @@ export class ControlPlaneNodeAgentGateway {
     options: { ifNoneMatch?: string; fullAiSessions?: boolean } = {},
   ): Promise<NodeAgentListResult<ControlledInstance>> {
     const headers = new Headers(init.headers);
-    if (!options.fullAiSessions) headers.set(INSTANCE_PROJECTION_HEADER, INSTANCE_DIRECTORY_PROJECTION);
+    if (options.fullAiSessions) {
+      headers.set(INSTANCE_BUILTIN_PROVIDERS_HEADER, INSTANCE_BUILTIN_PROVIDERS_ALL);
+    } else {
+      headers.set(INSTANCE_PROJECTION_HEADER, INSTANCE_DIRECTORY_PROJECTION);
+    }
     const response = await this.client.requestSchemaConditional(node, "/instances", z.array(z.unknown()), { ...init, headers }, {
       ifNoneMatch: options.fullAiSessions ? undefined : options.ifNoneMatch,
     });
@@ -866,21 +872,21 @@ export class ControlPlaneNodeAgentGateway {
   }
 
   async createInstance(node: Node, input: unknown) {
-    const instance = this.projectInstanceNodeId(node, await this.client.requestSchema(node, "/instances", ControlledInstanceSchema, {
+    const instance = this.projectInstanceNodeId(node, await this.client.requestSchema(node, "/instances", ControlledInstanceSchema, this.instanceResponseInit({
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify(input),
-    }));
+    })));
     this.upsertInstanceSnapshot(node, instance);
     return instance;
   }
 
   async updateInstance(node: Node, instanceId: string, input: unknown) {
-    const instance = this.projectInstanceNodeId(node, await this.client.requestSchema(node, `/instances/${encodeURIComponent(instanceId)}`, ControlledInstanceSchema, {
+    const instance = this.projectInstanceNodeId(node, await this.client.requestSchema(node, `/instances/${encodeURIComponent(instanceId)}`, ControlledInstanceSchema, this.instanceResponseInit({
       method: "PATCH",
       headers: { "content-type": "application/json" },
       body: JSON.stringify(input),
-    }));
+    })));
     this.upsertInstanceSnapshot(node, instance);
     return instance;
   }
@@ -932,46 +938,46 @@ export class ControlPlaneNodeAgentGateway {
   }
 
   async startInstance(node: Node, instanceId: string, input: unknown = {}) {
-    const result = await this.client.requestSchema(node, `/instances/${encodeURIComponent(instanceId)}/start`, NodeAgentInstanceLifecycleResultSchema, {
+    const result = await this.client.requestSchema(node, `/instances/${encodeURIComponent(instanceId)}/start`, NodeAgentInstanceLifecycleResultSchema, this.instanceResponseInit({
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify(input),
-    });
+    }));
     const instance = this.projectInstanceNodeId(node, result.instance);
     this.upsertInstanceSnapshot(node, instance);
     return { ...result, instance };
   }
 
   async retryInstanceImageProvisioning(node: Node, instanceId: string) {
-    const instance = this.projectInstanceNodeId(node, await this.client.requestSchema(node, `/instances/${encodeURIComponent(instanceId)}/image-provisioning/retry`, ControlledInstanceSchema, {
+    const instance = this.projectInstanceNodeId(node, await this.client.requestSchema(node, `/instances/${encodeURIComponent(instanceId)}/image-provisioning/retry`, ControlledInstanceSchema, this.instanceResponseInit({
       method: "POST",
-    }));
+    })));
     this.upsertInstanceSnapshot(node, instance);
     return instance;
   }
 
   async retryInstanceGitProvisioning(node: Node, instanceId: string) {
-    const instance = this.projectInstanceNodeId(node, await this.client.requestSchema(node, `/instances/${encodeURIComponent(instanceId)}/git-provisioning/retry`, ControlledInstanceSchema, {
+    const instance = this.projectInstanceNodeId(node, await this.client.requestSchema(node, `/instances/${encodeURIComponent(instanceId)}/git-provisioning/retry`, ControlledInstanceSchema, this.instanceResponseInit({
       method: "POST",
-    }));
+    })));
     this.upsertInstanceSnapshot(node, instance);
     return instance;
   }
 
   async stopInstance(node: Node, instanceId: string) {
-    const instance = this.projectInstanceNodeId(node, await this.client.requestSchema(node, `/instances/${encodeURIComponent(instanceId)}/stop`, ControlledInstanceSchema, {
+    const instance = this.projectInstanceNodeId(node, await this.client.requestSchema(node, `/instances/${encodeURIComponent(instanceId)}/stop`, ControlledInstanceSchema, this.instanceResponseInit({
       method: "POST",
-    }));
+    })));
     this.upsertInstanceSnapshot(node, instance);
     return instance;
   }
 
   async restartInstance(node: Node, instanceId: string, input: unknown = {}) {
-    const result = await this.client.requestSchema(node, `/instances/${encodeURIComponent(instanceId)}/restart`, NodeAgentInstanceLifecycleResultSchema, {
+    const result = await this.client.requestSchema(node, `/instances/${encodeURIComponent(instanceId)}/restart`, NodeAgentInstanceLifecycleResultSchema, this.instanceResponseInit({
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify(input),
-    });
+    }));
     const instance = this.projectInstanceNodeId(node, result.instance);
     this.upsertInstanceSnapshot(node, instance);
     return { ...result, instance };
@@ -1545,6 +1551,12 @@ export class ControlPlaneNodeAgentGateway {
         ? { environmentTemplateOrigin: { ...instance.environmentTemplateOrigin, nodeId: node.id } }
         : {}),
     });
+  }
+
+  private instanceResponseInit(init: RequestInit = {}): RequestInit {
+    const headers = new Headers(init.headers);
+    headers.set(INSTANCE_BUILTIN_PROVIDERS_HEADER, INSTANCE_BUILTIN_PROVIDERS_ALL);
+    return { ...init, headers };
   }
 
   private projectNodeResource<T extends { nodeId: string }>(node: Node, resource: T): T {

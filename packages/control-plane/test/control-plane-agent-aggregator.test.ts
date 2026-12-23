@@ -295,6 +295,37 @@ test("Node tunnel preserves AI Session message subscription readiness metadata",
   assert.deepEqual(published[0]?.scope, { nodeId: "node_one", instanceId: "inst_target" });
 });
 
+test("Node tunnel preserves the agent scope on forwarded subscription updates", async () => {
+  const events = new ControlPlaneEventBus();
+  const published: any[] = [];
+  events.on((event) => published.push(event));
+  const router = new NodeTunnelEventRouter({ events, validateInstanceScope: () => true });
+
+  router.handle("node_one", {
+    type: "node-agent.event.forwarded",
+    event: {
+      id: "event_agent_subscription",
+      type: "agent-subscription.updated",
+      createdAt: timestamp,
+      scope: { instanceId: "inst_target", agent: "codex" },
+      payload: {
+        streamId: "ags_instance_codex",
+        revision: 3,
+        state: "not-authenticated",
+        loginPending: false,
+        reloadRequired: false,
+        updatedAt: timestamp,
+      },
+    },
+  });
+  await new Promise((resolve) => setImmediate(resolve));
+
+  assert.equal(published[0]?.type, "agent-subscription.updated");
+  assert.equal(published[0]?.topic, "agent.subscriptions");
+  assert.deepEqual(published[0]?.scope, { nodeId: "node_one", instanceId: "inst_target", agent: "codex" });
+  assert.equal(published[0]?.payload.revision, 3);
+});
+
 test("Node tunnel routes Story changes to the stories invalidation topic without expanding the payload", () => {
   const events = new ControlPlaneEventBus();
   const published: any[] = [];

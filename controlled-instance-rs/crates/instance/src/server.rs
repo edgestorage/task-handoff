@@ -1,3 +1,4 @@
+mod agent_subscription_routes;
 mod attachment_source;
 mod tool_image;
 pub(crate) mod trigger_routes;
@@ -26,12 +27,12 @@ use axum::{
 };
 use controlled_instance_app_runtime::{AppInstallEnvironmentError, AppManagementRequestError};
 use controlled_instance_protocol::{
-    ai_session_transient_subscription_accepts, encode_event, project_ai_session_delta_for_consumer,
-    project_ai_session_history_item_for_consumer, project_ai_session_history_list_for_consumer,
-    project_ai_session_stream_event_payload_for_consumer,
+    ai_session_transient_subscription_accepts, encode_event,
+    normalize_ai_session_builtin_providers, project_ai_session_history_item_for_consumer,
+    project_ai_session_history_list_for_consumer, project_ai_session_stream_event_for_consumer,
     project_ai_sessions_snapshot_for_consumer, AgentRunError, AgentRunMemberInstanceCloseResult,
     AgentRunMemberInstanceCreateResult, AgentRunMemberInstanceStatus, AgentRunResult,
-    AiSessionConsumerProjection, AiSessionConversationAttachment,
+    AiSessionBuiltinProviderSet, AiSessionConsumerProjection, AiSessionConversationAttachment,
     AiSessionMessageSubscriptionReady, AiSessionResourceMentionStatus,
     AiSessionSideChatCreateInput, AiSessionSideChatCreateResult, AiSessionSideChatDeleteResult,
     AiSessionSideChatList, AiSessionTerminalSnapshot, AiSessionTransientSubscription,
@@ -306,6 +307,14 @@ pub fn router(state: AppState) -> Router {
             get(managed_model_catalog).put(update_managed_model_catalog),
         )
         .route("/api/internal/codex-settings", put(update_codex_settings))
+        .route(
+            "/api/internal/codex-builtin-provider",
+            get(get_codex_builtin_provider).put(update_codex_builtin_provider),
+        )
+        .route(
+            "/api/internal/codex-builtin-provider/apply",
+            post(apply_codex_builtin_provider_restart),
+        )
         .route(
             "/api/internal/ai-session-persistence-settings",
             put(update_ai_session_persistence_settings),
@@ -758,6 +767,7 @@ pub fn router(state: AppState) -> Router {
         .merge(repository_routes("/api/apps/sessions/{id}/repository"))
         .merge(runtime_file_routes("/api/ai-sessions/{id}/runtime-files"))
         .merge(runtime_file_routes("/api/apps/sessions/{id}/runtime-files"))
+        .merge(agent_subscription_routes::routes())
         .route_layer(middleware::from_fn_with_state(
             state.clone(),
             auth_middleware,
@@ -2823,18 +2833,21 @@ fn fastify_query_string<'a>(
     }
 }
 
-fn fastify_query_subagents(query: &serde_json::Map<String, Value>) -> bool {
-    matches!(
-        query.get("hierarchy"),
-        Some(Value::String(hierarchy)) if hierarchy == "subagents"
-    )
-}
-
 fn fastify_query_ai_session_consumer(
     query: &serde_json::Map<String, Value>,
 ) -> AiSessionConsumerProjection {
+    fastify_query_ai_session_consumer_for(query, "hierarchy")
+}
+
+fn fastify_query_ai_session_consumer_for(
+    query: &serde_json::Map<String, Value>,
+    hierarchy_key: &str,
+) -> AiSessionConsumerProjection {
     AiSessionConsumerProjection {
-        subagents: fastify_query_subagents(query),
+        subagents: matches!(
+            query.get(hierarchy_key),
+            Some(Value::String(hierarchy)) if hierarchy == "subagents"
+        ),
         next_input_suggestion: matches!(
             query.get("nextInputSuggestion"),
             Some(Value::String(value)) if value == "1"
@@ -2850,6 +2863,9 @@ fn fastify_query_ai_session_consumer(
         side_chats: matches!(
             query.get("sideChats"),
             Some(Value::String(value)) if value == "1"
+        ),
+        builtin_providers: AiSessionBuiltinProviderSet::from_providers(
+            normalize_ai_session_builtin_providers(query.get("builtinProviders")),
         ),
     }
 }
@@ -6595,6 +6611,126 @@ async fn update_codex_settings(
     }
 }
 
+fn codex_builtin_provider_state_json(
+    state: crate::private_model::CodexBuiltinProviderState,
+) -> Value {
+    json!({
+        "enabled": state.enabled,
+        "desiredEnabled": state.desired_enabled,
+        "restartRequired": state.restart_required,
+    })
+}
+
+async fn get_codex_builtin_provider(State(state): State<AppState>) -> Json<ApiEnvelope<Value>> {
+    Json(ApiEnvelope {
+        data: codex_builtin_provider_state_json(
+            state.controlled_models.codex_builtin_provider_state(),
+        ),
+    })
+}
+
+async fn update_codex_builtin_provider(
+    State(state): State<AppState>,
+    payload: Result<JsonValueBody, JsonRejection>,
+) -> Response {
+    let JsonValueBody(value) = match payload {
+        Ok(payload) => payload,
+        Err(error) => {
+            return managed_model_body_error("CODEX_BUILTIN_PROVIDER_INVALID", error)
+        }
+    };
+    let Some(enabled) = value
+        .as_object()
+        .and_then(|object| object.get("enabled"))
+        .and_then(Value::as_bool)
+    else {
+        return api_error(
+            StatusCode::BAD_REQUEST,
+            "CODEX_BUILTIN_PROVIDER_INVALID",
+            "Codex built-in provider settings are invalid.",
+        );
+    };
+    let has_active_shared_process = state.app_runtime.running_shared_codex_app_server();
+    match state
+        .controlled_models
+        .update_codex_builtin_provider_desired(enabled, has_active_shared_process)
+    {
+        Ok(update) => {
+            if let Some(environment_enabled) = update.environment_update {
+                state.update_codex_builtin_provider_private_environment(environment_enabled);
+            }
+            if update.cancel_pending_login {
+                if let Err(error) = state
+                    .agent_subscriptions
+                    .cancel_pending_login_if_any("codex")
+                    .await
+                {
+                    tracing::warn!(%error, "Codex subscription login cancellation failed while disabling the built-in provider");
+                }
+            }
+            Json(ApiEnvelope {
+                data: json!({
+                    "enabled": update.state.enabled,
+                    "desiredEnabled": update.state.desired_enabled,
+                    "restartRequired": update.state.restart_required,
+                    "configUpdated": update.config_updated,
+                }),
+            })
+            .into_response()
+        }
+        Err(error) => managed_model_error(error),
+    }
+}
+
+async fn apply_codex_builtin_provider_restart(State(state): State<AppState>) -> Response {
+    let current = state.controlled_models.codex_builtin_provider_state();
+    if !current.restart_required {
+        return Json(ApiEnvelope {
+            data: json!({
+                "enabled": current.enabled,
+                "desiredEnabled": current.desired_enabled,
+                "restartRequired": current.restart_required,
+                "configUpdated": false,
+            }),
+        })
+        .into_response();
+    }
+    if !state.codex_shared_process_idle() {
+        return api_error(
+            StatusCode::CONFLICT,
+            "CODEX_BUILTIN_PROVIDER_RESTART_BUSY",
+            "Codex shared process still has running sessions. Wait until they are idle before applying the restart.",
+        );
+    }
+    if !state.app_runtime.stop_shared_resource("codex").await {
+        return api_error(
+            StatusCode::CONFLICT,
+            "CODEX_BUILTIN_PROVIDER_RESTART_FAILED",
+            "The Codex shared process did not exit before the restart deadline.",
+        );
+    }
+    match state
+        .controlled_models
+        .apply_codex_builtin_provider_restart()
+    {
+        Ok(update) => {
+            if let Some(environment_enabled) = update.environment_update {
+                state.update_codex_builtin_provider_private_environment(environment_enabled);
+            }
+            Json(ApiEnvelope {
+                data: json!({
+                    "enabled": update.state.enabled,
+                    "desiredEnabled": update.state.desired_enabled,
+                    "restartRequired": update.state.restart_required,
+                    "configUpdated": update.config_updated,
+                }),
+            })
+            .into_response()
+        }
+        Err(error) => managed_model_error(error),
+    }
+}
+
 async fn update_ai_session_persistence_settings(
     State(state): State<AppState>,
     payload: Result<JsonValueBody, JsonRejection>,
@@ -6696,6 +6832,8 @@ async fn update_ai_session_next_input_suggestion_settings(
             serde_json::from_value::<controlled_instance_ai_session::AiSessionModelSelection>(
                 value.clone(),
             )
+            .ok()
+            .and_then(|selection| selection.entity_selection().cloned())
             .expect("validated suggestion model selection"),
         )),
     };
@@ -9502,8 +9640,7 @@ async fn ai_sessions(State(state): State<AppState>, FastifyQuery(query): Fastify
                 "streamId is required with sinceRevision.",
             );
         };
-        let mut delta = state.ai_sessions_delta(stream_id, since_revision);
-        project_ai_session_delta_for_consumer(&mut delta, consumer);
+        let delta = state.ai_sessions_delta(stream_id, since_revision, consumer);
         return Json(ApiEnvelope { data: delta }).into_response();
     }
     let mut state = state.ai_sessions_state();
@@ -11423,6 +11560,14 @@ fn validate_ai_session_next_input_suggestion_settings(body: &Value) -> Result<()
                         path.clone(),
                         &mut issues,
                     );
+                    if selection.contains_key("builtinProvider") {
+                        issues.push(ZodIssue::Custom {
+                            code: "custom",
+                            path: path.clone(),
+                            message: "The Codex built-in provider is unavailable for next input suggestions."
+                                .to_string(),
+                        });
+                    }
                     zod_required_string_field_at(
                         selection,
                         "modelEntityId",
@@ -13507,15 +13652,18 @@ async fn resume_ai_session(
             .and_then(|capability| capability.model_selection.as_ref())
             .cloned()
             .unwrap_or_default();
-        let current_entity_id = detail
-            .item
-            .model_selection
-            .as_ref()
-            .and_then(|selection| selection.get("modelEntityId"))
-            .and_then(Value::as_str);
+        let current_selection = detail.item.model_selection.as_ref().and_then(|value| {
+            serde_json::from_value::<controlled_instance_ai_session::AiSessionModelSelection>(
+                value.clone(),
+            )
+            .ok()
+        });
+        let changes_provider = detail.item.model_selection.is_some()
+            && current_selection
+                .as_ref()
+                .is_none_or(|current| !current.same_provider(selection));
         if !model_selection.select_model_at_resume
-            || (current_entity_id != Some(selection.model_entity_id.as_str())
-                && !model_selection.select_provider_at_resume)
+            || (changes_provider && !model_selection.select_provider_at_resume)
         {
             return api_error(
                 StatusCode::CONFLICT,
@@ -13523,19 +13671,20 @@ async fn resume_ai_session(
                 "Model selection is unavailable while resuming this session.",
             );
         }
-        if !matches!(
-            state.controlled_models.resolve_selection(
-                &detail.item.agent,
-                Some(selection),
-                controlled_instance_ai_session::AiSessionModelSelectionIntent::Target,
-            ),
-            Ok(Some(_))
+        match state.controlled_models.resolve_selection(
+            &detail.item.agent,
+            Some(selection),
+            controlled_instance_ai_session::AiSessionModelSelectionIntent::Target,
         ) {
-            return api_error(
-                StatusCode::CONFLICT,
-                "AI_SESSION_MODEL_SELECTION_UNAVAILABLE",
-                "Model selection is unavailable.",
-            );
+            Ok(Some(_)) => {}
+            Ok(None) => {
+                return api_error(
+                    StatusCode::CONFLICT,
+                    "AI_SESSION_MODEL_SELECTION_UNAVAILABLE",
+                    "Model selection is unavailable.",
+                );
+            }
+            Err(error) => return managed_model_error(error),
         }
     }
     if request.reasoning_effort.is_some()
@@ -15963,11 +16112,11 @@ async fn create_story_automation_ai_session(
 fn ai_session_model_selection_from_agent_run(
     selection: controlled_instance_protocol::AgentRunModelSelection,
 ) -> controlled_instance_ai_session::AiSessionModelSelection {
-    controlled_instance_ai_session::AiSessionModelSelection {
-        model_entity_id: selection.model_entity_id,
-        model_name: selection.model_name,
-        model_upstream_name: selection.model_upstream_name,
-    }
+    controlled_instance_ai_session::AiSessionModelSelection::entity(
+        selection.model_entity_id,
+        selection.model_name,
+        selection.model_upstream_name,
+    )
 }
 
 async fn create_agent_run_member(
@@ -16459,13 +16608,7 @@ async fn events(
     let expects_transient = fastify_query_string(&query, "aiSessionTransient") == Some("1");
     let includes_authority_snapshot =
         fastify_query_string(&query, "aiSessionAuthoritySnapshot") == Some("1");
-    let consumer = AiSessionConsumerProjection {
-        subagents: fastify_query_string(&query, "aiSessionHierarchy") == Some("subagents"),
-        next_input_suggestion: fastify_query_string(&query, "nextInputSuggestion") == Some("1"),
-        resource_mentions: fastify_query_string(&query, "resourceMentions") == Some("1"),
-        browser_target_mentions: fastify_query_string(&query, "browserTargetMentions") == Some("1"),
-        side_chats: fastify_query_string(&query, "sideChats") == Some("1"),
-    };
+    let consumer = fastify_query_ai_session_consumer_for(&query, "aiSessionHierarchy");
     websocket_upgrade_with_client_subprotocol(websocket, &headers).on_upgrade(move |socket| {
         handle_events_socket(
             socket,
@@ -16684,6 +16827,7 @@ async fn handle_events_socket(
                                 ) {
                                     last_replayed_seq = last_replayed_seq.max(event.seq);
                                     let projected = project_ai_session_event_for_consumer(
+                                        &state,
                                         &event,
                                         subscription.consumer,
                                     );
@@ -16717,6 +16861,7 @@ async fn handle_events_socket(
                                 ) {
                                     last_replayed_seq = last_replayed_seq.max(event.seq);
                                     let projected = project_ai_session_event_for_consumer(
+                                        &state,
                                         &event,
                                         subscription.consumer,
                                     );
@@ -16760,6 +16905,7 @@ async fn handle_events_socket(
                             ) =>
                     {
                         let projected = project_ai_session_event_for_consumer(
+                            &state,
                             &event,
                             subscription.consumer,
                         );
@@ -16892,6 +17038,9 @@ fn parse_subscription(message: &str) -> Option<ClientSubscription> {
                 Some(Value::Bool(enabled)) => *enabled,
                 Some(_) => return None,
             },
+            builtin_providers: AiSessionBuiltinProviderSet::from_providers(
+                normalize_ai_session_builtin_providers(hierarchy.get("builtinProviders")),
+            ),
         },
         Some(_) => return None,
     };
@@ -16985,15 +17134,26 @@ fn js_wire_string(value: &Value) -> String {
 }
 
 fn project_ai_session_event_for_consumer(
+    state: &AppState,
     event: &controlled_instance_protocol::EventEnvelope<Value>,
     consumer: AiSessionConsumerProjection,
 ) -> controlled_instance_protocol::EventEnvelope<Value> {
+    let authority_snapshot = if event.r#type == "ai-session.patch" {
+        event.payload["meta"]["revision"]
+            .as_u64()
+            .and_then(|revision| state.ai_session_snapshot_at_revision(revision))
+    } else {
+        None
+    };
     let mut projected = event.clone();
-    project_ai_session_stream_event_payload_for_consumer(
+    let payload = project_ai_session_stream_event_for_consumer(
         &event.r#type,
-        &mut projected.payload,
+        event.payload.clone(),
         consumer,
+        authority_snapshot.as_ref().map(|snapshot| snapshot),
     );
+    projected.r#type = payload.event_type;
+    projected.payload = payload.payload;
     projected
 }
 
@@ -17317,6 +17477,8 @@ async fn auth_middleware(State(state): State<AppState>, request: Request, next: 
         "/api/internal/model-environment" => Some("MANAGED_MODEL_ENVIRONMENT_FORBIDDEN"),
         "/api/internal/model-catalog" => Some("MANAGED_MODEL_CATALOG_FORBIDDEN"),
         "/api/internal/codex-settings" => Some("CODEX_SETTINGS_FORBIDDEN"),
+        "/api/internal/codex-builtin-provider"
+        | "/api/internal/codex-builtin-provider/apply" => Some("CODEX_BUILTIN_PROVIDER_FORBIDDEN"),
         "/api/internal/ai-session-persistence-settings" => {
             Some("AI_SESSION_PERSISTENCE_SETTINGS_FORBIDDEN")
         }
@@ -17527,6 +17689,9 @@ mod tests {
     }
     mod app_bootstrap_parity {
         include!("server/app_bootstrap_parity.rs");
+    }
+    mod agent_subscription_http_parity {
+        include!("server/agent_subscription_http_parity.rs");
     }
 
     use super::*;
@@ -18799,6 +18964,7 @@ mod tests {
                 reasoning_effort: None,
                 hierarchy: None,
                 mentions: None,
+                subscription: None,
             }
         }
 
@@ -18945,6 +19111,7 @@ mod tests {
                 reasoning_effort: None,
                 hierarchy: None,
                 mentions: None,
+                subscription: None,
             }
         }
 
@@ -19007,6 +19174,7 @@ mod tests {
                 reasoning_effort: None,
                 hierarchy: None,
                 mentions: None,
+                subscription: None,
             }
         }
 
@@ -19045,6 +19213,7 @@ mod tests {
                 reasoning_effort: None,
                 hierarchy: None,
                 mentions: None,
+                subscription: None,
             }
         }
 
@@ -23886,6 +24055,124 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn codex_builtin_provider_routes_require_token_and_apply_immediately_when_idle() {
+        let (state, root) = test_state();
+        let app = router(state);
+        let unauthorized = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("PUT")
+                    .uri("/api/internal/codex-builtin-provider")
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(r#"{"enabled":true}"#))
+                    .expect("request"),
+            )
+            .await
+            .expect("built-in provider");
+        assert_eq!(unauthorized.status(), StatusCode::FORBIDDEN);
+        assert_eq!(
+            body_json(unauthorized).await["error"]["code"],
+            "CODEX_BUILTIN_PROVIDER_FORBIDDEN"
+        );
+
+        let initial = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/api/internal/codex-builtin-provider")
+                    .header(header::AUTHORIZATION, "Bearer test-registration-token")
+                    .body(Body::empty())
+                    .expect("request"),
+            )
+            .await
+            .expect("built-in provider");
+        assert_eq!(initial.status(), StatusCode::OK);
+        let initial = body_json(initial).await;
+        assert_eq!(initial["data"]["enabled"], false);
+        assert_eq!(initial["data"]["desiredEnabled"], false);
+        assert_eq!(initial["data"]["restartRequired"], false);
+
+        let invalid = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("PUT")
+                    .uri("/api/internal/codex-builtin-provider")
+                    .header(header::AUTHORIZATION, "Bearer test-registration-token")
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(r#"{"enabled":"yes"}"#))
+                    .expect("request"),
+            )
+            .await
+            .expect("built-in provider");
+        assert_eq!(invalid.status(), StatusCode::BAD_REQUEST);
+        assert_eq!(
+            body_json(invalid).await["error"]["code"],
+            "CODEX_BUILTIN_PROVIDER_INVALID"
+        );
+
+        let enabled = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("PUT")
+                    .uri("/api/internal/codex-builtin-provider")
+                    .header(header::AUTHORIZATION, "Bearer test-registration-token")
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(r#"{"enabled":true}"#))
+                    .expect("request"),
+            )
+            .await
+            .expect("built-in provider");
+        assert_eq!(enabled.status(), StatusCode::OK);
+        let enabled = body_json(enabled).await;
+        assert_eq!(enabled["data"]["enabled"], true);
+        assert_eq!(enabled["data"]["desiredEnabled"], true);
+        assert_eq!(enabled["data"]["restartRequired"], false);
+        assert_eq!(enabled["data"]["configUpdated"], true);
+        let config: toml::Value = toml::from_str(
+            &std::fs::read_to_string(root.path().join("home/.codex/config.toml"))
+                .expect("codex config"),
+        )
+        .expect("toml");
+        assert_eq!(config["model_provider"].as_str(), Some("openai"));
+
+        let disabled = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("PUT")
+                    .uri("/api/internal/codex-builtin-provider")
+                    .header(header::AUTHORIZATION, "Bearer test-registration-token")
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(r#"{"enabled":false}"#))
+                    .expect("request"),
+            )
+            .await
+            .expect("built-in provider");
+        assert_eq!(disabled.status(), StatusCode::OK);
+        let disabled = body_json(disabled).await;
+        assert_eq!(disabled["data"]["enabled"], false);
+        assert_eq!(disabled["data"]["desiredEnabled"], false);
+        assert_eq!(disabled["data"]["restartRequired"], false);
+
+        let applied = app
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/internal/codex-builtin-provider/apply")
+                    .header(header::AUTHORIZATION, "Bearer test-registration-token")
+                    .body(Body::empty())
+                    .expect("request"),
+            )
+            .await
+            .expect("built-in provider");
+        assert_eq!(applied.status(), StatusCode::OK);
+        assert_eq!(body_json(applied).await["data"]["enabled"], false);
+    }
+
+    #[tokio::test]
     async fn config_sync_import_reapplies_the_managed_model_configuration() {
         let (state, root) = test_state();
         let app = router(state);
@@ -24199,6 +24486,7 @@ mod tests {
                 resource_mentions: false,
                 browser_target_mentions: false,
                 side_chats: false,
+                builtin_providers: Default::default(),
             },
         );
         assert_eq!(
@@ -28910,6 +29198,38 @@ mod tests {
         let default = parse_subscription(r#"{"type":"subscribe","topics":["ai.sessions"]}"#)
             .expect("default subscription");
         assert!(!default.consumer.subagents);
+    }
+
+    #[test]
+    fn event_subscriptions_normalize_builtin_provider_opt_in_independently() {
+        let opted_in = parse_subscription(
+            r#"{"type":"subscribe","aiSessionHierarchy":{"subagents":true,"builtinProviders":"openai,unknown,openai"}}"#,
+        )
+        .expect("built-in opt-in subscription");
+        assert!(opted_in.consumer.subagents);
+        assert!(opted_in
+            .consumer
+            .builtin_providers
+            .contains(controlled_instance_protocol::AiSessionBuiltinProvider::OpenAi));
+
+        let malformed = parse_subscription(
+            r#"{"type":"subscribe","aiSessionHierarchy":{"subagents":true,"builtinProviders":{"openai":true}}}"#,
+        )
+        .expect("malformed built-in opt-in closes only that source");
+        assert!(malformed.consumer.subagents);
+        assert!(!malformed
+            .consumer
+            .builtin_providers
+            .contains(controlled_instance_protocol::AiSessionBuiltinProvider::OpenAi));
+
+        let legacy =
+            parse_subscription(r#"{"type":"subscribe","aiSessionHierarchy":{"subagents":true}}"#)
+                .expect("legacy subscription");
+        assert!(legacy.consumer.subagents);
+        assert!(!legacy
+            .consumer
+            .builtin_providers
+            .contains(controlled_instance_protocol::AiSessionBuiltinProvider::OpenAi));
     }
 
     #[test]

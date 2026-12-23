@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { COMPACT_EVENT_ENVELOPE_VERSION, normalizeEventEnvelope } from "@task-handoff/protocol/events";
+import { AgentSubscriptionEventFrameSchema } from "@task-handoff/protocol/agent-subscription";
 import { acceptsResourceMetricInstance, ControlPlaneEventBus } from "../src/control-plane/events/bus.ts";
 
 function socket() {
@@ -91,6 +93,53 @@ test("event bus combines topic and optional instance subscription filters", () =
   events.publish("instance.updated", {}, { topic: "instances", scope: { instanceId: "b" } });
   events.publish("project.updated", {}, { topic: "projects" });
   assert.deepEqual(client.sent.map((event) => event.scope.instanceId), ["a"]);
+});
+
+test("agent subscription updates stay within the subscribed instance and preserve the agent scope", () => {
+  const events = new ControlPlaneEventBus();
+  const subscribed = socket();
+  const browser = socket();
+  const otherTopic = socket();
+  const otherInstance = socket();
+  const authorization = {
+    userId: "user",
+    authorizationRevision: 1,
+    permissionIds: ["instances:read"],
+    allowedInstanceIds: new Set(["instance_a"]),
+  };
+  events.connect(subscribed.value, { authorization });
+  events.connect(browser.value, { authorization });
+  browser.listeners.message(JSON.stringify({ type: "subscribe", topics: ["*"], eventEnvelopeVersion: COMPACT_EVENT_ENVELOPE_VERSION }));
+  events.connect(otherTopic.value, { authorization });
+  events.connect(otherInstance.value, {
+    authorization: { ...authorization, allowedInstanceIds: new Set(["instance_b"]) },
+  });
+  subscribed.listeners.message(JSON.stringify({ type: "subscribe", topics: ["agent.subscriptions"], instanceIds: ["instance_a"] }));
+  otherTopic.listeners.message(JSON.stringify({ type: "subscribe", topics: ["instances"], instanceIds: ["instance_a"] }));
+  otherInstance.listeners.message(JSON.stringify({ type: "subscribe", topics: ["agent.subscriptions"], instanceIds: ["instance_b"] }));
+
+  const payload = {
+    streamId: "ags_instance_codex",
+    revision: 1,
+    state: "authenticated",
+    loginPending: false,
+    reloadRequired: false,
+    updatedAt: "2026-12-22T00:00:00.000Z",
+  };
+  events.publish("agent-subscription.updated", payload, {
+    scope: { nodeId: "node_a", instanceId: "instance_a", agent: "codex" },
+  });
+
+  assert.equal(subscribed.sent.length, 1);
+  assert.equal(subscribed.sent[0].topic, "agent.subscriptions");
+  assert.deepEqual(subscribed.sent[0].scope, { nodeId: "node_a", instanceId: "instance_a", agent: "codex" });
+  assert.deepEqual(subscribed.sent[0].payload, payload);
+  assert.equal(browser.sent[0].v, COMPACT_EVENT_ENVELOPE_VERSION);
+  const update = AgentSubscriptionEventFrameSchema.parse(normalizeEventEnvelope(browser.sent[0]));
+  assert.deepEqual(update.scope, { instanceId: "instance_a", agent: "codex" });
+  assert.deepEqual(update.payload, payload);
+  assert.deepEqual(otherTopic.sent, []);
+  assert.deepEqual(otherInstance.sent, []);
 });
 
 test("thctl approval notices reach only interactive subscribers in the instance scope", () => {

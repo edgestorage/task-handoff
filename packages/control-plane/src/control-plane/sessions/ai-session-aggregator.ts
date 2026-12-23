@@ -29,7 +29,7 @@ type AiSessionEvent =
   | { type: typeof AiSessionEventType.Snapshot; payload: AiSessionSnapshotEvent }
   | { type: typeof AiSessionEventType.Patch; payload: AiSessionPatchEvent }
   | { type: typeof AiSessionEventType.Removed; payload: AiSessionRemovedEvent };
-type AiSessionHistoryEntry = AiSessionEvent & { createdAtMs: number };
+type AiSessionHistoryEntry = AiSessionEvent & { snapshot: AiSessionsSnapshot; createdAtMs: number };
 type RecoveryRecord = { promise: Promise<void>; streamId: string; highWater: number };
 type BootstrapEntry = {
   instanceId: string;
@@ -56,7 +56,7 @@ export class ControlPlaneAiSessionAggregator {
   private readonly logger?: Logger;
   private readonly recoverDelta?: (instanceId: string, streamId: string, sinceRevision: number) => Promise<AiSessionDeltaResponse>;
   private readonly recoverSnapshot?: (instanceId: string) => Promise<AiSessionsState>;
-  private readonly onRecoveredEvent?: (event: AiSessionEvent) => void;
+  private readonly onRecoveredEvent?: (event: AiSessionEvent, snapshot?: AiSessionsSnapshot) => void;
   private recoveryCount = 0;
   private readonly counters = { streamResets: 0, gaps: 0, deltaRecoveries: 0, snapshotRecoveries: 0, recoveryFailures: 0 };
 
@@ -137,6 +137,12 @@ export class ControlPlaneAiSessionAggregator {
 
   snapshotForInstance(instanceId: string) {
     return this.snapshots.get(instanceId)?.snapshot;
+  }
+
+  authoritySnapshotsByRevision(instanceId: string) {
+    return new Map(
+      (this.history.get(instanceId) ?? []).map((entry) => [entry.payload.meta.revision, entry.snapshot]),
+    );
   }
 
   applyPatch(payload: AiSessionPatchEvent) {
@@ -223,7 +229,7 @@ export class ControlPlaneAiSessionAggregator {
     }
     const projection = result.projection;
     this.snapshots.set(meta.instanceId, projection);
-    this.rememberEvent(meta.instanceId, event);
+    this.rememberEvent(meta.instanceId, event, projection.snapshot);
     const update = { instanceId: meta.instanceId, streamId: projection.streamId, aiSessions: projection.snapshot, revision: projection.revision, lastEventAt: projection.lastEventAt };
     for (const listener of this.listeners) {
       try {
@@ -270,7 +276,7 @@ export class ControlPlaneAiSessionAggregator {
       // A refreshed HTTP snapshot shares the global projection with WebSocket
       // consumers. If it advances the revision, publish the same authoritative
       // transition so another browser cannot miss the later duplicate WS event.
-      if (this.apply(event)) this.onRecoveredEvent?.(event);
+      if (this.apply(event)) this.onRecoveredEvent?.(event, this.snapshots.get(entry.instanceId)?.snapshot);
     }
   }
 
@@ -295,7 +301,7 @@ export class ControlPlaneAiSessionAggregator {
         snapshot: state.snapshot,
       },
     };
-    if (this.apply(event)) this.onRecoveredEvent?.(event);
+    if (this.apply(event)) this.onRecoveredEvent?.(event, this.snapshots.get(instanceId)?.snapshot);
   }
 
   private recoverStream(instanceId: string, streamId: string, highWater: number) {
@@ -325,7 +331,7 @@ export class ControlPlaneAiSessionAggregator {
           const state = await this.recoverSnapshot!(instanceId);
           if (this.advertisedStreams.get(instanceId)?.streamId !== state.streamId) continue;
           const event: AiSessionEvent = { type: AiSessionEventType.Snapshot, payload: { meta: { streamId: state.streamId, instanceId, revision: state.revision, traceId: `ais_recovery_${Date.now().toString(36)}`, generatedAt: state.lastEventAt, reason: "startup" }, snapshot: state.snapshot } };
-          if (this.apply(event, true)) this.onRecoveredEvent?.(event);
+          if (this.apply(event, true)) this.onRecoveredEvent?.(event, this.snapshots.get(instanceId)?.snapshot);
           this.counters.snapshotRecoveries += 1;
           this.logger?.info?.({ instanceId, streamId: state.streamId, revision: state.revision, recoveryNumber, outcome: "snapshot" }, "ai-session.aggregator.recovery.snapshot");
         } else if (current.revision < Math.max(descriptor.latestRevision, record.highWater)) {
@@ -335,11 +341,11 @@ export class ControlPlaneAiSessionAggregator {
             const state = await this.recoverSnapshot!(instanceId);
             if (this.advertisedStreams.get(instanceId)?.streamId !== state.streamId) continue;
             const event: AiSessionEvent = { type: AiSessionEventType.Snapshot, payload: { meta: { streamId: state.streamId, instanceId, revision: state.revision, traceId: `ais_recovery_${Date.now().toString(36)}`, generatedAt: state.lastEventAt, reason: "startup" }, snapshot: state.snapshot } };
-            if (this.apply(event, true)) this.onRecoveredEvent?.(event);
+            if (this.apply(event, true)) this.onRecoveredEvent?.(event, this.snapshots.get(instanceId)?.snapshot);
             this.counters.snapshotRecoveries += 1;
             this.logger?.info?.({ instanceId, streamId: state.streamId, revision: state.revision, recoveryNumber, outcome: "snapshot-fallback" }, "ai-session.aggregator.recovery.snapshot");
           } else {
-            for (const event of delta.events) if (this.apply(event, true)) this.onRecoveredEvent?.(event);
+            for (const event of delta.events) if (this.apply(event, true)) this.onRecoveredEvent?.(event, this.snapshots.get(instanceId)?.snapshot);
             this.counters.deltaRecoveries += 1;
             record.highWater = Math.max(record.highWater, delta.latestRevision);
             this.logger?.info?.({ instanceId, streamId: delta.streamId, sinceRevision: delta.sinceRevision, latestRevision: delta.latestRevision, eventCount: delta.events.length, recoveryNumber, outcome: "delta" }, "ai-session.aggregator.recovery.delta");
@@ -357,10 +363,10 @@ export class ControlPlaneAiSessionAggregator {
     return record.promise;
   }
 
-  private rememberEvent(instanceId: string, event: AiSessionEvent) {
+  private rememberEvent(instanceId: string, event: AiSessionEvent, snapshot: AiSessionsSnapshot) {
     const current = this.history.get(instanceId) ?? [];
     const events = current.length && current[0].payload.meta.streamId !== event.payload.meta.streamId ? [] : current;
-    events.push({ ...event, createdAtMs: Date.now() });
+    events.push({ ...event, snapshot, createdAtMs: Date.now() });
     this.history.set(instanceId, events);
     this.pruneHistory(instanceId);
   }

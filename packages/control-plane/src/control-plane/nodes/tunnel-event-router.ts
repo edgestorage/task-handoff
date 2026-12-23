@@ -29,6 +29,7 @@ import {
   AiSessionTimelineItemEventSchema,
   normalizeAiSessionMessageDeltaEvent,
   normalizeAiSessionTimelineItemDeltaEvent,
+  type AiSessionConsumerProjectionContext,
 } from "@task-handoff/protocol/ai-sessions";
 import {
   AppSessionEventType,
@@ -85,6 +86,7 @@ type TunnelEventRouterOptions = {
   events?: ControlPlaneEventBus;
   onStreamsHello?: (instanceId: string, hello: SessionStreamsHello) => void | Promise<void>;
   onSessionEvent?: (event: EventEnvelope) => boolean;
+  onSessionEventProjection?: (event: EventEnvelope) => AiSessionConsumerProjectionContext | undefined;
   onInstanceAppInventory?: (nodeId: string, inventory: InstanceAppInventorySnapshot) => boolean | Promise<boolean>;
   onInstanceLifecycle?: (nodeId: string, lifecycle: InstanceLifecycleSnapshot) => boolean | Promise<boolean>;
   onInstanceHeartbeat?: (nodeId: string, heartbeat: InstanceLifecycleHeartbeat) => boolean | Promise<boolean>;
@@ -267,10 +269,12 @@ export class NodeTunnelEventRouter {
           this.options.logger?.warn?.({ ...diagnostic, reason: "aggregator-rejected" }, "session-event.transport.rejected");
           return;
         }
+        const sessionProjection = this.options.onSessionEventProjection?.(envelope);
         this.options.events?.publish(eventType, sessionEvent.payload, {
           topic: envelope.topic,
           scope: eventScope,
           sourceEvent: { id: envelope.id, createdAt: envelope.createdAt, replay: envelope.replay, messagePosition: eventType === AiSessionEventType.MessageDelta ? normalizeEventEnvelope(event)?.messagePosition : undefined },
+          ...(sessionProjection ? { aiSessionProjection: sessionProjection } : {}),
         });
       }, diagnostic);
       return true;

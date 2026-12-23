@@ -37,6 +37,7 @@ function createApp(overrides = {}) {
       updatedAt: at,
       instances: Object.values(snapshots).filter((entry) => !options.instanceId || entry.instanceId === options.instanceId),
     }),
+    authoritySnapshotsByRevision: () => new Map(),
     delta: async (input) => {
       calls.push({ name: "delta", ...input });
       if (overrides.delta) return overrides.delta(input);

@@ -1,3 +1,4 @@
+use crate::agent_subscription::AgentSubscriptionAdapter;
 use crate::codex_app_server::CodexSubAgentTracker;
 use crate::references::resolve_references;
 use crate::resource_mentions::build_resource_dispatch_context_with_browser;
@@ -20,8 +21,9 @@ use controlled_instance_protocol::{
     AiSessionTimelineItem, AiSessionTurnTimeline, AppSession, EmbeddedBrowserPage,
     BROWSER_AGENT_TOOL_NAMES,
 };
+pub use controlled_instance_protocol::{AiSessionBuiltinProvider, AI_SESSION_BUILTIN_PROVIDERS};
 use futures_util::FutureExt;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 use std::{
@@ -162,21 +164,260 @@ pub enum AiSessionSendMode {
     Immediate,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AiSessionModelSelectionSource {
+    Entity,
+    Builtin,
+}
+
+impl AiSessionModelSelectionSource {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Entity => "entity",
+            Self::Builtin => "builtin",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
-pub struct AiSessionModelSelection {
+pub struct AiSessionEntityModelSelection {
     pub model_entity_id: String,
-    #[serde(default)]
     pub model_name: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub model_upstream_name: Option<String>,
 }
 
-impl AiSessionModelSelection {
+impl AiSessionEntityModelSelection {
     pub fn upstream_name(&self) -> &str {
         self.model_upstream_name
             .as_deref()
             .unwrap_or(self.model_name.as_str())
+    }
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct AiSessionBuiltinModelSelection {
+    pub builtin_provider: AiSessionBuiltinProvider,
+    pub model_name: String,
+    pub model_upstream_name: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AiSessionModelSelection {
+    Entity(AiSessionEntityModelSelection),
+    Builtin(AiSessionBuiltinModelSelection),
+}
+
+impl From<AiSessionEntityModelSelection> for AiSessionModelSelection {
+    fn from(selection: AiSessionEntityModelSelection) -> Self {
+        Self::Entity(selection)
+    }
+}
+
+impl From<AiSessionBuiltinModelSelection> for AiSessionModelSelection {
+    fn from(selection: AiSessionBuiltinModelSelection) -> Self {
+        Self::Builtin(selection)
+    }
+}
+
+fn selection_text(object: &Map<String, Value>, key: &str, maximum: usize) -> Option<String> {
+    let value = object.get(key)?.as_str()?.trim();
+    if value.is_empty() || value.chars().count() > maximum {
+        return None;
+    }
+    Some(value.to_string())
+}
+
+impl AiSessionModelSelection {
+    pub fn entity(
+        model_entity_id: impl Into<String>,
+        model_name: impl Into<String>,
+        model_upstream_name: Option<String>,
+    ) -> Self {
+        Self::Entity(AiSessionEntityModelSelection {
+            model_entity_id: model_entity_id.into(),
+            model_name: model_name.into(),
+            model_upstream_name,
+        })
+    }
+
+    pub fn builtin(model_name: impl Into<String>, model_upstream_name: impl Into<String>) -> Self {
+        Self::Builtin(AiSessionBuiltinModelSelection {
+            builtin_provider: AiSessionBuiltinProvider::OpenAi,
+            model_name: model_name.into(),
+            model_upstream_name: model_upstream_name.into(),
+        })
+    }
+
+    pub fn is_entity(&self) -> bool {
+        matches!(self, Self::Entity(_))
+    }
+
+    pub fn is_builtin(&self) -> bool {
+        matches!(self, Self::Builtin(_))
+    }
+
+    pub fn entity_selection(&self) -> Option<&AiSessionEntityModelSelection> {
+        match self {
+            Self::Entity(selection) => Some(selection),
+            Self::Builtin(_) => None,
+        }
+    }
+
+    pub fn builtin_selection(&self) -> Option<&AiSessionBuiltinModelSelection> {
+        match self {
+            Self::Builtin(selection) => Some(selection),
+            Self::Entity(_) => None,
+        }
+    }
+
+    pub fn entity_id(&self) -> Option<&str> {
+        self.entity_selection()
+            .map(|selection| selection.model_entity_id.as_str())
+    }
+
+    pub fn display_name(&self) -> &str {
+        match self {
+            Self::Entity(selection) => selection.model_name.as_str(),
+            Self::Builtin(selection) => selection.model_name.as_str(),
+        }
+    }
+
+    pub fn upstream_name(&self) -> &str {
+        match self {
+            Self::Entity(selection) => selection.upstream_name(),
+            Self::Builtin(selection) => selection.model_upstream_name.as_str(),
+        }
+    }
+
+    pub fn source(&self) -> AiSessionModelSelectionSource {
+        match self {
+            Self::Entity(_) => AiSessionModelSelectionSource::Entity,
+            Self::Builtin(_) => AiSessionModelSelectionSource::Builtin,
+        }
+    }
+
+    pub fn provider_identity(&self) -> String {
+        match self {
+            Self::Entity(selection) => format!("entity:{}", selection.model_entity_id),
+            Self::Builtin(selection) => format!("builtin:{}", selection.builtin_provider.as_str()),
+        }
+    }
+
+    pub fn identity(&self) -> String {
+        match self {
+            Self::Entity(selection) => format!(
+                "entity:{}:{}",
+                selection.model_entity_id,
+                selection.upstream_name()
+            ),
+            Self::Builtin(selection) => format!(
+                "builtin:{}:{}",
+                selection.builtin_provider.as_str(),
+                selection.model_upstream_name
+            ),
+        }
+    }
+
+    pub fn same_provider(&self, other: &Self) -> bool {
+        self.provider_identity() == other.provider_identity()
+    }
+
+    pub fn same_selection(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Entity(left), Self::Entity(right)) => {
+                left.model_entity_id == right.model_entity_id
+                    && match (
+                        left.model_upstream_name.as_deref(),
+                        right.model_upstream_name.as_deref(),
+                    ) {
+                        (Some(left), Some(right)) => left == right,
+                        _ => {
+                            left.upstream_name() == right.upstream_name()
+                                || left.model_name == right.model_name
+                        }
+                    }
+            }
+            (Self::Builtin(left), Self::Builtin(right)) => {
+                left.builtin_provider == right.builtin_provider
+                    && left.model_upstream_name == right.model_upstream_name
+            }
+            _ => false,
+        }
+    }
+
+    pub fn is_allowed_for_agent(&self, agent: &str) -> bool {
+        match self {
+            Self::Entity(_) => true,
+            Self::Builtin(selection) => {
+                agent == "codex" && selection.builtin_provider == AiSessionBuiltinProvider::OpenAi
+            }
+        }
+    }
+
+    fn from_value(value: &Value) -> Option<Self> {
+        let object = value.as_object()?;
+        let has_entity = object.contains_key("modelEntityId");
+        let has_builtin = object.contains_key("builtinProvider");
+        match (has_entity, has_builtin) {
+            (true, true) | (false, false) => return None,
+            (true, false) => {
+                let model_entity_id = selection_text(object, "modelEntityId", 120)?;
+                let model_name = selection_text(object, "modelName", 240)?;
+                let model_upstream_name = match object.get("modelUpstreamName") {
+                    None => None,
+                    Some(Value::String(value)) => {
+                        let value = value.trim();
+                        if value.is_empty() || value.chars().count() > 240 {
+                            return None;
+                        }
+                        Some(value.to_string())
+                    }
+                    Some(_) => return None,
+                };
+                Some(Self::Entity(AiSessionEntityModelSelection {
+                    model_entity_id,
+                    model_name,
+                    model_upstream_name,
+                }))
+            }
+            (false, true) => {
+                let provider =
+                    AiSessionBuiltinProvider::parse(object.get("builtinProvider")?.as_str()?)?;
+                let model_name = selection_text(object, "modelName", 240)?;
+                let model_upstream_name = selection_text(object, "modelUpstreamName", 240)?;
+                Some(Self::Builtin(AiSessionBuiltinModelSelection {
+                    builtin_provider: provider,
+                    model_name,
+                    model_upstream_name,
+                }))
+            }
+        }
+    }
+}
+
+impl Serialize for AiSessionModelSelection {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: Serializer,
+    {
+        match self {
+            Self::Entity(selection) => selection.serialize(serializer),
+            Self::Builtin(selection) => selection.serialize(serializer),
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for AiSessionModelSelection {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        let value = Value::deserialize(deserializer)?;
+        Self::from_value(&value)
+            .ok_or_else(|| serde::de::Error::custom("AI session model selection is invalid."))
     }
 }
 
@@ -702,6 +943,10 @@ pub trait AiSessionControlProvider: Send + Sync {
     fn agent(&self) -> &str;
 
     fn capability(&self) -> AiSessionProviderCapability;
+
+    fn subscription_adapter(&self) -> Option<Arc<dyn AgentSubscriptionAdapter>> {
+        None
+    }
 
     /// The adapter owns the provenance of its accepted message. OpenCode
     /// acknowledgements share its realtime stream; Codex uses control priority.
@@ -1454,6 +1699,43 @@ impl AiSessionController {
         capabilities
     }
 
+    pub fn subscription_adapter(&self, agent: &str) -> Option<Arc<dyn AgentSubscriptionAdapter>> {
+        self.providers
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .get(agent)
+            .and_then(|provider| provider.subscription_adapter())
+    }
+
+    pub fn require_subscription_adapter(
+        &self,
+        agent: &str,
+    ) -> Result<Arc<dyn AgentSubscriptionAdapter>, ProviderError> {
+        self.subscription_adapter(agent).ok_or_else(|| {
+            ProviderError::new(
+                "AGENT_SUBSCRIPTION_UNSUPPORTED",
+                format!("{agent} does not support native subscription operations."),
+                400,
+            )
+        })
+    }
+
+    pub async fn dispose_subscription_adapters(&self) {
+        let adapters = {
+            let providers = self
+                .providers
+                .read()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            providers
+                .values()
+                .filter_map(|provider| provider.subscription_adapter())
+                .collect::<Vec<_>>()
+        };
+        for adapter in adapters {
+            adapter.dispose().await;
+        }
+    }
+
     fn session_actions_for(&self, session: &AiSession, status: Option<&str>) -> Value {
         self.provider(&session.agent)
             .map(|provider| provider.session_actions_for(session, status))
@@ -1533,6 +1815,19 @@ impl AiSessionController {
                 "AI_SESSION_RUNTIME_PATH_INVALID",
                 "AI session cwd must be a runtime-path.",
                 400,
+            ));
+        }
+        if input
+            .model_selection
+            .as_ref()
+            .is_some_and(|selection| !selection.is_allowed_for_agent(&input.agent))
+        {
+            return Err(ProviderError::conflict(
+                "AI_SESSION_MODEL_SELECTION_UNSUPPORTED",
+                format!(
+                    "{} does not support the selected built-in model provider.",
+                    input.agent
+                ),
             ));
         }
         if options.agent_tools.is_none() {
@@ -2031,6 +2326,18 @@ impl AiSessionController {
         model_selection_intent: AiSessionModelSelectionIntent,
         reasoning_effort: Option<String>,
     ) -> Result<AiSessionResumeResult, ProviderError> {
+        if model_selection
+            .as_ref()
+            .is_some_and(|selection| !selection.is_allowed_for_agent(&item.agent))
+        {
+            return Err(ProviderError::conflict(
+                "AI_SESSION_MODEL_SELECTION_UNSUPPORTED",
+                format!(
+                    "{} does not support the selected built-in model provider.",
+                    item.agent
+                ),
+            ));
+        }
         let model_selection = match model_selection.as_ref() {
             Some(selection) => {
                 self.resolve_model_selection(&item.agent, Some(selection), model_selection_intent)?
@@ -2603,6 +2910,15 @@ impl AiSessionController {
                 "Only Direct AI Sessions support model switching.",
             ));
         }
+        if !selection.is_allowed_for_agent(&session.agent) {
+            return Err(ProviderError::conflict(
+                "AI_SESSION_MODEL_SELECTION_UNSUPPORTED",
+                format!(
+                    "{} does not support the selected built-in model provider.",
+                    session.agent
+                ),
+            ));
+        }
         if is_session_busy(&session) {
             return Err(ProviderError::conflict(
                 "AI_SESSION_MODEL_SELECTION_CONFLICT",
@@ -2613,7 +2929,10 @@ impl AiSessionController {
             .model_selection
             .clone()
             .and_then(|value| serde_json::from_value::<AiSessionModelSelection>(value).ok());
-        if current.as_ref() == Some(&selection) {
+        if current
+            .as_ref()
+            .is_some_and(|current| current.same_selection(&selection))
+        {
             return Ok(());
         }
         let _ = self.provider(&session.agent)?;
@@ -2621,7 +2940,7 @@ impl AiSessionController {
         let result = async {
             let changes_provider = current
                 .as_ref()
-                .is_none_or(|current| current.model_entity_id != selection.model_entity_id);
+                .is_none_or(|current| !current.same_provider(&selection));
             if changes_provider
                 && session.agent == "codex"
                 && has_active_codex_descendants(&session, &self.runtime.list())
@@ -5310,6 +5629,111 @@ mod tests {
         AiSessionQueue, AiSessionTimelineItem,
     };
 
+    #[test]
+    fn model_selection_sources_have_distinct_stable_identities_and_matching_rules() {
+        let entity = AiSessionModelSelection::entity(
+            "mdl_1",
+            "shared-model",
+            Some("shared-upstream".to_string()),
+        );
+        let builtin = AiSessionModelSelection::builtin("shared-model", "shared-upstream");
+
+        assert_eq!(entity.source(), AiSessionModelSelectionSource::Entity);
+        assert_eq!(builtin.source(), AiSessionModelSelectionSource::Builtin);
+        assert_eq!(entity.provider_identity(), "entity:mdl_1");
+        assert_eq!(builtin.provider_identity(), "builtin:openai");
+        assert_eq!(entity.identity(), "entity:mdl_1:shared-upstream");
+        assert_eq!(builtin.identity(), "builtin:openai:shared-upstream");
+        assert_ne!(entity.provider_identity(), builtin.provider_identity());
+        assert_ne!(entity.identity(), builtin.identity());
+
+        assert!(entity.same_provider(&AiSessionModelSelection::entity(
+            "mdl_1",
+            "renamed-model",
+            Some("shared-upstream".to_string()),
+        )));
+        assert!(!entity.same_provider(&builtin));
+        assert!(!entity.same_selection(&builtin));
+        assert!(entity.same_selection(&AiSessionModelSelection::entity(
+            "mdl_1",
+            "shared-upstream",
+            None,
+        )));
+        assert!(!entity.same_selection(&AiSessionModelSelection::entity(
+            "mdl_1",
+            "shared-model",
+            Some("other-upstream".to_string()),
+        )));
+        assert!(builtin.same_selection(&AiSessionModelSelection::builtin(
+            "renamed-model",
+            "shared-upstream",
+        )));
+        assert!(!builtin.same_selection(&AiSessionModelSelection::builtin(
+            "renamed-model",
+            "other-upstream",
+        )));
+
+        assert!(entity.is_allowed_for_agent("opencode"));
+        assert!(builtin.is_allowed_for_agent("codex"));
+        assert!(!builtin.is_allowed_for_agent("opencode"));
+        assert!(!builtin.is_allowed_for_agent("gemini"));
+    }
+
+    #[test]
+    fn model_selection_decoder_rejects_ambiguous_sources_and_ignores_unknown_fields() {
+        let entity: AiSessionModelSelection = serde_json::from_value(json!({
+            "modelEntityId": "mdl_1",
+            "modelName": " shared-model ",
+            "modelUpstreamName": "shared-upstream",
+            "futureField": true
+        }))
+        .expect("entity selection");
+        assert_eq!(entity.entity_id(), Some("mdl_1"));
+        assert_eq!(entity.display_name(), "shared-model");
+        assert_eq!(entity.upstream_name(), "shared-upstream");
+        assert!(serde_json::to_value(&entity)
+            .expect("entity JSON")
+            .get("futureField")
+            .is_none());
+
+        let builtin: AiSessionModelSelection = serde_json::from_value(json!({
+            "builtinProvider": "openai",
+            "modelName": "shared-model",
+            "modelUpstreamName": "shared-upstream",
+            "futureField": true
+        }))
+        .expect("builtin selection");
+        assert_eq!(
+            builtin,
+            AiSessionModelSelection::builtin("shared-model", "shared-upstream")
+        );
+        let serialized = serde_json::to_value(&builtin).expect("builtin JSON");
+        assert!(serialized.get("modelEntityId").is_none());
+        assert!(serialized.get("futureField").is_none());
+
+        for invalid in [
+            json!({
+                "modelEntityId": "mdl_1",
+                "builtinProvider": "openai",
+                "modelName": "shared-model"
+            }),
+            json!({ "modelName": "shared-model", "modelUpstreamName": "shared-upstream" }),
+            json!({ "builtinProvider": "unknown", "modelName": "m", "modelUpstreamName": "u" }),
+            json!({ "builtinProvider": "openai", "modelName": "m" }),
+            json!({ "builtinProvider": "openai", "modelName": " ", "modelUpstreamName": "u" }),
+            json!({
+                "modelEntityId": "mdl_1",
+                "modelName": "m",
+                "modelUpstreamName": 7
+            }),
+        ] {
+            assert!(
+                serde_json::from_value::<AiSessionModelSelection>(invalid).is_err(),
+                "invalid selection must be rejected"
+            );
+        }
+    }
+
     fn test_session() -> AiSession {
         AiSession {
             id: "ses_0000000000001".to_string(),
@@ -5429,6 +5853,7 @@ mod tests {
                 reasoning_effort: None,
                 hierarchy: None,
                 mentions: None,
+                subscription: None,
             }
         }
 
@@ -5514,6 +5939,152 @@ mod tests {
             }),
             Arc::new(Vec::new),
         );
+    }
+
+    #[tokio::test]
+    async fn subscription_adapter_routes_without_a_session_and_keeps_providers_independent() {
+        use crate::{
+            AgentSubscriptionAdapter, AgentSubscriptionNotification, AgentSubscriptionState,
+            AgentSubscriptionStatus,
+        };
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        struct FakeSubscriptionAdapter {
+            sender: broadcast::Sender<AgentSubscriptionNotification>,
+            disposed: AtomicBool,
+        }
+
+        #[async_trait]
+        impl AgentSubscriptionAdapter for FakeSubscriptionAdapter {
+            async fn read_status(&self) -> Result<AgentSubscriptionStatus, ProviderError> {
+                Ok(AgentSubscriptionStatus {
+                    state: AgentSubscriptionState::Unverified,
+                    ..Default::default()
+                })
+            }
+
+            fn subscribe(
+                &self,
+            ) -> Result<broadcast::Receiver<AgentSubscriptionNotification>, ProviderError>
+            {
+                Ok(self.sender.subscribe())
+            }
+
+            async fn dispose(&self) {
+                self.disposed.store(true, Ordering::SeqCst);
+            }
+        }
+
+        struct SubscriptionProvider(Arc<FakeSubscriptionAdapter>);
+
+        #[async_trait]
+        impl AiSessionControlProvider for SubscriptionProvider {
+            fn agent(&self) -> &str {
+                "codex"
+            }
+
+            fn capability(&self) -> AiSessionProviderCapability {
+                minimal_provider_capability("codex")
+            }
+
+            fn subscription_adapter(&self) -> Option<Arc<dyn AgentSubscriptionAdapter>> {
+                Some(self.0.clone())
+            }
+        }
+
+        struct PlainProvider;
+
+        #[async_trait]
+        impl AiSessionControlProvider for PlainProvider {
+            fn agent(&self) -> &str {
+                "gemini"
+            }
+
+            fn capability(&self) -> AiSessionProviderCapability {
+                minimal_provider_capability("gemini")
+            }
+        }
+
+        let runtime = Arc::new(AiSessionRuntime::new("subscription-adapter-test", None));
+        assert!(runtime.list().is_empty());
+        let directory = tempfile::tempdir().expect("temporary directory");
+        let attachments = Arc::new(AiSessionConversationAttachmentStore::new(directory.path()));
+        let controller = AiSessionController::new(
+            runtime,
+            attachments.clone(),
+            Arc::new(attachments.draft_streams()),
+            None,
+        );
+        let (sender, _) = broadcast::channel(8);
+        let adapter = Arc::new(FakeSubscriptionAdapter {
+            sender,
+            disposed: AtomicBool::new(false),
+        });
+        controller.register_provider(Arc::new(SubscriptionProvider(adapter.clone())));
+        controller.register_provider(Arc::new(PlainProvider));
+
+        let registered = controller
+            .subscription_adapter("codex")
+            .expect("registered codex adapter");
+        assert_eq!(
+            registered.read_status().await.unwrap().state,
+            AgentSubscriptionState::Unverified
+        );
+
+        let mut notifications = registered.subscribe().unwrap();
+        adapter
+            .sender
+            .send(AgentSubscriptionNotification::Status(
+                AgentSubscriptionStatus {
+                    state: AgentSubscriptionState::Authenticated,
+                    ..Default::default()
+                },
+            ))
+            .unwrap();
+        assert_eq!(
+            notifications.recv().await.unwrap(),
+            AgentSubscriptionNotification::Status(AgentSubscriptionStatus {
+                state: AgentSubscriptionState::Authenticated,
+                ..Default::default()
+            })
+        );
+
+        assert!(controller.subscription_adapter("gemini").is_none());
+        assert!(controller.provider("gemini").is_ok());
+        assert_eq!(
+            controller
+                .require_subscription_adapter("gemini")
+                .err()
+                .expect("gemini subscription must be unsupported")
+                .code,
+            "AGENT_SUBSCRIPTION_UNSUPPORTED"
+        );
+        assert!(controller.subscription_adapter("opencode").is_none());
+        assert_eq!(
+            controller
+                .provider("opencode")
+                .err()
+                .expect("opencode provider must be unsupported")
+                .code,
+            "AI_SESSION_CONTROL_UNSUPPORTED"
+        );
+
+        controller.dispose_subscription_adapters().await;
+        assert!(adapter.disposed.load(Ordering::SeqCst));
+    }
+
+    fn minimal_provider_capability(agent: &str) -> AiSessionProviderCapability {
+        AiSessionProviderCapability {
+            agent: agent.to_string(),
+            actions: Default::default(),
+            permission_modes: Vec::new(),
+            timeline: Default::default(),
+            model_selection: None,
+            reasoning_effort: None,
+            hierarchy: None,
+            mentions: None,
+            subscription: None,
+        }
     }
 
     #[tokio::test]
@@ -6381,6 +6952,7 @@ mod tests {
                 ),
                 hierarchy: None,
                 mentions: None,
+                subscription: None,
             }
         }
 
@@ -6935,11 +7507,11 @@ mod tests {
             cwd_folder_id: Some("folder-new".to_string()),
             git_selection: None,
             workspace_selection: None,
-            model_selection: Some(AiSessionModelSelection {
-                model_entity_id: "model-new".to_string(),
-                model_name: "New model".to_string(),
-                model_upstream_name: Some("new-upstream".to_string()),
-            }),
+            model_selection: Some(AiSessionModelSelection::entity(
+                "model-new",
+                "New model",
+                Some("new-upstream".to_string()),
+            )),
             reasoning_effort: Some("high".to_string()),
             story_id: Some("story-new".to_string()),
             message: AiSessionMessageInput {
@@ -6974,6 +7546,7 @@ mod tests {
                 reasoning_effort: None,
                 hierarchy: None,
                 mentions: None,
+                subscription: None,
             }
         }
 
@@ -7038,6 +7611,7 @@ mod tests {
                 reasoning_effort: None,
                 hierarchy: None,
                 mentions: None,
+                subscription: None,
             }
         }
 
@@ -7940,6 +8514,7 @@ mod tests {
                 mentions: Some(
                     controlled_instance_protocol::AiSessionMentionCapabilities::files_and_directories(),
                 ),
+                subscription: None,
             }
         }
 
@@ -8070,11 +8645,11 @@ mod tests {
             provider_session_id: "opencode-1".to_string(),
             cwd: "/workspace".to_string(),
             name: Some("External OpenCode session".to_string()),
-            model_selection: Some(AiSessionModelSelection {
-                model_entity_id: "model_entity_1".to_string(),
-                model_name: "GPT 5.1".to_string(),
-                model_upstream_name: Some("gpt-5.1".to_string()),
-            }),
+            model_selection: Some(AiSessionModelSelection::entity(
+                "model_entity_1",
+                "GPT 5.1",
+                Some("gpt-5.1".to_string()),
+            )),
             reasoning_effort: Some("high".to_string()),
             status: "running".to_string(),
             phase: Some("responding".to_string()),
@@ -8203,10 +8778,12 @@ mod tests {
             model_provider: &str,
             model: &str,
         ) -> Option<AiSessionModelSelection> {
-            (model_provider == "task-handoff-model-primary").then(|| AiSessionModelSelection {
-                model_entity_id: "model-primary".to_string(),
-                model_name: "Primary Label".to_string(),
-                model_upstream_name: Some(model.to_string()),
+            (model_provider == "task-handoff-model-primary").then(|| {
+                AiSessionModelSelection::entity(
+                    "model-primary",
+                    "Primary Label",
+                    Some(model.to_string()),
+                )
             })
         }
     }
@@ -8648,10 +9225,8 @@ mod tests {
                 timeline_store,
                 true,
             );
-            let selection = |name: &str| AiSessionModelSelection {
-                model_entity_id: "demo".into(),
-                model_name: format!("Model {name}"),
-                model_upstream_name: Some(name.into()),
+            let selection = |name: &str| {
+                AiSessionModelSelection::entity("demo", format!("Model {name}"), Some(name.into()))
             };
             let created = provider
                 .create_session(ProviderCreateInput {
@@ -8665,14 +9240,7 @@ mod tests {
                 })
                 .await
                 .unwrap();
-            assert_eq!(
-                created
-                    .model_selection
-                    .unwrap()
-                    .model_upstream_name
-                    .as_deref(),
-                Some("model-b")
-            );
+            assert_eq!(created.model_selection.unwrap().upstream_name(), "model-b");
             let mut session = test_session();
             session.agent = agent.into();
             session.provider_session_id = Some(created.provider_session_id);
@@ -8725,10 +9293,8 @@ mod tests {
             timeline_store,
             true,
         );
-        let selection = |entity: &str, name: &str| AiSessionModelSelection {
-            model_entity_id: entity.into(),
-            model_name: format!("Model {name}"),
-            model_upstream_name: Some(name.into()),
+        let selection = |entity: &str, name: &str| {
+            AiSessionModelSelection::entity(entity, format!("Model {name}"), Some(name.into()))
         };
         let created = provider
             .create_session(ProviderCreateInput {
@@ -8801,11 +9367,11 @@ mod tests {
                 cwd: root,
                 runtime_workspace_roots: Vec::new(),
                 permission_mode: None,
-                model_selection: Some(AiSessionModelSelection {
-                    model_entity_id: "demo".into(),
-                    model_name: "Model A".into(),
-                    model_upstream_name: Some("model-a".into()),
-                }),
+                model_selection: Some(AiSessionModelSelection::entity(
+                    "demo",
+                    "Model A",
+                    Some("model-a".into()),
+                )),
                 reasoning_effort: Some("high".into()),
                 story_agent_tools: None,
                 appended_prompt: None,
@@ -8869,11 +9435,11 @@ mod tests {
                 cwd: root,
                 runtime_workspace_roots: Vec::new(),
                 permission_mode: None,
-                model_selection: Some(AiSessionModelSelection {
-                    model_entity_id: "demo".into(),
-                    model_name: "Model B".into(),
-                    model_upstream_name: Some("model-b".into()),
-                }),
+                model_selection: Some(AiSessionModelSelection::entity(
+                    "demo",
+                    "Model B",
+                    Some("model-b".into()),
+                )),
                 reasoning_effort: Some("high".into()),
                 story_agent_tools: None,
                 appended_prompt: None,
@@ -9056,11 +9622,11 @@ mod tests {
                 cwd: root,
                 runtime_workspace_roots: Vec::new(),
                 permission_mode: None,
-                model_selection: Some(AiSessionModelSelection {
-                    model_entity_id: "demo".into(),
-                    model_name: "Model A".into(),
-                    model_upstream_name: Some("model-a".into()),
-                }),
+                model_selection: Some(AiSessionModelSelection::entity(
+                    "demo",
+                    "Model A",
+                    Some("model-a".into()),
+                )),
                 reasoning_effort: None,
                 story_agent_tools: None,
                 appended_prompt: None,
@@ -9104,11 +9670,7 @@ mod tests {
         let error = provider
             .update_model_selection(
                 &session,
-                &AiSessionModelSelection {
-                    model_entity_id: "demo".into(),
-                    model_name: "Model B".into(),
-                    model_upstream_name: Some("model-b".into()),
-                },
+                &AiSessionModelSelection::entity("demo", "Model B", Some("model-b".into())),
             )
             .await
             .unwrap_err();

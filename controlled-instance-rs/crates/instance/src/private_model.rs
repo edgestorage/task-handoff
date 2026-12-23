@@ -1,9 +1,10 @@
 use chrono::{SecondsFormat, Utc};
 use controlled_instance_ai_session::{
-    AcpSessionHome, AiSessionModelSelection, AiSessionModelSelectionIntent,
-    AiSessionModelSelectionResolver, AiSessionNextInputSuggestionReasoningEffort,
-    AiSessionStructuredMessage, AiSessionStructuredModelGenerator, AiSessionStructuredModelInput,
-    AiSessionTitleGenerator, AiSessionTitleInput, OpenCodeModelSelectionProjector, ProviderError,
+    AcpSessionHome, AiSessionEntityModelSelection, AiSessionModelSelection,
+    AiSessionModelSelectionIntent, AiSessionModelSelectionResolver,
+    AiSessionNextInputSuggestionReasoningEffort, AiSessionStructuredMessage,
+    AiSessionStructuredModelGenerator, AiSessionStructuredModelInput, AiSessionTitleGenerator,
+    AiSessionTitleInput, OpenCodeModelSelectionProjector, ProviderError,
 };
 use controlled_instance_app_runtime::AppRuntime;
 use controlled_instance_core::{
@@ -25,7 +26,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     fmt, fs, io,
     path::{Path, PathBuf},
-    sync::Mutex,
+    sync::{Arc, Mutex},
     time::Duration,
 };
 
@@ -59,7 +60,7 @@ pub struct ManagedModelError {
 }
 
 impl ManagedModelError {
-    fn new(code: impl Into<String>, message: impl Into<String>, status_code: u16) -> Self {
+    pub(crate) fn new(code: impl Into<String>, message: impl Into<String>, status_code: u16) -> Self {
         Self {
             code: code.into(),
             message: message.into(),
@@ -138,6 +139,21 @@ struct AcpModelEntity {
     model_names: Vec<PrivateModelNameEntry>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CodexBuiltinProviderState {
+    pub enabled: bool,
+    pub desired_enabled: bool,
+    pub restart_required: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CodexBuiltinProviderUpdate {
+    pub state: CodexBuiltinProviderState,
+    pub config_updated: bool,
+    pub environment_update: Option<bool>,
+    pub cancel_pending_login: bool,
+}
+
 #[derive(Debug)]
 struct ModelConfigState {
     base_environment: BTreeMap<String, String>,
@@ -146,18 +162,46 @@ struct ModelConfigState {
     source: String,
     loaded_at: Option<String>,
     codex_settings: Option<CodexInstanceSettings>,
+    codex_builtin_provider_enabled: bool,
+    codex_builtin_provider_desired: bool,
+    codex_builtin_provider_restart_required: bool,
 }
+
+#[derive(Debug, Clone)]
+pub struct CodexBuiltinCatalogModel {
+    pub model_name: String,
+    pub model_upstream_name: String,
+    pub is_default: bool,
+    pub visible: bool,
+}
+
+pub type CodexBuiltinUsageGuard =
+    Arc<dyn Fn() -> Result<(), ManagedModelError> + Send + Sync>;
+pub type CodexBuiltinCatalogSource =
+    Arc<dyn Fn() -> Option<Vec<CodexBuiltinCatalogModel>> + Send + Sync>;
 
 /// Owns the private model files and managed process environment for one
 /// controlled instance. The catalog, settings and managed environment live in
 /// one lock so a live node-agent push is applied atomically from the runtime's
 /// point of view.
-#[derive(Debug)]
 pub struct ControlledModelConfig {
     control_mode: crate::config::ControlMode,
     default_codex_home: PathBuf,
     default_claude_home: PathBuf,
     state: Mutex<ModelConfigState>,
+    codex_builtin_usage_guard: std::sync::RwLock<Option<CodexBuiltinUsageGuard>>,
+    codex_builtin_catalog: std::sync::RwLock<Option<CodexBuiltinCatalogSource>>,
+}
+
+impl fmt::Debug for ControlledModelConfig {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("ControlledModelConfig")
+            .field("control_mode", &self.control_mode)
+            .field("default_codex_home", &self.default_codex_home)
+            .field("default_claude_home", &self.default_claude_home)
+            .finish_non_exhaustive()
+    }
 }
 
 impl ControlledModelConfig {
@@ -171,6 +215,8 @@ impl ControlledModelConfig {
         let (catalog, source) = read_catalog(&process_environment)?;
         let loaded_at = (source != "none").then(|| started_at.to_string());
         let codex_settings = read_codex_settings(&process_environment)?;
+        let codex_builtin_provider_enabled =
+            read_codex_builtin_provider_enabled(&process_environment);
         let managed_environment = managed_environment_from_process(&process_environment);
         let config = Self {
             control_mode,
@@ -183,7 +229,12 @@ impl ControlledModelConfig {
                 source,
                 loaded_at,
                 codex_settings,
+                codex_builtin_provider_enabled,
+                codex_builtin_provider_desired: codex_builtin_provider_enabled,
+                codex_builtin_provider_restart_required: false,
             }),
+            codex_builtin_usage_guard: std::sync::RwLock::new(None),
+            codex_builtin_catalog: std::sync::RwLock::new(None),
         };
         {
             let mut state = config.lock();
@@ -249,6 +300,76 @@ impl ControlledModelConfig {
         })
     }
 
+    /// Wire the instance's live subscription state into selection resolution.
+    /// Both callbacks are read on every selection or projection, so a login,
+    /// logout or catalog change is visible without restarting the runtime.
+    pub fn set_codex_builtin_runtime(
+        &self,
+        usage_guard: Option<CodexBuiltinUsageGuard>,
+        catalog: Option<CodexBuiltinCatalogSource>,
+    ) {
+        *self
+            .codex_builtin_usage_guard
+            .write()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = usage_guard;
+        *self
+            .codex_builtin_catalog
+            .write()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = catalog;
+    }
+
+    fn verify_codex_builtin_usable(&self) -> Result<(), ManagedModelError> {
+        let guard = self
+            .codex_builtin_usage_guard
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone();
+        match guard {
+            Some(guard) => guard(),
+            None => Ok(()),
+        }
+    }
+
+    fn codex_builtin_models(&self) -> Option<Vec<CodexBuiltinCatalogModel>> {
+        let source = self
+            .codex_builtin_catalog
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone()?;
+        source()
+    }
+
+    fn codex_builtin_default_model(&self) -> Option<AiSessionModelSelection> {
+        let models = self.codex_builtin_models()?;
+        let defaults = models
+            .into_iter()
+            .filter(|model| model.visible && model.is_default)
+            .collect::<Vec<_>>();
+        (defaults.len() == 1).then(|| {
+            AiSessionModelSelection::builtin(
+                defaults[0].model_name.clone(),
+                defaults[0].model_upstream_name.clone(),
+            )
+        })
+    }
+
+    fn default_builtin_selection(
+        &self,
+    ) -> Result<Option<AiSessionModelSelection>, ManagedModelError> {
+        if !self.lock().codex_builtin_provider_enabled {
+            return Ok(None);
+        }
+        let Some(default) = self.codex_builtin_default_model() else {
+            return Err(ManagedModelError::new(
+                "AI_SESSION_MODEL_SELECTION_UNAVAILABLE",
+                "Select a model before creating a session on the built-in Codex provider.",
+                409,
+            ));
+        };
+        self.verify_codex_builtin_usable()?;
+        Ok(Some(default))
+    }
+
     pub fn apply_codex_settings(
         &self,
         value: Value,
@@ -297,10 +418,40 @@ impl ControlledModelConfig {
         if protocols.is_empty() {
             return Ok(None);
         }
+        if requested.is_some_and(|selection| !selection.is_allowed_for_agent(agent)) {
+            return Err(ManagedModelError::new(
+                "AI_SESSION_MODEL_SELECTION_UNSUPPORTED",
+                format!("{agent} does not support the selected built-in model provider."),
+                409,
+            ));
+        }
+        if let Some(selection) = requested.filter(|selection| selection.is_builtin()) {
+            let enabled = self.lock().codex_builtin_provider_enabled;
+            if !enabled {
+                return Err(ManagedModelError::new(
+                    "AI_SESSION_MODEL_SELECTION_UNSUPPORTED",
+                    "The Codex built-in provider is not enabled on this instance.",
+                    409,
+                ));
+            }
+            self.verify_codex_builtin_usable()?;
+            return Ok(Some(selection.clone()));
+        }
+        let requested_entity = match requested {
+            None => None,
+            Some(selection) => Some(selection.entity_selection().ok_or_else(|| {
+                ManagedModelError::new(
+                    "AI_SESSION_MODEL_SELECTION_UNSUPPORTED",
+                    "The selected built-in provider is not available in the managed private model catalog.",
+                    409,
+                )
+            })?),
+        };
         let state = self.lock();
-        let Some(catalog) = state.catalog.as_ref() else {
-            if requested.is_none() {
-                return Ok(None);
+        let Some(catalog) = state.catalog.clone() else {
+            if requested_entity.is_none() {
+                drop(state);
+                return self.default_builtin_selection();
             }
             return Err(ManagedModelError::new(
                 "AI_SESSION_MODEL_CATALOG_UNAVAILABLE",
@@ -308,19 +459,20 @@ impl ControlledModelConfig {
                 409,
             ));
         };
+        drop(state);
         let mut entities = catalog.entities().into_iter().filter(|entity| {
             entity
                 .protocols
                 .iter()
                 .any(|protocol| protocols.contains(protocol))
         });
-        let entity = match requested {
+        let entity = match requested_entity {
             Some(selection) => entities.find(|entity| entity.id == selection.model_entity_id),
             None => entities.next(),
         };
         let Some(entity) = entity else {
-            if requested.is_none() {
-                return Ok(None);
+            if requested_entity.is_none() {
+                return self.default_builtin_selection();
             }
             return Err(stale_or_target_model_error(
                 intent,
@@ -328,7 +480,7 @@ impl ControlledModelConfig {
             ));
         };
         let names = sorted_model_name_entries(&entity.model_names);
-        let entry = match requested {
+        let entry = match requested_entity {
             Some(selection) => selection
                 .model_upstream_name
                 .as_deref()
@@ -352,17 +504,17 @@ impl ControlledModelConfig {
                 "AI_SESSION_MODEL_NAME_UNAVAILABLE",
             ));
         };
-        Ok(Some(AiSessionModelSelection {
-            model_entity_id: entity.id,
-            model_name: entry.name.clone(),
-            model_upstream_name: Some(entry.identity().to_string()),
-        }))
+        Ok(Some(AiSessionModelSelection::entity(
+            entity.id,
+            entry.name.clone(),
+            Some(entry.identity().to_string()),
+        )))
     }
 
     pub(crate) fn resolve_next_input_suggestion_model_selection(
         &self,
-        requested: &AiSessionModelSelection,
-    ) -> Result<AiSessionModelSelection, ManagedModelError> {
+        requested: &AiSessionEntityModelSelection,
+    ) -> Result<AiSessionEntityModelSelection, ManagedModelError> {
         let state = self.lock();
         let catalog = state.catalog.as_ref().ok_or_else(|| {
             ManagedModelError::new(
@@ -414,7 +566,7 @@ impl ControlledModelConfig {
                     400,
                 )
             })?;
-        Ok(AiSessionModelSelection {
+        Ok(AiSessionEntityModelSelection {
             model_entity_id: entity.id,
             model_name: entry.name.clone(),
             model_upstream_name: Some(entry.identity().to_string()),
@@ -428,6 +580,9 @@ impl ControlledModelConfig {
         observed_provider: Option<&str>,
     ) -> Option<(String, String)> {
         if let Some(selection) = selection {
+            if !selection.is_entity() {
+                return None;
+            }
             let selected = self
                 .resolve_selection(
                     "codex",
@@ -435,6 +590,7 @@ impl ControlledModelConfig {
                     AiSessionModelSelectionIntent::Session,
                 )
                 .ok()??;
+            let selected = selected.entity_selection()?;
             return Some((
                 selected.upstream_name().to_string(),
                 codex_model_provider_id(&selected.model_entity_id),
@@ -492,6 +648,16 @@ impl ControlledModelConfig {
         provider_session_id: Option<&str>,
         cwd: Option<&Path>,
     ) -> Result<AcpPrivateLaunchConfig, ManagedModelError> {
+        let model_selection = match model_selection {
+            Some(selection) => Some(selection.entity_selection().ok_or_else(|| {
+                ManagedModelError::new(
+                    "AI_SESSION_MODEL_SELECTION_UNSUPPORTED",
+                    format!("{agent} does not support the Codex built-in model provider."),
+                    409,
+                )
+            })?),
+            None => None,
+        };
         let state = self.lock();
         let environment = self.current_environment(&state);
         let entities = state
@@ -546,6 +712,185 @@ impl ControlledModelConfig {
             .collect()
     }
 
+    pub fn codex_builtin_provider_enabled(&self) -> bool {
+        self.lock().codex_builtin_provider_enabled
+    }
+
+    pub fn codex_builtin_provider_state(&self) -> CodexBuiltinProviderState {
+        let state = self.lock();
+        CodexBuiltinProviderState {
+            enabled: state.codex_builtin_provider_enabled,
+            desired_enabled: state.codex_builtin_provider_desired,
+            restart_required: state.codex_builtin_provider_restart_required,
+        }
+    }
+
+    pub fn update_codex_builtin_provider_desired(
+        &self,
+        enabled: bool,
+        has_active_shared_process: bool,
+    ) -> Result<CodexBuiltinProviderUpdate, ManagedModelError> {
+        let mut state = self.lock();
+        let current = CodexBuiltinProviderState {
+            enabled: state.codex_builtin_provider_enabled,
+            desired_enabled: state.codex_builtin_provider_desired,
+            restart_required: state.codex_builtin_provider_restart_required,
+        };
+        if !enabled {
+            if !current.enabled && !current.desired_enabled && !current.restart_required {
+                return Ok(CodexBuiltinProviderUpdate {
+                    state: current,
+                    config_updated: false,
+                    environment_update: None,
+                    cancel_pending_login: false,
+                });
+            }
+            let previous = (
+                state.codex_builtin_provider_enabled,
+                state.codex_builtin_provider_desired,
+                state.codex_builtin_provider_restart_required,
+            );
+            state.codex_builtin_provider_enabled = false;
+            state.codex_builtin_provider_desired = false;
+            state.codex_builtin_provider_restart_required = false;
+            let config_updated = match self.apply_codex(&mut state) {
+                Ok(codex) => codex.applied,
+                Err(error) => {
+                    (
+                        state.codex_builtin_provider_enabled,
+                        state.codex_builtin_provider_desired,
+                        state.codex_builtin_provider_restart_required,
+                    ) = previous;
+                    return Err(error);
+                }
+            };
+            return Ok(CodexBuiltinProviderUpdate {
+                state: CodexBuiltinProviderState {
+                    enabled: false,
+                    desired_enabled: false,
+                    restart_required: false,
+                },
+                config_updated,
+                environment_update: Some(false),
+                cancel_pending_login: true,
+            });
+        }
+        if current.enabled {
+            state.codex_builtin_provider_desired = true;
+            state.codex_builtin_provider_restart_required = false;
+            return Ok(CodexBuiltinProviderUpdate {
+                state: CodexBuiltinProviderState {
+                    enabled: true,
+                    desired_enabled: true,
+                    restart_required: false,
+                },
+                config_updated: false,
+                environment_update: None,
+                cancel_pending_login: false,
+            });
+        }
+        if current.restart_required && current.desired_enabled {
+            return Ok(CodexBuiltinProviderUpdate {
+                state: current,
+                config_updated: false,
+                environment_update: None,
+                cancel_pending_login: false,
+            });
+        }
+        if has_active_shared_process {
+            state.codex_builtin_provider_desired = true;
+            state.codex_builtin_provider_enabled = false;
+            state.codex_builtin_provider_restart_required = true;
+            return Ok(CodexBuiltinProviderUpdate {
+                state: CodexBuiltinProviderState {
+                    enabled: false,
+                    desired_enabled: true,
+                    restart_required: true,
+                },
+                config_updated: false,
+                environment_update: None,
+                cancel_pending_login: false,
+            });
+        }
+        let previous = (
+            state.codex_builtin_provider_enabled,
+            state.codex_builtin_provider_desired,
+            state.codex_builtin_provider_restart_required,
+        );
+        state.codex_builtin_provider_enabled = true;
+        state.codex_builtin_provider_desired = true;
+        state.codex_builtin_provider_restart_required = false;
+        let config_updated = match self.apply_codex(&mut state) {
+            Ok(codex) => codex.applied,
+            Err(error) => {
+                (
+                    state.codex_builtin_provider_enabled,
+                    state.codex_builtin_provider_desired,
+                    state.codex_builtin_provider_restart_required,
+                ) = previous;
+                return Err(error);
+            }
+        };
+        Ok(CodexBuiltinProviderUpdate {
+            state: CodexBuiltinProviderState {
+                enabled: true,
+                desired_enabled: true,
+                restart_required: false,
+            },
+            config_updated,
+            environment_update: Some(true),
+            cancel_pending_login: false,
+        })
+    }
+
+    pub fn apply_codex_builtin_provider_restart(
+        &self,
+    ) -> Result<CodexBuiltinProviderUpdate, ManagedModelError> {
+        let mut state = self.lock();
+        let current = CodexBuiltinProviderState {
+            enabled: state.codex_builtin_provider_enabled,
+            desired_enabled: state.codex_builtin_provider_desired,
+            restart_required: state.codex_builtin_provider_restart_required,
+        };
+        if !current.restart_required {
+            return Ok(CodexBuiltinProviderUpdate {
+                state: current,
+                config_updated: false,
+                environment_update: None,
+                cancel_pending_login: false,
+            });
+        }
+        let previous = (
+            state.codex_builtin_provider_enabled,
+            state.codex_builtin_provider_desired,
+            state.codex_builtin_provider_restart_required,
+        );
+        state.codex_builtin_provider_enabled = true;
+        state.codex_builtin_provider_desired = true;
+        state.codex_builtin_provider_restart_required = false;
+        let config_updated = match self.apply_codex(&mut state) {
+            Ok(codex) => codex.applied,
+            Err(error) => {
+                (
+                    state.codex_builtin_provider_enabled,
+                    state.codex_builtin_provider_desired,
+                    state.codex_builtin_provider_restart_required,
+                ) = previous;
+                return Err(error);
+            }
+        };
+        Ok(CodexBuiltinProviderUpdate {
+            state: CodexBuiltinProviderState {
+                enabled: true,
+                desired_enabled: true,
+                restart_required: false,
+            },
+            config_updated,
+            environment_update: Some(true),
+            cancel_pending_login: false,
+        })
+    }
+
     #[cfg(test)]
     fn managed_environment_value(&self, key: &str) -> Option<String> {
         self.lock().managed_environment.get(key).cloned()
@@ -587,29 +932,38 @@ impl ControlledModelConfig {
             .or_else(|| env_trimmed(&environment, "TASK_HANDOFF_CODEX_MODEL"));
         let base_url = env_trimmed(&environment, "TASK_HANDOFF_CODEX_BASE_URL");
         let api_key = env_trimmed(&environment, "OPENAI_API_KEY");
-        let has_managed_model = if state.catalog.is_some() {
+        let builtin_enabled = state.codex_builtin_provider_enabled;
+        let mut has_managed_model = if state.catalog.is_some() {
             default_entity.is_some() && model.is_some()
         } else {
             model.is_some() && base_url.is_some() && api_key.is_some()
         };
-        if !has_managed_model && state.codex_settings.is_none() {
-            return Ok(ManagedCodexConfigResult::default());
-        }
-
         let home = env_trimmed(&environment, "CODEX_HOME")
             .map(PathBuf::from)
             .unwrap_or_else(|| self.default_codex_home.clone());
-        fs::create_dir_all(&home)?;
-        restrict_path(&home, 0o700)?;
         let config_path = home.join("config.toml");
         let auth_path = home.join("auth.json");
+        let legacy_auth = (!builtin_enabled && has_managed_model && state.catalog.is_none())
+            .then(|| inspect_codex_auth_file(&auth_path));
+        if matches!(&legacy_auth, Some(CodexAuthFile::Other)) {
+            has_managed_model = false;
+        }
+        if !builtin_enabled && !has_managed_model && state.codex_settings.is_none() {
+            return Ok(ManagedCodexConfigResult::default());
+        }
+
+        fs::create_dir_all(&home)?;
+        restrict_path(&home, 0o700)?;
         prune_managed_backups(&config_path, DEFAULT_MANAGED_BACKUP_LIMIT)?;
 
         let mut applied = false;
-        if has_managed_model && state.catalog.is_none() {
-            if let (Some(key), Some(base_url)) = (api_key.as_deref(), base_url.as_deref()) {
-                let _ = base_url;
-                let current_key = read_codex_auth_key(&auth_path);
+        if !builtin_enabled && has_managed_model && state.catalog.is_none() {
+            if let (Some(key), Some(_base_url)) = (api_key.as_deref(), base_url.as_deref()) {
+                let current_key = match &legacy_auth {
+                    Some(CodexAuthFile::ApiKey(current)) => current.clone(),
+                    Some(CodexAuthFile::Missing) => None,
+                    _ => return Ok(ManagedCodexConfigResult::default()),
+                };
                 if current_key.as_deref() != Some(key) {
                     write_json_atomic(
                         &auth_path,
@@ -623,17 +977,82 @@ impl ControlledModelConfig {
 
         let (current_contents, current) = read_codex_config_source(&config_path)?;
         let mut next = current.clone();
-        let model_provider = default_entity
+        let configured_model_provider = default_entity
             .as_ref()
             .map(|entity| codex_provider_id(&entity.id))
             .unwrap_or_else(|| "openai".to_string());
-        if has_managed_model {
+        let managed_providers = codex_managed_provider_table(&entities);
+        if builtin_enabled {
+            next.remove("model");
+            next.insert(
+                "model_provider".to_string(),
+                toml::Value::String("openai".to_string()),
+            );
+            if !current.contains_key("cli_auth_credentials_store") {
+                next.insert(
+                    "cli_auth_credentials_store".to_string(),
+                    toml::Value::String("file".to_string()),
+                );
+            }
+            let mut providers = match next.remove("model_providers") {
+                Some(toml::Value::Table(providers)) => providers,
+                _ => toml::Table::new(),
+            };
+            let mut managed_base_urls = BTreeSet::new();
+            if let Some(url) = base_url
+                .as_deref()
+                .map(normalize_codex_base_url)
+                .filter(|url| !url.is_empty())
+            {
+                managed_base_urls.insert(url);
+            }
+            for entity in &entities {
+                if let Some(url) = entity
+                    .base_url
+                    .as_deref()
+                    .map(normalize_codex_base_url)
+                    .filter(|url| !url.is_empty())
+                {
+                    managed_base_urls.insert(url);
+                }
+            }
+            for (id, provider) in &providers {
+                if !id.starts_with(MANAGED_PROVIDER_PREFIX) {
+                    continue;
+                }
+                if let Some(url) = provider
+                    .as_table()
+                    .and_then(|provider| provider.get("base_url"))
+                    .and_then(toml::Value::as_str)
+                    .map(normalize_codex_base_url)
+                    .filter(|url| !url.is_empty())
+                {
+                    managed_base_urls.insert(url);
+                }
+            }
+            providers.retain(|id, _| !id.starts_with(MANAGED_PROVIDER_PREFIX));
+            providers.extend(managed_providers);
+            if providers.is_empty() {
+                next.remove("model_providers");
+            } else {
+                next.insert("model_providers".to_string(), toml::Value::Table(providers));
+            }
+            if let Some(url) = next
+                .get("openai_base_url")
+                .and_then(toml::Value::as_str)
+                .map(normalize_codex_base_url)
+            {
+                if !url.is_empty() && managed_base_urls.contains(&url) {
+                    next.remove("openai_base_url");
+                }
+            }
+        } else if has_managed_model {
             if let Some(model) = &model {
                 next.insert("model".to_string(), toml::Value::String(model.clone()));
             }
             next.insert(
                 "model_provider".to_string(),
-                toml::Value::String(model_provider.clone()),
+                toml::Value::String(configured_model_provider.clone()),
             );
             if state.catalog.is_some() {
                 let mut providers = match next.remove("model_providers") {
@@ -641,27 +1060,7 @@ impl ControlledModelConfig {
                     _ => toml::Table::new(),
                 };
                 providers.retain(|id, _| !id.starts_with(MANAGED_PROVIDER_PREFIX));
-                for entity in entities.iter().filter(|entity| entity.base_url.is_some()) {
-                    let provider_id = codex_provider_id(&entity.id);
-                    let mut provider = toml::Table::new();
-                    provider.insert(
-                        "name".to_string(),
-                        toml::Value::String(format!("TaskHandoff {}", entity.id)),
-                    );
-                    provider.insert(
-                        "base_url".to_string(),
-                        toml::Value::String(entity.base_url.clone().unwrap_or_default()),
-                    );
-                    provider.insert(
-                        "env_key".to_string(),
-                        toml::Value::String(codex_provider_api_key_env_name(&entity.id)),
-                    );
-                    provider.insert(
-                        "wire_api".to_string(),
-                        toml::Value::String("responses".to_string()),
-                    );
-                    providers.insert(provider_id, toml::Value::Table(provider));
-                }
+                providers.extend(managed_providers);
                 next.insert("model_providers".to_string(), toml::Value::Table(providers));
             } else if let Some(base_url) = &base_url {
                 next.insert(
@@ -776,6 +1175,24 @@ impl AiSessionModelSelectionResolver for ControlledModelConfig {
         if agent != "codex" {
             return None;
         }
+        let builtin_enabled = self.lock().codex_builtin_provider_enabled;
+        if model_provider == "openai" && builtin_enabled {
+            // The shared `openai` namespace belongs to the built-in provider
+            // while the switch is on. When the native catalog is not cached yet
+            // the thread's own provider/model evidence is the only authority.
+            return match self.codex_builtin_models() {
+                Some(models) => models
+                    .iter()
+                    .find(|candidate| candidate.model_upstream_name == model)
+                    .map(|candidate| {
+                        AiSessionModelSelection::builtin(
+                            candidate.model_name.clone(),
+                            candidate.model_upstream_name.clone(),
+                        )
+                    }),
+                None => Some(AiSessionModelSelection::builtin(model, model)),
+            };
+        }
         let state = self.lock();
         let catalog = state.catalog.as_ref()?;
         let entities = catalog
@@ -806,11 +1223,11 @@ impl AiSessionModelSelectionResolver for ControlledModelConfig {
                 (matches.len() == 1).then_some(matches[0])
             })?;
         let entry = select_model_name_entry(&entity.model_names, model)?;
-        Some(AiSessionModelSelection {
-            model_entity_id: entity.id.clone(),
-            model_name: entry.name.clone(),
-            model_upstream_name: Some(entry.identity().to_string()),
-        })
+        Some(AiSessionModelSelection::entity(
+            entity.id.clone(),
+            entry.name.clone(),
+            Some(entry.identity().to_string()),
+        ))
     }
 }
 
@@ -840,11 +1257,11 @@ impl OpenCodeModelSelectionProjector for ControlledModelConfig {
         }
         let entity = matches[0];
         let entry = select_model_name_entry(&entity.model_names, model_id)?;
-        Some(AiSessionModelSelection {
-            model_entity_id: entity.id.clone(),
-            model_name: entry.name.clone(),
-            model_upstream_name: Some(entry.identity().to_string()),
-        })
+        Some(AiSessionModelSelection::entity(
+            entity.id.clone(),
+            entry.name.clone(),
+            Some(entry.identity().to_string()),
+        ))
     }
 }
 
@@ -1324,7 +1741,7 @@ fn write_acp_model_file(
 fn write_acp_model_config(
     agent: &str,
     entities: &[AcpModelEntity],
-    selection: Option<&AiSessionModelSelection>,
+    selection: Option<&AiSessionEntityModelSelection>,
     root: &Path,
     cwd: Option<&Path>,
 ) -> Result<(BTreeMap<String, String>, Vec<String>), ManagedModelError> {
@@ -1358,7 +1775,7 @@ fn write_acp_model_config(
             return Ok((env, Vec::new()));
         };
         let model = selection
-            .map(AiSessionModelSelection::upstream_name)
+            .map(AiSessionEntityModelSelection::upstream_name)
             .filter(|value| !value.trim().is_empty())
             .or_else(|| {
                 target
@@ -1629,6 +2046,36 @@ fn codex_provider_api_key_env_name(model_entity_id: &str) -> String {
     format!("TASK_HANDOFF_CODEX_PROVIDER_{normalized}_API_KEY")
 }
 
+fn normalize_codex_base_url(value: &str) -> String {
+    value.trim().trim_end_matches('/').to_string()
+}
+
+fn codex_managed_provider_table(entities: &[CodexEntity]) -> toml::Table {
+    let mut providers = toml::Table::new();
+    for entity in entities.iter().filter(|entity| entity.base_url.is_some()) {
+        let provider_id = codex_provider_id(&entity.id);
+        let mut provider = toml::Table::new();
+        provider.insert(
+            "name".to_string(),
+            toml::Value::String(format!("TaskHandoff {}", entity.id)),
+        );
+        provider.insert(
+            "base_url".to_string(),
+            toml::Value::String(entity.base_url.clone().unwrap_or_default()),
+        );
+        provider.insert(
+            "env_key".to_string(),
+            toml::Value::String(codex_provider_api_key_env_name(&entity.id)),
+        );
+        provider.insert(
+            "wire_api".to_string(),
+            toml::Value::String("responses".to_string()),
+        );
+        providers.insert(provider_id, toml::Value::Table(provider));
+    }
+    providers
+}
+
 fn apply_codex_settings_to_toml(
     config: &mut toml::Table,
     settings: &CodexInstanceSettings,
@@ -1801,6 +2248,25 @@ fn read_codex_settings(
     }
 }
 
+fn read_codex_builtin_provider_enabled(process_environment: &BTreeMap<String, String>) -> bool {
+    if let Some(value) =
+        process_environment.get("TASK_HANDOFF_PRIVATE_CODEX_BUILTIN_PROVIDER_ENABLED")
+    {
+        return matches!(value.trim().to_ascii_lowercase().as_str(), "1" | "true");
+    }
+    if process_environment
+        .get("TASK_HANDOFF_PRIVATE_CONFIG_LOADED")
+        .is_some_and(|value| value == "1")
+    {
+        return false;
+    }
+    read_private_config_root(process_environment)
+        .ok()
+        .flatten()
+        .and_then(|root| root.get("codexBuiltinProviderEnabled").cloned())
+        == Some(Value::Bool(true))
+}
+
 fn read_private_config_root(
     process_environment: &BTreeMap<String, String>,
 ) -> Result<Option<serde_json::Map<String, Value>>, ManagedModelError> {
@@ -1872,11 +2338,17 @@ pub(crate) fn read_ai_session_next_input_suggestion_reasoning_effort(
 
 pub(crate) fn read_ai_session_next_input_suggestion_model_selection(
     process_environment: &BTreeMap<String, String>,
-) -> Option<AiSessionModelSelection> {
+) -> Option<AiSessionEntityModelSelection> {
+    let parse = |value: Value| {
+        serde_json::from_value::<AiSessionModelSelection>(value)
+            .ok()?
+            .entity_selection()
+            .cloned()
+    };
     if let Some(value) = process_environment
         .get("TASK_HANDOFF_PRIVATE_AI_SESSION_NEXT_INPUT_SUGGESTION_MODEL_SELECTION_JSON")
     {
-        return serde_json::from_str::<AiSessionModelSelection>(value).ok();
+        return serde_json::from_str::<Value>(value).ok().and_then(parse);
     }
     if process_environment
         .get("TASK_HANDOFF_PRIVATE_CONFIG_LOADED")
@@ -1891,7 +2363,7 @@ pub(crate) fn read_ai_session_next_input_suggestion_model_selection(
             root.get("aiSessionNextInputSuggestionModelSelection")
                 .cloned()
         })
-        .and_then(|value| serde_json::from_value(value).ok())
+        .and_then(parse)
 }
 
 fn expected_instance_id(environment: &BTreeMap<String, String>) -> Option<String> {
@@ -1957,16 +2429,36 @@ fn read_codex_config_source(path: &Path) -> Result<(String, toml::Table), Manage
     }
 }
 
-fn read_codex_auth_key(path: &Path) -> Option<String> {
-    let value = serde_json::from_str::<Value>(&fs::read_to_string(path).ok()?).ok()?;
-    (value.get("auth_mode").and_then(Value::as_str) == Some("apikey"))
-        .then(|| {
-            value
-                .get("OPENAI_API_KEY")
-                .and_then(Value::as_str)
-                .map(ToString::to_string)
-        })
-        .flatten()
+enum CodexAuthFile {
+    Missing,
+    ApiKey(Option<String>),
+    Other,
+}
+
+fn inspect_codex_auth_file(path: &Path) -> CodexAuthFile {
+    let metadata = match fs::symlink_metadata(path) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return CodexAuthFile::Missing,
+        Err(_) => return CodexAuthFile::Other,
+    };
+    if metadata.file_type().is_symlink() || !metadata.file_type().is_file() {
+        return CodexAuthFile::Other;
+    }
+    let Ok(contents) = fs::read_to_string(path) else {
+        return CodexAuthFile::Other;
+    };
+    let Ok(Value::Object(value)) = serde_json::from_str::<Value>(&contents) else {
+        return CodexAuthFile::Other;
+    };
+    if value.get("auth_mode").and_then(Value::as_str) != Some("apikey") {
+        return CodexAuthFile::Other;
+    }
+    CodexAuthFile::ApiKey(
+        value
+            .get("OPENAI_API_KEY")
+            .and_then(Value::as_str)
+            .map(ToString::to_string),
+    )
 }
 
 fn read_claude_settings(
@@ -2221,11 +2713,492 @@ mod tests {
         .expect("model config")
     }
 
+    #[test]
+    fn codex_builtin_provider_switch_reads_projected_and_private_config_values() {
+        let root = tempfile::tempdir().expect("tempdir");
+
+        let mut projected = process_environment(root.path());
+        projected.insert(
+            "TASK_HANDOFF_PRIVATE_CONFIG_LOADED".to_string(),
+            "1".to_string(),
+        );
+        projected.insert(
+            "TASK_HANDOFF_PRIVATE_CODEX_BUILTIN_PROVIDER_ENABLED".to_string(),
+            "1".to_string(),
+        );
+        assert!(read_codex_builtin_provider_enabled(&projected));
+
+        projected.insert(
+            "TASK_HANDOFF_PRIVATE_CODEX_BUILTIN_PROVIDER_ENABLED".to_string(),
+            " false ".to_string(),
+        );
+        assert!(!read_codex_builtin_provider_enabled(&projected));
+
+        let mut loaded_without_switch = process_environment(root.path());
+        loaded_without_switch.insert(
+            "TASK_HANDOFF_PRIVATE_CONFIG_LOADED".to_string(),
+            "1".to_string(),
+        );
+        assert!(!read_codex_builtin_provider_enabled(&loaded_without_switch));
+
+        let private_config_path = root.path().join("private-config.json");
+        std::fs::write(
+            &private_config_path,
+            json!({ "codexBuiltinProviderEnabled": true }).to_string(),
+        )
+        .expect("private config");
+        let mut file_config = process_environment(root.path());
+        file_config.insert(
+            "TASK_HANDOFF_INSTANCE_PRIVATE_CONFIG_PATH".to_string(),
+            private_config_path.display().to_string(),
+        );
+        assert!(read_codex_builtin_provider_enabled(&file_config));
+
+        std::fs::write(
+            &private_config_path,
+            json!({ "codexBuiltinProviderEnabled": "yes" }).to_string(),
+        )
+        .expect("private config");
+        assert!(!read_codex_builtin_provider_enabled(&file_config));
+    }
+
+    #[test]
+    fn codex_builtin_provider_converges_an_empty_home_without_api_key_auth() {
+        let root = tempfile::tempdir().expect("tempdir");
+        let environment = model_environment(root.path());
+        let mut process = process_environment(root.path());
+        process.insert(
+            "TASK_HANDOFF_PRIVATE_CONFIG_LOADED".to_string(),
+            "1".to_string(),
+        );
+        process.insert(
+            "TASK_HANDOFF_PRIVATE_CODEX_BUILTIN_PROVIDER_ENABLED".to_string(),
+            "1".to_string(),
+        );
+        process.insert(
+            "TASK_HANDOFF_CODEX_MODEL".to_string(),
+            "legacy-model".to_string(),
+        );
+        process.insert(
+            "TASK_HANDOFF_CODEX_BASE_URL".to_string(),
+            "https://legacy.example/v1".to_string(),
+        );
+        process.insert("OPENAI_API_KEY".to_string(), "must-not-write".to_string());
+
+        let config = ControlledModelConfig::load(
+            "ins_0000000000000",
+            ControlMode::Controlled,
+            &environment,
+            process.clone(),
+            "2026-12-22T00:00:01.000Z",
+        )
+        .expect("official codex config");
+        let codex_home = root.path().join("home/.codex");
+        let config_path = codex_home.join("config.toml");
+        assert!(!codex_home.join("auth.json").exists());
+        let parsed: toml::Table =
+            toml::from_str(&fs::read_to_string(&config_path).expect("config contents"))
+                .expect("parsed config");
+        assert_eq!(
+            parsed.get("model_provider").and_then(toml::Value::as_str),
+            Some("openai")
+        );
+        assert_eq!(
+            parsed
+                .get("cli_auth_credentials_store")
+                .and_then(toml::Value::as_str),
+            Some("file")
+        );
+        assert!(parsed.get("model").is_none());
+        assert!(parsed.get("openai_base_url").is_none());
+        assert!(config.codex_builtin_provider_enabled());
+
+        let converged = fs::read_to_string(&config_path).expect("converged config");
+        let _ = ControlledModelConfig::load(
+            "ins_0000000000000",
+            ControlMode::Controlled,
+            &environment,
+            process,
+            "2026-12-22T00:00:02.000Z",
+        )
+        .expect("reloaded official codex config");
+        assert_eq!(
+            fs::read_to_string(&config_path).expect("reloaded config"),
+            converged
+        );
+    }
+
+    #[test]
+    fn codex_builtin_provider_live_update_tracks_pending_restart_and_disable() {
+        let root = tempfile::tempdir().expect("tempdir");
+        let environment = model_environment(root.path());
+        let mut process = process_environment(root.path());
+        process.insert(
+            "TASK_HANDOFF_PRIVATE_CONFIG_LOADED".to_string(),
+            "1".to_string(),
+        );
+        let config = ControlledModelConfig::load(
+            "ins_0000000000000",
+            ControlMode::Controlled,
+            &environment,
+            process,
+            "2026-12-22T00:00:01.000Z",
+        )
+        .expect("model config");
+        config
+            .apply_catalog(direct_catalog())
+            .expect("directory catalog");
+        assert_eq!(
+            config.codex_builtin_provider_state(),
+            CodexBuiltinProviderState {
+                enabled: false,
+                desired_enabled: false,
+                restart_required: false,
+            }
+        );
+
+        let pending = config
+            .update_codex_builtin_provider_desired(true, true)
+            .expect("pending restart");
+        assert_eq!(
+            pending.state,
+            CodexBuiltinProviderState {
+                enabled: false,
+                desired_enabled: true,
+                restart_required: true,
+            }
+        );
+        assert_eq!(pending.environment_update, None);
+        let config_path = root.path().join("home/.codex/config.toml");
+        let before_apply: toml::Value = toml::from_str(
+            &fs::read_to_string(&config_path).expect("config before restart"),
+        )
+        .expect("toml");
+        assert_ne!(
+            before_apply.get("model_provider").and_then(toml::Value::as_str),
+            Some("openai")
+        );
+
+        let applied = config
+            .apply_codex_builtin_provider_restart()
+            .expect("apply restart");
+        assert_eq!(
+            applied.state,
+            CodexBuiltinProviderState {
+                enabled: true,
+                desired_enabled: true,
+                restart_required: false,
+            }
+        );
+        assert_eq!(applied.environment_update, Some(true));
+        let after_apply: toml::Value = toml::from_str(
+            &fs::read_to_string(&config_path).expect("config after restart"),
+        )
+        .expect("toml");
+        assert_eq!(
+            after_apply.get("model_provider").and_then(toml::Value::as_str),
+            Some("openai")
+        );
+
+        let disabled = config
+            .update_codex_builtin_provider_desired(false, true)
+            .expect("disable immediately");
+        assert_eq!(
+            disabled.state,
+            CodexBuiltinProviderState {
+                enabled: false,
+                desired_enabled: false,
+                restart_required: false,
+            }
+        );
+        assert_eq!(disabled.environment_update, Some(false));
+        assert!(disabled.cancel_pending_login);
+        let after_disable: toml::Value = toml::from_str(
+            &fs::read_to_string(&config_path).expect("config after disable"),
+        )
+        .expect("toml");
+        assert_eq!(
+            after_disable.get("model_provider").and_then(toml::Value::as_str),
+            Some("task-handoff-model-primary")
+        );
+    }
+
+    #[test]
+    fn codex_builtin_provider_keeps_custom_providers_and_clears_managed_old_routes() {
+        let root = tempfile::tempdir().expect("tempdir");
+        let environment = model_environment(root.path());
+        let codex_home = root.path().join("home/.codex");
+        fs::create_dir_all(&codex_home).expect("codex home");
+        let old_provider = codex_provider_id("model-old");
+        let managed_provider = codex_provider_id("model-primary");
+        fs::write(
+            codex_home.join("config.toml"),
+            format!(
+                "model = \"old-model\"\nmodel_provider = \"{old_provider}\"\nopenai_base_url = \"https://old.example/v1\"\ncli_auth_credentials_store = \"file\"\n[features]\nhooks = true\n[model_providers.user_custom]\nbase_url = \"https://user.example/v1\"\n[model_providers.{old_provider}]\nbase_url = \"https://old.example/v1\"\n"
+            ),
+        )
+        .expect("seed config");
+        let mut process = process_environment(root.path());
+        process.insert(
+            "TASK_HANDOFF_PRIVATE_CONFIG_LOADED".to_string(),
+            "1".to_string(),
+        );
+        process.insert(
+            "TASK_HANDOFF_PRIVATE_CODEX_BUILTIN_PROVIDER_ENABLED".to_string(),
+            "1".to_string(),
+        );
+        process.insert(
+            "TASK_HANDOFF_PRIVATE_MODEL_CATALOG_JSON".to_string(),
+            direct_catalog().to_string(),
+        );
+        process.insert(
+            "TASK_HANDOFF_INSTANCE_ID".to_string(),
+            "ins_0000000000000".to_string(),
+        );
+
+        let config = ControlledModelConfig::load(
+            "ins_0000000000000",
+            ControlMode::Controlled,
+            &environment,
+            process,
+            "2026-12-22T00:00:01.000Z",
+        )
+        .expect("official codex config with custom catalog");
+        let parsed: toml::Table = toml::from_str(
+            &fs::read_to_string(codex_home.join("config.toml")).expect("config contents"),
+        )
+        .expect("parsed config");
+        assert_eq!(
+            parsed.get("model_provider").and_then(toml::Value::as_str),
+            Some("openai")
+        );
+        assert_eq!(
+            parsed
+                .get("cli_auth_credentials_store")
+                .and_then(toml::Value::as_str),
+            Some("file")
+        );
+        assert!(parsed.get("model").is_none());
+        assert!(parsed.get("openai_base_url").is_none());
+        assert_eq!(
+            parsed
+                .get("features")
+                .and_then(toml::Value::as_table)
+                .and_then(|features| features.get("hooks"))
+                .and_then(toml::Value::as_bool),
+            Some(true)
+        );
+        let providers = parsed
+            .get("model_providers")
+            .and_then(toml::Value::as_table)
+            .expect("model providers");
+        assert!(providers.contains_key("user_custom"));
+        assert!(providers.contains_key(&managed_provider));
+        assert!(!providers.contains_key(&old_provider));
+        assert_eq!(
+            providers
+                .get(&managed_provider)
+                .and_then(toml::Value::as_table)
+                .and_then(|provider| provider.get("base_url"))
+                .and_then(toml::Value::as_str),
+            Some("https://models.example/v1")
+        );
+        assert_eq!(
+            config.managed_environment_value(&codex_provider_api_key_env_name("model-primary")),
+            Some("direct-secret".to_string())
+        );
+        assert!(!codex_home.join("auth.json").exists());
+    }
+
+    #[test]
+    fn codex_builtin_provider_preserves_unknown_endpoints_and_non_file_store() {
+        let root = tempfile::tempdir().expect("tempdir");
+        let environment = model_environment(root.path());
+        let codex_home = root.path().join("home/.codex");
+        fs::create_dir_all(&codex_home).expect("codex home");
+        fs::write(
+            codex_home.join("config.toml"),
+            "openai_base_url = \"https://unknown.example/v1\"\nchatgpt_base_url = \"https://unknown-chat.example/v1\"\ncli_auth_credentials_store = \"keyring\"\n",
+        )
+        .expect("seed config");
+        let mut process = process_environment(root.path());
+        process.insert(
+            "TASK_HANDOFF_PRIVATE_CONFIG_LOADED".to_string(),
+            "1".to_string(),
+        );
+        process.insert(
+            "TASK_HANDOFF_PRIVATE_CODEX_BUILTIN_PROVIDER_ENABLED".to_string(),
+            "1".to_string(),
+        );
+
+        let _ = ControlledModelConfig::load(
+            "ins_0000000000000",
+            ControlMode::Controlled,
+            &environment,
+            process,
+            "2026-12-22T00:00:01.000Z",
+        )
+        .expect("official codex config");
+        let parsed: toml::Table = toml::from_str(
+            &fs::read_to_string(codex_home.join("config.toml")).expect("config contents"),
+        )
+        .expect("parsed config");
+        assert_eq!(
+            parsed.get("model_provider").and_then(toml::Value::as_str),
+            Some("openai")
+        );
+        assert_eq!(
+            parsed.get("openai_base_url").and_then(toml::Value::as_str),
+            Some("https://unknown.example/v1")
+        );
+        assert_eq!(
+            parsed.get("chatgpt_base_url").and_then(toml::Value::as_str),
+            Some("https://unknown-chat.example/v1")
+        );
+        assert_eq!(
+            parsed
+                .get("cli_auth_credentials_store")
+                .and_then(toml::Value::as_str),
+            Some("keyring")
+        );
+    }
+
+    #[test]
+    fn codex_builtin_provider_clears_managed_providers_when_catalog_becomes_empty() {
+        let root = tempfile::tempdir().expect("tempdir");
+        let environment = model_environment(root.path());
+        let codex_home = root.path().join("home/.codex");
+        fs::create_dir_all(&codex_home).expect("codex home");
+        fs::write(
+            codex_home.join("config.toml"),
+            "[model_providers.user_custom]\nbase_url = \"https://user.example/v1\"\n",
+        )
+        .expect("seed config");
+        let mut process = process_environment(root.path());
+        process.insert(
+            "TASK_HANDOFF_PRIVATE_CONFIG_LOADED".to_string(),
+            "1".to_string(),
+        );
+        process.insert(
+            "TASK_HANDOFF_PRIVATE_CODEX_BUILTIN_PROVIDER_ENABLED".to_string(),
+            "1".to_string(),
+        );
+        process.insert(
+            "TASK_HANDOFF_PRIVATE_MODEL_CATALOG_JSON".to_string(),
+            direct_catalog().to_string(),
+        );
+        process.insert(
+            "TASK_HANDOFF_INSTANCE_ID".to_string(),
+            "ins_0000000000000".to_string(),
+        );
+
+        let config = ControlledModelConfig::load(
+            "ins_0000000000000",
+            ControlMode::Controlled,
+            &environment,
+            process,
+            "2026-12-22T00:00:01.000Z",
+        )
+        .expect("official codex config with catalog");
+        let managed_provider = codex_provider_id("model-primary");
+        let with_catalog: toml::Table = toml::from_str(
+            &fs::read_to_string(codex_home.join("config.toml")).expect("config contents"),
+        )
+        .expect("parsed config");
+        assert!(with_catalog
+            .get("model_providers")
+            .and_then(toml::Value::as_table)
+            .is_some_and(|providers| providers.contains_key(&managed_provider)));
+
+        config
+            .apply_catalog(json!({
+                "protocolVersion": "2026-08-27",
+                "instanceId": "ins_0000000000000",
+                "entities": [],
+                "updatedAt": "2026-12-22T00:00:02.000Z"
+            }))
+            .expect("empty catalog update");
+        let cleared: toml::Table = toml::from_str(
+            &fs::read_to_string(codex_home.join("config.toml")).expect("config contents"),
+        )
+        .expect("parsed config");
+        let providers = cleared
+            .get("model_providers")
+            .and_then(toml::Value::as_table)
+            .expect("custom providers");
+
+        assert_eq!(
+            cleared.get("model_provider").and_then(toml::Value::as_str),
+            Some("openai")
+        );
+        assert!(cleared.get("model").is_none());
+        assert_eq!(providers.len(), 1);
+        assert!(providers.contains_key("user_custom"));
+        assert!(!providers.contains_key(&managed_provider));
+        assert!(!codex_home.join("auth.json").exists());
+    }
+
+    #[test]
+    fn legacy_codex_api_key_path_does_not_overwrite_existing_non_api_key_auth() {
+        let root = tempfile::tempdir().expect("tempdir");
+        let environment = model_environment(root.path());
+        let codex_home = root.path().join("home/.codex");
+        fs::create_dir_all(&codex_home).expect("codex home");
+        let config_path = codex_home.join("config.toml");
+        let auth_path = codex_home.join("auth.json");
+        let config_contents = "model = \"user-model\"\nmodel_provider = \"user-provider\"\n";
+        let auth_contents = json!({
+            "auth_mode": "chatgpt",
+            "tokens": { "access_token": "invalid-marker" }
+        })
+        .to_string();
+        fs::write(&config_path, config_contents).expect("seed config");
+        fs::write(&auth_path, &auth_contents).expect("seed auth");
+        let mut process = process_environment(root.path());
+        process.insert(
+            "TASK_HANDOFF_PRIVATE_CONFIG_LOADED".to_string(),
+            "1".to_string(),
+        );
+        process.insert(
+            "TASK_HANDOFF_CODEX_MODEL".to_string(),
+            "legacy-managed-model".to_string(),
+        );
+        process.insert(
+            "TASK_HANDOFF_CODEX_BASE_URL".to_string(),
+            "https://legacy.example/v1".to_string(),
+        );
+        process.insert("OPENAI_API_KEY".to_string(), "legacy-key".to_string());
+
+        let _ = ControlledModelConfig::load(
+            "ins_0000000000000",
+            ControlMode::Controlled,
+            &environment,
+            process,
+            "2026-12-22T00:00:01.000Z",
+        )
+        .expect("legacy codex config");
+        assert_eq!(
+            fs::read_to_string(&config_path).expect("config contents"),
+            config_contents
+        );
+        assert_eq!(
+            fs::read_to_string(&auth_path).expect("auth contents"),
+            auth_contents
+        );
+        assert!(fs::read_dir(&codex_home)
+            .expect("codex home")
+            .filter_map(Result::ok)
+            .all(|entry| !entry
+                .file_name()
+                .to_string_lossy()
+                .starts_with("auth.json.bak.")));
+    }
+
     fn title_input() -> AiSessionTitleInput {
         AiSessionTitleInput {
             prompt: "Fix the migration rollout".to_string(),
             output_schema: controlled_instance_ai_session::ai_session_title_output_schema(),
-            model_selection: AiSessionModelSelection {
+            model_selection: AiSessionEntityModelSelection {
                 model_entity_id: "model-title".to_string(),
                 model_name: "Title Label".to_string(),
                 model_upstream_name: Some("upstream-title".to_string()),
@@ -2241,8 +3214,13 @@ mod tests {
         intent: AiSessionModelSelectionIntent,
     ) -> Value {
         match config.resolve_selection(agent, requested, intent) {
-            Ok(Some(selection)) => json!({
+            Ok(Some(AiSessionModelSelection::Entity(selection))) => json!({
                 "modelEntityId": selection.model_entity_id,
+                "modelName": selection.model_name,
+                "modelUpstreamName": selection.model_upstream_name,
+            }),
+            Ok(Some(AiSessionModelSelection::Builtin(selection))) => json!({
+                "builtinProvider": selection.builtin_provider.as_str(),
                 "modelName": selection.model_name,
                 "modelUpstreamName": selection.model_upstream_name,
             }),
@@ -2521,6 +3499,8 @@ mod tests {
                 .resolve_selection("codex", None, AiSessionModelSelectionIntent::Session)
                 .expect("selection")
                 .expect("selected model")
+                .entity_selection()
+                .expect("entity selection")
                 .model_entity_id,
             "model-secondary"
         );
@@ -2623,17 +3603,28 @@ mod tests {
         assert!(
             parse_codex_instance_settings(json!({ "multiAgent": { "enabled": "yes" } })).is_err()
         );
+        assert!(parse_codex_instance_settings(json!({
+            "multiAgent": {
+                "enabled": true,
+                "defaultModel": {
+                    "builtinProvider": "openai",
+                    "modelName": "GPT-5",
+                    "modelUpstreamName": "gpt-5"
+                }
+            }
+        }))
+        .is_err());
     }
 
     #[test]
     fn codex_title_model_uses_the_catalog_selection_before_observed_thread_settings() {
         let root = tempfile::tempdir().unwrap();
         let config = config_with_catalog(root.path(), direct_catalog());
-        let mut selection = AiSessionModelSelection {
-            model_entity_id: "model-primary".into(),
-            model_name: "Primary Label".into(),
-            model_upstream_name: Some("upstream-primary".into()),
-        };
+        let selection = AiSessionModelSelection::entity(
+            "model-primary",
+            "Primary Label",
+            Some("upstream-primary".into()),
+        );
         assert_eq!(
             config.codex_title_model(
                 Some(&selection),
@@ -2645,7 +3636,11 @@ mod tests {
                 codex_model_provider_id("model-primary")
             ))
         );
-        selection.model_entity_id = "removed-model".into();
+        let selection = AiSessionModelSelection::entity(
+            "removed-model",
+            "Primary Label",
+            Some("upstream-primary".into()),
+        );
         assert!(config
             .codex_title_model(
                 Some(&selection),
@@ -2676,11 +3671,11 @@ mod tests {
             "2026-11-02T00:00:01.000Z",
         )
         .expect("model config");
-        let original = AiSessionModelSelection {
-            model_entity_id: "model-primary".to_string(),
-            model_name: "Primary Label".to_string(),
-            model_upstream_name: Some("upstream-primary".to_string()),
-        };
+        let original = AiSessionModelSelection::entity(
+            "model-primary",
+            "Primary Label",
+            Some("upstream-primary".to_string()),
+        );
         let selected = config
             .resolve_selection(
                 "codex",
@@ -2688,7 +3683,10 @@ mod tests {
                 AiSessionModelSelectionIntent::Session,
             )
             .expect("selection")
-            .expect("selected model");
+            .expect("selected model")
+            .entity_selection()
+            .cloned()
+            .expect("entity selection");
         assert_eq!(selected.model_name, "Primary Label");
         assert_eq!(
             selected.model_upstream_name.as_deref(),
@@ -2707,7 +3705,10 @@ mod tests {
                 AiSessionModelSelectionIntent::Session,
             )
             .expect("selection after rename")
-            .expect("selected model after rename");
+            .expect("selected model after rename")
+            .entity_selection()
+            .cloned()
+            .expect("entity selection");
         assert_eq!(selected.model_entity_id, "model-primary");
         assert_eq!(selected.model_name, "Renamed Label");
         assert_eq!(
@@ -2718,7 +3719,10 @@ mod tests {
         let default = config
             .resolve_selection("codex", None, AiSessionModelSelectionIntent::Target)
             .expect("default selection")
-            .expect("default model");
+            .expect("default model")
+            .entity_selection()
+            .cloned()
+            .expect("entity selection");
         assert_eq!(default.model_entity_id, "model-primary");
     }
 
@@ -2788,11 +3792,7 @@ mod tests {
             None,
             AiSessionModelSelectionIntent::Target,
         );
-        let stale_entity = AiSessionModelSelection {
-            model_entity_id: "removed".to_string(),
-            model_name: "Primary Label".to_string(),
-            model_upstream_name: None,
-        };
+        let stale_entity = AiSessionModelSelection::entity("removed", "Primary Label", None);
         let stale_entity_target = selection_projection(
             &config,
             "codex",
@@ -2805,11 +3805,7 @@ mod tests {
             Some(&stale_entity),
             AiSessionModelSelectionIntent::Session,
         );
-        let stale_name = AiSessionModelSelection {
-            model_entity_id: "model-primary".to_string(),
-            model_name: "removed-model".to_string(),
-            model_upstream_name: None,
-        };
+        let stale_name = AiSessionModelSelection::entity("model-primary", "removed-model", None);
         let stale_name_target = selection_projection(
             &config,
             "codex",
@@ -2824,22 +3820,19 @@ mod tests {
         );
 
         config.apply_catalog(renamed).expect("renamed catalog");
-        let stored_label = AiSessionModelSelection {
-            model_entity_id: "model-primary".to_string(),
-            model_name: "Primary Label".to_string(),
-            model_upstream_name: Some("upstream-primary".to_string()),
-        };
+        let stored_label = AiSessionModelSelection::entity(
+            "model-primary",
+            "Primary Label",
+            Some("upstream-primary".to_string()),
+        );
         let renamed_session = selection_projection(
             &config,
             "codex",
             Some(&stored_label),
             AiSessionModelSelectionIntent::Session,
         );
-        let upstream_client_name = AiSessionModelSelection {
-            model_entity_id: "model-primary".to_string(),
-            model_name: "upstream-primary".to_string(),
-            model_upstream_name: None,
-        };
+        let upstream_client_name =
+            AiSessionModelSelection::entity("model-primary", "upstream-primary", None);
         let upstream_client_name = selection_projection(
             &config,
             "codex",
@@ -2848,11 +3841,7 @@ mod tests {
         );
 
         config.apply_catalog(colliding).expect("colliding catalog");
-        let colliding = AiSessionModelSelection {
-            model_entity_id: "model-primary".to_string(),
-            model_name: "shared".to_string(),
-            model_upstream_name: None,
-        };
+        let colliding = AiSessionModelSelection::entity("model-primary", "shared", None);
         let colliding = selection_projection(
             &config,
             "codex",
@@ -3013,11 +4002,7 @@ mod tests {
             "2026-11-02T00:00:01.000Z",
         )
         .expect("model config");
-        let requested = AiSessionModelSelection {
-            model_entity_id: "missing".to_string(),
-            model_name: "Missing".to_string(),
-            model_upstream_name: None,
-        };
+        let requested = AiSessionModelSelection::entity("missing", "Missing", None);
         let error = config
             .resolve_selection(
                 "codex",
@@ -3041,6 +4026,78 @@ mod tests {
     }
 
     #[test]
+    fn codex_builtin_selection_uses_enablement_guard_catalog_and_projection() {
+        let root = tempfile::tempdir().expect("tempdir");
+        let environment = model_environment(root.path());
+        let config = ControlledModelConfig::load(
+            "ins_0000000000000",
+            ControlMode::Controlled,
+            &environment,
+            process_environment(root.path()),
+            "2026-11-02T00:00:01.000Z",
+        )
+        .expect("model config");
+        config.apply_catalog(direct_catalog()).expect("catalog");
+        config.set_codex_builtin_runtime(
+            Some(Arc::new(|| Ok(()))),
+            Some(Arc::new(|| {
+                Some(vec![CodexBuiltinCatalogModel {
+                    model_name: "GPT-5".to_string(),
+                    model_upstream_name: "gpt-5".to_string(),
+                    is_default: true,
+                    visible: true,
+                }])
+            })),
+        );
+        let builtin = AiSessionModelSelection::builtin("GPT-5", "gpt-5");
+        let error = config
+            .resolve_selection(
+                "codex",
+                Some(&builtin),
+                AiSessionModelSelectionIntent::Target,
+            )
+            .expect_err("disabled builtin must fail");
+        assert_eq!(error.code, "AI_SESSION_MODEL_SELECTION_UNSUPPORTED");
+
+        config
+            .update_codex_builtin_provider_desired(true, false)
+            .expect("enable builtin");
+        let resolved = config
+            .resolve_selection(
+                "codex",
+                Some(&builtin),
+                AiSessionModelSelectionIntent::Target,
+            )
+            .expect("resolve builtin")
+            .expect("builtin selection");
+        assert_eq!(resolved.identity(), builtin.identity());
+
+        let projected = config
+            .project_observed_model_selection("codex", "openai", "gpt-5")
+            .expect("openai provider projects");
+        assert_eq!(projected.identity(), builtin.identity());
+        assert!(config
+            .project_observed_model_selection("codex", "openai", "removed-model")
+            .is_none());
+        // While the switch is on, an unknown `openai` model is ambiguous with
+        // an old custom binding: keep it unbound instead of guessing.
+        assert!(config
+            .project_observed_model_selection("codex", "openai", "upstream-primary")
+            .is_none());
+
+        config
+            .update_codex_builtin_provider_desired(false, false)
+            .expect("disable builtin");
+        let legacy = config
+            .project_observed_model_selection("codex", "openai", "upstream-primary")
+            .expect("disabled switch keeps legacy reconciliation");
+        assert_eq!(
+            legacy.entity_selection().expect("entity").model_entity_id,
+            "model-primary"
+        );
+    }
+
+    #[test]
     fn codex_provider_identity_is_derived_from_the_stable_entity_id() {
         assert_eq!(
             codex_provider_id("Model.Primary/One"),
@@ -3054,14 +4111,20 @@ mod tests {
         let config = config_with_catalog(root.path(), opencode_catalog());
         let exact = config
             .project_model_selection("task-handoff-chat-one", "chat-upstream")
-            .expect("exact provider match");
+            .expect("exact provider match")
+            .entity_selection()
+            .expect("entity projection")
+            .clone();
         assert_eq!(exact.model_entity_id, "chat-one");
         assert_eq!(exact.model_name, "Chat One");
         assert_eq!(exact.model_upstream_name.as_deref(), Some("chat-upstream"));
 
         let unique_by_model = config
             .project_model_selection("unmanaged-provider", "chat-upstream")
-            .expect("unique model identity");
+            .expect("unique model identity")
+            .entity_selection()
+            .expect("entity projection")
+            .clone();
         assert_eq!(unique_by_model.model_entity_id, "chat-one");
 
         assert!(config
@@ -3380,17 +4443,17 @@ mod tests {
             .expect("projected model");
         assert_eq!(
             projected,
-            AiSessionModelSelection {
-                model_entity_id: "model-primary".to_string(),
-                model_name: "Primary Label".to_string(),
-                model_upstream_name: Some("upstream-primary".to_string()),
-            }
+            AiSessionModelSelection::entity(
+                "model-primary",
+                "Primary Label",
+                Some("upstream-primary".to_string()),
+            )
         );
         assert_eq!(
             config
                 .project_observed_model_selection("codex", "openai", "upstream-primary")
                 .expect("legacy provider fallback")
-                .model_name,
+                .display_name(),
             "Primary Label"
         );
     }
@@ -3428,14 +4491,14 @@ mod tests {
             config
                 .project_observed_model_selection("codex", "task-handoff-model-b", "Shared",)
                 .expect("exact provider wins")
-                .model_entity_id,
-            "model-b"
+                .entity_id(),
+            Some("model-b")
         );
     }
 
     #[test]
     fn suggestion_model_selection_reads_projection_and_private_config() {
-        let selection = AiSessionModelSelection {
+        let selection = AiSessionEntityModelSelection {
             model_entity_id: "model-primary".to_string(),
             model_name: "Primary Label".to_string(),
             model_upstream_name: Some("upstream-primary".to_string()),
@@ -3484,7 +4547,7 @@ mod tests {
         let root = tempfile::tempdir().expect("tempdir");
         let config = config_with_catalog(root.path(), direct_catalog());
         let resolved = config
-            .resolve_next_input_suggestion_model_selection(&AiSessionModelSelection {
+            .resolve_next_input_suggestion_model_selection(&AiSessionEntityModelSelection {
                 model_entity_id: "model-primary".to_string(),
                 model_name: "Primary Label".to_string(),
                 model_upstream_name: None,
@@ -3496,7 +4559,7 @@ mod tests {
             Some("upstream-primary")
         );
         let error = config
-            .resolve_next_input_suggestion_model_selection(&AiSessionModelSelection {
+            .resolve_next_input_suggestion_model_selection(&AiSessionEntityModelSelection {
                 model_entity_id: "missing".to_string(),
                 model_name: "Missing".to_string(),
                 model_upstream_name: None,
@@ -3533,11 +4596,11 @@ mod tests {
             "updatedAt": "2026-11-02T00:00:00.000Z"
         });
         let config = config_with_catalog(root.path(), catalog);
-        let selection = AiSessionModelSelection {
-            model_entity_id: "model-primary".into(),
-            model_name: "Primary Label".into(),
-            model_upstream_name: Some("upstream-primary".into()),
-        };
+        let selection = AiSessionModelSelection::entity(
+            "model-primary",
+            "Primary Label",
+            Some("upstream-primary".into()),
+        );
         for agent in ["gemini", "commandcode", "dsh"] {
             let resolved = config
                 .resolve_selection(
@@ -3546,7 +4609,10 @@ mod tests {
                     AiSessionModelSelectionIntent::Target,
                 )
                 .expect("resolve")
-                .expect("selection");
+                .expect("selection")
+                .entity_selection()
+                .cloned()
+                .expect("entity selection");
             assert_eq!(resolved.model_entity_id, "model-primary");
         }
 

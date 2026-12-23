@@ -1,6 +1,5 @@
-import type { AiSessionModelSelection, AiSessionReasoningEffort } from '@task-handoff/protocol/ai-sessions';
-import type { AiSessionModelGroup } from '@task-handoff/control-plane-client';
-import { sameModelSelection } from './model-selection';
+import { isAiSessionEntityModelSelection, type AiSessionModelSelection, type AiSessionReasoningEffort } from '@task-handoff/protocol/ai-sessions';
+import { sameModelSelection, type MobileModelGroup } from './model-selection';
 
 export type FormatModelGroupSummary = (modelName: string, count: number) => string;
 
@@ -16,14 +15,19 @@ export type ModelSettingsMenuHint = {
 export const reasoningEfforts: AiSessionReasoningEffort[] = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'];
 
 export function modelGroupSubtitle(
-  group: AiSessionModelGroup,
+  group: MobileModelGroup,
   selection: AiSessionModelSelection | undefined,
   formatSummary: FormatModelGroupSummary,
 ) {
   // Show the entry's current label after a rename while the identity still matches.
   const selected = selection ? group.models.find((model) => sameModelSelection(model, selection)) : undefined;
+  if ('builtinProvider' in group) {
+    if (group.hint) return group.hint;
+    const name = selected?.modelName ?? (group.models.length === 1 ? group.models[0].modelName : undefined);
+    return [name, group.quota].filter(Boolean).join(' · ') || undefined;
+  }
   if (selected) return selected.modelName;
-  if (selection?.modelEntityId === group.modelEntityId) return selection.modelName;
+  if (selection && isAiSessionEntityModelSelection(selection) && selection.modelEntityId === group.modelEntityId) return selection.modelName;
   const first = group.models[0]?.modelName || '';
   return group.models.length > 1 ? formatSummary(first, group.models.length) : first;
 }

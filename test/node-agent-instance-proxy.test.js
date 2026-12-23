@@ -316,3 +316,32 @@ test("AI Session tag and pin writes reach upstream only through the action reque
   }
   assert.deepEqual(forwarded, requests.map(([path]) => [`http://instance.invalid${path}`, "PUT"]));
 });
+
+test("generic instance proxy forwards Codex subscription routes without treating them as private transport", async (t) => {
+  const forwarded = [];
+  const app = Fastify({ logger: false });
+  t.after(() => app.close());
+  registerInstanceProxyRoutes(app, {
+    fetchImpl: async (url, init) => {
+      forwarded.push({ url: String(url), method: init.method, body: init.body });
+      return new Response(JSON.stringify({ data: { state: "not-authenticated" } }), { headers: { "content-type": "application/json" } });
+    },
+    metrics: createInstanceProxyMetrics(),
+    instanceBase: () => "http://instance.invalid",
+    syncModelEnvironment: async () => undefined,
+    diagnostic: () => undefined,
+  });
+  const response = await app.inject({
+    method: "POST",
+    url: "/api/node-agent/instances/inst_proxy/proxy",
+    payload: {
+      path: "/api/agent-subscriptions/codex/logout",
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: "{}",
+    },
+  });
+  assert.equal(response.statusCode, 200);
+  assert.equal(forwarded[0].url, "http://instance.invalid/api/agent-subscriptions/codex/logout");
+  assert.equal(forwarded[0].method, "POST");
+});

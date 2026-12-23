@@ -1,5 +1,5 @@
 import { COMPACT_EVENT_ENVELOPE_VERSION, AiSessionMessageSubscriptionReadyEventType, AiSessionTransientSubscriptionSchema, EventKeepalivePingSchema, aiSessionTransientSubscriptionAccepts, eventTopic, projectEventEnvelope, type AiSessionTransientSubscription, type EventEnvelope, type EventScope } from "@task-handoff/protocol/events";
-import { AiSessionEventTopic, AiSessionEventType, AiSessionMessageDeltaEventSchema, AiSessionPatchEventSchema, AiSessionRemovedEventSchema, AiSessionSnapshotEventSchema, AiSessionTimelineItemDeltaEventSchema, compactAiSessionMessageDeltaEvent, compactAiSessionTimelineItemDeltaEvent, projectAiSessionStreamEventForConsumer, type AiSessionStreamEvent } from "@task-handoff/protocol/ai-sessions";
+import { AiSessionEventTopic, AiSessionEventType, AiSessionMessageDeltaEventSchema, AiSessionPatchEventSchema, AiSessionRemovedEventSchema, AiSessionSnapshotEventSchema, AiSessionTimelineItemDeltaEventSchema, compactAiSessionMessageDeltaEvent, compactAiSessionTimelineItemDeltaEvent, projectAiSessionStreamEventForConsumer, type AiSessionConsumerProjectionContext, type AiSessionStreamEvent } from "@task-handoff/protocol/ai-sessions";
 import { AiSessionConsumerHierarchyCapabilitiesSchema, type AiSessionConsumerHierarchyCapabilities } from "@task-handoff/protocol/ai-session-provider-capabilities";
 import type { ControlPlanePermissionId } from "@task-handoff/protocol/control-plane-access";
 import { OPERATION_APPROVAL_PERMISSION } from "@task-handoff/protocol/operation-approvals";
@@ -62,7 +62,7 @@ function eventId() {
 
 export class ControlPlaneEventBus {
   private readonly clients = new Set<EventSocket>();
-  private readonly listeners = new Map<(event: EventEnvelope) => void, { audienceUserId?: string; authorizationRevision?: number }>();
+  private readonly listeners = new Map<(event: EventEnvelope, projection?: AiSessionConsumerProjectionContext) => void, { audienceUserId?: string; authorizationRevision?: number }>();
   private readonly transientDemandListeners = new Set<(demand: ControlPlaneAiSessionTransientDemand) => void>();
   private readonly resourceMetricDemandListeners = new Set<(demand: ControlPlaneResourceMetricDemand) => void>();
   private readonly externalTransientDemands = new Map<symbol, AiSessionTransientSubscription | undefined>();
@@ -124,7 +124,7 @@ export class ControlPlaneEventBus {
     });
   }
 
-  publish<T>(type: string, payload: T, options: { scope?: EventScope; topic?: string; sourceEvent?: Pick<EventEnvelope, "id" | "createdAt" | "replay" | "messagePosition">; audienceUserId?: string } = {}): ControlPlaneEvent<T> {
+  publish<T>(type: string, payload: T, options: { scope?: EventScope; topic?: string; sourceEvent?: Pick<EventEnvelope, "id" | "createdAt" | "replay" | "messagePosition">; audienceUserId?: string; aiSessionProjection?: AiSessionConsumerProjectionContext } = {}): ControlPlaneEvent<T> {
     const event = this.createEvent(type, payload, options);
     if (NODE_DERIVED_EVENT_TOPICS.has(event.topic) && !event.scope?.nodeId && !event.scope?.instanceId) {
       this.droppedUnscopedNodeEvents += 1;
@@ -137,7 +137,7 @@ export class ControlPlaneEventBus {
     for (const [listener, audience] of this.listeners) {
       if (options.audienceUserId && audience.audienceUserId !== options.audienceUserId) continue;
       try {
-        listener(event);
+        listener(event, options.aiSessionProjection);
       } catch {
         this.listeners.delete(listener);
       }
@@ -147,7 +147,7 @@ export class ControlPlaneEventBus {
         || client.authorization?.userId === options.audienceUserId
         || client.authorization?.ownerUserId === options.audienceUserId;
       if (client.readyState === client.OPEN && audienceMatches && authorizedEvent(client, event) && subscribed(client.topics, topic, type) && subscribedInstance(client.instanceIds, event.scope) && subscribedResourceMetrics(client, event) && subscribedAiSessionTransient(client, event)) {
-        const projected = projectAuthorityEvent(event, client.aiSessionHierarchy);
+        const projected = projectAuthorityEvent(event, client.aiSessionHierarchy, options.aiSessionProjection);
         const frame = projected === event
           ? client.eventEnvelopeVersion === COMPACT_EVENT_ENVELOPE_VERSION ? compactFrame ??= encodedCompactPublicEvent(event) : { encoded, bytes: encodedBytes }
           : encodedPublicEvent(projected, client.eventEnvelopeVersion);
@@ -197,7 +197,7 @@ export class ControlPlaneEventBus {
    * while still receiving normal broadcast events. Without it a listener sees
    * the same public stream as before and never receives personal approvals.
    */
-  on(listener: (event: EventEnvelope) => void, options: { audienceUserId?: string; authorizationRevision?: number } = {}) {
+  on(listener: (event: EventEnvelope, projection?: AiSessionConsumerProjectionContext) => void, options: { audienceUserId?: string; authorizationRevision?: number } = {}) {
     this.listeners.set(listener, options);
     return () => {
       this.listeners.delete(listener);
@@ -425,6 +425,7 @@ const NODE_DERIVED_EVENT_TOPICS = new Set([
   "instances",
   "app.sessions",
   "ai.sessions",
+  "agent.subscriptions",
   "apps",
   "agents",
   "browser",
@@ -445,6 +446,9 @@ function authorizedEvent(client: EventSocket, event: EventEnvelope) {
   }
   if (event.type === "desktop-turn.updated") return authorization?.permissionIds.includes("settings:manage") === true;
   if (event.type === "desktop-connection-options.changed" && authorization) return authorization.permissionIds.includes("instances:interactive");
+  if (event.type.startsWith("agent-subscription.") && authorization) {
+    return authorization.permissionIds.includes("instances:read") || authorization.permissionIds.includes("ai-sessions:read");
+  }
   if (!authorization) return true;
   if (event.topic === "update-center") {
     const instanceId = event.scope?.instanceId;
@@ -542,15 +546,25 @@ function parseClientMessage(value: unknown): { type?: string; sentAt?: string; t
   }
 }
 
-function projectAuthorityEvent(event: EventEnvelope, hierarchy: AiSessionConsumerHierarchyCapabilities | undefined): EventEnvelope {
+export function projectAuthorityEvent(
+  event: EventEnvelope,
+  hierarchy: AiSessionConsumerHierarchyCapabilities | undefined,
+  projection?: AiSessionConsumerProjectionContext,
+): EventEnvelope {
   if (event.type !== AiSessionEventType.Snapshot && event.type !== AiSessionEventType.Patch && event.type !== AiSessionEventType.Removed) return event;
   const schema = event.type === AiSessionEventType.Snapshot ? AiSessionSnapshotEventSchema
     : event.type === AiSessionEventType.Patch ? AiSessionPatchEventSchema
       : AiSessionRemovedEventSchema;
   const payload = schema.safeParse(event.payload);
   if (!payload.success) return event;
-  const projected = projectAiSessionStreamEventForConsumer({ type: event.type, payload: payload.data } as AiSessionStreamEvent, hierarchy);
-  return projected.payload === event.payload ? event : { ...event, payload: projected.payload };
+  const projected = projectAiSessionStreamEventForConsumer(
+    { type: event.type, payload: payload.data } as AiSessionStreamEvent,
+    hierarchy,
+    projection,
+  );
+  return projected.type === event.type && projected.payload === event.payload
+    ? event
+    : { ...event, type: projected.type, payload: projected.payload };
 }
 
 function encodedPublicEvent(event: EventEnvelope, version: 1 | typeof COMPACT_EVENT_ENVELOPE_VERSION | undefined) {

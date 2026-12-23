@@ -1,8 +1,73 @@
 import { z } from "zod";
-import { isAiSessionResourceMentionKind, type AiSessionReferenceKind, type AiSessionResourceReferenceKind } from "./ai-sessions.ts";
-import { AiSessionSideChatCapabilitiesSchema, normalizeAiSessionSideChatCapabilities } from "./ai-sessions.ts";
+import {
+  AiSessionBuiltinProviderSchema,
+  AiSessionSideChatCapabilitiesSchema,
+  isAiSessionResourceMentionKind,
+  normalizeAiSessionBuiltinProviders,
+  normalizeAiSessionSideChatCapabilities,
+  type AiSessionBuiltinProvider,
+  type AiSessionReferenceKind,
+  type AiSessionResourceReferenceKind,
+} from "./ai-sessions.ts";
 
 const AiSessionCapabilityAgentSchema = z.string().trim().min(1).max(120);
+
+export const AI_SESSION_SUBSCRIPTION_LOGIN_INTERACTIONS = ["device-code", "browser"] as const;
+export const AiSessionSubscriptionLoginInteractionSchema = z.enum(AI_SESSION_SUBSCRIPTION_LOGIN_INTERACTIONS);
+
+function normalizeAiSessionSubscriptionLoginInteractions(value: unknown): AiSessionSubscriptionLoginInteraction[] {
+  if (!Array.isArray(value)) return [];
+  const interactions: AiSessionSubscriptionLoginInteraction[] = [];
+  const seen = new Set<AiSessionSubscriptionLoginInteraction>();
+  for (const entry of value) {
+    if (typeof entry !== "string") continue;
+    const parsed = AiSessionSubscriptionLoginInteractionSchema.safeParse(entry.trim());
+    if (!parsed.success || seen.has(parsed.data)) continue;
+    seen.add(parsed.data);
+    interactions.push(parsed.data);
+  }
+  return interactions.slice(0, 4);
+}
+
+function emptyAiSessionSubscriptionCapabilities() {
+  return {
+    status: false,
+    loginInteractions: [] as AiSessionSubscriptionLoginInteraction[],
+    cancelLogin: false,
+    logout: false,
+    models: false,
+    usage: false,
+    notifications: false,
+  };
+}
+
+export const AiSessionSubscriptionCapabilitiesSchema = z.object({
+  status: z.boolean().default(false).catch(false),
+  // Compatibility for the subscription rollout: absence or a malformed list
+  // disables only login interactions and never implies device-code support.
+  loginInteractions: z.preprocess(
+    normalizeAiSessionSubscriptionLoginInteractions,
+    z.array(AiSessionSubscriptionLoginInteractionSchema).max(4).default([]),
+  ),
+  cancelLogin: z.boolean().default(false).catch(false),
+  logout: z.boolean().default(false).catch(false),
+  models: z.boolean().default(false).catch(false),
+  usage: z.boolean().default(false).catch(false),
+  notifications: z.boolean().default(false).catch(false),
+}).strip().default(emptyAiSessionSubscriptionCapabilities);
+
+function emptyAiSessionModelSelectionCapabilities() {
+  return {
+    selectModelAtCreate: false,
+    selectProviderAtCreate: false,
+    selectModelAtResume: false,
+    selectProviderAtResume: false,
+    switchModelWithinProvider: false,
+    switchProviderDuringSession: false,
+    stableIdentity: false,
+    builtinProviders: [] as AiSessionBuiltinProvider[],
+  };
+}
 
 export const AiSessionModelSelectionCapabilitiesSchema = z.object({
   selectModelAtCreate: z.boolean().default(false),
@@ -16,15 +81,14 @@ export const AiSessionModelSelectionCapabilitiesSchema = z.object({
   // schema predates the additive `modelUpstreamName` field. Callers must omit
   // that field when talking to such an instance or its parse rejects the body.
   stableIdentity: z.boolean().default(false),
-}).strip().default({
-  selectModelAtCreate: false,
-  selectProviderAtCreate: false,
-  selectModelAtResume: false,
-  selectProviderAtResume: false,
-  switchModelWithinProvider: false,
-  switchProviderDuringSession: false,
-  stableIdentity: false,
-});
+  // Compatibility for v0.0.78: absence keeps the entity-only selection shape.
+  // Each declared provider is an independent source; malformed values close
+  // only built-in sources and leave legacy entity selection untouched.
+  builtinProviders: z.preprocess(
+    normalizeAiSessionBuiltinProviders,
+    z.array(AiSessionBuiltinProviderSchema).max(4).default([]),
+  ),
+}).strip().default(emptyAiSessionModelSelectionCapabilities);
 
 export const AiSessionReasoningEffortCapabilitiesSchema = z.object({
   selectAtCreate: z.boolean().default(false),
@@ -56,12 +120,19 @@ export const AiSessionHierarchyCapabilitiesSchema = AiSessionHierarchyCapabiliti
 export const AiSessionConsumerHierarchyCapabilitiesSchema = AiSessionHierarchyCapabilitiesDocumentSchema.extend({
   // Compatibility for v0.0.67: absence hides transient side chats.
   sideChats: z.boolean().default(false),
+  // Compatibility for v0.0.78: absence omits built-in model selections from
+  // the authority projection. Consumers opt into each source they can parse.
+  builtinProviders: z.preprocess(
+    normalizeAiSessionBuiltinProviders,
+    z.array(AiSessionBuiltinProviderSchema).max(4).default([]),
+  ),
 }).strip().default({
   subagents: false,
   nextInputSuggestion: false,
   resourceMentions: false,
   browserTargetMentions: false,
   sideChats: false,
+  builtinProviders: [],
 });
 
 function emptyMentionCapabilities() {
@@ -134,6 +205,16 @@ export const AiSessionProviderCapabilitySchema = z.object({
   }).passthrough(),
   // Compatibility for v0.0.23: absence disables only model-selection UI/actions.
   modelSelection: AiSessionModelSelectionCapabilitiesSchema.optional(),
+  // Compatibility for the subscription rollout: absence or a malformed
+  // document disables only account/subscription operations for this Agent.
+  subscription: z.preprocess(
+    (value) => {
+      if (value === undefined) return undefined;
+      const parsed = AiSessionSubscriptionCapabilitiesSchema.safeParse(value);
+      return parsed.success ? parsed.data : undefined;
+    },
+    AiSessionSubscriptionCapabilitiesSchema.optional(),
+  ),
   // Compatibility for v0.0.23: absence disables only reasoning-effort UI/actions.
   reasoningEffort: AiSessionReasoningEffortCapabilitiesSchema.optional(),
   // Compatibility for v0.0.28: absence means this provider only exposes a flat Session list.
@@ -153,6 +234,8 @@ export const AiSessionProviderCapabilitiesSchema = z.array(AiSessionProviderCapa
 
 export type AiSessionProviderCapability = z.infer<typeof AiSessionProviderCapabilitySchema>;
 export type AiSessionModelSelectionCapabilities = z.infer<typeof AiSessionModelSelectionCapabilitiesSchema>;
+export type AiSessionSubscriptionLoginInteraction = z.infer<typeof AiSessionSubscriptionLoginInteractionSchema>;
+export type AiSessionSubscriptionCapabilities = z.infer<typeof AiSessionSubscriptionCapabilitiesSchema>;
 export type AiSessionReasoningEffortCapabilities = z.infer<typeof AiSessionReasoningEffortCapabilitiesSchema>;
 export type AiSessionHierarchyCapabilities = z.infer<typeof AiSessionHierarchyCapabilitiesSchema>;
 export type AiSessionConsumerHierarchyCapabilities = z.infer<typeof AiSessionConsumerHierarchyCapabilitiesSchema>;
@@ -166,6 +249,47 @@ export function normalizeAiSessionModelSelectionCapabilities(
   return AiSessionModelSelectionCapabilitiesSchema.parse(
     parsed.success ? parsed.data.modelSelection : undefined,
   );
+}
+
+export function normalizeAiSessionSubscriptionCapabilities(
+  capability: unknown,
+): AiSessionSubscriptionCapabilities {
+  const parsed = AiSessionProviderCapabilitySchema.safeParse(capability);
+  return AiSessionSubscriptionCapabilitiesSchema.parse(
+    parsed.success ? parsed.data.subscription : undefined,
+  );
+}
+
+export function supportsAiSessionBuiltinModelProvider(
+  capability: unknown,
+  provider: AiSessionBuiltinProvider,
+) {
+  return normalizeAiSessionModelSelectionCapabilities(capability).builtinProviders.includes(provider);
+}
+
+export type AiSessionSubscriptionOperation =
+  | "status"
+  | "login"
+  | "cancelLogin"
+  | "logout"
+  | "models"
+  | "usage"
+  | "notifications";
+
+export function supportsAiSessionSubscriptionOperation(
+  capability: unknown,
+  operation: AiSessionSubscriptionOperation,
+) {
+  const subscription = normalizeAiSessionSubscriptionCapabilities(capability);
+  if (operation === "login") return subscription.loginInteractions.length > 0;
+  return subscription[operation] === true;
+}
+
+export function supportsAiSessionSubscriptionLoginInteraction(
+  capability: unknown,
+  interaction: AiSessionSubscriptionLoginInteraction,
+) {
+  return normalizeAiSessionSubscriptionCapabilities(capability).loginInteractions.includes(interaction);
 }
 
 export function normalizeAiSessionReasoningEffortCapabilities(

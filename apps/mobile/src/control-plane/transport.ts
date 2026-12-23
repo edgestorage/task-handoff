@@ -27,7 +27,7 @@ export type MobileControlPlaneEvent = {
   type: string;
   topic?: string;
   payload?: unknown;
-  scope?: { instanceId?: string; nodeId?: string };
+  scope?: EventScope;
 };
 
 /**

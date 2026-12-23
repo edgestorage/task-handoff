@@ -4,7 +4,7 @@ import path from "node:path";
 import { rm } from "node:fs/promises";
 import { pathToFileURL } from "node:url";
 import { methods, type ContentBlock, type RequestPermissionRequest, type RequestPermissionResponse, type SessionNotification, type ToolCallUpdate } from "@agentclientprotocol/sdk";
-import type { AiSessionModelSelection, AiSessionPermissionMode, AiSessionReasoningEffort, AiSessionStatus, AiSessionTimelineItem } from "@task-handoff/protocol/ai-sessions";
+import { isAiSessionEntityModelSelection, type AiSessionEntityModelSelection, type AiSessionModelSelection, type AiSessionPermissionMode, type AiSessionReasoningEffort, type AiSessionStatus, type AiSessionTimelineItem } from "@task-handoff/protocol/ai-sessions";
 import { connectAcp, type AcpLaunch } from "./acp-connection";
 import { mergeAcpToolSnapshot, projectAcpToolActivity, type AcpToolSnapshot } from "./acp-timeline";
 import { appendAttachmentPaths, materializeAiSessionAttachments } from "./ai-session-attachments";
@@ -29,7 +29,7 @@ type Binding = {
   configuration?: AcpSessionConfiguration;
   modes?: AcpSessionModes;
   permissionMode?: AiSessionPermissionMode;
-  modelSelection?: AiSessionModelSelection;
+  modelSelection?: AiSessionEntityModelSelection;
   reasoningEffort?: AiSessionReasoningEffort;
   cleanupDir?: string;
   persistSessionHome?: AcpLaunch["persistSessionHome"];
@@ -49,6 +49,11 @@ type MessageDelta = { sessionId: string; providerSessionId: string; turnId: stri
 type ReplayTurn = { user: string; assistant: string; responding: boolean; hasTools: boolean };
 
 const cancelled = (): RequestPermissionResponse => ({ outcome: { outcome: "cancelled" } });
+
+function requireAcpEntitySelection(agent: string, selection: AiSessionModelSelection): AiSessionEntityModelSelection {
+  if (isAiSessionEntityModelSelection(selection)) return selection;
+  throw aiSessionControlError("AI_SESSION_MODEL_SELECTION_UNSUPPORTED", `${agent} does not support the Codex built-in model provider.`, 409);
+}
 
 export function invalidateAcpSession(registry: AiSessionRegistry, session: AiSessionStatus) {
   const active = session.status === "running" || session.status === "waiting";
@@ -84,19 +89,27 @@ export class AcpSessionProvider implements AiSessionControlProvider {
   }
 
   async createSession(input: AiSessionProviderCreateInput) {
-    return this.open(input.cwd, undefined, input.permissionMode, input.modelSelection, input.reasoningEffort, input.appendedPrompt);
+    return this.open(
+      input.cwd,
+      undefined,
+      input.permissionMode,
+      input.modelSelection ? requireAcpEntitySelection(this.agent, input.modelSelection) : undefined,
+      input.reasoningEffort,
+      input.appendedPrompt,
+    );
   }
 
   async restore(providerSessionId: string, cwd: string, modelSelection?: AiSessionModelSelection, reasoningEffort?: AiSessionReasoningEffort) {
-    if (this.sessions.has(providerSessionId)) return modelSelection;
+    const selection = modelSelection ? requireAcpEntitySelection(this.agent, modelSelection) : undefined;
+    if (this.sessions.has(providerSessionId)) return selection;
     if (!cwd) throw aiSessionControlError("AI_SESSION_RESUME_UNAVAILABLE", "The ACP session has no workspace.", 409);
-    const result = await this.open(cwd, providerSessionId, undefined, modelSelection, reasoningEffort, this.instructionBySession.get(providerSessionId));
+    const result = await this.open(cwd, providerSessionId, undefined, selection, reasoningEffort, this.instructionBySession.get(providerSessionId));
     const session = this.registry.getByProviderSessionId(this.agent, providerSessionId);
     if (session) this.markSessionActions(session);
     return result.modelSelection;
   }
 
-  private async open(cwd: string, providerSessionId?: string, permissionMode?: AiSessionPermissionMode, modelSelection?: AiSessionModelSelection, reasoningEffort?: AiSessionReasoningEffort, appendedPrompt?: string) {
+  private async open(cwd: string, providerSessionId?: string, permissionMode?: AiSessionPermissionMode, modelSelection?: AiSessionEntityModelSelection, reasoningEffort?: AiSessionReasoningEffort, appendedPrompt?: string) {
     const operation = this.connectSession(cwd, this.generation, providerSessionId, permissionMode, modelSelection, reasoningEffort, appendedPrompt);
     this.starting.add(operation);
     try {
@@ -106,7 +119,7 @@ export class AcpSessionProvider implements AiSessionControlProvider {
     }
   }
 
-  private async connectSession(cwd: string, generation: number, providerSessionId?: string, permissionMode?: AiSessionPermissionMode, modelSelection?: AiSessionModelSelection, reasoningEffort?: AiSessionReasoningEffort, appendedPrompt?: string) {
+  private async connectSession(cwd: string, generation: number, providerSessionId?: string, permissionMode?: AiSessionPermissionMode, modelSelection?: AiSessionEntityModelSelection, reasoningEffort?: AiSessionReasoningEffort, appendedPrompt?: string) {
     const binding: Binding = {};
     const replay = providerSessionId ? new AcpReplay() : undefined;
     try {
@@ -267,20 +280,23 @@ export class AcpSessionProvider implements AiSessionControlProvider {
   }
 
   async updateModelSelection(session: AiSessionStatus, selection: AiSessionModelSelection) {
+    const entitySelection = requireAcpEntitySelection(this.agent, selection);
     const binding = this.requireBinding(session);
     if (binding.turn) throw aiSessionControlError("AI_SESSION_MODEL_SELECTION_CONFLICT", "The model cannot be changed while a turn is active.", 409);
-    const previousEntityId = binding.modelSelection?.modelEntityId ?? session.modelSelection?.modelEntityId;
-    if (this.agent === "gemini" && previousEntityId && previousEntityId !== selection.modelEntityId) {
+    const previousSelection = binding.modelSelection
+      ?? (session.modelSelection && isAiSessionEntityModelSelection(session.modelSelection) ? session.modelSelection : undefined);
+    const previousEntityId = previousSelection?.modelEntityId;
+    if (this.agent === "gemini" && previousEntityId && previousEntityId !== entitySelection.modelEntityId) {
       throw aiSessionControlError(
         "AI_SESSION_MODEL_SELECTION_UNSUPPORTED",
         "Gemini requires a new session to change the configured model provider.",
         409,
       );
     }
-    await this.applyModelSelection(binding, binding.providerId!, selection, {
+    await this.applyModelSelection(binding, binding.providerId!, entitySelection, {
       cancellationSignal: AbortSignal.timeout(15_000), stopWaitingOnCancel: true,
     });
-    const actualSelection = binding.modelSelection ?? selection;
+    const actualSelection = binding.modelSelection ?? entitySelection;
     this.registry.applyRealtimeEvent(session.id, {
       kind: "model-selection",
       modelSelection: actualSelection,
@@ -417,7 +433,7 @@ export class AcpSessionProvider implements AiSessionControlProvider {
   private async applyModelSelection(
     binding: Binding,
     sessionId: string,
-    selection: AiSessionModelSelection,
+    selection: AiSessionEntityModelSelection,
     options: { cancellationSignal?: AbortSignal; stopWaitingOnCancel?: boolean },
   ) {
     const connection = binding.connection;

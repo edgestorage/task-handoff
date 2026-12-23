@@ -6,6 +6,7 @@ import { mobileWebType } from '../mobile-web-typography';
 import { useMobileTheme, type MobileThemeColors } from '../theme';
 import { MenuIcon } from './MenuIcon';
 import { floatingMenuHasLeadingIcon, type FloatingMenuItem, type FloatingMenuPage } from './menu-model';
+import { AiAgentIcon } from '../AiAgentIcon';
 
 /** Where the menu points at, in window coordinates. `point` is set for long-press menus. */
 export type FloatingMenuAnchor = {
@@ -194,6 +195,7 @@ function renderItem(
     {leading ? <View style={styles.iconSlot}>
       {item.selected
         ? <MenuIcon color={item.disabled ? colors.textMuted : item.destructive ? colors.error : colors.primary} name="checkmark" size={18} />
+        : item.agentIcon ? <AiAgentIcon agent={item.agentIcon} color={tint} label={item.label} size={20} />
         : item.iconSource
           ? <Image resizeMode="contain" source={item.iconSource} style={styles.iconImage} tintColor={tint} />
           : item.icon ? <MenuIcon color={tint} name={item.icon} size={20} /> : null}

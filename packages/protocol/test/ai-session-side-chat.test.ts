@@ -96,6 +96,7 @@ test("consumer hierarchy opt-in defaults off for v0.0.67 and preserves provider 
     resourceMentions: false,
     browserTargetMentions: false,
     sideChats: false,
+    builtinProviders: [],
   });
   assert.deepEqual(AiSessionConsumerHierarchyCapabilitiesSchema.parse({
     subagents: true,
@@ -107,6 +108,7 @@ test("consumer hierarchy opt-in defaults off for v0.0.67 and preserves provider 
     resourceMentions: false,
     browserTargetMentions: false,
     sideChats: false,
+    builtinProviders: [],
   });
   assert.equal(AiSessionConsumerHierarchyCapabilitiesSchema.parse({ sideChats: true }).sideChats, true);
 });

@@ -1,6 +1,7 @@
 import type { ImageSourcePropType } from 'react-native';
 
 import type { IconName } from '../Icon';
+import type { AiAgentKind } from '../AiAgentIcon';
 
 /**
  * Platform-neutral description of a floating (iOS style) menu. Android renders it
@@ -11,6 +12,7 @@ export type FloatingMenuItem = {
   label: string;
   subtitle?: string;
   icon?: IconName;
+  agentIcon?: AiAgentKind;
   iconSource?: ImageSourcePropType;
   iconColor?: string;
   destructive?: boolean;
@@ -41,5 +43,5 @@ export type FloatingMenuPage = {
 };
 
 export function floatingMenuHasLeadingIcon(blocks: FloatingMenuBlock[]) {
-  return blocks.some((block) => block.type === 'item' && Boolean(block.item.icon || block.item.iconSource || block.item.selected));
+  return blocks.some((block) => block.type === 'item' && Boolean(block.item.icon || block.item.agentIcon || block.item.iconSource || block.item.selected));
 }

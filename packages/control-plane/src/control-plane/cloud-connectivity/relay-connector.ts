@@ -22,6 +22,7 @@ import {
   type RelaySessionGrant,
 } from "@task-handoff/cloud-contracts";
 import { COMPACT_EVENT_ENVELOPE_VERSION, AiSessionTransientSubscriptionSchema, type AiSessionTransientSubscription, type EventEnvelope } from "@task-handoff/protocol/events";
+import { AiSessionConsumerHierarchyCapabilitiesSchema, type AiSessionConsumerHierarchyCapabilities } from "@task-handoff/protocol/ai-session-provider-capabilities";
 import {
   RELAY_BODY_CHUNK_BYTES,
   RelayBinaryBodySchema,
@@ -50,7 +51,7 @@ export type RelaySessionBridge = {
   openBrowser?(actor: ControlPlaneActor, instanceId: string, handlers: BrowserChannelHandlers): Promise<BrowserChannel>;
   openRemoteDesktop?(actor: ControlPlaneActor, input: { path: string; protocols: string[] }, handlers: BrowserChannelHandlers): Promise<BrowserChannel>;
   request(actor: ControlPlaneActor, input: { path: string; method: string; headers: Record<string, string>; body?: unknown; bodyStream?: Readable; binaryResponse?: boolean; signal?: AbortSignal }): Promise<{ status: number; body?: unknown; binary?: { bytes: Uint8Array; contentType?: string; filename?: string } }>;
-  subscribe(actor: ControlPlaneActor, topics: string[], listener: (event: EventEnvelope) => void, aiSessionTransient?: AiSessionTransientSubscription, resourceMetricInstanceIds?: string[]): () => void;
+  subscribe(actor: ControlPlaneActor, topics: string[], listener: (event: EventEnvelope) => void, aiSessionTransient?: AiSessionTransientSubscription, resourceMetricInstanceIds?: string[], aiSessionHierarchy?: AiSessionConsumerHierarchyCapabilities): () => void;
   openTty?(actor: ControlPlaneActor, input: { instanceId: string; sessionId: string }, listener: (message: RelayEnvelope) => void): Promise<{ send(data: string): void; resize(cols: number, rows: number): void; close(): void }>;
 };
 
@@ -779,8 +780,9 @@ export class EncryptedControlPlaneRelaySession {
       const resourceMetricInstanceIds = Array.isArray(value.body?.metricInstanceIds)
         ? value.body.metricInstanceIds.map(String).filter(Boolean)
         : undefined;
+      const hierarchy = AiSessionConsumerHierarchyCapabilitiesSchema.safeParse(value.body?.aiSessionHierarchy);
       const compact = value.body?.eventEnvelopeVersion === COMPACT_EVENT_ENVELOPE_VERSION;
-      this.unsubscribe = this.bridge.subscribe(this.actor, topics, (event) => this.sendFromBridge({ type: "event", event: compact ? projectCompactPublicEvent(event) : event }), transient.success ? transient.data : undefined, resourceMetricInstanceIds);
+      this.unsubscribe = this.bridge.subscribe(this.actor, topics, (event) => this.sendFromBridge({ type: "event", event: compact ? projectCompactPublicEvent(event) : event }), transient.success ? transient.data : undefined, resourceMetricInstanceIds, hierarchy.success ? hierarchy.data : undefined);
       return;
     }
     // The Relay carries an idle channel to nothing, so a client that only

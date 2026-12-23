@@ -1,4 +1,4 @@
-import { AI_SESSION_DEFAULT_REASONING_EFFORT, AiSessionGoalSchema, AiSessionReasoningEffortSchema, AiSessionTimelineSchema, AiSessionTurnTimelineSchema, isAiSessionSideChat, sameAiSessionModelSelection, type AiSessionCommandInput, type AiSessionCommandResult, type AiSessionGoal, type AiSessionModelSelection, type AiSessionReasoningEffort, type AiSessionStatus, type AiSessionTimelineItem } from "@task-handoff/protocol/ai-sessions";
+import { AI_SESSION_DEFAULT_REASONING_EFFORT, AiSessionGoalSchema, AiSessionReasoningEffortSchema, AiSessionTimelineSchema, AiSessionTurnTimelineSchema, isAiSessionBuiltinModelSelection, isAiSessionEntityModelSelection, isAiSessionModelSelectionAllowedForAgent, isAiSessionSideChat, sameAiSessionModelSelection, sameAiSessionModelSelectionProvider, type AiSessionCommandInput, type AiSessionCommandResult, type AiSessionEntityModelSelection, type AiSessionGoal, type AiSessionModelSelection, type AiSessionReasoningEffort, type AiSessionStatus, type AiSessionTimelineItem } from "@task-handoff/protocol/ai-sessions";
 import type { AiSessionActionResult, AiSessionApprovalDecision, AiSessionControlProvider, AiSessionProviderCreateInput, AiSessionProviderCreateResult, AiSessionProviderForkInput, AiSessionProviderForkResult, AiSessionProviderSideChatInput, AiSessionProviderSideChatResult, AiSessionProviderTimelineItemListener, AiSessionSendInput } from "./ai-session-control";
 import { aiSessionControlError } from "./ai-session-control";
 import type { AiSessionDiscoveryContext, AiSessionDiscoveryProvider } from "./ai-session-discovery";
@@ -16,6 +16,7 @@ import { codexPermissionOverrides } from "./codex-app-server/session/control";
 import { CodexAppServerSessionDiscovery } from "./codex-app-server/session/discovery";
 import { CodexAppServerSessionProjector } from "./codex-app-server/session/projector";
 import { CodexThreadTitleGenerator } from "./codex-app-server/session/title-generator";
+import { CodexAppServerSubscriptionAdapter, codexAppServerSubscriptionCapabilities } from "./codex-app-server/subscription-adapter";
 import { AiSessionTimelineStore as CodexTimelineStore } from "./ai-session/timeline-store";
 import { CodexAppServerMentions } from "./codex-app-server/mentions";
 import { codexItemTimeline, codexThreadTimeline, mergeCodexTimelineItems } from "./codex-app-server/protocol/timeline";
@@ -78,6 +79,19 @@ function nextInputNonemptyString(value: unknown) {
   return typeof value === "string" && value.trim() ? value.trim() : undefined;
 }
 
+function codexBuiltinProviderUnsupported() {
+  return aiSessionControlError(
+    "AI_SESSION_MODEL_SELECTION_UNSUPPORTED",
+    "The Codex built-in provider is not available in this runtime.",
+    409,
+  );
+}
+
+function codexModelSelection(selection: AiSessionModelSelection): AiSessionModelSelection {
+  if (isAiSessionModelSelectionAllowedForAgent(selection, "codex")) return selection;
+  throw codexBuiltinProviderUnsupported();
+}
+
 function parseCodexGoal(value: unknown): AiSessionGoal | undefined {
   if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
   const record = value as Record<string, unknown>;
@@ -114,6 +128,8 @@ type CodexAppServerBridgeOptions = {
   onSuccessfulTurn?: (sessionId: string, providerTurnId?: string) => void;
   timelineStorePath?: string;
   threadStartDefaults?: Pick<CodexThreadStartOptions, "model" | "modelProvider">;
+  /** Recompute unselected thread defaults from the current instance state. */
+  resolveThreadStartDefaults?: () => Pick<CodexThreadStartOptions, "model" | "modelProvider">;
   resolveModelSelection?: (selection: AiSessionModelSelection) => Pick<CodexThreadStartOptions, "model" | "modelProvider">;
   projectModelSelection?: (modelProvider: string, model: string) => AiSessionModelSelection | undefined;
   onDiagnostic?: (diagnostic: Record<string, unknown>) => void;
@@ -124,6 +140,10 @@ type CodexAppServerBridgeOptions = {
   // Owners republish their snapshot when that version resolves so a lazy
   // app-server start cannot leave stale capabilities behind.
   onCapabilitiesChanged?: () => void;
+  subscriptionIsolationGuard?: () => boolean;
+  subscriptionOfficialProviderEnabled?: () => boolean;
+  subscriptionOfficialAuthFilePath?: () => string | undefined;
+  subscriptionReloadProcess?: () => Promise<void>;
 };
 
 export type { CodexAppServerClientLike } from "./codex-app-server/client/contract";
@@ -139,6 +159,7 @@ export class CodexAppServerSessionBridge implements AiSessionControlProvider, Ai
   private readonly projector: CodexAppServerSessionProjector;
   private readonly titleGenerator: CodexThreadTitleGenerator;
   private readonly mentions: CodexAppServerMentions;
+  readonly subscription: CodexAppServerSubscriptionAdapter;
   private readonly timelineStore?: CodexTimelineStore;
   private readonly injectedClient?: CodexAppServerClientLike;
   private capabilityClient?: CodexAppServerClientLike;
@@ -173,6 +194,7 @@ export class CodexAppServerSessionBridge implements AiSessionControlProvider, Ai
       }),
       onEvent: (event) => this.applyProviderEvent(event),
       onInvalidate: () => {
+        this.subscription?.connectionInvalidated();
         this.discardEphemeralSideChats();
         this.timelineSourceByThread.clear();
         this.timelineSourceReads.clear();
@@ -185,6 +207,15 @@ export class CodexAppServerSessionBridge implements AiSessionControlProvider, Ai
       },
     });
     this.connection = connection;
+    this.subscription = new CodexAppServerSubscriptionAdapter({
+      readyClient: () => this.requireReadyClient(),
+      readClient: async () => this.connection.readyExisting()?.client,
+      isolationGuard: this.options.subscriptionIsolationGuard,
+      officialProviderEnabled: this.options.subscriptionOfficialProviderEnabled,
+      officialAuthFilePath: this.options.subscriptionOfficialAuthFilePath,
+      reloadProcess: this.options.subscriptionReloadProcess,
+      onDiagnostic: this.options.onDiagnostic,
+    });
     this.approvalCoordinator = new CodexAppServerApprovalCoordinator({
       registry,
       currentClient: () => this.connection.client,
@@ -218,6 +249,7 @@ export class CodexAppServerSessionBridge implements AiSessionControlProvider, Ai
         const session = this.registry.getByProviderSessionId("codex", threadId);
         if (session && !session.title?.trim()) this.registry.patch(session.id, { title });
       },
+      projectModelSelection: this.options.projectModelSelection,
       resolveModelSelection: this.options.resolveModelSelection,
       onDiagnostic: this.options.onDiagnostic,
     });
@@ -258,9 +290,9 @@ export class CodexAppServerSessionBridge implements AiSessionControlProvider, Ai
 
   private threadResumeOptions(threadId: string, options: { excludeTurns?: boolean } = {}): CodexThreadResumeOptions {
     const session = this.registry.getByProviderSessionId("codex", threadId);
-    const selection = session?.modelSelection;
+    const selection = session?.modelSelection ? codexModelSelection(session.modelSelection) : undefined;
     return {
-      ...(selection ? this.options.resolveModelSelection?.(selection) : {}),
+      ...(selection ? this.resolveCodexModelSelection(selection) : {}),
       ...(session?.reasoningEffort ? { reasoningEffort: session.reasoningEffort } : {}),
       ...(options.excludeTurns ? { excludeTurns: true } : {}),
     };
@@ -573,6 +605,32 @@ export class CodexAppServerSessionBridge implements AiSessionControlProvider, Ai
     this.connection.stop();
     this.binding.clear();
     this.capabilityClient?.stop?.();
+    this.subscription.connectionInvalidated();
+  }
+
+  subscriptionCapabilities() {
+    const capabilities = codexAppServerSubscriptionCapabilities(this.capabilitySource());
+    if (!this.subscription.isolationAllowed()) {
+      return {
+        status: false,
+        loginInteractions: [],
+        cancelLogin: false,
+        logout: false,
+        models: false,
+        usage: false,
+        notifications: false,
+      };
+    }
+    if (!this.subscription.isOfficialProviderEnabled()) {
+      return {
+        ...capabilities,
+        loginInteractions: [],
+        cancelLogin: false,
+        models: false,
+        usage: false,
+      };
+    }
+    return capabilities;
   }
 
   supportsThreadSettingsUpdate() {
@@ -609,24 +667,22 @@ export class CodexAppServerSessionBridge implements AiSessionControlProvider, Ai
   }
 
   async createSession(input: AiSessionProviderCreateInput): Promise<AiSessionProviderCreateResult> {
+    const requestedSelection = input.modelSelection ? codexModelSelection(input.modelSelection) : undefined;
     const client = await this.requireReadyClient();
     if (!client.startThread) {
       throw aiSessionControlError("AI_SESSION_CREATE_UNSUPPORTED", "Codex app-server does not support thread creation.", 400);
     }
     this.directCreateRequests += 1;
     try {
-      const requestedModel = input.modelSelection
-        ? this.options.resolveModelSelection?.(input.modelSelection)
+      const requestedModel = requestedSelection
+        ? this.resolveCodexModelSelection(requestedSelection)
         : undefined;
-      if (input.modelSelection && !requestedModel) {
-        throw aiSessionControlError("AI_SESSION_MODEL_SELECTION_INVALID", "Codex model selection is unavailable.", 409);
-      }
       const requestedReasoningEffort = input.reasoningEffort ?? AI_SESSION_DEFAULT_REASONING_EFFORT;
       const thread = await client.startThread({
         cwd: input.cwd,
         ...(input.appendedPrompt ? { developerInstructions: input.appendedPrompt } : {}),
         runtimeWorkspaceRoots: input.runtimeWorkspaceRoots || [input.cwd],
-        ...this.options.threadStartDefaults,
+        ...(this.options.resolveThreadStartDefaults?.() ?? this.options.threadStartDefaults),
         ...requestedModel,
         ...(client.supportsPaginatedTimeline?.() ? { historyMode: "paginated" as const } : {}),
         permissions: codexPermissionOverrides(input.permissionMode),
@@ -656,7 +712,7 @@ export class CodexAppServerSessionBridge implements AiSessionControlProvider, Ai
         cwd,
         creationSource: "ai-session",
         ...(() => {
-          const modelSelection = this.actualModelSelection(thread, input.modelSelection);
+          const modelSelection = this.actualModelSelection(thread, requestedSelection);
           const reasoningEffort = this.actualReasoningEffort(thread, requestedReasoningEffort);
           return {
             ...(modelSelection ? { modelSelection } : {}),
@@ -670,8 +726,10 @@ export class CodexAppServerSessionBridge implements AiSessionControlProvider, Ai
   }
 
   async updateModelSelection(session: AiSessionStatus, selection: AiSessionModelSelection) {
+    const targetSelection = codexModelSelection(selection);
+    const currentSelection = session.modelSelection ? codexModelSelection(session.modelSelection) : undefined;
     const threadId = session.providerSessionId;
-    if (!threadId || !session.modelSelection) {
+    if (!threadId || !currentSelection) {
       throw aiSessionControlError("AI_SESSION_MODEL_SELECTION_UNKNOWN", "The current Codex provider is unknown.", 409);
     }
     if (this.pendingThreadSettings.has(session.id)) {
@@ -686,15 +744,12 @@ export class CodexAppServerSessionBridge implements AiSessionControlProvider, Ai
       // persisted thread metadata, whose recorded provider id can be a retired
       // identity that no longer resolves in config.toml (for example after a
       // model entity id migration). The resumed thread is verified below.
-      const requestedModel = this.options.resolveModelSelection?.(selection);
-      if (!requestedModel) {
-        throw aiSessionControlError("AI_SESSION_MODEL_SELECTION_UNAVAILABLE", "The Codex provider for this session is no longer available.", 409);
-      }
+      const requestedModel = this.resolveCodexModelSelection(targetSelection);
       const client = await this.requireReadyThreadClient(threadId, {
         ...requestedModel,
         reasoningEffort: session.reasoningEffort ?? AI_SESSION_DEFAULT_REASONING_EFFORT,
       }, false);
-      if (selection.modelEntityId !== session.modelSelection.modelEntityId) {
+      if (!sameAiSessionModelSelectionProvider(targetSelection, currentSelection)) {
         if (session.lineage?.kind === "subagent" || this.registry.all().some((candidate) => (
           candidate.lineage?.kind === "subagent"
           && candidate.lineage.parentProviderSessionId === threadId
@@ -704,10 +759,10 @@ export class CodexAppServerSessionBridge implements AiSessionControlProvider, Ai
         if (!client.archiveThread || !client.unarchiveThread || !client.resumeThread) {
           throw aiSessionControlError("AI_SESSION_PROVIDER_SWITCH_UNSUPPORTED", "This Codex version does not support provider switching.", 409);
         }
-        const previousSelection = session.modelSelection;
+        const previousSelection = currentSelection;
         await client.archiveThread(threadId);
         try {
-          return await this.resumeArchivedThread(client, threadId, selection, session.reasoningEffort);
+          return await this.resumeArchivedThread(client, threadId, targetSelection, session.reasoningEffort);
         } catch (error: unknown) {
           try {
             await client.archiveThread(threadId);
@@ -730,11 +785,11 @@ export class CodexAppServerSessionBridge implements AiSessionControlProvider, Ai
       // owns the thread subscription, so ensure this generation is attached.
       const settingsClient = await this.requireReadyThreadClient(threadId);
       // Switch to the stable upstream name, matching how the thread was started.
-      const updated = await settingsClient.updateThreadSettings(threadId, { model: selection.modelUpstreamName ?? selection.modelName });
+      const updated = await settingsClient.updateThreadSettings(threadId, { model: targetSelection.modelUpstreamName ?? targetSelection.modelName });
       if (!updated.model) {
         throw aiSessionControlError("AI_SESSION_MODEL_SELECTION_INVALID_RESPONSE", "Codex reported no model after updating thread settings.", 502);
       }
-      const expectedProvider = this.options.resolveModelSelection?.(selection)?.modelProvider;
+      const expectedProvider = this.options.resolveModelSelection?.(targetSelection)?.modelProvider;
       if (updated.modelProvider && expectedProvider && updated.modelProvider !== expectedProvider) {
         throw aiSessionControlError("AI_SESSION_PROVIDER_SWITCH_REQUIRES_NEW_SESSION", "Codex changed to an unexpected provider.", 409);
       }
@@ -744,9 +799,9 @@ export class CodexAppServerSessionBridge implements AiSessionControlProvider, Ai
           // Without a catalog projection the observed slug is the stable
           // upstream identity; keep the display label as-is rather than
           // overwriting it with the upstream name.
-          : expectedProvider === updated.modelProvider ? { ...selection, modelUpstreamName: updated.model } : undefined
-        : { ...selection, modelUpstreamName: updated.model };
-      if (!actualSelection) {
+          : expectedProvider === updated.modelProvider ? { ...targetSelection, modelUpstreamName: updated.model } : undefined
+        : { ...targetSelection, modelUpstreamName: updated.model };
+      if (!actualSelection || !sameAiSessionModelSelection(targetSelection, actualSelection)) {
         throw aiSessionControlError("AI_SESSION_MODEL_SELECTION_INVALID_RESPONSE", "Codex reported an unknown model provider.", 502);
       }
       this.registry.applyRealtimeEvent(session.id, {
@@ -765,6 +820,7 @@ export class CodexAppServerSessionBridge implements AiSessionControlProvider, Ai
     if (!threadId) {
       throw aiSessionControlError("AI_SESSION_REASONING_EFFORT_UNKNOWN", "The Codex thread identity is unknown.", 409);
     }
+    if (session.modelSelection) codexModelSelection(session.modelSelection);
     if (this.pendingThreadSettings.has(session.id)) {
       throw aiSessionControlError("AI_SESSION_REASONING_EFFORT_CONFLICT", "A thread setting change is already pending.", 409);
     }
@@ -795,18 +851,16 @@ export class CodexAppServerSessionBridge implements AiSessionControlProvider, Ai
     if (!sourceProviderSessionId) {
       throw aiSessionControlError("AI_SESSION_FORK_SOURCE_INVALID", "Fork source has no provider identity.", 409);
     }
+    const sourceSelection = input.source.modelSelection ? codexModelSelection(input.source.modelSelection) : undefined;
     const client = await this.requireReadyClient();
     const capability = client.threadForkCapabilities?.();
     if (!client.forkThread || capability?.fullHistory !== true || (input.providerThroughTurnId && capability.throughTurn !== true)) {
       throw aiSessionControlError("AI_SESSION_FORK_UNSUPPORTED", "Codex app-server does not support the requested Fork operation.", 409);
     }
     try {
-      const requestedModel = input.source.modelSelection
-        ? this.options.resolveModelSelection?.(input.source.modelSelection)
+      const requestedModel = sourceSelection
+        ? this.resolveCodexModelSelection(sourceSelection)
         : undefined;
-      if (input.source.modelSelection && !requestedModel) {
-        throw aiSessionControlError("AI_SESSION_MODEL_SELECTION_UNAVAILABLE", "The source Codex provider is no longer available.", 409);
-      }
       const requestedReasoningEffort = input.source.reasoningEffort ?? AI_SESSION_DEFAULT_REASONING_EFFORT;
       const thread = await client.forkThread({
         threadId: sourceProviderSessionId,
@@ -840,7 +894,7 @@ export class CodexAppServerSessionBridge implements AiSessionControlProvider, Ai
         cwd,
         creationSource: "ai-session",
         lineage,
-        modelSelection: this.actualModelSelection(thread, input.source.modelSelection),
+        modelSelection: this.actualModelSelection(thread, sourceSelection),
         reasoningEffort: this.actualReasoningEffort(thread, requestedReasoningEffort),
       };
     } catch (error) {
@@ -867,16 +921,14 @@ export class CodexAppServerSessionBridge implements AiSessionControlProvider, Ai
     if (!sourceProviderSessionId) {
       throw aiSessionControlError("AI_SESSION_SIDE_CHAT_PARENT_INVALID", "Side-chat parent has no provider identity.", 409);
     }
+    const sourceSelection = input.source.modelSelection ? codexModelSelection(input.source.modelSelection) : undefined;
     const client = await this.requireReadyClient();
     if (!client.forkThread || !client.injectThreadItems || client.threadSideChatCapabilities?.().ephemeral !== true) {
       throw aiSessionControlError("AI_SESSION_SIDE_CHAT_UNSUPPORTED", "Codex app-server does not support ephemeral side chats.", 409);
     }
-    const requestedModel = input.source.modelSelection
-      ? this.options.resolveModelSelection?.(input.source.modelSelection)
+    const requestedModel = sourceSelection
+      ? this.resolveCodexModelSelection(sourceSelection)
       : undefined;
-    if (input.source.modelSelection && !requestedModel) {
-      throw aiSessionControlError("AI_SESSION_MODEL_SELECTION_UNAVAILABLE", "The source Codex provider is no longer available.", 409);
-    }
     const requestedReasoningEffort = input.source.reasoningEffort ?? AI_SESSION_DEFAULT_REASONING_EFFORT;
     let cleanupThreadId: string | undefined;
     try {
@@ -915,7 +967,7 @@ export class CodexAppServerSessionBridge implements AiSessionControlProvider, Ai
         cwd,
         creationSource: "ai-session",
         lineage,
-        modelSelection: this.actualModelSelection(thread, input.source.modelSelection),
+        modelSelection: this.actualModelSelection(thread, sourceSelection),
         reasoningEffort: this.actualReasoningEffort(thread, requestedReasoningEffort),
       };
     } catch (error) {
@@ -1030,11 +1082,9 @@ export class CodexAppServerSessionBridge implements AiSessionControlProvider, Ai
   }
 
   async resumeSession(providerSessionId: string, modelSelection?: AiSessionModelSelection, reasoningEffort?: AiSessionReasoningEffort, storyAgentTools: import("@task-handoff/protocol/ai-session-agent-tools").AiSessionAgentToolName[] = []) {
+    const requestedSelection = modelSelection ? codexModelSelection(modelSelection) : undefined;
     const client = await this.requireReadyClient();
-    const requestedModel = modelSelection ? this.options.resolveModelSelection?.(modelSelection) : undefined;
-    if (modelSelection && !requestedModel) {
-      throw aiSessionControlError("AI_SESSION_MODEL_SELECTION_UNAVAILABLE", "The Codex provider for this session is no longer available.", 409);
-    }
+    const requestedModel = requestedSelection ? this.resolveCodexModelSelection(requestedSelection) : undefined;
     try {
       if (client.unarchiveThread) await client.unarchiveThread(providerSessionId);
       const resumeOptions = { ...requestedModel, reasoningEffort: reasoningEffort ?? AI_SESSION_DEFAULT_REASONING_EFFORT, storyAgentTools };
@@ -1046,7 +1096,7 @@ export class CodexAppServerSessionBridge implements AiSessionControlProvider, Ai
         thread = await this.hydrateThreadForProjection(client, thread, resumeOptions);
         this.connection.markThreadSubscribed(client, providerSessionId);
       }
-      const actualSelection = this.verifiedModelSelection(thread, modelSelection);
+      const actualSelection = this.verifiedModelSelection(thread, requestedSelection);
       this.recordTimelineHistorySource(thread);
       this.applyThreadSnapshotWithPartialHistory(thread, { creationSource: "ai-session" }, { persistence: "strict" });
       return actualSelection;
@@ -1076,10 +1126,8 @@ export class CodexAppServerSessionBridge implements AiSessionControlProvider, Ai
     selection: AiSessionModelSelection,
     reasoningEffort?: AiSessionReasoningEffort,
   ) {
-    const requestedModel = this.options.resolveModelSelection?.(selection);
-    if (!requestedModel) {
-      throw aiSessionControlError("AI_SESSION_MODEL_SELECTION_UNAVAILABLE", "The Codex provider for this session is no longer available.", 409);
-    }
+    const requestedSelection = codexModelSelection(selection);
+    const requestedModel = this.resolveCodexModelSelection(requestedSelection);
     await client.unarchiveThread?.(threadId);
     const resumeOptions = {
       ...requestedModel,
@@ -1089,7 +1137,7 @@ export class CodexAppServerSessionBridge implements AiSessionControlProvider, Ai
     if (!thread) throw aiSessionControlError("AI_SESSION_RESUME_UNSUPPORTED", "Codex app-server could not reload the thread.", 409);
     thread = await this.hydrateThreadForProjection(client, thread, resumeOptions);
     this.connection.markThreadSubscribed(client, threadId);
-    const actualSelection = this.verifiedModelSelection(thread, selection);
+    const actualSelection = this.verifiedModelSelection(thread, requestedSelection);
     this.recordTimelineHistorySource(thread);
     this.applyThreadSnapshotWithPartialHistory(thread, { creationSource: "ai-session" }, { persistence: "strict" });
     return actualSelection;
@@ -1116,7 +1164,7 @@ export class CodexAppServerSessionBridge implements AiSessionControlProvider, Ai
   private verifiedModelSelection(thread: CodexThread, requested?: AiSessionModelSelection) {
     if (requested && (typeof thread.model !== "string"
       || typeof thread.modelProvider !== "string"
-      || !this.options.projectModelSelection)) {
+      || (!this.options.projectModelSelection && !isAiSessionBuiltinModelSelection(requested)))) {
       throw aiSessionControlError("AI_SESSION_MODEL_SELECTION_INVALID_RESPONSE", "Codex did not confirm the resumed provider and model.", 502);
     }
     const actual = this.actualModelSelection(thread, requested);
@@ -1128,7 +1176,19 @@ export class CodexAppServerSessionBridge implements AiSessionControlProvider, Ai
 
   private actualModelSelection(thread: CodexThread, requested?: AiSessionModelSelection) {
     if (typeof thread.model !== "string" || typeof thread.modelProvider !== "string") return requested;
-    if (!this.options.projectModelSelection) return requested;
+    // A built-in selection is verified against the exact provider and stable
+    // execution name. The projector is ambiguous for a shared `openai`
+    // namespace (legacy custom threads may report it too), so the requested
+    // binding remains the authority here.
+    if (requested && isAiSessionBuiltinModelSelection(requested)) {
+      return thread.modelProvider === requested.builtinProvider && thread.model === requested.modelUpstreamName
+        ? requested
+        : undefined;
+    }
+    if (!this.options.projectModelSelection) {
+      if (!requested) return requested;
+      return undefined;
+    }
     const actual = this.options.projectModelSelection?.(thread.modelProvider, thread.model);
     if (!actual) {
       // An unmanaged Codex default has no public model entity to project. This is
@@ -1286,6 +1346,20 @@ export class CodexAppServerSessionBridge implements AiSessionControlProvider, Ai
     reasoningEffort?: AiSessionReasoningEffort,
   ) {
     if (session.agent !== "codex" || !session.providerSessionId || signal.aborted) return undefined;
+    if (session.modelSelection && isAiSessionBuiltinModelSelection(session.modelSelection)) {
+      this.options.onDiagnostic?.({
+        code: "CODEX_NEXT_INPUT_SUGGESTION_ROUTE_UNRESOLVED",
+        sessionId: session.id,
+        modelSelection: session.modelSelection,
+      });
+      throw new AiSessionNextInputGenerationError(
+        "AI_SESSION_NEXT_INPUT_MODEL_UNRESOLVED",
+        "AI model is not configured for this session.",
+      );
+    }
+    const sessionSelection = session.modelSelection && isAiSessionEntityModelSelection(session.modelSelection)
+      ? session.modelSelection
+      : undefined;
     const client = await this.requireReadyClient();
     if (!client.readThread || !client.runEphemeralStructuredTurn) {
       this.options.onDiagnostic?.({ code: "CODEX_NEXT_INPUT_SUGGESTION_UNSUPPORTED", sessionId: session.id });
@@ -1302,15 +1376,27 @@ export class CodexAppServerSessionBridge implements AiSessionControlProvider, Ai
         "Codex session is unavailable.",
       );
     }
-    const resolved = session.modelSelection ? this.options.resolveModelSelection?.(session.modelSelection) : undefined;
-    const model = nextInputNonemptyString(session.modelSelection ? resolved?.model : thread.model);
-    const modelProvider = nextInputNonemptyString(session.modelSelection ? resolved?.modelProvider : thread.modelProvider);
+    let resolved: Pick<CodexThreadStartOptions, "model" | "modelProvider"> | undefined;
+    if (sessionSelection) {
+      resolved = this.options.resolveModelSelection?.(sessionSelection);
+    } else if (thread.model && thread.modelProvider) {
+      const threadModel = nextInputNonemptyString(thread.model);
+      const threadProvider = nextInputNonemptyString(thread.modelProvider);
+      const projected = threadModel && threadProvider
+        ? this.options.projectModelSelection?.(threadProvider, threadModel)
+        : undefined;
+      if (projected && isAiSessionEntityModelSelection(projected)) {
+        resolved = this.options.resolveModelSelection?.(projected);
+      }
+    }
+    const model = nextInputNonemptyString(resolved?.model);
+    const modelProvider = nextInputNonemptyString(resolved?.modelProvider);
     const cwd = nextInputNonemptyString(session.cwd) || nextInputNonemptyString(thread.cwd);
     if (!model || !modelProvider) {
       this.options.onDiagnostic?.({
         code: "CODEX_NEXT_INPUT_SUGGESTION_ROUTE_UNRESOLVED",
         sessionId: session.id,
-        modelSelection: session.modelSelection,
+        modelSelection: sessionSelection,
       });
       throw new AiSessionNextInputGenerationError(
         "AI_SESSION_NEXT_INPUT_MODEL_UNRESOLVED",
@@ -1396,6 +1482,20 @@ export class CodexAppServerSessionBridge implements AiSessionControlProvider, Ai
       throw aiSessionControlError("AI_SESSION_CONTROL_NOT_CONNECTED", error instanceof Error ? error.message : "Codex app-server is not connected.", 503);
     }
     throw aiSessionControlError("AI_SESSION_CONTROL_NOT_CONNECTED", "Codex app-server is not connected.", 503);
+  }
+
+  private resolveCodexModelSelection(selection: AiSessionModelSelection) {
+    const resolved = this.options.resolveModelSelection?.(selection);
+    if (isAiSessionBuiltinModelSelection(selection)) {
+      if (!resolved || resolved.modelProvider !== selection.builtinProvider) {
+        throw codexBuiltinProviderUnsupported();
+      }
+      return resolved;
+    }
+    if (!resolved) {
+      throw aiSessionControlError("AI_SESSION_MODEL_SELECTION_UNAVAILABLE", "The Codex provider for this session is no longer available.", 409);
+    }
+    return resolved;
   }
 
   private async requireReadyThreadClient(
