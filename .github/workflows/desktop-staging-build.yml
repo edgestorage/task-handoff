@@ -261,7 +261,8 @@ jobs:
           node-version-file: .node-version
           cache: pnpm
 
-      - run: pnpm install --frozen-lockfile
+      - name: Install desktop workspace dependencies
+        run: pnpm install --frozen-lockfile --filter "!@task-handoff/mobile"
 
       - uses: actions/download-artifact@v7
         if: env.TASK_HANDOFF_CONTROLLED_INSTANCE_IMPLEMENTATION == 'rust'
