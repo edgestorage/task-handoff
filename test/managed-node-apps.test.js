@@ -64,6 +64,22 @@ function fixture(t) {
   return { root, managedRoot, hostBin, home, env, apps };
 }
 
+test("Windows managed launchers resolve from the script in a Chinese directory", { skip: process.platform !== "win32" }, (context) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "中文 目录-"));
+  context.after(() => fs.rmSync(root, { force: true, recursive: true }));
+  const apps = new ManagedApps(root, builtinManagedAppDefinitions());
+  const target = apps.target("codex");
+  fs.mkdirSync(path.dirname(target), { recursive: true });
+  fs.copyFileSync(process.execPath, target);
+  const env = apps.environment(process.env);
+  const script = fs.readFileSync(path.join(apps.bin, "codex.cmd"), "utf8");
+  assert.ok(!script.includes(root));
+  const run = () => spawnSync("cmd.exe", ["/d", "/c", "codex.cmd", "--version"], { cwd: apps.bin, env, encoding: "utf8" });
+  assert.equal(run().stdout.trim(), process.version);
+  fs.rmSync(target);
+  assert.equal(run().status, 127);
+});
+
 test("managed commands reject host fallback before install and after uninstall", { skip: process.platform === "win32" }, (t) => {
   const { managedRoot, env, apps } = fixture(t);
   const launchEnv = apps.environment(env);

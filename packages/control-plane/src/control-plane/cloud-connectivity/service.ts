@@ -3,6 +3,7 @@ import os from "node:os";
 import { z } from "zod";
 import { JsonFile, createId } from "@task-handoff/runtime-shared/persistence/store";
 import type { ControlPlaneIdentityService } from "../identity/service.ts";
+import type { CloudAccountSessionService } from "./account-session.ts";
 
 const CloudConnectivityStateSchema = z.object({
   version: z.union([z.literal(1), z.literal(2)]),
@@ -16,6 +17,7 @@ const CloudConnectivityStateSchema = z.object({
   /** Coordinator-generated identity; never derived from the local identity. */
   cloudControlPlaneId: z.string().trim().min(3).max(160).optional(),
   bindingId: z.string().optional(),
+  ownerUserId: z.string().trim().min(1).optional(),
   bindingRevision: z.number().int().positive().optional(),
   backgroundCredential: z.string().min(32).optional(),
   updatedAt: z.string().datetime(),
@@ -36,14 +38,16 @@ type StoredCloudConnectivityState = z.infer<typeof CloudConnectivityStateSchema>
 export type CloudConnectivityState = Omit<StoredCloudConnectivityState, "scopes" | "remoteAccessEnabled"> & { scopes: CloudRelayScopes };
 
 type ChallengeEntry = {
-  digest: Buffer;
+  digest?: Buffer;
+  ownerUserId?: string;
+  requestId?: string;
   payload: ReturnType<CloudConnectivityService["challengePayload"]>;
   expiresAtMs: number;
 };
 
 export class CloudConnectivityService {
   private readonly state: JsonFile<StoredCloudConnectivityState>;
-  private readonly challenges = new Map<string, ChallengeEntry>();
+  private pendingClaim?: ChallengeEntry;
   private readonly identity: ControlPlaneIdentityService;
   private readonly serviceOrigin: string;
   private readonly clock: () => number;
@@ -59,7 +63,7 @@ export class CloudConnectivityService {
     });
   }
 
-  init() {
+  init(legacySession?: Pick<CloudAccountSessionService, "bindingOwner">) {
     this.state.init();
     const raw = this.state.get();
     // Compatibility for v0.0.46: an unbound file also pinned an origin (and
@@ -69,13 +73,20 @@ export class CloudConnectivityService {
       this.resetForConfiguredOrigin();
       return;
     }
+    // Compatibility for v0.0.79: challenges cannot survive restart; a real binding's
+    // original local owner used to live only in the matching account session.
+    const orphanedClaim = raw.status === "pending-claim" && !raw.bindingId && !raw.backgroundCredential;
+    const legacyOwner = raw.bindingId && !raw.ownerUserId ? legacySession?.bindingOwner(raw.serviceOrigin) : undefined;
+    const migratedOwner = legacyOwner && legacyOwner.accountId === raw.accountId ? legacyOwner.ownerUserId : undefined;
     // Older state files had one remote-access switch; it becomes the
     // device-access scope. Compatibility for v0.0.46: node relay used to be a
     // separate switch, so migrate every persisted value to its permanent,
     // always-enabled wire value. Only the binding decides whether it applies.
-    if (!raw.scopes || raw.version !== 2 || raw.catalogRevision === undefined || raw.scopes.nodeRelay !== true) {
+    if (orphanedClaim || migratedOwner || !raw.scopes || raw.version !== 2 || raw.catalogRevision === undefined || raw.scopes.nodeRelay !== true) {
       this.state.put({
         ...raw,
+        status: orphanedClaim ? "unbound" : raw.status,
+        ownerUserId: raw.ownerUserId ?? migratedOwner,
         version: 2,
         scopes: { deviceAccess: raw.scopes?.deviceAccess ?? raw.remoteAccessEnabled !== false, nodeRelay: true },
         catalogRevision: raw.catalogRevision ?? 1,
@@ -85,15 +96,16 @@ export class CloudConnectivityService {
   }
 
   snapshot() {
-    const { backgroundCredential: _secret, connectionEpoch: _internalEpoch, remoteAccessEnabled: _legacy, scopes, ...safe } = this.current();
-    return { ...safe, scopes, remoteAccessEnabled: scopes.deviceAccess, identity: this.identity.publicIdentity(), hasBackgroundCredential: Boolean(_secret),
+    const { backgroundCredential: _secret, ownerUserId: _owner, connectionEpoch: _internalEpoch, remoteAccessEnabled: _legacy, scopes, ...safe } = this.current();
+    const status = safe.status === "unbound" && this.liveClaim() ? "pending-claim" as const : safe.status;
+    return { ...safe, status, scopes, remoteAccessEnabled: scopes.deviceAccess, identity: this.identity.publicIdentity(), hasBackgroundCredential: Boolean(_secret),
       ...(safe.serviceOrigin !== this.serviceOrigin ? { originConflict: { configuredServiceOrigin: this.serviceOrigin } } : {}),
     };
   }
 
   resetConflictingBinding() {
     if (!this.snapshot().originConflict) throw cloudError("BINDING_STATE_CONFLICT", "Only a cloud origin conflict can be cleared locally.");
-    this.challenges.clear();
+    this.pendingClaim = undefined;
     this.resetForConfiguredOrigin();
     return this.snapshot();
   }
@@ -127,27 +139,49 @@ export class CloudConnectivityService {
     this.state.put({ ...current, version: 2, catalogPublication: publication, ...(input.errorCode ? {} : { catalogRevision: Math.max(current.catalogRevision ?? 1, input.revision) }), updatedAt: new Date(this.clock()).toISOString() });
   }
 
-  createChallenge() {
+  ownerUserId() {
+    const current = this.current();
+    return current.status === "unbound" ? this.liveClaim()?.ownerUserId : current.ownerUserId;
+  }
+
+  cancelChallenge(challengeId: string) {
+    if (this.pendingClaim?.payload.challengeId === challengeId) this.pendingClaim = undefined;
+  }
+
+  trackClaimRequest(challengeId: string, requestId: string) {
+    const claim = this.liveClaim();
+    if (claim?.payload.challengeId === challengeId) claim.requestId = requestId;
+  }
+
+  cancelClaimRequest(requestId: string) {
+    if (this.pendingClaim?.requestId === requestId) this.pendingClaim = undefined;
+  }
+
+  createChallenge(ownerUserId?: string) {
     const current = this.current();
     assertCloudOriginMatches(this.snapshot());
     if (["active", "pending-revocation", "clone-conflict"].includes(current.status)) throw cloudError(current.status === "active" ? "CONTROL_PLANE_ALREADY_BOUND" : "BINDING_STATE_CONFLICT", "Existing cloud binding must be resolved first.");
-    this.prune();
+    const pending = this.liveClaim();
+    if (pending && (!pending.digest || pending.ownerUserId !== ownerUserId)) throw cloudError("BINDING_STATE_CONFLICT", "A binding claim is already in progress.");
     const challengeId = createId("binding_challenge");
     const challengeCode = crypto.randomBytes(32).toString("base64url");
     const payload = this.challengePayload(challengeId);
-    this.challenges.set(challengeId, { digest: digest(challengeCode), payload, expiresAtMs: Date.parse(payload.expiresAt) });
-    this.state.put({ ...current, status: "pending-claim", updatedAt: new Date(this.clock()).toISOString() });
-    return { challengeCode: `${challengeId}.${challengeCode}`, authorizationUrl: `${this.serviceOrigin}/bindings/authorize`, payload, signature: this.identity.signCloudBindingChallenge(payload) };
+    const signature = this.identity.signCloudBindingChallenge(payload);
+    this.pendingClaim = { digest: digest(challengeCode), ownerUserId, payload, expiresAtMs: Date.parse(payload.expiresAt) };
+    return { challengeCode: `${challengeId}.${challengeCode}`, authorizationUrl: `${this.serviceOrigin}/bindings/authorize`, payload, signature };
   }
 
   consumeChallenge(input: { challengeCode: string; controlPlaneId: string; fingerprint: string }) {
     const separator = input.challengeCode.indexOf(".");
     const challengeId = input.challengeCode.slice(0, separator);
     const secret = input.challengeCode.slice(separator + 1);
-    const entry = this.challenges.get(challengeId);
-    if (entry) this.challenges.delete(challengeId);
-    if (!entry || entry.expiresAtMs <= this.clock() || !safeEqual(entry.digest, digest(secret))) throw cloudError("BINDING_CHALLENGE_INVALID_OR_CONSUMED", "Binding challenge is invalid, expired, or consumed.");
-    if (entry.payload.controlPlaneId !== input.controlPlaneId || entry.payload.publicKeyFingerprint !== input.fingerprint) throw cloudError("BINDING_IDENTITY_CONFLICT", "Binding challenge identity does not match.");
+    const entry = this.liveClaim();
+    if (!entry?.digest || entry.payload.challengeId !== challengeId || !safeEqual(entry.digest, digest(secret))) throw cloudError("BINDING_CHALLENGE_INVALID_OR_CONSUMED", "Binding challenge is invalid, expired, or consumed.");
+    entry.digest = undefined;
+    if (entry.payload.controlPlaneId !== input.controlPlaneId || entry.payload.publicKeyFingerprint !== input.fingerprint) {
+      this.cancelChallenge(challengeId);
+      throw cloudError("BINDING_IDENTITY_CONFLICT", "Binding challenge identity does not match.");
+    }
     return entry.payload;
   }
 
@@ -157,8 +191,12 @@ export class CloudConnectivityService {
       if (current.accountId === input.accountId && current.bindingId === input.bindingId && current.bindingRevision === input.bindingRevision) return this.snapshot();
       throw cloudError("CONTROL_PLANE_ALREADY_BOUND", "Control Plane is already bound to another account.");
     }
-    if (current.status !== "pending-claim") throw cloudError("BINDING_STATE_CONFLICT", "Control Plane has no pending binding claim.");
-    this.state.put({ ...current, status: "active", scopes: { deviceAccess: current.scopes.deviceAccess, nodeRelay: true }, ...input, updatedAt: new Date(this.clock()).toISOString() });
+    const claim = this.liveClaim();
+    if (current.status !== "unbound" || !claim || claim.digest) throw cloudError("BINDING_STATE_CONFLICT", "Control Plane has no verified binding claim.");
+    const { accountId, bindingId, bindingRevision, backgroundCredential } = input;
+    this.state.put({ ...current, status: "active", accountId, bindingId, bindingRevision, backgroundCredential,
+      ownerUserId: claim.ownerUserId, updatedAt: new Date(this.clock()).toISOString() });
+    this.pendingClaim = undefined;
     return this.snapshot();
   }
 
@@ -187,14 +225,15 @@ export class CloudConnectivityService {
 
   beginRevocation() {
     const current = this.current();
+    this.pendingClaim = undefined;
     if (current.status === "unbound") return this.snapshot();
-    this.challenges.clear();
     this.state.put({ ...current, status: "pending-revocation", scopes: { deviceAccess: false, nodeRelay: true }, updatedAt: new Date(this.clock()).toISOString() });
     return this.snapshot();
   }
 
   confirmRevocation() {
     const current = this.current();
+    this.pendingClaim = undefined;
     this.state.put({
       version: 2,
       serviceOrigin: current.serviceOrigin,
@@ -210,7 +249,7 @@ export class CloudConnectivityService {
 
   markCloneConflict() {
     const current = this.current();
-    this.challenges.clear();
+    this.pendingClaim = undefined;
     this.state.put({ ...current, status: "clone-conflict", scopes: { deviceAccess: false, nodeRelay: true }, backgroundCredential: undefined, updatedAt: new Date(this.clock()).toISOString() });
     return this.snapshot();
   }
@@ -261,9 +300,9 @@ export class CloudConnectivityService {
     return { ...raw, scopes: { deviceAccess: raw.scopes?.deviceAccess ?? raw.remoteAccessEnabled !== false, nodeRelay: true } };
   }
 
-  private prune() {
-    const now = this.clock();
-    for (const [id, entry] of this.challenges) if (entry.expiresAtMs <= now) this.challenges.delete(id);
+  private liveClaim() {
+    if (this.pendingClaim && this.pendingClaim.expiresAtMs <= this.clock()) this.pendingClaim = undefined;
+    return this.pendingClaim;
   }
 }
 

@@ -737,14 +737,14 @@ import { storySelectionKey, type StorySelection } from "./storySelection";
 import { storyDecisionSessionInstance } from "./storyDecisionSession";
 import { storyBrowserRequestKey } from "./storyBrowser";
 import { storySideChatAvailable } from "./storySideChat";
-import type { HeaderDensity } from "../useWorkbenchLayoutPreferences";
+import type { WindowChromeDensity } from "../useWorkbenchLayoutPreferences";
 
 const props = withDefaults(defineProps<{
   activeActionLabel: (instance: InstanceBoardItem, action: InstanceAction, idleLabel: string) => string;
   canInteractRemoteDesktop?: boolean;
   canExportConfig?: (instance: InstanceBoardItem) => boolean;
   chooseProjectFolder?: NativeNodeFolderPicker;
-  headerDensity?: HeaderDensity;
+  headerDensity?: WindowChromeDensity;
   instances: InstanceWithAiSessions[];
   isClosingAllSessions?: (instance: InstanceBoardItem) => boolean;
   isInstanceActionBusy: (instance: InstanceBoardItem) => boolean;
@@ -2947,6 +2947,7 @@ onBeforeUnmount(() => {
 .story-history-panel > * { height:100%; min-height:0; }
 .story-history-panel > .story-history-ai-session-panel { --session-ai-scrollbar-outset:0px; }
 :global(.story-history-drawer) { -webkit-app-region:no-drag; display:flex; width:min(760px,100vw) !important; max-width:min(760px,100vw) !important; flex-direction:column; gap:0 !important; overflow:visible; background:var(--workspace-bg); padding:0 !important; }
+:global(.story-history-drawer[data-header-density="compact-window"]) { --control-plane-titlebar-height:42px; }
 :global(.story-history-drawer[data-header-density="compact"]) { --control-plane-titlebar-height:44px; }
 :global(.story-history-drawer[data-header-density="normal"]) { --control-plane-titlebar-height:56px; }
 .story-dialog-header { flex-direction:row; align-items:flex-start; justify-content:space-between; gap:16px; text-align:left; }

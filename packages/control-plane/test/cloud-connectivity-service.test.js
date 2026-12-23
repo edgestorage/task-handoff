@@ -38,6 +38,11 @@ function fixture(now = Date.parse("2026-08-10T00:00:00Z")) {
   return { root, identity, service };
 }
 
+function verifyChallenge(service) {
+  const { challengeCode, payload } = service.createChallenge();
+  return service.consumeChallenge({ challengeCode, controlPlaneId: payload.controlPlaneId, fingerprint: payload.publicKeyFingerprint });
+}
+
 test("Control Plane identity is private, stable across restart and has a public fingerprint", () => {
   const { root, identity } = fixture();
   const before = identity.publicIdentity();
@@ -142,7 +147,82 @@ test("binding challenge is target-bound, one-time, memory-only and restart-inval
   const after = service.createChallenge();
   const restarted = new CloudConnectivityService({ statePath: path.join(root, "binding.json"), identity, serviceOrigin: "https://cloud.example.test" });
   restarted.init();
+  assert.equal(restarted.snapshot().status, "unbound");
   assert.throws(() => restarted.consumeChallenge({ challengeCode: after.challengeCode, controlPlaneId: "control_plane_a", fingerprint: after.payload.publicKeyFingerprint }), { code: "BINDING_CHALLENGE_INVALID_OR_CONSUMED" });
+});
+
+test("v0.0.79 orphaned pending-claim recovers without losing identity, and only a live claim reserves an owner", () => {
+  const { root, identity, service } = fixture();
+  const statePath = path.join(root, "binding.json");
+  service.setCloudControlPlaneId("cp_old");
+  fs.writeFileSync(statePath, JSON.stringify({ ...JSON.parse(fs.readFileSync(statePath, "utf8")), status: "pending-claim" }));
+  let now = Date.now();
+  const restored = new CloudConnectivityService({ statePath, identity, serviceOrigin: PRODUCTION_ENVIRONMENT.serviceOrigin, clock: () => now });
+  restored.init();
+  assert.equal(restored.snapshot().status, "unbound");
+  assert.equal(restored.snapshot().cloudControlPlaneId, "cp_old");
+  const first = restored.createChallenge("admin_a");
+  assert.equal(restored.snapshot().status, "pending-claim");
+  assert.equal(restored.ownerUserId(), "admin_a");
+  assert.equal(JSON.parse(fs.readFileSync(statePath, "utf8")).status, "unbound");
+  now = Date.parse(first.payload.expiresAt);
+  assert.equal(restored.snapshot().status, "unbound");
+  assert.equal(restored.ownerUserId(), undefined);
+  const next = restored.createChallenge("admin_b");
+  assert.throws(() => restored.activate({ accountId: "account_a", bindingId: "binding_a", bindingRevision: 1, backgroundCredential: "c".repeat(43) }), { code: "BINDING_STATE_CONFLICT" });
+  restored.cancelChallenge(first.payload.challengeId);
+  assert.equal(restored.ownerUserId(), "admin_b");
+  restored.trackClaimRequest(next.payload.challengeId, "request_b");
+  restored.cancelClaimRequest("request_a");
+  assert.equal(restored.ownerUserId(), "admin_b");
+  restored.cancelClaimRequest("request_b");
+  assert.equal(restored.snapshot().status, "unbound");
+  assert.throws(() => restored.consumeChallenge({ challengeCode: next.challengeCode, controlPlaneId: next.payload.controlPlaneId, fingerprint: next.payload.publicKeyFingerprint }), { code: "BINDING_CHALLENGE_INVALID_OR_CONSUMED" });
+});
+
+test("binding ownership comes from the local challenge, survives an origin switch, and ends on revocation", () => {
+  const { root, identity, service } = fixture();
+  const challenge = service.createChallenge("admin_a");
+  service.consumeChallenge({ challengeCode: challenge.challengeCode, controlPlaneId: challenge.payload.controlPlaneId, fingerprint: challenge.payload.publicKeyFingerprint });
+  service.activate({ accountId: "account_a", bindingId: "binding_a", bindingRevision: 1, backgroundCredential: "c".repeat(43), ownerUserId: "untrusted" });
+  assert.equal(service.ownerUserId(), "admin_a");
+  assert.doesNotMatch(JSON.stringify(service.snapshot()), /admin_a|ownerUserId/);
+  const open = (serviceOrigin) => {
+    const state = new CloudConnectivityService({ statePath: path.join(root, "binding.json"), identity, serviceOrigin });
+    state.init({ bindingOwner: () => ({ accountId: "account_a", ownerUserId: "different_admin" }) });
+    return state;
+  };
+  assert.ok(open(STAGING_ENVIRONMENT.serviceOrigin).snapshot().originConflict);
+  const restored = open(PRODUCTION_ENVIRONMENT.serviceOrigin);
+  assert.equal(restored.ownerUserId(), "admin_a");
+  restored.beginRevocation();
+  assert.equal(restored.ownerUserId(), "admin_a");
+  restored.confirmRevocation();
+  assert.equal(restored.ownerUserId(), undefined);
+});
+
+test("v0.0.79 migrates only the original binding's matching account and origin before resetting the session", () => {
+  for (const [origin, accountId, expected] of [
+    [PRODUCTION_ENVIRONMENT.serviceOrigin, "account_a", "admin_a"],
+    [PRODUCTION_ENVIRONMENT.serviceOrigin, "account_b", undefined],
+    [STAGING_ENVIRONMENT.serviceOrigin, "account_a", undefined],
+  ]) {
+    const { root, identity, service } = fixture();
+    verifyChallenge(service);
+    service.activate({ accountId: "account_a", bindingId: "binding_a", bindingRevision: 1, backgroundCredential: "c".repeat(43) });
+    const statePath = path.join(root, "account.json");
+    fs.writeFileSync(statePath, JSON.stringify({ version: 1, serviceOrigin: origin, status: "signed-out", accountId, ownerUserId: "admin_a", updatedAt: new Date().toISOString() }));
+    const session = new CloudAccountSessionService({ statePath, serviceOrigin: STAGING_ENVIRONMENT.serviceOrigin });
+    const changed = new CloudConnectivityService({ statePath: path.join(root, "binding.json"), identity, serviceOrigin: STAGING_ENVIRONMENT.serviceOrigin });
+    changed.init(session);
+    session.init();
+    const restored = new CloudConnectivityService({ statePath: path.join(root, "binding.json"), identity, serviceOrigin: PRODUCTION_ENVIRONMENT.serviceOrigin });
+    restored.init(session);
+    assert.equal(restored.ownerUserId(), expected);
+    assert.equal(restored.snapshot().status, "active");
+    assert.equal(restored.snapshot().hasBackgroundCredential, true);
+    assert.doesNotMatch(JSON.stringify(restored.snapshot()), /ownerUserId|admin_a/);
+  }
 });
 
 test("local state enforces one active account, idempotency and revoke-before-switch", () => {
@@ -316,7 +396,7 @@ test("v0.0.46 unbound state can switch clouds without retaining cloud identity",
 for (const status of ["active", "pending-revocation", "clone-conflict"]) {
   test(`v0.0.46 ${status} binding survives an origin conflict, blocks every Coordinator and can recover locally`, async () => {
     const { root, identity, service } = fixture();
-    service.createChallenge();
+    verifyChallenge(service);
     service.activate({ accountId: "account_a", bindingId: "binding_a", bindingRevision: 1, backgroundCredential: "c".repeat(43) });
     service.setCloudControlPlaneId("cp_old_cloud");
     if (status === "pending-revocation") service.beginRevocation();
@@ -359,7 +439,7 @@ for (const status of ["active", "pending-revocation", "clone-conflict"]) {
     assert.equal(changed.revocationCredential(), undefined);
     assert.ok(calls.includes("stop") && calls.includes("access") && calls.includes("node") && calls.includes("nodes"));
     await assert.rejects(lifecycle.resetConflictingBinding(), { code: "BINDING_STATE_CONFLICT" });
-    assert.equal(changed.createChallenge().payload.serviceOrigin, STAGING_ENVIRONMENT.serviceOrigin);
+    assert.equal(verifyChallenge(changed).serviceOrigin, STAGING_ENVIRONMENT.serviceOrigin);
     changed.activate({ accountId: "account_new", bindingId: "binding_new", bindingRevision: 1, backgroundCredential: "n".repeat(43) });
     const restarted = new CloudConnectivityService({ statePath, identity, serviceOrigin: STAGING_ENVIRONMENT.serviceOrigin });
     restarted.init();
@@ -368,9 +448,41 @@ for (const status of ["active", "pending-revocation", "clone-conflict"]) {
   });
 }
 
+test("v0.0.79 stale pending-claim and failed publication both allow HTTP retry without hiding a remote binding", async (context) => {
+  const { root, service } = fixture();
+  context.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const stored = JSON.parse(fs.readFileSync(path.join(root, "binding.json"), "utf8"));
+  fs.writeFileSync(path.join(root, "cloud-connectivity.json"), JSON.stringify({ ...stored, status: "pending-claim" }));
+  let attempts = 0;
+  const app = await createControlPlaneApp({
+    dataDir: root, logger: false, auth: { mode: "password" }, cloudServiceOrigin: service.snapshot().serviceOrigin,
+    allowNonProductionCloudOrigin: true,
+    async publishCloudBindingChallenge() {
+      attempts++;
+      throw Object.assign(new Error("Remote binding exists"), { code: "CLOUD_REMOTE_BINDING_EXISTS", statusCode: 409 });
+    },
+  });
+  try {
+    const payload = { username: "admin", password: "password123" };
+    assert.equal((await app.inject({ method: "POST", url: "/api/auth/bootstrap-admin", payload })).statusCode, 201);
+    const login = await app.inject({ method: "POST", url: "/api/auth/login", payload });
+    assert.equal(login.statusCode, 200);
+    const headers = { cookie: login.headers["set-cookie"], host: "control-plane.test", origin: "http://control-plane.test", "sec-fetch-site": "same-origin" };
+    for (const url of ["/api/cloud-account/sign-in-and-bind-requests", "/api/cloud-connectivity/binding-requests"]) {
+      const response = await app.inject({ method: "POST", url, headers, payload: {} });
+      assert.equal(response.statusCode, 409, response.body);
+      assert.equal(response.json().error.code, "CLOUD_REMOTE_BINDING_EXISTS");
+      const snapshot = (await app.inject({ method: "GET", url: "/api/cloud-connectivity", headers })).json().data;
+      assert.equal(snapshot.status, "unbound");
+      assert.equal(snapshot.hasBackgroundCredential, false);
+    }
+    assert.equal(attempts, 2);
+  } finally { await app.close(); }
+});
+
 test("origin conflict leaves local HTTP healthy and exposes diagnostics and explicit recovery", async () => {
   const { root, service } = fixture();
-  service.createChallenge();
+  verifyChallenge(service);
   service.activate({ accountId: "account_a", bindingId: "binding_a", bindingRevision: 1, backgroundCredential: "c".repeat(43) });
   fs.copyFileSync(path.join(root, "binding.json"), path.join(root, "cloud-connectivity.json"));
   const app = await createControlPlaneApp({ dataDir: root, staticDir: path.join(root, "missing-ui"), logger: false, auth: { mode: "disabled" }, cloudServiceOrigin: STAGING_ENVIRONMENT.serviceOrigin, allowNonProductionCloudOrigin: true });
@@ -393,7 +505,7 @@ test("origin conflict leaves local HTTP healthy and exposes diagnostics and expl
 
 test("combined sign-in and bind refuses a conflicting cloud origin before creating a request", async () => {
   const { root, service } = fixture();
-  service.createChallenge();
+  verifyChallenge(service);
   service.activate({ accountId: "account_a", bindingId: "binding_a", bindingRevision: 1, backgroundCredential: "c".repeat(43) });
   fs.copyFileSync(path.join(root, "binding.json"), path.join(root, "cloud-connectivity.json"));
   const app = await createControlPlaneApp({ dataDir: root, staticDir: path.join(root, "missing-ui"), logger: false, auth: { mode: "disabled" }, cloudServiceOrigin: STAGING_ENVIRONMENT.serviceOrigin, allowNonProductionCloudOrigin: true });
@@ -407,7 +519,7 @@ test("combined sign-in and bind refuses a conflicting cloud origin before creati
 
 test("origin conflict suppresses account refresh, persisted relay resume and registration at startup", async () => {
   const { root, identity, service } = fixture();
-  service.createChallenge();
+  verifyChallenge(service);
   service.activate({ accountId: "account_a", bindingId: "binding_a", bindingRevision: 1, backgroundCredential: "c".repeat(43) });
   const changed = new CloudConnectivityService({ statePath: path.join(root, "binding.json"), identity, serviceOrigin: STAGING_ENVIRONMENT.serviceOrigin });
   changed.init();

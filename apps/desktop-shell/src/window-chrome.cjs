@@ -20,10 +20,16 @@ function desktopWindowBackgroundColor(theme = "dark") {
   return theme === "light" ? "#eef3f4" : "#071013";
 }
 
-function mainWindowChromeMetrics(density = "normal") {
-  return density === "compact"
-    ? { height: 44, trafficLightPosition: { x: 16, y: 15 } }
-    : { height: 56, trafficLightPosition: { x: 16, y: 21 } };
+const mainWindowHeaderHeights = new Map([["compact-window", 42], ["compact", 44], ["normal", 56]]);
+
+function mainWindowChromeMetrics(density) {
+  const height = mainWindowHeaderHeights.get(density);
+  if (height === undefined) return undefined;
+  return { height, trafficLightPosition: { x: 16, y: (height - 14) / 2 } };
+}
+
+function childWindowChromeMetrics() {
+  return { height: 42, trafficLightPosition: { x: 16, y: 15 } };
 }
 
 function desktopTitleBarOptions({
@@ -49,30 +55,27 @@ function desktopTitleBarOptions({
   return { frame: false };
 }
 
-function applyWindowsTitleBarTheme(targetWindow, nativeTheme, { height, theme }) {
-  const resolvedTheme = resolveWindowChromeTheme(nativeTheme, theme);
-  nativeTheme.themeSource = theme;
-  targetWindow.setTitleBarOverlay(windowsTitleBarOverlayOptions({ height, theme: resolvedTheme }));
-}
-
 function resolveWindowChromeTheme(nativeTheme, theme) {
   return theme === "system"
     ? nativeTheme.shouldUseDarkColors ? "dark" : "light"
     : theme;
 }
 
-function applyMainWindowChromeDensity(targetWindow, {
-  density,
+function applyWindowChromeMetrics(targetWindow, metrics, {
   platform = process.platform,
   theme = "dark",
 } = {}) {
-  const metrics = mainWindowChromeMetrics(density);
+  if (platform !== "darwin" && platform !== "win32") return;
+  const height = metrics.height * targetWindow.webContents.getZoomFactor();
   if (platform === "darwin") {
-    targetWindow.setWindowButtonPosition(metrics.trafficLightPosition);
-  } else if (platform === "win32") {
-    targetWindow.setTitleBarOverlay(windowsTitleBarOverlayOptions({ height: metrics.height, theme }));
+    const position = metrics.trafficLightPosition;
+    targetWindow.setWindowButtonPosition({
+      x: position.x,
+      y: position.y + Math.round((height - metrics.height) / 2),
+    });
+  } else {
+    targetWindow.setTitleBarOverlay(windowsTitleBarOverlayOptions({ height: Math.round(height), theme }));
   }
-  return metrics;
 }
 
 function keepMacOSWindowControlsAnchored(targetWindow, platform = process.platform) {
@@ -86,8 +89,8 @@ function keepMacOSWindowControlsAnchored(targetWindow, platform = process.platfo
 }
 
 module.exports = {
-  applyMainWindowChromeDensity,
-  applyWindowsTitleBarTheme,
+  applyWindowChromeMetrics,
+  childWindowChromeMetrics,
   desktopTitleBarOptions,
   desktopWindowBackgroundColor,
   desktopWindowChromeMode,

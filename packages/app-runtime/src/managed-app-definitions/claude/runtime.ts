@@ -1,4 +1,5 @@
 import { commandInvocation } from "@task-handoff/core/core/command-invocation";
+import { decodeCommandOutput } from "@task-handoff/core/core/command-output";
 import { spawnSync } from "node:child_process";
 import { claudeControlSock, killClaudeDaemonJob } from "@task-handoff/core/core/claude-control-sock";
 import { claudeShortFromOutput } from "../../runtime-utils";
@@ -32,14 +33,15 @@ function prepareClaudeTtyLaunch(input: ManagedAppTtyLaunchInput) {
   const result = spawnSync(invocation.executable, invocation.args, {
     cwd: input.cwd,
     env: invocation.env,
-    encoding: "utf8",
     stdio: ["ignore", "pipe", "pipe"],
     timeout: timeoutMs(),
   });
-  const output = `${result.stdout || ""}\n${result.stderr || ""}`;
   if (result.error) {
     throw Object.assign(new Error(`Claude background launch failed: ${result.error.message}`), { code: "APP_LAUNCH_FAILED" });
   }
+  const stdout = decodeCommandOutput(result.stdout, invocation.interpreterWrapped);
+  const stderr = decodeCommandOutput(result.stderr, invocation.interpreterWrapped);
+  const output = `${stdout}\n${stderr}`;
   if (result.status !== 0) {
     throw Object.assign(new Error(`Claude background launch exited with code ${result.status}: ${output.trim()}`), { code: "APP_LAUNCH_FAILED" });
   }

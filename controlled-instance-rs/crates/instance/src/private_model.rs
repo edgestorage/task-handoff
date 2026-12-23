@@ -60,7 +60,11 @@ pub struct ManagedModelError {
 }
 
 impl ManagedModelError {
-    pub(crate) fn new(code: impl Into<String>, message: impl Into<String>, status_code: u16) -> Self {
+    pub(crate) fn new(
+        code: impl Into<String>,
+        message: impl Into<String>,
+        status_code: u16,
+    ) -> Self {
         Self {
             code: code.into(),
             message: message.into(),
@@ -175,8 +179,7 @@ pub struct CodexBuiltinCatalogModel {
     pub visible: bool,
 }
 
-pub type CodexBuiltinUsageGuard =
-    Arc<dyn Fn() -> Result<(), ManagedModelError> + Send + Sync>;
+pub type CodexBuiltinUsageGuard = Arc<dyn Fn() -> Result<(), ManagedModelError> + Send + Sync>;
 pub type CodexBuiltinCatalogSource =
     Arc<dyn Fn() -> Option<Vec<CodexBuiltinCatalogModel>> + Send + Sync>;
 
@@ -2870,12 +2873,13 @@ mod tests {
         );
         assert_eq!(pending.environment_update, None);
         let config_path = root.path().join("home/.codex/config.toml");
-        let before_apply: toml::Value = toml::from_str(
-            &fs::read_to_string(&config_path).expect("config before restart"),
-        )
-        .expect("toml");
+        let before_apply: toml::Value =
+            toml::from_str(&fs::read_to_string(&config_path).expect("config before restart"))
+                .expect("toml");
         assert_ne!(
-            before_apply.get("model_provider").and_then(toml::Value::as_str),
+            before_apply
+                .get("model_provider")
+                .and_then(toml::Value::as_str),
             Some("openai")
         );
 
@@ -2891,12 +2895,13 @@ mod tests {
             }
         );
         assert_eq!(applied.environment_update, Some(true));
-        let after_apply: toml::Value = toml::from_str(
-            &fs::read_to_string(&config_path).expect("config after restart"),
-        )
-        .expect("toml");
+        let after_apply: toml::Value =
+            toml::from_str(&fs::read_to_string(&config_path).expect("config after restart"))
+                .expect("toml");
         assert_eq!(
-            after_apply.get("model_provider").and_then(toml::Value::as_str),
+            after_apply
+                .get("model_provider")
+                .and_then(toml::Value::as_str),
             Some("openai")
         );
 
@@ -2913,12 +2918,13 @@ mod tests {
         );
         assert_eq!(disabled.environment_update, Some(false));
         assert!(disabled.cancel_pending_login);
-        let after_disable: toml::Value = toml::from_str(
-            &fs::read_to_string(&config_path).expect("config after disable"),
-        )
-        .expect("toml");
+        let after_disable: toml::Value =
+            toml::from_str(&fs::read_to_string(&config_path).expect("config after disable"))
+                .expect("toml");
         assert_eq!(
-            after_disable.get("model_provider").and_then(toml::Value::as_str),
+            after_disable
+                .get("model_provider")
+                .and_then(toml::Value::as_str),
             Some("task-handoff-model-primary")
         );
     }

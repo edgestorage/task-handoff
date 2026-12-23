@@ -23,7 +23,10 @@ pub(super) fn routes() -> Router<AppState> {
         )
         .route("/api/agent-subscriptions/{agent}/reload", post(reload))
         .route("/api/agent-subscriptions/{agent}/logout", post(logout))
-        .route("/api/agent-subscriptions/{agent}/models/diff", get(models_diff))
+        .route(
+            "/api/agent-subscriptions/{agent}/models/diff",
+            get(models_diff),
+        )
         .route("/api/agent-subscriptions/{agent}/models", get(models))
         .route("/api/agent-subscriptions/{agent}/usage", get(usage))
 }

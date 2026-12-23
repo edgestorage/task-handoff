@@ -917,7 +917,9 @@ export async function createControlPlaneApp(options: CreateControlPlaneAppOption
     state: cloudConnectivity, accountSession: cloudAccountSession, identity, relayBridge: cloudRelayBridge,
     resolveCloudOwner: async ({ accountId, ownerAccountId, accessMode }) => {
       if (accessMode !== "owner" || accountId !== ownerAccountId) return undefined;
-      const userId = cloudAccountSession.boundOwnerUserId(accountId);
+      const binding = cloudConnectivity.snapshot();
+      if (binding.status !== "active" || binding.originConflict || binding.accountId !== accountId || cloudAccountSession.snapshot().accountId !== accountId) return undefined;
+      const userId = cloudConnectivity.ownerUserId();
       if (!userId) return undefined;
       const authorization = await auth.users.authorization(userId).catch(() => undefined);
       if (!authorization?.permissionIds.includes("settings:manage")) return undefined;
@@ -1103,7 +1105,7 @@ export async function createControlPlaneApp(options: CreateControlPlaneAppOption
   await service.init();
   diagnosticLogsEnabled = service.diagnosticLogsEnabled();
   identity.init();
-  cloudConnectivity.init();
+  cloudConnectivity.init(cloudAccountSession);
   const cloudOriginConflict = cloudConnectivity.snapshot().originConflict;
   if (cloudOriginConflict) app.log.warn({ code: "CLOUD_SERVICE_ORIGIN_CHANGED", bindingServiceOrigin: cloudConnectivity.snapshot().serviceOrigin, ...cloudOriginConflict }, "Cloud connections paused: binding authority differs from configured origin.");
   cloudAccountSession.init();
@@ -1379,10 +1381,9 @@ export async function createControlPlaneApp(options: CreateControlPlaneAppOption
     }
     const ownerUserId = actor.userId;
     const binding = cloudConnectivity.snapshot();
-    const bindingOwner = cloudAccountSession.bindingOwner();
     assertCloudOwnerChangeAllowed({
       bindingStatus: binding.status,
-      currentOwnerUserId: bindingOwner?.ownerUserId,
+      currentOwnerUserId: cloudConnectivity.ownerUserId(),
       nextOwnerUserId: ownerUserId,
     });
     return ownerUserId;
@@ -1457,14 +1458,31 @@ export async function createControlPlaneApp(options: CreateControlPlaneAppOption
     return { data: await cloudConnectivityRuntime.updateCloudAvailableRoles(input) };
   });
 
+  const beginCloudBinding = async (request: FastifyRequest, scope: "challenge" | "control-plane:bind" | "control-plane:sign-in-and-bind") => {
+    const ownerUserId = await requireLocalCloudOwnerAdmin(request);
+    const challenge = cloudConnectivity.createChallenge(ownerUserId);
+    const { challengeId } = challenge.payload;
+    try {
+      await publishCloudBindingChallenge(challenge);
+      if (scope === "challenge") return challenge;
+      const input = { challengeCode: challenge.challengeCode, ownerUserId };
+      const result = scope === "control-plane:sign-in-and-bind"
+        ? await cloudConnectivityRuntime.beginSignInAndBindRequest(input)
+        : await cloudConnectivityRuntime.beginAccountRequest({ ...input, scope });
+      if (result.scope === "account:sign-in") cloudConnectivity.cancelChallenge(challengeId);
+      else cloudConnectivity.trackClaimRequest(challengeId, result.requestId);
+      return result;
+    } catch (error) {
+      cloudConnectivity.cancelChallenge(challengeId);
+      throw error;
+    }
+  };
+
   // Compatibility alias for Control Plane builds that still copy a one-time code by hand.
   // New builds use POST /api/cloud-connectivity/binding-requests, which never exposes the code.
   app.post("/api/cloud-connectivity/challenges", async (request, reply) => {
-    await requireCloudConnectivityAdmin(request);
     reply.header("cache-control", "no-store");
-    const challenge = cloudConnectivity.createChallenge();
-    await publishCloudBindingChallenge(challenge);
-    return { data: challenge };
+    return { data: await beginCloudBinding(request, "challenge") };
   });
 
   app.get("/api/cloud-account", async (request) => {
@@ -1479,11 +1497,8 @@ export async function createControlPlaneApp(options: CreateControlPlaneAppOption
   });
 
   app.post("/api/cloud-account/sign-in-and-bind-requests", async (request, reply) => {
-    const ownerUserId = await requireLocalCloudOwnerAdmin(request);
     reply.header("cache-control", "no-store");
-    const challenge = cloudConnectivity.createChallenge();
-    await publishCloudBindingChallenge(challenge);
-    return { data: await cloudConnectivityRuntime.beginSignInAndBindRequest({ challengeCode: challenge.challengeCode, ownerUserId }) };
+    return { data: await beginCloudBinding(request, "control-plane:sign-in-and-bind") };
   });
 
   app.post("/api/cloud-account/sign-out", async (request) => {
@@ -1494,11 +1509,8 @@ export async function createControlPlaneApp(options: CreateControlPlaneAppOption
   // The binding challenge is created and registered internally; the browser only ever sees
   // the approval URL, and the Cloud Coordinator consumes the challenge server-side.
   app.post("/api/cloud-connectivity/binding-requests", async (request, reply) => {
-    const ownerUserId = await requireLocalCloudOwnerAdmin(request);
     reply.header("cache-control", "no-store");
-    const challenge = cloudConnectivity.createChallenge();
-    await publishCloudBindingChallenge(challenge);
-    return { data: await cloudConnectivityRuntime.beginAccountRequest({ scope: "control-plane:bind", challengeCode: challenge.challengeCode, ownerUserId }) };
+    return { data: await beginCloudBinding(request, "control-plane:bind") };
   });
 
   app.post("/api/cloud-connectivity/remote-access", async (request) => {

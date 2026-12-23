@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { decodeCommandOutput, isWindowsInterpreter } from "@task-handoff/core/core/command-output";
 
 export type CommandResult = {
   stdout: string;
@@ -49,9 +50,10 @@ export function defaultCommandRunner(command: string, args: string[], options: C
     });
     child.on("close", (code) => {
       cleanup();
+      const windowsText = isWindowsInterpreter(command);
       const result = {
-        stdout: Buffer.concat(stdout).toString("utf8").trim(),
-        stderr: Buffer.concat(stderr).toString("utf8").trim(),
+        stdout: decodeCommandOutput(Buffer.concat(stdout), windowsText).trim(),
+        stderr: decodeCommandOutput(Buffer.concat(stderr), windowsText).trim(),
       };
       if (timedOut) {
         const error = new Error(`${command} timed out after ${options.timeoutMs}ms`);

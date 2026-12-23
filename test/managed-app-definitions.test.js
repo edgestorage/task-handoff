@@ -57,6 +57,15 @@ function executable(directory, name) {
   return filePath;
 }
 
+test("Terminal checks the shell executable without running a version probe", () => {
+  const terminal = builtinManagedAppDefinitions({ env: { SHELL: "cmd.exe" } }).find((app) => app.launcher.id === "terminal-tty");
+  const version = () => assert.fail("an interactive shell must not be used as a version command");
+  const installed = detectManagedApp(terminal, { executable: () => "cmd.exe", version });
+  assert.equal(installed.state, "installed");
+  assert.equal(installed.version, undefined);
+  assert.equal(detectManagedApp(terminal, { executable: () => undefined, version }).state, "not-installed");
+});
+
 test("executable resolvers stop at PATH before NVM and Homebrew", (context) => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "app-resolver-path-"));
   context.after(() => fs.rmSync(root, { recursive: true, force: true }));

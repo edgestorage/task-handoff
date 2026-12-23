@@ -1,5 +1,5 @@
 import type { ManagedAppProvider } from "../types";
-import { bundledDistribution, launcherDetection } from "../shared";
+import { bundledDistribution } from "../shared";
 
 export const terminalTtyProvider: ManagedAppProvider = {
   id: "terminal-tty",
@@ -12,7 +12,7 @@ export const terminalTtyProvider: ManagedAppProvider = {
       description: "Interactive shell in the task workspace.",
       command: env.SHELL || (process.platform === "win32" ? env.ComSpec || "cmd.exe" : "/bin/bash"),
     },
-    detection: launcherDetection(),
+    detection: [{ type: "launcher-executable" }],
     distribution: bundledDistribution(),
   }),
 };

@@ -24,6 +24,7 @@ export const errors = {
   CONTROL_PLANE_INTERNAL_ERROR_WITH_REQUEST_ID: "控制面板无法完成此请求。错误参考号：{requestId}。",
   CLOUD_CLOCK_SKEW: "本机时间与云平台相差较大，云平台拒绝了注册。请开启系统自动时间同步，校准时间后重试。",
   CLOUD_REMOTE_BINDING_EXISTS: "此控制面板在云平台仍有绑定。请前往云平台断开或解绑该控制面板，然后重新登录。",
+  CLOUD_BINDING_OWNER_CONFLICT: "无法确认当前用户是原绑定管理员。请使用原管理员登录；如需更换管理员，请先断开中转绑定，再重新绑定。",
   CLOUD_BINDING_CREDENTIAL_REQUIRED: "本地绑定缺少云端凭据，无法恢复注册。请重新登录并完成绑定。",
   CLOUD_CONTROL_REGISTRATION_RETRY_REQUIRED: "云端注册验证已过期或失效，请重新发起登录或绑定。",
   CLOUD_CONTROL_REGISTRATION_REJECTED: "云平台拒绝了此控制面板的注册，请检查云端绑定状态后重试。",

@@ -99,7 +99,8 @@ export class ManagedApps {
       // user's installation before install or after uninstall. npm's own bins remain private.
       write(path.join(this.bin, launcher.id), `#!/bin/sh\nif [ ! -x ${quote(target)} ]; then\n  printf '%s\\n' ${quote(message)} >&2\n  exit 127\nfi\n${environment}\nexec ${quote(target)} "$@"\n`);
       if (process.platform === "win32") {
-        const executable = target.toLowerCase().endsWith(".exe") ? target : `${target}.cmd`;
+        const relative = path.relative(this.root, target);
+        const executable = `%~dp0..\\${/\.(exe|cmd)$/i.test(relative) ? relative : `${relative}.cmd`}`;
         write(path.join(this.bin, `${launcher.id}.cmd`), `@echo off\r\nif not exist "${executable}" (\r\n  echo ${message} 1>&2\r\n  exit /b 127\r\n)\r\n${Object.entries(launcher.env || {}).map(([name, value]) => `set "${name}=${value}"`).join("\r\n")}\r\n${executable.toLowerCase().endsWith(".exe") ? `"${executable}"` : `call "${executable}"`} %*\r\n`);
       }
     }

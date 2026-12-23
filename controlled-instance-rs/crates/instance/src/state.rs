@@ -17,11 +17,11 @@ use controlled_instance_core::process::process_start_identity;
 use controlled_instance_protocol::{
     is_ai_session_side_chat_lineage, project_ai_sessions_snapshot_for_consumer,
     AgentSubscriptionSnapshotState, AiSessionConsumerProjection, AiSessionHistoryItem,
-    AiSessionsSnapshot, AiSessionsState,
-    AppCounts, AppManagementOperation, ControlledInstanceCapabilities,
-    EmbeddedBrowserTargetDetachParams, EventEnvelope, InstanceStatusSnapshot,
-    ThMiniAppCapabilities, ThMiniAppDebugCapabilities, ThctlInstanceConnectionsCapabilities,
-    WorkspaceGitStatus, WorkspaceStatus, WorkspaceStorageStatus, SESSION_STREAM_PROTOCOL_VERSION,
+    AiSessionsSnapshot, AiSessionsState, AppCounts, AppManagementOperation,
+    ControlledInstanceCapabilities, EmbeddedBrowserTargetDetachParams, EventEnvelope,
+    InstanceStatusSnapshot, ThMiniAppCapabilities, ThMiniAppDebugCapabilities,
+    ThctlInstanceConnectionsCapabilities, WorkspaceGitStatus, WorkspaceStatus,
+    WorkspaceStorageStatus, SESSION_STREAM_PROTOCOL_VERSION,
 };
 use controlled_instance_workspace::{
     triggers::{
@@ -649,7 +649,8 @@ impl AppState {
             let runtime_kind = config.runtime_kind;
             let data_dir = config.storage_paths.data_dir.clone();
             ai_session_codex.set_subscription_isolation_guard(Some(Arc::new(move || {
-                if std::env::var("TASK_HANDOFF_CONTROL_MODE").ok().as_deref() != Some("controlled") {
+                if std::env::var("TASK_HANDOFF_CONTROL_MODE").ok().as_deref() != Some("controlled")
+                {
                     return false;
                 }
                 let Some(codex_home) = std::env::var("CODEX_HOME")
@@ -676,7 +677,9 @@ impl AppState {
                 #[cfg(unix)]
                 {
                     use std::os::unix::fs::MetadataExt;
-                    if metadata.uid() != unsafe { libc::geteuid() } || (metadata.mode() & 0o077) != 0 {
+                    if metadata.uid() != unsafe { libc::geteuid() }
+                        || (metadata.mode() & 0o077) != 0
+                    {
                         return false;
                     }
                 }
@@ -1334,13 +1337,9 @@ impl AppState {
         if ai_session_busy {
             return false;
         }
-        !self
-            .app_runtime
-            .list_sessions()
-            .into_iter()
-            .any(|session| {
-                session.app_id == "codex" && matches!(session.status.as_str(), "running" | "waiting")
-            })
+        !self.app_runtime.list_sessions().into_iter().any(|session| {
+            session.app_id == "codex" && matches!(session.status.as_str(), "running" | "waiting")
+        })
     }
 
     pub fn is_draining(&self) -> bool {

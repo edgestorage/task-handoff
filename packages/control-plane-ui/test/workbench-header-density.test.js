@@ -18,7 +18,7 @@ test("the shared workbench layout menu controls the persisted header density", a
   assert.match(workbench, /<StoryView[\s\S]*?:header-density="effectiveHeaderDensity"/);
   assert.match(workbench, /:show-header-density="!compactShellMode && headerDensitySupported"/);
   assert.match(workbench, /windowChrome\?: \{ mode: "custom" \| "macos-overlay" \| "windows-overlay"; supportsDensity\?: boolean \}/);
-  assert.match(workbench, /const effectiveHeaderDensity = computed\(\(\) => headerDensitySupported \? headerDensity\.value : "normal"\)/);
+  assert.match(workbench, /const effectiveHeaderDensity = computed<WindowChromeDensity>\(\(\) => \{\s*if \(compactShellMode\.value\) return "compact-window";\s*return headerDensitySupported \? headerDensity\.value : "normal";/);
   assert.match(workbench, /watch\(effectiveHeaderDensity,[\s\S]*?setWindowChromeDensity\?\.\(density\)[\s\S]*?immediate: true/);
   assert.doesNotMatch(workbench, /control-plane-brand-logo/);
   assert.doesNotMatch(styles, /control-plane-brand-logo|task-handoff-logo/);
@@ -36,7 +36,6 @@ test("the shared workbench layout menu controls the persisted header density", a
   assert.match(styles, /\.control-plane-instance-switcher\s*\{[\s\S]*?height: 27px;/);
   assert.match(styles, /\.control-plane-shell\[data-header-density="normal"\]\s*\{\s*--control-plane-titlebar-height: 56px;/);
   assert.match(styles, /\.control-plane-shell\.standalone-instance-detail\s*\{\s*--control-plane-titlebar-height: 42px;/);
-  assert.match(styles, /\.control-plane-shell\.main-window-compact\s*\{\s*--control-plane-titlebar-height: 42px;/);
   assert.match(styles, /\[data-header-density="compact"\] \.control-plane-title\s*\{\s*display: flex;\s*align-items: center;\s*overflow: hidden;/);
   assert.match(styles, /\[data-header-density="compact"\] \.control-plane-kicker\s*\{[\s\S]*?font-size: 13px;[\s\S]*?font-weight: 700;/);
   assert.match(styles, /\[data-header-density="compact"\] \.control-plane-kicker::after\s*\{[\s\S]*?width: 1px;[\s\S]*?height: 12px;/);

@@ -775,11 +775,11 @@ export class NodeAgentState {
       },
       this.modelRegistry.privateCatalog(instance.id),
       instance.config.codexSettings,
-      usesInstanceCodexHome(this.requireRuntime(instance.runtimeId).type, instance.config),
       instance.config.aiSessionNextInputSuggestionEnabled,
       instance.config.aiSessionNextInputSuggestionReasoningEffort,
       instance.config.aiSessionNextInputSuggestionModelSelection,
       instance.config.fileAccessScope,
+      usesInstanceCodexHome(this.requireRuntime(instance.runtimeId).type, instance.config),
     );
   }
 

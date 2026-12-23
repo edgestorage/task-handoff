@@ -248,7 +248,7 @@ This section freezes 202 explicit Node registrations at tag `v0.0.47`, including
 
 ## Target-current Node extensions after `v0.0.47`
 
-These 112 registrations are outside the pinned `v0.0.47` release snapshot.
+These 123 registrations are outside the pinned `v0.0.47` release snapshot.
 
 | Method | Path | Auth | Transport | Success / notes |
 | --- | --- | --- | --- | --- |
@@ -368,6 +368,17 @@ These 112 registrations are outside the pinned `v0.0.47` release snapshot.
 | `POST` | `/api/internal/node-agent/th-mini-apps/:appId/bridge/sessions/:sessionId/backend/cancel` | Node Agent | JSON | 200 |
 | `POST` | `/api/internal/node-agent/th-mini-apps/:appId/bridge/sessions/:sessionId/backend/catalog` | Node Agent | JSON | 200 |
 | `DELETE` | `/api/internal/node-agent/th-mini-apps/:appId/bridge/sessions/:sessionId` | Node Agent | JSON | 200 |
+| `GET` | `/api/agent-subscriptions/:agent` | Web | JSON | 200 |
+| `POST` | `/api/agent-subscriptions/:agent/login` | Web | JSON | 200 |
+| `POST` | `/api/agent-subscriptions/:agent/login/cancel` | Web | JSON | 200 |
+| `POST` | `/api/agent-subscriptions/:agent/reload` | Web | JSON | 200 |
+| `POST` | `/api/agent-subscriptions/:agent/logout` | Web | JSON | 200 |
+| `GET` | `/api/agent-subscriptions/:agent/models/diff` | Web | JSON | 200 |
+| `GET` | `/api/agent-subscriptions/:agent/models` | Web | JSON | 200 |
+| `GET` | `/api/agent-subscriptions/:agent/usage` | Web | JSON | 200 |
+| `GET` | `/api/internal/codex-builtin-provider` | Node Agent | JSON | 200 |
+| `PUT` | `/api/internal/codex-builtin-provider` | Node Agent | JSON | 200 |
+| `POST` | `/api/internal/codex-builtin-provider/apply` | Node Agent | JSON | 200 |
 
 ## Additional contract families
 
@@ -386,7 +397,7 @@ These 112 registrations are outside the pinned `v0.0.47` release snapshot.
 - HTTP, WebSocket, Node Agent, private model/config, agent-tool, App Runtime, repository, Trigger, Config Sync, Story and Git credential domains have Rust handlers and contract tests in their owning crates.
 - AI Session message and Timeline deltas use the same 20-50ms coalescing window (32ms default), insertion order, authoritative-event flush and `event-source-close` behavior as Node. Diagnostics expose the live coalescer counters instead of placeholders.
 - Non-`/api` paths use the frozen UI's `index.html` with HTTP `200` for SPA route refreshes; unmatched `/api/*` paths remain structured `404` responses.
-- Tests compare the pinned release snapshot, the 315-route target-current matrix, and the Node/Rust registrations. Compatibility fixtures still need a separate per-route body/error corpus; registration parity alone is not a behavioral differential proof.
+- Tests compare the pinned release snapshot, the 329-route target-current matrix, and the Node/Rust registrations. Compatibility fixtures still need a separate per-route body/error corpus; registration parity alone is not a behavioral differential proof.
 
 ## Remaining fixture work
 

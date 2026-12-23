@@ -57,7 +57,7 @@ const {
   stopExistingDesktopNodeAgent,
 } = require("./node-agent-handoff.cjs");
 const { applyDesktopDockIcon, desktopIconPath: resolveDesktopIconPath, desktopTrayIconPath: resolveDesktopTrayIconPath } = require("./icon.cjs");
-const { applyMainWindowChromeDensity, applyWindowsTitleBarTheme, desktopTitleBarOptions, desktopWindowBackgroundColor, desktopWindowChromeMode, keepMacOSWindowControlsAnchored, mainWindowChromeMetrics, resolveWindowChromeTheme } = require("./window-chrome.cjs");
+const { applyWindowChromeMetrics, childWindowChromeMetrics, desktopTitleBarOptions, desktopWindowBackgroundColor, desktopWindowChromeMode, keepMacOSWindowControlsAnchored, mainWindowChromeMetrics, resolveWindowChromeTheme } = require("./window-chrome.cjs");
 const { appendRotatingLog } = require("./rotating-log.cjs");
 const { markLogStreamUnavailable, writeLogLine } = require("./log-sink.cjs");
 const { DesktopBrowserContextManager } = require("./desktop-browser-contexts.cjs");
@@ -106,7 +106,7 @@ const desktopClipboard = createDesktopClipboardBridge({
   clipboard,
   broadcast: input => broadcastDesktopClipboardChange(input),
 });
-const windowsTitleBarOverlayHeights = new WeakMap();
+const windowChromeBaseMetrics = new WeakMap();
 const childProcessSpawnErrors = new WeakMap();
 const NODE_AGENT_IPC_ENDPOINT_PREFIX = "ipc://";
 
@@ -140,19 +140,10 @@ function setDesktopDockIcon() {
   });
 }
 
-function nativeTitleBarWindowOptions() {
-  const metrics = mainWindowChromeMetrics("normal");
-  return desktopTitleBarOptions({
-    height: metrics.height,
-    trafficLightPosition: metrics.trafficLightPosition,
-  });
-}
-
-function compactTitleBarWindowOptions() {
-  return desktopTitleBarOptions({
-    height: 42,
-    trafficLightPosition: { x: 16, y: 15 },
-  });
+function syncWindowChrome(targetWindow, theme = nativeTheme.shouldUseDarkColors ? "dark" : "light") {
+  const metrics = windowChromeBaseMetrics.get(targetWindow);
+  if (!metrics || targetWindow.isDestroyed() || targetWindow.webContents.isDestroyed()) return;
+  applyWindowChromeMetrics(targetWindow, metrics, { theme });
 }
 
 function envFlag(value) {
@@ -460,10 +451,11 @@ function guardControlPlaneNavigation(webContents, trustedOrigin) {
   });
 }
 
-function createDesktopBrowserWindow(options, windowsOverlayHeight, browserTabs = false) {
-  const window = new BrowserWindow({ ...options, webPreferences: desktopWindowWebPreferences(browserTabs) });
+function createDesktopBrowserWindow(options, metrics, browserTabs = false) {
+  const window = new BrowserWindow({ ...options, ...desktopTitleBarOptions(metrics), webPreferences: desktopWindowWebPreferences(browserTabs) });
+  windowChromeBaseMetrics.set(window, metrics);
+  window.webContents.on("did-finish-load", () => syncWindowChrome(window));
   keepMacOSWindowControlsAnchored(window);
-  if (process.platform === "win32") windowsTitleBarOverlayHeights.set(window, windowsOverlayHeight);
   openExternalWindowsOnly(window.webContents);
   if (browserTabs) configureBrowserTabGuests(window.webContents);
   return window;
@@ -791,6 +783,7 @@ function broadcastDesktopClipboardChange(input) {
 
 function sendControlPlaneZoomChange(contents, state) {
   if (!contents || contents.isDestroyed()) return;
+  for (const target of [mainWindow, ...controlPlaneWindows.windows()]) syncWindowChrome(target);
   try { contents.send("task-handoff:window-zoom-changed", state); } catch { /* window is going away */ }
 }
 
@@ -841,12 +834,11 @@ function createWindow(url) {
     height: 820,
     minWidth: 960,
     minHeight: 640,
-    ...nativeTitleBarWindowOptions(),
     show: false,
     title: "TaskHandoff Control Plane",
     icon: desktopIconPath(),
     backgroundColor: desktopWindowBackgroundColor("dark"),
-  }, 56, true);
+  }, mainWindowChromeMetrics("normal"), true);
   guardControlPlaneNavigation(mainWindow.webContents, navigationOrigin(url));
 
   mainWindow.once("ready-to-show", () => {
@@ -944,12 +936,11 @@ function createControlPlaneWindow(url) {
     ...initialSize,
     minWidth: identityKey ? 400 : 760,
     minHeight: 520,
-    ...compactTitleBarWindowOptions(),
     show: false,
     title: "TaskHandoff",
     icon: desktopIconPath(),
     backgroundColor: "#071013",
-  }, 42, true);
+  }, childWindowChromeMetrics(), true);
   guardControlPlaneNavigation(controlPlaneWindow.webContents, parsedUrl.origin);
   if (identityKey) {
     let persistSizeTimer;
@@ -1003,13 +994,12 @@ function createAppWindow(url) {
     height: 780,
     minWidth: 760,
     minHeight: 520,
-    ...compactTitleBarWindowOptions(),
     parent: mainWindow && !mainWindow.isDestroyed() ? mainWindow : undefined,
     show: false,
     title: "TaskHandoff App",
     icon: desktopIconPath(),
     backgroundColor: "#071013",
-  }, 42);
+  }, childWindowChromeMetrics());
   const appView = new BrowserView({
     webPreferences: {
       contextIsolation: true,
@@ -1967,23 +1957,18 @@ ipcMain.handle("task-handoff:set-window-chrome-theme", (_event, theme) => {
   const resolvedTheme = resolveWindowChromeTheme(nativeTheme, theme);
   nativeTheme.themeSource = theme;
   targetWindow.setBackgroundColor(desktopWindowBackgroundColor(resolvedTheme));
-  const height = windowsTitleBarOverlayHeights.get(targetWindow);
-  if (process.platform === "win32" && height) {
-    applyWindowsTitleBarTheme(targetWindow, nativeTheme, { height, theme });
-  }
+  syncWindowChrome(targetWindow, resolvedTheme);
   return { ok: true };
 });
 
 ipcMain.handle("task-handoff:set-window-chrome-density", (event, density) => {
   const targetWindow = BrowserWindow.fromWebContents(event.sender);
-  if (targetWindow !== mainWindow || targetWindow.isDestroyed() || !["compact", "normal"].includes(density)) {
+  const metrics = mainWindowChromeMetrics(density);
+  if (!targetWindow || targetWindow !== mainWindow || targetWindow.isDestroyed() || !metrics) {
     return { ok: false };
   }
-  const metrics = applyMainWindowChromeDensity(targetWindow, {
-    density,
-    theme: nativeTheme.shouldUseDarkColors ? "dark" : "light",
-  });
-  if (process.platform === "win32") windowsTitleBarOverlayHeights.set(targetWindow, metrics.height);
+  windowChromeBaseMetrics.set(targetWindow, metrics);
+  syncWindowChrome(targetWindow);
   return { ok: true };
 });
 
@@ -1996,7 +1981,7 @@ function senderControlPlaneWindow(event) {
 
 ipcMain.handle("task-handoff:get-window-zoom", (event) => {
   const targetWindow = senderControlPlaneWindow(event);
-  const state = targetWindow ? getDesktopZoomState(targetWindow.webContents) : undefined;
+  const state = targetWindow ? getDesktopZoomState(targetWindow.webContents, sendControlPlaneZoomChange) : undefined;
   return state ? { ok: true, ...state } : { ok: false, code: "not-control-plane-window" };
 });
 

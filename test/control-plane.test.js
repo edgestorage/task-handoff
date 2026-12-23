@@ -12267,7 +12267,7 @@ test("control plane proxies instance websocket routes through reverse node tunne
     lastEventAt: recoveredAt,
     snapshot: { runningCount: 0, waitingCount: 0, staleCount: 0, sessions: [], updatedAt: recoveredAt },
   }, "/api/ai-sessions/state"), "reverse tunnel initial recovery request", 5_000);
-  assert.equal(initialRecoveryBody.path, "/api/ai-sessions/state?hierarchy=subagents&nextInputSuggestion=1&sideChats=1");
+  assert.equal(initialRecoveryBody.path, "/api/ai-sessions/state?hierarchy=subagents&nextInputSuggestion=1&sideChats=1&builtinProviders=openai");
   await waitForCondition(async () => {
     const response = await json(app, "GET", "/api/ai-sessions");
     return response.body.data.instances.some((entry) => entry.instanceId === created.body.data.id && entry.streamId === "ai_reverse_stream" && entry.revision === 1);
@@ -21245,7 +21245,7 @@ test("control plane aggregates ai session pending routes and proxies ai session 
           creationSource: "ai-session",
         } }), { status: 200, headers: { "content-type": "application/json" } });
       }
-      if (body?.path === "/api/ai-sessions/history?hierarchy=subagents" && body.method === "GET") {
+      if (body?.path === "/api/ai-sessions/history?hierarchy=subagents&builtinProviders=openai" && body.method === "GET") {
         return new Response(JSON.stringify({ data: { items: [{
           id: "ais_history_proxy",
           agent: "claude",
@@ -21257,7 +21257,7 @@ test("control plane aggregates ai session pending routes and proxies ai session 
           archivedAt: "2026-07-20T10:01:00.000Z",
         }] } }), { status: 200, headers: { "content-type": "application/json" } });
       }
-      if (body?.path === "/api/ai-sessions/history/ais_history_proxy?hierarchy=subagents" && body.method === "GET") {
+      if (body?.path === "/api/ai-sessions/history/ais_history_proxy?hierarchy=subagents&builtinProviders=openai" && body.method === "GET") {
         return new Response(JSON.stringify({ data: {
           item: {
             id: "ais_history_proxy",
@@ -21523,10 +21523,10 @@ test("control plane aggregates ai session pending routes and proxies ai session 
   const sessionDiagnostics = await json(app, "GET", "/api/session-streams/diagnostics");
   assert.equal(sessionDiagnostics.statusCode, 200);
   assert.equal(sessionDiagnostics.body.data.aiSessionActions.resumeSnapshotRefreshFailures, 0);
-  const historyForwards = requests.filter((request) => request.body.path === "/api/ai-sessions/history?hierarchy=subagents" || request.body.path === "/api/ai-sessions/history/ais_history_proxy?hierarchy=subagents" || request.body.path === "/api/ai-sessions/ais_history_proxy/resume");
+  const historyForwards = requests.filter((request) => request.body.path === "/api/ai-sessions/history?hierarchy=subagents&builtinProviders=openai" || request.body.path === "/api/ai-sessions/history/ais_history_proxy?hierarchy=subagents&builtinProviders=openai" || request.body.path === "/api/ai-sessions/ais_history_proxy/resume");
   assert.deepEqual(historyForwards.map((request) => [request.body.method, request.body.path, request.body.body ? JSON.parse(request.body.body) : undefined]), [
-    ["GET", "/api/ai-sessions/history?hierarchy=subagents", undefined],
-    ["GET", "/api/ai-sessions/history/ais_history_proxy?hierarchy=subagents", undefined],
+    ["GET", "/api/ai-sessions/history?hierarchy=subagents&builtinProviders=openai", undefined],
+    ["GET", "/api/ai-sessions/history/ais_history_proxy?hierarchy=subagents&builtinProviders=openai", undefined],
     ["POST", "/api/ai-sessions/ais_history_proxy/resume", resumeInput],
   ]);
 

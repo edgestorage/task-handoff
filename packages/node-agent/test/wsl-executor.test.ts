@@ -1,4 +1,8 @@
 import assert from "node:assert/strict";
+import childProcess from "node:child_process";
+import { EventEmitter } from "node:events";
+import { syncBuiltinESMExports } from "node:module";
+import { PassThrough } from "node:stream";
 import test from "node:test";
 import type { NodeRuntime } from "@task-handoff/protocol/control-plane";
 import {
@@ -27,6 +31,26 @@ import {
 import type { ExecutorContext } from "../src/runtimes/docker.ts";
 
 type FakeCall = { args: string[]; options?: WslCommandOptions };
+
+test("WSL live progress decodes split UTF-8 on each pipe before merging", async (context) => {
+  const child = Object.assign(new EventEmitter(), { stdout: new PassThrough(), stderr: new PassThrough() });
+  const spawn = context.mock.method(childProcess, "spawn", () => child);
+  syncBuiltinESMExports();
+  context.after(() => {
+    spawn.mock.restore();
+    syncBuiltinESMExports();
+  });
+  const executor = new WslExecutor({ platform: "win32", wslPath: "wsl.exe" });
+  const chunks: string[] = [];
+  const result = executor.execStream("fixture", ["git"], { onData: (value) => chunks.push(value) });
+  const bytes = Buffer.from("中文进度");
+  child.stdout.write(bytes.subarray(0, 2));
+  child.stderr.write(Buffer.from("提示"));
+  child.stdout.write(bytes.subarray(2));
+  child.emit("close", 0);
+  assert.deepEqual(await result, { stdout: "中文进度", stderr: "提示", exitCode: 0 });
+  assert.equal(chunks.join(""), "提示中文进度");
+});
 
 function fakeRunner(handler: (args: string[]) => { stdout?: string; stderr?: string; exitCode?: number } | undefined) {
   const calls: FakeCall[] = [];

@@ -206,16 +206,18 @@ test("desktop builds embed one Linux-container controlled-instance artifact asse
   assert.match(workflow, /run: pnpm desktop:prepare\n\s+env:\n\s+TASK_HANDOFF_VERSION: \$\{\{ steps\.version\.outputs\.value \}\}/);
 });
 
-test("desktop releases inject and verify the managed thctl version", () => {
+test("desktop releases inject the managed thctl version from the release version without reading the shared default", () => {
   assert.match(workflow, /-e TASK_HANDOFF_THCTL_MANAGED_VERSION="\$RELEASE_VERSION"/);
-  const verifications = workflow.match(
-    /- name: Verify managed thctl version matches release\n\s+shell: bash\n\s+env:\n\s+TASK_HANDOFF_THCTL_MANAGED_VERSION: \$\{\{ steps\.version\.outputs\.value \}\}\n\s+run: node scripts\/check-managed-app-versions\.mjs --expected "\$TASK_HANDOFF_THCTL_MANAGED_VERSION"/g,
+  const injections = workflow.match(
+    /TASK_HANDOFF_THCTL_MANAGED_VERSION: \$\{\{ steps\.version\.outputs\.value \}\}/g,
   ) || [];
   assert.equal(
-    verifications.length,
-    3,
-    "desktop Rust, artifact, and build jobs must verify the managed thctl version with Bash",
+    injections.length,
+    2,
+    "desktop runtime and build jobs must inject the managed thctl version from the release version",
   );
+  assert.doesNotMatch(workflow, /Verify managed thctl version matches release/);
+  assert.doesNotMatch(workflow, /check-managed-app-versions/);
 });
 
 test("desktop release notes present installers before generated changelog", () => {

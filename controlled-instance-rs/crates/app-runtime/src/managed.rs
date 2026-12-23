@@ -420,7 +420,9 @@ pub fn builtin_managed_app_definitions() -> Vec<ManagedAppDefinition> {
             ),
             launchable: true,
             hidden_from_app_management: false,
-            detection: launcher_detection(),
+            detection: vec![ManagedAppDetectionRule::LauncherExecutable {
+                version_args: Vec::new(),
+            }],
             recipes: vec![bundled_recipe()],
         },
         ManagedAppDefinition {
@@ -1143,8 +1145,8 @@ fn little_version(
     }
     let value = format!(
         "{}{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
+        crate::command_output::decode_output(&output.stdout, cfg!(windows)),
+        crate::command_output::decode_output(&output.stderr, cfg!(windows))
     )
     .trim()
     .to_string();
@@ -2455,7 +2457,12 @@ mod tests {
     #[test]
     fn projections_disable_bundled_management_actions() {
         let definition = find_builtin_managed_app("terminal-tty").expect("terminal");
-        let detection = detect_managed_app(&definition);
+        assert!(definition
+            .detection
+            .iter()
+            .all(|rule| rule.version_args().is_empty()));
+        let detection = detect_managed_app_with_version(&definition);
+        assert_eq!(detection.version, None);
         let projection = managed_app_projection(
             &definition,
             &detection,

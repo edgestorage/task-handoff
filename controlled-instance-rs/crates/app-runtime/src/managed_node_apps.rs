@@ -262,31 +262,20 @@ impl ManagedApps {
                     .map(|(name, value)| format!("set \"{name}={value}\""))
                     .collect::<Vec<_>>()
                     .join("\r\n");
-                let executable = if target
+                let relative = target.strip_prefix(&self.root).map_err(io::Error::other)?;
+                let extension = relative
                     .extension()
                     .and_then(|value| value.to_str())
-                    .is_some_and(|value| value.eq_ignore_ascii_case("exe"))
-                {
-                    target.clone()
-                } else if target
-                    .extension()
-                    .and_then(|value| value.to_str())
-                    .is_some_and(|value| value.eq_ignore_ascii_case("cmd"))
-                {
-                    target.clone()
+                    .unwrap_or("");
+                let native = extension.eq_ignore_ascii_case("exe");
+                let suffix = if native || extension.eq_ignore_ascii_case("cmd") {
+                    ""
                 } else {
-                    PathBuf::from(format!("{}.cmd", target.display()))
+                    ".cmd"
                 };
-                let invocation = if executable
-                    .extension()
-                    .and_then(|value| value.to_str())
-                    .is_some_and(|value| value.eq_ignore_ascii_case("exe"))
-                {
-                    format!("\"{}\" %*", executable.display())
-                } else {
-                    format!("call \"{}\" %*", executable.display())
-                };
-                write(&self.bin().join(format!("{}.cmd", app.id)), &format!("@echo off\r\nif not exist \"{}\" (\r\n echo {message} 1>&2\r\n exit /b 127\r\n)\r\n{exports}\r\n{invocation}\r\n", executable.display()))?;
+                let executable = format!("%~dp0..\\{}{suffix}", relative.display());
+                let prefix = if native { "" } else { "call " };
+                write(&self.bin().join(format!("{}.cmd", app.id)), &format!("@echo off\r\nif not exist \"{executable}\" (\r\n echo {message} 1>&2\r\n exit /b 127\r\n)\r\n{exports}\r\n{prefix}\"{executable}\" %*\r\n"))?;
             }
         }
         let mut env = base.clone();

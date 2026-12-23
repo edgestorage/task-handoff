@@ -8,6 +8,7 @@ import type { TaskHandoffStoragePaths } from "@task-handoff/core/storage/paths";
 import { nowIso as now } from "@task-handoff/core/core/time";
 import { commandInvocation, resolveCommandExecutable, type CommandInvocation } from "@task-handoff/core/core/command-invocation";
 import { spawnPty, type PtyProcess } from "@task-handoff/core/core/pty";
+import { decodeCommandOutput } from "@task-handoff/core/core/command-output";
 import { ManagedProcessTreeRegistry, type ManagedProcessTree } from "@task-handoff/core/core/process-tree";
 import { TTY_STREAM_PROTOCOL_VERSION } from "@task-handoff/protocol/app-sessions";
 import type { AppProfile } from "@task-handoff/protocol/app-profiles";
@@ -444,13 +445,17 @@ export class AppRuntimeManager extends EventEmitter {
         const fd = fs.openSync(filePath, "r");
         try {
           const buffer = Buffer.alloc(stat.size - start);
-          fs.readSync(fd, buffer, 0, buffer.length, start);
+          const size = fs.readSync(fd, buffer, 0, buffer.length, start);
+          let offset = 0;
+          if (start > 0) {
+            while (offset < Math.min(3, size) && (buffer[offset]! & 0xc0) === 0x80) offset++;
+          }
           return {
             name: entry.name,
             size: stat.size,
             updatedAt: stat.mtime.toISOString(),
             truncated: start > 0,
-            content: buffer.toString("utf8"),
+            content: decodeCommandOutput(buffer.subarray(offset, size), process.platform === "win32"),
           };
         } finally {
           fs.closeSync(fd);

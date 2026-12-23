@@ -10,12 +10,13 @@ const remoteDesktopPath = path.join(root, "controlled-instance-rs", "crates", "i
 const browserControlPath = path.join(root, "controlled-instance-rs", "crates", "instance", "src", "browser_control_routes.rs");
 const browserCdpPath = path.join(root, "controlled-instance-rs", "crates", "instance", "src", "browser_cdp_bridge.rs");
 const thctlInstanceRoutesPath = path.join(root, "controlled-instance-rs", "crates", "instance", "src", "thctl_instance_connection_routes.rs");
+const agentSubscriptionRoutesPath = path.join(root, "controlled-instance-rs", "crates", "instance", "src", "server", "agent_subscription_routes.rs");
 const matrixPath = path.join(root, "controlled-instance-rs", "docs", "http-route-matrix.md");
 
 const BASELINE_HEADING = "## `v0.0.47` compatibility baseline";
 const TARGET_HEADING = "## Target-current Node extensions after `v0.0.47`";
 const BASELINE_ROUTE_COUNT = 202;
-const TARGET_ROUTE_COUNT = 318;
+const TARGET_ROUTE_COUNT = 329;
 const FEATURE_DISABLED_FALLBACKS = new Set([
   "ANY /api/internal/node-agent/th-mini-apps",
   "ANY /api/internal/node-agent/th-mini-apps/*",
@@ -137,6 +138,17 @@ const POST_BASELINE_ROUTES = new Set([
   "DELETE /api/ai-sessions/{}/triggers/{}",
   "POST /api/ai-sessions/{}/triggers/{}/cancel",
   "POST /api/ai-sessions/{}/triggers/{}/run",
+  "GET /api/agent-subscriptions/{}",
+  "GET /api/agent-subscriptions/{}/models",
+  "GET /api/agent-subscriptions/{}/models/diff",
+  "GET /api/agent-subscriptions/{}/usage",
+  "POST /api/agent-subscriptions/{}/login",
+  "POST /api/agent-subscriptions/{}/login/cancel",
+  "POST /api/agent-subscriptions/{}/logout",
+  "POST /api/agent-subscriptions/{}/reload",
+  "GET /api/internal/codex-builtin-provider",
+  "PUT /api/internal/codex-builtin-provider",
+  "POST /api/internal/codex-builtin-provider/apply",
 ]);
 const WEB_PROXY_METHODS = ["DELETE", "GET", "OPTIONS", "PATCH", "POST", "PUT"];
 const WEB_PROXY_ALIAS_PATH = "/api/apps/sessions/{}/web/";
@@ -339,10 +351,13 @@ function rustRouteSurface() {
   const thMiniApps = serverProduction.includes(".merge(crate::th_mini_apps_routes::routes(")
     ? fs.readFileSync(path.join(root, "controlled-instance-rs", "crates", "instance", "src", "th_mini_apps_routes.rs"), "utf8").split("#[cfg(test)]")[0]
     : "";
+  const agentSubscriptionRoutes = serverProduction.includes(".merge(agent_subscription_routes::routes())")
+    ? fs.readFileSync(agentSubscriptionRoutesPath, "utf8").split("#[cfg(test)]")[0]
+    : "";
   // Separate source modules with a synthetic function boundary so the last
   // helper in one module cannot absorb the next module's imports when the
   // lightweight function indexer slices declarations.
-  const production = [serverProduction, desktop, browserControl, browserCdp, thctlInstanceRoutes, thMiniApps]
+  const production = [serverProduction, desktop, browserControl, browserCdp, thctlInstanceRoutes, thMiniApps, agentSubscriptionRoutes]
     .flatMap((source, index) => [source, `fn __route_file_boundary_${index}() {}`])
     .join("\n");
   const functions = rustFunctions(production);

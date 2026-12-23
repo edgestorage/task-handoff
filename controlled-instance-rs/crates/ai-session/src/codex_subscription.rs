@@ -4,13 +4,13 @@ use crate::agent_subscription::{
     AgentSubscriptionState, AgentSubscriptionStatus, AgentSubscriptionUsage,
     AgentSubscriptionUsageWindow,
 };
-use chrono::{DateTime, SecondsFormat, Utc};
-use notify::{Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher};
-use std::collections::BTreeMap;
 use crate::codex_app_server::CodexAppServerClient;
 use crate::provider::{ProviderError, ProviderEvent};
 use async_trait::async_trait;
+use chrono::{DateTime, SecondsFormat, Utc};
+use notify::{Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher};
 use serde_json::Value;
+use std::collections::BTreeMap;
 use std::{
     collections::VecDeque,
     future::Future,
@@ -69,9 +69,8 @@ struct AdapterState {
 
 pub type SubscriptionGuard = Arc<dyn Fn() -> bool + Send + Sync>;
 pub type AuthFilePathGuard = Arc<dyn Fn() -> Option<PathBuf> + Send + Sync>;
-pub type ReloadProcess = Arc<
-    dyn Fn() -> Pin<Box<dyn Future<Output = Result<(), ProviderError>> + Send>> + Send + Sync,
->;
+pub type ReloadProcess =
+    Arc<dyn Fn() -> Pin<Box<dyn Future<Output = Result<(), ProviderError>> + Send>> + Send + Sync>;
 
 struct StorageWatcherHandle {
     directory: PathBuf,
@@ -248,9 +247,7 @@ impl CodexAppServerSubscriptionAdapter {
     }
 
     pub fn capabilities(&self) -> controlled_instance_protocol::AiSessionSubscriptionCapabilities {
-        use controlled_instance_protocol::{
-            AiSessionSubscriptionCapabilities,
-        };
+        use controlled_instance_protocol::AiSessionSubscriptionCapabilities;
         let isolated = self.isolation_allowed() && !self.inner.disposed.load(Ordering::SeqCst);
         let enabled = isolated && self.official_provider_enabled();
         AiSessionSubscriptionCapabilities {
@@ -288,7 +285,10 @@ impl CodexAppServerSubscriptionAdapter {
                 .storage_watcher
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
-            if existing.as_ref().is_some_and(|handle| handle.directory == directory) {
+            if existing
+                .as_ref()
+                .is_some_and(|handle| handle.directory == directory)
+            {
                 return true;
             }
         }
@@ -305,7 +305,10 @@ impl CodexAppServerSubscriptionAdapter {
                 return false;
             }
         };
-        if watcher.watch(&directory, RecursiveMode::NonRecursive).is_err() {
+        if watcher
+            .watch(&directory, RecursiveMode::NonRecursive)
+            .is_err()
+        {
             self.lock_state().observation_continuous = false;
             return false;
         }
@@ -557,12 +560,7 @@ impl CodexAppServerSubscriptionAdapter {
         self.inner.client.connection_generation()
     }
 
-    fn is_current_refresh(
-        &self,
-        generation: u64,
-        sequence: u64,
-        client_generation: u64,
-    ) -> bool {
+    fn is_current_refresh(&self, generation: u64, sequence: u64, client_generation: u64) -> bool {
         if self.inner.disposed.load(Ordering::SeqCst) {
             return false;
         }
@@ -611,12 +609,18 @@ impl CodexAppServerSubscriptionAdapter {
                 .account
                 .as_ref()
                 .and_then(|account| account.email.clone());
-            let next_email = next.account.as_ref().and_then(|account| account.email.clone());
+            let next_email = next
+                .account
+                .as_ref()
+                .and_then(|account| account.email.clone());
             let previous_plan = previous
                 .account
                 .as_ref()
                 .and_then(|account| account.plan_type.clone());
-            let next_plan = next.account.as_ref().and_then(|account| account.plan_type.clone());
+            let next_plan = next
+                .account
+                .as_ref()
+                .and_then(|account| account.plan_type.clone());
             previous.state != next.state
                 || previous_email != next_email
                 || previous_plan != next_plan
@@ -645,10 +649,7 @@ impl CodexAppServerSubscriptionAdapter {
         normalized
     }
 
-    fn status_for_pending(
-        &self,
-        base: Option<AgentSubscriptionStatus>,
-    ) -> AgentSubscriptionStatus {
+    fn status_for_pending(&self, base: Option<AgentSubscriptionStatus>) -> AgentSubscriptionStatus {
         let state = self.lock_state();
         let mut status = base.unwrap_or(AgentSubscriptionStatus {
             state: AgentSubscriptionState::Unverified,
@@ -839,7 +840,9 @@ impl CodexAppServerSubscriptionAdapter {
             return Ok(self.stale_refresh_status(client_generation));
         }
         let status = match (account, auth) {
-            (Ok(Some(account)), Ok(Some(auth))) => project_codex_subscription_status(&account, &auth),
+            (Ok(Some(account)), Ok(Some(auth))) => {
+                project_codex_subscription_status(&account, &auth)
+            }
             (Err(_), _) | (_, Err(_)) | (Ok(None), _) | (_, Ok(None)) => {
                 if self.clear_pending_if_matches(clear_pending_for_login_id, generation) {
                     return Ok(self.current_status_or_unverified());
@@ -1010,12 +1013,10 @@ impl CodexAppServerSubscriptionAdapter {
             && (!self.has_auth_watcher_configured()
                 || (state.observation_continuous
                     && state.storage_epoch == state.verified_storage_epoch
-                    && self
-                        .configured_auth_file_path()
-                        .is_some_and(|path| {
-                            Some(storage_fingerprint(&path).as_str())
-                                == state.verified_storage_fingerprint.as_deref()
-                        })))
+                    && self.configured_auth_file_path().is_some_and(|path| {
+                        Some(storage_fingerprint(&path).as_str())
+                            == state.verified_storage_fingerprint.as_deref()
+                    })))
         {
             return Ok(());
         }
@@ -1117,7 +1118,11 @@ impl CodexAppServerSubscriptionAdapter {
                         state.pending_login = None;
                         state.pending_login_storage_changed = false;
                     } else {
-                        remember_login_completion(&mut state.recent_login_completions, login_id, success);
+                        remember_login_completion(
+                            &mut state.recent_login_completions,
+                            login_id,
+                            success,
+                        );
                     }
                     matches
                 };
@@ -1131,15 +1136,19 @@ impl CodexAppServerSubscriptionAdapter {
                 }
             }
             Some("account/rateLimits/updated") => {
-                let authenticated = {
-                    let state = self.lock_state();
-                    state
-                        .status
-                        .as_ref()
-                        .is_some_and(|status| status.state == AgentSubscriptionState::Authenticated)
-                        && state.status_generation == state.generation
-                };
-                if authenticated && params.get("rateLimits").and_then(Value::as_object).is_some() {
+                let authenticated =
+                    {
+                        let state = self.lock_state();
+                        state.status.as_ref().is_some_and(|status| {
+                            status.state == AgentSubscriptionState::Authenticated
+                        }) && state.status_generation == state.generation
+                    };
+                if authenticated
+                    && params
+                        .get("rateLimits")
+                        .and_then(Value::as_object)
+                        .is_some()
+                {
                     let current = self.lock_state().usage.clone();
                     if let Some(current) = current {
                         let merged = merge_codex_usage_sparse(&current, &params);
@@ -1325,7 +1334,8 @@ impl AgentSubscriptionAdapter for CodexAppServerSubscriptionAdapter {
         &self,
         interaction: Option<controlled_instance_protocol::AiSessionSubscriptionLoginInteraction>,
     ) -> Result<AgentSubscriptionLoginInteraction, ProviderError> {
-        let browser = interaction == Some(controlled_instance_protocol::AiSessionSubscriptionLoginInteraction::Browser);
+        let browser = interaction
+            == Some(controlled_instance_protocol::AiSessionSubscriptionLoginInteraction::Browser);
         let _operation = self.inner.operation_lock.lock().await;
         if self.inner.disposed.load(Ordering::SeqCst) {
             return Err(unavailable("Subscription adapter is disposed."));
@@ -1373,11 +1383,10 @@ impl AgentSubscriptionAdapter for CodexAppServerSubscriptionAdapter {
                 .await
                 .map_err(|error| native_error(error, "starting login"))?
         };
-        let storage_changed = self.has_auth_watcher_configured()
-            && {
-                let state = self.lock_state();
-                !state.observation_continuous || state.storage_epoch != storage_epoch
-            };
+        let storage_changed = self.has_auth_watcher_configured() && {
+            let state = self.lock_state();
+            !state.observation_continuous || state.storage_epoch != storage_epoch
+        };
         if self.inner.disposed.load(Ordering::SeqCst)
             || self.current_generation() != generation
             || self.client_generation() != client_generation
@@ -1388,7 +1397,11 @@ impl AgentSubscriptionAdapter for CodexAppServerSubscriptionAdapter {
         let Some(response) = result.as_object() else {
             return Err(invalid_response("login interaction"));
         };
-        let expected_type = if browser { "chatgpt" } else { "chatgptDeviceCode" };
+        let expected_type = if browser {
+            "chatgpt"
+        } else {
+            "chatgptDeviceCode"
+        };
         if response.get("type").and_then(Value::as_str) != Some(expected_type) {
             return Err(subscription_error(
                 "AGENT_SUBSCRIPTION_LOGIN_UNSUPPORTED",
@@ -1427,7 +1440,10 @@ impl AgentSubscriptionAdapter for CodexAppServerSubscriptionAdapter {
                 .iter()
                 .position(|(existing, _)| existing == &login_id)
             {
-                state.recent_login_completions.remove(index).map(|(_, success)| success)
+                state
+                    .recent_login_completions
+                    .remove(index)
+                    .map(|(_, success)| success)
             } else {
                 None
             };
@@ -1584,7 +1600,9 @@ impl AgentSubscriptionAdapter for CodexAppServerSubscriptionAdapter {
         let storage_path = self.configured_auth_file_path();
         let storage_verified = self.lock_state().verified_storage_fingerprint.clone();
         self.require_verified_authenticated_status(generation)?;
-        let cursor = cursor.and_then(|cursor| trimmed_string(Some(&Value::String(cursor.to_string())), MAX_CURSOR_LENGTH));
+        let cursor = cursor.and_then(|cursor| {
+            trimmed_string(Some(&Value::String(cursor.to_string())), MAX_CURSOR_LENGTH)
+        });
         let result = self
             .inner
             .client
@@ -1595,7 +1613,11 @@ impl AgentSubscriptionAdapter for CodexAppServerSubscriptionAdapter {
             || self.current_generation() != generation
             || self.client_generation() != client_generation
             || (self.has_auth_watcher_configured()
-                && !self.storage_observation_matches(storage_epoch, storage_path.as_deref(), storage_verified.as_deref()))
+                && !self.storage_observation_matches(
+                    storage_epoch,
+                    storage_path.as_deref(),
+                    storage_verified.as_deref(),
+                ))
         {
             return Err(stale_result("reading models"));
         }
@@ -1636,7 +1658,11 @@ impl AgentSubscriptionAdapter for CodexAppServerSubscriptionAdapter {
             || self.current_generation() != generation
             || self.client_generation() != client_generation
             || (self.has_auth_watcher_configured()
-                && !self.storage_observation_matches(storage_epoch, storage_path.as_deref(), storage_verified.as_deref()))
+                && !self.storage_observation_matches(
+                    storage_epoch,
+                    storage_path.as_deref(),
+                    storage_verified.as_deref(),
+                ))
         {
             return Err(stale_result("reading usage"));
         }
@@ -1781,11 +1807,7 @@ impl AgentSubscriptionAdapter for CodexAppServerSubscriptionAdapter {
             }
             _ => {}
         }
-        Ok(self
-            .lock_state()
-            .status
-            .clone()
-            .unwrap_or(status))
+        Ok(self.lock_state().status.clone().unwrap_or(status))
     }
 
     fn identity_continuity_confirmation_required(&self) -> bool {
@@ -1859,7 +1881,10 @@ fn native_error(error: ProviderError, action: &str) -> ProviderError {
     if error.code == "AI_SESSION_PROVIDER_UNAVAILABLE" {
         return ProviderError::new(
             "AGENT_SUBSCRIPTION_UNAVAILABLE",
-            format!("Codex app-server is unavailable while {action}: {}", error.message),
+            format!(
+                "Codex app-server is unavailable while {action}: {}",
+                error.message
+            ),
             503,
         );
     }
@@ -1936,7 +1961,9 @@ fn project_codex_model_page(
     };
     let mut models = Vec::new();
     for entry in data.iter().take(MAX_MODELS_PER_PAGE) {
-        let Some(model) = entry.as_object() else { continue; };
+        let Some(model) = entry.as_object() else {
+            continue;
+        };
         let Some(model_upstream_name) = trimmed_string(model.get("model"), MAX_TEXT_LENGTH) else {
             continue;
         };
@@ -2000,7 +2027,10 @@ fn usage_window_from_native(
     })
 }
 
-fn usage_windows_from_snapshot(limit_id: &str, snapshot: &Value) -> Vec<AgentSubscriptionUsageWindow> {
+fn usage_windows_from_snapshot(
+    limit_id: &str,
+    snapshot: &Value,
+) -> Vec<AgentSubscriptionUsageWindow> {
     [
         usage_window_from_native(limit_id, "primary", snapshot.get("primary")),
         usage_window_from_native(limit_id, "secondary", snapshot.get("secondary")),
@@ -2063,7 +2093,10 @@ fn merge_codex_usage_sparse(
         .iter()
         .enumerate()
         .map(|(index, window)| {
-            let key = window.id.clone().unwrap_or_else(|| format!("legacy:{index}"));
+            let key = window
+                .id
+                .clone()
+                .unwrap_or_else(|| format!("legacy:{index}"));
             (key, window.clone())
         })
         .collect();

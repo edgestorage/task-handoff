@@ -137,12 +137,6 @@ jobs:
           node -e 'if (!/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(process.argv[1])) process.exit(1)' "$version"
           echo "value=$version" >> "$GITHUB_OUTPUT"
 
-      - name: Verify managed thctl version matches release
-        shell: bash
-        env:
-          TASK_HANDOFF_THCTL_MANAGED_VERSION: ${{ steps.version.outputs.value }}
-        run: node scripts/check-managed-app-versions.mjs --expected "$TASK_HANDOFF_THCTL_MANAGED_VERSION"
-
       - name: Build on the glibc baseline
         shell: bash
         env:
@@ -209,12 +203,6 @@ jobs:
           fi
           node -e 'if (!/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(process.argv[1])) process.exit(1)' "$version"
           echo "value=$version" >> "$GITHUB_OUTPUT"
-
-      - name: Verify managed thctl version matches release
-        shell: bash
-        env:
-          TASK_HANDOFF_THCTL_MANAGED_VERSION: ${{ steps.version.outputs.value }}
-        run: node scripts/check-managed-app-versions.mjs --expected "$TASK_HANDOFF_THCTL_MANAGED_VERSION"
 
       - uses: actions/download-artifact@v7
         with:
@@ -296,12 +284,6 @@ jobs:
           fi
           echo "value=$version" >> "$GITHUB_OUTPUT"
           echo "npm_tag=$npm_tag" >> "$GITHUB_OUTPUT"
-
-      - name: Verify managed thctl version matches release
-        shell: bash
-        env:
-          TASK_HANDOFF_THCTL_MANAGED_VERSION: ${{ steps.version.outputs.value }}
-        run: node scripts/check-managed-app-versions.mjs --expected "$TASK_HANDOFF_THCTL_MANAGED_VERSION"
 
       - uses: actions/download-artifact@v7
         with:

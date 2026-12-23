@@ -2,6 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { execFile, spawnSync } from "node:child_process";
+import { decodeCommandOutput } from "@task-handoff/core/core/command-output";
 import { commandInvocation, resolveCommandExecutable } from "@task-handoff/core/core/command-invocation";
 import type {
   FinalComputerCapabilities,
@@ -161,12 +162,13 @@ function probeManagedAppVersion(
   const result = spawnSync(invocation.executable, invocation.args, {
     env: invocation.env,
     cwd: definition.launcher.cwd,
-    encoding: "utf8",
     timeout: 2_000,
     maxBuffer: 64 * 1024,
   });
   if (result.status !== 0) return undefined;
-  return `${result.stdout || ""}${result.stderr || ""}`.trim() || undefined;
+  const stdout = decodeCommandOutput(result.stdout, invocation.interpreterWrapped);
+  const stderr = decodeCommandOutput(result.stderr, invocation.interpreterWrapped);
+  return `${stdout}${stderr}`.trim() || undefined;
 }
 
 function privilegeAllows(actual: FinalComputerCapabilities["privilege"], required: ManagedAppRecipePrivilege = "user") {

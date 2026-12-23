@@ -25,12 +25,13 @@ function desktopZoomStateForLevel(level) {
   };
 }
 
-function getDesktopZoomState(contents) {
+function getDesktopZoomState(contents, onNormalized) {
   if (!contents || typeof contents.getZoomFactor !== "function") return undefined;
   const factor = contents.getZoomFactor();
   const state = desktopZoomStateForLevel(factor * 100 - DESKTOP_ZOOM_BASE_PERCENT);
   if (typeof contents.setZoomFactor === "function" && Math.abs(factor - state.factor) > 1e-6) {
     contents.setZoomFactor(state.factor);
+    onNormalized?.(contents, state);
   }
   return state;
 }

@@ -43,6 +43,7 @@ use crate::{
         CodexAppServerUpstream, CodexSessionProxy,
     },
     command_invocation::{command_invocation, CommandInvocation, CommandInvocationOptions},
+    command_output::{decode_output, OutputDecoder},
     executable_resolver::ExecutableResolverOptions,
     log_retention::{
         attach_child_logs, enforce_instance_log_budget, RotatingLogWriter,
@@ -3234,7 +3235,7 @@ impl AppRuntime {
         tokio::task::spawn_blocking(move || {
             use std::io::Read;
             let mut buffer = [0u8; 8192];
-            let mut pending = Vec::new();
+            let mut decoder = OutputDecoder::new(false);
             let log = RotatingLogWriter::open(log_path).ok();
             loop {
                 match reader.read(&mut buffer) {
@@ -3244,7 +3245,7 @@ impl AppRuntime {
                         if let Some(log) = log.as_ref() {
                             let _ = log.write(bytes);
                         }
-                        let data = decode_utf8_stream(&mut pending, bytes);
+                        let data = decoder.push(bytes);
                         if data.is_empty() {
                             continue;
                         }
@@ -4563,15 +4564,15 @@ fn capture_command(
         })?;
     let stdout = child.stdout.take().map(|mut stream| {
         std::thread::spawn(move || {
-            let mut output = String::new();
-            let _ = stream.read_to_string(&mut output);
+            let mut output = Vec::new();
+            let _ = stream.read_to_end(&mut output);
             output
         })
     });
     let stderr = child.stderr.take().map(|mut stream| {
         std::thread::spawn(move || {
-            let mut output = String::new();
-            let _ = stream.read_to_string(&mut output);
+            let mut output = Vec::new();
+            let _ = stream.read_to_end(&mut output);
             output
         })
     });
@@ -4602,6 +4603,8 @@ fn capture_command(
     let stderr = stderr
         .and_then(|reader| reader.join().ok())
         .unwrap_or_default();
+    let stdout = decode_output(&stdout, invocation.interpreter_wrapped);
+    let stderr = decode_output(&stderr, invocation.interpreter_wrapped);
     Ok(CapturedCommand {
         status,
         output: format!("{stdout}\n{stderr}"),
@@ -5304,35 +5307,6 @@ fn chromium_extension_dirs() -> Vec<PathBuf> {
     paths
 }
 
-fn decode_utf8_stream(pending: &mut Vec<u8>, bytes: &[u8]) -> String {
-    pending.extend_from_slice(bytes);
-    let mut output = String::new();
-    loop {
-        match std::str::from_utf8(pending) {
-            Ok(text) => {
-                output.push_str(text);
-                pending.clear();
-                break;
-            }
-            Err(error) => {
-                let valid = error.valid_up_to();
-                if valid > 0 {
-                    output.push_str(std::str::from_utf8(&pending[..valid]).unwrap_or_default());
-                    pending.drain(..valid);
-                }
-                match error.error_len() {
-                    Some(invalid) => {
-                        output.push('\u{fffd}');
-                        pending.drain(..invalid);
-                    }
-                    None => break,
-                }
-            }
-        }
-    }
-    output
-}
-
 fn gui_scale_from_env(env: &BTreeMap<String, String>) -> f64 {
     env.get("TASK_HANDOFF_GUI_SCALE")
         .filter(|value| !value.is_empty())
@@ -5700,7 +5674,16 @@ fn read_tail(path: &Path, start: u64) -> std::io::Result<String> {
     file.seek(SeekFrom::Start(start))?;
     let mut bytes = Vec::new();
     file.read_to_end(&mut bytes)?;
-    Ok(String::from_utf8_lossy(&bytes).into_owned())
+    let offset = if start > 0 {
+        bytes
+            .iter()
+            .take(3)
+            .take_while(|byte| **byte & 0xc0 == 0x80)
+            .count()
+    } else {
+        0
+    };
+    Ok(decode_output(&bytes[offset..], cfg!(windows)))
 }
 
 fn signal_name(status: std::process::ExitStatus) -> Option<String> {
@@ -6313,6 +6296,15 @@ mod tests {
             .read_logs("app_logs", 1024.5)
             .expect_err("fractional log limit");
         assert_eq!(error.code(), "APP_LOGS_FAILED");
+    }
+
+    #[test]
+    fn log_tail_skips_only_the_partial_leading_codepoint() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("tty.log");
+        std::fs::write(&path, "前缀🧪中文").unwrap();
+        assert_eq!(read_tail(&path, 8).unwrap(), "中文");
+        assert_eq!(read_tail(&path, 6).unwrap(), "🧪中文");
     }
 
     #[test]
@@ -6970,10 +6962,10 @@ mod tests {
     }
     #[test]
     fn utf8_stream_decoder_preserves_codepoints_split_across_chunks() {
-        let mut pending = Vec::new();
-        assert_eq!(decode_utf8_stream(&mut pending, &[0xe4, 0xb8]), "");
-        assert_eq!(decode_utf8_stream(&mut pending, &[0xad]), "中");
-        assert_eq!(decode_utf8_stream(&mut pending, b"ok"), "ok");
+        let mut decoder = OutputDecoder::new(false);
+        assert_eq!(decoder.push(&[0xe4, 0xb8]), "");
+        assert_eq!(decoder.push(&[0xad]), "中");
+        assert_eq!(decoder.push(b"ok"), "ok");
     }
 
     #[test]

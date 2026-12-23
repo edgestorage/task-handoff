@@ -81,8 +81,8 @@ export function callClaudeControl(req: Record<string, unknown>, options: ClaudeC
     socket.once("connect", () => {
       socket.write(`${JSON.stringify({ proto: PROTO, ...req })}\n`);
     });
-    socket.on("data", (chunk) => {
-      buffer += chunk.toString("utf8");
+    socket.setEncoding("utf8").on("data", (chunk: string) => {
+      buffer += chunk;
       const newline = buffer.indexOf("\n");
       if (newline < 0) {
         return;
@@ -139,8 +139,8 @@ export function subscribeClaudeDaemonJob(
   socket.on("connect", () => {
     socket.write(`${JSON.stringify({ proto: PROTO, op: "subscribe", short, tail })}\n`);
   });
-  socket.on("data", (chunk) => {
-    buffer += chunk.toString("utf8");
+  socket.setEncoding("utf8").on("data", (chunk: string) => {
+    buffer += chunk;
     let newline = buffer.indexOf("\n");
     while (newline >= 0) {
       const line = buffer.slice(0, newline);

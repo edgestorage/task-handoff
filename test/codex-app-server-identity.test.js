@@ -106,6 +106,29 @@ test("does not initialize app-server when the Codex version cannot be resolved",
   assert.equal(requested, false);
 });
 
+test("stdio notifications preserve split UTF-8 and discard incomplete data on reconnect", async (context) => {
+  const { EventEmitter } = require("node:events");
+  const { PassThrough } = require("node:stream");
+  const children = [];
+  context.mock.method(require("node:child_process"), "spawn", () => {
+    const child = Object.assign(new EventEmitter(), { stdout: new PassThrough(), stdin: new PassThrough() });
+    children.push(child);
+    return child;
+  });
+  const client = new CodexAppServerClient();
+  client.initialize = async () => {};
+  const received = [];
+  client.on("notification", ({ params }) => received.push(params.delta));
+  await client.start();
+  children[0].stdout.write('{"method":"partial');
+  children[0].emit("exit");
+  await client.start();
+  const frame = Buffer.from(JSON.stringify({ method: "item/agentMessage/delta", params: { delta: "中文消息🧪" } }) + "\n");
+  for (const byte of frame) children[1].stdout.write(Buffer.of(byte));
+  assert.deepEqual(received, ["中文消息🧪"]);
+  children[1].emit("exit");
+});
+
 test("cleans up an uninitialized stdio process and retries version detection", async () => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), "task-handoff-codex-client-"));
   const command = path.join(directory, "fake-codex");

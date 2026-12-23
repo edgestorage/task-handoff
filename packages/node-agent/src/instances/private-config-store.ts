@@ -184,11 +184,11 @@ export class InstancePrivateConfigStore {
     environment: Record<string, string>,
     modelCatalog?: InstancePrivateModelCatalog,
     codexSettings?: CodexInstanceSettings,
-    codexBuiltinProviderEnabled = false,
     aiSessionNextInputSuggestionEnabled = false,
     aiSessionNextInputSuggestionReasoningEffort: AiSessionNextInputSuggestionReasoningEffort = AI_SESSION_NEXT_INPUT_SUGGESTION_DEFAULT_REASONING_EFFORT,
     aiSessionNextInputSuggestionModelSelection?: AiSessionEntityModelSelection,
     fileAccessScope: InstanceFileAccessScope = { mode: "unrestricted" },
+    codexBuiltinProviderEnabled = false,
   ) {
     if (!instanceCredential) {
       throw Object.assign(new Error(`Instance ${instanceId} does not have a long-lived credential.`), {

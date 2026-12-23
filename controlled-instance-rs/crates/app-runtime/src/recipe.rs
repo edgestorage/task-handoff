@@ -27,6 +27,7 @@ use xz2::read::XzDecoder;
 
 use crate::{
     command_invocation::{command_invocation, CommandInvocationOptions},
+    command_output::{is_windows_interpreter, OutputDecoder},
     executable_resolver::{ExecutableResolverOptions, Platform},
     install_environment::{AppInstallEnvironmentManager, AppInstallExecutionPolicy},
     native_package::{
@@ -2466,8 +2467,9 @@ pub async fn run_app_recipe_command(
     let stderr = child.stderr.take().expect("stderr pipe");
     let stdout_hook = hooks.on_output.clone();
     let stderr_hook = hooks.on_output.clone();
-    let stdout_task = tokio::spawn(read_stream(stdout, "stdout", stdout_hook));
-    let stderr_task = tokio::spawn(read_stream(stderr, "stderr", stderr_hook));
+    let windows_text = is_windows_interpreter(&command.executable);
+    let stdout_task = tokio::spawn(read_stream(stdout, "stdout", stdout_hook, windows_text));
+    let stderr_task = tokio::spawn(read_stream(stderr, "stderr", stderr_hook, windows_text));
     let status = match tokio::time::timeout(command.timeout, child.wait()).await {
         Ok(result) => result.map_err(|error| {
             AppRecipeExecutionError::new("command_start_failed", error.to_string(), true)
@@ -2519,22 +2521,28 @@ async fn read_stream(
     mut stream: impl AsyncRead + Unpin,
     name: &'static str,
     hook: Option<RecipeOutputHook>,
+    windows_text: bool,
 ) -> String {
     let mut output = String::new();
     let mut buffer = [0_u8; 8192];
-    loop {
-        match stream.read(&mut buffer).await {
-            Ok(0) | Err(_) => break,
-            Ok(read) => {
-                let chunk = String::from_utf8_lossy(&buffer[..read]).to_string();
-                output.push_str(&chunk);
-                trim_log(&mut output);
-                if let Some(hook) = &hook {
-                    hook(name, &chunk);
-                }
-            }
+    let mut decoder = OutputDecoder::new(windows_text);
+    let mut append = |chunk: String| {
+        if chunk.is_empty() {
+            return;
         }
+        output.push_str(&chunk);
+        trim_log(&mut output);
+        if let Some(hook) = &hook {
+            hook(name, &chunk);
+        }
+    };
+    while let Ok(read) = stream.read(&mut buffer).await {
+        if read == 0 {
+            break;
+        }
+        append(decoder.push(&buffer[..read]));
     }
+    append(decoder.finish());
     output
 }
 

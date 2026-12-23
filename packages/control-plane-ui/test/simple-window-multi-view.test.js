@@ -14,6 +14,7 @@ import {
 const read = (relativePath) => fs.readFileSync(new URL(`../src/${relativePath}`, import.meta.url), "utf8");
 const workbench = read("apps/control-plane/ControlPlaneWorkbench.vue");
 const titlebar = read("apps/control-plane/simple-window/SimpleWindowTitlebar.vue");
+const preferences = read("apps/control-plane/shared/WorkbenchPreferenceMenuItems.vue");
 const identity = read("apps/control-plane/simple-window/simpleWindowIdentity.ts");
 const storySidebar = read("apps/control-plane/story/StoryResourceSidebar.vue");
 const instanceDetailWindow = read("apps/control-plane/instance-detail/instanceDetailWindow.ts");
@@ -129,21 +130,25 @@ test("standalone view menu exposes help and signed-in account actions", () => {
   assert.match(workbench, /@open-account-security="openAccountSecurity"[\s\S]*?@sign-out="signOut"[\s\S]*?@open-help-link="openHelpLink"/);
 });
 
-test("standalone titlebar offers three theme choices independently of the account menu", () => {
-  assert.match(titlebar, /<div class="simple-window-view-menu-item control-plane-menu-item simple-window-theme-row">\s*<Contrast [^>]*\/>\s*<span[^>]*>\{\{ t\("settings\.appearance\.title"\) \}\}<\/span>/);
-  assert.match(titlebar, /<DropdownMenuRadioGroup[\s\S]*?:model-value="themePreference"[\s\S]*?@update:model-value="selectThemePreference"[\s\S]*?<DropdownMenuRadioItem[\s\S]*?@select\.prevent[\s\S]*?<\/DropdownMenuRadioGroup>\s*<\/div>/);
-  assert.match(titlebar, /\.simple-window-theme-option\[aria-checked="true"\]\s*\{[^}]*background: var\(--surface-inset\)/);
-  assert.match(titlebar, /const themePreference = useSelectedThemePreference\(\)/);
-  assert.match(titlebar, /value: "system"[^\n]*icon: SlidersHorizontal[\s\S]*?value: "light"[^\n]*icon: Sun[\s\S]*?value: "dark"[^\n]*icon: Moon/);
-  assert.match(titlebar, /function selectThemePreference\(value: unknown\)[\s\S]*?saveThemePreference\(option\.value\)/);
+test("standalone titlebar shows shared preferences after help independently of the account menu", () => {
+  assert.match(titlebar, /<\/DropdownMenuSub>\s*<DropdownMenuSeparator \/>\s*<WorkbenchPreferenceMenuItems item-class="simple-window-view-menu-item" \/>\s*<DropdownMenuGroup v-if="authEnabled"/);
 });
 
-test("the language submenu follows appearance and uses the shared locale preference without requiring sign-in", () => {
-  const preferences = titlebar.slice(titlebar.indexOf('simple-window-theme-row'), titlebar.indexOf('<DropdownMenuGroup v-if="authEnabled"'));
+test("workbench preferences offer three theme choices without closing the menu", () => {
+  assert.match(preferences, /<Contrast [^>]*\/>\s*<span[^>]*>\{\{ t\("settings\.appearance\.title"\) \}\}<\/span>/);
+  assert.match(preferences, /<DropdownMenuRadioGroup[\s\S]*?:model-value="themePreference"[\s\S]*?@update:model-value="selectThemePreference"[\s\S]*?<DropdownMenuRadioItem[\s\S]*?@select\.prevent[\s\S]*?<\/DropdownMenuRadioGroup>\s*<\/div>/);
+  assert.match(preferences, /\.preference-theme-option\[aria-checked="true"\]\s*\{[^}]*background: var\(--surface-inset\)/);
+  assert.match(preferences, /const themePreference = useSelectedThemePreference\(\)/);
+  assert.match(preferences, /value: "system"[^\n]*icon: SlidersHorizontal[\s\S]*?value: "light"[^\n]*icon: Sun[\s\S]*?value: "dark"[^\n]*icon: Moon/);
+  assert.match(preferences, /function selectThemePreference\(value: unknown\)[\s\S]*?saveThemePreference\(option\.value\)/);
+});
+
+test("the language submenu follows appearance and uses the shared locale preference", () => {
+  assert.match(preferences, /settings\.appearance\.title[\s\S]*<DropdownMenuSub>[\s\S]*common\.language\.label/);
   assert.match(preferences, /<Languages [^>]*\/>\s*<span>\{\{ t\("common\.language\.label"\) \}\}<\/span>/);
   assert.match(preferences, /<DropdownMenuRadioGroup\s+[^>]*:model-value="localePreference"[^>]*@update:model-value="setLocalePreference\(sanitizeLocalePreference\(\$event\)\)"/);
   assert.deepEqual(Array.from(preferences.matchAll(/<DropdownMenuRadioItem value="([^"]+)"/g), (match) => match[1]), ["system", "en-US", "zh-CN"]);
-  assert.match(titlebar, /const \{ preference: localePreference, setPreference: setLocalePreference \} = useControlPlaneLocale\(\)/);
+  assert.match(preferences, /const \{ preference: localePreference, setPreference: setLocalePreference \} = useControlPlaneLocale\(\)/);
 });
 
 test("standalone Home follows the active AI session and remains a clickable tab", () => {

@@ -114,54 +114,7 @@
               </DropdownMenuSubContent>
             </DropdownMenuSub>
             <DropdownMenuSeparator />
-            <div class="simple-window-view-menu-item control-plane-menu-item simple-window-theme-row">
-              <Contrast :size="15" aria-hidden="true" />
-              <span aria-hidden="true">{{ t("settings.appearance.title") }}</span>
-              <DropdownMenuRadioGroup
-                class="simple-window-theme-options"
-                :aria-label="t('settings.appearance.theme')"
-                :model-value="themePreference"
-                @update:model-value="selectThemePreference"
-              >
-                <TooltipProvider :delay-duration="200">
-                  <Tooltip v-for="option in themeOptions" :key="option.value">
-                    <TooltipTrigger as-child>
-                      <DropdownMenuRadioItem
-                        class="simple-window-theme-option"
-                        :value="option.value"
-                        :aria-label="option.label"
-                        :text-value="option.label"
-                        @keydown.left.prevent.stop="focusAdjacentMenuItem($event, 'previousElementSibling')"
-                        @keydown.right.prevent.stop="focusAdjacentMenuItem($event, 'nextElementSibling')"
-                        @select.prevent
-                      >
-                        <component :is="option.icon" :size="14" aria-hidden="true" />
-                      </DropdownMenuRadioItem>
-                    </TooltipTrigger>
-                    <TooltipContent>{{ option.label }}</TooltipContent>
-                  </Tooltip>
-                </TooltipProvider>
-              </DropdownMenuRadioGroup>
-            </div>
-            <DropdownMenuSub>
-              <DropdownMenuSubTrigger class="simple-window-view-menu-item simple-window-view-menu-command">
-                <Languages :size="15" aria-hidden="true" />
-                <span>{{ t("common.language.label") }}</span>
-              </DropdownMenuSubTrigger>
-              <DropdownMenuSubContent class="simple-window-language-menu min-w-0 p-0" :collision-padding="12">
-                <ScrollArea class="simple-window-view-menu-inner" type="auto" :horizontal="false">
-                  <DropdownMenuRadioGroup
-                    :aria-label="t('common.language.label')"
-                    :model-value="localePreference"
-                    @update:model-value="setLocalePreference(sanitizeLocalePreference($event))"
-                  >
-                    <DropdownMenuRadioItem value="system">{{ t("common.language.system") }}</DropdownMenuRadioItem>
-                    <DropdownMenuRadioItem value="en-US" lang="en-US">{{ t("common.language.enUS") }}</DropdownMenuRadioItem>
-                    <DropdownMenuRadioItem value="zh-CN" lang="zh-CN">{{ t("common.language.zhCN") }}</DropdownMenuRadioItem>
-                  </DropdownMenuRadioGroup>
-                </ScrollArea>
-              </DropdownMenuSubContent>
-            </DropdownMenuSub>
+            <WorkbenchPreferenceMenuItems item-class="simple-window-view-menu-item" />
             <DropdownMenuGroup v-if="authEnabled" class="simple-window-view-account" :aria-label="t('navigation.signedInAs')">
               <DropdownMenuItem class="simple-window-view-menu-item simple-window-view-identity" @select="openAccountSecurityFromMenu">
                 <span class="simple-window-view-avatar" aria-hidden="true">{{ userInitial }}</span>
@@ -198,15 +151,13 @@
 <script setup lang="ts">
 import { computed, ref, type Component } from "vue";
 import { useI18n } from "vue-i18n";
-import { BookOpen, Check, ChevronDown, CircleHelp, Contrast, Download, Globe, Languages, LogOut, Maximize2, Minus, Moon, Settings, SlidersHorizontal, Sun, UserRound, X } from "@lucide/vue";
+import { BookOpen, Check, ChevronDown, CircleHelp, Download, Globe, LogOut, Maximize2, Minus, Settings, UserRound, X } from "@lucide/vue";
 import { Button } from "../../../components/ui/button";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger } from "../../../components/ui/dropdown-menu";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger } from "../../../components/ui/dropdown-menu";
 import { ScrollArea } from "../../../components/ui/scroll-area";
-import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "../../../components/ui/tooltip";
-import { useControlPlaneLocale } from "../../../i18n";
-import { sanitizeLocalePreference } from "../../../i18n/locale";
 import { PRODUCT_REPOSITORY_URL, PRODUCT_WEBSITE_URL, productDocsUrl as productDocsUrlForLocale } from "../../../lib/productLinks";
-import { saveThemePreference, useSelectedThemePreference } from "../../../utils/theme";
+import { focusAdjacentMenuItem } from "../shared/focusAdjacentMenuItem";
+import WorkbenchPreferenceMenuItems from "../shared/WorkbenchPreferenceMenuItems.vue";
 import type { WorkbenchView } from "./simpleWindowIdentity";
 
 type WindowAction = "close" | "minimize" | "toggle-maximize";
@@ -250,13 +201,6 @@ const emit = defineEmits<{
   openHelpLink: [url: string];
 }>();
 const { t, locale } = useI18n();
-const { preference: localePreference, setPreference: setLocalePreference } = useControlPlaneLocale();
-const themePreference = useSelectedThemePreference();
-const themeOptions = computed(() => [
-  { value: "system", label: t("settings.appearance.system"), icon: SlidersHorizontal },
-  { value: "light", label: t("settings.appearance.light"), icon: Sun },
-  { value: "dark", label: t("settings.appearance.dark"), icon: Moon },
-] as const);
 const currentOption = computed(() => props.views.find((option) => option.value === props.currentView) || props.views[0]);
 const viewMenuStyle = computed(() => ({ "--simple-window-view-menu-width": `${props.views.length * 47 + 16}px` }));
 const userInitial = computed(() => new Intl.Segmenter().segment(props.userLabel.trim()).containing(0)?.segment.toUpperCase());
@@ -277,16 +221,6 @@ function handleViewSwitcherClick(event: MouseEvent) {
   event.stopImmediatePropagation();
   setViewMenuOpen(false);
   emit("selectView", props.currentView);
-}
-
-function focusAdjacentMenuItem(event: KeyboardEvent, direction: "previousElementSibling" | "nextElementSibling") {
-  const adjacent = event.currentTarget instanceof HTMLElement && event.currentTarget[direction];
-  if (adjacent instanceof HTMLElement) adjacent.focus();
-}
-
-function selectThemePreference(value: unknown) {
-  const option = themeOptions.value.find((option) => option.value === value);
-  if (option && option.value !== themePreference.value) saveThemePreference(option.value);
 }
 
 function selectViewFromMenu(view: WorkbenchView) {
@@ -684,70 +618,6 @@ function openHelpLink(url: string) {
 
 :global(.simple-window-view-help-menu .simple-window-view-menu-item) {
   min-height: 32px;
-}
-
-:global(.simple-window-language-menu) {
-  width: min(158px, var(--reka-dropdown-menu-content-available-width));
-  max-height: var(--reka-dropdown-menu-content-available-height);
-}
-
-:global(.simple-window-language-menu .control-plane-menu-item) {
-  min-height: 32px;
-  border-radius: 6px;
-}
-
-.simple-window-view-menu-item.simple-window-theme-row {
-  display: flex;
-  align-items: center;
-  padding-block: 1px;
-  padding-inline-end: 3px;
-  font-size: 13px;
-  user-select: none;
-}
-
-.simple-window-theme-row > span {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.simple-window-theme-options {
-  display: flex;
-  flex: none;
-  margin-inline-start: auto;
-  padding: 2px;
-  border-radius: 7px;
-  background: var(--surface-subtle);
-}
-
-.simple-window-theme-options .simple-window-theme-option {
-  justify-content: center;
-  width: 24px;
-  height: 24px;
-  padding: 0;
-  border-radius: 5px;
-  cursor: pointer;
-  color: var(--text-muted);
-}
-
-.simple-window-theme-option > :deep(span) {
-  display: none;
-}
-
-.simple-window-theme-options .simple-window-theme-option[data-highlighted] {
-  background: var(--surface-active);
-  color: var(--text-strong);
-}
-
-.simple-window-theme-options .simple-window-theme-option[aria-checked="true"] {
-  background: var(--surface-inset);
-  box-shadow: 0 0 0 1px var(--line), 0 1px 2px var(--line-strong);
-  color: var(--text-strong);
-}
-
-.simple-window-theme-option:focus-visible {
-  outline: var(--focus-ring-width) solid var(--focus-ring-color);
-  outline-offset: -1px;
 }
 
 :global(.simple-window-view-account) {

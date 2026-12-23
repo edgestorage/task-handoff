@@ -28,6 +28,11 @@ test("a cloud binding recovery error tells the user where to unblock sign-in", (
 test("cloud registration failures use distinct actionable messages", () => {
   const cases = [
     [
+      "CLOUD_BINDING_OWNER_CONFLICT",
+      "The current user could not be verified as the original binding administrator. Sign in as that administrator, or disconnect the relay binding before binding again.",
+      "无法确认当前用户是原绑定管理员。请使用原管理员登录；如需更换管理员，请先断开中转绑定，再重新绑定。",
+    ],
+    [
       "CLOUD_CLOCK_SKEW",
       "Your computer's clock differs too much from the cloud platform, so cloud registration was rejected. Turn on automatic date and time, then retry.",
       "本机时间与云平台相差较大，云平台拒绝了注册。请开启系统自动时间同步，校准时间后重试。",

@@ -42,6 +42,27 @@ test("a pending request expires and never leaks into a signed-in snapshot", () =
   assert.deepEqual(reopened.snapshot(), { signedIn: false, accountId: undefined, email: undefined, sessionExpiresAt: undefined, pendingRequest: undefined });
 });
 
+test("restart discards requests tied to a lost challenge but preserves account credentials and plain login", () => {
+  const dir = tempDir();
+  const serviceOrigin = "https://cloud.example.test";
+  const open = () => {
+    const session = new CloudAccountSessionService({ statePath: path.join(dir, "session.json"), serviceOrigin });
+    session.init();
+    return session;
+  };
+  const session = open();
+  const request = { requestId: "request_a", authorizationUrl: `${serviceOrigin}/authorize`, expiresAt: ISO(Date.now() + 60_000) };
+  session.beginRequest({ ...request, scope: "control-plane:sign-in-and-bind" });
+  assert.equal(open().hasPendingRequest(), false);
+  session.beginRequest({ ...request, scope: "account:sign-in" });
+  assert.equal(open().pendingRequest().requestId, request.requestId);
+  session.complete({ requestId: request.requestId, accountId: "account_a", deviceSessionId: "session_a", refreshCredential: "a".repeat(40) });
+  session.beginRequest({ ...request, scope: "control-plane:bind" });
+  const restored = open();
+  assert.equal(restored.hasPendingRequest(), false);
+  assert.equal(restored.snapshot().accountId, "account_a");
+});
+
 test("a binding request while signed in keeps the session and resolves back to signed-in", () => {
   const dir = tempDir();
   const now = Date.parse("2026-08-10T00:00:00Z");
@@ -207,6 +228,7 @@ function runtimeHarness({ fetchImpl, accountRenewalIntervalMs, bindingId, bindin
     confirmRevocation: () => { status = "unbound"; currentBindingId = undefined; return state.snapshot(); },
     nextConnectionEpoch: () => 1,
     activate: () => ({ status: "active" }), consumeChallenge: () => ({ challengeId: "challenge_a" }),
+    cancelClaimRequest: () => { if (status === "pending-claim") status = "unbound"; },
     setCloudControlPlaneId: (cloudControlPlaneId) => { state.cloudControlPlaneId = cloudControlPlaneId; },
     catalogRevision: () => currentCatalogRevision,
     markCatalogChanged: () => {
@@ -648,7 +670,7 @@ test("the runtime makes a delivery-failed authorization retryable", async () => 
   assert.equal(sockets[0].sent.some((message) => message.operation === "poll-control-plane-request"), false, "a live connection must consume the pushed resolution without polling");
 });
 
-test("a pending authorization request reconnects after restart and polls its denied resolution", async () => {
+test("a pending authorization request reconnects after transport loss and polls its denied resolution", async () => {
   const requestId = "request_restart_denied";
   let polls = 0;
   const { runtime, accountSession, sockets } = runtimeHarness({

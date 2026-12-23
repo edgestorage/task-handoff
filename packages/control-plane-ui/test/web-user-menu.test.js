@@ -20,6 +20,12 @@ test("web topbar groups account, settings, and sign-out actions under the user m
   assert.doesNotMatch(workbench, /queryClient\.clear\(\);\s*await queryClient\.invalidateQueries\(\{ queryKey: \["auth-session"\] \}\)/);
 });
 
+test("web user menu groups the shared appearance and language controls between help and sign-out", () => {
+  const userMenu = workbench.match(/<DropdownMenuContent class="control-plane-user-menu"[\s\S]*?<\/DropdownMenuContent>/)?.[0] ?? "";
+  assert.match(userMenu, /<ScrollArea class="control-plane-user-menu-scroll"[^>]*:horizontal="false"/);
+  assert.match(userMenu, /navigation\.help[\s\S]*?<\/DropdownMenuSub>\s*<DropdownMenuSeparator \/>\s*<WorkbenchPreferenceMenuItems \/>\s*<DropdownMenuSeparator v-if="authSession\.data\.value\?\.enabled" \/>[\s\S]*?@select="signOut"/);
+});
+
 test("web user menu exposes help links for website, docs, and GitHub", () => {
   const userMenu = workbench.slice(
     workbench.indexOf('<DropdownMenuContent class="control-plane-user-menu"'),

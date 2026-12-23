@@ -10598,6 +10598,8 @@ test("app runtime loads persisted sessions as restartable history when enabled",
     assert.equal(session.error.code, "APP_SESSION_RESTORED_WITHOUT_PROCESS");
     assert.equal(runtime.getSession("app_existing").launch.cwd, "/workspace");
     assert.equal(runtime.readLogs("app_existing").files[0].content, "hello from history\n");
+    fs.writeFileSync(path.join(logDir, "tty.log"), "前缀🧪中文");
+    assert.equal(runtime.readLogs("app_existing", 8).files[0].content, "中文");
     assert.equal(runtime.stop("app_existing").status, "exited");
     assert.equal((await runtime.delete("app_existing")).id, "app_existing");
     assert.equal(fs.existsSync(sessionDir), false);

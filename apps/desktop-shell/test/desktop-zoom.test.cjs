@@ -50,10 +50,14 @@ test("desktop zoom snaps absolute levels to five percent detents", () => {
 
 test("desktop zoom normalizes existing off-grid zoom factors", () => {
   const contents = fakeContents(1.2239);
-  const state = getDesktopZoomState(contents);
+  const changes = [];
+  const onNormalized = (target, next) => changes.push([target.getZoomFactor(), next.factor]);
+  const state = getDesktopZoomState(contents, onNormalized);
   assert.equal(state.level, 20);
   assert.equal(state.factor, 1.2);
   assert.equal(contents.factor, 1.2);
+  getDesktopZoomState(contents, onNormalized);
+  assert.deepEqual(changes, [[1.2, 1.2]]);
 });
 
 test("desktop zoom actions stop at the configured percent limits", () => {

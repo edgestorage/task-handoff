@@ -17,6 +17,7 @@ test("Story history opens one conversation in a right-side drawer", () => {
   assert.doesNotMatch(storyView, /story-history-drawer-header/);
   assert.match(storyView, /:global\(\.story-history-drawer\) \{[^}]*flex-direction:column;[^}]*gap:0 !important;[^}]*overflow:visible;[^}]*padding:0 !important;/);
   assert.match(storyView, /:global\(\.story-history-drawer\) \{ -webkit-app-region:no-drag;/);
+  assert.match(storyView, /\.story-history-drawer\[data-header-density="compact-window"\]\) \{ --control-plane-titlebar-height:42px; \}/);
   assert.match(storyView, /\.story-history-drawer\[data-header-density="compact"\]\) \{ --control-plane-titlebar-height:44px; \}/);
   assert.match(storyView, /\.story-history-drawer\[data-header-density="normal"\]\) \{ --control-plane-titlebar-height:56px; \}/);
   assert.match(storyView, /\.story-history-drawer-drag-region \{ -webkit-app-region:drag; height:var\(--control-plane-titlebar-height\);/);

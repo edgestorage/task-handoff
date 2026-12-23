@@ -5,14 +5,13 @@ use controlled_instance_ai_session::{
     AgentSubscriptionStatus, AgentSubscriptionUsage, AiSessionController, ProviderError,
 };
 use controlled_instance_protocol::{
-    AgentSubscriptionCatalogDiff, AgentSubscriptionCatalogDiffQuery,
-    AgentSubscriptionCatalogModel, AgentSubscriptionCatalogPage, AgentSubscriptionCatalogQuery,
-    AgentSubscriptionEventPayload, AgentSubscriptionLoginCancelResult,
-    AgentSubscriptionLoginExchange, AgentSubscriptionLoginStartInput,
-    AgentSubscriptionLoginStartResult, AgentSubscriptionLogoutResult,
-    AgentSubscriptionReloadInput, AgentSubscriptionReloadResult, AgentSubscriptionSnapshot,
-    AgentSubscriptionSnapshotState, AgentSubscriptionUsageSnapshot, AgentSubscriptionUsageWindow,
-    EventScope, AGENT_SUBSCRIPTION_EVENT_UPDATED,
+    AgentSubscriptionCatalogDiff, AgentSubscriptionCatalogDiffQuery, AgentSubscriptionCatalogModel,
+    AgentSubscriptionCatalogPage, AgentSubscriptionCatalogQuery, AgentSubscriptionEventPayload,
+    AgentSubscriptionLoginCancelResult, AgentSubscriptionLoginExchange,
+    AgentSubscriptionLoginStartInput, AgentSubscriptionLoginStartResult,
+    AgentSubscriptionLogoutResult, AgentSubscriptionReloadInput, AgentSubscriptionReloadResult,
+    AgentSubscriptionSnapshot, AgentSubscriptionSnapshotState, AgentSubscriptionUsageSnapshot,
+    AgentSubscriptionUsageWindow, EventScope, AGENT_SUBSCRIPTION_EVENT_UPDATED,
 };
 use std::{
     collections::BTreeMap,
@@ -89,10 +88,7 @@ impl AgentSubscriptionService {
 
     /// Last complete catalog cached from a paged read. `None` must not be
     /// treated as an empty catalog.
-    pub fn cached_models(
-        &self,
-        agent: &str,
-    ) -> Option<Vec<AgentSubscriptionCatalogModel>> {
+    pub fn cached_models(&self, agent: &str) -> Option<Vec<AgentSubscriptionCatalogModel>> {
         let stream = {
             let streams = self.streams.try_lock().ok()?;
             streams.get(agent.trim())?.clone()
@@ -101,10 +97,7 @@ impl AgentSubscriptionService {
         if !state.initialized {
             return None;
         }
-        state
-            .catalog_snapshots
-            .get(&state.models_revision)
-            .cloned()
+        state.catalog_snapshots.get(&state.models_revision).cloned()
     }
 
     pub async fn start_login(

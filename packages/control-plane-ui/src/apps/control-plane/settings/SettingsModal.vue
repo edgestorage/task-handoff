@@ -580,7 +580,7 @@ import type { NodeJoinedEvent } from "@task-handoff/protocol/control-plane";
 import { buildSettingsSections, settingsNavigationMode, type SettingsSection } from "./settingsSections";
 import SettingsNavigation from "./SettingsNavigation.vue";
 import { isFeatureEnabled } from "../../../lib/featureFlags";
-import type { HeaderDensity } from "../useWorkbenchLayoutPreferences";
+import type { WindowChromeDensity } from "../useWorkbenchLayoutPreferences";
 
 type NodeDiagnosticLog = {
   route: string;
@@ -600,7 +600,7 @@ const props = withDefaults(defineProps<{
   initialNodeAction?: "rename";
   initialNodeId?: string;
   initialSection?: SettingsSection;
-  headerDensity?: HeaderDensity;
+  headerDensity?: WindowChromeDensity;
   mainWindowStyleEditable?: boolean;
   instances: InstanceBoardItem[];
   instanceActionMenu: InstanceActionMenuState;
@@ -1827,6 +1827,10 @@ function errorText(error: unknown) {
   padding: 0;
   gap: 0;
   background: var(--surface-raised);
+}
+
+:global(.settings-drawer[data-header-density="compact-window"]) {
+  --control-plane-titlebar-height: 42px;
 }
 
 :global(.settings-drawer[data-header-density="compact"]) {

@@ -102,6 +102,7 @@ test("settings navigation uses the same searchable icon groups in the sidebar, r
   assert.match(modal, /class="settings-drawer-drag-region" aria-hidden="true"/);
   assert.match(modal, /class="settings-drawer-close"[\s\S]*?<X :size="16" \/>/);
   assert.match(modal, /:global\(\.settings-drawer\[role="dialog"\]\) \{[\s\S]*?grid-template-rows: var\(--control-plane-titlebar-height\) auto minmax\(0, 1fr\);/);
+  assert.match(modal, /:global\(\.settings-drawer\[data-header-density="compact-window"\]\) \{\s+--control-plane-titlebar-height: 42px;\s+\}/);
   assert.match(modal, /:global\(\.settings-drawer\[data-header-density="compact"\]\) \{\s+--control-plane-titlebar-height: 44px;\s+\}/);
   assert.match(modal, /:global\(\.settings-drawer\[data-header-density="normal"\]\) \{\s+--control-plane-titlebar-height: 56px;\s+\}/);
   assert.match(modal, /\.settings-drawer-drag-region \{\s+-webkit-app-region: drag;\s+height: var\(--control-plane-titlebar-height\);/);

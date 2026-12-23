@@ -21,6 +21,7 @@ export const errors = {
   CONTROL_PLANE_INTERNAL_ERROR_WITH_REQUEST_ID: "The Control Plane could not complete the request. Reference: {requestId}.",
   CLOUD_CLOCK_SKEW: "Your computer's clock differs too much from the cloud platform, so cloud registration was rejected. Turn on automatic date and time, then retry.",
   CLOUD_REMOTE_BINDING_EXISTS: "This Control Plane is still bound in the cloud. Disconnect or unbind it in the cloud platform, then sign in again.",
+  CLOUD_BINDING_OWNER_CONFLICT: "The current user could not be verified as the original binding administrator. Sign in as that administrator, or disconnect the relay binding before binding again.",
   CLOUD_BINDING_CREDENTIAL_REQUIRED: "This Control Plane's saved binding is missing its cloud credential. Sign in again and complete the binding to restore it.",
   CLOUD_CONTROL_REGISTRATION_RETRY_REQUIRED: "The cloud registration challenge expired or is no longer valid. Start the sign-in or binding again.",
   CLOUD_CONTROL_REGISTRATION_REJECTED: "The cloud platform rejected this Control Plane's registration. Check the cloud binding and try again.",

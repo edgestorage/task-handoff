@@ -72,6 +72,26 @@ function requestRange(init) {
   return new Headers(init?.headers).get("range");
 }
 
+test("installer logs preserve independent UTF-8 streams across writes and EOF", async () => {
+  const chunks = { stdout: [], stderr: [] };
+  const result = await runAppRecipeCommand({
+    executable: process.execPath,
+    args: ["-e", `
+      const out = Buffer.from('安装中文成功');
+      const err = Buffer.from('错误🧪');
+      process.stdout.write(out.subarray(0, 8));
+      process.stderr.write(err.subarray(0, 7));
+      setTimeout(() => {
+        process.stdout.write(out.subarray(8));
+        process.stderr.write(err.subarray(7));
+      }, 50);
+    `],
+    timeoutMs: 5000,
+  }, { onOutput: (stream, value) => chunks[stream].push(value) });
+  assert.deepEqual(result, { exitCode: 0, stdout: "安装中文成功", stderr: "错误🧪" });
+  for (const stream of ["stdout", "stderr"]) assert.equal(chunks[stream].join(""), result[stream]);
+});
+
 test("timed out commands do not settle until an ignoring child process is killed", { skip: process.platform === "win32" }, async () => {
   const startedAt = Date.now();
   await assert.rejects(

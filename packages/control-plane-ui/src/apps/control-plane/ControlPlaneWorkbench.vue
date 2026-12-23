@@ -290,44 +290,48 @@
             </Button>
           </DropdownMenuTrigger>
           <DropdownMenuContent class="control-plane-user-menu" align="end" :collision-padding="12" :side-offset="8">
-            <DropdownMenuLabel v-if="authSession.data.value?.enabled" class="control-plane-user-menu-identity">
-              <span>{{ t("navigation.signedInAs") }}</span>
-              <strong>{{ userMenuLabel }}</strong>
-            </DropdownMenuLabel>
-            <DropdownMenuSeparator v-if="authSession.data.value?.enabled" />
-            <DropdownMenuItem v-if="authSession.data.value?.enabled" @select="openAccountSecurity">
-              <UserRound />
-              <span>{{ t("settings.account.navigation") }}</span>
-            </DropdownMenuItem>
-            <DropdownMenuItem @select="openSettings()">
-              <Settings />
-              <span>{{ t("navigation.settings") }}</span>
-            </DropdownMenuItem>
-            <DropdownMenuSub>
-              <DropdownMenuSubTrigger>
-                <CircleHelp />
-                <span>{{ t("navigation.help") }}</span>
-              </DropdownMenuSubTrigger>
-              <DropdownMenuSubContent class="control-plane-help-menu">
-                <DropdownMenuItem @select="openHelpLink(PRODUCT_WEBSITE_URL)">
-                  <Globe />
-                  <span>{{ t("navigation.helpLinks.website") }}</span>
-                </DropdownMenuItem>
-                <DropdownMenuItem @select="openHelpLink(productDocsUrl)">
-                  <BookOpen />
-                  <span>{{ t("navigation.helpLinks.docs") }}</span>
-                </DropdownMenuItem>
-                <DropdownMenuItem @select="openHelpLink(PRODUCT_REPOSITORY_URL)">
-                  <span class="control-plane-help-github-mark" aria-hidden="true" />
-                  <span>{{ t("navigation.helpLinks.github") }}</span>
-                </DropdownMenuItem>
-              </DropdownMenuSubContent>
-            </DropdownMenuSub>
-            <DropdownMenuSeparator v-if="authSession.data.value?.enabled" />
-            <DropdownMenuItem v-if="authSession.data.value?.enabled" :disabled="signingOut" class="control-plane-user-menu-sign-out" @select="signOut">
-              <LogOut />
-              <span>{{ signingOut ? t("auth.signingOut") : t("auth.signOut") }}</span>
-            </DropdownMenuItem>
+            <ScrollArea class="control-plane-user-menu-scroll" type="auto" :horizontal="false">
+              <DropdownMenuLabel v-if="authSession.data.value?.enabled" class="control-plane-user-menu-identity">
+                <span>{{ t("navigation.signedInAs") }}</span>
+                <strong>{{ userMenuLabel }}</strong>
+              </DropdownMenuLabel>
+              <DropdownMenuSeparator v-if="authSession.data.value?.enabled" />
+              <DropdownMenuItem v-if="authSession.data.value?.enabled" @select="openAccountSecurity">
+                <UserRound />
+                <span>{{ t("settings.account.navigation") }}</span>
+              </DropdownMenuItem>
+              <DropdownMenuItem @select="openSettings()">
+                <Settings />
+                <span>{{ t("navigation.settings") }}</span>
+              </DropdownMenuItem>
+              <DropdownMenuSub>
+                <DropdownMenuSubTrigger>
+                  <CircleHelp />
+                  <span>{{ t("navigation.help") }}</span>
+                </DropdownMenuSubTrigger>
+                <DropdownMenuSubContent class="control-plane-help-menu">
+                  <DropdownMenuItem @select="openHelpLink(PRODUCT_WEBSITE_URL)">
+                    <Globe />
+                    <span>{{ t("navigation.helpLinks.website") }}</span>
+                  </DropdownMenuItem>
+                  <DropdownMenuItem @select="openHelpLink(productDocsUrl)">
+                    <BookOpen />
+                    <span>{{ t("navigation.helpLinks.docs") }}</span>
+                  </DropdownMenuItem>
+                  <DropdownMenuItem @select="openHelpLink(PRODUCT_REPOSITORY_URL)">
+                    <span class="control-plane-help-github-mark" aria-hidden="true" />
+                    <span>{{ t("navigation.helpLinks.github") }}</span>
+                  </DropdownMenuItem>
+                </DropdownMenuSubContent>
+              </DropdownMenuSub>
+              <DropdownMenuSeparator />
+              <WorkbenchPreferenceMenuItems />
+              <DropdownMenuSeparator v-if="authSession.data.value?.enabled" />
+              <DropdownMenuItem v-if="authSession.data.value?.enabled" :disabled="signingOut" class="control-plane-user-menu-sign-out" @select="signOut">
+                <LogOut />
+                <span>{{ signingOut ? t("auth.signingOut") : t("auth.signOut") }}</span>
+              </DropdownMenuItem>
+            </ScrollArea>
           </DropdownMenuContent>
         </DropdownMenu>
         <Transition name="action-inbox-slot">
@@ -1419,7 +1423,7 @@ import type { Story, StoryAction, StoryDecision } from "@task-handoff/protocol/s
 import { useActiveInstanceSessions, type BrowserPageSurface } from "./instance-detail/useActiveInstanceSessions";
 import { useBoardTerminalPreviews } from "./board/useBoardTerminalPreviews";
 import { useInstanceActions } from "./useInstanceActions";
-import { useWorkbenchLayoutPreferences } from "./useWorkbenchLayoutPreferences";
+import { useWorkbenchLayoutPreferences, type WindowChromeDensity } from "./useWorkbenchLayoutPreferences";
 import { useInstanceBoardSessions, type BoardSessionTab } from "./board/useInstanceBoardSessions";
 import { aiSessionAppTab, aiSessionLaunchableAppsForInstance, appDisplayName, buildAppSessionTabs, EMBEDDED_BROWSER_APP_ID, type RepositoryWorkspaceTabTarget, type SessionTab } from "./useInstanceSessions";
 import { isInstanceAppReady, needsInstanceBoardConnectionRefresh } from "./useInstanceStatus";
@@ -1442,6 +1446,7 @@ import { canUseNativeProjectFolderPicker } from "./nodePath";
 import { canUseDesktopBrowserContext, canUseDesktopThMiniAppDebug, listDesktopBrowserTabs, onDesktopBrowserGuestPointerDown, onDesktopWorkbenchSearchOpen, openDesktopExternalUrl } from "../../lib/desktopBridge";
 import { dismissHostFloatingLayersForBrowserGuest } from "../../lib/browserGuestDismissal";
 import WorkbenchLayoutContextMenu from "./shared/WorkbenchLayoutContextMenu.vue";
+import WorkbenchPreferenceMenuItems from "./shared/WorkbenchPreferenceMenuItems.vue";
 import { closeAiSessionBatch } from "./closeAiSessionBatch";
 import type { InstanceActionMenuState, InstanceContextMenuCommandEvent } from "./shared/instanceContextMenu";
 import { provideComposerHoverMentionController, terminalTabMentionCandidate } from "../../components/ai-session/hoverMention";
@@ -1463,7 +1468,7 @@ type DesktopBridge = {
   logBrowserDiagnostic?: (input: { message: string; instanceId?: string }) => void;
   setDiagnosticLogsEnabled?: (enabled: boolean) => Promise<{ enabled: boolean }>;
   windowChrome?: { mode: "custom" | "macos-overlay" | "windows-overlay"; supportsDensity?: boolean };
-  setWindowChromeDensity?: (density: "compact" | "normal") => Promise<{ ok: boolean }>;
+  setWindowChromeDensity?: (density: WindowChromeDensity) => Promise<{ ok: boolean }>;
   windowAction?: (action: "minimize" | "toggle-maximize" | "close") => Promise<{ ok: boolean; maximized?: boolean }>;
 };
 
@@ -2036,7 +2041,10 @@ const windowChromeMode = desktopBridge?.windowChrome?.mode;
 const headerDensitySupported = !desktopBridge
   || windowChromeMode === "custom"
   || desktopBridge.windowChrome?.supportsDensity === true;
-const effectiveHeaderDensity = computed(() => headerDensitySupported ? headerDensity.value : "normal");
+const effectiveHeaderDensity = computed<WindowChromeDensity>(() => {
+  if (compactShellMode.value) return "compact-window";
+  return headerDensitySupported ? headerDensity.value : "normal";
+});
 const showCustomWindowControls = hasDesktopWindowControls && windowChromeMode === "custom";
 const showNativeWindowControlSpace = hasDesktopWindowControls && windowChromeMode === "macos-overlay";
 const showWindowsNativeWindowControlSpace = hasDesktopWindowControls && windowChromeMode === "windows-overlay";

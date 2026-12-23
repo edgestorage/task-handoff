@@ -980,8 +980,16 @@
   white-space: nowrap;
 }
 
-:global(.control-plane-user-menu) {
-  min-width: 190px;
+:global(.control-plane-user-menu.control-plane-user-menu) {
+  width: min(208px, var(--reka-dropdown-menu-content-available-width));
+  min-width: 0;
+  max-height: var(--reka-dropdown-menu-content-available-height);
+  padding: 0;
+}
+
+:global(.control-plane-user-menu-scroll [data-task-handoff-scroll-viewport]) {
+  max-height: max(0px, calc(var(--reka-dropdown-menu-content-available-height) - 2px));
+  padding: 4px;
 }
 
 :global(.control-plane-user-menu-identity) {
@@ -996,6 +1004,7 @@
 }
 
 :global(.control-plane-user-menu-identity strong) {
+  white-space: nowrap;
   color: var(--text-strong);
   font-size: 13px;
   font-weight: 500;

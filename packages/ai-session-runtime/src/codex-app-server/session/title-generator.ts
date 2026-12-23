@@ -141,9 +141,9 @@ export class CodexThreadTitleGenerator {
     }
     const threadModelProvider = nonemptyString(thread.modelProvider);
     const threadModel = nonemptyString(thread.model);
-    const projected = threadModelProvider && threadModel
-      ? this.options.projectModelSelection?.(threadModelProvider, threadModel)
-      : undefined;
+    if (!threadModelProvider || !threadModel) return undefined;
+    if (!this.options.projectModelSelection) return { model: threadModel, modelProvider: threadModelProvider };
+    const projected = this.options.projectModelSelection(threadModelProvider, threadModel);
     if (!projected || !isAiSessionEntityModelSelection(projected)) return undefined;
     const resolved = this.options.resolveModelSelection?.(projected);
     const resolvedModel = nonemptyString(resolved?.model);

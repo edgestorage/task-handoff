@@ -76,17 +76,19 @@ test("runtime releases map stable to latest and isolate prerelease dist-tags", (
   assert.doesNotMatch(workflow, /npm dist-tag add .* latest/);
 });
 
-test("runtime releases inject the release version into managed thctl builds and publish thctl first", () => {
+test("runtime releases inject the release version into managed thctl builds without reading the shared default", () => {
   const workflow = fs.readFileSync(path.join(root, ".github", "workflows", "runtime-release.yml"), "utf8");
   assert.match(workflow, /-e TASK_HANDOFF_THCTL_MANAGED_VERSION="\$RELEASE_VERSION"/);
-  const verifications = workflow.match(
-    /- name: Verify managed thctl version matches release\n\s+shell: bash\n\s+env:\n\s+TASK_HANDOFF_THCTL_MANAGED_VERSION: \$\{\{ steps\.version\.outputs\.value \}\}\n\s+run: node scripts\/check-managed-app-versions\.mjs --expected "\$TASK_HANDOFF_THCTL_MANAGED_VERSION"/g,
+  const injections = workflow.match(
+    /TASK_HANDOFF_THCTL_MANAGED_VERSION: \$\{\{ steps\.version\.outputs\.value \}\}/g,
   ) || [];
   assert.equal(
-    verifications.length,
-    3,
-    "runtime release jobs must verify the managed thctl version with Bash",
+    injections.length,
+    2,
+    "runtime release build jobs must inject the managed thctl version from the release version",
   );
+  assert.doesNotMatch(workflow, /Verify managed thctl version matches release/);
+  assert.doesNotMatch(workflow, /check-managed-app-versions/);
   const publish = workflow.slice(workflow.indexOf("Publish or verify immutable npm packages"));
   const thctl = publish.indexOf("publish_or_verify release/npm/thctl");
   const nodeAgent = publish.indexOf("publish_or_verify release/npm/node-agent");

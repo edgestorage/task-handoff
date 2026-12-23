@@ -25,7 +25,7 @@
 }
 
 .settings-nav-group :deep(button) {
-  --settings-nav-foreground: var(--text-muted);
+  --settings-nav-foreground: color-mix(in srgb, var(--text) 50%, var(--text-muted));
 
   position: relative;
   display: flex;

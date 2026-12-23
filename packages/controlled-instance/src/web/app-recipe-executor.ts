@@ -5,6 +5,7 @@ import { spawn } from "node:child_process";
 import type { AppManagementOperation, AppManagementProgress, FinalComputerCapabilities } from "@task-handoff/protocol/control-plane";
 import { resolveExecutable } from "@task-handoff/core/core/executable-resolver";
 import { commandInvocation, quoteCommandInterpreterArgument } from "@task-handoff/core/core/command-invocation";
+import { CommandOutputDecoder, isWindowsInterpreter } from "@task-handoff/core/core/command-output";
 import { managedNativeAppRoot, readNativeAppManifest, validNativePackageIntegrity, type NativeAppManifest } from "@task-handoff/app-runtime";
 import type { ArchiveInstallRecipe, InstallRecipe, NativePackageInstallRecipe, NodePackageInstallRecipe, SystemPackageInstallRecipe } from "@task-handoff/app-runtime/types";
 import { atomicWriteJsonSync } from "@task-handoff/core/storage/atomic-write";
@@ -105,20 +106,19 @@ export function runAppRecipeCommand(command: AppRecipeCommand, hooks: AppRecipeC
       stdio: ["ignore", "pipe", "pipe"],
       ...(command.env ? { env: command.env } : {}),
     });
-    let stdout = "";
-    let stderr = "";
+    const output = { stdout: "", stderr: "" };
     let timedOut = false;
     let forceKillTimer: ReturnType<typeof setTimeout> | undefined;
-    child.stdout.on("data", (chunk) => {
-      const value = String(chunk);
-      stdout = bounded(stdout + value);
-      hooks.onOutput?.("stdout", value);
-    });
-    child.stderr.on("data", (chunk) => {
-      const value = String(chunk);
-      stderr = bounded(stderr + value);
-      hooks.onOutput?.("stderr", value);
-    });
+    for (const stream of ["stdout", "stderr"] as const) {
+      const decoder = new CommandOutputDecoder(isWindowsInterpreter(command.executable));
+      const append = (value: string) => {
+        if (!value) return;
+        output[stream] = bounded(output[stream] + value);
+        hooks.onOutput?.(stream, value);
+      };
+      child[stream].on("data", (chunk: Buffer) => append(decoder.write(chunk)));
+      child[stream].once("end", () => append(decoder.end()));
+    }
     const timer = setTimeout(() => {
       timedOut = true;
       signalChildProcess(child, detached, "SIGTERM");
@@ -135,7 +135,7 @@ export function runAppRecipeCommand(command: AppRecipeCommand, hooks: AppRecipeC
       clearTimeout(timer);
       if (forceKillTimer) clearTimeout(forceKillTimer);
       if (timedOut) reject(new AppRecipeExecutionError("command_timeout", `App installer command timed out after ${command.timeoutMs}ms.`, true));
-      else resolve({ exitCode: exitCode ?? -1, stdout, stderr });
+      else resolve({ exitCode: exitCode ?? -1, ...output });
     });
   });
 }
@@ -363,7 +363,7 @@ async function pipeArchive(recipe: ArchiveInstallRecipe, artifact: string, targe
   const child = spawn("xz", ["-dc", "--", artifact], { shell: false, stdio: ["ignore", "pipe", "pipe"] });
   let stderr = "";
   let timedOut = false;
-  child.stderr.on("data", (chunk) => { stderr = bounded(stderr + String(chunk)); });
+  child.stderr.setEncoding("utf8").on("data", (chunk: string) => { stderr = bounded(stderr + chunk); });
   const completed = new Promise<void>((resolve, reject) => {
     child.once("error", reject);
     child.once("close", (code) => code === 0

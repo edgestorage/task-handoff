@@ -1,6 +1,6 @@
 use crate::provider::ProviderError;
-use controlled_instance_protocol::AiSessionSubscriptionLoginInteraction;
 use async_trait::async_trait;
+use controlled_instance_protocol::AiSessionSubscriptionLoginInteraction;
 use tokio::sync::broadcast;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]

@@ -241,11 +241,7 @@ fn presets(
                     "AGENTS.md",
                     environment.codex_home.join("AGENTS.md"),
                 ),
-                directory_item(
-                    "skills",
-                    "skills",
-                    environment.codex_home.join("skills"),
-                ),
+                directory_item("skills", "skills", environment.codex_home.join("skills")),
             ],
         },
         ConfigSyncPreset {
@@ -1406,8 +1402,11 @@ mod tests {
         fs::create_dir_all(&environment.codex_home).expect("private home");
         fs::write(&local_auth, "invalid-local-auth-marker").expect("local auth");
         fs::write(&private_auth, "invalid-private-auth-marker").expect("private auth");
-        fs::write(environment.codex_home.join("config.toml"), "model = \"private\"\n")
-            .expect("private config");
+        fs::write(
+            environment.codex_home.join("config.toml"),
+            "model = \"private\"\n",
+        )
+        .expect("private config");
 
         let service = ConfigSyncService::new(environment.clone(), Vec::new(), None);
         let preset = service
@@ -1423,7 +1422,11 @@ mod tests {
                 .find(|item| item.id == "config")
                 .expect("config item")
                 .container_path,
-            environment.codex_home.join("config.toml").display().to_string()
+            environment
+                .codex_home
+                .join("config.toml")
+                .display()
+                .to_string()
         );
 
         let exported = service
@@ -1438,8 +1441,14 @@ mod tests {
         let serialized = serde_json::to_string(&exported).expect("result json");
         assert!(!serialized.contains("invalid-local-auth-marker"));
         assert!(!serialized.contains("invalid-private-auth-marker"));
-        assert_eq!(fs::read_to_string(&local_auth).expect("local auth"), "invalid-local-auth-marker");
-        assert_eq!(fs::read_to_string(&private_auth).expect("private auth"), "invalid-private-auth-marker");
+        assert_eq!(
+            fs::read_to_string(&local_auth).expect("local auth"),
+            "invalid-local-auth-marker"
+        );
+        assert_eq!(
+            fs::read_to_string(&private_auth).expect("private auth"),
+            "invalid-private-auth-marker"
+        );
     }
 
     #[test]
@@ -1453,10 +1462,16 @@ mod tests {
         fs::create_dir_all(&environment.codex_home).expect("private home");
         fs::write(&local_auth, "invalid-local-auth-marker").expect("local auth");
         fs::write(&private_auth, "invalid-private-auth-marker").expect("private auth");
-        fs::write(environment.home.join(".codex").join("config.toml"), "model = \"local\"\n")
-            .expect("local config");
-        fs::write(environment.codex_home.join("config.toml"), "model = \"private\"\n")
-            .expect("private config");
+        fs::write(
+            environment.home.join(".codex").join("config.toml"),
+            "model = \"local\"\n",
+        )
+        .expect("local config");
+        fs::write(
+            environment.codex_home.join("config.toml"),
+            "model = \"private\"\n",
+        )
+        .expect("private config");
         #[cfg(unix)]
         let alias = environment.home.join("auth-alias.json");
         #[cfg(unix)]
@@ -1485,9 +1500,15 @@ mod tests {
             ],
         };
         let exported = service
-            .run(ConfigSyncDirection::Export, "custom-export", Some(&export_preset))
+            .run(
+                ConfigSyncDirection::Export,
+                "custom-export",
+                Some(&export_preset),
+            )
             .expect("custom export");
-        let project_root = environment.workspace.join(".task-handoff/configs/custom-export");
+        let project_root = environment
+            .workspace
+            .join(".task-handoff/configs/custom-export");
         assert!(project_root.join("home/.codex/config.toml").exists());
         assert!(project_root.join("codex-home/config.toml").exists());
         assert!(!project_root.join("home/.codex/auth.json").exists());
@@ -1498,12 +1519,21 @@ mod tests {
         assert!(!serialized.contains("invalid-local-auth-marker"));
         assert!(!serialized.contains("invalid-private-auth-marker"));
 
-        fs::write(project_root.join("home/.codex/auth.json"), "import-local-attempt")
-            .expect("implicit import auth");
-        fs::write(project_root.join("codex-home/auth.json"), "import-private-attempt")
-            .expect("implicit import auth");
-        fs::write(project_root.join("home/.codex/config.toml"), "model = \"imported\"\n")
-            .expect("import config");
+        fs::write(
+            project_root.join("home/.codex/auth.json"),
+            "import-local-attempt",
+        )
+        .expect("implicit import auth");
+        fs::write(
+            project_root.join("codex-home/auth.json"),
+            "import-private-attempt",
+        )
+        .expect("implicit import auth");
+        fs::write(
+            project_root.join("home/.codex/config.toml"),
+            "model = \"imported\"\n",
+        )
+        .expect("import config");
         let import_preset = ConfigSyncPreset {
             id: "custom-import".to_string(),
             label: "Custom".to_string(),
@@ -1526,12 +1556,23 @@ mod tests {
             ],
         };
         service
-            .run(ConfigSyncDirection::Import, "custom-import", Some(&import_preset))
+            .run(
+                ConfigSyncDirection::Import,
+                "custom-import",
+                Some(&import_preset),
+            )
             .expect("custom import");
-        assert_eq!(fs::read_to_string(&local_auth).expect("local auth"), "invalid-local-auth-marker");
-        assert_eq!(fs::read_to_string(&private_auth).expect("private auth"), "invalid-private-auth-marker");
         assert_eq!(
-            fs::read_to_string(environment.home.join(".codex/config.toml")).expect("imported config"),
+            fs::read_to_string(&local_auth).expect("local auth"),
+            "invalid-local-auth-marker"
+        );
+        assert_eq!(
+            fs::read_to_string(&private_auth).expect("private auth"),
+            "invalid-private-auth-marker"
+        );
+        assert_eq!(
+            fs::read_to_string(environment.home.join(".codex/config.toml"))
+                .expect("imported config"),
             "model = \"imported\"\n"
         );
 

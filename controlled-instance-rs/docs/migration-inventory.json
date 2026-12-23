@@ -228,8 +228,10 @@
       ]
     },
     {
-      "source": "packages/controlled-instance/src/{ai-session-sender,web/agent-run-member-bindings,web/agent-run-member-status,web/agent-tool-scope,web/agent-tool-workspace,web/ai-session-authority-events,web/ai-session-history-search,web/ai-session-message-delta-coalescer,web/ai-session-tool-image,web/assistant-story-session-policy,web/auth,web/browser-tunnel,web/events,web/instance-shell,web/node-agent-client,web/server,web/session-trigger-agent-tools,web/status,web/story-agent-tool-bridge,web/story-tool-policy-cache,web/story-tools,web/web-proxy-helpers}.ts",
+      "source": "packages/controlled-instance/src/{ai-session-sender,web/agent-run-member-bindings,web/agent-run-member-status,web/agent-subscription-routes,web/agent-subscription-service,web/agent-tool-scope,web/agent-tool-workspace,web/ai-session-authority-events,web/ai-session-history-search,web/ai-session-message-delta-coalescer,web/ai-session-tool-image,web/assistant-story-session-policy,web/auth,web/browser-tunnel,web/codex-builtin-provider,web/events,web/instance-shell,web/node-agent-client,web/server,web/session-trigger-agent-tools,web/status,web/story-agent-tool-bridge,web/story-tool-policy-cache,web/story-tools,web/web-proxy-helpers}.ts",
       "rust": [
+        "controlled-instance-rs/crates/instance/src/agent_subscription_service.rs",
+        "controlled-instance-rs/crates/instance/src/server/agent_subscription_routes.rs",
         "controlled-instance-rs/crates/instance/src/assistant_story_policy.rs",
         "controlled-instance-rs/crates/instance/src/server.rs",
         "controlled-instance-rs/crates/instance/src/state.rs",
@@ -244,6 +246,8 @@
       ],
       "tests": [
         "controlled-instance-rs/crates/instance/src/agent_run_bindings.rs",
+        "controlled-instance-rs/crates/instance/src/agent_subscription_service.rs",
+        "controlled-instance-rs/crates/instance/src/server/agent_subscription_http_parity.rs",
         "controlled-instance-rs/crates/instance/src/ai_session_authority.rs",
         "controlled-instance-rs/crates/instance/src/ai_session_history_search.rs",
         "controlled-instance-rs/crates/instance/src/ai_session_delta_coalescer.rs",
@@ -265,12 +269,14 @@
       ]
     },
     {
-      "source": "packages/ai-session-runtime/src/{acp,acp-connection,acp-model,acp-timeline,ai-session-attachment-draft-streams,ai-session-attachments,ai-session-close,ai-session-control,ai-session-conversation-attachment-store,ai-session-create,ai-session-discovery,ai-session-errors,ai-session-fork,ai-session-history-lifecycle,ai-session-history-store,ai-session-mentions,ai-session-next-input,ai-session-open-app,ai-session-persistence-settings,ai-session-provider-registry,ai-session-references,ai-session-registry,ai-session-resource-mentions,ai-session-resume,ai-session-side-chat,ai-session-skills,ai-session-title,ai-session-tool-activity-window,ai-session-trigger-context,ai-session-turns,claude-control-sock,codex-app-server-protocol,codex-app-server,index,opencode,session-history,session-title-coordinator}.ts",
+      "source": "packages/ai-session-runtime/src/{acp,acp-connection,acp-model,acp-timeline,agent-subscription-adapter,ai-session-attachment-draft-streams,ai-session-attachments,ai-session-close,ai-session-control,ai-session-conversation-attachment-store,ai-session-create,ai-session-discovery,ai-session-errors,ai-session-fork,ai-session-history-lifecycle,ai-session-history-store,ai-session-mentions,ai-session-next-input,ai-session-open-app,ai-session-persistence-settings,ai-session-provider-registry,ai-session-references,ai-session-registry,ai-session-resource-mentions,ai-session-resume,ai-session-side-chat,ai-session-skills,ai-session-title,ai-session-tool-activity-window,ai-session-trigger-context,ai-session-turns,claude-control-sock,codex-app-server-protocol,codex-app-server,index,opencode,session-history,session-title-coordinator}.ts",
       "rust": [
         "controlled-instance-rs/crates/ai-session/src/acp.rs",
         "controlled-instance-rs/crates/ai-session/src/acp_connection.rs",
         "controlled-instance-rs/crates/ai-session/src/acp_model.rs",
         "controlled-instance-rs/crates/ai-session/src/acp_timeline.rs",
+        "controlled-instance-rs/crates/ai-session/src/agent_subscription.rs",
+        "controlled-instance-rs/crates/ai-session/src/codex_subscription.rs",
         "controlled-instance-rs/crates/ai-session/src/lib.rs",
         "controlled-instance-rs/crates/ai-session/src/history.rs",
         "controlled-instance-rs/crates/ai-session/src/timeline.rs",
@@ -450,16 +456,18 @@
       ]
     },
     {
-      "source": "packages/core/src/core/{command-invocation,executable-resolver,javascript-runtime,package-version,process-tree}.ts",
+      "source": "packages/core/src/core/{command-invocation,command-output,executable-resolver,javascript-runtime,package-version,process-tree}.ts",
       "rust": [
         "controlled-instance-rs/crates/core/src/process.rs",
         "controlled-instance-rs/crates/cli/src/main.rs",
         "controlled-instance-rs/crates/app-runtime/src/command_invocation.rs",
+        "controlled-instance-rs/crates/app-runtime/src/command_output.rs",
         "controlled-instance-rs/crates/app-runtime/src/executable_resolver.rs"
       ],
       "tests": [
         "controlled-instance-rs/crates/core/src/process.rs",
         "controlled-instance-rs/crates/app-runtime/src/command_invocation.rs",
+        "controlled-instance-rs/crates/app-runtime/src/command_output.rs",
         "controlled-instance-rs/crates/app-runtime/src/executable_resolver.rs"
       ],
       "status": "implemented",
@@ -600,7 +608,7 @@
       ]
     },
     {
-      "source": "packages/protocol/src/{agent-invocation-tools,agent-run-instance,agent-runs,ai-session-agent-tools,ai-session-hierarchy,ai-session-provider-capabilities,ai-sessions,app-profiles,app-sessions,browser-tunnel,client-request-id,config-sync,control-plane,events,instance-shell,internal/text-schemas,managed-git-credentials,model-protocol,repository,response-validation,runtime-files,session-trigger-agent-tools,stories,story-agent-authorization,story-agent-tools,story-automation-instance,story-context,story-id,triggers,websocket-bridge,workspace-git}.ts",
+      "source": "packages/protocol/src/{agent-invocation-tools,agent-run-instance,agent-runs,agent-subscription,ai-session-agent-tools,ai-session-hierarchy,ai-session-provider-capabilities,ai-sessions,app-profiles,app-sessions,browser-tunnel,client-request-id,config-sync,control-plane,events,instance-shell,internal/text-schemas,managed-git-credentials,model-protocol,repository,response-validation,runtime-files,session-trigger-agent-tools,stories,story-agent-authorization,story-agent-tools,story-automation-instance,story-context,story-id,triggers,websocket-bridge,workspace-git}.ts",
       "rust": [
         "controlled-instance-rs/crates/protocol/src/lib.rs",
         "controlled-instance-rs/crates/protocol/src/event.rs",
@@ -609,7 +617,8 @@
         "controlled-instance-rs/crates/protocol/src/repository.rs",
         "controlled-instance-rs/crates/protocol/src/runtime_files.rs",
         "controlled-instance-rs/crates/protocol/src/story_context.rs",
-        "controlled-instance-rs/crates/protocol/src/ai_session_agent_tools.rs"
+        "controlled-instance-rs/crates/protocol/src/ai_session_agent_tools.rs",
+        "controlled-instance-rs/crates/protocol/src/agent_subscription.rs"
       ],
       "tests": [
         "controlled-instance-rs/crates/protocol/src/lib.rs",
@@ -619,7 +628,8 @@
         "controlled-instance-rs/crates/protocol/src/repository.rs",
         "controlled-instance-rs/crates/protocol/src/runtime_files.rs",
         "controlled-instance-rs/crates/protocol/src/story_context.rs",
-        "controlled-instance-rs/crates/protocol/src/ai_session_agent_tools.rs"
+        "controlled-instance-rs/crates/protocol/src/ai_session_agent_tools.rs",
+        "controlled-instance-rs/crates/protocol/src/agent_subscription.rs"
       ],
       "status": "implemented",
       "verification": "unit-and-contract-tested",

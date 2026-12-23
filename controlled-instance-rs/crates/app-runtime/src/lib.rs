@@ -3,6 +3,7 @@ mod catalog;
 pub mod codex_app_server;
 mod codex_unix_listener;
 pub mod command_invocation;
+mod command_output;
 pub mod executable_resolver;
 mod install_environment;
 mod log_retention;

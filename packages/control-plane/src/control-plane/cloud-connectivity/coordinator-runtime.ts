@@ -465,6 +465,8 @@ export class CloudConnectivityBackgroundRuntime {
   /** Sign-out clears the local account session; an existing relay binding is a separate concern. */
   async signOutAccount() {
     try { await this.request("revoke-account-session", {}); } catch { /* the local session is cleared regardless */ }
+    const pending = this.options.accountSession.pendingRequest();
+    if (pending) this.options.state.cancelClaimRequest(pending.requestId);
     return this.options.accountSession.signOut();
   }
 
@@ -919,6 +921,7 @@ export class CloudConnectivityBackgroundRuntime {
   private applyAccountRequestResolution(requestId: string, result: { status?: unknown; errorCode?: unknown } | undefined) {
     const status = result?.status;
     if (status !== "denied" && status !== "expired" && status !== "delivered" && status !== "delivery-failed") return;
+    if (status !== "delivered") this.options.state.cancelClaimRequest(requestId);
     this.options.accountSession.resolveRequest({
       requestId,
       status,

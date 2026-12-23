@@ -307,7 +307,10 @@ export class CodexAppServerClient extends EventEmitter {
       env: launch.env,
     });
     this.child = child;
-    child.stdout.on("data", (chunk) => this.onData(chunk));
+    this.buffer = "";
+    child.stdout.setEncoding("utf8").on("data", (chunk: string) => {
+      if (this.child === child) this.onData(chunk);
+    });
     let disconnected = false;
     const release = (message: string) => {
       if (disconnected) return;
@@ -1177,8 +1180,8 @@ export class CodexAppServerClient extends EventEmitter {
     });
   }
 
-  private onData(chunk: Buffer) {
-    this.buffer += chunk.toString("utf8");
+  private onData(chunk: string) {
+    this.buffer += chunk;
     let newline = this.buffer.indexOf("\n");
     while (newline >= 0) {
       const line = this.buffer.slice(0, newline).trim();

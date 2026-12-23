@@ -61,7 +61,8 @@ export class CloudAccountSessionService {
       this.put({ version: 1, serviceOrigin: this.serviceOrigin, status: "signed-out", updatedAt: new Date(this.clock()).toISOString() });
       return;
     }
-    if (current.status !== "signed-out" && current.pendingExpiresAt && Date.parse(current.pendingExpiresAt) <= this.clock()) {
+    const lostChallenge = current.pendingScope === "control-plane:bind" || current.pendingScope === "control-plane:sign-in-and-bind";
+    if (current.status === "pending" && (lostChallenge || !current.pendingExpiresAt || Date.parse(current.pendingExpiresAt) <= this.clock())) {
       this.put({ ...current, status: current.refreshCredential ? "signed-in" : "signed-out", pendingRequestId: undefined, pendingAuthorizationUrl: undefined, pendingScope: undefined, pendingExpiresAt: undefined, pendingOwnerUserId: undefined, updatedAt: new Date(this.clock()).toISOString() });
     }
   }
@@ -113,10 +114,10 @@ export class CloudAccountSessionService {
     return current.ownerUserId;
   }
 
-  /** Binding ownership remains private and survives ordinary account sign-out. */
-  bindingOwner() {
+  /** Compatibility for v0.0.79: read the original owner before init discards a foreign session. */
+  bindingOwner(serviceOrigin = this.serviceOrigin) {
     const current = this.state.get();
-    if (!current.accountId || !current.ownerUserId) return undefined;
+    if (current.serviceOrigin !== serviceOrigin || !current.accountId || !current.ownerUserId) return undefined;
     return { accountId: current.accountId, ownerUserId: current.ownerUserId };
   }
 

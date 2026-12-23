@@ -62,10 +62,9 @@ test("simple window route helpers keep instance and static identities distinct",
 });
 
 test("control plane child windows use the compact content-backed titlebar", () => {
-  assert.match(mainSource, /function compactTitleBarWindowOptions\(\) \{[\s\S]*?height: 42,[\s\S]*?trafficLightPosition: \{ x: 16, y: 15 \}/);
   const createWindowSource = mainSource.match(/function createControlPlaneWindow\(url\) \{[\s\S]*?\n\}/)?.[0] || "";
-  assert.match(createWindowSource, /createDesktopBrowserWindow\(\{[\s\S]*?\.\.\.compactTitleBarWindowOptions\(\)/);
-  assert.match(createWindowSource, /\}, 42, true\)/);
+  assert.match(createWindowSource, /createDesktopBrowserWindow\(\{[\s\S]*?\}, childWindowChromeMetrics\(\), true\)/);
+  assert.match(mainSource, /\.\.\.desktopTitleBarOptions\(metrics\)[\s\S]*?windowChromeBaseMetrics\.set\(window, metrics\);[\s\S]*?window\.webContents\.on\("did-finish-load", \(\) => syncWindowChrome\(window\)\)/);
   assert.match(mainSource, /function createDesktopBrowserWindow\([\s\S]*?webPreferences: desktopWindowWebPreferences\(browserTabs\)[\s\S]*?openExternalWindowsOnly\(window\.webContents\)/);
   assert.match(mainSource, /function createDesktopBrowserWindow\([\s\S]*?keepMacOSWindowControlsAnchored\(window\);[\s\S]*?openExternalWindowsOnly\(window\.webContents\)/);
   assert.match(createWindowSource, /minWidth: identityKey \? 400 : 760/);
@@ -93,14 +92,14 @@ test("the main window and live theme changes keep the native surface aligned wit
   assert.doesNotMatch(createWindowSource, /backgroundColor: "#eef3f4"/);
   assert.match(mainSource, /ipcMain\.handle\("task-handoff:set-window-chrome-theme"[\s\S]*?!\["system", "light", "dark"\]\.includes\(theme\)/);
   assert.match(mainSource, /ipcMain\.handle\("task-handoff:set-window-chrome-theme"[\s\S]*?targetWindow\.setBackgroundColor\(desktopWindowBackgroundColor\(resolvedTheme\)\)/);
+  assert.match(mainSource, /nativeTheme\.themeSource = theme;[\s\S]*?syncWindowChrome\(targetWindow, resolvedTheme\)/);
 });
 
 test("only the main window can synchronize native chrome density", () => {
   const handler = mainSource.match(/ipcMain\.handle\("task-handoff:set-window-chrome-density"[\s\S]*?\n\}\);/)?.[0] || "";
   assert.match(handler, /targetWindow !== mainWindow/);
-  assert.match(handler, /!\["compact", "normal"\]\.includes\(density\)/);
-  assert.match(handler, /applyMainWindowChromeDensity\(targetWindow/);
-  assert.match(handler, /windowsTitleBarOverlayHeights\.set\(targetWindow, metrics\.height\)/);
+  assert.match(handler, /const metrics = mainWindowChromeMetrics\(density\);[\s\S]*?!metrics\)/);
+  assert.match(handler, /windowChromeBaseMetrics\.set\(targetWindow, metrics\);\s*syncWindowChrome\(targetWindow\)/);
 });
 
 test("desktop delegates titlebar dragging to the native window region", () => {
@@ -155,6 +154,7 @@ test("preload API delegates privileged desktop operations through IPC", async ()
   await api.getWindowAlwaysOnTop();
   await api.setWindowAlwaysOnTop(true);
   await api.setWindowChromeDensity("compact");
+  await api.setWindowChromeDensity("compact-window");
   await api.zoom.getState();
   await api.zoom.change("in");
   let zoomState;
@@ -183,6 +183,7 @@ test("preload API delegates privileged desktop operations through IPC", async ()
     ["task-handoff:get-window-always-on-top"],
     ["task-handoff:set-window-always-on-top", true],
     ["task-handoff:set-window-chrome-density", "compact"],
+    ["task-handoff:set-window-chrome-density", "compact-window"],
     ["task-handoff:get-window-zoom"],
     ["task-handoff:change-window-zoom", "in"],
     ["task-handoff:set-diagnostic-logs-enabled", true],
@@ -225,7 +226,8 @@ test("only registered instance detail windows can control their own always-on-to
 
 test("desktop zoom control is limited to control plane windows and notifies only the changed window", () => {
   assert.match(mainSource, /function senderControlPlaneWindow\(event\)[\s\S]*?targetWindow === mainWindow \|\| controlPlaneWindows\.metadata\(targetWindow\)/);
-  assert.match(mainSource, /ipcMain\.handle\("task-handoff:get-window-zoom"[\s\S]*?getDesktopZoomState\(targetWindow\.webContents\)/);
+  assert.match(mainSource, /ipcMain\.handle\("task-handoff:get-window-zoom"[\s\S]*?getDesktopZoomState\(targetWindow\.webContents, sendControlPlaneZoomChange\)/);
   assert.match(mainSource, /ipcMain\.handle\("task-handoff:change-window-zoom"[\s\S]*?changeDesktopZoom\(targetWindow\.webContents, action\)[\s\S]*?sendControlPlaneZoomChange\(targetWindow\.webContents, state\)/);
   assert.match(mainSource, /onZoomChanged: \(state, contents\) => sendControlPlaneZoomChange\(contents, state\)/);
+  assert.match(mainSource, /function sendControlPlaneZoomChange\(contents, state\)[\s\S]*?for \(const target of \[mainWindow, \.\.\.controlPlaneWindows\.windows\(\)\]\) syncWindowChrome\(target\)/);
 });

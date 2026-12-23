@@ -103,12 +103,6 @@ jobs:
           node -e 'const p=process.argv[1].split("-")[1]; if (p && !/^(?:alpha|beta)\./.test(p)) process.exit(1)' "$version"
           echo "value=$version" >> "$GITHUB_OUTPUT"
 
-      - name: Verify managed thctl version matches release
-        shell: bash
-        env:
-          TASK_HANDOFF_THCTL_MANAGED_VERSION: ${{ steps.version.outputs.value }}
-        run: node scripts/check-managed-app-versions.mjs --expected "$TASK_HANDOFF_THCTL_MANAGED_VERSION"
-
       - name: Build on the glibc baseline
         shell: bash
         env:
@@ -219,12 +213,6 @@ jobs:
           node -e 'const p=process.argv[1].split("-")[1]; if (p && !/^(?:alpha|beta)\./.test(p)) process.exit(1)' "$version"
           echo "value=$version" >> "$GITHUB_OUTPUT"
 
-      - name: Verify managed thctl version matches release
-        shell: bash
-        env:
-          TASK_HANDOFF_THCTL_MANAGED_VERSION: ${{ steps.version.outputs.value }}
-        run: node scripts/check-managed-app-versions.mjs --expected "$TASK_HANDOFF_THCTL_MANAGED_VERSION"
-
       - uses: actions/download-artifact@v7
         with:
           pattern: desktop-node-pty-prebuild-*
@@ -329,12 +317,6 @@ jobs:
           fi
           echo "value=$version" >> "$GITHUB_OUTPUT"
           echo "channel=$channel" >> "$GITHUB_OUTPUT"
-
-      - name: Verify managed thctl version matches release
-        shell: bash
-        env:
-          TASK_HANDOFF_THCTL_MANAGED_VERSION: ${{ steps.version.outputs.value }}
-        run: node scripts/check-managed-app-versions.mjs --expected "$TASK_HANDOFF_THCTL_MANAGED_VERSION"
 
       - name: Configure macOS signing and notarization
         if: matrix.target == 'mac'

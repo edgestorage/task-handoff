@@ -399,8 +399,8 @@ export class WslExecutor {
     if (!argv.length) throw wslError(WSL_COMMAND_FAILED, "A command is required to exec inside a WSL distro.", { name });
     const args = ["-d", name, "-u", "root", "--", ...argv];
     const child = spawn(this.wslPath, args, { stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
-    const stdout: Buffer[] = [];
-    const stderr: Buffer[] = [];
+    const stdout: string[] = [];
+    const stderr: string[] = [];
     const timeoutMs = options.timeoutMs ?? this.commandTimeoutMs;
     let timedOut = false;
     const timer = setTimeout(() => {
@@ -410,13 +410,13 @@ export class WslExecutor {
     timer.unref?.();
     const onAbort = () => child.kill("SIGKILL");
     options.signal?.addEventListener("abort", onAbort, { once: true });
-    child.stdout?.on("data", (chunk: Buffer) => {
-      stdout.push(Buffer.from(chunk));
-      options.onData?.(chunk.toString("utf8"));
+    child.stdout.setEncoding("utf8").on("data", (chunk: string) => {
+      stdout.push(chunk);
+      options.onData?.(chunk);
     });
-    child.stderr?.on("data", (chunk: Buffer) => {
-      stderr.push(Buffer.from(chunk));
-      options.onData?.(chunk.toString("utf8"));
+    child.stderr.setEncoding("utf8").on("data", (chunk: string) => {
+      stderr.push(chunk);
+      options.onData?.(chunk);
     });
     const exitCode = await new Promise<number>((resolve, reject) => {
       child.on("error", (error) => reject(wslError(WSL_COMMAND_FAILED, `${this.wslPath} could not be started: ${error.message}`, { args })));
@@ -426,8 +426,8 @@ export class WslExecutor {
       options.signal?.removeEventListener("abort", onAbort);
     });
     const result = {
-      stdout: Buffer.concat(stdout).toString("utf8").trim(),
-      stderr: Buffer.concat(stderr).toString("utf8").trim(),
+      stdout: stdout.join("").trim(),
+      stderr: stderr.join("").trim(),
       exitCode,
     };
     if (timedOut) throw wslError(WSL_COMMAND_FAILED, `${this.wslPath} ${args.join(" ")} timed out after ${timeoutMs}ms`, { ...result, args, timeoutMs });

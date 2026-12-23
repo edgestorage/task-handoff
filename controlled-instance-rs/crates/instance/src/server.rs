@@ -6635,9 +6635,7 @@ async fn update_codex_builtin_provider(
 ) -> Response {
     let JsonValueBody(value) = match payload {
         Ok(payload) => payload,
-        Err(error) => {
-            return managed_model_body_error("CODEX_BUILTIN_PROVIDER_INVALID", error)
-        }
+        Err(error) => return managed_model_body_error("CODEX_BUILTIN_PROVIDER_INVALID", error),
     };
     let Some(enabled) = value
         .as_object()
@@ -17477,8 +17475,9 @@ async fn auth_middleware(State(state): State<AppState>, request: Request, next: 
         "/api/internal/model-environment" => Some("MANAGED_MODEL_ENVIRONMENT_FORBIDDEN"),
         "/api/internal/model-catalog" => Some("MANAGED_MODEL_CATALOG_FORBIDDEN"),
         "/api/internal/codex-settings" => Some("CODEX_SETTINGS_FORBIDDEN"),
-        "/api/internal/codex-builtin-provider"
-        | "/api/internal/codex-builtin-provider/apply" => Some("CODEX_BUILTIN_PROVIDER_FORBIDDEN"),
+        "/api/internal/codex-builtin-provider" | "/api/internal/codex-builtin-provider/apply" => {
+            Some("CODEX_BUILTIN_PROVIDER_FORBIDDEN")
+        }
         "/api/internal/ai-session-persistence-settings" => {
             Some("AI_SESSION_PERSISTENCE_SETTINGS_FORBIDDEN")
         }

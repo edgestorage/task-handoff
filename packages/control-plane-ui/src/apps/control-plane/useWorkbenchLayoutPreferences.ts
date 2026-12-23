@@ -1,6 +1,7 @@
 import { shallowRef } from "vue";
 
 export type HeaderDensity = "compact" | "normal";
+export type WindowChromeDensity = HeaderDensity | "compact-window";
 export type MainWindowStyle = "standard" | "compact";
 
 const HEADER_DENSITY_STORAGE_KEY = "task-handoff.control-plane.header-density";
