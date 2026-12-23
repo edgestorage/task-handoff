@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "packageCount": 765,
+  "packageCount": 767,
   "project": {
     "id": "project",
     "name": "TaskHandoff",
@@ -3062,6 +3062,20 @@
       "id": "license_cf363a2d31403daa",
       "name": "@types/node",
       "version": "25.9.1",
+      "license": "MIT",
+      "homepage": "https://github.com/DefinitelyTyped/DefinitelyTyped/tree/master/types/node",
+      "texts": [
+        {
+          "id": "license_ff82c90f84945c60",
+          "kind": "license",
+          "source": "package"
+        }
+      ]
+    },
+    {
+      "id": "license_b06a0902a104c022",
+      "name": "@types/node",
+      "version": "26.6.6",
       "license": "MIT",
       "homepage": "https://github.com/DefinitelyTyped/DefinitelyTyped/tree/master/types/node",
       "texts": [
@@ -10572,6 +10586,20 @@
       "id": "license_b558fb42b821cb00",
       "name": "undici-types",
       "version": "7.24.6",
+      "license": "MIT",
+      "homepage": "https://undici.nodejs.org/",
+      "texts": [
+        {
+          "id": "license_fe64958bfaef10b1",
+          "kind": "license",
+          "source": "package"
+        }
+      ]
+    },
+    {
+      "id": "license_53cb0487b88bcc9a",
+      "name": "undici-types",
+      "version": "8.9.0",
       "license": "MIT",
       "homepage": "https://undici.nodejs.org/",
       "texts": [
