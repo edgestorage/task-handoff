@@ -1,8 +1,9 @@
 //! Owns only a child and IPC. The component owns all session state. Inherited
 //! stdin independently supervises parent death, including partial IPC frames.
-use crate::{contract::*, framing};
+use crate::{contract::*, framing, log::DesktopLog};
 use controlled_instance_core::local_ipc::{self, LocalIpcEndpoint, LocalIpcStream};
 use rand::RngCore;
+use serde_json::json;
 use std::{path::Path, process::Stdio, time::Duration};
 use subtle::ConstantTimeEq;
 use tokio::{
@@ -102,12 +103,32 @@ impl ComponentHost {
             // during a rolling update; older components ignore unknown env.
             command.env("TASK_HANDOFF_DESKTOP_STATE_DIR", state_dir);
         }
+        let mut log = std::env::var("TASK_HANDOFF_LOG_DIR")
+            .ok()
+            .map(|root| root.trim().to_owned())
+            .filter(|root| !root.is_empty())
+            .map(std::path::PathBuf::from)
+            .or_else(|| state_dir.map(|root| root.join("logs")))
+            .as_deref()
+            .map(DesktopLog::open)
+            .unwrap_or_default();
+        if log.enabled() {
+            command.env_remove("TASK_HANDOFF_LOG_DIR");
+        }
         let mut child = command
             .stdin(Stdio::piped())
             .stdout(Stdio::null())
-            .stderr(Stdio::null())
+            .stderr(if log.enabled() {
+                Stdio::piped()
+            } else {
+                Stdio::null()
+            })
             .kill_on_drop(true)
-            .spawn()?;
+            .spawn()
+            .inspect_err(|error| {
+                log.record("spawn_failed", json!({"code": error.raw_os_error()}))
+            })?;
+        let drain = log.attach(&mut child);
         let mut lifetime = child.stdin.take().expect("piped stdin");
         let connection = tokio::time::timeout(DEADLINE, async {
             let hello = Hello {
@@ -141,22 +162,23 @@ impl ComponentHost {
         .await;
         let (stream, welcome) = match connection {
             Ok(Ok(connection)) => connection,
-            Ok(Err(error))
-                if matches!(
-                    error.to_string().as_str(),
-                    "REMOTE_DESKTOP_PROTOCOL_MISMATCH" | "REMOTE_DESKTOP_IPC_AUTH_FAILED"
-                ) =>
-            {
+            failure => {
+                let error = match failure {
+                    Ok(Err(error))
+                        if matches!(
+                            error.to_string().as_str(),
+                            "REMOTE_DESKTOP_PROTOCOL_MISMATCH" | "REMOTE_DESKTOP_IPC_AUTH_FAILED"
+                        ) =>
+                    {
+                        error
+                    }
+                    _ => anyhow::anyhow!("REMOTE_DESKTOP_COMPONENT_START_FAILED"),
+                };
+                log.record("start_failed", json!({"code": error.to_string()}));
                 drop(lifetime);
-                let _ = child.kill().await;
+                log.reap(&mut child, drain, Duration::ZERO).await;
                 let _ = endpoint.cleanup();
                 return Err(error);
-            }
-            _ => {
-                drop(lifetime);
-                let _ = child.kill().await;
-                let _ = endpoint.cleanup();
-                anyhow::bail!("REMOTE_DESKTOP_COMPONENT_START_FAILED");
             }
         };
         let (calls, rx) = mpsc::channel(32);
@@ -171,12 +193,17 @@ impl ComponentHost {
             fallback_url: welcome.fallback_url,
             fallback_token: welcome.fallback_token,
         };
+        log.record("ready", json!({"bootId": welcome.boot_id}));
         tokio::spawn(async move {
-            let _ = serve(stream, rx, &events, &welcome.boot_id).await;
+            let result = serve(stream, rx, &events, &welcome.boot_id, &log).await;
+            let reason = result.err().map(|error| match error.to_string().as_str() {
+                "REMOTE_DESKTOP_IPC_TIMEOUT" => "timeout",
+                "REMOTE_DESKTOP_IPC_INVALID" => "invalid",
+                _ => "closed",
+            });
+            log.record("close", json!({"reason": reason}));
             drop(lifetime);
-            if tokio::time::timeout(DEADLINE, child.wait()).await.is_err() {
-                let _ = child.kill().await;
-            }
+            log.reap(&mut child, drain, DEADLINE).await;
             let _ = endpoint.cleanup();
             drop(directory);
             let _ = stopped_tx.send(true);
@@ -224,6 +251,7 @@ async fn serve(
     mut calls: mpsc::Receiver<Call>,
     events: &broadcast::Sender<SessionEvent>,
     boot_id: &str,
+    log: &DesktopLog,
 ) -> anyhow::Result<()> {
     let (mut reader, mut writer) = tokio::io::split(stream);
     // Preserve partial reads across request/deadline select branches.
@@ -251,7 +279,16 @@ async fn serve(
             }
             packet = packets.recv() => match packet {
                 Some(Packet::Event(event)) => {
-                    anyhow::ensure!(event.boot_id == boot_id, "REMOTE_DESKTOP_IPC_INVALID"); let _ = events.send(event);
+                    anyhow::ensure!(event.boot_id == boot_id, "REMOTE_DESKTOP_IPC_INVALID");
+                    let snapshot = &event.snapshot;
+                    log.record("session", json!({
+                        "viewerSessionId": snapshot.viewer_session_id, "revision": snapshot.session_revision,
+                        "phase": snapshot.phase, "transport": snapshot.transport,
+                        "controlRevision": snapshot.control_revision, "isController": snapshot.is_controller,
+                        "hasController": snapshot.has_controller, "mediaPaused": snapshot.media_paused,
+                        "inputEpoch": snapshot.input_epoch, "reason": snapshot.reason,
+                    }));
+                    let _ = events.send(event);
                 }
                 Some(Packet::Response(response)) => {
                     let call = pending.take().ok_or_else(|| anyhow::anyhow!("REMOTE_DESKTOP_IPC_INVALID"))?;

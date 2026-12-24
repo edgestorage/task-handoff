@@ -4,6 +4,7 @@ pub mod codex;
 pub mod fs_permissions;
 pub mod git_transport;
 pub mod local_ipc;
+pub mod log_retention;
 pub mod managed_backup;
 pub mod paths;
 pub mod process;

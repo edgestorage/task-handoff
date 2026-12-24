@@ -51,7 +51,7 @@ test("Story tool policy defaults, persists, resolves, and filters archived mutat
     assert.deepEqual((await service.resolve(story.id)).enabledTools, [
       "story_list_content", "story_get_content", "story_set_content", "story_delete_content",
       "story_list_actions", "story_run_action",
-      "story_list_automations", "story_create_automation", "story_update_automation",
+      "story_list_automations", "story_set_automation",
       "story_delete_automation", "story_run_automation", "story_list_automation_runs",
       "story_list_ai_sessions", "story_get_ai_session", "story_get_ai_session_turn",
     ]);

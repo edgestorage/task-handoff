@@ -107,12 +107,53 @@
               <dl class="instance-settings-grid instance-settings-surface">
                 <div><dt>{{ t("instances.settings.id") }}</dt><dd><code>{{ instance.id }}</code></dd></div>
                 <div><dt>{{ t("instances.settings.state") }}</dt><dd>{{ instanceStatusBadgeLabel(instance, t) }} · {{ connectionStatusLabel(instance.connectionStatus) }}</dd></div>
-                <div><dt>{{ t("instances.settings.node") }}</dt><dd>{{ instance.node?.name || instance.nodeId }}</dd></div>
-                <div><dt>{{ t("instances.settings.runtime") }}</dt><dd>{{ instance.runtime ? runtimeDisplayName(instance.runtime, t) : instance.runtimeId }}</dd></div>
-                <div><dt>{{ t("instances.settings.image") }}</dt><dd>{{ instance.image?.name || instance.imageSelection?.imageId || t("instances.settings.none") }}</dd></div>
+                <div>
+                  <dt>{{ t("instances.settings.source") }}</dt>
+                  <dd>
+                    <span>{{ instanceSourceText }}</span>
+                    <small v-if="instanceSourceLocationText && instanceSourceLocationText !== instanceSourceText" class="instance-settings-detail-secondary">{{ instanceSourceLocationText }}</small>
+                  </dd>
+                </div>
+                <div>
+                  <dt>{{ t("instances.settings.node") }}</dt>
+                  <dd>
+                    <span>{{ instance.node?.name || instance.nodeId }}</span>
+                    <small v-if="instance.node?.name && instance.nodeId !== instance.node.name" class="instance-settings-detail-secondary">{{ instance.nodeId }}</small>
+                  </dd>
+                </div>
+                <div>
+                  <dt>{{ t("instances.settings.runtime") }}</dt>
+                  <dd>
+                    <span>{{ instance.runtime ? runtimeDisplayName(instance.runtime, t) : instance.runtimeId }}</span>
+                    <small v-if="instance.runtime" class="instance-settings-detail-secondary">{{ instanceRuntimeDetail }}</small>
+                  </dd>
+                </div>
+                <div>
+                  <dt>{{ t("instances.settings.image") }}</dt>
+                  <dd>
+                    <span>{{ instanceImageLabel }}</span>
+                    <small v-if="instanceImageReference && instanceImageReference !== instanceImageLabel" class="instance-settings-detail-secondary">{{ instanceImageReference }}</small>
+                  </dd>
+                </div>
                 <div><dt>{{ t("instances.settings.workspace") }}</dt><dd>{{ instance.workspace.path || instance.runtime?.workspacePath || t("instances.settings.notReported") }} · {{ instance.workspace.status }}</dd></div>
-                <div><dt>{{ t("instances.settings.protocol") }}</dt><dd>{{ instance.protocolVersion || instance.build?.protocolVersion || t("instances.settings.notReported") }}</dd></div>
-                <div><dt>{{ t("instances.settings.build") }}</dt><dd>{{ instance.build?.packageVersion || instance.instanceVersion || t("instances.settings.notReported") }}</dd></div>
+                <div><dt>{{ t("instances.settings.protocol") }}</dt><dd>{{ instanceProtocolVersion || t("instances.settings.notReported") }}</dd></div>
+                <div>
+                  <dt>{{ t("instances.settings.protocolStatus") }}</dt>
+                  <dd>
+                    <span v-if="instanceProtocolVersion" :class="{ 'instance-settings-detail-error': !instance.protocolCompatible }">{{ instance.protocolCompatible ? t("instances.settings.protocolOk") : t("instances.settings.protocolMismatch") }}</span>
+                    <span v-else>{{ t("instances.settings.notReported") }}</span>
+                  </dd>
+                </div>
+                <div>
+                  <dt>{{ t("instances.settings.build") }}</dt>
+                  <dd>
+                    <span>{{ instanceBuildPackage || t("instances.settings.notReported") }}</span>
+                    <small v-if="instanceBuildId" class="instance-settings-detail-secondary">{{ t("instances.settings.buildId") }}: {{ instanceBuildId }}</small>
+                    <small v-if="instanceGitCommit" class="instance-settings-detail-secondary">{{ t("instances.settings.gitCommit") }}: {{ instanceGitCommit }}</small>
+                    <small v-if="instance.build?.imageRef" class="instance-settings-detail-secondary">{{ t("instances.settings.imageReference") }}: {{ instance.build.imageRef }}</small>
+                    <small v-if="instance.build?.builtAt" class="instance-settings-detail-secondary">{{ t("instances.settings.builtAt") }}: {{ instance.build.builtAt }}</small>
+                  </dd>
+                </div>
               </dl>
             </section>
 
@@ -628,7 +669,7 @@ import { runtimeDisplayName } from "../shared/runtimeDisplay";
 import { authorizeInstanceGitCredential, revokeInstanceGitCredential, useGitCredentialsQuery, useInstanceGitCredentialAssignmentsQuery } from "../../../api/queries";
 import { showControlPlaneToast } from "../useControlPlaneToasts";
 import { instanceModelEntityId, instanceModelIdMatches } from "./instanceSettingsState";
-import { instanceStatusBadgeLabel } from "../useInstanceStatus";
+import { instanceSourceLabel, instanceSourceLocation, instanceStatusBadgeLabel } from "../useInstanceStatus";
 import { remoteDesktopCapabilities, remoteDesktopVisibleForPlatform } from "../remoteDesktopCapability";
 import { getRemoteDesktopPermissions, getRemoteDesktopSettings, requestRemoteDesktopPermission as postRemoteDesktopPermission, updateRemoteDesktopSettings, type RemoteDesktopSettings } from "../../../api/remoteDesktop";
 import type { DesktopNativePermissionKind, DesktopNativePermissionStatus, DesktopNativePermissions } from "@task-handoff/protocol/remote-desktop";
@@ -713,6 +754,20 @@ const sectionLabelKeys: Record<InstanceSettingsSection, string> = {
   "th-mini-apps": "instances.settings.thMiniApps",
 };
 const activeSectionLabel = computed(() => t(sectionLabelKeys[section.value]));
+const instanceSourceText = computed(() => props.instance ? instanceSourceLabel(props.instance, t) : "");
+const instanceSourceLocationText = computed(() => props.instance ? instanceSourceLocation(props.instance, t) : "");
+const instanceRuntimeDetail = computed(() => props.instance?.runtime ? [props.instance.runtime.type, props.instance.runtimeId].filter(Boolean).join(" · ") : "");
+const instanceImageLabel = computed(() => props.instance?.image?.name || props.instance?.imageSelection?.imageId || t("instances.settings.none"));
+const instanceImageReference = computed(() => {
+  const image = props.instance?.image;
+  if (image && "requestedReference" in image) return image.requestedReference;
+  if (image && "reference" in image) return image.reference;
+  return props.instance?.imageSelection?.imageId || "";
+});
+const instanceProtocolVersion = computed(() => props.instance?.protocolVersion || props.instance?.build?.protocolVersion || "");
+const instanceBuildPackage = computed(() => props.instance?.build?.packageVersion || props.instance?.instanceVersion || "");
+const instanceBuildId = computed(() => props.instance?.build?.buildId || "");
+const instanceGitCommit = computed(() => props.instance?.build?.gitCommit || "");
 const instanceName = ref("");
 const fileAccessScopeEnabled = isFeatureEnabled("fileAccessScope");
 const fileAccessScopeMode = ref<"unrestricted" | "instance-directory">("unrestricted");
@@ -1924,6 +1979,18 @@ async function confirmAppOperation() {
   color: var(--text-strong);
   font-size: 13px;
   line-height: 1.5;
+}
+
+.instance-settings-detail-secondary {
+  display: block;
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 1.45;
+}
+
+.instance-settings-detail-error {
+  color: hsl(var(--destructive));
 }
 
 .instance-settings-grid code {

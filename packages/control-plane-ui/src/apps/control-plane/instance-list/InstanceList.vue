@@ -160,10 +160,7 @@
                   <span class="instance-row-main">
                     <span class="instance-row-title">
                       <span v-if="instance.runtime" class="instance-runtime-icon" role="img" :aria-label="instanceRuntimeLabel(instance)" :title="instanceRuntimeLabel(instance)">
-                        <Laptop v-if="instance.runtime.type === 'local'" :size="14" aria-hidden="true" />
-                        <Container v-else-if="instance.runtime.type === 'docker'" :size="14" aria-hidden="true" />
-                        <Terminal v-else-if="instance.runtime.type === 'wsl'" :size="14" aria-hidden="true" />
-                        <Boxes v-else :size="14" aria-hidden="true" />
+                        <InstanceRuntimeIcon :runtime-type="instance.runtime.type" />
                       </span>
                       <strong>{{ instanceDisplayName(instance) }}</strong>
                     </span>
@@ -226,7 +223,8 @@
 import { useInstanceHoverMention } from "../../../components/ai-session/hoverMention";
 import { computed, reactive, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
-import { Boxes, ChevronRight, Container, Copy, Laptop, LoaderCircle, MoreHorizontal, PanelLeftClose, PanelLeftOpen, Pencil, Plug, Plus, RefreshCw, Search, Server, Settings, Terminal, Unplug } from "@lucide/vue";
+import { ChevronRight, Copy, LoaderCircle, MoreHorizontal, PanelLeftClose, PanelLeftOpen, Pencil, Plug, Plus, RefreshCw, Search, Server, Settings, Unplug } from "@lucide/vue";
+import InstanceRuntimeIcon from "../../../components/InstanceRuntimeIcon.vue";
 import type { InstanceBoardItem, Node, NodeFleetResourceState } from "../../../api/types";
 import type { ConfigSyncDirection } from "@task-handoff/protocol/config-sync";
 import { Button } from "../../../components/ui/button";
@@ -319,7 +317,10 @@ function instanceRuntimeLabel(instance: InstanceBoardItem) {
   if (instance.runtime?.type === "docker") {
     return t("instances.list.dockerRuntime");
   }
-  return t("instances.list.kubernetesRuntime");
+  if (instance.runtime?.type === "kubernetes") {
+    return t("instances.list.kubernetesRuntime");
+  }
+  return instance.runtime?.type === "wsl" ? t("instances.runtimeNames.wsl") : instance.runtime?.name;
 }
 
 /**

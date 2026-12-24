@@ -101,7 +101,7 @@ test("Automation Agent tools adapt the caller Story to the authoritative schedul
     assert.equal("storyId" in list.json().data.automations[0], false);
     assert.deepEqual(list.json().data.pagination, { totalItems: 1 });
 
-    const create = await invoke("story_create_automation", {
+    const create = await invoke("story_set_automation", {
       actionId: "action_1",
       schedule: { scheduleKind: "interval", intervalMs: 60_000 },
       enabled: true,
@@ -109,7 +109,7 @@ test("Automation Agent tools adapt the caller Story to the authoritative schedul
     });
     assert.equal(create.statusCode, 200, create.body);
 
-    const update = await invoke("story_update_automation", {
+    const update = await invoke("story_set_automation", {
       automationId: "automation_1",
       expectedUpdatedAt: updatedAt,
       enabled: false,
@@ -140,9 +140,30 @@ test("Automation Agent tools adapt the caller Story to the authoritative schedul
     assert.deepEqual(calls.find((call) => call.method === "manualRun")?.args, ["automation_1", { clientRequestId: "request_1" }]);
     assert.deepEqual(calls.find((call) => call.method === "delete")?.args, ["automation_1", updatedAt]);
     assert.deepEqual(enabled, [
-      "story_list_actions", "story_list_automations", "story_create_automation", "story_update_automation",
+      "story_list_actions", "story_list_automations", "story_set_automation", "story_set_automation",
       "story_run_automation", "story_list_automation_runs", "story_delete_automation",
     ]);
+  } finally {
+    await app.close();
+  }
+});
+
+test("a partial edit identity never creates or updates an Automation", async () => {
+  const { app, calls, invoke } = fixture();
+  try {
+    const create = { actionId: automation.actionId, schedule: automation.schedule };
+    for (const input of [
+      { ...create, automationId: automation.id },
+      { ...create, expectedUpdatedAt: updatedAt },
+      { automationId: automation.id, expectedUpdatedAt: updatedAt },
+    ]) {
+      const response = await invoke("story_set_automation", input);
+      assert.notEqual(response.statusCode, 200);
+    }
+    assert.deepEqual(calls, []);
+    const created = await invoke("story_set_automation", create);
+    assert.equal(created.statusCode, 200, created.body);
+    assert.deepEqual(calls[0].args, [{ ...create, storyId: "story_1", enabled: true, policy: { maxConcurrentRuns: 1, whenBusy: "skip" } }]);
   } finally {
     await app.close();
   }
@@ -174,12 +195,14 @@ test("Automation Agent tools reject an Automation from another Story", async () 
       scheduler: { status: async () => foreign } as never,
       toolPolicy: { assertEnabled: async () => undefined } as never,
     });
-    const response = await app.inject({
-      method: "POST",
-      url: "/api/node-agent/instances/instance_1/ai-sessions/caller_1/story-agent-tools/story_delete_automation",
-      payload: { input: { automationId: "automation_1", expectedUpdatedAt: updatedAt } },
-    });
-    assert.equal(response.statusCode, 409, response.body);
+    for (const tool of ["story_set_automation", "story_delete_automation"]) {
+      const response = await app.inject({
+        method: "POST",
+        url: `/api/node-agent/instances/instance_1/ai-sessions/caller_1/story-agent-tools/${tool}`,
+        payload: { input: { automationId: "automation_1", expectedUpdatedAt: updatedAt, ...(tool === "story_set_automation" ? { enabled: false } : {}) } },
+      });
+      assert.equal(response.statusCode, 409, response.body);
+    }
   } finally {
     await app.close();
   }

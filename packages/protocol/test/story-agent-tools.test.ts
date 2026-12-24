@@ -9,7 +9,7 @@ import {
   sanitizeStoryAgentToolPolicySettings,
   storyAgentPagination,
   StoryAgentActionListResultSchema,
-  StoryAgentAutomationCreateInputSchema,
+  StoryAgentAutomationSetInputSchema,
   StoryAgentAutomationStatusSchema,
   StoryAgentAiSessionGetResultSchema,
   StoryAgentAiSessionTurnResultSchema,
@@ -87,7 +87,7 @@ test("Story Agent Tool categories resolve deterministically and archive removes 
   assert.deepEqual(resolveStoryAgentToolNames(policy), [
     "story_list_content", "story_get_content", "story_set_content", "story_delete_content",
     "story_list_actions", "story_run_action",
-    "story_list_automations", "story_create_automation", "story_update_automation",
+    "story_list_automations", "story_set_automation",
     "story_delete_automation", "story_run_automation", "story_list_automation_runs",
   ]);
   assert.deepEqual(resolveStoryAgentToolNames(policy, { archived: true }), [
@@ -98,7 +98,7 @@ test("Story Agent Tool categories resolve deterministically and archive removes 
   assert.deepEqual(resolveStoryAgentToolNames({ ...policy, decisions: true }), [
     "story_list_content", "story_get_content", "story_set_content", "story_delete_content",
     "story_list_actions", "story_run_action",
-    "story_list_automations", "story_create_automation", "story_update_automation",
+    "story_list_automations", "story_set_automation",
     "story_delete_automation", "story_run_automation", "story_list_automation_runs",
     "story_request_decision",
   ]);
@@ -121,14 +121,24 @@ test("Story Agent Tool resolution ignores unknown tool names", () => {
 });
 
 test("Automation tool creation only accepts an existing action reference", () => {
-  assert.equal(StoryAgentAutomationCreateInputSchema.safeParse({
+  assert.equal(StoryAgentAutomationSetInputSchema.safeParse({
     actionId: "action_1",
     schedule: { scheduleKind: "interval", intervalMs: 60_000 },
   }).success, true);
-  assert.equal(StoryAgentAutomationCreateInputSchema.safeParse({
+  assert.equal(StoryAgentAutomationSetInputSchema.safeParse({
     action: { id: "action_1", title: "Action", promptTemplate: "Run" },
     schedule: { scheduleKind: "interval", intervalMs: 60_000 },
   }).success, false);
+});
+
+test("Automation edits require a version and a change, and never inherit create defaults", () => {
+  const version = { automationId: "automation_1", expectedUpdatedAt: "2026-09-19T00:00:00.000Z" };
+  const create = { actionId: "action_1", schedule: { scheduleKind: "interval", intervalMs: 60_000 } };
+  for (const invalid of [version, { ...create, automationId: version.automationId }, { ...create, expectedUpdatedAt: version.expectedUpdatedAt }, { enabled: false }]) {
+    assert.equal(StoryAgentAutomationSetInputSchema.safeParse(invalid).success, false);
+  }
+  const pause = { ...version, enabled: false };
+  assert.deepEqual(StoryAgentAutomationSetInputSchema.parse(pause), pause);
 });
 
 test("Story Agent output schemas expose only bounded domain projections", () => {

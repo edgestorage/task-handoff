@@ -130,11 +130,14 @@ async function main() {
     .option("--static-dir <path>", "Control plane Web UI static directory")
     .option("--auth-mode <mode>", "Control plane auth mode: disabled or password", parseAuthMode, process.env.TASK_HANDOFF_CONTROL_PLANE_AUTH_MODE || "password")
     .action(async (options) => {
+      const installationPath = path.resolve(__dirname, "..", "build", "installation.json");
       await runControlPlaneServer({
         host: options.host,
         port: options.port,
         dataDir: options.dataDir,
         staticDir: options.staticDir,
+        defaultKubernetesInstallationPath: process.env.TASK_HANDOFF_DESKTOP_BUNDLED_RUNTIME === "1" && fs.existsSync(installationPath)
+          ? installationPath : undefined,
         auth: { mode: options.authMode },
       });
     });

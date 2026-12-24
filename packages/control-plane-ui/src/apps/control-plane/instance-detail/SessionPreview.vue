@@ -27,6 +27,7 @@
             <span>{{ t("sessions.tabs.status") }}</span>
           </button>
           <span v-if="!compactSessionToolbar && tabGroup.statusTab && ((tabGroup.aiTab && !compactShell) || tabGroup.appTabs.length)" class="session-tab-divider" aria-hidden="true" />
+          <slot v-if="tabGroup.aiTab && !compactShell" name="before-ai-tab" />
           <button
             v-if="tabGroup.aiTab && !compactShell"
             type="button"
@@ -288,7 +289,7 @@
           session-kind="app-session"
           @open-workspace="$emit('openRepositoryWorkspace', $event)"
         />
-        <button v-if="!standalone" type="button" class="preview-expand-button" :aria-label="previewExpanded ? t('sessions.tabs.restore') : t('sessions.tabs.expand')" :title="previewExpanded ? t('sessions.tabs.restoreShort') : t('sessions.tabs.expandShort')" @click="$emit('update:previewExpanded', !previewExpanded)">
+        <button v-if="compactShell && !standalone" type="button" class="preview-expand-button" :aria-label="previewExpanded ? t('sessions.tabs.restore') : t('sessions.tabs.expand')" :title="previewExpanded ? t('sessions.tabs.restoreShort') : t('sessions.tabs.expandShort')" @click="$emit('update:previewExpanded', !previewExpanded)">
           <Minimize2 v-if="previewExpanded" :size="15" />
           <Maximize2 v-else :size="15" />
         </button>

@@ -47,7 +47,7 @@ import {
   StoryAgentAutomationRunSchema,
   StoryAgentAutomationRunsInputSchema,
   StoryAgentAutomationStatusSchema,
-  StoryAgentAutomationUpdateInputSchema,
+  StoryAgentAutomationSetInputSchema,
   StoryAgentAiSessionGetInputSchema,
   StoryAgentAiSessionGetResultSchema,
   StoryAgentAiSessionListInputSchema,
@@ -692,7 +692,7 @@ export function registerNodeStoryRoutes(app: FastifyInstance, state: NodeAgentSt
         }),
       };
     }
-    if (tool === "th_mini_app_read" || tool === "th_mini_app_invoke") {
+    if (tool === "th_mini_app_call") {
       const input = ThMiniAppAgentCallInputSchema.parse(body.input ?? {});
       return {
         data: ThMiniAppToolCallResultSchema.parse(await options.thMiniApps.invokeAgentTool(
@@ -701,7 +701,6 @@ export function registerNodeStoryRoutes(app: FastifyInstance, state: NodeAgentSt
           input.appId,
           input.name,
           input.arguments,
-          tool === "th_mini_app_read" ? "read" : "invoke",
           request.signal,
         )),
       };
@@ -799,14 +798,14 @@ export function registerNodeStoryRoutes(app: FastifyInstance, state: NodeAgentSt
         pagination: storyAgentPagination(statuses.length, page, pageSize),
       }) };
     }
-    if (tool === "story_create_automation") {
+    if (tool === "story_set_automation") {
       if (!options.scheduler) throw Object.assign(new Error("Story Automation scheduler is unavailable."), { code: "STORY_AUTOMATION_UNAVAILABLE", statusCode: 503 });
-      const automation = StoryAgentAutomationCreateInputSchema.parse(input);
-      return { data: STORY_AGENT_TOOL_SCHEMAS[tool].output.parse(projectAgentAutomationStatus(await options.scheduler.create({ storyId: story.id, ...automation }))) };
-    }
-    if (tool === "story_update_automation") {
-      if (!options.scheduler) throw Object.assign(new Error("Story Automation scheduler is unavailable."), { code: "STORY_AUTOMATION_UNAVAILABLE", statusCode: 503 });
-      const { automationId, expectedUpdatedAt, ...patch } = StoryAgentAutomationUpdateInputSchema.parse(input);
+      const { automationId, expectedUpdatedAt, ...patch } = StoryAgentAutomationSetInputSchema.parse(input);
+      if (automationId === undefined) {
+        const automation = StoryAgentAutomationCreateInputSchema.parse(patch);
+        const created = await options.scheduler.create({ storyId: story.id, ...automation });
+        return { data: STORY_AGENT_TOOL_SCHEMAS[tool].output.parse(projectAgentAutomationStatus(created)) };
+      }
       const current = await options.scheduler.status(automationId);
       if (current.automation.storyId !== story.id) throw automationScopeError();
       return { data: STORY_AGENT_TOOL_SCHEMAS[tool].output.parse(projectAgentAutomationStatus(await options.scheduler.update(automationId, patch, expectedUpdatedAt))) };

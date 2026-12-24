@@ -6,6 +6,59 @@ import {
   remoteDesktopErrorFields,
 } from "../src/apps/control-plane/instance-detail/remoteDesktopDiagnostics.ts";
 
+function inputContext() {
+  return {
+    instanceId: "inst_1", viewerSessionId: "rdv_1", sessionRevision: 7, controlRevision: 2,
+    phase: "active", inputEpoch: 0, fallback: "idle", signalingReady: true, controller: true, hasController: true,
+    inputRequested: true, inputEnabled: false, inputPending: false, documentFocused: true,
+    surfaceFocused: false, surfacePaused: false, streamReady: true, controlOpen: true, visibilityPending: false,
+  };
+}
+
+test("input reports preserve the pause and distinct blockers per viewer without forwarding payloads", () => {
+  const context = inputContext();
+  const reports = [];
+  const diagnostics = createRemoteDesktopDiagnostics({
+    enabled: () => true, context: () => context, sink: () => {},
+    reportInput: async (...args) => { reports.push(args); },
+  });
+  diagnostics.record("wire.send");
+  diagnostics.record("input.paused.visible", { recentFrames: "private", text: "private", stack: "private" });
+  diagnostics.record("input.resume.blocked", { reason: "surface-unfocused" });
+  diagnostics.record("input.resume.blocked", { reason: "surface-unfocused" });
+  context.surfaceFocused = true;
+  diagnostics.record("input.resume.begin");
+  context.viewerSessionId = "rdv_2";
+  diagnostics.record("input.resume.blocked", { reason: "visibility-pending" });
+  diagnostics.flush();
+  assert.deepEqual(reports.map(([instance, viewer, entries]) => [instance, viewer, entries.map(entry => entry.event)]), [
+    ["inst_1", "rdv_1", ["input.paused.visible", "input.resume.blocked", "input.resume.begin"]],
+    ["inst_1", "rdv_2", ["input.resume.blocked"]],
+  ]);
+  assert.equal(reports[0][2][1].reason, "surface-unfocused");
+  assert.equal(reports[0][2][2].surfaceFocused, true);
+  assert.doesNotMatch(JSON.stringify(reports), /private/);
+});
+
+test("input reports are bounded, tolerate old servers and honor disabling before flush", () => {
+  let enabled = true;
+  const reports = [];
+  const diagnostics = createRemoteDesktopDiagnostics({
+    enabled: () => enabled, context: inputContext, sink: () => {},
+    reportInput: async (_instance, _viewer, entries) => { reports.push(entries); throw new Error("404"); },
+  });
+  for (let attempt = 1; attempt <= 20; attempt++) diagnostics.record("input.resume.retry", { attempt });
+  diagnostics.flush();
+  assert.equal(reports[0].length, 16);
+  assert.equal(reports[0][0].attempt, 5);
+  diagnostics.record("input.resumed");
+  enabled = false;
+  diagnostics.flush();
+  diagnostics.record("input.suspended");
+  diagnostics.flush();
+  assert.equal(reports.length, 1);
+});
+
 test("remote desktop diagnostics stay behind the global diagnostic setting", () => {
   const entries = [];
   let enabled = false;

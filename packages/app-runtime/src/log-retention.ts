@@ -6,6 +6,7 @@ import { readFileTail } from "@task-handoff/core/storage/open-log-retention";
 
 export const DEFAULT_LOG_MAX_BYTES = 10 * 1024 * 1024;
 export const DEFAULT_LOG_BACKUP_COUNT = 2;
+export const DESKTOP_LOG_DIRECTORY = "app-sessions/remote-desktop";
 // Reserve 60 MiB for the node-agent's stdout/stderr generations and keep the
 // complete Local Runtime log tree below the 256 MiB instance budget.
 export const DEFAULT_APP_SESSION_LOG_BUDGET_BYTES = 192 * 1024 * 1024;

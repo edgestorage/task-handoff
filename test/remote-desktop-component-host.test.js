@@ -13,6 +13,44 @@ const fixture = require("../remote-desktop-rs/crates/desktop-streaming/fixtures/
 const steps = require("../remote-desktop-rs/crates/desktop-streaming/fixtures/adapter-contract.json");
 const componentBinary = path.resolve(`remote-desktop-rs/target/debug/task-handoff-desktop-streaming${process.platform === "win32" ? ".exe" : ""}`);
 
+function desktopLogs(context) {
+  const root = fs.mkdtempSync(path.join(require("node:os").tmpdir(), "desktop-host-log-"));
+  const previous = process.env.TASK_HANDOFF_LOG_DIR;
+  process.env.TASK_HANDOFF_LOG_DIR = root;
+  context.after(() => {
+    if (previous === undefined) delete process.env.TASK_HANDOFF_LOG_DIR;
+    else process.env.TASK_HANDOFF_LOG_DIR = previous;
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+  const file = path.join(root, "app-sessions", "remote-desktop", "remote-desktop.log");
+  return { root, read: () => fs.readFileSync(file, "utf8").trim().split("\n").map(line => JSON.parse(line)) };
+}
+
+test("desktop component records abnormal exit and final unterminated stderr", { skip: process.platform === "win32" }, async (context) => {
+  const logs = desktopLogs(context);
+  const binary = path.join(logs.root, "fail.js");
+  fs.writeFileSync(binary, `#!${process.execPath}\nrequire('node:fs').writeSync(2, 'failure details');process.exit(process.env.TASK_HANDOFF_LOG_DIR ? 99 : 42);`, { mode: 0o755 });
+  await assert.rejects(DesktopComponentHost.spawn(binary, "control"), /COMPONENT_START_FAILED/);
+  const records = logs.read();
+  assert.equal(records[0].event, "spawn");
+  assert.ok(records.every(row => row.time > 0 && row.hostPid === process.pid && row.pid === records[0].pid));
+  assert.equal(records.find(row => row.event === "stderr").data.message, "failure details");
+  assert.deepEqual(records.find(row => row.event === "exit").data, { code: 42, signal: null, forced: false });
+});
+
+test("desktop component uses the instance log default and tolerates an unavailable log directory", async (context) => {
+  const { root } = desktopLogs(context);
+  delete process.env.TASK_HANDOFF_LOG_DIR;
+  const host = await DesktopComponentHost.spawn(componentBinary, "control", root);
+  await host.close();
+  const file = path.join(root, "logs", "app-sessions", "remote-desktop", "remote-desktop.log");
+  assert.match(fs.readFileSync(file, "utf8"), /"event":"exit"/);
+  process.env.TASK_HANDOFF_LOG_DIR = file;
+  const second = await DesktopComponentHost.spawn(componentBinary, "control", root);
+  try { assert.equal((await second.request("shutdown", { type: "shutdown" })).type, "stopped"); }
+  finally { await second.close(); }
+});
+
 function fakeHandshakeBinary(directory, protocolVersion, nonce) {
   const binary = path.join(directory, `fake-component-${protocolVersion}-${nonce || "echo"}.js`);
   const responseNonce = nonce === undefined ? "hello.nonce" : JSON.stringify(nonce);
@@ -50,7 +88,8 @@ test("private IPC consumes shared framing, fragmented/coalesced packets, and rej
   const invalid = Buffer.alloc(4); invalid.writeUInt32BE(MAX_DESKTOP_IPC_FRAME+1);
   assert.throws(() => reader.push(invalid, () => {}), /IPC_LIMIT/);
 });
-test("production Node host consumes shared session contract and restart invalidates references", { timeout:30000 }, async () => {
+test("production Node host consumes shared session contract and restart invalidates references", { timeout:30000 }, async (context) => {
+  const logs = desktopLogs(context);
   const binary = componentBinary;
   const host = await DesktopComponentHost.spawn(binary,"control");
   const events = []; host.on("session", (event) => events.push(event));
@@ -72,6 +111,15 @@ test("production Node host consumes shared session contract and restart invalida
     await host.request("shutdown",{type:"shutdown"});
   } finally { await host.close(); }
   assert.equal(host.closed,true);
+  const records = logs.read();
+  assert.equal(records.find(row => row.event === "ready").data.bootId, host.bootId);
+  assert.deepEqual(records.filter(row => row.event === "session").map(row => row.data.revision), events.map(event => event.snapshot.sessionRevision));
+  for (const field of ["controlRevision", "isController", "hasController", "mediaPaused"]) {
+    assert.deepEqual(records.filter(row => row.event === "session").map(row => row.data[field]), events.map(event => event.snapshot[field]));
+  }
+  assert.ok(records.some(row => row.event === "session" && row.data.viewerSessionId === session));
+  assert.ok(!JSON.stringify(records).includes(token));
+  assert.doesNotMatch(JSON.stringify(records), /attachToken|fallbackToken|captureSelection|adapter-actor|adapter-device/);
   await assert.rejects(host.request("late",{type:"shutdown"}), /COMPONENT_UNAVAILABLE/);
   const second = await DesktopComponentHost.spawn(binary,"control");
   try {

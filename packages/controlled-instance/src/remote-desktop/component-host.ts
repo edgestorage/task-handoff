@@ -9,6 +9,7 @@ import os from "node:os";
 import path from "node:path";
 import { z } from "zod";
 import { RemoteDesktopCapabilitiesSchema } from "@task-handoff/protocol/remote-desktop";
+import { DesktopComponentLog } from "./component-log";
 
 export const DESKTOP_IPC_VERSION = "2026-11-11";
 export const MAX_DESKTOP_IPC_FRAME = 1024 * 1024;
@@ -86,6 +87,12 @@ export class DesktopComponentHost extends EventEmitter {
   private welcome?: z.infer<typeof Welcome>;
   private exit?: Promise<void>;
   private exitDrainTimer?: ReturnType<typeof setTimeout>;
+  private readonly log: DesktopComponentLog;
+  private forced = false;
+  constructor(stateDir?: string) {
+    super();
+    this.log = new DesktopComponentLog(process.env.TASK_HANDOFF_LOG_DIR?.trim() || (stateDir && path.join(stateDir, "logs")));
+  }
   get bootId() { return this.welcome?.bootId; }
   get capability() { return this.welcome?.capability; }
   get fallbackEndpoint() {
@@ -102,9 +109,10 @@ export class DesktopComponentHost extends EventEmitter {
 
   static async spawn(binary: string, mode: "local" | "virtual" | "control", stateDir?: string) {
     if (!path.isAbsolute(binary)) throw new Error("REMOTE_DESKTOP_PACKAGE_INVALID");
-    const host = new DesktopComponentHost();
+    const host = new DesktopComponentHost(stateDir);
     try { await host.start(binary, mode, stateDir); return host; }
     catch (error) {
+      host.log.record("start_failed", { code: error instanceof Error && error.message.startsWith("REMOTE_DESKTOP_") ? error.message : "REMOTE_DESKTOP_COMPONENT_START_FAILED" });
       await host.close();
       if (error instanceof Error && (error.message === "REMOTE_DESKTOP_PROTOCOL_MISMATCH" || error.message === "REMOTE_DESKTOP_IPC_AUTH_FAILED")) throw error;
       throw new Error("REMOTE_DESKTOP_COMPONENT_START_FAILED");
@@ -142,17 +150,19 @@ export class DesktopComponentHost extends EventEmitter {
             } else if (!this.welcome) {
               const welcome = Welcome.parse(value);
               if (welcome.protocolVersion !== DESKTOP_IPC_VERSION) throw new Error("REMOTE_DESKTOP_PROTOCOL_MISMATCH");
-              this.welcome = welcome; this.server?.close(); settle();
+              this.welcome = welcome; this.server?.close();
+              this.log.record("ready", { bootId: welcome.bootId });
+              settle();
             } else { this.receive(value); }
           }); } catch (cause) {
             const error = cause instanceof Error && (cause.message === "REMOTE_DESKTOP_PROTOCOL_MISMATCH" || cause.message === "REMOTE_DESKTOP_IPC_AUTH_FAILED")
               ? cause
               : new Error("REMOTE_DESKTOP_IPC_INVALID");
-            settle(error); void this.close();
+            settle(error); void this.close("invalid");
           }
         });
-        socket.on("error", () => { settle(new Error("REMOTE_DESKTOP_IPC_CLOSED")); void this.close(); });
-        socket.on("close", () => { settle(new Error("REMOTE_DESKTOP_IPC_CLOSED")); void this.close(); });
+        socket.on("error", () => { settle(new Error("REMOTE_DESKTOP_IPC_CLOSED")); void this.close("closed"); });
+        socket.on("close", () => { settle(new Error("REMOTE_DESKTOP_IPC_CLOSED")); void this.close("closed"); });
       });
       this.server.on("error", () => settle(new Error("REMOTE_DESKTOP_IPC_CLOSED")));
       this.server.listen(endpoint, () => {
@@ -160,20 +170,25 @@ export class DesktopComponentHost extends EventEmitter {
         const args = mode === "control"
           ? ["--ipc", endpoint]
           : [mode === "local" ? "--native" : "--virtual", "--ipc", endpoint, "--system-cursor"];
-        const env = stateDir
-          ? { ...process.env, TASK_HANDOFF_DESKTOP_STATE_DIR: stateDir }
-          : process.env;
+        const env = { ...process.env };
+        if (stateDir) env.TASK_HANDOFF_DESKTOP_STATE_DIR = stateDir;
+        if (this.log.enabled) delete env.TASK_HANDOFF_LOG_DIR;
         this.child = spawn(binary, args, { stdio: ["pipe", "pipe", "pipe"], env });
-        this.child.stdout.resume(); this.child.stderr.resume();
-        this.child.stdin.on("error", () => { settle(new Error("REMOTE_DESKTOP_IPC_CLOSED")); void this.close(); });
+        this.child.stdout.resume();
+        this.log.attach(this.child.pid, this.child.stderr);
+        this.child.stdin.on("error", () => { settle(new Error("REMOTE_DESKTOP_IPC_CLOSED")); void this.close("closed"); });
         this.exit = new Promise<void>((resolveExit) => {
-          this.child!.once("exit", () => {
+          this.child!.once("exit", (code, signal) => {
+            this.log.record("exit", { code, signal, forced: this.forced });
             resolveExit(); settle(new Error("REMOTE_DESKTOP_COMPONENT_EXITED"));
             // Drain final IPC bytes before socket EOF; process exit may arrive
             // first. Bound cleanup if an invalid child keeps that stream open.
             if(!this.ended)this.exitDrainTimer=setTimeout(()=>{void this.close();},DEADLINE);
           });
-          this.child!.once("error", () => { resolveExit(); settle(new Error("REMOTE_DESKTOP_COMPONENT_EXITED")); void this.close(); });
+          this.child!.once("error", (error: NodeJS.ErrnoException) => {
+            this.log.record("spawn_failed", { code: error.code });
+            resolveExit(); settle(new Error("REMOTE_DESKTOP_COMPONENT_EXITED")); void this.close("closed");
+          });
         });
         this.child.stdin.write(desktopIpcFrame(hello));
       });
@@ -189,21 +204,37 @@ export class DesktopComponentHost extends EventEmitter {
     if (this.pending || this.ended || !this.welcome) return;
     const call = this.queue.shift(); if (!call) return;
     this.pending = call;
-    this.timer = setTimeout(() => { void this.close(); }, COMMAND_DEADLINE.has(call.command.type) ? LONG_COMMAND_DEADLINE : DEADLINE);
+    this.timer = setTimeout(() => { void this.close("timeout"); }, COMMAND_DEADLINE.has(call.command.type) ? LONG_COMMAND_DEADLINE : DEADLINE);
     this.socket!.write(desktopIpcFrame({ ...call.command, requestId: call.id, bootId: this.welcome.bootId }));
   }
   private receive(value: unknown) {
     const packet = z.object({ kind: z.string(), payload: z.record(z.string(), z.unknown()) }).parse(value);
     if (packet.payload.bootId !== this.welcome!.bootId) throw new Error("REMOTE_DESKTOP_IPC_INVALID");
-    if (packet.kind === "event") { this.emit("session", Event.parse(packet.payload)); return; }
+    if (packet.kind === "event") {
+      const event = Event.parse(packet.payload);
+      const { viewerSessionId, sessionRevision, phase, transport, inputEpoch, reason, controlRevision, isController, hasController, mediaPaused } = event.snapshot;
+      this.log.record("session", {
+        viewerSessionId, revision: sessionRevision, phase,
+        transport: typeof transport === "string" ? transport : undefined,
+        inputEpoch: typeof inputEpoch === "number" ? inputEpoch : null,
+        reason: typeof reason === "string" ? reason : null,
+        controlRevision: typeof controlRevision === "number" ? controlRevision : undefined,
+        isController: typeof isController === "boolean" ? isController : undefined,
+        hasController: typeof hasController === "boolean" ? hasController : undefined,
+        mediaPaused: typeof mediaPaused === "boolean" ? mediaPaused : undefined,
+      });
+      this.emit("session", event);
+      return;
+    }
     if (packet.kind !== "response" || !this.pending || packet.payload.requestId !== this.pending.id || typeof packet.payload.type !== "string") throw new Error("REMOTE_DESKTOP_IPC_INVALID");
     clearTimeout(this.timer);
     const call = this.pending; this.pending = undefined;
     call.resolve(packet.payload as ComponentReply); this.flush();
   }
   private closing?: Promise<void>;
-  close(): Promise<void> {
+  close(reason: "closed" | "timeout" | "invalid" | null = null): Promise<void> {
     if (this.closing) return this.closing;
+    this.log.record("close", { reason });
     this.ended = true; clearTimeout(this.timer); clearTimeout(this.exitDrainTimer);
     const error = new Error("REMOTE_DESKTOP_COMPONENT_UNAVAILABLE");
     this.pending?.reject(error); this.pending = undefined;
@@ -214,9 +245,10 @@ export class DesktopComponentHost extends EventEmitter {
         let timer: ReturnType<typeof setTimeout> | undefined;
         await Promise.race([this.exit, new Promise<void>((resolve) => { timer = setTimeout(resolve, DEADLINE); })]);
         clearTimeout(timer);
-        if (this.child.exitCode === null && this.child.signalCode === null) this.child.kill("SIGKILL");
+        if (this.child.exitCode === null && this.child.signalCode === null) this.forced = this.child.kill("SIGKILL");
         await this.exit;
       }
+      await this.log.finish();
       if (this.directory) fs.rmSync(this.directory, { force: true, recursive: true });
       this.emit("closed");
     })();

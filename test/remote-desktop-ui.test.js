@@ -338,7 +338,9 @@ test('remote desktop preserves the reactive input intent across focus loss', () 
   assert.match(viewer, /const inputRequested = ref\(true\)/);
   assert.match(viewer, /let inputResumeGeneration = 0/);
   assert.match(viewer, /function resumeWanted\(\)/);
-  assert.match(viewer, /if \((?:props\.preview \|\| )?!inputRequested\.value \|\| surfacePaused\(\) \|\| visibilityResumePending[\s\S]*?return/);
+  assert.match(viewer, /if \(!inputRequested\.value\) return inputBlocked\("not-requested"\)/);
+  assert.match(viewer, /if \(surfacePaused\(\)\) return inputBlocked\("hidden"\)/);
+  assert.match(viewer, /if \(!surfaceHoldsFocus\(\)\) return inputBlocked\(document\.hasFocus\(\) \? "surface-unfocused" : "window-unfocused"\)/);
   assert.match(viewer, /inputRequested\.value = false/);
   assert.match(viewer, /@focus="surfaceFocus"/);
   assert.match(viewer, /window\.addEventListener\("focus", windowFocus\)/);
@@ -351,7 +353,8 @@ test('remote desktop retries input resume after a lost acknowledgement or stale 
   assert.match(viewer, /REMOTE_DESKTOP_INPUT_RESUME_ACK_TIMEOUT_MS/);
   assert.match(viewer, /isRecoverableRemoteDesktopInputResumeError\(code\)/);
   assert.match(viewer, /inputResumeRetryTimer !== undefined/);
-  assert.match(viewer, /inputResumePending\n\s+\|\| inputResumeRetryTimer !== undefined/);
+  assert.match(viewer, /if \(inputResumePending\) return inputBlocked\("resume-pending"\)/);
+  assert.match(viewer, /if \(inputResumeRetryTimer !== undefined\) return inputBlocked\("retry-pending"\)/);
   assert.match(viewer, /scheduleInputResumeRetry\("ack-timeout"\)/);
   assert.match(viewer, /remoteDesktopInputResumeRetryDelayMs\(attempt\)/);
   assert.match(viewer, /inputResumeRetryTimer = setTimeout\(\(\) => \{[\s\S]*?resumeWanted\(\)/);
@@ -396,7 +399,7 @@ test('remote desktop waits for the foreground visibility snapshot before resumin
   assert.match(viewer, /visibilityResumeRevision = snapshot\.value\?\.sessionRevision/);
   assert.match(viewer, /visibilityResumePending = true/);
   assert.match(viewer, /visibilityResumePending\n\s*&& next\.phase === "active"\n\s*&& !next\.mediaPaused\n\s*&& \(visibilityResumeRevision === undefined \|\| next\.sessionRevision > visibilityResumeRevision\)[\s\S]*?resumeWanted\(\)/);
-  assert.match(viewer, /if \((?:props\.preview \|\| )?!inputRequested\.value \|\| surfacePaused\(\) \|\| visibilityResumePending[\s\S]*?return/);
+  assert.match(viewer, /function resumeWanted\(\)[\s\S]*?if \(visibilityResumePending\) return inputBlocked\("visibility-pending"\)[\s\S]*?void resume\(\)/);
 });
 
 test('remote desktop viewers share one transferable control lease', () => {

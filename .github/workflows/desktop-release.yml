@@ -1,9 +1,7 @@
 name: Desktop Release
 
 on:
-  push:
-    tags:
-      - "v*"
+  workflow_call:
   workflow_dispatch:
     inputs:
       version:
@@ -265,6 +263,7 @@ jobs:
     env:
       NODE_OPTIONS: --max-old-space-size=4096
       TASK_HANDOFF_CONTROLLED_INSTANCE_IMPLEMENTATION: ${{ needs.runtime-selection.outputs.implementation }}
+      TASK_HANDOFF_KUBERNETES_INSTALLATION_FILE: ${{ (inputs.release_tag != '' || startsWith(github.ref, 'refs/tags/v')) && 'release/kubernetes/installation.json' || '' }}
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
@@ -378,6 +377,24 @@ jobs:
           name: desktop-controlled-instance-runtime-${{ needs.controlled-instance-artifact.outputs.version }}
           path: release/runtime-artifacts
 
+      - uses: actions/download-artifact@v7
+        if: github.event_name == 'push'
+        with:
+          name: task-handoff-kubernetes-installation-${{ needs.controlled-instance-artifact.outputs.version }}
+          path: release/kubernetes
+
+      - name: Recover the exact published descriptor for a manual desktop release
+        if: github.event_name == 'workflow_dispatch' && env.TASK_HANDOFF_KUBERNETES_INSTALLATION_FILE != ''
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_VERSION: ${{ steps.version.outputs.value }}
+        run: |
+          set -euo pipefail
+          archive="task-handoff-control-plane-$RELEASE_VERSION.tgz"
+          gh release download "v$RELEASE_VERSION" --pattern "$archive" --dir release/kubernetes
+          tar -xOf "release/kubernetes/$archive" package/installation.json > "$TASK_HANDOFF_KUBERNETES_INSTALLATION_FILE"
+
       - run: pnpm desktop:prepare
         env:
           TASK_HANDOFF_VERSION: ${{ steps.version.outputs.value }}
@@ -450,6 +467,25 @@ jobs:
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: "false"
         run: pnpm exec electron-builder --${{ matrix.target }} ${{ matrix.arch_args }} --publish never --config.extraMetadata.version=${{ steps.version.outputs.value }} --config.publish.channel=${{ steps.version.outputs.channel }}
+
+      - name: Check the packaged desktop Helm installation endpoint
+        if: matrix.target == 'linux' && env.TASK_HANDOFF_KUBERNETES_INSTALLATION_FILE != ''
+        shell: bash
+        run: |
+          set -euo pipefail
+          app="$PWD/release/linux-unpacked"
+          executable="$app/$(node -p 'require("./package.json").name')"
+          archive="$app/resources/app.asar"
+          data_dir="$(mktemp -d)"
+          unset TASK_HANDOFF_KUBERNETES_INSTALLATION_PATH TASK_HANDOFF_KUBERNETES_INSTALLATION_FILE
+          HOME="$data_dir" ELECTRON_RUN_AS_NODE=1 TASK_HANDOFF_DESKTOP_BUNDLED_RUNTIME=1 \
+            "$executable" "$archive/bin/task-handoff.js" control-plane --host 127.0.0.1 --port 18081 \
+            --auth-mode disabled --data-dir "$data_dir" --static-dir "$archive/packages/control-plane-ui/dist" &
+          server=$!
+          trap 'kill "$server" 2>/dev/null || true; wait "$server" || true; rm -rf "$data_dir"' EXIT
+          curl --fail --silent --show-error --retry 15 --retry-delay 1 --retry-connrefused --max-time 10 \
+            http://127.0.0.1:18081/api/node-agent-kubernetes-installation \
+            | jq -e --slurpfile expected build/installation.json '.data != null and .data == $expected[0]'
 
       - name: Remove macOS signing temporaries
         if: always() && matrix.target == 'mac'
@@ -586,9 +622,6 @@ jobs:
           fi
           if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
             gh release upload "$RELEASE_TAG" release-artifacts/* --clobber
-            # The desktop release owns the user-facing update assets: a concurrent Runtime Package
-            # Release may have created the same tag as a draft, and a draft is invisible to the
-            # updater and anonymous downloads. Always land this release as published.
             if [[ "$RELEASE_TAG" == *-* ]]; then
               gh release edit "$RELEASE_TAG" --draft=false --prerelease --notes-file release-notes.md
             else

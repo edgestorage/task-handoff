@@ -20,7 +20,6 @@ import {
   TH_MINI_APP_AGENT_TOOL_SCHEMAS,
   ThMiniAppAgentToolNameSchema,
   isThMiniAppAgentToolName,
-  type ThMiniAppAgentToolName,
 } from "@task-handoff/protocol/th-mini-app-agent-tools";
 import {
   AGENT_INVOCATION_TOOL_DESCRIPTION,
@@ -47,11 +46,13 @@ import {
 import type { SessionTriggerAgentToolService } from "./session-trigger-agent-tools.ts";
 
 const TASK_HANDOFF_MCP_INSTRUCTIONS = [
-  "TaskHandoff exposes Story and controlled-instance tools. Use the tools available to this AI Session and respect any approval required by the tool.",
-  "For the Story assigned to this session, you can find, read, and manage indexed documents, list and run preset Actions, manage and run Automations, inspect other active root AI Sessions and their turns, and request human decisions.",
-  "Other tools can run authorized Agents, manage or use instance-owned TH Mini Apps, request access to the TaskHandoff embedded browser, and request or inspect this instance's Control Plane connections for thctl.",
-  "Use session triggers to wait for schedules, file changes, AI-session events, or script results without blocking the current turn. An active trigger listens in the background even after the current turn ends. Continue independent work in parallel, or end the turn if nothing else needs attention. When the trigger fires while this session is idle, its prompt starts a new turn in the same session without another message from the user. If you need a follow-up even when the session is busy, set policy.whenBusy to queue; the default skip drops busy events. Prefer event-driven sources; when an external system has no push channel, keep polling inside a script or file-change source instead of scheduling repeated agent turns. Busy means running or waiting. queue merges events into one pending follow-up on the trigger side until the session and user queue are idle. It never writes to the AI Session message queue. steer requires provider support to inject into an active turn and never falls back to queueing. The prompt is delivered as a user message; specify what to resume. Prompt templates may use {{trigger.sessionTriggerId}}, {{trigger.name}}, {{trigger.configHash}}, {{event.type}}, and {{event.summary}}; include {{event.summary}} when the trigger payload should inform the reply. Schedules use ISO times and wall-clock schedules require an explicit timezone. Use maxRuns and expiresAt for bounded work, and remove temporary rules when they are no longer needed. All operations act on the trusted current Session; never provide a Session or target id.",
+  "Use only the tools granted to this Session. The runtime supplies caller identity. Respect approval requests.",
+  "Story tools manage documents, inspect related Sessions and request human decisions. Run a preset Action once or schedule recurring runs with story_set_automation. Use agent_run for a delegated result.",
+  "Use set_session_trigger to resume this Session after an event or a wait of unknown duration. Prefer events over polling. Continue independent work or end the turn while waiting.",
+  "Use browser_cdp_access for the embedded browser and thctl_instance_connection for Control Plane access.",
 ].join("\n\n");
+
+const TH_MINI_APP_MCP_INSTRUCTIONS = "TH Mini Apps (小程序) are interactive apps on this TaskHandoff instance. No Story is required. Find an app with th_mini_app_list, inspect its tools and input schemas with th_mini_app_describe, then run a declared tool with th_mini_app_call. To show a Widget in this AI Session without running a tool, use th_mini_app_present. You can also dismiss Widgets, create or update apps from runtime project directories, and debug in Electron when available.";
 
 const InvocationSchema = z.object({
   provider: z.literal("opencode"),
@@ -74,6 +75,7 @@ const STORY_AGENT_READ_ONLY_TOOLS = new Set<StoryAgentToolName>([
 type StoryAgentToolBridgeOptions = {
   service: StoryAgentToolService;
   thMiniAppService: ThMiniAppAgentToolService;
+  thMiniAppDebugEnabled?: boolean;
   resolveSession(provider: "codex" | "opencode", providerSessionId: string): AiSessionStatus | undefined;
   endpoint: string;
   pluginPath?: string;
@@ -197,34 +199,67 @@ export class StoryAgentToolBridge {
       }
     });
 
-    app.route({
-      method: ["GET", "POST", "DELETE"],
-      url: "/api/internal/agent-tools/mcp",
-      config: { taskHandoffAuth: "public" },
+    const mcpOptions = {
+      config: { taskHandoffAuth: "public" as const },
       preHandler: authenticate,
       bodyLimit: 256 * 1024,
-      handler: async (request, reply) => {
-        const server = this.createMcpServer();
-        const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined });
-        reply.hijack();
-        try {
-          await server.connect(transport);
-          await transport.handleRequest(request.raw, reply.raw, request.body);
-        } catch (error) {
-          if (!reply.raw.headersSent) {
-            const details = errorDetails(error);
-            reply.raw.writeHead(details.statusCode, { "content-type": "application/json" });
-            reply.raw.end(JSON.stringify({ jsonrpc: "2.0", error: { code: -32603, message: details.message }, id: null }));
-          } else if (!reply.raw.writableEnded) {
-            reply.raw.end();
-          }
-        } finally {
-          await transport.close().catch(() => undefined);
-          await server.close().catch(() => undefined);
-        }
-        return reply;
-      },
+    };
+    app.route({
+      ...mcpOptions,
+      method: ["GET", "POST", "DELETE"],
+      url: "/api/internal/agent-tools/mcp",
+      handler: (request, reply) => this.handleMcpRequest(this.createMcpServer(), request, reply),
     });
+    app.route({
+      ...mcpOptions,
+      method: ["GET", "POST", "DELETE"],
+      url: "/api/internal/agent-tools/th-mini-app/mcp",
+      handler: (request, reply) => this.handleMcpRequest(this.createMiniAppMcpServer(), request, reply),
+    });
+  }
+
+  private async handleMcpRequest(server: McpServer, request: FastifyRequest, reply: FastifyReply) {
+    const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined });
+    reply.hijack();
+    try {
+      await server.connect(transport);
+      await transport.handleRequest(request.raw, reply.raw, request.body);
+    } catch (error) {
+      if (!reply.raw.headersSent) {
+        const details = errorDetails(error);
+        reply.raw.writeHead(details.statusCode, { "content-type": "application/json" });
+        reply.raw.end(JSON.stringify({ jsonrpc: "2.0", error: { code: -32603, message: details.message }, id: null }));
+      } else if (!reply.raw.writableEnded) {
+        reply.raw.end();
+      }
+    } finally {
+      await transport.close().catch(() => undefined);
+      await server.close().catch(() => undefined);
+    }
+    return reply;
+  }
+
+  private createMiniAppMcpServer() {
+    const server = new McpServer({ name: "th-mini-app", version: "1.0.0" }, {
+      instructions: TH_MINI_APP_MCP_INSTRUCTIONS,
+    });
+    for (const name of TH_MINI_APP_AGENT_TOOL_NAMES) {
+      if (name === "th_mini_app_debug_access" && !this.options.thMiniAppDebugEnabled) continue;
+      server.registerTool(name, {
+        description: TH_MINI_APP_AGENT_TOOL_DESCRIPTIONS[name],
+        inputSchema: TH_MINI_APP_AGENT_TOOL_SCHEMAS[name].input as z.ZodObject,
+        outputSchema: TH_MINI_APP_AGENT_TOOL_SCHEMAS[name].output as z.ZodObject,
+        ...(TH_MINI_APP_AGENT_READ_ONLY_TOOLS.has(name) ? { annotations: { readOnlyHint: true } } : {}),
+      }, async (args, extra) => {
+        const threadId = typeof extra._meta?.threadId === "string" ? extra._meta.threadId : undefined;
+        if (!threadId) throw Object.assign(new Error("Codex did not provide a thread identity for the TH Mini App tool call."), { code: "AI_SESSION_IDENTITY_REQUIRED", statusCode: 400 });
+        const session = this.options.resolveSession("codex", threadId);
+        if (!session) throw Object.assign(new Error("AI Session was not found for the TH Mini App tool call."), { code: "AI_SESSION_NOT_FOUND", statusCode: 404 });
+        const result = TH_MINI_APP_AGENT_TOOL_SCHEMAS[name].output.parse(await this.options.thMiniAppService.invoke(session, name, args, extra.signal));
+        return { content: [{ type: "text" as const, text: JSON.stringify(result) }], structuredContent: result };
+      });
+    }
+    return server;
   }
 
   private createMcpServer() {
@@ -249,21 +284,6 @@ export class StoryAgentToolBridge {
         outputSchema: STORY_AGENT_TOOL_SCHEMAS[name].output as z.ZodObject,
         ...(STORY_AGENT_READ_ONLY_TOOLS.has(name) ? { annotations: { readOnlyHint: true } } : {}),
       }, (args, extra) => invoke(name, args, extra));
-    }
-    for (const name of TH_MINI_APP_AGENT_TOOL_NAMES) {
-      server.registerTool(name, {
-        description: TH_MINI_APP_AGENT_TOOL_DESCRIPTIONS[name],
-        inputSchema: TH_MINI_APP_AGENT_TOOL_SCHEMAS[name].input as z.ZodObject,
-        outputSchema: TH_MINI_APP_AGENT_TOOL_SCHEMAS[name].output as z.ZodObject,
-        ...(TH_MINI_APP_AGENT_READ_ONLY_TOOLS.has(name) ? { annotations: { readOnlyHint: true } } : {}),
-      }, async (args, extra) => {
-        const threadId = typeof extra._meta?.threadId === "string" ? extra._meta.threadId : undefined;
-        if (!threadId) throw Object.assign(new Error("Codex did not provide a thread identity for the TH Mini App tool call."), { code: "AI_SESSION_IDENTITY_REQUIRED", statusCode: 400 });
-        const session = this.options.resolveSession("codex", threadId);
-        if (!session) throw Object.assign(new Error("AI Session was not found for the TH Mini App tool call."), { code: "AI_SESSION_NOT_FOUND", statusCode: 404 });
-        const result = TH_MINI_APP_AGENT_TOOL_SCHEMAS[name].output.parse(await this.options.thMiniAppService.invoke(session, name, args, extra.signal));
-        return { content: [{ type: "text" as const, text: JSON.stringify(result) }], structuredContent: result };
-      });
     }
     for (const name of BROWSER_AGENT_TOOL_NAMES) {
       server.registerTool(name, {

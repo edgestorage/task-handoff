@@ -111,9 +111,21 @@ test("streaming Markdown link context menu only captures anchor context menus", 
   assert.match(menu, /const classified = classifyMarkdownLink\(href, props\.repositoryContext\);[\s\S]*if \(classified\.kind === "unsupported"\) \{\s*return;\s*\}[\s\S]*target\.value = classified;/);
   assert.doesNotMatch(captureSource, /event\.(?:stopPropagation|preventDefault)\(\)/);
   assert.match(menu, /function handleLinkContextMenu\(event: MouseEvent\) \{\s*if \(!target\.value\) return;[\s\S]*event\.stopPropagation\(\);/);
-  assert.match(menu, /props\.runtimePathAccess !== "desktop-local" \|\| !canRevealDesktopLocalPath\(\)/);
-  assert.match(menu, /resolveRuntimeFilePath\(target\.path, props\.runtimeCwd\)/);
+  assert.match(menu, /<MarkdownFileOpenItems v-if="target.kind === 'file'"/);
   assert.doesNotMatch(message, /ContextMenuTrigger[\s\S]*@contextmenu="captureContextMenu"/);
+});
+
+test("reply and reasoning selections share the Markdown file actions and local access guard", () => {
+  const component = name => fs.readFileSync(new URL(`../src/components/ai-session/${name}.vue`, import.meta.url), "utf8");
+  const selection = component("AiSessionSelectionMenu");
+  const items = component("MarkdownFileOpenItems");
+  assert.match(result, /provide\(selectionFilesKey, computed\(\(\) => props\.fileLinks[\s\S]*emit\("openFile", href\)/);
+  assert.match(result, /<AiSessionSelectionMenu/);
+  assert.match(component("AiSessionActivityGroup"), /<AiSessionSelectionMenu/);
+  assert.match(selection, /selectedFileTarget\(text\.value\)/);
+  assert.match(selection, /v-if="files && target"[\s\S]*<MarkdownFileOpenItems/);
+  assert.match(items, /props\.runtimePathAccess !== "desktop-local" \|\| !canRevealDesktopLocalPath\(\)/);
+  assert.match(items, /resolveRuntimeFilePath\(props\.target\.path, props\.runtimeCwd\)/);
 });
 
 test("Story Markdown links open the embedded browser in the resource sidebar", () => {

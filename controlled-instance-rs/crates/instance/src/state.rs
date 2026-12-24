@@ -544,8 +544,10 @@ impl AppState {
         let repository_service = RepositoryService::from_env();
         let codex_client = CodexAppServerClient::new();
         let codex_client = if node_agent_client.enabled() {
-            codex_client
-                .with_story_agent_tool_bridge(&story_tools.mcp_endpoint(), story_tools.token())
+            codex_client.with_story_agent_tool_bridge(
+                story_tools.agent_tools_endpoint(),
+                story_tools.token(),
+            )
         } else {
             codex_client
         };

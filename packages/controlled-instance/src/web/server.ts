@@ -1283,6 +1283,7 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
   const storyAgentToolBridge = nodeAgentClient.enabled() ? new StoryAgentToolBridge({
     service: storyAgentTools,
     thMiniAppService: thMiniAppAgentTools,
+    thMiniAppDebugEnabled,
     resolveSession: (provider, providerSessionId) => aiSessions.getByProviderSessionId(provider, providerSessionId),
     endpoint: `${browserCdpHttpEndpoint}/api/internal/agent-tools`,
     pluginPath: fs.existsSync(bundledOpenCodeStoryPlugin) ? bundledOpenCodeStoryPlugin : undefined,

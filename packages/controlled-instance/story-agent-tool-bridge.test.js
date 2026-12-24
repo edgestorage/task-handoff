@@ -18,9 +18,12 @@ import { THCTL_INSTANCE_AGENT_TOOL_NAMES } from "@task-handoff/protocol/thctl-in
 import {
   SESSION_TRIGGER_AGENT_TOOL_DESCRIPTIONS,
   SESSION_TRIGGER_AGENT_TOOL_NAMES,
-  SESSION_TRIGGER_AGENT_TOOL_SCHEMAS,
 } from "@task-handoff/protocol/session-trigger-agent-tools";
-import { toJsonSchemaCompat } from "@modelcontextprotocol/sdk/server/zod-json-schema-compat.js";
+
+const rustTools = JSON.parse(readFileSync(
+  new URL("../../controlled-instance-rs/crates/instance/src/story_agent_tool_definitions.json", import.meta.url),
+  "utf8",
+));
 
 function collectSchemaDescriptions(value, path = [], descriptions = new Map()) {
   if (!value || typeof value !== "object") return descriptions;
@@ -29,11 +32,13 @@ function collectSchemaDescriptions(value, path = [], descriptions = new Map()) {
   return descriptions;
 }
 
-function testBridge(invocations) {
+function testBridge(invocations, thctlInstanceTools, thMiniAppDebugEnabled = true) {
   const removedTriggerIds = new Set();
   return new StoryAgentToolBridge({
     token: "bridge-token",
     endpoint: "http://127.0.0.1/unused",
+    thctlInstanceTools,
+    thMiniAppDebugEnabled,
     service: {
       invoke: async (session, tool, args) => {
         invocations.push({ session, tool, args });
@@ -48,6 +53,7 @@ function testBridge(invocations) {
     thMiniAppService: {
       invoke: async (session, tool, args) => {
         invocations.push({ session, tool, args });
+        if (tool === "th_mini_app_call") return { content: [{ type: "text", text: "done" }], structuredContent: { done: true }, isError: false };
         return { apps: [], pagination: { hasMore: false } };
       },
     },
@@ -66,18 +72,17 @@ function testBridge(invocations) {
       invoke: (session, tool, args, clientRequestId) => {
         invocations.push({ session, tool, args, clientRequestId });
         if (tool === "list_session_triggers") return { revision: 1, sessionId: session.id, triggers: [] };
-        const snapshot = { revision: 2, sessionId: session.id, triggers: [] };
         if (tool === "remove_session_trigger") {
           const absent = removedTriggerIds.has(args.sessionTriggerId);
           removedTriggerIds.add(args.sessionTriggerId);
-          return { removed: !absent, absent, sessionTriggerId: args.sessionTriggerId, snapshot };
+          return { removed: !absent, absent, sessionTriggerId: args.sessionTriggerId, revision: 3 };
         }
         return {
           created: true,
           updated: false,
           settled: false,
           sessionTriggerId: "stg_test",
-          snapshot,
+          revision: 2,
         };
       },
     },
@@ -127,12 +132,9 @@ test("provider runtime environments only expose the OpenCode plugin path to Open
   });
 });
 
-test("Codex MCP bridge uses trusted request metadata to resolve an existing AI Session", async () => {
-  const invocations = [];
-  const app = Fastify();
-  testBridge(invocations).register(app);
-  const transport = new StreamableHTTPClientTransport(
-    new URL("http://controlled-instance.test/api/internal/agent-tools/mcp"),
+function bridgeTransport(app, path = "/mcp") {
+  return new StreamableHTTPClientTransport(
+    new URL(`http://controlled-instance.test/api/internal/agent-tools${path}`),
     {
       requestInit: { headers: { authorization: "Bearer bridge-token" } },
       fetch: async (input, init) => {
@@ -149,16 +151,21 @@ test("Codex MCP bridge uses trusted request metadata to resolve an existing AI S
       },
     },
   );
+}
+
+test("Codex MCP bridge uses trusted request metadata to resolve an existing AI Session", async () => {
+  const invocations = [];
+  const app = Fastify();
+  testBridge(invocations).register(app);
   const client = new Client({ name: "story-bridge-test", version: "1.0.0" });
   try {
-    await client.connect(transport);
+    await client.connect(bridgeTransport(app));
     assert.equal(client.getInstructions(), readFileSync(new URL(
       "../../controlled-instance-rs/crates/instance/tests/fixtures/mcp-instructions.txt", import.meta.url,
     ), "utf8").trimEnd());
     const listed = await client.listTools();
     assert.deepEqual(listed.tools.map((tool) => tool.name).sort(), [
       ...STORY_AGENT_TOOL_NAMES,
-      ...TH_MINI_APP_AGENT_TOOL_NAMES,
       ...AGENT_INVOCATION_TOOL_NAMES,
       ...BROWSER_AGENT_TOOL_NAMES,
       ...SESSION_TRIGGER_AGENT_TOOL_NAMES,
@@ -176,9 +183,6 @@ test("Codex MCP bridge uses trusted request metadata to resolve an existing AI S
       "story_list_automation_runs",
       "story_list_automations",
       "story_list_content",
-      "th_mini_app_describe",
-      "th_mini_app_list",
-      "th_mini_app_read",
     ]);
     assert.equal(
       listed.tools.find((tool) => tool.name === "browser_cdp_access")?.description,
@@ -190,9 +194,7 @@ test("Codex MCP bridge uses trusted request metadata to resolve an existing AI S
     assert.equal(listed.tools.find((tool) => tool.name === "story_run_action")?.annotations?.readOnlyHint, undefined);
     for (const tool of listed.tools) {
       assert.ok(tool.outputSchema);
-      if (!TH_MINI_APP_AGENT_TOOL_NAMES.includes(tool.name)) {
-        assert.equal("storyId" in (tool.inputSchema.properties || {}), false);
-      }
+      assert.equal("storyId" in (tool.inputSchema.properties || {}), false);
       assert.equal("nodeId" in (tool.inputSchema.properties || {}), false);
       assert.equal("providerSessionId" in (tool.inputSchema.properties || {}), false);
     }
@@ -257,6 +259,8 @@ test("Codex MCP bridge uses trusted request metadata to resolve an existing AI S
       _meta: { threadId: "codex-provider-session", toolCallId: "session-trigger-call-1" },
     });
     assert.equal(firstSet.structuredContent.sessionTriggerId, "stg_test");
+    assert.equal(firstSet.structuredContent.revision, 2);
+    assert.equal("snapshot" in firstSet.structuredContent, false);
     assert.equal(retrySet.structuredContent.settled, false);
     assert.equal(retrySet.structuredContent.updated, false);
     const removedTrigger = await client.callTool({
@@ -267,6 +271,8 @@ test("Codex MCP bridge uses trusted request metadata to resolve an existing AI S
     assert.equal(removedTrigger.isError, undefined);
     assert.equal(removedTrigger.structuredContent.removed, true);
     assert.equal(removedTrigger.structuredContent.absent, false);
+    assert.equal(removedTrigger.structuredContent.revision, 3);
+    assert.equal("snapshot" in removedTrigger.structuredContent, false);
     const repeatedRemoval = await client.callTool({
       name: "remove_session_trigger",
       arguments: { sessionTriggerId: "stg_test" },
@@ -280,12 +286,11 @@ test("Codex MCP bridge uses trusted request metadata to resolve an existing AI S
     assert.match(triggerCalls[1].clientRequestId, /^agent_tool_[a-f0-9]{64}$/);
     assert.equal(triggerCalls[1].clientRequestId, triggerCalls[2].clientRequestId);
     const triggerTool = listed.tools.find((tool) => tool.name === "set_session_trigger");
-    for (const guidance of [client.getInstructions(), triggerTool.description]) {
-      assert.match(guidance, /in the background even after the current turn ends/);
-      assert.match(guidance, /Continue independent work in parallel, or end the turn if nothing else needs attention/);
-      assert.match(guidance, /new turn in the same session without another message from the user/);
-      assert.match(guidance, /set policy\.whenBusy to queue; the default skip drops busy events/);
-    }
+    assert.match(client.getInstructions(), /Prefer events over polling/);
+    assert.match(client.getInstructions(), /Continue independent work or end the turn/);
+    assert.match(triggerTool.description, /starts a new turn in this Session without user input/);
+    assert.match(triggerTool.description, /set policy\.whenBusy to queue; skip is the default/);
+    assert.match(triggerTool.inputSchema.properties.templateId.description, /maxRuns, expiresAt.*sourceRef/);
     assert.equal("target" in triggerTool.inputSchema.properties, false);
     assert.ok(triggerTool.inputSchema.properties.sessionTriggerId);
     assert.equal("providerSessionId" in triggerTool.inputSchema.properties, false);
@@ -301,22 +306,19 @@ test("Codex MCP bridge uses trusted request metadata to resolve an existing AI S
 });
 
 test("browser CDP tool description stays aligned across Node and Rust", () => {
-  const definitions = JSON.parse(readFileSync(
-    new URL("../../controlled-instance-rs/crates/instance/src/story_agent_tool_definitions.json", import.meta.url),
-    "utf8",
-  ));
-  const browserTool = definitions.find((tool) => tool.name === "browser_cdp_access");
+  const browserTool = rustTools.find((tool) => tool.name === "browser_cdp_access");
 
   assert.ok(browserTool);
   assert.equal(BROWSER_AGENT_TOOL_DESCRIPTIONS.browser_cdp_access, BROWSER_CDP_ACCESS_DESCRIPTION);
   assert.equal(browserTool.description, BROWSER_CDP_ACCESS_DESCRIPTION);
   for (const expected of [
-    "Chrome DevTools HTTP 基础端点",
+    "embedded browser CDP access",
     "/json/version",
     "/json/list",
     "CDP WebSocket",
     "Authorization: Bearer",
-    "可复用",
+    "Reuse",
+    "approval",
     "expiresAt",
     "expiresInSeconds",
     "UTC",
@@ -325,27 +327,82 @@ test("browser CDP tool description stays aligned across Node and Rust", () => {
   }
 });
 
-test("session trigger tool descriptions and input schemas stay aligned across Node and Rust", () => {
-  const definitions = JSON.parse(readFileSync(
-    new URL("../../controlled-instance-rs/crates/instance/src/story_agent_tool_definitions.json", import.meta.url),
-    "utf8",
-  ));
-  for (const name of SESSION_TRIGGER_AGENT_TOOL_NAMES) {
-    const definition = definitions.find((tool) => tool.name === name);
-    assert.ok(definition, `Missing ${name} definition`);
-    assert.equal(definition.description, SESSION_TRIGGER_AGENT_TOOL_DESCRIPTIONS[name]);
-    const nodeSchema = toJsonSchemaCompat(SESSION_TRIGGER_AGENT_TOOL_SCHEMAS[name].input, {
-      strictUnions: true,
-      pipeStrategy: "input",
-    });
-    assert.deepEqual(
-      collectSchemaDescriptions(definition.inputSchema),
-      collectSchemaDescriptions(nodeSchema),
-      `${name} inputSchema descriptions drifted between Node and Rust`,
-    );
+test("Mini App MCP enforces server boundaries, debug visibility and trusted thread identity", async () => {
+  const app = Fastify();
+  const invocations = [];
+  testBridge(invocations, undefined, false).register(app);
+  const main = new Client({ name: "main-test", version: "1.0.0" });
+  const mini = new Client({ name: "mini-test", version: "1.0.0" });
+  try {
+    const denied = await app.inject({ method: "POST", url: "/api/internal/agent-tools/th-mini-app/mcp", payload: {} });
+    assert.equal(denied.statusCode, 403);
+    await main.connect(bridgeTransport(app));
+    await mini.connect(bridgeTransport(app, "/th-mini-app/mcp"));
+    assert.equal(main.getServerVersion().name, "task-handoff");
+    assert.equal(mini.getServerVersion().name, "th-mini-app");
+    assert.doesNotMatch(main.getInstructions(), /Mini App/);
+    assert.equal(mini.getInstructions(), readFileSync(new URL(
+      "../../controlled-instance-rs/crates/instance/tests/fixtures/mini-app-mcp-instructions.txt", import.meta.url,
+    ), "utf8").trimEnd());
+    const { tools } = await mini.listTools();
+    assert.deepEqual(tools.map(({ name }) => name), TH_MINI_APP_AGENT_TOOL_NAMES.filter((name) => name !== "th_mini_app_debug_access"));
+    assert.deepEqual(tools.filter((tool) => tool.annotations?.readOnlyHint).map(({ name }) => name), ["th_mini_app_list", "th_mini_app_describe"]);
+    const meta = { threadId: "codex-provider-session", sessionId: "spoofed" };
+    for (const [client, name] of [[main, "th_mini_app_list"], [mini, "story_list_content"], [mini, "th_mini_app_debug_access"], [mini, "th_mini_app_read"], [mini, "th_mini_app_invoke"]]) {
+      const result = await client.callTool({ name, arguments: {}, _meta: meta });
+      assert.equal(result.isError, true);
+      assert.match(result.content[0].text, /not found/);
+    }
+    const args = { appId: "th_mini_app_1", name: "workspace.write", arguments: {} };
+    assert.equal((await mini.callTool({ name: "th_mini_app_call", arguments: args })).isError, true);
+    assert.equal(invocations.length, 0);
+    const result = await mini.callTool({ name: "th_mini_app_call", arguments: { ...args, mode: "read" }, _meta: meta });
+    assert.equal(result.isError, undefined, JSON.stringify(result.content));
+    assert.equal(result.structuredContent.isError, false);
+    assert.equal(invocations.length, 1);
+    assert.equal(invocations[0].session.id, "codex-ai-session");
+    assert.deepEqual(invocations[0].args, args);
+  } finally {
+    await Promise.all([main.close(), mini.close()]);
+    await app.close();
   }
-  const setTrigger = definitions.find((tool) => tool.name === "set_session_trigger");
-  assert.match(setTrigger.description, /long-running operation or when the wait time is not known in advance/);
+});
+
+test("MCP tools/list keeps all Node and Rust descriptions aligned within the Codex input budget", async () => {
+  const app = Fastify();
+  testBridge([], { connection: () => assert.fail("listing must not request approval") }).register(app);
+  const client = new Client({ name: "catalog-test", version: "1.0.0" });
+  const mini = new Client({ name: "mini-catalog-test", version: "1.0.0" });
+  try {
+    await client.connect(bridgeTransport(app));
+    await mini.connect(bridgeTransport(app, "/th-mini-app/mcp"));
+    const catalog = await mini.listTools();
+    assert.deepEqual(catalog.tools.map(({ name }) => name), TH_MINI_APP_AGENT_TOOL_NAMES);
+    const tools = [...(await client.listTools()).tools, ...catalog.tools];
+    assert.deepEqual(tools.map((tool) => tool.name).sort(), rustTools.map((tool) => tool.name).sort());
+    for (const { name, description, inputSchema } of tools) {
+      const rust = rustTools.find((tool) => tool.name === name);
+      assert.equal(description, rust.description, `${name} tool description drifted`);
+      assert.deepEqual(collectSchemaDescriptions(inputSchema), collectSchemaDescriptions(rust.inputSchema), `${name} field descriptions drifted`);
+      for (const schema of [inputSchema, rust.inputSchema]) {
+        const bytes = Buffer.byteLength(JSON.stringify(schema));
+        assert.ok(bytes <= 8192, `${name} inputSchema exceeds the Codex MCP budget: ${bytes} bytes`);
+      }
+    }
+  } finally {
+    await Promise.all([client.close(), mini.close()]);
+    await app.close();
+  }
+});
+
+test("session trigger tools explain delivery, script lifecycle and exit codes", () => {
+  const setTrigger = rustTools.find((tool) => tool.name === "set_session_trigger");
+  const script = setTrigger.inputSchema.properties.source.anyOf.find((source) => source.properties?.runWithInstance);
+  assert.match(script.description, /Exit 0 fires; exit 2 skips silently/);
+  assert.match(script.description, /report failure/);
+  assert.match(script.properties.path.description, /instance workspace root/);
+  assert.match(SESSION_TRIGGER_AGENT_TOOL_DESCRIPTIONS.list_session_triggers, /not persisted history/);
+  assert.match(setTrigger.description, /listens after this turn ends/);
   const policyFields = setTrigger.inputSchema.properties.policy.properties;
   assert.deepEqual(policyFields.whenBusy.enum, ["skip", "queue", "steer"]);
   assert.equal("steerWhenBusy" in policyFields, false);
@@ -363,7 +420,6 @@ test("session trigger tool descriptions and input schemas stay aligned across No
     "active turn",
     "matching files change",
     "IANA timezone",
-    "Exit 0",
     "never writes to the AI Session message queue",
   ]) {
     assert.ok([...setSchema.values()].some((description) => description.includes(expected)), `Missing trigger input guidance: ${expected}`);
@@ -408,25 +464,9 @@ test("instance thctl tools resolve Codex and OpenCode identities from trusted ru
   });
   assert.equal(bridge.openCodeRuntimeEnvironment().TASK_HANDOFF_THCTL_INSTANCE_CONNECTIONS_ENABLED, "1");
 
-  const transport = new StreamableHTTPClientTransport(
-    new URL("http://controlled-instance.test/api/internal/agent-tools/mcp"),
-    {
-      requestInit: { headers: { authorization: "Bearer bridge-token" } },
-      fetch: async (input, init) => {
-        const url = input instanceof URL ? input : new URL(typeof input === "string" ? input : input.url);
-        const response = await app.inject({
-          method: init?.method || "GET",
-          url: `${url.pathname}${url.search}`,
-          headers: Object.fromEntries(new Headers(init?.headers).entries()),
-          payload: init?.body ? String(init.body) : undefined,
-        });
-        return new Response(response.rawPayload, { status: response.statusCode, headers: response.headers });
-      },
-    },
-  );
   const client = new Client({ name: "thctl-bridge-test", version: "1.0.0" });
   try {
-    await client.connect(transport);
+    await client.connect(bridgeTransport(app));
     const listed = await client.listTools();
     for (const name of THCTL_INSTANCE_AGENT_TOOL_NAMES) assert.ok(listed.tools.some((tool) => tool.name === name));
     assert.equal(listed.tools.some((tool) => tool.name === "thctl_instance_execute"), false);

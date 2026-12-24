@@ -674,3 +674,11 @@ jobs:
           if [[ "$(gh release view "$GITHUB_REF_NAME" --json isDraft --jq .isDraft)" == "true" ]]; then
             gh release edit "$GITHUB_REF_NAME" --draft=false
           fi
+
+  desktop-release:
+    needs: publish
+    if: ${{ !cancelled() && github.event_name == 'push' && needs.publish.result == 'success' }}
+    permissions:
+      contents: write
+    uses: ./.github/workflows/desktop-release.yml
+    secrets: inherit

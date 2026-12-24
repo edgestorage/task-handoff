@@ -253,11 +253,18 @@ use crate::{
     },
     state::AppState,
     story_agent_tool_bridge::{
-        invoke_for_provider_session, optional_call_id, required_thread_id_for,
-        tool_definitions_for, validate_tool_arguments, validate_tool_output,
-        AgentToolInvocationInput, StoryToolInvocation, TASK_HANDOFF_MCP_INSTRUCTIONS,
+        invoke_for_provider_session, normalize_mini_app_arguments, optional_call_id,
+        required_thread_id_for, validate_tool_arguments, validate_tool_output, AgentMcpServer,
+        AgentToolInvocationInput, StoryToolInvocation,
     },
 };
+
+const TASK_HANDOFF_MCP_PATH: &str = "/api/internal/agent-tools/mcp";
+const TH_MINI_APP_MCP_PATH: &str = "/api/internal/agent-tools/th-mini-app/mcp";
+
+fn is_mcp_path(path: &str) -> bool {
+    matches!(path, TASK_HANDOFF_MCP_PATH | TH_MINI_APP_MCP_PATH)
+}
 
 pub fn router(state: AppState) -> Router {
     Router::new()
@@ -325,7 +332,14 @@ pub fn router(state: AppState) -> Router {
         )
         .route("/api/internal/agent-tools/invoke", post(invoke_agent_tool))
         .route(
-            "/api/internal/agent-tools/mcp",
+            TASK_HANDOFF_MCP_PATH,
+            get(agent_tool_mcp_get)
+                .head(agent_tool_mcp_head)
+                .post(agent_tool_mcp_post)
+                .delete(agent_tool_mcp_delete),
+        )
+        .route(
+            TH_MINI_APP_MCP_PATH,
             get(agent_tool_mcp_get)
                 .head(agent_tool_mcp_head)
                 .post(agent_tool_mcp_post)
@@ -11757,7 +11771,7 @@ async fn invoke_agent_tool(
             provider: &input.provider,
             provider_session_id: &input.provider_session_id,
             tool: input.tool,
-            arguments: input.arguments,
+            arguments: normalize_mini_app_arguments(input.tool, input.arguments),
             call_id: call_id.as_deref(),
         },
     )
@@ -12103,6 +12117,13 @@ async fn agent_tool_mcp_head(
 async fn agent_tool_mcp_post(State(state): State<AppState>, request: Request) -> Response {
     let headers = request.headers().clone();
     let uri = request.uri().clone();
+    let server = match uri.path() {
+        TASK_HANDOFF_MCP_PATH => AgentMcpServer::TaskHandoff,
+        TH_MINI_APP_MCP_PATH => AgentMcpServer::MiniApp {
+            debug_enabled: state.th_mini_app_bridge.debug_enabled(),
+        },
+        _ => return api_not_found().await,
+    };
     if !state.node_agent_client.enabled() {
         return api_not_found().await;
     }
@@ -12203,7 +12224,7 @@ async fn agent_tool_mcp_post(State(state): State<AppState>, request: Request) ->
             continue;
         }
         let state = state.clone();
-        pending.push(async move { process_mcp_request(&state, request).await });
+        pending.push(async move { process_mcp_request(&state, server, request).await });
     }
     let mut responses = Vec::new();
     while let Some(response) = pending.next().await {
@@ -12327,7 +12348,7 @@ fn fastify_body_media_type(headers: &HeaderMap) -> Option<FastifyBodyMediaType> 
 fn fastify_body_limit(method: &Method, path: &str) -> Option<usize> {
     if !path.starts_with("/api/")
         || matches!(*method, Method::GET | Method::HEAD | Method::OPTIONS)
-        || path == "/api/internal/agent-tools/mcp"
+        || is_mcp_path(path)
         || path == "/api/internal/agent-tools/invoke"
     {
         return None;
@@ -12730,7 +12751,11 @@ fn is_valid_mcp_jsonrpc_message(message: &Value) -> bool {
     false
 }
 
-async fn process_mcp_request(state: &AppState, request: Value) -> Option<Value> {
+async fn process_mcp_request(
+    state: &AppState,
+    server: AgentMcpServer,
+    request: Value,
+) -> Option<Value> {
     let Some(object) = request.as_object() else {
         return Some(mcp_error(Value::Null, -32600, "Invalid JSON-RPC request."));
     };
@@ -12749,6 +12774,7 @@ async fn process_mcp_request(state: &AppState, request: Value) -> Option<Value> 
     let response_id = id.clone().unwrap_or(Value::Null);
     let result = match method {
         "initialize" => {
+            let (name, instructions) = server.info();
             let requested = params
                 .and_then(Value::as_object)
                 .and_then(|params| params.get("protocolVersion"))
@@ -12759,15 +12785,15 @@ async fn process_mcp_request(state: &AppState, request: Value) -> Option<Value> 
             Some(json!({
                 "protocolVersion": protocol_version,
                 "capabilities": {"tools": {"listChanged": true}},
-                "serverInfo": {"name": "task-handoff-story", "version": "1.0.0"},
-                "instructions": TASK_HANDOFF_MCP_INSTRUCTIONS
+                "serverInfo": {"name": name, "version": "1.0.0"},
+                "instructions": instructions
             }))
         }
         "ping" => Some(json!({})),
         "tools/list" => Some(json!({
-            "tools": tool_definitions_for(state.th_mini_app_bridge.debug_enabled())
+            "tools": server.tools()
         })),
-        "tools/call" => match call_mcp_tool(state, params).await {
+        "tools/call" => match call_mcp_tool(state, server, params).await {
             Ok(result) => Some(result),
             Err((code, message)) => {
                 return Some(mcp_error(response_id, code, &message));
@@ -12780,19 +12806,26 @@ async fn process_mcp_request(state: &AppState, request: Value) -> Option<Value> 
     id.map(|id| json!({"jsonrpc": "2.0", "id": id, "result": result}))
 }
 
-async fn call_mcp_tool(state: &AppState, params: Option<&Value>) -> Result<Value, (i64, String)> {
+async fn call_mcp_tool(
+    state: &AppState,
+    server: AgentMcpServer,
+    params: Option<&Value>,
+) -> Result<Value, (i64, String)> {
     let Some(params) = params.and_then(Value::as_object) else {
         return Err((-32602, "Tool call params must be an object.".to_string()));
     };
     let Some(name) = params.get("name").and_then(Value::as_str) else {
         return Err((-32602, "Tool name is required.".to_string()));
     };
-    let Ok(tool) = name.parse::<controlled_instance_protocol::AiSessionAgentToolName>() else {
+    let Some(tool) = server.tool(name) else {
         return Ok(mcp_tool_error_text(&format!(
             "MCP error -32602: Tool {name} not found"
         )));
     };
-    let arguments = params.get("arguments").cloned().unwrap_or(Value::Null);
+    let arguments = normalize_mini_app_arguments(
+        tool,
+        params.get("arguments").cloned().unwrap_or(Value::Null),
+    );
     if let Err(error) = validate_tool_arguments(name, &arguments) {
         return Ok(mcp_tool_error_text(&format!(
             "MCP error -32602: Input validation error: Invalid arguments for tool {name}: {error}"
@@ -17354,7 +17387,7 @@ async fn api_not_found() -> Response {
 }
 
 async fn api_method_not_allowed(State(state): State<AppState>, request: Request) -> Response {
-    if request.uri().path() == "/api/internal/agent-tools/mcp" {
+    if is_mcp_path(request.uri().path()) {
         let token = request_token(request.headers(), request.uri());
         if !state.auth.accepts(token.as_deref()) {
             return api_error(
@@ -17566,7 +17599,7 @@ async fn auth_middleware(State(state): State<AppState>, request: Request, next: 
 }
 
 fn is_mcp_route(path: &str, method: &Method) -> bool {
-    path == "/api/internal/agent-tools/mcp"
+    is_mcp_path(path)
         && matches!(
             method,
             &Method::GET | &Method::HEAD | &Method::POST | &Method::DELETE
@@ -18130,14 +18163,81 @@ mod tests {
             payloads[0]["result"]["capabilities"]["tools"]["listChanged"],
             true
         );
-        assert_eq!(
-            payloads[0]["result"]["serverInfo"]["name"],
-            "task-handoff-story"
-        );
+        assert_eq!(payloads[0]["result"]["serverInfo"]["name"], "task-handoff");
         assert_eq!(
             payloads[0]["result"]["instructions"],
             include_str!("../tests/fixtures/mcp-instructions.txt").trim_end()
         );
+    }
+
+    #[tokio::test]
+    async fn mcp_servers_isolate_catalogs_and_reject_cross_server_calls_in_batches() {
+        let (state, _root) = test_state();
+        let app = router(state.clone());
+        for (path, server, allowed, blocked) in [
+            (
+                TASK_HANDOFF_MCP_PATH,
+                "task-handoff",
+                "story_list_content",
+                "th_mini_app_call",
+            ),
+            (
+                TH_MINI_APP_MCP_PATH,
+                "th-mini-app",
+                "th_mini_app_call",
+                "story_list_content",
+            ),
+        ] {
+            let request = |authorized: bool, body: &Value| {
+                let mut builder = Request::post(path)
+                    .header(header::ACCEPT, "application/json, text/event-stream")
+                    .header(header::CONTENT_TYPE, "application/json");
+                if authorized {
+                    builder = builder.header(
+                        header::AUTHORIZATION,
+                        format!("Bearer {}", state.story_tools.token()),
+                    );
+                }
+                builder.body(Body::from(body.to_string())).unwrap()
+            };
+            let init = json!({"jsonrpc":"2.0", "id":1, "method":"initialize", "params":{}});
+            assert_eq!(
+                app.clone()
+                    .oneshot(request(false, &init))
+                    .await
+                    .unwrap()
+                    .status(),
+                StatusCode::FORBIDDEN
+            );
+            let initialized = app.clone().oneshot(request(true, &init)).await.unwrap();
+            let bytes = initialized.into_body().collect().await.unwrap().to_bytes();
+            let messages = mcp_sse_payloads(std::str::from_utf8(&bytes).unwrap());
+            assert_eq!(messages[0]["result"]["serverInfo"]["name"], server);
+            if path == TH_MINI_APP_MCP_PATH {
+                assert_eq!(
+                    messages[0]["result"]["instructions"],
+                    include_str!("../tests/fixtures/mini-app-mcp-instructions.txt").trim_end()
+                );
+            }
+            let batch = json!([
+                {"jsonrpc":"2.0", "id":2, "method":"tools/list", "params":{}},
+                {"jsonrpc":"2.0", "id":3, "method":"tools/call", "params":{"name":blocked,"arguments":{}}},
+            ]);
+            let response = app.clone().oneshot(request(true, &batch)).await.unwrap();
+            assert_eq!(response.status(), StatusCode::OK);
+            let bytes = response.into_body().collect().await.unwrap().to_bytes();
+            let messages = mcp_sse_payloads(std::str::from_utf8(&bytes).unwrap());
+            let result =
+                |id: u64| &messages.iter().find(|message| message["id"] == id).unwrap()["result"];
+            let tools = result(2)["tools"].as_array().unwrap();
+            assert!(tools.iter().any(|tool| tool["name"] == allowed));
+            assert!(tools.iter().all(|tool| tool["name"] != blocked));
+            assert_eq!(result(3)["isError"], true);
+            assert_eq!(
+                result(3)["content"][0]["text"],
+                format!("MCP error -32602: Tool {blocked} not found")
+            );
+        }
     }
 
     #[tokio::test]
@@ -19388,6 +19488,21 @@ mod tests {
         .await
     }
 
+    async fn listed_after_trigger_write(state: &AppState, receipt: &Value) -> Value {
+        assert!(receipt.get("snapshot").is_none());
+        let listed = invoke_session_trigger_tool(
+            state,
+            "thread-a",
+            controlled_instance_protocol::AiSessionAgentToolName::ListSessionTriggers,
+            json!({}),
+            None,
+        )
+        .await
+        .expect("list after trigger write");
+        assert_eq!(receipt["revision"], listed["revision"]);
+        listed
+    }
+
     #[tokio::test]
     async fn session_trigger_tools_use_trusted_identity_and_survive_retries_after_cleanup() {
         let (state, _root) = test_state();
@@ -19442,9 +19557,10 @@ mod tests {
         .await
         .expect("create session trigger");
         assert_eq!(first["created"], true);
-        assert_eq!(first["snapshot"]["sessionId"], "ses_0000000000001");
+        let listed = listed_after_trigger_write(&state, &first).await;
+        assert_eq!(listed["sessionId"], "ses_0000000000001");
         assert_eq!(
-            first["snapshot"]["triggers"][0]["target"]["aiSessionId"],
+            listed["triggers"][0]["target"]["aiSessionId"],
             "ses_0000000000001"
         );
         let session_trigger_id = first["sessionTriggerId"]
@@ -19463,7 +19579,7 @@ mod tests {
         assert_eq!(retry["created"], false);
         assert_eq!(retry["sessionTriggerId"], session_trigger_id);
         assert_eq!(
-            retry["snapshot"]["triggers"]
+            listed_after_trigger_write(&state, &retry).await["triggers"]
                 .as_array()
                 .expect("triggers")
                 .len(),
@@ -19496,22 +19612,7 @@ mod tests {
         .expect("settled retry");
         assert_eq!(settled["created"], false);
         assert_eq!(settled["settled"], true);
-        assert_eq!(
-            settled["snapshot"]["triggers"]
-                .as_array()
-                .expect("triggers")
-                .len(),
-            0
-        );
-        let listed = invoke_session_trigger_tool(
-            &state,
-            "thread-a",
-            controlled_instance_protocol::AiSessionAgentToolName::ListSessionTriggers,
-            json!({}),
-            None,
-        )
-        .await
-        .expect("list session triggers");
+        let listed = listed_after_trigger_write(&state, &settled).await;
         assert_eq!(listed["sessionId"], "ses_0000000000001");
         assert_eq!(listed["triggers"].as_array().expect("triggers").len(), 0);
     }
@@ -19706,6 +19807,13 @@ mod tests {
         .expect("repeat removal");
         assert_eq!(repeated["removed"], false);
         assert_eq!(repeated["absent"], true);
+        assert_eq!(repeated["revision"], removed["revision"]);
+        assert!(
+            listed_after_trigger_write(&state, &removed).await["triggers"]
+                .as_array()
+                .unwrap()
+                .is_empty()
+        );
         assert!(state
             .session_trigger_store
             .get_template(&template.template_id)
@@ -19746,12 +19854,13 @@ mod tests {
         )
         .await
         .expect("authorized source");
+        let listed = listed_after_trigger_write(&state, &allowed).await;
         assert_eq!(
-            allowed["snapshot"]["triggers"][0]["target"]["aiSessionId"],
+            listed["triggers"][0]["target"]["aiSessionId"],
             "ses_0000000000001"
         );
         assert_eq!(
-            allowed["snapshot"]["triggers"][0]["sourceRef"]["sessionId"],
+            listed["triggers"][0]["sourceRef"]["sessionId"],
             "ses_0000000000002"
         );
         for source_ref in [
@@ -19906,7 +20015,7 @@ mod tests {
         .expect("cross-instance source is authorized");
         assert_eq!(created["created"], true);
         assert_eq!(
-            created["snapshot"]["triggers"][0]["sourceRef"],
+            listed_after_trigger_write(&state, &created).await["triggers"][0]["sourceRef"],
             json!({ "instanceId": "ins_source", "sessionId": "ses_source" })
         );
         let session_trigger_id = created["sessionTriggerId"]
@@ -19928,7 +20037,7 @@ mod tests {
         .expect("cross-instance patch is authorized");
         assert_eq!(patched["updated"], true);
         assert_eq!(
-            patched["snapshot"]["triggers"][0]["name"],
+            listed_after_trigger_write(&state, &patched).await["triggers"][0]["name"],
             "Renamed cross-instance source"
         );
 
@@ -20018,7 +20127,7 @@ mod tests {
         let (result, ()) = tokio::join!(rename, rebind);
         server.abort();
         let renamed = result.expect("rename trigger");
-        let trigger = &renamed["snapshot"]["triggers"][0];
+        let trigger = &listed_after_trigger_write(&state, &renamed).await["triggers"][0];
         assert_eq!(trigger["sourceRef"], new_ref);
         assert_eq!(trigger["name"], "Renamed");
         let requests = mock.requests.lock().expect("requests");

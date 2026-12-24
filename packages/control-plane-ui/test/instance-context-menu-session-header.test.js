@@ -4,6 +4,16 @@ import test from "node:test";
 
 const read = (path) => readFileSync(new URL(`../src/${path}`, import.meta.url), "utf8");
 
+test("session headers use the instance list runtime icon with and without a context menu", () => {
+  const list = read("apps/control-plane/instance-list/InstanceList.vue");
+  const panel = read("apps/control-plane/instance-detail/AiSessionPanel.vue");
+  const sticky = read("components/ai-session/AiSessionStickyContext.vue");
+  assert.match(list, /<InstanceRuntimeIcon :runtime-type="instance\.runtime\.type"/);
+  assert.equal(panel.match(/<InstanceRuntimeIcon :runtime-type="instance\.runtime\?\.type"/g)?.length, 2);
+  assert.match(panel, /<AiSessionStickyContext\s[^>]*:runtime-type="instance\.runtime\?\.type"/);
+  assert.equal(sticky.match(/<InstanceRuntimeIcon :runtime-type="runtimeType"/g)?.length, 2);
+});
+
 test("session header instance metadata opens the shared instance action menu", () => {
   const stickyContext = read("components/ai-session/AiSessionStickyContext.vue");
   const panel = read("apps/control-plane/instance-detail/AiSessionPanel.vue");

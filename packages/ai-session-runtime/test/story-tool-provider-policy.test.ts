@@ -10,9 +10,11 @@ test("Codex Story MCP config is isolated per thread allowlist", () => {
     model_reasoning_effort: "high",
     "mcp_servers.task_handoff.enabled": true,
     "mcp_servers.task_handoff.enabled_tools": ["story_list_content", "story_list_actions"],
+    "mcp_servers.th_mini_app.enabled": false,
   });
   assert.deepEqual(codexThreadConfig(undefined, []), {
     "mcp_servers.task_handoff.enabled": false,
+    "mcp_servers.th_mini_app.enabled": false,
   });
 });
 
@@ -52,17 +54,26 @@ test("Agent invocation is projected into provider thread policy only when grante
   assert.deepEqual(codexThreadConfig(undefined, ["agent_run"]), {
     "mcp_servers.task_handoff.enabled": true,
     "mcp_servers.task_handoff.enabled_tools": ["agent_run"],
+    "mcp_servers.th_mini_app.enabled": false,
   });
 });
 
-test("th-mini-app tools participate in the same Codex and OpenCode session allowlists", () => {
+test("Codex separates Mini App permissions by MCP server while OpenCode uses exact plugin names", () => {
   const tools = ["th_mini_app_list", "th_mini_app_create", "browser_cdp_access"] as const;
   const rules = openCodeSessionPermissionRules(undefined, tools);
   assert.equal(rules.findLast((rule) => rule.permission === "th_mini_app_list")?.action, "allow");
   assert.equal(rules.findLast((rule) => rule.permission === "th_mini_app_update")?.action, "deny");
   assert.equal(rules.findLast((rule) => rule.permission === "browser_cdp_access")?.action, "allow");
-  assert.deepEqual(codexThreadConfig(undefined, [...tools]), {
+  assert.deepEqual(codexThreadConfig(undefined, [...tools], true), {
     "mcp_servers.task_handoff.enabled": true,
-    "mcp_servers.task_handoff.enabled_tools": [...tools],
+    "mcp_servers.task_handoff.enabled_tools": ["browser_cdp_access"],
+    "mcp_servers.task_handoff.omit_tools_from": ["deferred", "code_mode"],
+    "mcp_servers.th_mini_app.enabled": true,
+    "mcp_servers.th_mini_app.enabled_tools": ["th_mini_app_list", "th_mini_app_create"],
+  });
+  assert.deepEqual(codexThreadConfig(undefined, ["th_mini_app_call"], true), {
+    "mcp_servers.task_handoff.enabled": false,
+    "mcp_servers.th_mini_app.enabled": true,
+    "mcp_servers.th_mini_app.enabled_tools": ["th_mini_app_call"],
   });
 });

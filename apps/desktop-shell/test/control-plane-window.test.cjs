@@ -65,7 +65,7 @@ test("control plane child windows use the compact content-backed titlebar", () =
   const createWindowSource = mainSource.match(/function createControlPlaneWindow\(url\) \{[\s\S]*?\n\}/)?.[0] || "";
   assert.match(createWindowSource, /createDesktopBrowserWindow\(\{[\s\S]*?\}, childWindowChromeMetrics\(\), true\)/);
   assert.match(mainSource, /\.\.\.desktopTitleBarOptions\(metrics\)[\s\S]*?windowChromeBaseMetrics\.set\(window, metrics\);[\s\S]*?window\.webContents\.on\("did-finish-load", \(\) => syncWindowChrome\(window\)\)/);
-  assert.match(mainSource, /function createDesktopBrowserWindow\([\s\S]*?webPreferences: desktopWindowWebPreferences\(browserTabs\)[\s\S]*?openExternalWindowsOnly\(window\.webContents\)/);
+  assert.match(mainSource, /function createDesktopBrowserWindow\([\s\S]*?webPreferences: desktopWindowWebPreferences\(controlPlane\)[\s\S]*?openExternalWindowsOnly\(window\.webContents\)/);
   assert.match(mainSource, /function createDesktopBrowserWindow\([\s\S]*?keepMacOSWindowControlsAnchored\(window\);[\s\S]*?openExternalWindowsOnly\(window\.webContents\)/);
   assert.match(createWindowSource, /minWidth: identityKey \? 400 : 760/);
   assert.match(createWindowSource, /minHeight: 520/);

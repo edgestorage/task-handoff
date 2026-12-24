@@ -4346,7 +4346,13 @@ impl AppRuntime {
         retention_days: f64,
     ) -> (Vec<AppSession>, Vec<PathBuf>) {
         let deleted_sessions = self.cleanup_expired_sessions_at(now, retention_days);
-        let active_log_directories = self.active_log_directories();
+        let mut active_log_directories = self.active_log_directories();
+        active_log_directories.push(
+            self.inner
+                .storage_paths
+                .log_dir
+                .join(crate::log_retention::DESKTOP_LOG_DIRECTORY),
+        );
         let deleted_logs = enforce_instance_log_budget(
             &self.inner.storage_paths.log_dir.join("app-sessions"),
             active_log_directories,

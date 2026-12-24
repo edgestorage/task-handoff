@@ -1,6 +1,6 @@
 const fs = require("node:fs");
 const path = require("node:path");
-const { getRawHeader } = require("@electron/asar");
+const { extractFile, getRawHeader } = require("@electron/asar");
 
 const NODE_PTY_HELPER_REWRITE = "helperPath = helperPath.replace('app.asar', 'app.asar.unpacked');";
 const NODE_PTY_HELPER_REWRITE_SAFE = "helperPath = helperPath.replace(/app\\.asar(?!\\.unpacked)/, 'app.asar.unpacked');";
@@ -27,8 +27,9 @@ function normalizeNodePtyRuntime(context) {
   fs.writeFileSync(unixTerminalPath, source.replace(NODE_PTY_HELPER_REWRITE, NODE_PTY_HELPER_REWRITE_SAFE));
 }
 
-function validateDesktopServerRuntime(context) {
-  const { header } = getRawHeader(path.join(resourcesDirectory(context), "app.asar"));
+function validateDesktopServerRuntime(context, installationRequired = Boolean(process.env.TASK_HANDOFF_KUBERNETES_INSTALLATION_FILE?.trim())) {
+  const archive = path.join(resourcesDirectory(context), "app.asar");
+  const { header } = getRawHeader(archive);
   const requiredFiles = [
     "bin/task-handoff.js",
     "dist/cli.js",
@@ -36,12 +37,21 @@ function validateDesktopServerRuntime(context) {
     "node_modules/fastify/package.json",
     "packages/control-plane-ui/dist/index.html",
   ];
+  const installation = "build/installation.json";
+  if (installationRequired) requiredFiles.push(installation);
   const missing = requiredFiles.filter((relativePath) => {
     const entry = relativePath.split("/").reduce((parent, name) => parent?.files?.[name], header);
     return !entry?.size || entry.unpacked;
   });
   if (missing.length > 0) {
     throw new Error(`Desktop app.asar is incomplete: ${missing.join(", ")}`);
+  }
+  if (installationRequired) {
+    const bundled = extractFile(archive, installation);
+    const prepared = fs.readFileSync(path.join(context.packager.projectDir, installation));
+    if (!bundled.equals(prepared) || JSON.parse(bundled.toString()).chart.version !== context.packager.appInfo.version) {
+      throw new Error("Desktop Kubernetes installation descriptor does not match the prepared release.");
+    }
   }
   const missingBootstrapAssets = missingDockerBootstrapAssets(context);
   if (missingBootstrapAssets.length > 0) {

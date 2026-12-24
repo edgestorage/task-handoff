@@ -1,5 +1,6 @@
 import type { RepositoryContext } from "@task-handoff/protocol/repository";
 import { repositoryFileLocation } from "../../apps/control-plane/instance-detail/repositoryFilePath.ts";
+import { parseRuntimeFileLocation } from "../../apps/control-plane/instance-detail/runtimeFilePath.ts";
 
 export type MarkdownLinkTarget =
   | { kind: "file"; href: string; path: string; line?: number; column?: number }
@@ -8,6 +9,16 @@ export type MarkdownLinkTarget =
 
 export function isAbsoluteFilePath(value: string) {
   return value.startsWith("/") || /^[a-z]:[\\/]/i.test(value);
+}
+
+export function selectedFileTarget(text: string): Extract<MarkdownLinkTarget, { kind: "file" }> | undefined {
+  const href = text.trim();
+  if (!href || /[\r\n\t\0*?<>|"]/u.test(href) || href.startsWith("//")) return undefined;
+  const explicitPath = isAbsoluteFilePath(href) || /^(?:\.{1,2}[\\/]|file:\/\/\/)/i.test(href);
+  const location = parseRuntimeFileLocation(href);
+  if (!location || !/[^/]/.test(location.path) || /\s[\\/]|[\\/]\s/.test(location.path)) return undefined;
+  if (!explicitPath && !/^[\w\p{L}-]+\/[^\s:]+\.[\w-]+$/u.test(location.path)) return undefined;
+  return { kind: "file", href, ...location };
 }
 
 export function resolveRuntimeFilePath(path: string, runtimeCwd?: string) {

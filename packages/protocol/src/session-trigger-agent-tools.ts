@@ -1,6 +1,5 @@
 import { z } from "zod";
 import {
-  SessionTriggerApplyTemplateInputSchema,
   SessionTriggerCreateInputSchema,
   SessionTriggerSchema,
   SessionTriggerSnapshotSchema,
@@ -31,8 +30,8 @@ const createFields = SessionTriggerCreateInputSchema.omit({
  * inline definition fields create a temporary SessionTrigger.
  */
 export const SetSessionTriggerInputSchema = createFields.extend({
-  templateId: z.string().trim().min(1).max(160).optional().describe("Apply a stored trigger template. Cannot be combined with inline definition fields or sessionTriggerId."),
-  sessionTriggerId: z.string().trim().min(1).max(160).optional().describe("Patch an existing rule owned by this Session. Provide at least one editable field; target identity cannot be changed."),
+  templateId: z.string().trim().min(1).max(160).optional().describe("Apply a stored template. May include maxRuns, expiresAt and, for ai-session sources, sourceRef. Omit sessionTriggerId and inline definition fields."),
+  sessionTriggerId: z.string().trim().min(1).max(160).optional().describe("Patch an owned rule. Include at least one change; the target is fixed."),
 }).strip();
 
 export const SessionTriggerSetResultSchema = z.object({
@@ -40,7 +39,7 @@ export const SessionTriggerSetResultSchema = z.object({
   updated: z.boolean().default(false),
   settled: z.boolean().default(false),
   sessionTriggerId: SessionTriggerSchema.shape.sessionTriggerId.optional(),
-  snapshot: SessionTriggerSnapshotSchema,
+  revision: SessionTriggerSnapshotSchema.shape.revision.removeDefault(),
 }).strip();
 
 /**
@@ -59,20 +58,20 @@ export const SessionTriggerSourceAuthorizationResultSchema = z.object({
 }).strip();
 
 export const RemoveSessionTriggerInputSchema = z.object({
-  sessionTriggerId: SessionTriggerSchema.shape.sessionTriggerId,
+  sessionTriggerId: SessionTriggerSchema.shape.sessionTriggerId.describe("Rule id from list_session_triggers, not a template or Session id."),
 }).strip();
 
 export const SessionTriggerRemoveResultSchema = z.object({
   removed: z.boolean().default(false),
   absent: z.boolean().default(false),
   sessionTriggerId: SessionTriggerSchema.shape.sessionTriggerId,
-  snapshot: SessionTriggerSnapshotSchema,
+  revision: SessionTriggerSnapshotSchema.shape.revision.removeDefault(),
 }).strip();
 
 export const SESSION_TRIGGER_AGENT_TOOL_DESCRIPTIONS: Record<SessionTriggerAgentToolName, string> = {
-  list_session_triggers: "Show the automation rules still attached to the current AI Session. Each entry includes the source, action prompt, policy, lifecycle, state, maxRuns, runsAccepted, runsSkipped, activeRunIds, pending, scriptRuntime, nextRunAt, and expiresAt. pending is present while a queue-policy event waits for the target Session and its user queue to become idle. scriptRuntime reports a script process status and its last output line. Terminal triggers (exhausted, expired, cancelled, error) are omitted. Use this to confirm existing rules, avoid duplicates, and find the sessionTriggerId before patching or removing one. The Session identity and scope come only from the trusted provider runtime context.",
-  set_session_trigger: "Create, apply, or patch an automation rule for the current AI Session. Use a trigger instead of polling, sleeping, or blocking when waiting for a long-running operation or when the wait time is not known in advance. An active trigger listens in the background even after the current turn ends. Continue independent work in parallel, or end the turn if nothing else needs attention. When the trigger fires while this session is idle, its prompt starts a new turn in the same session without another message from the user. If you need a follow-up even when the session is busy, set policy.whenBusy to queue; the default skip drops busy events. Omit templateId and sessionTriggerId to create an inline temporary rule with name, source, and action. New inline script rules default to source.runWithInstance=true: start now and on later instance starts while active, and stop quietly with the instance. For a one-shot script set source.runWithInstance=false. A natural exit does not restart the script immediately. policy.whenBusy is evaluated against the target AI Session (busy means running or waiting) and accepts skip, queue, or steer (default skip). skip records a session-busy skip without consuming maxRuns or queueing. queue keeps at most one merged pending event on the trigger side and starts one new turn after the target and higher-priority user queue are idle; it never writes to the AI Session queue. steer injects into the active turn when the provider truly supports steering or starts a turn when idle, and fails without queueing or fallback when steering is unsupported. templateId applies a stored template and cannot be combined with inline fields. sessionTriggerId patches an existing rule; provide at least one editable field, and the target cannot change. target, providerSessionId, sessionId, instanceId, and clientRequestId are model-owned and rejected. The prompt is delivered as a user message and supports the placeholders documented on action.promptTemplate; describe what to resume, make it idempotent, and state whether the agent should reply or stay quiet. Source timing, path, payload, policy, and run-limit constraints are documented on the input fields. Tool-call retries are idempotent; an unchanged patch reports updated=false, and a settled temporary task is not recreated.",
-  remove_session_trigger: "Stop and remove one automation rule from the current AI Session by sessionTriggerId. This removes only that rule; the reusable template and other Sessions' copies are untouched. For an active script rule, removal cancels the running process without sending a failure notification; already delivered messages and other rules remain. Removing a missing rule, or one owned by another Session, returns the same idempotent absent result. Never provide a target Session id.",
+  list_session_triggers: "List this Session's active rules and revision. Check before creating duplicates or editing. Excludes exhausted, expired, cancelled and error rules. scriptRuntime shows process status and last output, not persisted history. After restart, interrupted runs become unknown; active runWithInstance scripts start fresh.",
+  set_session_trigger: "Create with name, source and action, apply a templateId, or patch by sessionTriggerId. A rule listens after this turn ends and starts a new turn in this Session without user input. For follow-up while busy, set policy.whenBusy to queue; skip is the default. Retries are idempotent: unchanged patches return updated=false and settled tasks stay settled. Use list_session_triggers for details.",
+  remove_session_trigger: "Remove one rule and silently cancel its script. Missing or unowned ids return absent. Templates, other Sessions and delivered messages are unaffected.",
 };
 
 export const SESSION_TRIGGER_AGENT_TOOL_SCHEMAS = {

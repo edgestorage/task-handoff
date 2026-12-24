@@ -75,34 +75,36 @@ export const StoryActionRunResultSchema = z.object({
   aiSessionId: z.string().trim().min(1).max(120),
 });
 
+const storyAutomationClock = {
+  timeOfDay: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/).describe("Local HH:mm, 00:00-23:59."),
+  timezone: z.string().trim().min(1).max(120).describe("IANA timezone, e.g. Asia/Shanghai."),
+};
+
 export const StoryAutomationScheduleSchema = z.discriminatedUnion("scheduleKind", [
   z.object({
     scheduleKind: z.literal("interval"),
-    intervalMs: z.number().int().min(60_000),
+    intervalMs: z.number().int().min(60_000).describe("At least 60000 ms between scheduled runs."),
   }),
   z.object({
     scheduleKind: z.literal("daily"),
-    timeOfDay: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/),
-    timezone: z.string().trim().min(1).max(120),
+    ...storyAutomationClock,
   }),
   z.object({
     scheduleKind: z.literal("weekly"),
-    weekdays: z.array(z.number().int().min(0).max(6)).min(1).max(7).refine((value) => new Set(value).size === value.length, "Weekdays must be unique."),
-    timeOfDay: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/),
-    timezone: z.string().trim().min(1).max(120),
+    weekdays: z.array(z.number().int().min(0).max(6)).min(1).max(7).refine((value) => new Set(value).size === value.length, "Weekdays must be unique.").describe("Unique days: 0=Sunday through 6=Saturday."),
+    ...storyAutomationClock,
   }),
   z.object({
     scheduleKind: z.literal("monthly"),
-    dayOfMonth: z.number().int().min(-3).max(31).refine((value) => value !== 0, "Day of month must not be zero."),
-    timeOfDay: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/),
-    timezone: z.string().trim().min(1).max(120),
+    dayOfMonth: z.number().int().min(-3).max(31).refine((value) => value !== 0, "Day of month must not be zero.").describe("1-31, or count back from month end: -1 last, -2 second last, -3 third last."),
+    ...storyAutomationClock,
   }),
 ]);
 
 export const StoryAutomationPolicySchema = z.object({
-  cooldownMs: z.number().int().min(0).max(86_400_000).optional(),
-  maxConcurrentRuns: z.number().int().min(1).max(20).default(1),
-  whenBusy: z.enum(["skip", "queue"]).default("skip"),
+  cooldownMs: z.number().int().min(0).max(86_400_000).optional().describe("Skip submissions within this many ms of the last start, even in queue mode."),
+  maxConcurrentRuns: z.number().int().min(1).max(20).default(1).describe("Concurrent runs of this Automation: 1-20, default 1."),
+  whenBusy: z.enum(["skip", "queue"]).default("skip").describe("At the concurrency limit, skip (default) or queue until a slot opens. A full queue skips new runs."),
 });
 
 export const StoryAutomationSchema = z.object({
@@ -221,9 +223,9 @@ export const StoryDecisionSchema = z.object({
 // 登记入参：由调用上下文推导 storyId/sessionId/turnId，因此这里不接受这些字段。
 export const StoryDecisionCreateInputSchema = z.object({
   question: z.string().trim().min(1).max(STORY_DECISION_QUESTION_MAX_CHARS),
-  options: z.array(StoryDecisionOptionSchema).max(STORY_DECISION_MAX_OPTIONS).optional(),
-  allowFreeText: z.boolean().optional(),
-  context: z.string().trim().max(8000).optional(),
+  options: z.array(StoryDecisionOptionSchema).max(STORY_DECISION_MAX_OPTIONS).optional().describe("Up to 20 choices with unique ids and human-readable labels."),
+  allowFreeText: z.boolean().optional().describe("Default true. If false, provide at least one option."),
+  context: z.string().trim().max(8000).optional().describe("Background and tradeoffs needed to decide."),
 }).superRefine((value, context) => {
   const options = value.options || [];
   if (new Set(options.map((option) => option.id)).size !== options.length) {

@@ -117,6 +117,33 @@ test("diagnostic export contains only allowlisted log trees", async () => {
   assert.doesNotMatch(exportedFiles, /control-plane\.sqlite|database-encryption-key/);
 });
 
+test("desktop diagnostics rotate and export all generations with general diagnostics disabled", async (context) => {
+  const { DesktopComponentLog } = require("../packages/controlled-instance/src/remote-desktop/component-log.ts");
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "desktop-export-"));
+  context.after(() => fs.rmSync(dataDir, { recursive: true, force: true }));
+  const root = path.join(dataDir, "node-agent", "local-instances", "inst_test", "logs");
+  const relative = path.join("app-sessions", "remote-desktop");
+  const directory = path.join(root, relative);
+  fs.mkdirSync(directory, { recursive: true });
+  const current = path.join(directory, "remote-desktop.log");
+  fs.writeFileSync(current, "");
+  fs.truncateSync(current, 10 * 1024 * 1024);
+  fs.writeFileSync(path.join(directory, "remote-desktop.1.log"), "previous");
+  fs.writeFileSync(path.join(directory, "remote-desktop.2.log"), "expired");
+  const log = new DesktopComponentLog(root);
+  log.record("ready", { bootId: "test" });
+  await log.finish();
+  const archive = await createDiagnosticLogsArchive({ dataDir, diagnosticLogsEnabled: false });
+  const archivePath = path.join(dataDir, "diagnostics.tar.gz");
+  await pipeline(archive.stream, fs.createWriteStream(archivePath));
+  await tar.extract({ cwd: dataDir, file: archivePath });
+  const exported = path.join(dataDir, "logs", "local-instances", "inst_test", relative);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(exported, "remote-desktop.log"), "utf8")).data.bootId, "test");
+  assert.equal(fs.statSync(path.join(exported, "remote-desktop.1.log")).size, 1024 * 1024);
+  assert.equal(fs.readFileSync(path.join(exported, "remote-desktop.2.log"), "utf8"), "previous");
+  assert.equal(fs.readdirSync(exported).length, 3);
+});
+
 test("diagnostic export keeps only the latest 1 MiB of an oversized log", async () => {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "task-handoff-diagnostic-tail-"));
   const logsDir = path.join(dataDir, "logs");

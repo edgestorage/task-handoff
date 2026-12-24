@@ -16,12 +16,15 @@ const matrixPath = path.join(root, "controlled-instance-rs", "docs", "http-route
 const BASELINE_HEADING = "## `v0.0.47` compatibility baseline";
 const TARGET_HEADING = "## Target-current Node extensions after `v0.0.47`";
 const BASELINE_ROUTE_COUNT = 202;
-const TARGET_ROUTE_COUNT = 329;
+const TARGET_ROUTE_COUNT = 332;
 const FEATURE_DISABLED_FALLBACKS = new Set([
   "ANY /api/internal/node-agent/th-mini-apps",
   "ANY /api/internal/node-agent/th-mini-apps/*",
 ]);
 const POST_BASELINE_ROUTES = new Set([
+  "DELETE /api/internal/agent-tools/th-mini-app/mcp",
+  "GET /api/internal/agent-tools/th-mini-app/mcp",
+  "POST /api/internal/agent-tools/th-mini-app/mcp",
   "DELETE /api/browser-control/access",
   "DELETE /api/browser-control/creation-context",
   "DELETE /api/browser-control/sources/{}",
@@ -222,11 +225,12 @@ function routeBlocks(source) {
 function rustRouteStringConstants() {
   const constants = new Map();
   for (const relative of [
+    "controlled-instance-rs/crates/instance/src/server.rs",
     "controlled-instance-rs/crates/protocol/src/thctl_instance_connections.rs",
     "controlled-instance-rs/crates/protocol/src/thctl_instance_control.rs",
   ]) {
     const source = fs.readFileSync(path.join(root, relative), "utf8");
-    for (const match of source.matchAll(/pub const ([A-Z0-9_]+): &str = "([^"]*)";/g)) {
+    for (const match of source.matchAll(/^(?:pub )?const ([A-Z0-9_]+): &str = "([^"]*)";/gm)) {
       constants.set(match[1], match[2]);
     }
   }

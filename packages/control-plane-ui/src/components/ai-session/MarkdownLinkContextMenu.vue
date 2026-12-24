@@ -6,12 +6,7 @@
       </ContextMenuTrigger>
     </div>
     <ContextMenuContent v-if="target" class="markdown-link-context-menu">
-      <ContextMenuItem v-if="target.kind === 'file' && desktopFilePath(target)" class="markdown-link-context-menu-item" @select="openDesktopFile(desktopFilePath(target)!)">
-        <FolderOpen :size="14" />{{ props.labels.openDesktopFile }}
-      </ContextMenuItem>
-      <ContextMenuItem v-if="target.kind === 'file' && props.onOpenFile" class="markdown-link-context-menu-item" @select="props.onOpenFile(target)">
-        <FolderOpen :size="14" />{{ props.labels.openFile }}
-      </ContextMenuItem>
+      <MarkdownFileOpenItems v-if="target.kind === 'file'" :target="target" :runtime-cwd="runtimeCwd" :runtime-path-access="runtimePathAccess" :on-open-file="onOpenFile" />
       <ContextMenuItem v-if="target.kind === 'file'" class="markdown-link-context-menu-item" @select="copy(target.path)">
         <Copy :size="14" />{{ props.labels.copyPath }}
       </ContextMenuItem>
@@ -32,16 +27,17 @@
 
 <script setup lang="ts">
 import { ref } from "vue";
-import { Copy, ExternalLink, FolderOpen, PanelTop } from "@lucide/vue";
+import { Copy, ExternalLink, PanelTop } from "@lucide/vue";
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger } from "../ui/context-menu";
-import { canRevealDesktopLocalPath, openDesktopExternalUrl, revealDesktopLocalPath } from "../../lib/desktopBridge";
-import { classifyMarkdownLink, resolveRuntimeFilePath, type MarkdownLinkTarget } from "./markdown-link-target";
+import { openDesktopExternalUrl } from "../../lib/desktopBridge";
+import { classifyMarkdownLink, type MarkdownLinkTarget } from "./markdown-link-target";
+import MarkdownFileOpenItems from "./MarkdownFileOpenItems.vue";
 import type { RepositoryContext } from "@task-handoff/protocol/repository";
 
 const target = ref<MarkdownLinkTarget>();
 
 const props = defineProps<{
-  labels: { openFile: string; openDesktopFile: string; copyPath: string; openBuiltinBrowser: string; openDefaultBrowser: string; copyLink: string };
+  labels: { copyPath: string; openBuiltinBrowser: string; openDefaultBrowser: string; copyLink: string };
   repositoryContext?: RepositoryContext;
   runtimeCwd?: string;
   runtimePathAccess?: "desktop-local";
@@ -73,13 +69,6 @@ function handleLinkContextMenu(event: MouseEvent) {
 async function copy(value: string) {
   await navigator.clipboard?.writeText(value);
 }
-
-function desktopFilePath(target: Extract<MarkdownLinkTarget, { kind: "file" }>) {
-  if (props.runtimePathAccess !== "desktop-local" || !canRevealDesktopLocalPath()) return undefined;
-  return resolveRuntimeFilePath(target.path, props.runtimeCwd);
-}
-
-async function openDesktopFile(path: string) { await revealDesktopLocalPath(path); }
 
 async function openDefaultBrowser(url: string) {
   const result = await openDesktopExternalUrl(url);

@@ -18,7 +18,7 @@ import type { ManagedAppRegistry } from "./managed-app-definitions/registry";
 import type { ManagedAppPreparedTtyLaunch, ManagedAppPrivateEnvironmentOptions, ManagedAppProfileRecord, ManagedAppProfilesRuntime, ManagedAppRuntimeExtension, ManagedAppRuntimeHost } from "./managed-app-definitions/types";
 import { formatGuiScale, guiAppHomeDir, guiScaleFromEnv, guiVncBackend, type GuiVncBackend } from "./runtime-utils";
 import type { AppAutomationStatus, AppCatalogItem, AppDisplayTarget, AppLaunchOptions, AppSession, AppSessionStatus, AppTerminalSnapshot } from "./types";
-import { enforceInstanceLogBudget, RotatingLogWriter } from "./log-retention";
+import { DESKTOP_LOG_DIRECTORY, enforceInstanceLogBudget, RotatingLogWriter } from "./log-retention";
 import { TerminalScreenState } from "./terminal-screen-state";
 
 type TtyClient = {
@@ -1389,6 +1389,7 @@ export class AppRuntimeManager extends EventEmitter {
   runPersistenceMaintenance(nowDate = new Date()) {
     const deletedSessions = this.cleanupExpiredSessions(nowDate);
     const activeLogDirectories = [...this.sessions.values()].map((session) => session.metadata.paths.logDir);
+    activeLogDirectories.push(path.join(this.paths.logDir, DESKTOP_LOG_DIRECTORY));
     const deletedLogs = enforceInstanceLogBudget(path.join(this.paths.logDir, "app-sessions"), activeLogDirectories);
     return { deletedSessions, deletedLogs };
   }

@@ -606,7 +606,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useQuery } from "@tanstack/vue-query";
 import { controlPlaneQueryKeys } from "../../../api/queryKeys";
-import { getDesktopConnectionOptions } from "../../../api/remoteDesktop";
+import { getDesktopConnectionOptions, reportDesktopInputDiagnostics } from "../../../api/remoteDesktop";
 import { unavailableDesktopConnectionOptions } from "@task-handoff/protocol/control-plane-desktop";
 import { useI18n } from "vue-i18n";
 import {
@@ -1015,6 +1015,7 @@ function recentRemoteDesktopFrameSummary() {
 
 const remoteDesktopDiagnostics = createRemoteDesktopDiagnostics({
   enabled: () => controlPlaneSettings.data.value?.diagnosticLogs === true,
+  reportInput: reportDesktopInputDiagnostics,
   context: () => ({
     instanceId: props.instanceId,
     viewerSessionId: session.value?.snapshot.viewerSessionId,
@@ -1033,6 +1034,15 @@ const remoteDesktopDiagnostics = createRemoteDesktopDiagnostics({
     hasController: hasController.value,
     viewerCount: viewerCount.value,
     inputEpoch: epoch,
+    inputPending: inputResumePending,
+    documentFocused: document.hasFocus(),
+    surfaceFocused: surfaceHoldsFocus(),
+    surfacePaused: surfacePaused(),
+    streamReady: streamReady.value,
+    visibilityPending: visibilityResumePending,
+    visibilityRevision: visibilityResumeRevision,
+    mediaPaused: snapshot.value?.mediaPaused,
+    controlOpen: !!controlChannel(),
     sentSequence: seq,
   }),
 });
@@ -1815,6 +1825,7 @@ function openSignal(signalUrl: string) {
     // The WebRTC media/control path can outlive the signaling tunnel. Keep it
     // alive, but discard the input lease so the component cannot keep rejecting
     // stale epochs after the replacement tunnel becomes ready.
+    recordRemoteDesktopDiagnostic("input.local.suspend", { reason: "signal-closed" });
     suspend();
     recordRemoteDesktopDiagnostic("signal.recover", {
       closeCode: event.code,
@@ -1866,6 +1877,7 @@ async function applyRemoteDesktopSnapshot(next: DesktopSessionSnapshot) {
     return;
   }
   if (!next.isController) {
+    if (inputEnabled.value || inputResumePending) recordRemoteDesktopDiagnostic("input.local.suspend", { reason: "control-lost" });
     visibilityResumePending = false;
     visibilityResumeRevision = undefined;
     releaseInputState();
@@ -1882,6 +1894,7 @@ async function applyRemoteDesktopSnapshot(next: DesktopSessionSnapshot) {
     && !next.mediaPaused
     && (visibilityResumeRevision === undefined || next.sessionRevision > visibilityResumeRevision)
   ) {
+    remoteDesktopDiagnostics.record("input.visibility.confirmed");
     visibilityResumePending = false;
     visibilityResumeRevision = undefined;
     resumeWanted();
@@ -2355,6 +2368,7 @@ async function beginFallback(reason: "ice-failed" | "recovery-timeout", diagnost
   fallbackAttempt += 1;
   fallbackReconnectDeadline = Date.now() + 15_000;
   fallbackDiagnosticCode = diagnosticCode;
+  remoteDesktopDiagnostics.record("input.local.suspend", { reason: "fallback-switch" });
   suspend();
   inputResumePending = false;
   controlRequestPending.value = false;
@@ -2578,6 +2592,7 @@ function handleFallbackTransportFailure(attempt: number, code: string) {
   fallbackFirstFrame = false;
   streamReady.value = false;
   fallbackSize.value = undefined;
+  remoteDesktopDiagnostics.record("input.local.suspend", { reason: "fallback-disconnected" });
   suspend();
   inputResumePending = false;
   controlRequestPending.value = false;
@@ -2639,6 +2654,7 @@ function commitTransportUpgrade() {
   // The component drops the fallback-owned input epoch before releasing the
   // fallback sockets. Mirror that locally, then re-arm over WebRTC after the
   // upgrade so old epochs can never be replayed on the new transport.
+  remoteDesktopDiagnostics.record("input.local.suspend", { reason: "webrtc-upgrade" });
   releaseInputState();
   resetFallbackStateAfterTransport();
   connectionState.value = pc?.connectionState === "connected" ? "connected" : pc?.iceConnectionState ?? "connected";
@@ -2924,6 +2940,7 @@ function handleControlValue(value: any, channel = "control") {
   }
   if (value.type === "input.resumed") {
     if (props.preview || surfacePaused() || !inputRequested.value) {
+      recordRemoteDesktopDiagnostic("input.resume.discarded", { reason: props.preview ? "preview" : surfacePaused() ? "hidden" : "not-requested" });
       const control = controlChannel();
       if (control) wire(control, "input.suspend");
       releaseInputState();
@@ -2948,6 +2965,7 @@ function handleControlValue(value: any, channel = "control") {
     });
     releaseInputState();
     recordRemoteDesktopDiagnostic("input.suspended", {
+      shouldResume,
       cause: notice.cause || undefined,
       recoverable: notice.recoverable,
       sessionRevision: notice.sessionRevision,
@@ -2996,6 +3014,7 @@ function handleControlValue(value: any, channel = "control") {
       else scheduleInputResumeRetry(code);
       return;
     }
+    if (inputResumePending) recordRemoteDesktopDiagnostic("input.resume.error", { controlCode: code, shouldResume: false });
     inputResumePending = false;
     clearInputResumeTimers();
     inputResumeRetryCount = 0;
@@ -3163,26 +3182,30 @@ function stopWheelPump() {
   wheelFrame = undefined;
 }
 
+function inputBlocked(reason: string) {
+  if (!props.preview && !inputEnabled.value) remoteDesktopDiagnostics.record("input.resume.blocked", { reason });
+}
+
 async function resume() {
-  if (props.preview || surfacePaused()) return;
+  if (props.preview || surfacePaused()) return inputBlocked("hidden");
   if (!isController.value) {
     requestControl();
     return;
   }
-  if (!surfaceHoldsFocus()) return;
+  if (!surfaceHoldsFocus()) return inputBlocked(document.hasFocus() ? "surface-unfocused" : "window-unfocused");
   inputRequested.value = true;
-  if (
-    !signalingReady.value
-    || fallbackSwitching.value
-    || inputEnabled.value
-    || inputResumePending
-    || inputResumeRetryTimer !== undefined
-    || surfacePaused()
-  ) return;
+  if (inputEnabled.value) return;
+  if (!signalingReady.value) return inputBlocked("signal-not-ready");
+  if (fallbackSwitching.value) return inputBlocked("transport-switching");
+  if (inputResumePending) return inputBlocked("resume-pending");
+  if (inputResumeRetryTimer !== undefined) return inputBlocked("retry-pending");
+  if (surfacePaused()) return inputBlocked("hidden");
   const control = controlChannel();
-  if (!control) return;
+  if (!control) return inputBlocked("control-unavailable");
   inputResumePending = true;
   const generation = ++inputResumeGeneration;
+  const startedAt = performance.now();
+  remoteDesktopDiagnostics.record("input.resume.begin");
   try {
     await (navigator as Navigator & { keyboard?: { lock?: () => Promise<void> } }).keyboard?.lock?.();
   } catch {
@@ -3194,15 +3217,19 @@ async function resume() {
     || surfacePaused()
     || !surfaceHoldsFocus()
   ) {
-    if (generation === inputResumeGeneration) inputResumePending = false;
+    if (generation === inputResumeGeneration) {
+      inputResumePending = false;
+      inputBlocked(!inputRequested.value ? "not-requested" : surfacePaused() ? "hidden" : "focus-lost-before-send");
+    }
     return;
   }
   if (!wire(control, "input.resume", { sessionRevision: snapshot.value?.sessionRevision })) {
     inputResumePending = false;
-    return;
+    return inputBlocked("send-failed");
   }
   clearInputResumeRetryTimer();
   recordRemoteDesktopDiagnostic("input.resume.sent", {
+    elapsedMs: Math.round(performance.now() - startedAt),
     attempt: inputResumeRetryCount + 1,
     sessionRevision: snapshot.value?.sessionRevision,
   });
@@ -3302,7 +3329,7 @@ function clearInputResumeTimers() {
 }
 
 function primaryInputAction() {
-  if (fallbackSwitching.value) return;
+  if (fallbackSwitching.value) return inputBlocked("transport-switching");
   if (isController.value && !inputEnabled.value) focusSurfaceAndResume();
   else if (!isController.value) requestControl();
 }
@@ -3515,8 +3542,13 @@ function surfaceBlur(event: FocusEvent) {
 }
 
 function resumeWanted() {
-  if (props.preview || !inputRequested.value || surfacePaused() || visibilityResumePending || snapshot.value?.phase !== "active") return;
+  if (props.preview) return;
+  if (!inputRequested.value) return inputBlocked("not-requested");
+  if (surfacePaused()) return inputBlocked("hidden");
+  if (visibilityResumePending) return inputBlocked("visibility-pending");
+  if (snapshot.value?.phase !== "active") return inputBlocked("session-not-active");
   if (!isController.value) {
+    inputBlocked(hasController.value ? "other-controller" : "control-unclaimed");
     if (!hasController.value) requestControl();
     return;
   }
@@ -3593,6 +3625,7 @@ function sendVisibility() {
     visibilityResumeRevision = snapshot.value?.sessionRevision;
     visibilityResumePending = true;
   }
+  remoteDesktopDiagnostics.record("input.visibility.sent", { reason: hidden ? "hidden" : "visible" });
   return true;
 }
 
@@ -4145,6 +4178,7 @@ async function forceStop() {
 function cleanup() {
   usedTransportKeys.value = new Set();
   resetWindowResizeState();
+  remoteDesktopDiagnostics.flush();
   resetFallbackRuntime();
   stopWebRTCTransportWatch();
   webrtcPeerConnected.value = false;
@@ -4197,6 +4231,10 @@ function cleanup() {
   if (document.fullscreenElement === viewer.value) void document.exitFullscreen().catch(() => undefined);
   isFullscreen.value = false;
 }
+
+watch(() => controlPlaneSettings.data.value?.diagnosticLogs === true && !props.preview && streamReady.value && !inputEnabled.value && isController.value, paused => {
+  if (paused) remoteDesktopDiagnostics.record("input.paused.visible");
+});
 
 watch([inputEnabled, isController], ([enabled, controller]) => {
   if (enabled || controller) controlHintVisible.value = false;

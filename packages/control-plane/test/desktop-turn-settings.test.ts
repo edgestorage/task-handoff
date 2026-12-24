@@ -11,6 +11,7 @@ import { controlPlaneStorePaths } from "../src/control-plane/persistence/paths.t
 import { SecretEnvelopeService } from "../src/control-plane/persistence/secret-envelope.ts";
 import { DesktopTurnSettingsService } from "../src/control-plane/remote-desktop/turn-settings.ts";
 import { registerRemoteDesktopRoutes } from "../src/control-plane/http/remote-desktop-routes.ts";
+import { createControlPlaneDiagnosticLogger } from "../src/control-plane/diagnostics/logs.ts";
 import { setControlPlaneRequestActor } from "../src/control-plane/http/request-actor.ts";
 import { cloudEventAllowed, routeAuthorization } from "../src/control-plane/http/cloud-relay-authorization.ts";
 import { ControlPlaneEventBus } from "../src/control-plane/events/bus.ts";
@@ -140,6 +141,53 @@ test("settings permission and viewer options are separate; disabled TURN never i
   assert.deepEqual(routeAuthorization("GET", url), { action: "manage-settings", resource: { type: "control-plane-settings" } });
   assert.equal(cloudEventAllowed({ permissionIds: ["instances:interactive"] }, { type: "desktop-connection-options.changed", topic: "desktop-connection-options" }), true);
   assert.equal(cloudEventAllowed({ permissionIds: ["instances:interactive"] }, { type: "desktop-turn.updated", topic: "system" }), false);
+});
+
+test("viewer input diagnostics require the same device, permission and enabled logging and only persist allowed fields", async t => {
+  const { root, service } = await fixture(t);
+  const app = Fastify(); await app.register(websocket);
+  let enabled = false;
+  let deviceSessionId = "device_1";
+  const actor = { type: "user", identityId: "identity_1", userId: "user_1", permissionIds: ["instances:interactive"], roleIds: [], nodeScope: { kind: "all" }, instanceScope: { kind: "inherit-node-scope" }, authorizationRevision: 1, requiresPasswordChange: false } as const;
+  app.addHook("onRequest", async request => { setControlPlaneRequestActor(request, actor as any); });
+  const capability = { ...unsupportedRemoteDesktopCapabilities(), available: true, runtimeKind: "local" };
+  const access = registerRemoteDesktopRoutes({
+    app, events: new ControlPlaneEventBus(), authorizationConnections: { track: () => () => {} } as any,
+    service: {
+      desktopTurn: service, diagnosticLogsEnabled: () => enabled,
+      requireControlledInstance: async () => ({ id: "inst_1", nodeId: "node_1", capabilities: { features: { remoteDesktop: capability } } }),
+      desktopRequest: async (_id: string, operation: string, command: any) => operation === "reserve" ? {
+        type: "reserved", attachToken: "private-attach", attachExpiresAt: Date.now() + 30_000,
+        snapshot: { viewerSessionId: "rdv_1", sessionRevision: 1, phase: "starting", captureSelection: command.captureSelection, sessionExpiresAt: Date.now() + 60_000, idleExpiresAt: null, mediaPaused: false, reason: null },
+      } : { type: "stopped" },
+    } as any,
+    principal: async () => ({ actor: actor as any, deviceSessionId }), renewAuthorization: async () => true,
+    diagnosticLogger: createControlPlaneDiagnosticLogger(root, () => enabled, {}),
+  });
+  t.after(async () => { await access.shutdown(); await app.close(); });
+  const url = "/api/controlled-instances/inst_1/remote-desktop-sessions";
+  const created = await app.inject({ method: "POST", url, payload: { requestId: "diagnostics-create", selection: { sourceRef: "display-primary" }, turnSource: "none" } });
+  assert.equal(created.statusCode, 200, created.body);
+  const entry = {
+    event: "input.resume.blocked", reason: "surface-unfocused", sequence: 1, time: new Date().toISOString(),
+    signalingReady: true, controller: true, hasController: true, inputRequested: true, inputEnabled: false,
+    inputPending: false, documentFocused: true, surfaceFocused: false, surfacePaused: false,
+    streamReady: true, controlOpen: true, visibilityPending: false,
+  };
+  const report = () => app.inject({ method: "POST", url: `${url}/rdv_1/input-diagnostics`, payload: {
+    entries: [{ ...entry, clipboard: "private", stack: "private", viewerSessionId: "spoofed" }],
+  } });
+  const file = path.join(root, "control-plane.log");
+  assert.equal((await report()).statusCode, 200);
+  assert.equal(fs.existsSync(file), false);
+  enabled = true;
+  deviceSessionId = "device_2";
+  assert.equal((await report()).statusCode, 404);
+  deviceSessionId = "device_1";
+  assert.equal((await report()).statusCode, 200);
+  const row = JSON.parse(fs.readFileSync(file, "utf8"));
+  assert.equal(row.message, "remote-desktop.viewer.input");
+  assert.deepEqual(row.data, { instanceId: "inst_1", viewerSessionId: "rdv_1", entries: [entry] });
 });
 
 test("desktop permission inspection and requests require instance management", async t => {

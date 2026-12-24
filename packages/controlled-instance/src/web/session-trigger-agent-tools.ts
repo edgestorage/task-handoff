@@ -160,7 +160,7 @@ export class SessionTriggerAgentToolService {
         updated: false,
         settled: false,
         sessionTriggerId: result.trigger.sessionTriggerId,
-        snapshot: listableSnapshot(this.options.store, session.id, this.options.scriptRuntimeSnapshot),
+        revision: this.options.store.revision(),
       };
     } catch (error) {
       if (errorCode(error) !== "TRIGGER_REQUEST_ALREADY_SETTLED") throw error;
@@ -168,7 +168,7 @@ export class SessionTriggerAgentToolService {
         created: false,
         updated: false,
         settled: true,
-        snapshot: listableSnapshot(this.options.store, session.id, this.options.scriptRuntimeSnapshot),
+        revision: this.options.store.revision(),
       };
     }
   }
@@ -182,7 +182,7 @@ export class SessionTriggerAgentToolService {
         removed: false,
         absent: true,
         sessionTriggerId: input.sessionTriggerId,
-        snapshot: listableSnapshot(this.options.store, session.id, this.options.scriptRuntimeSnapshot),
+        revision: this.options.store.revision(),
       };
     }
     const removed = this.options.store.removeSessionTrigger(input.sessionTriggerId);
@@ -191,7 +191,7 @@ export class SessionTriggerAgentToolService {
       removed,
       absent: !removed,
       sessionTriggerId: input.sessionTriggerId,
-      snapshot: listableSnapshot(this.options.store, session.id, this.options.scriptRuntimeSnapshot),
+      revision: this.options.store.revision(),
     };
   }
 
@@ -242,7 +242,7 @@ export class SessionTriggerAgentToolService {
       updated: result.updated,
       settled: false,
       sessionTriggerId: result.trigger.sessionTriggerId,
-      snapshot: listableSnapshot(this.options.store, session.id, this.options.scriptRuntimeSnapshot),
+      revision: this.options.store.revision(),
     };
   }
 

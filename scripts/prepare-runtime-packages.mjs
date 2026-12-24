@@ -8,6 +8,7 @@ import { Argument, Command } from "commander";
 import { runtimePackages, resolveControlledInstanceImplementation, selectRuntimePackages } from "../runtime-packages.config.mjs";
 import { prepareGitHelper } from "./runtime-git-helper.mjs";
 import { exactInstalledDependencies } from "./runtime-dependency-versions.mjs";
+import { bundleKubernetesInstallation } from "./bundle-kubernetes-installation.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const require = createRequire(import.meta.url);
@@ -37,20 +38,6 @@ const [requestedTarget] = program.processedArgs;
 const selectedNames = new Set(selectRuntimePackages(requestedTarget));
 const selected = Object.entries(runtimePackages).filter(([name]) => selectedNames.has(name));
 const controlledInstanceImplementation = resolveControlledInstanceImplementation();
-
-async function bundleNodeAgentKubernetesInstallation(packageDir) {
-  const source = process.env.TASK_HANDOFF_KUBERNETES_INSTALLATION_FILE?.trim();
-  if (!source) return;
-  const sourcePath = path.resolve(root, source);
-  if (!fs.existsSync(sourcePath) || !fs.statSync(sourcePath).isFile()) {
-    throw new Error(`Kubernetes installation descriptor was not found: ${path.relative(root, sourcePath)}`);
-  }
-  const { NodeAgentKubernetesInstallationSchema } = await import(
-    pathToFileURL(path.join(root, "packages/protocol/src/node-agent-kubernetes-installation.ts")).href
-  );
-  const descriptor = NodeAgentKubernetesInstallationSchema.parse(JSON.parse(fs.readFileSync(sourcePath, "utf8")));
-  fs.writeFileSync(path.join(packageDir, "installation.json"), `${JSON.stringify(descriptor, null, 2)}\n`);
-}
 
 function copyBundledNodePty(packageDir) {
   const sourceDir = path.dirname(require.resolve("node-pty/package.json"));
@@ -133,7 +120,9 @@ for (const [name, definition] of selected) {
     if (asset.executable) copyLinuxExecutable(path.join(root, asset.source), destination);
     else fs.copyFileSync(path.join(root, asset.source), destination);
   }
-  if (definition.bundledKubernetesInstallation) await bundleNodeAgentKubernetesInstallation(packageDir);
+  if (definition.bundledKubernetesInstallation) {
+    bundleKubernetesInstallation(packageDir, process.env.TASK_HANDOFF_KUBERNETES_INSTALLATION_FILE, process.env.TASK_HANDOFF_VERSION || rootPackage.version);
+  }
 
   const binDir = path.join(packageDir, "bin");
   fs.mkdirSync(binDir, { recursive: true });

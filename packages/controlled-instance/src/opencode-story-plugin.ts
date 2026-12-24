@@ -103,7 +103,7 @@ export function createOpenCodeStoryPlugin(options: PluginOptions = {
       ...(instanceConnectionsEnabled ? [
         ["thctl_instance_connection", {
           description: THCTL_INSTANCE_AGENT_TOOL_DESCRIPTIONS.thctl_instance_connection,
-          args: {},
+          args: THCTL_INSTANCE_AGENT_TOOL_SCHEMAS.thctl_instance_connection.input.shape,
           execute: (args: unknown, context: OpenCodeToolContext) => invoke(options, "thctl_instance_connection", args, context),
         }],
       ] as const : []),

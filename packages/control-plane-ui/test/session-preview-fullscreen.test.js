@@ -45,8 +45,8 @@ test("main window persists expanded preview while standalone window stays expand
   assert.match(workbench, /watch\(mainSessionPreviewExpanded, \(expanded\) => \{\s*window\.localStorage\?\.setItem\(MAIN_SESSION_PREVIEW_EXPANDED_STORAGE_KEY, String\(expanded\)\);/);
 });
 
-test("standalone window removes the expand/restore preview button", () => {
-  assert.match(preview, /<button v-if="!standalone" type="button" class="preview-expand-button" :aria-label="previewExpanded \? t\('sessions\.tabs\.restore'\) : t\('sessions\.tabs\.expand'\)"/);
+test("only the compact main window shows the expand/restore preview button", () => {
+  assert.match(preview, /<button v-if="compactShell && !standalone" type="button" class="preview-expand-button" :aria-label="previewExpanded \? t\('sessions\.tabs\.restore'\) : t\('sessions\.tabs\.expand'\)"/);
   assert.match(preview, /<Minimize2 v-if="previewExpanded" :size="15" \/>\s*<Maximize2 v-else :size="15" \/>/);
 });
 

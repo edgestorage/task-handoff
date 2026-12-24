@@ -45,7 +45,7 @@
                 <Tooltip>
                   <TooltipTrigger as-child>
                     <span class="ai-session-sticky-context-item">
-                      <Boxes :size="14" aria-hidden="true" />
+                      <InstanceRuntimeIcon :runtime-type="runtimeType" />
                       <span>{{ instanceName }}</span>
                     </span>
                   </TooltipTrigger>
@@ -59,7 +59,7 @@
             <Tooltip>
               <TooltipTrigger as-child>
                 <span class="ai-session-sticky-context-item">
-                  <Boxes :size="14" aria-hidden="true" />
+                  <InstanceRuntimeIcon :runtime-type="runtimeType" />
                   <span>{{ instanceName }}</span>
                 </span>
               </TooltipTrigger>
@@ -76,7 +76,9 @@
 
 <script setup lang="ts">
 import { computed } from "vue";
-import { Boxes, Folder } from "@lucide/vue";
+import { Folder } from "@lucide/vue";
+import type { NodeRuntime } from "../../api/types";
+import InstanceRuntimeIcon from "../InstanceRuntimeIcon.vue";
 import AiAgentIcon from "../AiAgentIcon.vue";
 import type { AiAgentId } from "../aiAgentIcon";
 import { ContextMenu, ContextMenuTrigger, openContextMenuOnClick } from "../ui/context-menu";
@@ -92,6 +94,7 @@ const props = withDefaults(defineProps<{
   folderPath: string;
   instanceContextMenuEnabled?: boolean;
   instanceName: string;
+  runtimeType?: NodeRuntime["type"];
   nodeName: string;
   statusLabel: string;
 }>(), {

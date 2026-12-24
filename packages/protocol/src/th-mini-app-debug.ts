@@ -143,9 +143,9 @@ export type ThMiniAppDebugCloseInput = z.infer<typeof ThMiniAppDebugCloseInputSc
 
 export const ThMiniAppDebugAccessInputSchema = z
   .object({
-    appId: ThMiniAppIdSchema.optional(),
-    expectedRevision: z.number().int().positive().optional(),
-    requestRef: DebugRefSchema.optional(),
+    appId: ThMiniAppIdSchema.optional().describe("Start a request with appId and expectedRevision together."),
+    expectedRevision: z.number().int().positive().optional().describe("Exact revision of the app to debug."),
+    requestRef: DebugRefSchema.optional().describe("From a pending result. Omit both appId and expectedRevision when continuing."),
   })
   .superRefine((value, context) => {
     const isNewRequest = value.appId !== undefined || value.expectedRevision !== undefined;

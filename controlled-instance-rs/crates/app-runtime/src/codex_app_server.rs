@@ -185,16 +185,7 @@ pub fn story_mcp_args(environment: &std::collections::BTreeMap<String, String>) 
         .map(str::trim)
         .filter(|value| !value.is_empty());
     match (endpoint, token) {
-        (Some(endpoint), Some(_)) => vec![
-            "-c".to_string(),
-            format!(
-                "mcp_servers.task_handoff.url='{}/mcp'",
-                endpoint.trim_end_matches('/')
-            ),
-            "-c".to_string(),
-            "mcp_servers.task_handoff.bearer_token_env_var='TASK_HANDOFF_AGENT_TOOLS_TOKEN'"
-                .to_string(),
-        ],
+        (Some(endpoint), Some(_)) => controlled_instance_ai_session::codex_story_mcp_args(endpoint),
         _ => Vec::new(),
     }
 }
@@ -743,6 +734,14 @@ mod tests {
                 "mcp_servers.task_handoff.url='http://127.0.0.1:7777/mcp'",
                 "-c",
                 "mcp_servers.task_handoff.bearer_token_env_var='TASK_HANDOFF_AGENT_TOOLS_TOKEN'",
+                "-c",
+                "mcp_servers.task_handoff.tool_input_schema_max_bytes=8192",
+                "-c",
+                "mcp_servers.th_mini_app.url='http://127.0.0.1:7777/th-mini-app/mcp'",
+                "-c",
+                "mcp_servers.th_mini_app.bearer_token_env_var='TASK_HANDOFF_AGENT_TOOLS_TOKEN'",
+                "-c",
+                "mcp_servers.th_mini_app.tool_input_schema_max_bytes=8192",
             ]
         );
     }

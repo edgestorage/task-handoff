@@ -10,6 +10,10 @@ async function buildServerArchive(appOutDir, options = {}) {
   const source = path.join(appOutDir, "source");
   const resources = path.join(appOutDir, "TaskHandoff.app", "Contents", "Resources");
   fs.mkdirSync(resources, { recursive: true });
+  if (options.installation) {
+    fs.mkdirSync(path.join(source, "build"), { recursive: true });
+    fs.writeFileSync(path.join(source, "build", "installation.json"), JSON.stringify(options.installation));
+  }
   for (const file of ["bin/task-handoff.js", "dist/cli.js", "dist/embedded-browser-control.js", "node_modules/fastify/package.json", "packages/control-plane-ui/dist/index.html"]) {
     if (file === options.omit) continue;
     const target = path.join(source, file);
@@ -56,6 +60,27 @@ test("afterPack rejects missing and unintentionally unpacked archive entries", a
     () => validateDesktopServerRuntime(context),
     /incomplete: dist\/embedded-browser-control\.js, node_modules\/fastify\/package\.json$/,
   );
+});
+
+test("desktop releases require the matching Kubernetes descriptor inside app.asar", async (contextTest) => {
+  const appOutDir = fs.mkdtempSync(path.join(os.tmpdir(), "desktop-helm-"));
+  contextTest.after(() => fs.rmSync(appOutDir, { recursive: true, force: true }));
+  const projectDir = path.join(appOutDir, "source");
+  fs.mkdirSync(path.join(projectDir, "docker"), { recursive: true });
+  const context = {
+    appOutDir, electronPlatformName: "darwin",
+    packager: { projectDir, appInfo: { productFilename: "TaskHandoff", version: "1.2.3" } },
+  };
+  await buildServerArchive(appOutDir);
+  assert.doesNotThrow(() => validateDesktopServerRuntime(context, false));
+  assert.throws(() => validateDesktopServerRuntime(context, true), /incomplete: build\/installation.json/);
+  await buildServerArchive(appOutDir, { installation: { chart: { version: "1.2.3" } } });
+  assert.doesNotThrow(() => validateDesktopServerRuntime(context, true));
+  context.packager.appInfo.version = "1.2.4";
+  assert.throws(() => validateDesktopServerRuntime(context, true), /does not match/);
+  context.packager.appInfo.version = "1.2.3";
+  fs.writeFileSync(path.join(projectDir, "build", "installation.json"), "{}");
+  assert.throws(() => validateDesktopServerRuntime(context, true), /does not match/);
 });
 
 test("afterPack requires the dedicated transparent tray icon", () => {

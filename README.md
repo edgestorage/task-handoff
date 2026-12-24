@@ -11,6 +11,7 @@
     <a href="https://discord.gg/uhSxCsPeHs"><img src="https://img.shields.io/badge/Discord-Join-5865F2?logo=discord&logoColor=white" alt="Discord community"></a>
     <a href="LICENSE"><img src="https://img.shields.io/badge/License-Apache--2.0-D22128" alt="Apache-2.0 License"></a>
   </p>
+  <p><strong><a href="https://demo.thandoff.com/">Try the live demo</a></strong></p>
   <p><strong>English</strong> | <a href="README_CN.md">简体中文</a></p>
 </div>
 

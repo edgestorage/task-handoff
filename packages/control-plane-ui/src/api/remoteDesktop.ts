@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { CustomTurnSettingsSchema, DesktopConnectionOptionsSchema, type CustomTurnUpdate } from "@task-handoff/protocol/control-plane-desktop";
+import { CustomTurnSettingsSchema, DesktopConnectionOptionsSchema, type CustomTurnUpdate, type DesktopInputDiagnostic } from "@task-handoff/protocol/control-plane-desktop";
 import { ApiError } from "./client";
 
 import {
@@ -23,6 +23,10 @@ import { createBrowserUuid } from "../lib/random-id";
 export type RemoteDesktopSource = DesktopSource;
 export type RemoteDesktopCreated = z.infer<typeof DesktopCreatedSchema>;
 export type RemoteDesktopSignalTicket = z.infer<typeof DesktopSignalTicketSchema>;
+
+export function reportDesktopInputDiagnostics(instanceId: string, viewerSessionId: string, entries: DesktopInputDiagnostic[]) {
+  return postApiData<null>(`controlled-instances/${encodeURIComponent(instanceId)}/remote-desktop-sessions/${encodeURIComponent(viewerSessionId)}/input-diagnostics`, { entries });
+}
 
 export async function listRemoteDesktopSources(instanceId: string, signal?: AbortSignal) {
   const value = await getApiData<{ sources: RemoteDesktopSource[] }>(`controlled-instances/${encodeURIComponent(instanceId)}/remote-desktop/sources`, { signal });

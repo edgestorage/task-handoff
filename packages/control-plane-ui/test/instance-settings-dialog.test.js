@@ -223,3 +223,26 @@ test("instance settings keeps a stable height within the viewport", () => {
   assert.match(dialog, /max-height: calc\(100vh - 36px\);/);
   assert.match(dialog, /\.instance-settings-scroll\s*\{[^}]*height: 100%;/s);
 });
+
+test("instance settings details cover the instance header diagnostics", () => {
+  const dialog = read("src/apps/control-plane/instance-settings/InstanceSettingsDialog.vue");
+  const zh = read("src/i18n/locales/zh-CN/instances.ts");
+  const en = read("src/i18n/locales/en-US/instances.ts");
+
+  assert.match(dialog, /t\("instances\.settings\.source"\)/);
+  assert.match(dialog, /instanceSourceLabel\(props\.instance, t\)/);
+  assert.match(dialog, /instanceSourceLocation\(props\.instance, t\)/);
+  assert.match(dialog, /instanceImageReference/);
+  assert.match(dialog, /instanceRuntimeDetail/);
+  assert.match(dialog, /t\("instances\.settings\.protocolStatus"\)/);
+  assert.match(dialog, /instance\.protocolCompatible \? t\("instances\.settings\.protocolOk"\) : t\("instances\.settings\.protocolMismatch"\)/);
+  assert.match(dialog, /t\("instances\.settings\.buildId"\)/);
+  assert.match(dialog, /t\("instances\.settings\.gitCommit"\)/);
+  assert.match(dialog, /t\("instances\.settings\.imageReference"\)/);
+  assert.match(dialog, /t\("instances\.settings\.builtAt"\)/);
+  for (const locale of [zh, en]) {
+    for (const key of ["source", "protocolStatus", "protocolOk", "protocolMismatch", "buildId", "gitCommit", "imageReference", "builtAt"]) {
+      assert.match(locale, new RegExp(`\\b${key}:`));
+    }
+  }
+});

@@ -6,27 +6,27 @@ export const ScheduleSourceSchema = z.union([
   z.object({
     type: z.literal("schedule"),
     scheduleKind: z.literal("interval").default("interval"),
-    intervalMs: z.number().int().min(1_000).describe("Interval in milliseconds (minimum 1000). The first run happens after this interval; it does not fire immediately."),
+    intervalMs: z.number().int().min(1_000).describe("At least 1000 ms. First run after one interval."),
   }).describe("Recurring interval schedule."),
   z.object({
     type: z.literal("schedule"),
     scheduleKind: z.literal("daily"),
-    timeOfDay: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/).describe("Local wall-clock time in HH:mm, from 00:00 through 23:59."),
-    timezone: NonEmptyTrimmedTextSchema.max(120).describe("IANA timezone such as Asia/Shanghai. Required so the server does not depend on its own timezone."),
+    timeOfDay: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/).describe("Local HH:mm (00:00-23:59)."),
+    timezone: NonEmptyTrimmedTextSchema.max(120).describe("IANA timezone, e.g. Asia/Shanghai."),
   }).describe("Daily wall-clock schedule."),
   z.object({
     type: z.literal("schedule"),
     scheduleKind: z.literal("weekly"),
-    weekdays: z.array(z.number().int().min(0).max(6)).min(1).max(7).describe("Weekdays to fire: 0=Sunday through 6=Saturday."),
-    timeOfDay: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/).describe("Local wall-clock time in HH:mm, from 00:00 through 23:59."),
-    timezone: NonEmptyTrimmedTextSchema.max(120).describe("IANA timezone such as Asia/Shanghai. Required so the server does not depend on its own timezone."),
+    weekdays: z.array(z.number().int().min(0).max(6)).min(1).max(7).describe("0=Sunday through 6=Saturday."),
+    timeOfDay: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/).describe("Local HH:mm (00:00-23:59)."),
+    timezone: NonEmptyTrimmedTextSchema.max(120).describe("IANA timezone, e.g. Asia/Shanghai."),
   }).describe("Weekly wall-clock schedule."),
 ]);
 
 export const OnceScheduleSourceSchema = z.object({
   type: z.literal("schedule"),
   scheduleKind: z.literal("once"),
-  at: DateTimeStringSchema.describe("Absolute ISO 8601 time. A past time fires shortly after creation. The rule accepts at most one run."),
+  at: DateTimeStringSchema.describe("ISO 8601. Past times fire shortly after creation. At most one run."),
 }).describe("One-shot absolute schedule.");
 
 export const AiSessionTriggerEventSchema = z.enum(["status", "message"]);
@@ -36,22 +36,22 @@ export const TriggerSourceSchema = z.union([
   ScheduleSourceSchema,
   z.object({
     type: z.literal("file-change"),
-    roots: z.array(NonEmptyTrimmedTextSchema.max(4096)).min(1).max(50).describe("Workspace-relative directories to watch recursively. Create the root before arming the rule."),
-    globs: z.array(NonEmptyTrimmedTextSchema.max(500)).min(1).max(100).describe("Workspace-relative glob patterns to match, for example **/result.json."),
-    ignore: z.array(NonEmptyTrimmedTextSchema.max(500)).max(100).optional().describe("Optional workspace-relative glob patterns to ignore."),
-    debounceMs: z.number().int().min(100).max(60_000).default(1_500).describe("Debounce window in milliseconds, 100-60000. Default 1500. The event summary lists changed files."),
+    roots: z.array(NonEmptyTrimmedTextSchema.max(4096)).min(1).max(50).describe("Existing workspace-relative directories, watched recursively."),
+    globs: z.array(NonEmptyTrimmedTextSchema.max(500)).min(1).max(100).describe("Workspace-relative globs, e.g. **/result.json."),
+    ignore: z.array(NonEmptyTrimmedTextSchema.max(500)).max(100).optional().describe("Workspace-relative globs to exclude."),
+    debounceMs: z.number().int().min(100).max(60_000).default(1_500).describe("100-60000 ms, default 1500. Summary lists changed files."),
   }).describe("Watch workspace files and fire when matching files change."),
   z.object({
     type: z.literal("ai-session"),
     agent: NonEmptyTrimmedTextSchema.max(80).optional().describe("Optional source agent filter, for example codex or claude."),
     statuses: z.array(z.enum(["running", "waiting", "idle", "failed"])).max(20).optional().describe("Optional source lifecycle filters."),
     phases: z.array(z.enum(["thinking", "tool", "editing", "approval", "responding", "unknown"])).max(20).optional().describe("Optional source phase filters."),
-    events: z.array(AiSessionTriggerEventSchema).min(1).max(2).optional().describe("Events to observe. Omit to observe status changes. message events require a source agent with live message support."),
+    events: z.array(AiSessionTriggerEventSchema).min(1).max(2).optional().describe("Default: status. Message events require live message support from the source agent."),
   }).describe("Watch an authorized AI Session, including this Session."),
 ]);
 
 export const TriggerActionSchema = z.object({
-  promptTemplate: NonEmptyTrimmedTextSchema.max(20_000).describe("Prompt delivered as a user message. Supports {{trigger.sessionTriggerId}}, {{trigger.name}}, {{trigger.configHash}}, {{event.type}}, and {{event.summary}}. Make it idempotent and state whether the agent should reply or stay quiet."),
+  promptTemplate: NonEmptyTrimmedTextSchema.max(20_000).describe("User message. Supports {{trigger.sessionTriggerId}}, {{trigger.name}}, {{trigger.configHash}}, {{event.type}} and {{event.summary}}. Make it idempotent; specify whether to reply."),
 }).describe("Action prompt for the receiving Session.");
 
 // Compatibility window from the first stable release containing target-session
@@ -62,15 +62,15 @@ export const TriggerActionSchema = z.object({
 // matrix drops the last legacy-semantics instance/client, together with a
 // one-time definition-hash migration for stored templates and applied triggers.
 // It remains part of triggerDefinitionHash until that explicit migration.
-const TriggerMaxConcurrentRunsSchema = z.number().int().min(1).max(20).describe("Deprecated compatibility field, 1-20. Default 1. It no longer affects execution or busy detection. Clients stop displaying and submitting it immediately; protocol retention ends no earlier than V+2 (v0.0.80) and requires a definition-hash migration.");
-const TriggerWhenBusySchema = z.enum(["skip", "queue", "steer"]).describe("Policy when the target AI Session is busy (status running or waiting). skip records a session-busy skip without consuming maxRuns or queueing; queue keeps one merged pending event on the trigger side and starts one new turn after the target and higher-priority user queue are idle, and never writes to the AI Session message queue; steer injects into the active turn when the provider truly supports steer, or starts a new turn when idle, and fails without queueing or fallback when steering is unsupported. Default skip.");
+const TriggerMaxConcurrentRunsSchema = z.number().int().min(1).max(20).describe("Deprecated and ignored. Omit this field.");
+const TriggerWhenBusySchema = z.enum(["skip", "queue", "steer"]).describe("When the target is running or waiting, skip (default) drops the event without consuming maxRuns. queue merges one pending event until the target and user queue are idle; it never writes to the AI Session message queue. steer requires provider support to inject into the active turn; otherwise it fails without fallback.");
 
 export const TRIGGER_SKIP_REASON_SESSION_BUSY = "session-busy" as const;
 export const TRIGGER_SESSION_RUN_BUSY = "TRIGGER_SESSION_RUN_BUSY" as const;
 export const TRIGGER_SESSION_QUEUE_FORBIDDEN = "TRIGGER_SESSION_QUEUE_FORBIDDEN" as const;
 
 export const TriggerPolicyInputSchema = z.object({
-  cooldownMs: z.number().int().min(0).max(86_400_000).optional().describe("Minimum interval between automatically started runs in milliseconds, up to 86400000. Cooldown is inbound admission before whenBusy; it is not a wait timer."),
+  cooldownMs: z.number().int().min(0).max(86_400_000).optional().describe("0-86400000 ms. Skip automatic runs during cooldown before checking whenBusy; do not delay them."),
   maxConcurrentRuns: TriggerMaxConcurrentRunsSchema.optional(),
   whenBusy: TriggerWhenBusySchema.optional(),
 }).describe("Run gating and delivery policy.");
@@ -93,12 +93,12 @@ export const TriggerConfigSchema = z.object({
 
 export const ScriptTriggerSourceSchema = z.object({
   type: z.literal("script"),
-  path: NonEmptyTrimmedTextSchema.max(4096).describe("Workspace-relative path to an existing executable script."),
+  path: NonEmptyTrimmedTextSchema.max(4096).describe("Executable script. Relative paths and the script working directory use the instance workspace root."),
   args: z.array(z.string().max(4096)).max(100).default([]).describe("Arguments passed to the script."),
-  runWithInstance: z.boolean().optional().describe("Defaults to true for new inline MCP rules. Start once when the enabled rule is created and once per subsequent instance start while the rule is active. Instance stop, pause, expiry, or removal stops the script without sending a prompt or using a run. An exit does not restart the script during the same instance run. Set false for a one-shot script. Templates retain their saved setting; rules saved without this field run once."),
-  timeoutMs: z.number().int().min(1_000).optional().describe("Optional maximum script runtime in milliseconds (minimum 1000). If omitted, an instance-lifetime script has no runtime timeout; a one-shot script defaults to 600000."),
-  maxOutputBytes: z.number().int().min(1_024).max(10_000_000).optional().describe("Maximum captured stdout/stderr bytes, 1024-10000000. Default 65536. Exit 0 fires with output in {{event.summary}}; exit 2 settles silently as skipped."),
-}).strip().describe("Run a workspace script; its exit code controls whether the action fires. Use runWithInstance for long-lived listeners that should start again when the instance starts.");
+  runWithInstance: z.boolean().optional().describe("New inline default: true. Start now and once per subsequent instance start while active. Stop, pause, expiry or removal cancels without a prompt or run charge. No automatic restart on exit. False runs once. Templates keep their saved setting; missing means once."),
+  timeoutMs: z.number().int().min(1_000).optional().describe("Minimum 1000 ms. Default: unlimited with runWithInstance=true, otherwise 600000 ms."),
+  maxOutputBytes: z.number().int().min(1_024).max(10_000_000).optional().describe("Captured stdout/stderr: 1024-10000000 bytes, default 65536."),
+}).strip().describe("Exit 0 fires; exit 2 skips silently. Other exit codes, launch errors and timeouts report failure. Use {{event.summary}} for output.");
 
 export const TriggerSourceV2Schema = z.union([
   TriggerSourceSchema,
@@ -506,11 +506,11 @@ export const SessionTriggerCreateInputSchema = z.object({
   description: TriggerConfigSchema.shape.description.describe("Optional rule description, at most 1000 characters."),
   source: TriggerSourceV2Schema.describe("What event fires the rule. Provide exactly one source."),
   action: TriggerActionSchema,
-  policy: TriggerPolicyInputSchema.optional().describe("Run gating and delivery policy. whenBusy applies to the target AI Session: skip on a busy target, merge one pending event on the trigger side for queue, or steer into the active turn when truly supported."),
+  policy: TriggerPolicyInputSchema.optional().describe("Automatic run limits and delivery policy."),
   target: TriggerTargetSchema,
-  sourceRef: TriggerSourceRefSchema.optional().describe("Only valid for ai-session sources. Omit to observe this Session, or select another Session in the same Story that this Session may read."),
-  maxRuns: SessionTriggerSchema.shape.maxRuns.describe("Optional cap on accepted runs, 1-1000000. Busy, cooldown, and terminal skips do not consume it."),
-  expiresAt: SessionTriggerSchema.shape.expiresAt.describe("Optional absolute ISO 8601 deadline. Expired rules stop firing and are omitted from list_session_triggers."),
+  sourceRef: TriggerSourceRefSchema.optional().describe("ai-session only: defaults to self. May select a readable Session in the same Story."),
+  maxRuns: SessionTriggerSchema.shape.maxRuns.describe("1-1000000 accepted runs. Skips do not count."),
+  expiresAt: SessionTriggerSchema.shape.expiresAt.describe("ISO 8601 deadline. Expired rules stop firing and are unlisted."),
   clientRequestId: SessionTriggerSchema.shape.clientRequestId,
 }).strip();
 

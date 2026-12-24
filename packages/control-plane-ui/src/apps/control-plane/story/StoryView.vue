@@ -2710,7 +2710,7 @@ onBeforeUnmount(() => {
 .story-tree-story-row:hover,.story-tree-story-row:focus-within { --story-tree-row-bg:var(--sidebar-row-hover-bg,var(--surface-active)); }
 .story-tree-story-row:has(.story-tree-story.active) { --story-tree-row-bg:var(--sidebar-row-selected-bg,var(--surface-active)); }
 .story-tree-story-row .story-tree-story { background:var(--story-tree-row-bg); }
-.story-tree-item { position:relative; display:flex; align-items:center; width:100%; min-width:0; gap:8px; border:0; border-radius:6px; background:transparent; color:inherit; cursor:pointer; padding:8px; text-align:left; }
+.story-tree-item { position:relative; display:flex; align-items:center; width:100%; min-width:0; gap:8px; border:0; border-radius:calc(var(--radius) - 4px); background:transparent; color:inherit; cursor:pointer; padding:8px; text-align:left; }
 .story-tree-story { padding-right:36px; padding-left:32px; padding-block:10px; }
 .story-tree-icon { position:relative; display:grid; width:16px; height:16px; flex:0 0 16px; place-items:center; }
 .story-assistant-glyph { display:block; width:16px; height:16px; flex:none; background:currentColor; mask:url("../../../assets/th-assistant-16.svg") center / contain no-repeat; }

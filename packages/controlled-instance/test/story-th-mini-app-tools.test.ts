@@ -49,12 +49,12 @@ test("th-mini-app Agent tools resolve runtime package paths relative to the sess
     });
     await service.invoke(current, "th_mini_app_describe", { appId: "th_mini_app_1" });
     await service.invoke(current, "th_mini_app_present", { appId: "th_mini_app_1" });
-    await service.invoke(current, "th_mini_app_read", {
+    await service.invoke(current, "th_mini_app_call", {
       appId: "th_mini_app_1",
       name: "workspace.read",
       arguments: { path: "README.md" },
     });
-    await service.invoke(current, "th_mini_app_invoke", {
+    await service.invoke(current, "th_mini_app_call", {
       appId: "th_mini_app_1",
       name: "workspace.write",
     });
@@ -74,8 +74,8 @@ test("th-mini-app Agent tools resolve runtime package paths relative to the sess
     assert.deepEqual(calls.slice(3), [
       { tool: "th_mini_app_describe", args: { appId: "th_mini_app_1" } },
       { tool: "th_mini_app_present", args: { appId: "th_mini_app_1" } },
-      { tool: "th_mini_app_read", args: { appId: "th_mini_app_1", name: "workspace.read", arguments: { path: "README.md" } } },
-      { tool: "th_mini_app_invoke", args: { appId: "th_mini_app_1", name: "workspace.write", arguments: {} } },
+      { tool: "th_mini_app_call", args: { appId: "th_mini_app_1", name: "workspace.read", arguments: { path: "README.md" } } },
+      { tool: "th_mini_app_call", args: { appId: "th_mini_app_1", name: "workspace.write", arguments: {} } },
       { tool: "th_mini_app_close", args: {} },
     ]);
 

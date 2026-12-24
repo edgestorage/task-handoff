@@ -30,8 +30,7 @@ export const TH_MINI_APP_AGENT_TOOL_NAMES = [
   "th_mini_app_list",
   "th_mini_app_describe",
   "th_mini_app_present",
-  "th_mini_app_read",
-  "th_mini_app_invoke",
+  "th_mini_app_call",
   "th_mini_app_close",
   "th_mini_app_create",
   "th_mini_app_update",
@@ -50,19 +49,17 @@ export function isThMiniAppAgentToolName(tool: string): tool is ThMiniAppAgentTo
 export const TH_MINI_APP_AGENT_READ_ONLY_TOOLS = new Set<ThMiniAppAgentToolName>([
   "th_mini_app_list",
   "th_mini_app_describe",
-  "th_mini_app_read",
 ]);
 
 export const TH_MINI_APP_AGENT_TOOL_DESCRIPTIONS: Record<ThMiniAppAgentToolName, string> = {
-  th_mini_app_list: "List every TH Mini App owned by the current controlled instance, including Apps bound to a Story.",
-  th_mini_app_describe: "Describe one TH Mini App and return its full MCP-shaped agent tool catalog. This does not present a Widget. Use name and arguments with th_mini_app_read or th_mini_app_invoke to execute a declared tool.",
-  th_mini_app_present: "Present a Widget-capable TH Mini App in the current AI Session without invoking one of its tools. The latest presentation replaces the session Widget.",
-  th_mini_app_read: "Invoke a declared TH Mini App tool whose annotations.readOnlyHint is true. The call automatically presents the Widget in the current AI Session. Arguments use the MCP tools/call shape and the result contains content, structuredContent, and isError.",
-  th_mini_app_invoke: "Invoke a declared TH Mini App tool whose annotations.readOnlyHint is false. The call requires host approval, automatically presents the Widget, and returns the MCP tools/call result shape.",
-  th_mini_app_close: "Clear the active TH Mini App Widget from the current AI Session.",
-  th_mini_app_create: "Create an instance TH Mini App from a runtime project directory containing th-mini-app.json, frontend/, and an optional backend/. Relative project paths resolve from the current AI Session working directory. Pass storyId only when the App should be bound to that Story.",
-  th_mini_app_update: "Replace an active TH Mini App from a project directory containing th-mini-app.json, frontend/, and an optional backend/. expectedRevision must match the current App revision. Pass storyId to bind it, null to detach it, or omit it to keep the current binding.",
-  th_mini_app_debug_access: "Open or reuse the current TH Mini App in an Electron debugging webview and return a controlled CDP WebSocket access for that exact App revision. Start with appId and expectedRevision, or pass requestRef from a pending response to check the same request. Calls fail explicitly when no capable Electron host is available; they never fall back to iframe or browser debugging. The ready result contains requestRef, debugSessionRef, targetRef, appId, revision, cdpWebSocketUrl, token, expiresAt, protocolVersion, and profile. Pending returns requestRef, expiresAt, and message; failures return status, code, message, and optional requestRef/retryable.",
+  th_mini_app_list: "Find existing TH Mini Apps on this instance, including apps bound to a Story. Browse pages for the appId, current revision and supported surfaces (tab or widget) without opening an app.",
+  th_mini_app_describe: "Inspect a TH Mini App by appId without opening it. Returns the current revision and declared tools with exact names, inputSchema and annotations.readOnlyHint. Use these to prepare th_mini_app_call.",
+  th_mini_app_present: "Open a TH Mini App as an interactive Widget in this AI Session without running an app tool. Requires the widget surface and replaces any current Widget. Tab-only apps cannot be presented here.",
+  th_mini_app_call: "Run a TH Mini App's declared frontend or backend tool. Pass the name and arguments from th_mini_app_describe. The host derives read/write mode from the current revision and shows the Widget when supported, even for reads. Check isError before using structuredContent.",
+  th_mini_app_close: "Dismiss the active TH Mini App Widget in this AI Session. No appId is needed. This does not delete the app or close Widgets in other sessions.",
+  th_mini_app_create: "Create a new TH Mini App from a runtime project directory containing th-mini-app.json, frontend/ and optional backend/. Story binding is optional. Returns appId and revision; use th_mini_app_update for later changes.",
+  th_mini_app_update: "Replace an active TH Mini App from a complete runtime project directory, not a patch. Pass its current revision as expectedRevision. On conflict, inspect the latest revision before retrying. Omit storyId to preserve the binding or pass null to detach.",
+  th_mini_app_debug_access: "Debug a TH Mini App in an Electron webview via CDP. Start with appId and expectedRevision; if pending, continue with requestRef alone. Ready returns cdpWebSocketUrl, token and expiresAt for that revision. No browser tab or iframe fallback.",
 };
 
 const ThMiniAppAgentToolResolutionConsumerSchema = z.object({
@@ -84,15 +81,16 @@ export function sanitizeThMiniAppAgentToolResolution(input: unknown): ThMiniAppA
 }
 
 export const ThMiniAppAgentListInputSchema = StoryAgentPageInputSchema;
+const ThMiniAppProjectPathSchema = z.string().trim().min(1).max(4096).describe("Runtime directory with th-mini-app.json, frontend/ and optional backend/. Relative to Session cwd unless absolute.");
 export const ThMiniAppAgentCreateInputSchema = z.object({
-  projectPath: z.string().trim().min(1).max(4096),
-  storyId: StoryIdSchema.optional(),
+  projectPath: ThMiniAppProjectPathSchema,
+  storyId: StoryIdSchema.optional().describe("Omit to create without a Story binding."),
 });
 export const ThMiniAppAgentUpdateInputSchema = z.object({
   appId: ThMiniAppIdSchema,
-  expectedRevision: z.number().int().positive(),
-  projectPath: z.string().trim().min(1).max(4096),
-  storyId: StoryIdSchema.nullable().optional(),
+  expectedRevision: z.number().int().positive().describe("Current revision from the app list or last write."),
+  projectPath: ThMiniAppProjectPathSchema,
+  storyId: StoryIdSchema.nullable().optional().describe("Omit to keep the binding, pass null to detach, or provide a Story id to bind."),
 });
 
 export const ThMiniAppAgentSummarySchema = z.object({
@@ -123,8 +121,7 @@ export const TH_MINI_APP_AGENT_TOOL_SCHEMAS = {
   th_mini_app_list: { input: ThMiniAppAgentListInputSchema, output: ThMiniAppAgentListResultSchema },
   th_mini_app_describe: { input: ThMiniAppAgentDescribeInputSchema, output: ThMiniAppAgentDescribeResultSchema },
   th_mini_app_present: { input: ThMiniAppAgentPresentInputSchema, output: ThMiniAppAgentPresentResultSchema },
-  th_mini_app_read: { input: ThMiniAppAgentCallInputSchema, output: ThMiniAppToolCallResultSchema },
-  th_mini_app_invoke: { input: ThMiniAppAgentCallInputSchema, output: ThMiniAppToolCallResultSchema },
+  th_mini_app_call: { input: ThMiniAppAgentCallInputSchema, output: ThMiniAppToolCallResultSchema },
   th_mini_app_close: { input: ThMiniAppAgentCloseInputSchema, output: ThMiniAppAgentCloseResultSchema },
   th_mini_app_create: { input: ThMiniAppAgentCreateInputSchema, output: ThMiniAppAgentResultSchema },
   th_mini_app_update: { input: ThMiniAppAgentUpdateInputSchema, output: ThMiniAppAgentResultSchema },

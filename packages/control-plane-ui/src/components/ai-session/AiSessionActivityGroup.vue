@@ -52,21 +52,9 @@
                   <AiSessionFileChanges v-if="fileChanges(activity).length" :changes="fileChanges(activity)" />
                   <template v-else-if="activity.activityKind === 'reasoning' && activity.output">
                     <AiSessionActivityResult v-if="activity.input || activity.exitCode !== undefined" :title="activityLabel(activity)" :input="activity.input" :exit-code="activity.exitCode" />
-                    <ContextMenu v-model:open="reasoningMenuOpen">
-                      <ContextMenuTrigger as-child>
-                        <div @contextmenu="handleReasoningContextMenu">
-                          <MarkdownContent :content="activity.output" :code-tools="markdownCodeTools" />
-                        </div>
-                      </ContextMenuTrigger>
-                      <ContextMenuContent class="ai-session-response-context-menu">
-                        <ContextMenuItem :disabled="!selectedReasoningText" @select="emit('addToConversation', selectedReasoningText)">
-                          <MessageSquarePlus :size="14" />{{ t("sessions.actions.addToConversation") }}
-                        </ContextMenuItem>
-                        <ContextMenuItem @select="copyReasoningText">
-                          <Copy :size="14" />{{ t("sessions.markdown.copy") }}
-                        </ContextMenuItem>
-                      </ContextMenuContent>
-                    </ContextMenu>
+                    <AiSessionSelectionMenu @add-to-conversation="emit('addToConversation', $event)">
+                      <div><MarkdownContent :content="activity.output" :code-tools="markdownCodeTools" /></div>
+                    </AiSessionSelectionMenu>
                   </template>
                   <AiSessionActivityResult v-else :title="activityLabel(activity)" :shell="isCommandActivity(activity)" :input="aiSessionActivityDetailInput(activity)" :output="activity.output" :exit-code="activity.exitCode" />
                 </div>
@@ -83,7 +71,6 @@
 import { computed, ref, watch, type Component } from "vue";
 import { useI18n } from "vue-i18n";
 import MarkdownContent from "@task-handoff/web-theme/MarkdownContent.vue";
-import { Copy, MessageSquarePlus } from "@lucide/vue";
 import {
   Bot,
   BookOpen,
@@ -110,7 +97,7 @@ import {
 } from "@lucide/vue";
 import type { AiSessionTimelineActivity } from "@task-handoff/protocol/ai-sessions";
 import { aiSessionActivityDetailInput, aiSessionFileChanges, localizedAiSessionActivityTitle } from "@task-handoff/control-plane-client";
-import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger } from "../ui/context-menu";
+import AiSessionSelectionMenu from "./AiSessionSelectionMenu.vue";
 import AiSessionActivityResult from "./AiSessionActivityResult.vue";
 import AiSessionFileChanges from "./AiSessionFileChanges.vue";
 import AiSessionToolImagePreview from "./AiSessionToolImagePreview.vue";
@@ -174,27 +161,10 @@ const fileChangesByActivityId = computed(() => new Map(props.activities.map((act
 const groupOpen = ref(props.summaryVisible ? props.open : true);
 const groupVisible = computed(() => !summaryAvailable.value || groupOpen.value);
 const openActivities = ref(new Set<string>());
-const reasoningMenuOpen = ref(false);
-const selectedReasoningText = ref("");
 watch(() => props.open, (value) => { if (props.summaryVisible) groupOpen.value = value; });
 function toggleGroup(event: MouseEvent) { beginDisclosureTransition(event.currentTarget as Element); groupOpen.value = !groupOpen.value; emit("update:open", groupOpen.value); }
 function activityOpen(activity: AiSessionTimelineActivity) { return openActivities.value.has(activity.id); }
 function toggleActivity(id: string, event: MouseEvent) { beginDisclosureTransition(event.currentTarget as Element); const next = new Set(openActivities.value); next.has(id) ? next.delete(id) : next.add(id); openActivities.value = next; }
-function handleReasoningContextMenu(event: MouseEvent) {
-  const selection = window.getSelection();
-  const text = selection?.toString().trim() || "";
-  const host = event.currentTarget instanceof HTMLElement ? event.currentTarget : undefined;
-  if (!text || !host || !selection?.anchorNode || !host.contains(selection.anchorNode)) {
-    selectedReasoningText.value = "";
-    event.preventDefault();
-    reasoningMenuOpen.value = false;
-    return;
-  }
-  selectedReasoningText.value = text;
-}
-async function copyReasoningText() {
-  if (selectedReasoningText.value) await navigator.clipboard?.writeText(selectedReasoningText.value);
-}
 function hasDetails(activity: AiSessionTimelineActivity) {
   return Boolean(aiSessionActivityDetailInput(activity) || activity.output || activity.exitCode !== undefined);
 }

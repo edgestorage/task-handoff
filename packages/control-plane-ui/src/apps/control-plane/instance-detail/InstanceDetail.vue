@@ -39,7 +39,7 @@
                       <TooltipTrigger as-child>
                         <span class="detail-meta-item"><Folder :size="14" aria-hidden="true" /><span>{{ instanceSourceLabel(instance, t) }}</span></span>
                       </TooltipTrigger>
-                      <TooltipContent class="instance-detail-meta-tooltip" side="top" :side-offset="8">{{ instanceSourceLocation(instance) }}</TooltipContent>
+                      <TooltipContent class="instance-detail-meta-tooltip" side="top" :side-offset="8">{{ instanceSourceLocation(instance, t) }}</TooltipContent>
                     </Tooltip>
                   </button>
                 </ContextMenuTrigger>
@@ -54,7 +54,7 @@
                 <TooltipTrigger as-child>
                   <span class="detail-meta-item"><Folder :size="14" aria-hidden="true" /><span>{{ instanceSourceLabel(instance, t) }}</span></span>
                 </TooltipTrigger>
-                <TooltipContent class="instance-detail-meta-tooltip" side="top" :side-offset="8">{{ instanceSourceLocation(instance) }}</TooltipContent>
+                <TooltipContent class="instance-detail-meta-tooltip" side="top" :side-offset="8">{{ instanceSourceLocation(instance, t) }}</TooltipContent>
               </Tooltip>
 
               <template v-if="instanceImageLabel(instance)">
@@ -274,7 +274,11 @@
         @update:instance-sidebar-visible="$emit('update:instanceSidebarVisible', $event)"
         @update:preview-expanded="$emit('update:previewExpanded', $event)"
         @update:session-menu-open="$emit('update:sessionMenuOpen', $event)"
-      />
+      >
+        <template #before-ai-tab>
+          <slot name="before-ai-tab" />
+        </template>
+      </SessionPreview>
 
     </div>
 
@@ -303,7 +307,7 @@ import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger } 
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "../../../components/ui/tooltip";
 import SessionPreview from "./SessionPreview.vue";
 import type { InstanceAction } from "../useInstanceActions";
-import { canShowInstanceAction, gitProvisioningLabel, imageProvisioningLabel, instanceProvisioningRetryAction, instanceProvisioningRetryLabel, instanceSourceLabel, instanceStatusBadgeLabel, showGitPreparation } from "../useInstanceStatus";
+import { canShowInstanceAction, gitProvisioningLabel, imageProvisioningLabel, instanceProvisioningRetryAction, instanceProvisioningRetryLabel, instanceSourceLabel, instanceSourceLocation, instanceStatusBadgeLabel, showGitPreparation } from "../useInstanceStatus";
 import type { LaunchableApp, RepositoryWorkspaceTabTarget, SessionTab } from "../useInstanceSessions";
 import type { SessionPaneId } from "./useActiveInstanceSessions";
 import { showControlPlaneToast } from "../useControlPlaneToasts";
@@ -579,15 +583,10 @@ function packageLabel(instance: InstanceBoardItem) {
   return instance.build?.packageVersion || instance.instanceVersion || t("common.status.unknown");
 }
 
-function instanceSourceLocation(instance: InstanceBoardItem) {
-  if (isManagedWorkspace(instance)) return t("instances.create.managedWorkspace");
-  return instance.source.type === "local-folder" ? instance.source.path : instance.source.url;
-}
-
 const canOpenInstanceSourceFolder = computed(() => Boolean(
   props.instance?.source.type === "local-folder"
   && !isManagedWorkspace(props.instance)
-  && instanceSourceLocation(props.instance)
+  && instanceSourceLocation(props.instance, t)
   && desktopRuntimePathAccess(props.instance) === "desktop-local"
   && canOpenDesktopLocalPath()
 ));
@@ -595,7 +594,7 @@ const canOpenInstanceSourceFolder = computed(() => Boolean(
 async function openInstanceSourceFolder() {
   const instance = props.instance;
   if (!instance || !canOpenInstanceSourceFolder.value) return;
-  const result = await openDesktopLocalPath(instanceSourceLocation(instance));
+  const result = await openDesktopLocalPath(instanceSourceLocation(instance, t));
   if (!result.ok) showControlPlaneToast(t("sessions.panel.openInFileManagerFailed"), "error");
 }
 

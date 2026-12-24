@@ -108,6 +108,8 @@ test("OpenCode exposes instance thctl tools only when enabled and keeps session 
     for (const name of THCTL_INSTANCE_AGENT_TOOL_NAMES) assert.ok(hooks.tool[name]);
     assert.equal(hooks.tool.thctl_instance_execute, undefined);
     assert.equal("sessionID" in hooks.tool.thctl_instance_connection.args, false);
+    assert.deepEqual(Object.keys(hooks.tool.thctl_instance_connection.args), ["retry"]);
+    assert.match(hooks.tool.thctl_instance_connection.args.retry.description, /only if the user requests/);
     const result = await hooks.tool.thctl_instance_connection.execute(
       {},
       { sessionID: "ses_opencode_1", callID: "call_1", abort: new AbortController().signal },

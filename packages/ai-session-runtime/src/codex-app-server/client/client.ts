@@ -457,8 +457,8 @@ export class CodexAppServerClient extends EventEmitter {
     const userAgent = this.capabilityVersion();
     const version = codexVersion(userAgent);
     const comparison = version ? compareVersion(version, MCP_EXPOSURE_SURFACES_MIN_VERSION) : -1;
-    const directStoryMcp = comparison > 0 || (comparison === 0 && !/0\.147\.0-/.test(userAgent ?? ""));
-    const config = codexThreadConfig(reasoningEffort, storyAgentTools, directStoryMcp);
+    const directTaskHandoff = comparison > 0 || (comparison === 0 && !/0\.147\.0-/.test(userAgent ?? ""));
+    const config = codexThreadConfig(reasoningEffort, storyAgentTools, directTaskHandoff);
     return Object.keys(config).length > 0 ? { config } : {};
   }
 

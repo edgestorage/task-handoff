@@ -1,3 +1,5 @@
+import { DesktopInputDiagnosticSchema, type DesktopInputDiagnostic } from "@task-handoff/protocol/control-plane-desktop";
+
 type DiagnosticValue = string | number | boolean | null | undefined;
 
 export type RemoteDesktopDiagnosticFields = Record<string, DiagnosticValue>;
@@ -12,6 +14,7 @@ type DiagnosticOptions = {
   enabled: () => boolean;
   context: () => RemoteDesktopDiagnosticFields;
   sink?: DiagnosticSink;
+  reportInput?: (instanceId: string, viewerSessionId: string, entries: DesktopInputDiagnostic[]) => Promise<unknown>;
   maxEntries?: number;
 };
 
@@ -74,16 +77,51 @@ export function createRemoteDesktopDiagnostics(options: DiagnosticOptions) {
   const sink = options.sink ?? defaultSink;
   const maxEntries = Math.max(1, options.maxEntries ?? DEFAULT_MAX_ENTRIES);
   let sequence = 0;
+  let batch: { instanceId: string; viewerSessionId: string; entries: DesktopInputDiagnostic[] } | undefined;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let lastBlocked: string | undefined;
+
+  function flush() {
+    if (timer !== undefined) clearTimeout(timer);
+    timer = undefined;
+    const pending = batch;
+    batch = undefined;
+    if (!pending || !options.reportInput || !options.enabled()) return;
+    try {
+      void options.reportInput(pending.instanceId, pending.viewerSessionId, pending.entries).catch(() => {});
+    } catch {}
+  }
+
+  function enqueue(entry: RemoteDesktopDiagnosticEntry) {
+    const { instanceId, viewerSessionId } = entry;
+    if (!options.reportInput || typeof instanceId !== "string" || typeof viewerSessionId !== "string") return;
+    const parsed = DesktopInputDiagnosticSchema.safeParse(entry);
+    if (!parsed.success) return;
+    if (batch && (batch.instanceId !== instanceId || batch.viewerSessionId !== viewerSessionId)) flush();
+    batch ??= { instanceId, viewerSessionId, entries: [] };
+    if (batch.entries.length >= 16) batch.entries.shift();
+    batch.entries.push(parsed.data);
+    timer ??= setTimeout(flush, 250);
+  }
 
   if (typeof globalThis !== "undefined") {
     (globalThis as typeof globalThis & { __taskHandoffRemoteDesktopDiagnostics?: RemoteDesktopDiagnosticEntry[] }).__taskHandoffRemoteDesktopDiagnostics = entries;
   }
 
   function record(event: string, fields: RemoteDesktopDiagnosticFields = {}) {
-    if (!options.enabled()) return;
+    if (!options.enabled()) { lastBlocked = undefined; return; }
     try {
+      const context = options.context();
+      if (event === "input.resume.blocked") {
+        const key = JSON.stringify([
+          context.viewerSessionId, fields.reason, context.streamReady, context.documentFocused, context.surfaceFocused,
+          context.controlOpen, context.signalingReady, context.visibilityRevision, context.mediaPaused, context.phase,
+        ]);
+        if (lastBlocked === key) return;
+        lastBlocked = key;
+      } else if (event.startsWith("input.")) lastBlocked = undefined;
       const entry: RemoteDesktopDiagnosticEntry = {
-        ...options.context(),
+        ...context,
         ...fields,
         time: new Date().toISOString(),
         sequence: sequence += 1,
@@ -91,6 +129,7 @@ export function createRemoteDesktopDiagnostics(options: DiagnosticOptions) {
       };
       entries.push(entry);
       while (entries.length > maxEntries) entries.shift();
+      if (event.startsWith("input.")) enqueue(entry);
       sink(entry);
     } catch {
       // Diagnostics must never affect the remote-desktop state machine.
@@ -99,6 +138,7 @@ export function createRemoteDesktopDiagnostics(options: DiagnosticOptions) {
 
   return {
     record,
+    flush,
     snapshot: () => entries.slice(),
     clear: () => { entries.length = 0; },
   };

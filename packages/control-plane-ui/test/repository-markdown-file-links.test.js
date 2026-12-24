@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { repositoryFileLocation, repositoryRelativeFilePath } from "../src/apps/control-plane/instance-detail/repositoryFilePath.ts";
-import { classifyMarkdownLink, resolveRuntimeFilePath } from "../src/components/ai-session/markdown-link-target.ts";
+import { classifyMarkdownLink, resolveRuntimeFilePath, selectedFileTarget } from "../src/components/ai-session/markdown-link-target.ts";
 
 const context = {
   availability: "available",
@@ -44,6 +44,22 @@ test("Markdown link targets distinguish safe web links from file paths and unkno
     ...context,
     repositoryRoot: "C:\\workspace\\project",
   }), { kind: "file", href: "/C:/workspace/project/README.md", path: "README.md" });
+});
+
+test("session selections recognize a single file path and retain the original file explorer href", () => {
+  const archive = "/Users/cds-dn-567/projects/日常/downloads/素材卡审申诉（方舟版）-RPA-1.1.8.zip";
+  assert.deepEqual(selectedFileTarget(`  ${archive}  `), { kind: "file", href: archive, path: archive });
+  assert.equal(selectedFileTarget("C:\\My Files\\文件.zip").path, "C:/My Files/文件.zip");
+  assert.equal(selectedFileTarget("file:///tmp/a%20b.zip").path, "/tmp/a b.zip");
+  assert.equal(selectedFileTarget("../My Files/a.zip").path, "../My Files/a.zip");
+  assert.deepEqual(selectedFileTarget("src/file.ts:12:3"), { kind: "file", href: "src/file.ts:12:3", path: "src/file.ts", line: 12, column: 3 });
+  assert.equal(resolveRuntimeFilePath(selectedFileTarget("src/file.ts#L42").path, "/project"), "/project/src/file.ts");
+});
+
+test("session selections do not turn prose, versions, globs, URLs or multiple paths into files", () => {
+  for (const text of ["", "普通文字", "RPA 1.1.8", "1.1.8", "打开 /tmp/a.zip", "a/b", "flows/*.json", "https://example.org/a.md", "//example.org/a.md", "javascript:alert(1)", "/tmp/a.zip\n/tmp/b.zip", "/tmp/a.zip /tmp/b.zip"]) {
+    assert.equal(selectedFileTarget(text), undefined, text);
+  }
 });
 
 test("Markdown file paths cannot escape or address a different repository", () => {

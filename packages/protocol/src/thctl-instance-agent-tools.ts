@@ -12,14 +12,14 @@ const IdSchema = z.string().trim().min(1).max(160);
 const TimestampSchema = z.string().datetime();
 
 export const THCTL_INSTANCE_CONNECTION_DESCRIPTION =
-  "Request or inspect TaskHandoff Control Plane connections for this controlled instance. The runtime resolves the current AI Session; do not provide a session, control-plane URL, profile, port, or credential. The user approves the connection in any Control Plane approval center; the first decision resolves the request for all Control Planes. Once a connection is granted, run ordinary `thctl` commands in this AI Session's shell; the instance connection is applied automatically and uses the instance's default Control Plane when one is selected. If no default is selected and several Control Planes are connected, ask the user to choose a default in the instance connection panel, or set TASK_HANDOFF_THCTL_CONTROL_PLANE_ID as an explicit one-off override. If a previous approval was denied or expired, call again with retry=true only when the user wants to request a new approval.";
+  "Inspect or request this instance's Control Plane connection. Pass no credentials or endpoints. First approval-center decision wins. Once granted, run thctl in this Session's shell. For multiple connections without a default, ask the user to choose or set TASK_HANDOFF_THCTL_CONTROL_PLANE_ID for one command.";
 
 export const THCTL_INSTANCE_AGENT_TOOL_DESCRIPTIONS: Record<ThctlInstanceAgentToolName, string> = {
   thctl_instance_connection: THCTL_INSTANCE_CONNECTION_DESCRIPTION,
 };
 
 export const ThctlInstanceConnectionToolInputSchema = z.object({
-  retry: z.boolean().optional(),
+  retry: z.boolean().optional().describe("After denial, expiry or cancellation, set true only if the user requests a new approval."),
 });
 
 export type ThctlInstanceConnectionToolInput = z.infer<typeof ThctlInstanceConnectionToolInputSchema>;

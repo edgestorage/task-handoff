@@ -455,15 +455,24 @@ impl Registry {
             .ok_or(Error::InvalidState)
     }
 
-    fn suspend(session: &mut Session) {
-        session.snapshot.input_epoch = None;
-        session.input_deadline = None;
+    fn suspend(session: &mut Session, cause: &str, now: Instant) {
+        let deadline = session.input_deadline.take();
+        if let Some(epoch) = session.snapshot.input_epoch.take() {
+            let since_renewal = deadline.map(|end| {
+                now.saturating_duration_since(end - INPUT_LIVENESS)
+                    .as_millis()
+            });
+            eprintln!(
+                "REMOTE_DESKTOP_INPUT_TRACE phase=input.released session={} previousRevision={} epoch={epoch} cause={cause} sinceRenewalMs={since_renewal:?}",
+                session.snapshot.viewer_session_id, session.snapshot.session_revision
+            );
+        }
     }
 
-    pub fn suspend_input(&mut self, id: &str) -> Result<Effects, Error> {
+    pub fn suspend_input(&mut self, id: &str, cause: &'static str) -> Result<Effects, Error> {
         let was_holder = self.is_holder(id);
         let session = self.live_mut(id)?;
-        Self::suspend(session);
+        Self::suspend(session, cause, Instant::now());
         self.changed(id);
         Ok(Effects {
             release_input: was_holder,
@@ -481,7 +490,7 @@ impl Registry {
             width: geometry.width,
             height: geometry.height,
         });
-        Self::suspend(session);
+        Self::suspend(session, "capture-geometry", Instant::now());
         self.changed(id);
         Ok(())
     }
@@ -490,9 +499,12 @@ impl Registry {
     /// attempts consume it too, so a delayed arm can never reuse an old epoch.
     pub fn prepare_input(&mut self, id: &str, now: Instant) -> Result<u64, Error> {
         if !self.is_holder(id) {
+            eprintln!("REMOTE_DESKTOP_INPUT_TRACE phase=input.prepare.blocked session={id} cause=not-controller");
             return Err(Error::InvalidState);
         }
-        self.check_live_deadlines(id, now)?;
+        self.check_live_deadlines(id, now).inspect_err(|_| {
+            eprintln!("REMOTE_DESKTOP_INPUT_TRACE phase=input.prepare.blocked session={id} cause=session-deadline");
+        })?;
         {
             let session = self.live_mut(id)?;
             if session.snapshot.phase != Phase::Active
@@ -500,6 +512,10 @@ impl Registry {
                 || session.ice_deadline.is_some()
                 || session.snapshot.input_epoch.is_some()
             {
+                eprintln!(
+                    "REMOTE_DESKTOP_INPUT_TRACE phase=input.prepare.blocked session={id} state={:?} mediaPaused={} iceRecovering={} currentEpoch={:?}",
+                    session.snapshot.phase, session.snapshot.media_paused, session.ice_deadline.is_some(), session.snapshot.input_epoch
+                );
                 return Err(Error::InvalidState);
             }
         }
@@ -591,7 +607,7 @@ impl Registry {
             session.snapshot.idle_expires_at = None;
         }
         session.snapshot.media_paused = hidden;
-        Self::suspend(session);
+        Self::suspend(session, if hidden { "hidden" } else { "visible" }, now);
         self.changed(id);
         Ok(Effects {
             release_input: was_holder,
@@ -607,7 +623,7 @@ impl Registry {
         if session.ice_deadline.is_none() {
             session.ice_deadline = Some(now + ICE_RECOVERY);
         }
-        Self::suspend(session);
+        Self::suspend(session, "ice-disconnected", now);
         self.changed(id);
         Ok(Effects {
             release_input: was_holder,
@@ -677,7 +693,7 @@ impl Registry {
         session.snapshot.transport = "webrtc".into();
         session.snapshot.media_paused = false;
         session.ice_deadline = None;
-        Self::suspend(session);
+        Self::suspend(session, "webrtc-upgraded", Instant::now());
         self.changed(id);
         Ok(Effects {
             release_input: was_holder,
@@ -700,7 +716,7 @@ impl Registry {
         let previous = self.live_holder();
         if let Some(previous_id) = &previous {
             if let Some(session) = self.sessions.get_mut(previous_id) {
-                Self::suspend(session);
+                Self::suspend(session, "control-transferred", now);
             }
         }
         self.control_holder = Some(id.to_owned());
@@ -796,7 +812,7 @@ impl Registry {
         }
         let held_input = session.snapshot.input_epoch.is_some();
         let failed = reason.is_some();
-        Self::suspend(session);
+        Self::suspend(session, reason.unwrap_or("session-stopped"), now);
         session.attach_token = None;
         session.snapshot.media_paused = true;
         if failed {
@@ -886,7 +902,7 @@ impl Registry {
             {
                 let was_holder = self.is_holder(&id);
                 if let Some(session) = self.sessions.get_mut(&id) {
-                    Self::suspend(session);
+                    Self::suspend(session, "input-heartbeat-timeout", now);
                 }
                 self.changed(&id);
                 effects.push((

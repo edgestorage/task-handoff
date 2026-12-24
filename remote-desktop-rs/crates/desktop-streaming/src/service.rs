@@ -524,7 +524,9 @@ impl Service {
                     return Ok(());
                 };
                 if received.elapsed() > Duration::from_millis(100) && kind != Channel::Pointer {
-                    let effects = self.registry.suspend_input(&viewer)?;
+                    let effects = self
+                        .registry
+                        .suspend_input(&viewer, "fallback-queue-delay")?;
                     self.effects(&viewer, effects).await;
                     return Ok(());
                 }
@@ -592,7 +594,7 @@ impl Service {
         // the browser promotes it after decoding a real video frame.
         if let Ok(snapshot) = self.registry.snapshot(&viewer, &owner) {
             if snapshot.input_epoch.is_some() {
-                let effects = self.registry.suspend_input(&viewer)?;
+                let effects = self.registry.suspend_input(&viewer, "fallback-active")?;
                 self.effects(&viewer, effects).await;
             }
         }
@@ -689,7 +691,9 @@ impl Service {
                 live.control.pause(true);
                 if let Ok(snapshot) = self.registry.snapshot(&viewer, &live.owner.clone()) {
                     if snapshot.input_epoch.is_some() {
-                        let effects = self.registry.suspend_input(&viewer)?;
+                        let effects = self
+                            .registry
+                            .suspend_input(&viewer, "fallback-disconnected")?;
                         self.effects(&viewer, effects).await;
                     }
                 }
@@ -1190,7 +1194,9 @@ impl Service {
                     .get(viewer_session_id)
                     .is_some_and(|live| live.fallback_active);
                 if snapshot.phase == Phase::Active && !fallback_active {
-                    let effects = authority!(self.registry.suspend_input(viewer_session_id));
+                    let effects = authority!(self
+                        .registry
+                        .suspend_input(viewer_session_id, "renegotiation"));
                     self.effects(viewer_session_id, effects).await;
                 }
                 let Some(live) = self.live.get_mut(viewer_session_id) else {
@@ -1653,7 +1659,7 @@ impl Service {
                 eprintln!(
                     "REMOTE_DESKTOP_GEOMETRY_TRACE phase=service.guard_state.suspended session={id} expectedEpoch={expected} cause={cause}"
                 );
-                let effects = self.registry.suspend_input(id)?;
+                let effects = self.registry.suspend_input(id, "guard-suspended")?;
                 self.effects(id, effects).await;
                 self.live
                     .get_mut(id)
@@ -1675,7 +1681,7 @@ impl Service {
                 eprintln!(
                     "REMOTE_DESKTOP_GEOMETRY_TRACE phase=service.guard_state.suspended session={id} expectedEpoch={expected} reply=state_none"
                 );
-                let effects = self.registry.suspend_input(id)?;
+                let effects = self.registry.suspend_input(id, "guard-epoch-lost")?;
                 self.effects(id, effects).await;
                 Ok(false)
             }
@@ -1685,7 +1691,7 @@ impl Service {
                 eprintln!(
                     "REMOTE_DESKTOP_GEOMETRY_TRACE phase=service.guard_state.suspended session={id} expectedEpoch={expected} reply=rejected"
                 );
-                let effects = self.registry.suspend_input(id)?;
+                let effects = self.registry.suspend_input(id, "guard-rejected")?;
                 self.effects(id, effects).await;
                 Ok(false)
             }
@@ -1745,7 +1751,7 @@ impl Service {
                 Ok(true)
             }
             crate::input_guard::Event::Suspended { cause } => {
-                let effects = self.registry.suspend_input(id)?;
+                let effects = self.registry.suspend_input(id, "guard-rebind")?;
                 self.effects(id, effects).await;
                 self.live
                     .get_mut(id)
@@ -1779,6 +1785,7 @@ impl Service {
             return Ok(None);
         }
         if let Err(error) = self.registry.commit_input(id, epoch, Instant::now()) {
+            eprintln!("REMOTE_DESKTOP_INPUT_TRACE phase=control.resume.commit_failed session={id} epoch={epoch} error={error}");
             self.input_guard
                 .as_mut()
                 .ok_or_else(|| anyhow::anyhow!("input guard closed"))?
@@ -1882,7 +1889,7 @@ impl Service {
             .get(id)
             .map(|live| live.owner.clone())
             .ok_or_else(|| anyhow::anyhow!("peer closed"))?;
-        let _ = self.registry.suspend_input(id)?;
+        let _ = self.registry.suspend_input(id, "guard-failed")?;
         self.effects(id, Effects::default()).await;
         if let Some(live) = self.live.get_mut(id) {
             live.control.input.lock().unwrap().release_all();
@@ -1903,7 +1910,7 @@ impl Service {
         if self.registry.snapshot(id, owner)?.input_epoch.is_none() {
             return Ok(false);
         }
-        let effects = self.registry.suspend_input(id)?;
+        let effects = self.registry.suspend_input(id, "geometry-changing")?;
         self.effects(id, effects).await;
         Ok(true)
     }
@@ -2216,7 +2223,7 @@ impl Service {
             Err(_) => return Ok(()),
         };
         let effects = if has_live_epoch {
-            match self.registry.suspend_input(id) {
+            match self.registry.suspend_input(id, "suspension-notice") {
                 Ok(effects) => effects,
                 Err(_) => return Ok(()),
             }
@@ -2328,8 +2335,12 @@ impl Service {
                                 Ok(epoch) => {
                                     match self.resume_input(&id, epoch).await {
                                         Ok(Some(response)) => response,
-                                        Ok(None) => return Ok(()),
+                                        Ok(None) => {
+                                            eprintln!("REMOTE_DESKTOP_INPUT_TRACE phase=control.resume.not_armed session={id} epoch={epoch}");
+                                            return Ok(());
+                                        }
                                         Err(error) => {
+                                            eprintln!("REMOTE_DESKTOP_INPUT_TRACE phase=control.resume.arm_failed session={id} epoch={epoch} backend={:?}", error.downcast_ref::<crate::error::BackendError>());
                                             let Some(cause) = error
                                                 .downcast_ref::<crate::error::BackendError>()
                                                 .copied()
@@ -2358,23 +2369,37 @@ impl Service {
                                     }
                                 }
                                 Err(e) => {
+                                    eprintln!(
+                                        "REMOTE_DESKTOP_INPUT_TRACE phase=control.resume.rejected session={id} error={e} state={:?} revision={} revisionValid={revision_valid} controller={} mediaPaused={}",
+                                        snapshot.phase, snapshot.session_revision, snapshot.is_controller, snapshot.media_paused
+                                    );
                                     serde_json::json!({"type":"error","payload":{"code":e.to_string()}})
                                 }
                             }
                         }
                     };
-                    self.live
+                    let reply_type = response["type"].as_str().unwrap_or("unknown").to_owned();
+                    let peer = self
+                        .live
                         .get_mut(&id)
-                        .ok_or_else(|| anyhow::anyhow!("peer closed"))?
-                        .reply(Channel::Control, response)
-                        .await?;
+                        .ok_or_else(|| anyhow::anyhow!("peer closed"))?;
+                    let transport = if peer.fallback_control.is_some() {
+                        "fallback"
+                    } else if peer.channels.contains_key(&Channel::Control) {
+                        "webrtc"
+                    } else {
+                        "none"
+                    };
+                    let result = peer.reply(Channel::Control, response).await;
+                    eprintln!("REMOTE_DESKTOP_INPUT_TRACE phase=control.resume.reply session={id} type={reply_type} transport={transport} queued={}", transport != "none" && result.is_ok());
+                    result?;
                 }
                 Control::Suspend => {
                     eprintln!(
                         "REMOTE_DESKTOP_GEOMETRY_TRACE phase=control.suspend session={id} currentEpoch={:?}",
                         self.registry.live_input_epoch(&id, now)
                     );
-                    let effects = self.registry.suspend_input(&id)?;
+                    let effects = self.registry.suspend_input(&id, "viewer-suspend")?;
                     self.effects(&id, effects).await;
                     if let Some(live) = self.live.get_mut(&id) {
                         live.geometry_input_rearm_pending = false;
@@ -2418,7 +2443,8 @@ impl Service {
                             // suspension; otherwise the follow-up resume sees the
                             // expired epoch as merely present and cannot rearm.
                             if self.registry.live_input_epoch(&id, now).is_none() {
-                                let effects = self.registry.suspend_input(&id)?;
+                                let effects =
+                                    self.registry.suspend_input(&id, "stale-heartbeat")?;
                                 self.effects(&id, effects).await;
                             }
                             let session_revision =
@@ -2439,7 +2465,9 @@ impl Service {
                     }
                 }
                 Control::Visibility { hidden } => {
-                    let effects = self.registry.visibility(&id, hidden, now)?;
+                    let effects = self.registry.visibility(&id, hidden, now);
+                    eprintln!("REMOTE_DESKTOP_INPUT_TRACE phase=control.visibility session={id} hidden={hidden} accepted={}", effects.is_ok());
+                    let effects = effects?;
                     self.effects(&id, effects).await;
                     if hidden {
                         if let Some(live) = self.live.get_mut(&id) {

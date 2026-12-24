@@ -64,7 +64,7 @@
     "desktop:runtime:verify": "node scripts/prepare-desktop-runtime.mjs verify",
     "desktop:start": "pnpm run build:legacy && pnpm run desktop:runtime:prepare && pnpm --filter @task-handoff/desktop-shell start",
     "desktop:check": "pnpm --filter @task-handoff/desktop-shell check",
-    "desktop:prepare": "pnpm run builtin-projects:sync && pnpm run build:legacy && pnpm run control-plane-ui:build && pnpm run desktop:check && pnpm run desktop:runtime:verify && node scripts/prepare-cloud-environment.mjs --out build/desktop-cloud-environment.cjs && node scripts/prepare-desktop-market-key.mjs",
+    "desktop:prepare": "node scripts/bundle-kubernetes-installation.mjs && pnpm run builtin-projects:sync && pnpm run build:legacy && pnpm run control-plane-ui:build && pnpm run desktop:check && pnpm run desktop:runtime:verify && node scripts/prepare-cloud-environment.mjs --out build/desktop-cloud-environment.cjs && node scripts/prepare-desktop-market-key.mjs",
     "desktop:dist": "pnpm run desktop:runtime:prepare && pnpm run desktop:prepare && electron-builder --publish never",
     "check": "node bin/check-package-boundaries.js && node scripts/check-cloud-contracts-sync.mjs && node scripts/check-managed-app-versions.mjs && pnpm run typecheck:legacy && pnpm run build:legacy && node bin/check-dist.js",
     "check:controlled-instance": "node bin/check-package-boundaries.js && node scripts/check-managed-app-versions.mjs && pnpm run typecheck:controlled-instance && pnpm run controlled-instance-ui:typecheck && pnpm run build:controlled-instance && node bin/check-dist.js",
@@ -128,6 +128,7 @@
     "files": [
       "apps/desktop-shell/src/**/*",
       "build/desktop-cloud-environment.cjs",
+      "build/installation.json",
       "shared/cloud-environment-build.cjs",
       "shared/cloud-environments.cjs",
       "shared/process-start-identity.cjs",

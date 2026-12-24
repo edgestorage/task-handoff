@@ -89,8 +89,7 @@ export const STORY_AGENT_TOOL_NAMES = [
   "story_list_actions",
   "story_run_action",
   "story_list_automations",
-  "story_create_automation",
-  "story_update_automation",
+  "story_set_automation",
   "story_delete_automation",
   "story_run_automation",
   "story_list_automation_runs",
@@ -108,8 +107,7 @@ export const STORY_AGENT_TOOL_NAMES_BY_CATEGORY = Object.freeze({
   actions: ["story_list_actions", "story_run_action"],
   automations: [
     "story_list_automations",
-    "story_create_automation",
-    "story_update_automation",
+    "story_set_automation",
     "story_delete_automation",
     "story_run_automation",
     "story_list_automation_runs",
@@ -119,22 +117,21 @@ export const STORY_AGENT_TOOL_NAMES_BY_CATEGORY = Object.freeze({
 } satisfies Record<StoryAgentToolCategory, readonly StoryAgentToolName[]>);
 
 export const STORY_AGENT_TOOL_DESCRIPTIONS: Record<StoryAgentToolName, string> = {
-  story_list_content: "List indexed documents in the current Story, ordered newest to oldest. Start with page 1 and continue with pagination.nextPage when present.",
-  story_get_content: "Copy documents selected from story_list_content into a runtime path. Relative destination paths resolve from the current AI Session working directory.",
-  story_set_content: "Create or replace one indexed Story document from a runtime file. Relative source paths resolve from the current AI Session working directory; use expectedRevision to prevent overwriting a newer version.",
-  story_delete_content: "Delete one indexed Story document; use expectedRevision to prevent deleting content that changed after it was read.",
-  story_list_actions: "List preset Actions in the Story assigned to the current AI Session.",
-  story_run_action: "Run one preset Story Action using its configured target instance and session preset.",
-  story_list_automations: "List Automations and their effective status for the current Story.",
-  story_create_automation: "Create a long-lived Automation using an existing preset Action in the current Story.",
-  story_update_automation: "Update or enable an Automation in the current Story with optimistic concurrency.",
-  story_delete_automation: "Delete an Automation in the current Story with optimistic concurrency.",
-  story_run_automation: "Run an Automation in the current Story immediately.",
-  story_list_automation_runs: "List recent runs for an Automation in the current Story.",
-  story_list_ai_sessions: "List other active root AI Sessions assigned to the current Story.",
-  story_get_ai_session: "Read compact session details and Turn summaries for another active root AI Session in the current Story.",
-  story_get_ai_session_turn: "Read one Turn's conversation and tool items from another active root AI Session in the current Story.",
-  story_request_decision: "Register a Story decision that requires a human ruling. Calling this tool ends the current turn: it returns immediately with a decisionId and the human's response arrives later as a new turn in this same AI Session. Use it when a genuine human judgment is required, not for ordinary questions that can be answered by continuing work.",
+  story_list_content: "List titles and paths in this Story, ordered newest to oldest from page 1. Use story_get_content for files and revisions.",
+  story_get_content: "Copy files from story_list_content to the runtime, replacing matching files. Check each item for path and revision or error.",
+  story_set_content: "Create or replace one Story document from a runtime file. Use expectedRevision for safe edits. Returns the stored revision.",
+  story_delete_content: "Delete one Story document. Use expectedRevision to avoid deleting a newer version.",
+  story_list_actions: "List this Story's preset Actions, prompt previews and execution availability. Check executable before running.",
+  story_run_action: "Start a preset Action on its configured target. Returns the new Session reference, not the final answer.",
+  story_list_automations: "List this Story's recurring Automations, effective status, last run and updatedAt for edits.",
+  story_set_automation: "Create a recurring Story Action with actionId and schedule, or patch one with automationId, expectedUpdatedAt and at least one change. Re-read on version conflict.",
+  story_delete_automation: "Delete a Story Automation at the specified version. To pause it instead, update enabled to false.",
+  story_run_automation: "Submit a manual run under the Automation's policy. Check status with story_list_automation_runs.",
+  story_list_automation_runs: "Inspect recent manual and scheduled runs, including status, Session references and errors when available.",
+  story_list_ai_sessions: "List other active root AI Sessions in this Story. Use a returned instanceId and sessionId together.",
+  story_get_ai_session: "Read another active root Session's details and turn summaries in this Story. Use story_get_ai_session_turn for messages.",
+  story_get_ai_session_turn: "Read a turn's messages and tool activity in this Story. Check truncatedFields for shortened content.",
+  story_request_decision: "Ask for a human ruling only when work requires one. This ends the current turn and returns a decisionId immediately. The answer starts a new turn in this Session.",
 };
 
 export const STORY_AGENT_TOOL_QUERY_NAMES = new Set<StoryAgentToolName>([
@@ -220,8 +217,8 @@ export function projectStoryAgentToolPolicyForNodeAgent(
 }
 
 export const StoryAgentPageInputSchema = z.object({
-  page: z.number().int().min(1).max(500).default(1),
-  pageSize: z.number().int().min(1).max(100).default(20),
+  page: z.number().int().min(1).max(500).default(1).describe("Start at 1; follow pagination.nextPage until absent."),
+  pageSize: z.number().int().min(1).max(100).default(20).describe("1-100 items, default 20. Keep fixed across pages."),
 });
 export const StoryAgentPaginationSchema = z.object({
   totalItems: z.number().int().nonnegative(),
@@ -236,6 +233,21 @@ export function storyAgentPagination(totalItems: number, page: number, pageSize:
 }
 
 export const StoryAgentContentListInputSchema = StoryAgentPageInputSchema;
+const StoryAgentPathSchema = StoryPathSchema.describe("Relative Story path, e.g. notes/plan.md. No dot segments or backslashes.");
+const StoryAgentExpectedRevisionSchema = StoryRevisionSchema.optional().describe("Pass the revision from get or set to reject stale writes. Omit for no version check.");
+const StoryAgentContentGetInputSchema = StoryContentGetInputSchema.extend({
+  storyPaths: StoryContentGetInputSchema.shape.storyPaths.describe("1-20 storyPath values from the document list."),
+  destinationPath: StoryContentGetInputSchema.shape.destinationPath.describe("Directory, relative to Session cwd or absolute. Files retain their Story subpaths."),
+});
+const StoryAgentContentSetInputSchema = StoryContentSetInputSchema.extend({
+  storyPath: StoryAgentPathSchema,
+  sourcePath: StoryContentSetInputSchema.shape.sourcePath.describe("Regular runtime file, relative to Session cwd or absolute."),
+  expectedRevision: StoryAgentExpectedRevisionSchema,
+});
+const StoryAgentContentDeleteInputSchema = StoryContentDeleteInputSchema.extend({
+  storyPath: StoryAgentPathSchema,
+  expectedRevision: StoryAgentExpectedRevisionSchema,
+});
 export const StoryAgentContentListResultSchema = z.object({
   documents: z.array(z.object({
     title: StoryDocumentSchema.shape.title,
@@ -279,9 +291,11 @@ export const StoryAgentActionListResultSchema = z.object({
   })).max(100),
   pagination: StoryAgentPaginationSchema,
 });
+const StoryAgentActionIdSchema = StoryActionSchema.shape.id.describe("Action id from story_list_actions.");
+const StoryAgentRunRequestIdSchema = ClientRequestIdSchema.describe("Choose a new id per run; reuse it only when retrying the same request.");
 export const StoryAgentActionRunInputSchema = z.object({
-  actionId: StoryActionSchema.shape.id,
-  clientRequestId: ClientRequestIdSchema,
+  actionId: StoryAgentActionIdSchema,
+  clientRequestId: StoryAgentRunRequestIdSchema,
 });
 export const StoryAgentActionRunResultSchema = z.object({
   session: z.object({
@@ -292,30 +306,40 @@ export const StoryAgentActionRunResultSchema = z.object({
 export type StoryAgentActionRunResult = z.infer<typeof StoryAgentActionRunResultSchema>;
 
 export const StoryAgentAutomationListInputSchema = StoryAgentPageInputSchema;
+const StoryAgentAutomationIdSchema = z.string().trim().min(1).max(120).describe("Automation id from story_list_automations, not the Action id.");
+const StoryAgentExpectedUpdatedAtSchema = z.string().datetime().describe("Copy the exact updatedAt from the Automation you read.");
 export const StoryAgentAutomationCreateInputSchema = z.object({
-  actionId: StoryActionSchema.shape.id,
+  actionId: StoryAgentActionIdSchema,
   schedule: StoryAutomationScheduleSchema,
-  enabled: z.boolean().default(true),
+  enabled: z.boolean().default(true).describe("Defaults to true. Set false to create paused."),
   policy: StoryAutomationPolicySchema.default({ maxConcurrentRuns: 1, whenBusy: "skip" }),
 });
-export const StoryAgentAutomationUpdateInputSchema = z.object({
-  automationId: z.string().trim().min(1).max(120),
-  expectedUpdatedAt: z.string().datetime(),
-  actionId: StoryActionSchema.shape.id.optional(),
-  schedule: StoryAutomationScheduleSchema.optional(),
-  enabled: z.boolean().optional(),
-  policy: StoryAutomationPolicySchema.optional(),
-}).refine((value) => Object.keys(value).some((key) => !["automationId", "expectedUpdatedAt"].includes(key)), "At least one Automation field is required.");
+export const StoryAgentAutomationSetInputSchema = z.object({
+  automationId: StoryAgentAutomationIdSchema.optional().describe("Omit to create. To edit, use the id from story_list_automations."),
+  expectedUpdatedAt: StoryAgentExpectedUpdatedAtSchema.optional().describe("Edits only: copy the exact updatedAt from that Automation."),
+  actionId: StoryAgentActionIdSchema.optional().describe("Action id from story_list_actions. Required on create."),
+  schedule: StoryAutomationScheduleSchema.optional().describe("Required on create. On edit, replaces the entire schedule."),
+  enabled: z.boolean().optional().describe("False pauses scheduling. Defaults to true on create; omit on edit to keep unchanged."),
+  policy: StoryAutomationPolicySchema.optional().describe("Replaces the policy. Default on create: one concurrent run, skip when busy."),
+}).superRefine(({ automationId, expectedUpdatedAt, actionId, schedule, enabled, policy }, context) => {
+  if (automationId === undefined && expectedUpdatedAt === undefined) {
+    if (!actionId || !schedule) context.addIssue({ code: "custom", message: "Creating an Automation requires actionId and schedule." });
+  } else if (automationId === undefined || expectedUpdatedAt === undefined) {
+    context.addIssue({ code: "custom", message: "Editing an Automation requires both automationId and expectedUpdatedAt." });
+  } else if ([actionId, schedule, enabled, policy].every((value) => value === undefined)) {
+    context.addIssue({ code: "custom", message: "At least one Automation field is required." });
+  }
+});
 export const StoryAgentAutomationDeleteInputSchema = z.object({
-  automationId: z.string().trim().min(1).max(120),
-  expectedUpdatedAt: z.string().datetime(),
+  automationId: StoryAgentAutomationIdSchema,
+  expectedUpdatedAt: StoryAgentExpectedUpdatedAtSchema,
 });
 export const StoryAgentAutomationRunInputSchema = z.object({
-  automationId: z.string().trim().min(1).max(120),
-  clientRequestId: ClientRequestIdSchema,
+  automationId: StoryAgentAutomationIdSchema,
+  clientRequestId: StoryAgentRunRequestIdSchema,
 });
 export const StoryAgentAutomationRunsInputSchema = z.object({
-  automationId: z.string().trim().min(1).max(120),
+  automationId: StoryAgentAutomationIdSchema,
   page: StoryAgentPageInputSchema.shape.page,
   pageSize: StoryAgentPageInputSchema.shape.pageSize,
 });
@@ -371,9 +395,13 @@ export const StoryAgentAiSessionListResultSchema = z.object({
   sessions: z.array(StoryAgentAiSessionSummarySchema).max(100),
   pagination: StoryAgentPaginationSchema,
 });
-export const StoryAgentAiSessionGetInputSchema = StoryAgentAiSessionRefSchema.extend({
+const StoryAgentAiSessionTargetSchema = StoryAgentAiSessionRefSchema.extend({
+  instanceId: StoryAgentAiSessionRefSchema.shape.instanceId.describe("Target instance from story_list_ai_sessions."),
+  sessionId: StoryAgentAiSessionRefSchema.shape.sessionId.describe("Session on that instance, not the provider thread id."),
+});
+export const StoryAgentAiSessionGetInputSchema = StoryAgentAiSessionTargetSchema.extend({
   page: StoryAgentPageInputSchema.shape.page,
-  pageSize: z.number().int().min(1).max(50).default(10),
+  pageSize: z.number().int().min(1).max(50).default(10).describe("1-50 turns, default 10."),
 });
 export const StoryAgentAiSessionInstanceReadResultSchema = z.object({
   detail: AiSessionDetailSchema,
@@ -407,11 +435,11 @@ export const StoryAgentAiSessionGetResultSchema = z.object({
   turns: z.array(StoryAgentAiSessionTurnSummarySchema).max(50),
   pagination: StoryAgentPaginationSchema,
 });
-export const StoryAgentAiSessionTurnInputSchema = StoryAgentAiSessionRefSchema.extend({
-  turnId: z.string().trim().min(1).max(240),
+export const StoryAgentAiSessionTurnInputSchema = StoryAgentAiSessionTargetSchema.extend({
+  turnId: z.string().trim().min(1).max(240).describe("A turns[].id from story_get_ai_session."),
   page: StoryAgentPageInputSchema.shape.page,
-  pageSize: z.number().int().min(1).max(50).default(20),
-  maxTextChars: z.number().int().min(256).max(32_000).default(8_000),
+  pageSize: z.number().int().min(1).max(50).default(20).describe("1-50 timeline items, default 20."),
+  maxTextChars: z.number().int().min(256).max(32_000).default(8_000).describe("Per text field: 256-32000 characters, default 8000."),
 });
 const StoryAgentTruncatedTextFieldsSchema = z.array(z.enum(["text", "summary", "input", "output", "paths"])).max(5).optional();
 const StoryAgentAiSessionItemBaseSchema = z.object({
@@ -482,14 +510,13 @@ export type StoryAgentDecisionRequestResult = z.infer<typeof StoryAgentDecisionR
 
 export const STORY_AGENT_TOOL_SCHEMAS = {
   story_list_content: { input: StoryAgentContentListInputSchema, output: StoryAgentContentListResultSchema },
-  story_get_content: { input: StoryContentGetInputSchema, output: StoryAgentContentGetResultSchema },
-  story_set_content: { input: StoryContentSetInputSchema, output: StoryAgentContentSetResultSchema },
-  story_delete_content: { input: StoryContentDeleteInputSchema, output: StoryAgentDeleteResultSchema },
+  story_get_content: { input: StoryAgentContentGetInputSchema, output: StoryAgentContentGetResultSchema },
+  story_set_content: { input: StoryAgentContentSetInputSchema, output: StoryAgentContentSetResultSchema },
+  story_delete_content: { input: StoryAgentContentDeleteInputSchema, output: StoryAgentDeleteResultSchema },
   story_list_actions: { input: StoryAgentActionListInputSchema, output: StoryAgentActionListResultSchema },
   story_run_action: { input: StoryAgentActionRunInputSchema, output: StoryAgentActionRunResultSchema },
   story_list_automations: { input: StoryAgentAutomationListInputSchema, output: StoryAgentAutomationListResultSchema },
-  story_create_automation: { input: StoryAgentAutomationCreateInputSchema, output: StoryAgentAutomationStatusSchema },
-  story_update_automation: { input: StoryAgentAutomationUpdateInputSchema, output: StoryAgentAutomationStatusSchema },
+  story_set_automation: { input: StoryAgentAutomationSetInputSchema, output: StoryAgentAutomationStatusSchema },
   story_delete_automation: { input: StoryAgentAutomationDeleteInputSchema, output: StoryAgentDeleteResultSchema },
   story_run_automation: { input: StoryAgentAutomationRunInputSchema, output: StoryAgentAutomationRunSchema },
   story_list_automation_runs: { input: StoryAgentAutomationRunsInputSchema, output: StoryAgentAutomationRunsResultSchema },

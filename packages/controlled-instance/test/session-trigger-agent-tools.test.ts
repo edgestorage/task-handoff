@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import type { AiSessionStatus } from "@task-handoff/protocol/ai-sessions";
-import type { TriggerSourceRef, TriggerSourceV2 } from "@task-handoff/protocol/triggers";
+import { TriggerPolicyInputSchema, type TriggerSourceRef, type TriggerSourceV2 } from "@task-handoff/protocol/triggers";
 import { SessionTriggerStore } from "../src/triggers/session-trigger-store.ts";
 import { SessionTriggerAgentToolService } from "../src/web/session-trigger-agent-tools.ts";
 import { SESSION_TRIGGER_AGENT_TOOL_DESCRIPTIONS } from "@task-handoff/protocol/session-trigger-agent-tools";
@@ -98,11 +98,14 @@ test("session trigger tools scope reads and writes to the trusted current sessio
 
   assert.equal(result.created, true);
   assert.equal(result.settled, false);
-  assert.equal(result.snapshot.sessionId, "session-a");
-  assert.deepEqual(result.snapshot.triggers.map((trigger) => trigger.target.aiSessionId), ["session-a"]);
-  assert.deepEqual(result.snapshot.triggers[0].sourceRef, { instanceId: "inst_test", sessionId: "session-a" });
-  assert.equal(result.snapshot.triggers[0].maxRuns, 3);
-  assert.notEqual(result.snapshot.triggers[0].sessionTriggerId, other.trigger.sessionTriggerId);
+  const snapshot = service.list(current);
+  assert.equal("snapshot" in result, false);
+  assert.equal(result.revision, snapshot.revision);
+  assert.equal(snapshot.sessionId, "session-a");
+  assert.deepEqual(snapshot.triggers.map((trigger) => trigger.target.aiSessionId), ["session-a"]);
+  assert.deepEqual(snapshot.triggers[0].sourceRef, { instanceId: "inst_test", sessionId: "session-a" });
+  assert.equal(snapshot.triggers[0].maxRuns, 3);
+  assert.notEqual(snapshot.triggers[0].sessionTriggerId, other.trigger.sessionTriggerId);
   assert.deepEqual(service.list(session("session-a", "story-1")).triggers.map((trigger) => trigger.name), ["Current Session"]);
   assert.deepEqual(changes, ["created:session-a"]);
 });
@@ -138,15 +141,17 @@ test("new inline MCP script triggers default to running with the instance and ac
   }, "script-tool-call");
 
   assert.equal(result.created, true);
-  assert.equal(result.snapshot.triggers[0].source.type, "script");
-  assert.equal((result.snapshot.triggers[0].source as { runWithInstance?: boolean }).runWithInstance, true);
-  assert.equal(result.snapshot.triggers[0].state, "active");
+  const current = session("session-a", "story-1");
+  const [script] = service.list(current).triggers;
+  assert.equal(script.source.type, "script");
+  assert.equal(script.source.type === "script" && script.source.runWithInstance, true);
+  assert.equal(script.state, "active");
   const once = await service.set(session("session-a", "story-1"), {
     name: "Run once",
     source: { type: "script", path: "run.sh", args: ["once"], runWithInstance: false },
     action,
   }, "one-shot-script-tool-call");
-  const oneShot = once.snapshot.triggers.find((trigger) => trigger.sessionTriggerId === once.sessionTriggerId);
+  const oneShot = service.list(current).triggers.find((trigger) => trigger.sessionTriggerId === once.sessionTriggerId);
   assert.equal(oneShot?.source.type === "script" && oneShot.source.runWithInstance, false);
 });
 
@@ -160,16 +165,19 @@ test("MCP can change the busy policy to Steer while preserving the compatibility
   for (const whenBusy of ["steer", "skip", "queue"]) {
     const result = await service.set(current, { sessionTriggerId, policy: { whenBusy } }, `adjust-${whenBusy}`);
     assert.equal(result.updated, true);
-    assert.deepEqual(result.snapshot.triggers[0].policy, { whenBusy, cooldownMs: 3000, maxConcurrentRuns: 2 });
+    const snapshot = service.list(current);
+    assert.equal(result.revision, snapshot.revision);
+    assert.deepEqual(snapshot.triggers[0].policy, { whenBusy, cooldownMs: 3000, maxConcurrentRuns: 2 });
   }
 });
 
 test("set_session_trigger describes target-session busy semantics without trigger queueing", () => {
-  const description = SESSION_TRIGGER_AGENT_TOOL_DESCRIPTIONS.set_session_trigger;
-  assert.match(description, /target AI Session \(busy means running or waiting\)/);
-  assert.match(description, /one merged pending event on the trigger side/);
-  assert.match(description, /never writes to the AI Session queue/);
-  assert.match(description, /fails without queueing or fallback/);
+  assert.match(SESSION_TRIGGER_AGENT_TOOL_DESCRIPTIONS.set_session_trigger, /policy\.whenBusy/);
+  const description = TriggerPolicyInputSchema.shape.whenBusy.unwrap().description!;
+  assert.match(description, /target is running or waiting/);
+  assert.match(description, /queue merges one pending event/);
+  assert.match(description, /never writes to the AI Session message queue/);
+  assert.match(description, /fails without fallback/);
   assert.doesNotMatch(description, /concurrency limits|execution slot/);
 });
 
@@ -248,7 +256,8 @@ test("session trigger tool creation is idempotent even after temporary cleanup",
   const settled = await service.set(current, input, "tool-call-1");
   assert.equal(settled.created, false);
   assert.equal(settled.settled, true);
-  assert.deepEqual(settled.snapshot.triggers, []);
+  assert.equal(settled.revision, store.revision());
+  assert.deepEqual(service.list(current).triggers, []);
   assert.equal(store.list().sessionTriggers.length, 0);
 });
 
@@ -261,8 +270,10 @@ test("session trigger tools only accept authorized same-Story source sessions", 
     action,
     sourceRef: { instanceId: "inst_test", sessionId: "session-b" },
   }, "source-allowed");
-  assert.deepEqual(allowed.snapshot.triggers[0].target, { type: "ai-session", aiSessionId: "session-a" });
-  assert.deepEqual(allowed.snapshot.triggers[0].sourceRef, { instanceId: "inst_test", sessionId: "session-b" });
+  const snapshot = service.list(current);
+  assert.equal(allowed.revision, snapshot.revision);
+  assert.deepEqual(snapshot.triggers[0].target, { type: "ai-session", aiSessionId: "session-a" });
+  assert.deepEqual(snapshot.triggers[0].sourceRef, { instanceId: "inst_test", sessionId: "session-b" });
 
   for (const sourceRef of [
     { instanceId: "inst_test", sessionId: "session-c" },
@@ -296,7 +307,7 @@ test("session trigger tools authorize cross-instance sources through the Node Ag
     source: { type: "ai-session", events: ["message"] },
     sourceRef: { instanceId: "inst_other", sessionId: "session-other" },
   }]);
-  assert.deepEqual(created.snapshot.triggers[0].sourceRef, { instanceId: "inst_other", sessionId: "session-other" });
+  assert.deepEqual(service.list(current).triggers[0].sourceRef, { instanceId: "inst_other", sessionId: "session-other" });
   assert.deepEqual(changes, ["created:session-a"]);
 
   const patched = await service.set(current, {
@@ -428,9 +439,11 @@ test("session trigger tools apply templates as independent SessionTriggers", asy
   });
   const result = await service.set(session("session-a", "story-1"), { templateId: template.templateId, maxRuns: 2 }, "template-call-1");
   assert.equal(result.created, true);
-  assert.equal(result.snapshot.triggers[0].templateRef?.templateId, template.templateId);
-  assert.equal(result.snapshot.triggers[0].templateRef?.appliedHash, template.definitionHash);
-  assert.equal(result.snapshot.triggers[0].lifecycle, "template");
+  const [copy] = service.list(session("session-a", "story-1")).triggers;
+  assert.equal(copy.maxRuns, 2);
+  assert.equal(copy.templateRef?.templateId, template.templateId);
+  assert.equal(copy.templateRef?.appliedHash, template.definitionHash);
+  assert.equal(copy.lifecycle, "template");
 });
 
 test("set_session_trigger patches an owned trigger without replacing its identity or counters", async () => {
@@ -501,6 +514,7 @@ test("set_session_trigger rejects empty or conflicting patches and keeps no-op p
     source: schedule,
     action,
   }, "stable-create");
+  const updatedAt = store.getSessionTrigger(created.sessionTriggerId!)?.updatedAt;
   changes.length = 0;
   const unchanged = await service.set(session("session-a", "story-1"), {
     sessionTriggerId: created.sessionTriggerId,
@@ -510,7 +524,8 @@ test("set_session_trigger rejects empty or conflicting patches and keeps no-op p
   }, "stable-noop");
   assert.equal(unchanged.updated, false);
   assert.deepEqual(changes, []);
-  assert.equal(store.getSessionTrigger(created.sessionTriggerId!)?.updatedAt, created.snapshot.triggers[0].updatedAt);
+  assert.equal(unchanged.revision, created.revision);
+  assert.equal(store.getSessionTrigger(created.sessionTriggerId!)?.updatedAt, updatedAt);
 
   await assert.rejects(() => service.set(session("session-a", "story-1"), {
     sessionTriggerId: created.sessionTriggerId,
@@ -556,7 +571,9 @@ test("remove_session_trigger is idempotent and never deletes the template", asyn
   });
   assert.equal(removed.removed, true);
   assert.equal(removed.absent, false);
-  assert.deepEqual(removed.snapshot.triggers, []);
+  assert.equal("snapshot" in removed, false);
+  assert.equal(removed.revision, store.revision());
+  assert.deepEqual(service.list(session("session-a", "story-1")).triggers, []);
   assert.equal(store.getSessionTrigger(applied.sessionTriggerId!), undefined);
   assert.equal(store.getTemplate(template.templateId)?.name, "Template survives");
 
@@ -565,5 +582,6 @@ test("remove_session_trigger is idempotent and never deletes the template", asyn
   });
   assert.equal(repeated.removed, false);
   assert.equal(repeated.absent, true);
+  assert.equal(repeated.revision, removed.revision);
   assert.deepEqual(changes, ["created:session-a", "removed:session-a"]);
 });

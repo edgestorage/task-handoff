@@ -312,11 +312,9 @@ export class ThMiniAppService {
     appId: string,
     toolName: string,
     args: Record<string, unknown>,
-    mode: ThMiniAppAgentToolMode,
     signal?: AbortSignal,
   ): Promise<ThMiniAppToolCallResult> {
-    const session = this.requireAiSession(instanceId, sessionId);
-    void session;
+    this.requireAiSession(instanceId, sessionId);
     const record = await this.repository.get(instanceId, appId);
     if (!record || record.status !== "active") {
       return agentToolErrorResult("AGENT_TOOL_NOT_FOUND", "The TH Mini App was not found or is archived.", { appId, tool: toolName });
@@ -330,16 +328,7 @@ export class ThMiniAppService {
         tool: toolName,
       });
     }
-    if (mode === "read" && descriptor.annotations.readOnlyHint !== true) {
-      return agentToolErrorResult("AGENT_TOOL_READ_ONLY_MISMATCH", "This TH Mini App tool is not read-only; use th_mini_app_invoke.", {
-        appId, appRevision: record.revision, tool: toolName,
-      });
-    }
-    if (mode === "invoke" && descriptor.annotations.readOnlyHint === true) {
-      return agentToolErrorResult("AGENT_TOOL_READ_ONLY_MISMATCH", "This TH Mini App tool is read-only; use th_mini_app_read.", {
-        appId, appRevision: record.revision, tool: toolName,
-      });
-    }
+    const mode = descriptor.annotations.readOnlyHint === true ? "read" : "invoke";
     const input = compileThMiniAppJsonSchema(descriptor.inputSchema).safeParse(args);
     if (!input.success) {
       return agentToolErrorResult("AGENT_TOOL_INPUT_INVALID", "The TH Mini App tool arguments do not match its input schema.", {

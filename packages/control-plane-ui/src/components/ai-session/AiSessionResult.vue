@@ -55,17 +55,11 @@
         </summary>
       </details>
 
-      <ContextMenu v-if="displayContent" v-model:open="responseMenuOpen">
-        <ContextMenuTrigger as-child>
-          <section class="ai-session-detail-response" :class="{ 'ai-session-detail-response-active': active }" @contextmenu="handleResponseContextMenu">
-            <AiSessionStreamingMarkdown :code-tools="markdownCodeTools" :content="responseContent" :file-links="fileLinks" :instance-id="instanceId" :is-latest="isLatest" :provider-turn-id="providerTurnId" :runtime-cwd="session.cwd" :runtime-path-access="runtimePathAccess" :runtime-files-supported="runtimeFilesSupported" :session-id="session.id" :turn-id="turnId" @open-file="$emit('openFile', $event)" />
-          </section>
-        </ContextMenuTrigger>
-        <ContextMenuContent class="ai-session-response-context-menu">
-          <ContextMenuItem :disabled="!selectedResponseText" @select="$emit('addToConversation', selectedResponseText)"><MessageSquarePlus :size="14" />{{ t("sessions.actions.addToConversation") }}</ContextMenuItem>
-          <ContextMenuItem @select="copyResponse"><Copy :size="14" />{{ t("sessions.markdown.copy") }}</ContextMenuItem>
-        </ContextMenuContent>
-      </ContextMenu>
+      <AiSessionSelectionMenu v-if="displayContent" @add-to-conversation="$emit('addToConversation', $event)">
+        <section class="ai-session-detail-response" :class="{ 'ai-session-detail-response-active': active }">
+          <AiSessionStreamingMarkdown :code-tools="markdownCodeTools" :content="responseContent" :file-links="fileLinks" :instance-id="instanceId" :is-latest="isLatest" :provider-turn-id="providerTurnId" :runtime-cwd="session.cwd" :runtime-path-access="runtimePathAccess" :runtime-files-supported="runtimeFilesSupported" :session-id="session.id" :turn-id="turnId" @open-file="$emit('openFile', $event)" />
+        </section>
+      </AiSessionSelectionMenu>
 
       <AiSessionToolActivity
         v-if="isLatest && active"
@@ -117,8 +111,8 @@
 </template>
 
 <script setup lang="ts">
-import { Ban, Check, ChevronRight, Copy, MessageSquarePlus, TriangleAlert, X } from "@lucide/vue";
-import { computed, nextTick, onBeforeUnmount, onBeforeUpdate, onUpdated, ref, watch } from "vue";
+import { Ban, Check, ChevronRight, TriangleAlert, X } from "@lucide/vue";
+import { computed, nextTick, onBeforeUnmount, onBeforeUpdate, onUpdated, provide, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import type { AiSessionSummary } from "../../api/types";
 import type { AiSessionTimelineActivity } from "@task-handoff/protocol/ai-sessions";
@@ -133,7 +127,7 @@ import AiSessionStreamingMarkdown from "./AiSessionStreamingMarkdown.vue";
 import AiSessionTurnHistory from "./AiSessionTurnHistory.vue";
 import AiSessionSubAgents from "./AiSessionSubAgents.vue";
 import AiSessionToolActivity from "./AiSessionToolActivity.vue";
-import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger } from "../ui/context-menu";
+import AiSessionSelectionMenu, { selectionFilesKey } from "./AiSessionSelectionMenu.vue";
 
 const { t } = useI18n();
 const markdownCodeTools = computed(() => ({
@@ -220,27 +214,12 @@ const emit = defineEmits<{
 
 const retryWarningFirstLine = computed(() => props.retryWarning.split(/\r\n|\r|\n/, 1)[0]);
 const active = computed(() => props.isLatest && (props.session.status === "running" || props.session.status === "waiting"));
-const responseMenuOpen = ref(false);
-const selectedResponseText = ref("");
+provide(selectionFilesKey, computed(() => props.fileLinks ? {
+  runtimeCwd: props.session.cwd,
+  runtimePathAccess: props.runtimePathAccess,
+  openFile: ({ href }: { href: string }) => emit("openFile", href),
+} : undefined));
 
-function handleResponseContextMenu(event: MouseEvent) {
-  const selection = window.getSelection();
-  const selectedText = selection?.toString().trim() || "";
-  const response = event.currentTarget instanceof HTMLElement ? event.currentTarget : undefined;
-  const anchor = selection?.anchorNode;
-  if (!selectedText || !response || !anchor || !response.contains(anchor)) {
-    selectedResponseText.value = "";
-    event.preventDefault();
-    responseMenuOpen.value = false;
-    return;
-  }
-  selectedResponseText.value = selectedText;
-}
-
-async function copyResponse() {
-  if (!selectedResponseText.value) return;
-  try { await navigator.clipboard.writeText(selectedResponseText.value); } catch { /* Clipboard may be unavailable in embedded contexts. */ }
-}
 const turnElement = ref<HTMLElement>();
 const turnContentElement = ref<HTMLElement>();
 const turnMinHeight = ref(0);
@@ -514,34 +493,6 @@ const displayContent = computed(() => streamingContent.value || props.responseCo
 
 .ai-session-detail-response-active {
   padding-bottom: 4px;
-}
-
-:global(.ai-session-response-context-menu) {
-  min-width: 180px;
-  border: 1px solid var(--line-subtle);
-  border-radius: 8px;
-  background: var(--surface-raised);
-  color: var(--text-strong);
-  padding: 5px;
-  box-shadow: 0 12px 28px var(--shadow-color);
-}
-
-:global(.ai-session-response-context-menu [role="menuitem"]) {
-  display: flex;
-  align-items: center;
-  min-height: 32px;
-  border-radius: 5px;
-  color: inherit;
-  cursor: pointer;
-  font-size: 13px;
-  font-weight: 400;
-  padding: 6px 8px;
-}
-
-:global(.ai-session-response-context-menu [role="menuitem"]:hover),
-:global(.ai-session-response-context-menu [role="menuitem"]:focus-visible) {
-  background: var(--surface-hover);
-  outline: none;
 }
 
 .ai-session-result-detail .ai-session-detail-response-active {

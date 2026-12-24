@@ -1128,7 +1128,7 @@
                         <Tooltip>
                           <TooltipTrigger as-child>
                             <span class="session-ai-detail-context-item">
-                              <Boxes :size="14" aria-hidden="true" />
+                              <InstanceRuntimeIcon :runtime-type="instance.runtime?.type" />
                               <span>{{ selectedSessionInstanceName }}</span>
                             </span>
                           </TooltipTrigger>
@@ -1139,7 +1139,7 @@
                         <Tooltip>
                           <TooltipTrigger as-child>
                             <span class="session-ai-detail-context-item">
-                              <Boxes :size="14" aria-hidden="true" />
+                              <InstanceRuntimeIcon :runtime-type="instance.runtime?.type" />
                               <span>{{ selectedSessionInstanceName }}</span>
                             </span>
                           </TooltipTrigger>
@@ -1291,6 +1291,7 @@
             :folder-path="selectedSessionFolderPath"
             :instance-context-menu-enabled="Boolean(instanceActionMenu)"
             :instance-name="selectedSessionInstanceName"
+            :runtime-type="instance.runtime?.type"
             :node-name="selectedSessionNodeName"
             :status-label="aiSessionStatusLabel(selectedSession, t)"
             @copy-folder-path="copySelectedSessionFolderPath"
@@ -1620,6 +1621,7 @@ import AiSessionStatusIndicator from "../../../components/ai-session/AiSessionSt
 import ThctlInstanceConnectionsPopover from "./ThctlInstanceConnectionsPopover.vue";
 import AiSessionGoalBadge from "../../../components/ai-session/AiSessionGoalBadge.vue";
 import AiSessionStickyContext from "../../../components/ai-session/AiSessionStickyContext.vue";
+import InstanceRuntimeIcon from "../../../components/InstanceRuntimeIcon.vue";
 import AiAgentIcon from "../../../components/AiAgentIcon.vue";
 import { isAiAgentId, type AiAgentId } from "../../../components/aiAgentIcon";
 import AiSessionForkConfirmDialog from "../../../components/ai-session/AiSessionForkConfirmDialog.vue";

@@ -838,6 +838,26 @@ pub struct CodexAppServerClient {
     inner: Arc<ClientInner>,
 }
 
+pub fn codex_story_mcp_args(endpoint: &str) -> Vec<String> {
+    let endpoint = endpoint.trim_end_matches('/');
+    [
+        ("task_handoff", "/mcp"),
+        ("th_mini_app", "/th-mini-app/mcp"),
+    ]
+    .into_iter()
+    .flat_map(|(server, path)| {
+        [
+            "-c".to_string(),
+            format!("mcp_servers.{server}.url='{endpoint}{path}'"),
+            "-c".to_string(),
+            format!("mcp_servers.{server}.bearer_token_env_var='TASK_HANDOFF_AGENT_TOOLS_TOKEN'"),
+            "-c".to_string(),
+            format!("mcp_servers.{server}.tool_input_schema_max_bytes=8192"),
+        ]
+    })
+    .collect()
+}
+
 impl CodexAppServerClient {
     pub fn new() -> Self {
         Self::with_command(
@@ -893,20 +913,14 @@ impl CodexAppServerClient {
     pub fn with_story_agent_tool_bridge(mut self, endpoint: &str, token: &str) -> Self {
         let inner = Arc::get_mut(&mut self.inner)
             .expect("the Codex app-server client is not shared before launch configuration");
-        inner.launch_args = vec![
-            "-c".to_string(),
-            format!("mcp_servers.task_handoff.url='{endpoint}'"),
-            "-c".to_string(),
-            "mcp_servers.task_handoff.bearer_token_env_var='TASK_HANDOFF_AGENT_TOOLS_TOKEN'"
-                .to_string(),
-        ];
+        inner.launch_args = codex_story_mcp_args(endpoint);
         *inner
             .launch_environment
             .get_mut()
             .unwrap_or_else(|poisoned| poisoned.into_inner()) = BTreeMap::from([
             (
                 "TASK_HANDOFF_AGENT_TOOLS_ENDPOINT".to_string(),
-                endpoint.trim_end_matches("/mcp").to_string(),
+                endpoint.trim_end_matches('/').to_string(),
             ),
             (
                 "TASK_HANDOFF_AGENT_TOOLS_TOKEN".to_string(),
@@ -6313,28 +6327,31 @@ fn thread_config(
         );
     }
     if let Some(tools) = story_agent_tools {
-        config.insert(
-            "mcp_servers.task_handoff.enabled".to_string(),
-            json!(!tools.is_empty()),
-        );
-        if !tools.is_empty() {
+        let direct_task_handoff = codex_version
+            .and_then(parse_version_components)
+            .is_some_and(|parsed| {
+                parsed.version > MCP_EXPOSURE_SURFACES_MIN_VERSION
+                    || (parsed.version == MCP_EXPOSURE_SURFACES_MIN_VERSION
+                        && parsed.prerelease.is_none())
+            });
+        let (mini_app, main): (Vec<_>, Vec<_>) = tools.iter().partition(|tool| {
+            controlled_instance_protocol::TH_MINI_APP_AGENT_TOOL_NAMES.contains(&tool.as_str())
+        });
+        if direct_task_handoff && !main.is_empty() {
             config.insert(
-                "mcp_servers.task_handoff.enabled_tools".to_string(),
-                json!(tools),
+                "mcp_servers.task_handoff.omit_tools_from".to_string(),
+                json!(["deferred", "code_mode"]),
             );
-            if codex_version
-                .and_then(parse_version_components)
-                .is_some_and(|parsed| {
-                    parsed.version > MCP_EXPOSURE_SURFACES_MIN_VERSION
-                        || (parsed.version == MCP_EXPOSURE_SURFACES_MIN_VERSION
-                            && parsed.prerelease.is_none())
-                })
-            {
-                config.insert(
-                    "mcp_servers.task_handoff.omit_tools_from".to_string(),
-                    json!(["deferred", "code_mode"]),
-                );
+        }
+        for (server, names) in [("task_handoff", main), ("th_mini_app", mini_app)] {
+            config.insert(
+                format!("mcp_servers.{server}.enabled"),
+                json!(!names.is_empty()),
+            );
+            if names.is_empty() {
+                continue;
             }
+            config.insert(format!("mcp_servers.{server}.enabled_tools"), json!(names));
         }
     }
     config
@@ -9013,9 +9030,34 @@ mod tests {
     fn codex_story_tool_config_disables_mcp_when_the_tool_list_is_empty() {
         let empty = thread_config(None, Some(&[]), Some("0.165.0"));
         assert_eq!(empty["mcp_servers.task_handoff.enabled"], false);
-        assert_eq!(empty.len(), 1);
+        assert_eq!(empty["mcp_servers.th_mini_app.enabled"], false);
+        assert_eq!(empty.len(), 2);
 
         assert!(thread_config(None, None, Some("0.165.0")).is_empty());
+    }
+
+    #[test]
+    fn codex_story_tool_config_splits_mini_app_permissions() {
+        let tools = ["th_mini_app_call".to_string(), "agent_run".to_string()];
+        let config = thread_config(None, Some(&tools), Some("0.165.0"));
+        assert_eq!(
+            config["mcp_servers.th_mini_app.enabled_tools"],
+            json!(["th_mini_app_call"])
+        );
+        assert_eq!(
+            config["mcp_servers.task_handoff.enabled_tools"],
+            json!(["agent_run"])
+        );
+        assert_eq!(
+            config["mcp_servers.task_handoff.omit_tools_from"],
+            json!(["deferred", "code_mode"])
+        );
+        assert!(!config.contains_key("mcp_servers.th_mini_app.omit_tools_from"));
+        let mini_only = thread_config(None, Some(&tools[..1]), Some("0.165.0"));
+        assert_eq!(mini_only["mcp_servers.task_handoff.enabled"], false);
+        assert_eq!(mini_only["mcp_servers.th_mini_app.enabled"], true);
+        assert!(!mini_only.contains_key("mcp_servers.task_handoff.omit_tools_from"));
+        assert!(!mini_only.contains_key("mcp_servers.th_mini_app.omit_tools_from"));
     }
 
     #[test]
@@ -9112,8 +9154,12 @@ mod tests {
     #[test]
     fn managed_model_environment_is_forwarded_without_dropping_story_bridge_vars() {
         let client = CodexAppServerClient::with_command("codex").with_story_agent_tool_bridge(
-            "http://127.0.0.1:8080/api/internal/agent-tools/mcp",
+            "http://127.0.0.1:8080/api/internal/agent-tools",
             "story-token",
+        );
+        assert_eq!(
+            client.inner.launch_args,
+            codex_story_mcp_args("http://127.0.0.1:8080/api/internal/agent-tools")
         );
         assert!(client.replace_managed_environment(BTreeMap::from([(
             "TASK_HANDOFF_CODEX_PROVIDER_TASK_HANDOFF_MODEL_API_KEY".to_string(),

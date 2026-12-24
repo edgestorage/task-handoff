@@ -323,7 +323,7 @@ test("Widget tools present automatically, execute through both implementations, 
   assert.equal(describedResponse.json().data.app.surfaces.includes("widget"), true);
   assert.deepEqual(describedResponse.json().data.tools.map((tool: { name: string }) => tool.name), ["workspace.read", frontendTool]);
 
-  const backendResponse = await invokeAgentTool("th_mini_app_read", {
+  const backendResponse = await invokeAgentTool("th_mini_app_call", {
     appId: created.appId,
     name: "workspace.read",
     arguments: { path: "/workspace/README.md" },
@@ -348,7 +348,7 @@ test("Widget tools present automatically, execute through both implementations, 
     "A backend tool should notify the mounted Widget after completion.",
   );
 
-  const frontendResponsePromise = invokeAgentTool("th_mini_app_read", {
+  const frontendResponsePromise = invokeAgentTool("th_mini_app_call", {
     appId: created.appId,
     name: frontendTool,
     arguments: { query: "release" },
@@ -511,7 +511,7 @@ test("Widget tools present automatically, execute through both implementations, 
   const frontendOnlyCatalog = ThMiniAppAgentToolCatalogSchema.parse(frontendOnlyCatalogResponse.json().data);
   assert.deepEqual(frontendOnlyCatalog.tools.map((tool) => [tool.name, tool.implementation]), [[frontendTool, "frontend"]]);
 
-  const frontendOnlyInvocationPromise = invokeAgentTool("th_mini_app_read", {
+  const frontendOnlyInvocationPromise = invokeAgentTool("th_mini_app_call", {
     appId: frontendOnly.appId,
     name: frontendTool,
     arguments: { query: "frontend-only" },

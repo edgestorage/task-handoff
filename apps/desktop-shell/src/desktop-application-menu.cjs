@@ -2,6 +2,13 @@ const { changeDesktopZoom, DESKTOP_ZOOM_STEP } = require("./desktop-zoom.cjs");
 
 const APPLICATION_MENU_LABELS = Object.freeze({
   zh: Object.freeze({
+    undo: "撤销",
+    redo: "重做",
+    cut: "剪切",
+    copy: "复制",
+    paste: "粘贴",
+    delete: "删除",
+    selectAll: "全选",
     view: "视图",
     reload: "重新加载",
     forceReload: "强制重新加载",
@@ -12,6 +19,13 @@ const APPLICATION_MENU_LABELS = Object.freeze({
     toggleFullScreen: "切换全屏",
   }),
   en: Object.freeze({
+    undo: "Undo",
+    redo: "Redo",
+    cut: "Cut",
+    copy: "Copy",
+    paste: "Paste",
+    delete: "Delete",
+    selectAll: "Select All",
     view: "View",
     reload: "Reload",
     forceReload: "Force Reload",
@@ -94,9 +108,29 @@ function installDesktopApplicationMenu(options) {
   options.Menu.setApplicationMenu(options.Menu.buildFromTemplate(buildDesktopApplicationMenuTemplate(options)));
 }
 
+function installDesktopEditContextMenu({ window, Menu, locale }) {
+  const labels = desktopApplicationMenuLabels(locale);
+  window.webContents.on("context-menu", (_event, { isEditable, editFlags, frame, menuSourceType }) => {
+    if (!isEditable || window.isDestroyed()) return;
+    const item = (role, enabled) => ({ role, label: labels[role], enabled });
+    Menu.buildFromTemplate([
+      item("undo", editFlags.canUndo),
+      item("redo", editFlags.canRedo),
+      { type: "separator" },
+      item("cut", editFlags.canCut),
+      item("copy", editFlags.canCopy),
+      item("paste", editFlags.canPaste),
+      item("delete", editFlags.canDelete),
+      { type: "separator" },
+      item("selectAll", editFlags.canSelectAll),
+    ]).popup({ window, frame, sourceType: menuSourceType });
+  });
+}
+
 module.exports = {
   buildDesktopApplicationMenuTemplate,
   desktopApplicationMenuLabels,
   desktopApplicationMenuZoomStep: DESKTOP_ZOOM_STEP,
   installDesktopApplicationMenu,
+  installDesktopEditContextMenu,
 };

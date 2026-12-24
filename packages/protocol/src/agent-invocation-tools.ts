@@ -27,11 +27,15 @@ export const AgentInvocationToolGrantSchema = z.object({
 export type AgentInvocationToolGrant = z.infer<typeof AgentInvocationToolGrantSchema>;
 
 export const AgentInvocationToolInputSchema = z.object({
-  agentId: AgentDefinitionIdSchema,
+  agentId: AgentDefinitionIdSchema.describe("Authorized Agent id, not a Session id or model name."),
   /** 缺省时由服务端从 Story 入口集合解析；同一 Agent 绑定多张编排时调用方必须显式指定。 */
-  orchestrationId: AgentOrchestrationIdSchema.optional(),
-  prompt: z.string().trim().min(1).max(128_000),
-  budget: AgentRunBudgetSchema.optional(),
+  orchestrationId: AgentOrchestrationIdSchema.optional().describe("Required when more than one authorized orchestration matches this Agent."),
+  prompt: z.string().trim().min(1).max(128_000).describe("Self-contained task, constraints and expected result."),
+  budget: AgentRunBudgetSchema.extend({
+    maxMembers: AgentRunBudgetSchema.shape.maxMembers.describe("Total members including the root."),
+    maxDepth: AgentRunBudgetSchema.shape.maxDepth.describe("Root depth is 0; set 0 to disallow children."),
+    maxConcurrency: AgentRunBudgetSchema.shape.maxConcurrency.describe("Maximum members running at once."),
+  }).optional().describe("For a new run, supply all three limits or omit for node defaults. Cannot raise node limits."),
 });
 export type AgentInvocationToolInput = z.infer<typeof AgentInvocationToolInputSchema>;
 
@@ -44,7 +48,7 @@ export const AgentInvocationRequestSchema = z.object({
 export type AgentInvocationRequest = z.infer<typeof AgentInvocationRequestSchema>;
 
 export const AGENT_INVOCATION_TOOL_DESCRIPTION =
-  "Run an Agent authorized for this Story and wait for its bounded final result.";
+  "Delegate to an authorized Agent and wait for its bounded final result. The runtime supplies the caller identity and request id.";
 export const AGENT_INVOCATION_TOOL_SCHEMA = Object.freeze({
   input: AgentInvocationToolInputSchema,
   output: AgentRunToolResultSchema,

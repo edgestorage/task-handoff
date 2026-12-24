@@ -1,4 +1,4 @@
-import { ControlPlaneDesktopCreateSchema, CustomTurnUpdateSchema } from "@task-handoff/protocol/control-plane-desktop";
+import { ControlPlaneDesktopCreateSchema, CustomTurnUpdateSchema, DesktopInputDiagnosticsSchema } from "@task-handoff/protocol/control-plane-desktop";
 import { randomBytes } from "node:crypto";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
@@ -33,6 +33,7 @@ export function registerRemoteDesktopRoutes(options: {
   renewAuthorization(principal: DesktopPrincipal): Promise<boolean>;
   turn?: DesktopTurnIssuer;
   cloudSignedIn?: () => boolean;
+  diagnosticLogger?: { info?: (data: unknown, message: string) => void };
 }) {
   const { app, service } = options;
   const turn = options.turn ?? service.desktopTurn;
@@ -120,6 +121,19 @@ export function registerRemoteDesktopRoutes(options: {
     return { data };
   }
   app.post(`${base}/remote-desktop-sessions`, noStore, request => create(request));
+  const lastInputReport = new WeakMap<object, number>();
+  app.post(`${base}/remote-desktop-sessions/:sessionId/input-diagnostics`, noStore, async request => {
+    const { instance, principal } = await authorize(request, false, false);
+    const { sessionId } = request.params as { sessionId: string };
+    const viewer = access.ownerEntry(principal, instance.id, sessionId);
+    const now = Date.now();
+    if (service.diagnosticLogsEnabled() && now - (lastInputReport.get(viewer) ?? 0) >= 100) {
+      const { entries } = DesktopInputDiagnosticsSchema.parse(request.body);
+      lastInputReport.set(viewer, now);
+      options.diagnosticLogger?.info?.({ instanceId: instance.id, viewerSessionId: sessionId, entries }, "remote-desktop.viewer.input");
+    }
+    return { data: null };
+  });
   app.post(`${base}/remote-desktop-sessions/:sessionId/takeover`, noStore, request => create(request, true));
   app.post(`${base}/remote-desktop-sessions/:sessionId/signal`, noStore, async request => {
     const { instance, principal } = await authorize(request, false, false);

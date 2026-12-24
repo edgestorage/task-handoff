@@ -6,7 +6,7 @@ pub mod command_invocation;
 mod command_output;
 pub mod executable_resolver;
 mod install_environment;
-mod log_retention;
+use controlled_instance_core::log_retention;
 mod managed;
 mod managed_app_providers;
 mod managed_node_apps;

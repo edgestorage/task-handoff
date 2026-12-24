@@ -216,8 +216,8 @@ impl StoryToolService {
         ])
     }
 
-    pub fn mcp_endpoint(&self) -> String {
-        format!("{}/mcp", self.endpoint.trim_end_matches('/'))
+    pub fn agent_tools_endpoint(&self) -> &str {
+        self.endpoint.trim_end_matches('/')
     }
 
     pub fn opencode_runtime_environment(
@@ -489,19 +489,6 @@ impl StoryToolService {
                     StoryToolError::new("STORY_TOOL_FAILED", error.to_string(), 500)
                 })
             }
-            AiSessionAgentToolName::AgentRun => Err(StoryToolError::new(
-                "AGENT_INVOCATION_IDENTITY_REQUIRED",
-                "Agent invocation requires a provider-owned call identity.",
-                400,
-            )),
-            AiSessionAgentToolName::ThMiniAppList
-            | AiSessionAgentToolName::ThMiniAppCreate
-            | AiSessionAgentToolName::ThMiniAppUpdate
-            | AiSessionAgentToolName::ThMiniAppDebugAccess => Err(StoryToolError::new(
-                "TH_MINI_APP_TOOL_ROUTE_REQUIRED",
-                "TH Mini App tools require the TH Mini App tool bridge.",
-                409,
-            )),
             _ => self.forward_tool(session, tool, arguments).await,
         }
     }
@@ -527,25 +514,17 @@ impl StoryToolService {
             ));
         }
         let mut forwarded = arguments;
-        match tool {
-            AiSessionAgentToolName::ThMiniAppList => {}
-            AiSessionAgentToolName::ThMiniAppDebugAccess => {
-                crate::story_agent_tool_bridge::validate_tool_arguments(tool.as_str(), &forwarded)
-                    .map_err(|message| StoryToolError::new("STORY_TOOL_FAILED", message, 400))?;
-            }
-            AiSessionAgentToolName::ThMiniAppCreate | AiSessionAgentToolName::ThMiniAppUpdate => {
-                crate::story_agent_tool_bridge::validate_tool_arguments(tool.as_str(), &forwarded)
-                    .map_err(|message| StoryToolError::new("STORY_TOOL_FAILED", message, 400))?;
-                let project_path = forwarded
-                    .get("projectPath")
-                    .and_then(Value::as_str)
-                    .ok_or_else(|| {
-                        StoryToolError::new("STORY_TOOL_FAILED", "projectPath is required.", 400)
-                    })?;
-                forwarded["projectPath"] =
-                    Value::String(require_th_mini_app_workspace_path(session, project_path)?);
-            }
-            _ => unreachable!("th-mini-app tool name was checked above"),
+        crate::story_agent_tool_bridge::validate_tool_arguments(tool.as_str(), &forwarded)
+            .map_err(|message| StoryToolError::new("STORY_TOOL_FAILED", message, 400))?;
+        if matches!(
+            tool,
+            AiSessionAgentToolName::ThMiniAppCreate | AiSessionAgentToolName::ThMiniAppUpdate
+        ) {
+            let project_path = forwarded["projectPath"].as_str().ok_or_else(|| {
+                StoryToolError::new("STORY_TOOL_FAILED", "projectPath is required.", 400)
+            })?;
+            forwarded["projectPath"] =
+                Value::String(require_th_mini_app_workspace_path(session, project_path)?);
         }
         let value = self
             .node_agent

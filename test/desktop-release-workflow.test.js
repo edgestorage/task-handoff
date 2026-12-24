@@ -42,6 +42,20 @@ test("runtime releases default the official account feature flag on", () => {
   assert.match(runtimeWorkflow, /TASK_HANDOFF_OFFICIAL_ACCOUNT_ENABLED: \$\{\{ vars\.TASK_HANDOFF_OFFICIAL_ACCOUNT_ENABLED \|\| '1' \}\}/);
 });
 
+test("desktop tag releases consume the same runtime release descriptor and verify the packaged endpoint", () => {
+  const runtime = fs.readFileSync(path.join(root, ".github/workflows/runtime-release.yml"), "utf8");
+  assert.match(runtime, /desktop-release:\n    needs: publish\n.*github.event_name == 'push'.*needs.publish.result == 'success'[\s\S]*uses: \.\/.github\/workflows\/desktop-release.yml/);
+  assert.match(workflow, /on:\n  workflow_call:\n  workflow_dispatch:/);
+  assert.doesNotMatch(workflow, /^  push:/m);
+  assert.match(workflow, /TASK_HANDOFF_KUBERNETES_INSTALLATION_FILE: .*release\/kubernetes\/installation.json/);
+  assert.match(workflow, /name: task-handoff-kubernetes-installation-\$\{\{ needs.controlled-instance-artifact.outputs.version \}\}\n +path: release\/kubernetes/);
+  assert.match(workflow, /gh release download "v\$RELEASE_VERSION"[\s\S]*package\/installation.json/);
+  assert.match(manifest.scripts["desktop:prepare"], /node scripts\/bundle-kubernetes-installation.mjs/);
+  assert.ok(manifest.build.files.includes("build/installation.json"));
+  const smoke = workflow.indexOf("/api/node-agent-kubernetes-installation");
+  assert.ok(smoke > workflow.indexOf("Build unsigned Windows or Linux installer") && smoke < workflow.indexOf("name: desktop-release-${{ matrix.platform }}"));
+});
+
 test("desktop releases materialize the image market public key into the packaged app", () => {
   assert.match(workflow, /TASK_HANDOFF_MARKET_CATALOG_PUBLIC_KEY: \$\{\{ vars\.TASK_HANDOFF_MARKET_CATALOG_PUBLIC_KEY \}\}/);
   assert.match(manifest.scripts["desktop:prepare"], /node scripts\/prepare-desktop-market-key\.mjs$/);

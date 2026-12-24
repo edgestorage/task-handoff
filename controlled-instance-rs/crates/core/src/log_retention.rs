@@ -9,10 +9,11 @@ use tokio::{io::AsyncReadExt, process::Child};
 
 pub(crate) const DEFAULT_LOG_MAX_BYTES: u64 = 10 * 1024 * 1024;
 pub(crate) const DEFAULT_LOG_BACKUP_COUNT: usize = 2;
-pub(crate) const DEFAULT_APP_SESSION_LOG_BUDGET_BYTES: u64 = 192 * 1024 * 1024;
+pub const DEFAULT_APP_SESSION_LOG_BUDGET_BYTES: u64 = 192 * 1024 * 1024;
+pub const DESKTOP_LOG_DIRECTORY: &str = "app-sessions/remote-desktop";
 
 #[derive(Clone)]
-pub(crate) struct RotatingLogWriter {
+pub struct RotatingLogWriter {
     path: Arc<PathBuf>,
     max_bytes: u64,
     backup_count: usize,
@@ -25,7 +26,7 @@ struct WriterState {
 }
 
 impl RotatingLogWriter {
-    pub(crate) fn open(path: impl Into<PathBuf>) -> io::Result<Self> {
+    pub fn open(path: impl Into<PathBuf>) -> io::Result<Self> {
         Self::open_with(path, DEFAULT_LOG_MAX_BYTES, DEFAULT_LOG_BACKUP_COUNT)
     }
 
@@ -51,7 +52,7 @@ impl RotatingLogWriter {
         })
     }
 
-    pub(crate) fn write(&self, bytes: &[u8]) -> io::Result<()> {
+    pub fn write(&self, bytes: &[u8]) -> io::Result<()> {
         if bytes.is_empty() {
             return Ok(());
         }
@@ -91,7 +92,7 @@ impl RotatingLogWriter {
     }
 }
 
-pub(crate) fn attach_child_logs(child: &mut Child, log_path: &Path) -> io::Result<()> {
+pub fn attach_child_logs(child: &mut Child, log_path: &Path) -> io::Result<()> {
     let writer = RotatingLogWriter::open(log_path.to_path_buf())?;
     if let Some(stdout) = child.stdout.take() {
         forward_output(stdout, writer.clone());
@@ -123,7 +124,7 @@ where
     });
 }
 
-pub(crate) fn enforce_instance_log_budget(
+pub fn enforce_instance_log_budget(
     log_root: &Path,
     active_log_directories: impl IntoIterator<Item = PathBuf>,
     max_bytes: u64,

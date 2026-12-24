@@ -263,7 +263,7 @@ test("detail user prompts collapse to three lines with a local toggle", () => {
 });
 
 test("detail context shows the registered folder, instance, agent, and lifecycle on one line", () => {
-  assert.match(panel, /<TooltipProvider :delay-duration="120">[\s\S]*class="session-ai-detail-context"[\s\S]*<Folder :size="14"[\s\S]*\{\{ selectedSessionFolderName \}\}[\s\S]*<Boxes :size="14"[\s\S]*\{\{ selectedSessionInstanceName \}\}[\s\S]*<AiAgentIcon :agent="selectedSessionAgentIcon" :size="14"[\s\S]*aiSessionStatusLabel\(selectedSession, t\)/);
+  assert.match(panel, /<TooltipProvider :delay-duration="120">[\s\S]*class="session-ai-detail-context"[\s\S]*<Folder :size="14"[\s\S]*\{\{ selectedSessionFolderName \}\}[\s\S]*<InstanceRuntimeIcon :runtime-type="instance\.runtime\?\.type"[\s\S]*\{\{ selectedSessionInstanceName \}\}[\s\S]*<AiAgentIcon :agent="selectedSessionAgentIcon" :size="14"[\s\S]*aiSessionStatusLabel\(selectedSession, t\)/);
   assert.match(panel, /class="session-ai-detail-agent" :aria-label="agentDisplayName\(selectedSession\.agent\)"[\s\S]*<TooltipContent side="top" :side-offset="8">\{\{ agentDisplayName\(selectedSession\.agent\) \}\}<\/TooltipContent>/);
   assert.match(panel, /import \{ isAiAgentId, type AiAgentId \} from "\.\.\/\.\.\/\.\.\/components\/aiAgentIcon";/);
   assert.match(panel, /selectedSessionAgentIcon = computed<AiAgentId \| undefined>\(\(\) => \{[\s\S]*return isAiAgentId\(agent\) \? agent : undefined;[\s\S]*\}\);/);

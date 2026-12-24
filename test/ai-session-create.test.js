@@ -1279,7 +1279,7 @@ test("Codex app-server client sends strict thread lifecycle requests", async () 
   assert.equal(requests[0].params.cwd, "/workspace");
 });
 
-test("Codex app-server lifecycle exposes allowed Story MCP tools directly on supported versions", async () => {
+test("Codex start, resume and fork force direct exposure only for task_handoff and preserve Mini App discovery", async () => {
   for (const [version, direct] of [["0.146.0", false], ["0.147.0-alpha.1", false], ["0.147.0", true], ["0.165.0", true]]) {
     const client = new CodexAppServerClient();
     client.serverUserAgent = `codex-cli/${version} (Darwin)`;
@@ -1288,10 +1288,12 @@ test("Codex app-server lifecycle exposes allowed Story MCP tools directly on sup
       requests.push({ method, params });
       return { thread: { id: method === "thread/fork" ? "thread-fork" : "thread-story", cwd: "/workspace", ephemeral: false } };
     };
-    const storyAgentTools = ["story_list_content", "story_list_actions"];
+    const storyAgentTools = ["story_list_content", "th_mini_app_list", "story_list_actions", "th_mini_app_call"];
     const enabledConfig = {
       "mcp_servers.task_handoff.enabled": true,
-      "mcp_servers.task_handoff.enabled_tools": storyAgentTools,
+      "mcp_servers.task_handoff.enabled_tools": ["story_list_content", "story_list_actions"],
+      "mcp_servers.th_mini_app.enabled": true,
+      "mcp_servers.th_mini_app.enabled_tools": ["th_mini_app_list", "th_mini_app_call"],
       ...(direct ? { "mcp_servers.task_handoff.omit_tools_from": ["deferred", "code_mode"] } : {}),
     };
 
@@ -1302,7 +1304,7 @@ test("Codex app-server lifecycle exposes allowed Story MCP tools directly on sup
     await client.startThread({ cwd: "/workspace" });
 
     assert.deepEqual(requests.map(({ params }) => params.config), [
-      enabledConfig, enabledConfig, enabledConfig, { "mcp_servers.task_handoff.enabled": false }, undefined,
+      enabledConfig, enabledConfig, enabledConfig, { "mcp_servers.task_handoff.enabled": false, "mcp_servers.th_mini_app.enabled": false }, undefined,
     ], version);
   }
 });

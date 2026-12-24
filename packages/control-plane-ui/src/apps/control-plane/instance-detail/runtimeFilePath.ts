@@ -45,7 +45,7 @@ export function runtimePathWithin(root: string, candidate: string) {
   return comparedCandidate === comparedRoot || comparedCandidate.startsWith(`${comparedRoot}/`);
 }
 
-export function runtimeFileLocation(href: string, base: string): RuntimeFileLocation | undefined {
+export function parseRuntimeFileLocation(href: string): RuntimeFileLocation | undefined {
   let path = href.trim();
   if (!path) return undefined;
   const fragment = /#L(\d+)(?:C(\d+))?(?:-L?\d+(?:C\d+)?)?$/i.exec(path);
@@ -68,8 +68,13 @@ export function runtimeFileLocation(href: string, base: string): RuntimeFileLoca
   path = normalizeRuntimePath(path);
   if (!path) return undefined;
   return {
-    path: joinRuntimePath(base, path),
+    path,
     ...(line ? { line } : {}),
     ...(column ? { column } : {}),
   };
+}
+
+export function runtimeFileLocation(href: string, base: string): RuntimeFileLocation | undefined {
+  const location = parseRuntimeFileLocation(href);
+  return location && { ...location, path: joinRuntimePath(base, location.path) };
 }

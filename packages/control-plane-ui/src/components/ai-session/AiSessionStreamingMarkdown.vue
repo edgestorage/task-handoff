@@ -95,8 +95,6 @@ const theme = useThemePreference();
 const imagePreview = ref<{ alt: string; src: string }>();
 const openStoryBrowser = inject(storyBrowserRequestKey, undefined);
 const menuLabels = computed(() => ({
-  openFile: t("sessions.markdown.openFile"),
-  openDesktopFile: t("sessions.markdown.openDesktopFile"),
   copyPath: t("sessions.markdown.copyPath"),
   openBuiltinBrowser: t("sessions.markdown.openBuiltinBrowser"),
   openDefaultBrowser: t("sessions.markdown.openDefaultBrowser"),

@@ -1,6 +1,6 @@
 # Controlled Instance HTTP and WebSocket Route Matrix
 
-This matrix separates the frozen 202-route `v0.0.47` release snapshot from 116 target-current Node additions. The snapshot includes the instance-shell WebSocket route introduced in `v0.0.47`. This is static registration evidence, not per-route behavioral parity; the earlier release comparison remains tracked in `baseline-v0.0.47.md`.
+This matrix separates the frozen 202-route `v0.0.47` release snapshot from 130 target-current Node additions. The snapshot includes the instance-shell WebSocket route introduced in `v0.0.47`. This is static registration evidence, not per-route behavioral parity; the earlier release comparison remains tracked in `baseline-v0.0.47.md`.
 
 ## Authority and scope
 
@@ -19,7 +19,7 @@ This matrix separates the frozen 202-route `v0.0.47` release snapshot from 116 t
 | Web | Web token from bearer header or `token` query parameter when enabled | Every route not listed as public, node-agent, or agent-tool scoped |
 | Node Agent process | `TASK_HANDOFF_REGISTRATION_TOKEN`; most routes are controlled-mode only | `/api/internal/node-agent/*`, `/api/internal/node-agent-connection`, `/api/internal/instance-shell` |
 | Node Agent private config | `TASK_HANDOFF_REGISTRATION_TOKEN` | `/api/internal/ai-session-persistence-settings`, `/api/internal/model-environment`, `/api/internal/model-catalog`, `/api/internal/codex-settings` |
-| Agent tool | Ephemeral Story tool bridge token | `POST /api/internal/agent-tools/invoke`, `GET/POST/DELETE /api/internal/agent-tools/mcp` |
+| Agent tool | Ephemeral agent tool bridge token | `POST /api/internal/agent-tools/invoke`, `GET/POST/DELETE /api/internal/agent-tools/mcp`, `GET/POST/DELETE /api/internal/agent-tools/th-mini-app/mcp` |
 | Thctl instance connection | `TASK_HANDOFF_REGISTRATION_TOKEN`; proxy routes also verify Control Plane/user headers, broker routes use a one-shot instance credential | `/api/thctl-instance-connections/*`, `/api/internal/thctl-instance-http`, `/api/internal/thctl-instance-ws`, `/api/internal/thctl-instance-connection` |
 | Browser control proxy | `TASK_HANDOFF_REGISTRATION_TOKEN` plus verified Control Plane/user headers | `/api/browser-control/*` |
 | Browser CDP | AI Session-scoped CDP token via bearer or `token` query; instance browser access must be active | `/json/*`, `/devtools/*` |
@@ -248,10 +248,13 @@ This section freezes 202 explicit Node registrations at tag `v0.0.47`, including
 
 ## Target-current Node extensions after `v0.0.47`
 
-These 123 registrations are outside the pinned `v0.0.47` release snapshot.
+These 130 registrations are outside the pinned `v0.0.47` release snapshot. The `th_mini_app` MCP serves only Mini App tools, including `th_mini_app_call`. The `task_handoff` MCP neither lists nor accepts them. Both use the same instance token and resolve the current session from trusted thread metadata.
 
 | Method | Path | Auth | Transport | Success / notes |
 | --- | --- | --- | --- | --- |
+| `DELETE` | `/api/internal/agent-tools/th-mini-app/mcp` | Agent tool | MCP JSON/SSE | 200 |
+| `GET` | `/api/internal/agent-tools/th-mini-app/mcp` | Agent tool | MCP JSON/SSE | 200 |
+| `POST` | `/api/internal/agent-tools/th-mini-app/mcp` | Agent tool | MCP JSON/SSE | 200 |
 | `GET` | `/api/trigger-templates` | Web | JSON | 200 |
 | `POST` | `/api/trigger-templates` | Web | JSON | 200 |
 | `PUT` | `/api/trigger-templates/:templateId` | Web | JSON | 200 |
@@ -397,7 +400,7 @@ These 123 registrations are outside the pinned `v0.0.47` release snapshot.
 - HTTP, WebSocket, Node Agent, private model/config, agent-tool, App Runtime, repository, Trigger, Config Sync, Story and Git credential domains have Rust handlers and contract tests in their owning crates.
 - AI Session message and Timeline deltas use the same 20-50ms coalescing window (32ms default), insertion order, authoritative-event flush and `event-source-close` behavior as Node. Diagnostics expose the live coalescer counters instead of placeholders.
 - Non-`/api` paths use the frozen UI's `index.html` with HTTP `200` for SPA route refreshes; unmatched `/api/*` paths remain structured `404` responses.
-- Tests compare the pinned release snapshot, the 329-route target-current matrix, and the Node/Rust registrations. Compatibility fixtures still need a separate per-route body/error corpus; registration parity alone is not a behavioral differential proof.
+- Tests compare the pinned release snapshot, the 332-route target-current matrix, and the Node/Rust registrations. Compatibility fixtures still need a separate per-route body/error corpus; registration parity alone is not a behavioral differential proof.
 
 ## Remaining fixture work
 

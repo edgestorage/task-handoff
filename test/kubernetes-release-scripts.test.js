@@ -131,6 +131,30 @@ test("Kubernetes Chart publication requires an OCI repository reference", () => 
   assert.match(trailingSlash.stderr, /must not end with a slash/);
 });
 
+test("desktop and npm bundle only the matching public Kubernetes descriptor", async context => {
+  const { bundleKubernetesInstallation } = await import("../scripts/bundle-kubernetes-installation.mjs");
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "kubernetes-bundle-"));
+  context.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+  const source = path.join(directory, "source.json");
+  const target = path.join(directory, "installation.json");
+  const version = "1.2.3-beta.4";
+  const descriptor = {
+    chart: { reference: "oci://example.test/charts/agent", version, imagePinned: true, managedDeployment: true, cloudInstallClaim: true },
+    image: { repository: "example.test/agent", digest: `sha256:${"f".repeat(64)}` },
+    architectures: ["amd64", "arm64"],
+  };
+  assert.throws(() => bundleKubernetesInstallation(directory, source, version), /ENOENT/);
+  fs.writeFileSync(source, JSON.stringify({ ...descriptor, image: {} }));
+  assert.throws(() => bundleKubernetesInstallation(directory, source, version), /digest/);
+  fs.writeFileSync(source, JSON.stringify({ ...descriptor, future: true }));
+  assert.throws(() => bundleKubernetesInstallation(directory, source, "1.2.3"), /does not match release/);
+  assert.equal(fs.existsSync(target), false);
+  bundleKubernetesInstallation(directory, source, version);
+  assert.deepEqual(JSON.parse(fs.readFileSync(target, "utf8")), descriptor);
+  bundleKubernetesInstallation(directory, undefined, undefined);
+  assert.equal(fs.existsSync(target), false);
+});
+
 test("Control Plane runtime resolves the bundled Kubernetes installation descriptor", async () => {
   const { runtimePackages } = await import("../runtime-packages.config.mjs");
   assert.equal(runtimePackages["control-plane"].bundledKubernetesInstallation, true);
@@ -140,7 +164,7 @@ test("Control Plane runtime resolves the bundled Kubernetes installation descrip
 
   const prepare = fs.readFileSync(path.join(root, "scripts", "prepare-runtime-packages.mjs"), "utf8");
   assert.match(prepare, /TASK_HANDOFF_KUBERNETES_INSTALLATION_FILE/);
-  assert.match(prepare, /NodeAgentKubernetesInstallationSchema\.parse/);
+  assert.match(prepare, /bundleKubernetesInstallation\(packageDir,/);
   assert.match(prepare, /definition\.bundledKubernetesInstallation && fs\.existsSync\(path\.join\(packageDir, "installation\.json"\)\)/);
 
   const checker = fs.readFileSync(path.join(root, "scripts", "check-runtime-packages.mjs"), "utf8");

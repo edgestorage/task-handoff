@@ -281,12 +281,12 @@ test("frontend agent invocations are scoped, claim-once, and validate output", a
       metadata: metadata({ agentTools: [descriptor()] }),
     });
 
-    const firstPromise = service.invokeAgentTool(instanceId, sessionId, app.id, "lookup.weather", { city: "Shanghai" }, "read");
+    const firstPromise = service.invokeAgentTool(instanceId, sessionId, app.id, "lookup.weather", { city: "Shanghai" });
     const firstRequest = await waitFor(
       () => published.find((event) => event.type === "th-mini-app.agent-invocation.requested") as Record<string, any> | undefined,
       "The first frontend invocation should be published.",
     );
-    const secondPromise = service.invokeAgentTool(instanceId, sessionId, app.id, "lookup.weather", { city: "Beijing" }, "read");
+    const secondPromise = service.invokeAgentTool(instanceId, sessionId, app.id, "lookup.weather", { city: "Beijing" });
     const secondRequest = await waitFor(
       () => published.find((event) => event.type === "th-mini-app.agent-invocation.requested" && event.invocationId !== firstRequest.invocationId) as Record<string, any> | undefined,
       "The second frontend invocation should be published.",
@@ -383,7 +383,7 @@ test("dismissing or replacing the Widget resolves pending frontend invocations a
       metadata: metadata({ agentTools: [descriptor({ timeoutMs: 1_000 })] }),
     });
 
-    const unclaimedPromise = service.invokeAgentTool(instanceId, sessionId, first.id, "lookup.weather", { city: "Shanghai" }, "read");
+    const unclaimedPromise = service.invokeAgentTool(instanceId, sessionId, first.id, "lookup.weather", { city: "Shanghai" });
     const unclaimedRequest = await waitFor(
       () => published.find((event) => event.type === "th-mini-app.agent-invocation.requested") as Record<string, any> | undefined,
       "The first frontend invocation should be published.",
@@ -404,7 +404,7 @@ test("dismissing or replacing the Widget resolves pending frontend invocations a
     );
 
     await service.presentSessionWidget(instanceId, sessionId, first.id);
-    const claimedPromise = service.invokeAgentTool(instanceId, sessionId, first.id, "lookup.weather", { city: "Beijing" }, "read");
+    const claimedPromise = service.invokeAgentTool(instanceId, sessionId, first.id, "lookup.weather", { city: "Beijing" });
     const claimedRequest = await waitFor(
       () => published.find((event) => event.type === "th-mini-app.agent-invocation.requested" && event.invocationId !== unclaimedRequest.invocationId) as Record<string, any> | undefined,
       "The second frontend invocation should be published.",
@@ -421,7 +421,7 @@ test("dismissing or replacing the Widget resolves pending frontend invocations a
     assert.equal((claimed.structuredContent as any).error.code, "AGENT_SURFACE_LOST");
     assert.equal((await service.sessionWidget(instanceId, sessionId)).widget?.appId, second.id);
 
-    const removedPromise = service.invokeAgentTool(instanceId, sessionId, second.id, "lookup.weather", { city: "Shenzhen" }, "read");
+    const removedPromise = service.invokeAgentTool(instanceId, sessionId, second.id, "lookup.weather", { city: "Shenzhen" });
     await waitFor(
       () => published.find((event) => event.type === "th-mini-app.agent-invocation.requested"
         && event.invocationId !== unclaimedRequest.invocationId
@@ -465,7 +465,7 @@ test("an unclaimed frontend invocation expires as AGENT_SURFACE_UNAVAILABLE", as
       metadata: metadata({ agentTools: [descriptor({ timeoutMs: 1_000 })] }),
     });
 
-    const pending = service.invokeAgentTool(instanceId, sessionId, app.id, "lookup.weather", { city: "Shanghai" }, "read");
+    const pending = service.invokeAgentTool(instanceId, sessionId, app.id, "lookup.weather", { city: "Shanghai" });
     await waitFor(
       () => published.find((event) => event.type === "th-mini-app.agent-invocation.requested"),
       "The frontend invocation should be published before it expires.",
@@ -505,7 +505,7 @@ test("cancelling an agent call aborts a pending frontend relay as AGENT_TOOL_CAN
       metadata: metadata({ agentTools: [descriptor({ timeoutMs: 30_000 })] }),
     });
     const controller = new AbortController();
-    const pending = service.invokeAgentTool(instanceId, sessionId, app.id, "lookup.weather", { city: "Shanghai" }, "read", controller.signal);
+    const pending = service.invokeAgentTool(instanceId, sessionId, app.id, "lookup.weather", { city: "Shanghai" }, controller.signal);
     await waitFor(
       () => published.find((event) => event.type === "th-mini-app.agent-invocation.requested"),
       "The cancellable frontend invocation should be published.",
@@ -578,7 +578,7 @@ test("cancelling an agent call aborts the controlled-instance backend invocation
       metadata: metadata({ agentTools: [readTool] }),
     });
     const controller = new AbortController();
-    const pending = service.invokeAgentTool(instanceId, sessionId, app.id, "workspace.read", { path: "/workspace/a.txt" }, "read", controller.signal);
+    const pending = service.invokeAgentTool(instanceId, sessionId, app.id, "workspace.read", { path: "/workspace/a.txt" }, controller.signal);
     await invokeStarted;
     controller.abort();
 
@@ -596,7 +596,7 @@ test("cancelling an agent call aborts the controlled-instance backend invocation
   }
 });
 
-test("backend tools enforce the read path, input schema, and authoritative Story binding", async () => {
+test("backend tools derive the mode from the revision and enforce input schema and Story binding", async () => {
   const fixture = await createStoryDatabaseFixture("task-handoff-widget-backend-");
   try {
     seedInstance(fixture.database.client, true);
@@ -662,15 +662,11 @@ test("backend tools enforce the read path, input schema, and authoritative Story
       metadata: metadata({ agentTools: [readTool, writeTool] }),
     });
 
-    const wrongMode = await service.invokeAgentTool(instanceId, sessionId, app.id, "workspace.read", { path: "/workspace/a.txt" }, "invoke");
-    assert.equal((wrongMode.structuredContent as any).error.code, "AGENT_TOOL_READ_ONLY_MISMATCH");
-    const wrongRead = await service.invokeAgentTool(instanceId, sessionId, app.id, "workspace.write", { path: "/workspace/a.txt" }, "read");
-    assert.equal((wrongRead.structuredContent as any).error.code, "AGENT_TOOL_READ_ONLY_MISMATCH");
-    const invalidInput = await service.invokeAgentTool(instanceId, sessionId, app.id, "workspace.read", {}, "read");
+    const invalidInput = await service.invokeAgentTool(instanceId, sessionId, app.id, "workspace.read", {});
     assert.equal((invalidInput.structuredContent as any).error.code, "AGENT_TOOL_INPUT_INVALID");
     assert.equal(requests.length, 0);
 
-    const result = await service.invokeAgentTool(instanceId, sessionId, app.id, "workspace.read", { path: "/workspace/a.txt" }, "read");
+    const result = await service.invokeAgentTool(instanceId, sessionId, app.id, "workspace.read", { path: "/workspace/a.txt" });
     assert.equal(result.isError, false);
     assert.deepEqual(result.structuredContent, { text: "hello" });
     assert.equal(requests.length, 1);
@@ -695,7 +691,7 @@ test("backend tools enforce the read path, input schema, and authoritative Story
     assert.equal(invoked?.isError, false);
     assert.deepEqual(invoked?.annotations, readTool.annotations);
 
-    const writeResult = await service.invokeAgentTool(instanceId, sessionId, app.id, "workspace.write", { path: "/workspace/a.txt" }, "invoke");
+    const writeResult = await service.invokeAgentTool(instanceId, sessionId, app.id, "workspace.write", { path: "/workspace/a.txt" });
     assert.equal(writeResult.isError, false);
     assert.equal(requests.length, 2);
     assert.equal(requests[1]?.body.mode, "invoke");
@@ -746,7 +742,7 @@ test("backend approval denial remains an MCP-shaped error result", async () => {
       metadata: metadata({ agentTools: [writeTool] }),
     });
 
-    const result = await service.invokeAgentTool(instanceId, sessionId, app.id, "workspace.write", { city: "Shanghai" }, "invoke");
+    const result = await service.invokeAgentTool(instanceId, sessionId, app.id, "workspace.write", { city: "Shanghai" });
     assert.equal(result.isError, true);
     assert.equal((result.structuredContent as any).error.code, "AGENT_TOOL_APPROVAL_DENIED");
   } finally {
@@ -807,11 +803,11 @@ test("tab-only backend tools execute without presenting a Widget and undeclared 
       })(),
     });
 
-    const undeclared = await service.invokeAgentTool(instanceId, sessionId, app.id, "workspace.write", { path: "/workspace/a.txt" }, "invoke");
+    const undeclared = await service.invokeAgentTool(instanceId, sessionId, app.id, "workspace.write", { path: "/workspace/a.txt" });
     assert.equal((undeclared.structuredContent as any).error.code, "AGENT_TOOL_NOT_FOUND");
     assert.equal(requests.length, 0);
 
-    const result = await service.invokeAgentTool(instanceId, sessionId, app.id, "workspace.read", { path: "/workspace/a.txt" }, "read");
+    const result = await service.invokeAgentTool(instanceId, sessionId, app.id, "workspace.read", { path: "/workspace/a.txt" });
     assert.equal(result.isError, false);
     assert.deepEqual(result.structuredContent, { text: "tab-only" });
     assert.equal(requests.length, 1);

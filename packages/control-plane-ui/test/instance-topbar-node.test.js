@@ -14,7 +14,7 @@ test("instance title shows the instance name and exposes the node name only in a
   assert.match(workbench, /<DropdownMenuTrigger as-child>\s*<button[\s\S]*?class="control-plane-instance-switcher"[\s\S]*?<span ref="instanceSwitcherTitleElement" class="control-plane-instance-switcher-title">/);
   assert.match(workbench, /ref="instanceSwitcherElement"[\s\S]*?:data-overflow="instanceSwitcherOverflow \? 'true' : undefined"/);
   assert.match(workbench, /ref="instanceSwitcherTitleElement" class="control-plane-instance-switcher-title"/);
-  assert.match(workbench, /<span v-if="standaloneMode" class="control-plane-instance-switcher-icon" aria-hidden="true">\s*<Laptop v-if="topbarRuntimeType === 'local'" :size="14" \/>\s*<Container v-else-if="topbarRuntimeType === 'docker'" :size="14" \/>\s*<Boxes v-else :size="14" \/>/);
+  assert.equal(workbench.match(/<span v-if="(?:standaloneMode|compactShellMode)" class="control-plane-instance-switcher-icon" aria-hidden="true">\s*<InstanceRuntimeIcon :runtime-type="topbarRuntimeType" \/>/g)?.length, 2);
   assert.doesNotMatch(workbench, /startInstanceSwitcherPointer|moveInstanceSwitcherPointer|finishInstanceSwitcherPointer|cancelInstanceSwitcherPointer|consumeInstanceSwitcherClick|windowDrag/);
   assert.doesNotMatch(workbench, /control-plane-instance-node-name|· \{\{ topbarNodeName \}\}/);
   const topbarNodeTooltips = workbench.match(/<Tooltip :disabled="!topbarNodeName \|\| instanceSwitcherOpen">\s*<TooltipTrigger as-child>\s*<strong>\{\{ topbarTitle \}\}<\/strong>\s*<\/TooltipTrigger>\s*<TooltipContent side="bottom" :side-offset="8">\{\{ topbarNodeName \}\}<\/TooltipContent>\s*<\/Tooltip>/g) || [];

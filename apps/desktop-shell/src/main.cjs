@@ -36,7 +36,7 @@ const { stopSupervisedDesktopChild, superviseDesktopChild } = require("./child-p
 const { createDesktopServiceLifecycle } = require("./desktop-service-lifecycle.cjs");
 const { createDesktopServiceSupervisor } = require("./desktop-service-supervisor.cjs");
 const { createDesktopWindowManager } = require("./desktop-window-manager.cjs");
-const { installDesktopApplicationMenu } = require("./desktop-application-menu.cjs");
+const { installDesktopApplicationMenu, installDesktopEditContextMenu } = require("./desktop-application-menu.cjs");
 const { changeDesktopZoom, getDesktopZoomState } = require("./desktop-zoom.cjs");
 const { activateExistingDesktopWindow } = require("./desktop-window-activation.cjs");
 const { createDesktopTray } = require("./desktop-tray.cjs");
@@ -451,13 +451,16 @@ function guardControlPlaneNavigation(webContents, trustedOrigin) {
   });
 }
 
-function createDesktopBrowserWindow(options, metrics, browserTabs = false) {
-  const window = new BrowserWindow({ ...options, ...desktopTitleBarOptions(metrics), webPreferences: desktopWindowWebPreferences(browserTabs) });
+function createDesktopBrowserWindow(options, metrics, controlPlane = false) {
+  const window = new BrowserWindow({ ...options, ...desktopTitleBarOptions(metrics), webPreferences: desktopWindowWebPreferences(controlPlane) });
   windowChromeBaseMetrics.set(window, metrics);
   window.webContents.on("did-finish-load", () => syncWindowChrome(window));
   keepMacOSWindowControlsAnchored(window);
   openExternalWindowsOnly(window.webContents);
-  if (browserTabs) configureBrowserTabGuests(window.webContents);
+  if (controlPlane) {
+    installDesktopEditContextMenu({ window, Menu, locale: app.getLocale() });
+    configureBrowserTabGuests(window.webContents);
+  }
   return window;
 }
 

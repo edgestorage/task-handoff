@@ -252,7 +252,7 @@ fn input_heartbeat_freeze_and_cross_channel_old_epoch_never_rebuild_pressed_stat
         r.check_epoch(id, first, now + Duration::from_millis(2001)),
         Err(Error::StaleEpoch)
     );
-    assert!(r.suspend_input(id).unwrap().release_input);
+    assert!(r.suspend_input(id, "viewer-suspend").unwrap().release_input);
     assert_eq!(
         r.input_alive(id, second, now + Duration::from_millis(2100)),
         Err(Error::StaleEpoch)

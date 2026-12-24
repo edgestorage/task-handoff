@@ -1,4 +1,5 @@
 const assert = require("node:assert/strict");
+const { EventEmitter } = require("node:events");
 const test = require("node:test");
 
 const {
@@ -6,6 +7,7 @@ const {
   desktopApplicationMenuLabels,
   desktopApplicationMenuZoomStep,
   installDesktopApplicationMenu,
+  installDesktopEditContextMenu,
 } = require("../src/desktop-application-menu.cjs");
 const {
   DESKTOP_ZOOM_MAX_PERCENT,
@@ -158,6 +160,41 @@ test("application menu resolves the active Control Plane window at click time", 
 test("application menu labels follow the desktop locale", () => {
   assert.equal(desktopApplicationMenuLabels("zh-CN").toggleDeveloperTools, "切换开发者工具");
   assert.equal(desktopApplicationMenuLabels("en-US").toggleDeveloperTools, "Toggle Developer Tools");
+});
+
+test("edit context menu follows the clicked frame and current editor capabilities", () => {
+  const window = { webContents: new EventEmitter(), isDestroyed: () => false };
+  const popups = [];
+  const Menu = {
+    buildFromTemplate: (template) => ({ popup: (options) => popups.push({ template, options }) }),
+  };
+  installDesktopEditContextMenu({ window, Menu, locale: "zh-CN" });
+  const frame = {};
+  const open = (params) => window.webContents.emit("context-menu", {}, { frame, menuSourceType: "mouse", ...params });
+  open({ isEditable: false });
+  assert.equal(popups.length, 0);
+
+  const editFlags = {
+    canUndo: true, canRedo: false, canCut: false, canCopy: false,
+    canPaste: true, canDelete: false, canSelectAll: true,
+  };
+  open({ isEditable: true, editFlags });
+  assert.equal(popups[0].options.window, window);
+  assert.equal(popups[0].options.frame, frame);
+  assert.equal(popups[0].options.sourceType, "mouse");
+  assert.deepEqual(popups[0].template.filter((item) => item.role), [
+    { role: "undo", label: "撤销", enabled: true },
+    { role: "redo", label: "重做", enabled: false },
+    { role: "cut", label: "剪切", enabled: false },
+    { role: "copy", label: "复制", enabled: false },
+    { role: "paste", label: "粘贴", enabled: true },
+    { role: "delete", label: "删除", enabled: false },
+    { role: "selectAll", label: "全选", enabled: true },
+  ]);
+
+  open({ isEditable: true, editFlags: { ...editFlags, canCut: true, canCopy: true, canDelete: true, canPaste: false } });
+  assert.deepEqual(popups[1].template.filter((item) => item.enabled).map((item) => item.role),
+    ["undo", "cut", "copy", "delete", "selectAll"]);
 });
 
 test("installing the application menu replaces Electron's focus-dependent default menu", () => {

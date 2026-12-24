@@ -194,7 +194,7 @@ test("compact and standalone approvals sit left of the titlebar sidebar button o
   assert.doesNotMatch(sessionPreview, /session-tools/);
 });
 
-test("Story keeps the fullscreen control available and hides the sidebar toggle in fullscreen", () => {
+test("Story shows the fullscreen control only with the resource panel and hides the sidebar toggle in fullscreen", () => {
   assert.match(workbench, /<StoryResourceSidebar\s+v-if="compactShellMode && storyResourceSidebar\.panelVisible\.value"[\s\S]*?header-target="#instance-detail-titlebar-tabs"/);
   assert.match(workbench, /:class="\{ 'story-resource-tabs-bound': compactStoryResourceTabsBound \}"/);
   assert.match(workbench, /:style="compactStoryResourceTabsBound \? \{ '--story-resource-tabs-width': `\$\{storyResourceEffectiveWidth\}px` \} : undefined"/);
@@ -209,7 +209,7 @@ test("Story keeps the fullscreen control available and hides the sidebar toggle 
   const fullscreenToggle = workbench.indexOf("story-resource-fullscreen-toggle");
   const sidebarToggle = workbench.indexOf("story-resource-toggle", fullscreenToggle + 1);
   assert.ok(fullscreenToggle >= 0 && sidebarToggle > fullscreenToggle);
-  assert.match(workbench, /<template #actions>\s*<div id="workbench-floating-panel-actions" class="contents" \/>\s*<template v-if="storyResourceTargetAiSessionId">[\s\S]*?story-resource-fullscreen-toggle[\s\S]*?@click="storyResourceSidebar\.toggleFullscreen"/);
+  assert.match(workbench, /<template #actions>\s*<div id="workbench-floating-panel-actions" class="contents" \/>\s*<template v-if="storyResourceSidebar\.panelVisible\.value">[\s\S]*?story-resource-fullscreen-toggle[\s\S]*?@click="storyResourceSidebar\.toggleFullscreen"/);
   assert.match(workbench, /:aria-label="t\(storyResourceFullscreen \? 'stories\.resources\.restore' : 'stories\.resources\.fullscreen'\)"/);
   const fullscreenButton = workbench.slice(
     workbench.lastIndexOf("<Button", fullscreenToggle),

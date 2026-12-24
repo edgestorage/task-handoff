@@ -18,6 +18,7 @@
       "types": "./src/managed-app-definitions/index.ts",
       "default": "./src/managed-app-definitions/index.ts"
     },
+    "./log-retention": "./src/log-retention.ts",
     "./runtime": {
       "types": "./src/runtime.ts",
       "default": "./src/runtime.ts"

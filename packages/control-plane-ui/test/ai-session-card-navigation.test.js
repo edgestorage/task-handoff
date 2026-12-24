@@ -33,7 +33,7 @@ test("ai session board cards omit context already supplied by the grid group", (
   assert.match(card, /<template v-if="showWorkspace">[\s\S]*class="ai-board-card-context-item"[\s\S]*<Folder :size="14"/);
   assert.match(card, /folderName \|\| aiSessionBasename\(card\.session\.cwd\) \|\| t\("sessions\.board\.unknownFolder"\)/);
   assert.match(card, /folderName\?: string;/);
-  assert.match(card, /<Tooltip v-if="showInstance">[\s\S]*<Boxes :size="14"[\s\S]*instanceDisplayName\(card\.instance\)/);
+  assert.match(card, /<Tooltip v-if="showInstance">[\s\S]*<InstanceRuntimeIcon :runtime-type="card\.instance\.runtime\?\.type"[\s\S]*instanceDisplayName\(card\.instance\)/);
   assert.match(card, /<template v-if="showAgent && agentIcon">[\s\S]*class="ai-board-card-agent" :aria-label="agentDisplayName"[\s\S]*<AiAgentIcon :agent="agentIcon" :size="14"/);
   assert.match(card, /v-if="showWorkspace && showInstance" class="ai-board-card-context-separator"/);
   assert.match(card, /v-if="showWorkspace \|\| showInstance" class="ai-board-card-context-separator"/);
@@ -46,7 +46,7 @@ test("ai session board cards omit context already supplied by the grid group", (
   assert.equal(board.match(/:folder-name="aiBoardCardPath\(card\)\.folderName"/g)?.length, 2);
   assert.match(board, /class="ai-board-grid-group-workspace">\s*<Folder :size="14" aria-hidden="true"/);
   assert.match(dock, /class="ai-board-floating-context"/);
-  assert.match(dock, /<Folder :size="14"[\s\S]*\{\{ folderName \}\}[\s\S]*<Boxes :size="14"[\s\S]*instanceDisplayName\(card\.instance\)[\s\S]*<AiAgentIcon :agent="agentIcon"/);
+  assert.match(dock, /<Folder :size="14"[\s\S]*\{\{ folderName \}\}[\s\S]*<InstanceRuntimeIcon :runtime-type="card\.instance\.runtime\?\.type"[\s\S]*instanceDisplayName\(card\.instance\)[\s\S]*<AiAgentIcon :agent="agentIcon"/);
   assert.match(dock, /const agentDisplayName = computed\(\(\) => \{[\s\S]*props\.card\.session\.agent[\s\S]*common\.products\.\$\{agent\}/);
   assert.match(board, /:folder-name="aiBoardCardPath\(selectedCard\)\.label"/);
   assert.equal((dock.match(/\{\{ folderName \}\}/g) || []).length, 1);

@@ -4,6 +4,30 @@
     :class="{ 'standalone-instance-detail': standaloneMode, 'main-window-compact': mainWindowCompactMode, 'compact-shell-mode': compactShellMode, 'has-security-warning': cloudDeviceTrustAutoApproveWarning }"
     :data-header-density="effectiveHeaderDensity"
   >
+    <DefineAiSessionListToggle>
+      <TooltipProvider v-if="aiSessionListToggleVisible" :delay-duration="120">
+        <Tooltip>
+          <TooltipTrigger as-child>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              class="ai-session-list-toggle"
+              :aria-label="aiSessionListToggleLabel"
+              :aria-expanded="aiSessionListVisible"
+              :title="aiSessionListToggleLabel"
+              @pointerdown.stop
+              @click.stop="toggleAiSessionList"
+              @dblclick.stop
+            >
+              <PanelLeftClose v-if="aiSessionListVisible" :size="16" stroke-width="1.8" />
+              <PanelLeftOpen v-else :size="16" stroke-width="1.8" />
+            </Button>
+          </TooltipTrigger>
+          <TooltipContent side="bottom" :side-offset="8">{{ aiSessionListToggleLabel }}</TooltipContent>
+        </Tooltip>
+      </TooltipProvider>
+    </DefineAiSessionListToggle>
     <ContextMenu>
       <ContextMenuTrigger as-child :disabled="compactShellMode">
     <template v-if="!compactShellMode">
@@ -29,28 +53,6 @@
           class="desktop-window-controls native-window-control-space macos-native-window-control-space"
           aria-hidden="true"
         />
-        <TooltipProvider v-if="aiSessionListToggleVisible" :delay-duration="120">
-          <Tooltip>
-            <TooltipTrigger as-child>
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon"
-                class="ai-session-list-toggle"
-                :aria-label="t(aiSessionListVisible ? 'sessions.panel.collapseList' : 'sessions.panel.expandList')"
-                :aria-expanded="aiSessionListVisible"
-                :title="t(aiSessionListVisible ? 'sessions.panel.collapseList' : 'sessions.panel.expandList')"
-                @pointerdown.stop
-                @click.stop="toggleAiSessionList"
-                @dblclick.stop
-              >
-                <PanelLeftClose v-if="aiSessionListVisible" :size="16" stroke-width="1.8" />
-                <PanelLeftOpen v-else :size="16" stroke-width="1.8" />
-              </Button>
-            </TooltipTrigger>
-            <TooltipContent side="bottom" :side-offset="8">{{ t(aiSessionListVisible ? "sessions.panel.collapseList" : "sessions.panel.expandList") }}</TooltipContent>
-          </Tooltip>
-        </TooltipProvider>
         <TooltipProvider v-if="storySidebarToggleVisible" :delay-duration="120">
           <Tooltip>
             <TooltipTrigger as-child>
@@ -180,9 +182,7 @@
               >
               <span ref="instanceSwitcherTitleElement" class="control-plane-instance-switcher-title">
                 <span v-if="standaloneMode" class="control-plane-instance-switcher-icon" aria-hidden="true">
-                  <Laptop v-if="topbarRuntimeType === 'local'" :size="14" />
-                  <Container v-else-if="topbarRuntimeType === 'docker'" :size="14" />
-                  <Boxes v-else :size="14" />
+                  <InstanceRuntimeIcon :runtime-type="topbarRuntimeType" />
                 </span>
                 <TooltipProvider :delay-duration="120">
                   <Tooltip :disabled="!topbarNodeName || instanceSwitcherOpen">
@@ -420,28 +420,7 @@
       @open-help-link="openHelpLink"
     >
       <template #context>
-        <TooltipProvider v-if="aiSessionListToggleVisible" :delay-duration="120">
-          <Tooltip>
-            <TooltipTrigger as-child>
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon"
-                class="ai-session-list-toggle"
-                :aria-label="t(aiSessionListVisible ? 'sessions.panel.collapseList' : 'sessions.panel.expandList')"
-                :aria-expanded="aiSessionListVisible"
-                :title="t(aiSessionListVisible ? 'sessions.panel.collapseList' : 'sessions.panel.expandList')"
-                @pointerdown.stop
-                @click.stop="toggleAiSessionList"
-                @dblclick.stop
-              >
-                <PanelLeftClose v-if="aiSessionListVisible" :size="16" stroke-width="1.8" />
-                <PanelLeftOpen v-else :size="16" stroke-width="1.8" />
-              </Button>
-            </TooltipTrigger>
-            <TooltipContent side="bottom" :side-offset="8">{{ t(aiSessionListVisible ? "sessions.panel.collapseList" : "sessions.panel.expandList") }}</TooltipContent>
-          </Tooltip>
-        </TooltipProvider>
+        <AiSessionListToggle />
         <TooltipProvider v-if="storySidebarToggleVisible" :delay-duration="120">
           <Tooltip>
             <TooltipTrigger as-child>
@@ -563,9 +542,7 @@
               >
               <span ref="instanceSwitcherTitleElement" class="control-plane-instance-switcher-title">
                 <span v-if="compactShellMode" class="control-plane-instance-switcher-icon" aria-hidden="true">
-                  <Laptop v-if="topbarRuntimeType === 'local'" :size="14" />
-                  <Container v-else-if="topbarRuntimeType === 'docker'" :size="14" />
-                  <Boxes v-else :size="14" />
+                  <InstanceRuntimeIcon :runtime-type="topbarRuntimeType" />
                 </span>
                 <TooltipProvider :delay-duration="120">
                   <Tooltip :disabled="!topbarNodeName || instanceSwitcherOpen">
@@ -617,7 +594,7 @@
       </template>
       <template #actions>
         <div id="workbench-floating-panel-actions" class="contents" />
-        <template v-if="storyResourceTargetAiSessionId">
+        <template v-if="storyResourceSidebar.panelVisible.value">
           <TooltipProvider :delay-duration="120">
             <Tooltip>
               <TooltipTrigger as-child>
@@ -1094,7 +1071,11 @@
           @select-session="selectSession"
           @stop-session="stopSelectedAppSession"
           @update:instance-sidebar-visible="setInstancesSidebarVisible"
-        />
+        >
+          <template #before-ai-tab>
+            <AiSessionListToggle />
+          </template>
+        </InstanceDetail>
       </AiSessionListScope>
       <template v-if="homeAppKey && activeInstanceWithAiSessions && activeSession">
         <Sheet v-model:open="homeDock.drawerOpen.value">
@@ -1321,8 +1302,8 @@ import { formatTime } from "../../i18n/presentation";
 import type { SupportedLocale } from "../../i18n/locale";
 import { translateApiError } from "../../i18n/apiError";
 import { useQueries, useQueryClient } from "@tanstack/vue-query";
-import { useElementBounding, useEventListener, useMediaQuery } from "@vueuse/core";
-import { ArrowLeft, BookOpen, Bot, Boxes, Check, ChevronDown, ChevronUp, CircleAlert, CircleHelp, Container, Download, Globe, House, Laptop, LayoutGrid, LoaderCircle, LogOut, Maximize2, Minimize2, Minus, PanelLeftClose, PanelLeftOpen, PanelRight, Pause, RefreshCw, Search, Settings, UserRound, X } from "@lucide/vue";
+import { createReusableTemplate, useElementBounding, useEventListener, useMediaQuery } from "@vueuse/core";
+import { ArrowLeft, BookOpen, Bot, Boxes, Check, ChevronDown, ChevronUp, CircleAlert, CircleHelp, Download, Globe, House, LayoutGrid, LoaderCircle, LogOut, Maximize2, Minimize2, Minus, PanelLeftClose, PanelLeftOpen, PanelRight, Pause, RefreshCw, Search, Settings, UserRound, X } from "@lucide/vue";
 import "@xterm/xterm/css/xterm.css";
 import { cancelStoryDecision, checkInstanceAppUpdate, controlPlaneAiSessionsQueryOptions, controlPlaneAppSessionsQueryOptions, controlPlaneQueryKeys, createAiSessionSideChat, decideNodeControlPlaneTrust, decideStoryDecision, deleteAiSessionSideChat, fetchInstanceBoardPayload, getInstanceAppManagement, getInstanceResourceMetrics, installInstanceApp, instanceBoardQueryOptions, launchAppSession, listAiSessionSideChats, listNodeControlPlaneTrust, logoutControlPlane, nodeLocalFoldersQueryOptions, renameAppSession, resolveAiSessionApproval, saveEnvironmentTemplate, sendAiSessionMessage, stopAppSession, uninstallInstanceApp, updateControlledInstance, updateInstanceApp, useAuthSessionQuery, useCloudAccountNodesQuery, useControlPlaneAiSessionsQuery, useControlPlaneAppSessionsQuery, useControlPlaneSettingsQuery, useControlPlaneStatusQuery, useCurrentAccessQuery, useInstanceBoardQuery, useInstanceDirectoryQuery, useModelsQuery, useNodesQuery } from "../../api/queries";
 import { clearThMiniAppFrontendCache } from "./instance-detail/thMiniAppFrontendRuntime.ts";
@@ -1388,6 +1369,7 @@ import { getRepositoryContext, searchRepositoryPaths, searchRuntimeFiles, type R
 import { joinRuntimePath, runtimePathWithin } from "./instance-detail/runtimeFilePath";
 import { supportsControlledInstanceRuntimeFiles, supportsRepositoryPathSearch } from "@task-handoff/protocol/control-plane";
 import EmbeddedBrowserSurfaceLayer from "./instance-detail/EmbeddedBrowserSurfaceLayer.vue";
+import InstanceRuntimeIcon from "../../components/InstanceRuntimeIcon.vue";
 import SessionRemoteDesktopSurfaceHost from "../../components/remote-desktop/SessionRemoteDesktopSurfaceHost.vue";
 import { createAiSessionListController } from "./instance-detail/aiSessionList";
 import AiSessionListScope from "./instance-detail/AiSessionListScope.vue";
@@ -3045,7 +3027,9 @@ function beginHomeDockCreation() {
     }
   };
 }
+const [DefineAiSessionListToggle, AiSessionListToggle] = createReusableTemplate();
 const aiSessionListVisible = computed(() => homeAppKey.value ? homeDock.drawerOpen.value : aiSessionList.visible.value);
+const aiSessionListToggleLabel = computed(() => t(aiSessionListVisible.value ? "sessions.panel.collapseList" : "sessions.panel.expandList"));
 const aiSessionListToggleVisible = computed(() => instanceViewMode.value
   && !settingsMode.value
   && (activeSession.value?.kind === "ai" || Boolean(homeAppKey.value))

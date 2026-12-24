@@ -203,14 +203,14 @@ pub(crate) async fn set_session_trigger(
                 "updated": false,
                 "settled": false,
                 "sessionTriggerId": result.trigger.session_trigger_id,
-                "snapshot": listable_snapshot(state, &session.id)?,
+                "revision": state.session_trigger_store.revision().map_err(store_error)?,
             }))
         }
         Err(SessionTriggerStoreError::Settled(_)) => Ok(json!({
             "created": false,
             "updated": false,
             "settled": true,
-            "snapshot": listable_snapshot(state, &session.id)?,
+            "revision": state.session_trigger_store.revision().map_err(store_error)?,
         })),
         Err(error) => Err(store_error(error)),
     }
@@ -266,7 +266,7 @@ async fn patch_session_trigger(
         "updated": outcome.updated,
         "settled": false,
         "sessionTriggerId": outcome.trigger.session_trigger_id,
-        "snapshot": listable_snapshot(state, &session.id)?,
+        "revision": state.session_trigger_store.revision().map_err(store_error)?,
     }))
 }
 
@@ -315,7 +315,7 @@ pub(crate) fn remove_session_trigger(
         "removed": removed,
         "absent": !removed,
         "sessionTriggerId": session_trigger_id,
-        "snapshot": listable_snapshot(state, &session.id)?,
+        "revision": state.session_trigger_store.revision().map_err(store_error)?,
     }))
 }
 

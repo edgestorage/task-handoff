@@ -8,11 +8,13 @@ use std::sync::LazyLock;
 use uuid::Uuid;
 
 pub(crate) const TASK_HANDOFF_MCP_INSTRUCTIONS: &str = concat!(
-    "TaskHandoff exposes Story and controlled-instance tools. Use the tools available to this AI Session and respect any approval required by the tool.\n\n",
-    "For the Story assigned to this session, you can find, read, and manage indexed documents, list and run preset Actions, manage and run Automations, inspect other active root AI Sessions and their turns, and request human decisions.\n\n",
-    "Other tools can run authorized Agents, manage or use instance-owned TH Mini Apps, request access to the TaskHandoff embedded browser, and request or inspect this instance's Control Plane connections for thctl.\n\n",
-    "Use session triggers to wait for schedules, file changes, AI-session events, or script results without blocking the current turn. An active trigger listens in the background even after the current turn ends. Continue independent work in parallel, or end the turn if nothing else needs attention. When the trigger fires while this session is idle, its prompt starts a new turn in the same session without another message from the user. If you need a follow-up even when the session is busy, set policy.whenBusy to queue; the default skip drops busy events. Prefer event-driven sources; when an external system has no push channel, keep polling inside a script or file-change source instead of scheduling repeated agent turns. Busy means running or waiting. queue merges events into one pending follow-up on the trigger side until the session and user queue are idle. It never writes to the AI Session message queue. steer requires provider support to inject into an active turn and never falls back to queueing. The prompt is delivered as a user message; specify what to resume. Prompt templates may use {{trigger.sessionTriggerId}}, {{trigger.name}}, {{trigger.configHash}}, {{event.type}}, and {{event.summary}}; include {{event.summary}} when the trigger payload should inform the reply. Schedules use ISO times and wall-clock schedules require an explicit timezone. Use maxRuns and expiresAt for bounded work, and remove temporary rules when they are no longer needed. All operations act on the trusted current Session; never provide a Session or target id.",
+    "Use only the tools granted to this Session. The runtime supplies caller identity. Respect approval requests.\n\n",
+    "Story tools manage documents, inspect related Sessions and request human decisions. Run a preset Action once or schedule recurring runs with story_set_automation. Use agent_run for a delegated result.\n\n",
+    "Use set_session_trigger to resume this Session after an event or a wait of unknown duration. Prefer events over polling. Continue independent work or end the turn while waiting.\n\n",
+    "Use browser_cdp_access for the embedded browser and thctl_instance_connection for Control Plane access.",
 );
+
+pub(crate) const TH_MINI_APP_MCP_INSTRUCTIONS: &str = "TH Mini Apps (小程序) are interactive apps on this TaskHandoff instance. No Story is required. Find an app with th_mini_app_list, inspect its tools and input schemas with th_mini_app_describe, then run a declared tool with th_mini_app_call. To show a Widget in this AI Session without running a tool, use th_mini_app_present. You can also dismiss Widgets, create or update apps from runtime project directories, and debug in Electron when available.";
 
 static TOOL_DEFINITIONS: LazyLock<Vec<Value>> = LazyLock::new(|| {
     serde_json::from_str(include_str!("story_agent_tool_definitions.json"))
@@ -170,6 +172,8 @@ pub fn required_thread_id_for(
         .ok_or_else(|| {
             let target = if tool == AiSessionAgentToolName::AgentRun {
                 "Agent"
+            } else if tool.is_th_mini_app() {
+                "TH Mini App"
             } else if tool.is_browser() {
                 "Browser"
             } else if tool.is_thctl_instance() {
@@ -197,19 +201,70 @@ pub fn optional_call_id(meta: Option<&Value>) -> Option<&str> {
 
 #[cfg(test)]
 pub fn tool_definitions() -> Vec<Value> {
-    tool_definitions_for(true)
+    TOOL_DEFINITIONS.clone()
 }
 
-pub fn tool_definitions_for(th_mini_app_debug_enabled: bool) -> Vec<Value> {
-    TOOL_DEFINITIONS
-        .iter()
-        .filter(|definition| {
-            th_mini_app_debug_enabled
-                || definition.get("name").and_then(Value::as_str)
-                    != Some("th_mini_app_debug_access")
-        })
-        .cloned()
-        .collect()
+#[derive(Clone, Copy)]
+pub(crate) enum AgentMcpServer {
+    TaskHandoff,
+    MiniApp { debug_enabled: bool },
+}
+
+impl AgentMcpServer {
+    pub fn info(self) -> (&'static str, &'static str) {
+        match self {
+            Self::TaskHandoff => ("task-handoff", TASK_HANDOFF_MCP_INSTRUCTIONS),
+            Self::MiniApp { .. } => ("th-mini-app", TH_MINI_APP_MCP_INSTRUCTIONS),
+        }
+    }
+
+    pub fn tool(self, name: &str) -> Option<AiSessionAgentToolName> {
+        let tool = name.parse::<AiSessionAgentToolName>().ok()?;
+        let allowed = match self {
+            Self::TaskHandoff => !tool.is_th_mini_app(),
+            Self::MiniApp { debug_enabled } => {
+                tool.is_th_mini_app()
+                    && (debug_enabled || tool != AiSessionAgentToolName::ThMiniAppDebugAccess)
+            }
+        };
+        allowed.then_some(tool)
+    }
+
+    pub fn tools(self) -> Vec<Value> {
+        TOOL_DEFINITIONS
+            .iter()
+            .filter(|definition| {
+                definition["name"]
+                    .as_str()
+                    .and_then(|name| self.tool(name))
+                    .is_some()
+            })
+            .cloned()
+            .collect()
+    }
+}
+
+pub fn normalize_mini_app_arguments(tool: AiSessionAgentToolName, mut input: Value) -> Value {
+    if !tool.is_th_mini_app() {
+        return input;
+    }
+    if input.is_null() {
+        input = json!({});
+    }
+    let Some(fields) = input.as_object_mut() else {
+        return input;
+    };
+    let schema = tool_schema(tool.as_str(), "inputSchema").expect("registered Mini App input");
+    let properties = schema["properties"]
+        .as_object()
+        .expect("Mini App input fields");
+    fields.retain(|name, _| properties.contains_key(name));
+    for (name, property) in properties {
+        if let Some(default) = property.get("default") {
+            fields.entry(name).or_insert_with(|| default.clone());
+        }
+    }
+    input
 }
 
 pub fn validate_tool_arguments(name: &str, arguments: &Value) -> Result<(), String> {
@@ -305,16 +360,30 @@ mod tests {
 
     #[test]
     fn th_mini_app_debug_tool_is_removed_when_the_debug_domain_is_disabled() {
-        let hidden = tool_definitions_for(false);
+        let server = AgentMcpServer::MiniApp {
+            debug_enabled: false,
+        };
+        assert!(server.tool("th_mini_app_debug_access").is_none());
+        let hidden = server.tools();
         assert!(hidden
             .iter()
             .all(|definition| definition["name"] != "th_mini_app_debug_access"));
-        assert_eq!(hidden.len(), AiSessionAgentToolName::ALL.len() - 1);
-        let shown = tool_definitions_for(true);
+        let shown = AgentMcpServer::MiniApp {
+            debug_enabled: true,
+        }
+        .tools();
+        assert_eq!(hidden.len(), shown.len() - 1);
         assert!(shown
             .iter()
             .any(|definition| definition["name"] == "th_mini_app_debug_access"));
-        assert_eq!(shown.len(), AiSessionAgentToolName::ALL.len());
+        assert_eq!(
+            shown.len(),
+            controlled_instance_protocol::TH_MINI_APP_AGENT_TOOL_NAMES.len()
+        );
+        assert_eq!(
+            shown.len() + AgentMcpServer::TaskHandoff.tools().len(),
+            AiSessionAgentToolName::ALL.len()
+        );
     }
 
     #[test]
@@ -338,6 +407,46 @@ mod tests {
             })
         )
         .is_ok());
+    }
+
+    #[test]
+    fn th_mini_app_forwarding_uses_only_declared_fields_and_preserves_nested_arguments() {
+        for (tool, input, expected) in [
+            (
+                AiSessionAgentToolName::ThMiniAppList,
+                Value::Null,
+                json!({"page":1,"pageSize":20}),
+            ),
+            (
+                AiSessionAgentToolName::ThMiniAppClose,
+                json!({"sessionId":"forged"}),
+                json!({}),
+            ),
+            (
+                AiSessionAgentToolName::ThMiniAppDescribe,
+                json!({"appId":"app"}),
+                json!({"appId":"app"}),
+            ),
+            (
+                AiSessionAgentToolName::ThMiniAppPresent,
+                json!({"appId":"app"}),
+                json!({"appId":"app"}),
+            ),
+            (
+                AiSessionAgentToolName::ThMiniAppCall,
+                json!({"appId":"app","name":"write","mode":"read"}),
+                json!({"appId":"app","name":"write","arguments":{}}),
+            ),
+            (
+                AiSessionAgentToolName::ThMiniAppCall,
+                json!({"appId":"app","name":"write","arguments":{"mode":"edit"}}),
+                json!({"appId":"app","name":"write","arguments":{"mode":"edit"}}),
+            ),
+        ] {
+            let forwarded = normalize_mini_app_arguments(tool, input);
+            assert_eq!(forwarded, expected);
+            validate_tool_arguments(tool.as_str(), &forwarded).unwrap();
+        }
     }
 
     #[test]
@@ -472,7 +581,7 @@ mod tests {
                 "updated": true,
                 "settled": true,
                 "sessionTriggerId": "stg_0000000000001",
-                "snapshot": { "revision": 1, "sessionId": "ses_0000000000001", "triggers": [] }
+                "revision": 1
             })
         )
         .is_ok());
@@ -497,7 +606,7 @@ mod tests {
                 "removed": false,
                 "absent": true,
                 "sessionTriggerId": "stg_0000000000001",
-                "snapshot": { "revision": 1, "sessionId": "ses_0000000000001", "triggers": [] }
+                "revision": 1
             })
         )
         .is_ok());
@@ -538,6 +647,23 @@ mod tests {
     }
 
     #[test]
+    fn automation_writes_require_either_a_creation_or_a_versioned_patch() {
+        let tool = "story_set_automation";
+        let mut create = json!({
+            "actionId":"action_1", "schedule":{"scheduleKind":"interval","intervalMs":60000}
+        });
+        assert!(validate_tool_arguments(tool, &create).is_ok());
+        create["automationId"] = json!("automation_1");
+        assert!(validate_tool_arguments(tool, &create).is_err());
+        let mut patch = json!({
+            "automationId":"automation_1", "expectedUpdatedAt":"2026-09-19T00:00:00.000Z"
+        });
+        assert!(validate_tool_arguments(tool, &patch).is_err());
+        patch["enabled"] = json!(false);
+        assert!(validate_tool_arguments(tool, &patch).is_ok());
+    }
+
+    #[test]
     fn read_only_annotations_match_the_node_catalog() {
         let read_only = tool_definitions()
             .into_iter()
@@ -556,7 +682,6 @@ mod tests {
                 "story_get_ai_session_turn",
                 "th_mini_app_list",
                 "th_mini_app_describe",
-                "th_mini_app_read",
                 "list_session_triggers",
             ]
         );

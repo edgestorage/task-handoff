@@ -25,7 +25,7 @@
       <Tooltip>
         <TooltipTrigger as-child>
           <span class="ai-board-floating-context-item">
-            <Boxes :size="14" aria-hidden="true" />
+            <InstanceRuntimeIcon :runtime-type="card.instance.runtime?.type" />
             <span>{{ instanceDisplayName(card.instance) }}</span>
           </span>
         </TooltipTrigger>
@@ -261,7 +261,8 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
-import { Boxes, ChevronUp, CircleHelp, ExternalLink, Folder } from "@lucide/vue";
+import { ChevronUp, CircleHelp, ExternalLink, Folder } from "@lucide/vue";
+import InstanceRuntimeIcon from "../../../components/InstanceRuntimeIcon.vue";
 import MarkdownContent from "@task-handoff/web-theme/MarkdownContent.vue";
 import type { AiSessionSummary, InstanceBoardItem, InstanceWithAiSessions } from "../../../api/types";
 import AiSessionGoalBadge from "../../../components/ai-session/AiSessionGoalBadge.vue";

@@ -6,6 +6,8 @@ import { createAiSessionListController } from "../src/apps/control-plane/instanc
 const read = (relativePath) => fs.readFileSync(new URL(`../src/${relativePath}`, import.meta.url), "utf8");
 const workbench = read("apps/control-plane/ControlPlaneWorkbench.vue");
 const workbenchStyles = read("apps/control-plane/ControlPlaneWorkbench.css");
+const instanceDetail = read("apps/control-plane/instance-detail/InstanceDetail.vue");
+const sessionPreview = read("apps/control-plane/instance-detail/SessionPreview.vue");
 const aiSessionPanel = read("apps/control-plane/instance-detail/AiSessionPanel.vue");
 const aiSessionPanelCss = read("apps/control-plane/instance-detail/AiSessionPanel.css");
 
@@ -68,9 +70,19 @@ test("first narrow measurement and remount keep the manual AI session drawer clo
   assert.equal(controller.visible.value, false);
 });
 
-test("main and standalone titlebars own the shared AI session list toggle", () => {
-  assert.match(workbench, /v-else-if="showNativeWindowControlSpace"[\s\S]*?macos-native-window-control-space[\s\S]*?<TooltipProvider v-if="aiSessionListToggleVisible"[\s\S]*?class="ai-session-list-toggle"[\s\S]*?@click\.stop="toggleAiSessionList"[\s\S]*?<div v-if="settingsMode"/);
-  assert.match(workbench, /<template #context>\s*<TooltipProvider v-if="aiSessionListToggleVisible"[\s\S]*?class="ai-session-list-toggle"[\s\S]*?@click\.stop="toggleAiSessionList"[\s\S]*?<PanelLeftClose v-if="aiSessionListVisible"[\s\S]*?<PanelLeftOpen v-else[\s\S]*?<div v-if="storyMode \|\| agentMode"/);
+test("standard home places the list toggle immediately before AI while compact windows keep it in the titlebar", () => {
+  const standardHeader = workbench.match(/<header class="control-plane-topbar"[\s\S]*?<\/header>/)?.[0];
+  assert.ok(standardHeader);
+  assert.doesNotMatch(standardHeader, /AiSessionListToggle|ai-session-list-toggle/);
+  assert.match(standardHeader, /class="story-sidebar-toggle"/);
+  assert.match(workbench, /<template #context>\s*<AiSessionListToggle \/>/);
+  assert.match(workbench, /<template #before-ai-tab>\s*<AiSessionListToggle \/>\s*<\/template>\s*<\/InstanceDetail>/);
+  assert.match(instanceDetail, /<template #before-ai-tab>\s*<slot name="before-ai-tab" \/>\s*<\/template>\s*<\/SessionPreview>/);
+  assert.match(sessionPreview, /<slot v-if="tabGroup.aiTab && !compactShell" name="before-ai-tab" \/>\s*<button\s+v-if="tabGroup.aiTab && !compactShell"/);
+});
+
+test("both placements share the AI session list toggle and its drawer behavior", () => {
+  assert.match(workbench, /<DefineAiSessionListToggle>\s*<TooltipProvider v-if="aiSessionListToggleVisible"[\s\S]*?:aria-expanded="aiSessionListVisible"[\s\S]*?@click\.stop="toggleAiSessionList"[\s\S]*?<PanelLeftClose v-if="aiSessionListVisible"[\s\S]*?<PanelLeftOpen v-else[\s\S]*?<\/DefineAiSessionListToggle>/);
   assert.match(workbench, /<AiSessionListScope\s+v-else-if="instanceViewMode && !settingsMode && !workbenchLoadingOverlayVisible"[\s\S]*?:controller="aiSessionList"[\s\S]*?<InstanceDetail/);
   assert.doesNotMatch(workbench, /:controller="aiSessionList"\s*:enabled=/);
   assert.match(workbench, /const aiSessionListToggleVisible = computed\(\(\) => instanceViewMode\.value\s*&& !settingsMode\.value\s*&& \(activeSession\.value\?\.kind === "ai" \|\| Boolean\(homeAppKey\.value\)\)\s*&& Boolean\(activeInstanceWithAiSessions\.value\)\);/);

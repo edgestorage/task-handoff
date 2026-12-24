@@ -273,7 +273,7 @@ test("node-agent serves policy, Action, Automation, and AI Session reads with no
 
     const automations = await context.registration.invokeStoryAgentTool("caller_1", "story_list_automations", {});
     assert.equal(automations.automations[0]?.id, "automation_1");
-    const created = await context.registration.invokeStoryAgentTool("caller_1", "story_create_automation", {
+    const created = await context.registration.invokeStoryAgentTool("caller_1", "story_set_automation", {
       actionId: "action_1",
       schedule: { scheduleKind: "interval", intervalMs: 60_000 },
       enabled: true,

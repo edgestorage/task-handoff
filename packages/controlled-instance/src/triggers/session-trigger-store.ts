@@ -236,7 +236,7 @@ export class SessionTriggerStore {
   }
 
   revision() {
-    return this.readIndex().revision;
+    return this.loadIndex().revision;
   }
 
   private loadIndex() {

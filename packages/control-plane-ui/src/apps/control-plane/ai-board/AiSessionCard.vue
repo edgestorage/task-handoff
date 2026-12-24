@@ -35,7 +35,7 @@
             <Tooltip v-if="showInstance">
               <TooltipTrigger as-child>
                 <span class="ai-board-card-context-item">
-                  <Boxes :size="14" aria-hidden="true" />
+                  <InstanceRuntimeIcon :runtime-type="card.instance.runtime?.type" />
                   <span>{{ instanceDisplayName(card.instance) }}</span>
                 </span>
               </TooltipTrigger>
@@ -153,7 +153,8 @@
 <script setup lang="ts">
 import { computed } from "vue";
 import { useI18n } from "vue-i18n";
-import { Ban, Boxes, Check, ChevronLeft, ChevronRight, Folder, X } from "@lucide/vue";
+import { Ban, Check, ChevronLeft, ChevronRight, Folder, X } from "@lucide/vue";
+import InstanceRuntimeIcon from "../../../components/InstanceRuntimeIcon.vue";
 import MarkdownContent from "@task-handoff/web-theme/MarkdownContent.vue";
 import AiAgentIcon from "../../../components/AiAgentIcon.vue";
 import { isAiAgentId, type AiAgentId } from "../../../components/aiAgentIcon";

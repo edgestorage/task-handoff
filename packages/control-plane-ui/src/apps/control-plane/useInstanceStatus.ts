@@ -304,6 +304,11 @@ export function instanceSourceLabel(instance: InstanceBoardItem, t: Translate) {
   return instance.source.url || instance.source.type;
 }
 
+export function instanceSourceLocation(instance: InstanceBoardItem, t: Translate) {
+  if (isManagedWorkspace(instance)) return t("instances.create.managedWorkspace");
+  return instance.source.type === "local-folder" ? instance.source.path : instance.source.url;
+}
+
 function isInstanceRunning(instance: InstanceBoardItem) {
   return instance.status === "running" || instance.connectionStatus === "online" || instance.access.status === "reachable";
 }

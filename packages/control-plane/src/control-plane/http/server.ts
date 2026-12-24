@@ -2129,7 +2129,7 @@ export async function createControlPlaneApp(options: CreateControlPlaneAppOption
   const instanceShellSessions = new InstanceShellSessionManager(service, authorizationConnections, events);
   registerInstanceShellRoutes({ app, service, authorizationConnections, events, sessions: instanceShellSessions });
   desktopAccess = registerRemoteDesktopRoutes({
-    app, service, authorizationConnections, events,
+    app, service, authorizationConnections, events, diagnosticLogger,
     cloudSignedIn: () => cloudAccountSession.snapshot().signedIn,
     async principal(request) {
       const actor = controlPlaneRequestActor(request);

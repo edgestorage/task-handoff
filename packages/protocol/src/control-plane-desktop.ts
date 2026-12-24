@@ -6,6 +6,26 @@ import { DesktopCreateSchema, DesktopIceServerSchema } from "./remote-desktop.ts
 // Compatibility for v0.0.51: omitted selection keeps the existing custom issuer.
 export const ControlPlaneDesktopCreateSchema = DesktopCreateSchema.extend({ turnSource: z.enum(["none", "custom"]).optional() });
 
+const diagnosticLabel = z.string().regex(/^[a-zA-Z0-9_.-]{1,80}$/);
+const diagnosticCounter = z.number().int().nonnegative();
+export const DesktopInputDiagnosticSchema = z.object({
+  event: z.string().regex(/^input\.[a-z.-]{1,48}$/),
+  time: z.iso.datetime(), sequence: diagnosticCounter,
+  reason: diagnosticLabel.optional(), cause: diagnosticLabel.optional(), controlCode: diagnosticLabel.optional(),
+  sessionRevision: diagnosticCounter.optional(), controlRevision: diagnosticCounter.optional(),
+  inputEpoch: diagnosticCounter.optional(), attempt: diagnosticCounter.optional(),
+  phase: diagnosticLabel.optional(), fallback: diagnosticLabel.optional(),
+  signalingReady: z.boolean(), controller: z.boolean(), hasController: z.boolean(),
+  inputRequested: z.boolean(), inputEnabled: z.boolean(), inputPending: z.boolean(),
+  documentFocused: z.boolean(), surfaceFocused: z.boolean(), surfacePaused: z.boolean(),
+  streamReady: z.boolean(), controlOpen: z.boolean(), visibilityPending: z.boolean(),
+  visibilityRevision: diagnosticCounter.optional(), mediaPaused: z.boolean().optional(),
+  elapsedMs: diagnosticCounter.optional(), delayMs: diagnosticCounter.optional(),
+  shouldResume: z.boolean().optional(), recoverable: z.boolean().optional(),
+});
+export const DesktopInputDiagnosticsSchema = z.object({ entries: z.array(DesktopInputDiagnosticSchema).min(1).max(16) });
+export type DesktopInputDiagnostic = z.infer<typeof DesktopInputDiagnosticSchema>;
+
 // Control Plane owns these settings. They are separate from the component's
 // media protocol and never become instance capabilities or session records.
 export const CustomTurnUrlSchema = z.string().trim().min(1).max(2048).refine(value =>

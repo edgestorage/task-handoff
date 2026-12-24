@@ -108,6 +108,7 @@ test("policy updates configure provider sessions, reject stale calls, and refres
   assert.deepEqual(codexCreate.projection, {
     "mcp_servers.task_handoff.enabled": true,
     "mcp_servers.task_handoff.enabled_tools": [...enabledTools, "agent_run"],
+    "mcp_servers.th_mini_app.enabled": false,
   });
   const openCodeCreate = events.find((event) => event.agent === "opencode" && event.phase === "create");
   assert.equal(openCodeCreate.projection.findLast((rule) => rule.permission === "story_delete_content").action, "allow");

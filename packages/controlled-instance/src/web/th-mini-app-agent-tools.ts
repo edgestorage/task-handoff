@@ -43,7 +43,7 @@ export class ThMiniAppAgentToolService {
     if (tool === "th_mini_app_present") {
       return this.nodeAgent.invokeThMiniAppAgentTool(session.id, tool, ThMiniAppAgentPresentInputSchema.parse(value ?? {}), { signal });
     }
-    if (tool === "th_mini_app_read" || tool === "th_mini_app_invoke") {
+    if (tool === "th_mini_app_call") {
       return this.nodeAgent.invokeThMiniAppAgentTool(session.id, tool, ThMiniAppAgentCallInputSchema.parse(value ?? {}), { signal });
     }
     if (tool === "th_mini_app_close") {
