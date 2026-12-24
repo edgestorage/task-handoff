@@ -28,7 +28,7 @@ export function mentionCandidateIndex(candidates: readonly ComposerMentionCandid
   return index >= 0 ? index : 0;
 }
 
-const STRUCTURED_KINDS = new Set(["plugin", "skill", "app", "terminal", "ai-session", "browser-tab"]);
+const STRUCTURED_KINDS = new Set(["plugin", "skill", "app", "terminal", "instance", "ai-session", "browser-tab"]);
 
 export function reconcileMentionBindings(value: string, bindings: AiSessionMentionBinding[]) {
   let end = 0;

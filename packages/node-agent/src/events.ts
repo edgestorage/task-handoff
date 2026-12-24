@@ -893,7 +893,7 @@ export class NodeAgentInstanceEventForwarder {
     const messageSubscriptionRequests = subscriptions.flatMap((entry) => entry?.messageSubscriptionRequests ?? [])
       .filter((entry) => entry.instanceId === instanceId).slice(0, 1_000);
     if (legacyAll) {
-      this.sendInstanceSubscriptionFrame(socket, JSON.stringify({ v: 1, type: "subscribe", eventEnvelopeVersion: COMPACT_EVENT_ENVELOPE_VERSION, aiSessionHierarchy: { subagents: true, nextInputSuggestion: true, resourceMentions: true, browserTargetMentions: true, sideChats: true, builtinProviders: [...AI_SESSION_BUILTIN_PROVIDERS] }, topics: [AiSessionEventTopic, AgentSubscriptionEventTopic, "app.sessions", "apps", "instances", "browser", "triggers"],
+      this.sendInstanceSubscriptionFrame(socket, JSON.stringify({ v: 1, type: "subscribe", eventEnvelopeVersion: COMPACT_EVENT_ENVELOPE_VERSION, aiSessionHierarchy: { subagents: true, nextInputSuggestion: true, resourceMentions: true, browserTargetMentions: true, instanceMentions: true, sideChats: true, builtinProviders: [...AI_SESSION_BUILTIN_PROVIDERS] }, topics: [AiSessionEventTopic, AgentSubscriptionEventTopic, "app.sessions", "apps", "instances", "browser", "triggers"],
         ...(messageSubscriptionRequests.length ? { aiSessionTransient: { messageDeltas: { allInstances: true }, timelineAllSessions: true, messageSubscriptionRequests } } : {}),
       }));
       return;
@@ -908,7 +908,7 @@ export class NodeAgentInstanceEventForwarder {
       v: 1,
       type: "subscribe",
       eventEnvelopeVersion: COMPACT_EVENT_ENVELOPE_VERSION,
-      aiSessionHierarchy: { subagents: true, nextInputSuggestion: true, resourceMentions: true, browserTargetMentions: true, sideChats: true, builtinProviders: [...AI_SESSION_BUILTIN_PROVIDERS] },
+      aiSessionHierarchy: { subagents: true, nextInputSuggestion: true, resourceMentions: true, browserTargetMentions: true, instanceMentions: true, sideChats: true, builtinProviders: [...AI_SESSION_BUILTIN_PROVIDERS] },
       topics: [
         AiSessionEventType.Snapshot,
         AiSessionEventType.Patch,
@@ -1240,6 +1240,7 @@ function instanceEventUrl(instance: ControlledInstance) {
     url.searchParams.set("nextInputSuggestion", "1");
     url.searchParams.set("resourceMentions", "1");
     url.searchParams.set("browserTargetMentions", "1");
+    url.searchParams.set("instanceMentions", "1");
     url.searchParams.set("sideChats", "1");
     url.searchParams.set("builtinProviders", AI_SESSION_BUILTIN_PROVIDERS.join(","));
     url.protocol = url.protocol === "https:" ? "wss:" : "ws:";

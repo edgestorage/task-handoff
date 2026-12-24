@@ -103,6 +103,7 @@ const AiSessionHierarchyCapabilitiesDocumentSchema = z.object({
   nextInputSuggestion: z.boolean().default(false),
   resourceMentions: z.boolean().default(false).catch(false),
   browserTargetMentions: z.boolean().default(false).catch(false),
+  instanceMentions: z.boolean().optional().catch(undefined),
 }).strip();
 
 export const AiSessionHierarchyCapabilitiesSchema = AiSessionHierarchyCapabilitiesDocumentSchema.default({
@@ -150,6 +151,7 @@ function emptyMentionCapabilities() {
 }
 
 export const AiSessionMentionReferenceCapabilitiesSchema = z.object({
+  instances: z.boolean().optional().catch(undefined),
   files: z.boolean().default(false),
   directories: z.boolean().default(false),
   terminal: z.boolean().default(false).catch(false),
@@ -327,6 +329,7 @@ export function hasAiSessionMentions(capabilities: AiSessionMentionCapabilities)
     || capabilities.apps
     || capabilities.terminal
     || capabilities.aiSessions
+    || capabilities.references.instances === true
     || capabilities.browserTabs;
 }
 
@@ -348,7 +351,7 @@ export function supportsAiSessionMentionReferenceKind(
 ) {
   if (kind === "file") return capabilities.references.files;
   if (kind === "directory") return capabilities.references.directories;
-  if (kind === "terminal" || kind === "ai-session" || kind === "browser-tab") {
+  if (isAiSessionResourceMentionKind(kind)) {
     return supportsAiSessionResourceMentionReferenceKind(capabilities, kind);
   }
   // Skill, plugin, and app references predate the additive workspace-reference
@@ -369,6 +372,7 @@ export function supportsAiSessionResourceMentionKind(
   capabilities: AiSessionMentionCapabilities,
   kind: AiSessionResourceReferenceKind,
 ) {
+  if (kind === "instance") return capabilities.references.instances === true;
   if (kind === "terminal") return capabilities.terminal;
   if (kind === "ai-session") return capabilities.aiSessions;
   return capabilities.browserTabs;
@@ -378,6 +382,7 @@ export function supportsAiSessionResourceMentionReferenceKind(
   capabilities: AiSessionMentionCapabilities,
   kind: AiSessionResourceReferenceKind,
 ) {
+  if (kind === "instance") return capabilities.references.instances === true;
   if (kind === "terminal") return capabilities.references.terminal;
   if (kind === "ai-session") return capabilities.references.aiSessions;
   return capabilities.references.browserTabs;

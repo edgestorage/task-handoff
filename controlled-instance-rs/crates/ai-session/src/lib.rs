@@ -76,8 +76,8 @@ pub use codex_thread_history::CodexThreadHistory;
 pub use history::{AiSessionHistoryError, AiSessionHistoryRetentionResult, AiSessionHistoryStore};
 pub use mention_spans::{
     ai_session_mention_targets_match, read_ai_session_mention_spans, AiSessionMentionSpan,
-    AI_SESSION_BROWSER_TARGET_MENTIONS_HEADER, AI_SESSION_MENTIONS_HEADER,
-    AI_SESSION_RESOURCE_MENTIONS_HEADER,
+    AI_SESSION_BROWSER_TARGET_MENTIONS_HEADER, AI_SESSION_INSTANCE_MENTIONS_HEADER,
+    AI_SESSION_MENTIONS_HEADER, AI_SESSION_RESOURCE_MENTIONS_HEADER,
 };
 pub use message_trigger::{normalize_ai_session_message_trigger, read_ai_session_message_trigger};
 pub use next_input::{

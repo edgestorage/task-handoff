@@ -141,6 +141,7 @@ export const sessions = {
     resumePending: "对话已经启动，但运行状态尚未确认，请稍后重试。", continueFailed: "无法继续该对话。",
   },
   composer: {
+    instances: "实例", instanceUnavailable: "实例不可用",
     options: "输入选项",
     resizeCompactHeight: "拖动调整输入框高度，当前为紧凑横条",
     plugins: "插件", skills: "技能", files: "文件", directories: "目录", apps: "应用", terminal: "终端", aiSessions: "AI 会话", browserTabs: "浏览器标签页", openTerminal: "打开终端", openAiSession: "打开 AI 会话", goTo: "前往", terminalUnavailable: "终端不可用", aiSessionUnavailable: "AI 会话不可用", browserTabUnavailable: "浏览器标签页不可用", browserTargetId: "TargetId：{targetId}", stopTurn: "停止当前 AI 回合", send: "发送消息", sending: "正在发送…", stopping: "正在停止…", editingQueuedMessage: "正在编辑排队消息", editingGoal: "正在编辑目标", saveQueuedMessage: "保存排队消息", saveGoal: "保存目标", saving: "正在保存…", cancelQueuedEdit: "取消编辑排队消息", cancelGoalEdit: "取消编辑目标",

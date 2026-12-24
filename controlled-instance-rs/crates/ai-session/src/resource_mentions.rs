@@ -218,6 +218,13 @@ pub fn build_resource_dispatch_context(
     )
 }
 
+pub(crate) fn is_resource_reference(reference: &AiSessionReference) -> bool {
+    matches!(
+        reference.kind.as_str(),
+        "terminal" | "ai-session" | "browser-tab" | "instance"
+    )
+}
+
 pub fn build_resource_dispatch_context_with_browser(
     instance_id: &str,
     current_session_id: &str,
@@ -228,12 +235,7 @@ pub fn build_resource_dispatch_context_with_browser(
 ) -> Result<Option<String>, ProviderError> {
     let resource_references = references
         .iter()
-        .filter(|reference| {
-            matches!(
-                reference.kind.as_str(),
-                "terminal" | "ai-session" | "browser-tab"
-            )
-        })
+        .filter(|reference| is_resource_reference(reference))
         .collect::<Vec<_>>();
     if resource_references.is_empty() {
         return Ok(None);
@@ -279,6 +281,31 @@ pub fn build_resource_dispatch_context_with_browser(
     for reference in resource_references {
         let key = format!("{}\0{}", reference.kind, reference.path);
         if !seen.insert(key) {
+            continue;
+        }
+        if reference.kind == "instance" {
+            let Some(target) = controlled_instance_protocol::parse_ai_session_instance_mention_path(
+                &reference.path,
+            ) else {
+                return Err(ProviderError::new(
+                    "AI_SESSION_REFERENCE_INVALID",
+                    "Instance reference path is invalid.",
+                    400,
+                ));
+            };
+            blocks.push(ResourceDispatchBlock {
+                kind: "instance",
+                text: [
+                    format!(
+                        "Instance: {}",
+                        truncate_dispatch_text(&reference.name, RESOURCE_MENTION_NAME_MAX_LENGTH)
+                    ),
+                    format!("- instanceId: {target}"),
+                    format!("- reference: {}", reference.path),
+                    "- inspect: thctl instance show <instanceId> --json".to_string(),
+                ]
+                .join("\n"),
+            });
             continue;
         }
         if reference.kind == "terminal" {
@@ -1085,6 +1112,26 @@ mod tests {
             assert_eq!(error.code, "AI_SESSION_REFERENCE_UNAVAILABLE");
             assert!(error.message.contains(message), "{}", error.message);
         }
+    }
+
+    #[test]
+    fn resource_dispatch_projects_instance_identity_once() {
+        let reference = AiSessionReference {
+            kind: "instance".to_string(),
+            name: "Test box".to_string(),
+            path: "instance://ins_other".to_string(),
+        };
+        let context = build_resource_dispatch_context(
+            INSTANCE_ID,
+            "ses_current",
+            &[],
+            &[],
+            &[reference.clone(), reference],
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(context.matches("Instance: Test box").count(), 1);
+        assert!(context.contains("- instanceId: ins_other\n- reference: instance://ins_other\n- inspect: thctl instance show <instanceId> --json"));
     }
 
     #[test]

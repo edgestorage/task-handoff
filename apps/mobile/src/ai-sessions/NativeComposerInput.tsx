@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, Pressable, ScrollView, StyleSheet, Text, View, type NativeSyntheticEvent, type ScrollViewProps, type StyleProp, type ViewStyle } from 'react-native';
-import { File, Folder, Globe, LayoutGrid, MessagesSquare, Puzzle, SquareTerminal, Zap } from 'lucide-react-native';
-import { mentionCandidateKey, mentionTokenAt, type ComposerMentionCandidate } from '@task-handoff/control-plane-client';
+import { Boxes, File, Folder, Globe, LayoutGrid, MessagesSquare, Puzzle, SquareTerminal, Zap } from 'lucide-react-native';
+import { aiSessionMentionDescription, mentionCandidateKey, mentionTokenAt, type ComposerMentionCandidate } from '@task-handoff/control-plane-client';
 import { supportsAiSessionMentionReferenceKind } from '@task-handoff/protocol/ai-session-provider-capabilities';
 import { AI_SESSION_MAX_MENTION_SPANS, AI_SESSION_MAX_REFERENCES, AiSessionReferenceSchema, aiSessionReferencesForMentions, readAiSessionMentionSpans, type AiSessionMentionSpan } from '@task-handoff/protocol/ai-sessions';
 
@@ -17,6 +17,7 @@ const mentionIcons = {
   app: LayoutGrid,
   plugin: Puzzle,
   terminal: SquareTerminal,
+  instance: Boxes,
   'ai-session': MessagesSquare,
   'browser-tab': Globe,
 };
@@ -184,14 +185,20 @@ export function ComposerMentionMenu({ mentions }: { mentions: ReturnType<typeof 
   >
     {menu.candidates.map((candidate, index) => {
       const MentionIcon = mentionIcons[candidate.kind];
-      return <Pressable accessibilityRole="button" accessibilityLabel={`${candidate.name}, ${candidate.path}`} key={mentionCandidateKey(candidate)}
+      const description = candidate.kind === 'ai-session' ? aiSessionMentionDescription(candidate,
+        candidate.status === 'waiting' ? t('sessions.statusWaiting')
+          : candidate.status === 'running' ? t('sessions.statusRunning')
+          : candidate.status === 'idle' ? t('sessions.statusIdle')
+          : candidate.status === 'failed' ? t('sessions.statusFailed') : candidate.status,
+      ) : candidate.path;
+      return <Pressable accessibilityRole="button" accessibilityLabel={`${candidate.name}, ${description}`} key={mentionCandidateKey(candidate)}
         accessibilityState={{ selected: index === picker.index }} onPress={() => select(candidate)}
         style={({ pressed }) => [styles.row, (pressed || index === picker.index) && { backgroundColor: colors.surfaceHover }]}
       >
         <MentionIcon color={colors.textMuted} size={16} />
         <View style={styles.label}>
           <Text numberOfLines={1} style={[styles.name, { color: colors.text }]}>{candidate.name}</Text>
-          <Text numberOfLines={1} style={[styles.description, { color: colors.textMuted }]}>{candidate.path}</Text>
+          <Text numberOfLines={1} style={[styles.description, { color: colors.textMuted }]}>{description}</Text>
         </View>
       </Pressable>;
     })}

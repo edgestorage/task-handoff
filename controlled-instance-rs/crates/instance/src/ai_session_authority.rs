@@ -468,6 +468,7 @@ mod tests {
             next_input_suggestion: true,
             resource_mentions: true,
             browser_target_mentions: true,
+            instance_mentions: true,
             side_chats: true,
             builtin_providers:
                 controlled_instance_protocol::AiSessionBuiltinProviderSet::from_providers([

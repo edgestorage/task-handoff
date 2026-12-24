@@ -749,11 +749,11 @@ export function getAiSessionHistory(instanceId: string) {
 }
 
 export function getAiSessionHistoryDetail(instanceId: string, aiSessionId: string) {
-  return sharedAiSessionsApi.historyDetail(instanceId, aiSessionId, undefined, true, true, true);
+  return sharedAiSessionsApi.historyDetail(instanceId, aiSessionId, undefined, true, true, true, undefined, true);
 }
 
 export function getAiSessionDetail(instanceId: string, aiSessionId: string, revision?: string, signal?: AbortSignal) {
-  return sharedAiSessionsApi.detail(instanceId, aiSessionId, revision, signal, true, true);
+  return sharedAiSessionsApi.detail(instanceId, aiSessionId, revision, signal, true, true, true);
 }
 
 export function getAiSessionTurnIndex(instanceId: string, aiSessionId: string, revision?: string, signal?: AbortSignal) {
@@ -761,7 +761,7 @@ export function getAiSessionTurnIndex(instanceId: string, aiSessionId: string, r
 }
 
 export function getAiSessionTurnBody(instanceId: string, aiSessionId: string, turnId: string, revision?: string, signal?: AbortSignal) {
-  return sharedAiSessionsApi.turnBody(instanceId, aiSessionId, turnId, revision, signal, true, true, true);
+  return sharedAiSessionsApi.turnBody(instanceId, aiSessionId, turnId, revision, signal, true, true, true, true);
 }
 
 export function getAiSessionTimeline(instanceId: string, aiSessionId: string, revision?: string, signal?: AbortSignal) {

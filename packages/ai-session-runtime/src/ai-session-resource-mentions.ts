@@ -10,6 +10,9 @@ import {
   createAiSessionBrowserTargetMentionPath,
   createAiSessionResourceMentionPath,
   parseAiSessionBrowserTargetMentionPath,
+  parseAiSessionInstanceMentionPath,
+  isAiSessionResourceMentionKind,
+  type AiSessionResourceReferenceKind,
   parseAiSessionResourceMentionPath,
   type AiSessionReference,
   type AiSessionBrowserTargetMentionCandidate,
@@ -120,7 +123,7 @@ type AiSessionDispatchTarget = AiSessionResourceTarget & {
 };
 
 type ResourceDispatchBlock = {
-  kind: "terminal" | "ai-session" | "browser-tab";
+  kind: AiSessionResourceReferenceKind;
   text: string;
 };
 
@@ -358,7 +361,7 @@ export function normalizeAiSessionResourceTarget(
  */
 export function buildResourceDispatchContext(input: ResourceDispatchContextInput): string | undefined {
   const resourceReferences = input.references.filter((reference) =>
-    reference.kind === "terminal" || reference.kind === "ai-session" || reference.kind === "browser-tab"
+    isAiSessionResourceMentionKind(reference.kind)
   );
   if (!resourceReferences.length) return undefined;
   if (!input.instanceId) {
@@ -394,6 +397,17 @@ export function buildResourceDispatchContext(input: ResourceDispatchContextInput
     const key = `${reference.kind}\u0000${reference.path}`;
     if (seen.has(key)) continue;
     seen.add(key);
+    if (reference.kind === "instance") {
+      const target = parseAiSessionInstanceMentionPath(reference.path);
+      if (!target) throw aiSessionControlError("AI_SESSION_REFERENCE_INVALID", "Instance reference path is invalid.", 400);
+      blocks.push({ kind: "instance", text: [
+        `Instance: ${truncateDispatchText(reference.name, RESOURCE_MENTION_NAME_MAX_LENGTH)}`,
+        `- instanceId: ${target}`,
+        `- reference: ${reference.path}`,
+        "- inspect: thctl instance show <instanceId> --json",
+      ].join("\n") });
+      continue;
+    }
     if (reference.kind === "terminal") {
       const parsed = parseAiSessionResourceMentionPath("terminal", reference.path);
       if (!parsed) {

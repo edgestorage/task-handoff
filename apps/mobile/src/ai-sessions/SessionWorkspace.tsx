@@ -77,6 +77,8 @@ export function SessionWorkspace({
   controlPlaneId,
   instanceId,
   instanceName,
+  directory,
+  onOpenInstance,
   initialTurnId,
   nodeId,
   session,
@@ -118,6 +120,8 @@ export function SessionWorkspace({
   controlPlaneId: string;
   instanceId: string;
   instanceName?: string;
+  directory?: import('../directories/store').MobileDirectoryProfileState;
+  onOpenInstance?(instanceId: string): void;
   initialTurnId?: string;
   nodeId?: string;
   session?: ControlPlaneAiSessionSummary;
@@ -375,7 +379,7 @@ export function SessionWorkspace({
     const existing = turnBodyRequests.current.get(requestKey);
     if (existing) return existing;
     const cachedRevision = mobileAiSessionStore.sessionTurnRevision(controlPlaneId, instanceId, sessionId, needed.id);
-    const request = client.aiSessions.turnBody(instanceId, sessionId, needed.id, cachedRevision, undefined, true, true).then((read) => {
+    const request = client.aiSessions.turnBody(instanceId, sessionId, needed.id, cachedRevision, undefined, true, true, false, true).then((read) => {
       if (currentTurnScope.current !== requestScope) return false;
       const currentIndex = mobileAiSessionStore.sessionTurnIndex(controlPlaneId, instanceId, sessionId)?.turns
         .find((candidate) => candidate.id === needed.id || candidate.providerTurnId === needed.id);
@@ -1103,7 +1107,7 @@ export function SessionWorkspace({
   const commandTrigger = session.agent === 'codex' ? currentSettings?.commandTrigger : undefined;
   const mentionCapabilities = session ? directoryAiSessionComposerMentionCapabilities(instanceCapabilities, session.agent) : undefined;
   const mentionContext = client && session.cwd && mentionCapabilities && hasAiSessionMentions(mentionCapabilities)
-    ? { client, instanceId, sessionId: session.id, cwd: session.cwd, capabilities: mentionCapabilities } : undefined;
+    ? { client, instanceId, sessionId: session.id, cwd: session.cwd, capabilities: mentionCapabilities, directory } : undefined;
   const command = commandTrigger && !activeQueueEdit && !activeGoalEdit ? parseAiSessionCommand(draft, commandTrigger, session.agent) : undefined;
   const parsedCommand = command ? AiSessionCommandInputSchema.safeParse(command) : undefined;
   const sessionBusy = session.status === 'running' || session.status === 'waiting';
@@ -1177,6 +1181,8 @@ export function SessionWorkspace({
           onOpenFile={onOpenFile}
           onOpenTerminal={onOpenTerminal}
           onOpenAiSession={onOpenAiSession}
+          onOpenInstance={onOpenInstance}
+          instances={directory?.instances}
           onOpenRemoteDesktopPreview={onOpenRemoteDesktopPreview}
           onOpenRemoteDesktopDetail={onOpenRemoteDesktopDetail}
           onChangeRemoteDesktopSource={onChangeRemoteDesktopSource}

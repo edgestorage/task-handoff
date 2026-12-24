@@ -163,6 +163,7 @@ import {
   AI_SESSION_MENTIONS_HEADER,
   AI_SESSION_RESOURCE_MENTIONS_HEADER,
   AI_SESSION_BROWSER_TARGET_MENTIONS_HEADER,
+  AI_SESSION_INSTANCE_MENTIONS_HEADER,
   projectAiSessionTurnMentions,
   projectAiSessionQueueMentions,
   AiSessionCreateResultSchema,
@@ -923,6 +924,7 @@ type AiSessionConsumerQuery = {
   nextInputSuggestion?: string;
   resourceMentions?: string;
   browserTargetMentions?: string;
+  instanceMentions?: string;
   sideChats?: string;
   builtinProviders?: string | string[];
 };
@@ -933,6 +935,7 @@ function aiSessionConsumerHierarchy(query: AiSessionConsumerQuery) {
     nextInputSuggestion: query.nextInputSuggestion === "1",
     resourceMentions: query.resourceMentions === "1",
     browserTargetMentions: query.browserTargetMentions === "1",
+    instanceMentions: query.instanceMentions === "1",
     sideChats: query.sideChats === "1",
     builtinProviders: normalizeAiSessionBuiltinProviders(query.builtinProviders),
   };
@@ -1951,8 +1954,8 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
         terminal: true,
         aiSessions: true,
         browserTabs: true,
-              references: { files: true, directories: true, terminal: true, aiSessions: true, browserTabs: true },
-            },
+        references: { files: true, directories: true, terminal: true, aiSessions: true, instances: true, browserTabs: true },
+      },
       ...(typeof codexAppServer.subscriptionCapabilities === "function"
         ? { subscription: codexAppServer.subscriptionCapabilities() }
         : {}),
@@ -1990,7 +1993,7 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
         terminal: true,
         aiSessions: true,
         browserTabs: true,
-        references: { files: true, directories: true, terminal: true, aiSessions: true, browserTabs: true },
+        references: { files: true, directories: true, terminal: true, aiSessions: true, instances: true, browserTabs: true },
       },
     },
   });
@@ -2036,7 +2039,7 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
         terminal: true,
         aiSessions: true,
         browserTabs: true,
-        references: { files: true, directories: true, terminal: true, aiSessions: true, browserTabs: true },
+        references: { files: true, directories: true, terminal: true, aiSessions: true, instances: true, browserTabs: true },
       },
     },
   });
@@ -3070,7 +3073,7 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
   }));
 
   app.get("/api/events", { websocket: true }, (socket, request) => {
-    const query = request.query as { aiSessionAuthoritySnapshot?: string; aiSessionTransient?: string; aiSessionHierarchy?: string; nextInputSuggestion?: string; resourceMentions?: string; browserTargetMentions?: string; sideChats?: string; builtinProviders?: string | string[] };
+    const query = request.query as { aiSessionAuthoritySnapshot?: string; aiSessionTransient?: string; aiSessionHierarchy?: string; nextInputSuggestion?: string; resourceMentions?: string; browserTargetMentions?: string; instanceMentions?: string; sideChats?: string; builtinProviders?: string | string[] };
     const hierarchy = aiSessionConsumerHierarchy({ ...query, hierarchy: query.aiSessionHierarchy });
     events.connect(socket, {
       instanceId,
@@ -3161,7 +3164,7 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
     data: workspaceStatus(storagePaths),
   }));
 
-  app.get<{ Querystring: { streamId?: string; sinceRevision?: string; hierarchy?: string; nextInputSuggestion?: string; resourceMentions?: string; browserTargetMentions?: string; sideChats?: string; builtinProviders?: string | string[] } }>("/api/ai-sessions", async (request, reply) => {
+  app.get<{ Querystring: { streamId?: string; sinceRevision?: string; hierarchy?: string; nextInputSuggestion?: string; resourceMentions?: string; browserTargetMentions?: string; instanceMentions?: string; sideChats?: string; builtinProviders?: string | string[] } }>("/api/ai-sessions", async (request, reply) => {
     const hierarchy = aiSessionConsumerHierarchy(request.query);
     const sinceRevision = request.query.sinceRevision === undefined ? undefined : Number(request.query.sinceRevision);
     if (Number.isInteger(sinceRevision) && sinceRevision >= 0) {
@@ -3176,7 +3179,7 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
     } };
   });
 
-  app.get<{ Querystring: { hierarchy?: string; nextInputSuggestion?: string; resourceMentions?: string; browserTargetMentions?: string; sideChats?: string; builtinProviders?: string | string[] } }>("/api/ai-sessions/state", async (request) => ({
+  app.get<{ Querystring: { hierarchy?: string; nextInputSuggestion?: string; resourceMentions?: string; browserTargetMentions?: string; instanceMentions?: string; sideChats?: string; builtinProviders?: string | string[] } }>("/api/ai-sessions/state", async (request) => ({
     data: {
       streamId: aiSessionStreamId,
       revision: aiSessionSnapshotRevision,
@@ -3682,7 +3685,7 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
     }
   });
 
-  app.get<{ Params: { id: string }; Querystring: { hierarchy?: string; resourceMentions?: string; browserTargetMentions?: string; builtinProviders?: string | string[] } }>("/api/ai-sessions/history/:id", { errorHandler: (error, _request, reply) => sendAiSessionControlError(reply, error) }, async (request, reply) => {
+  app.get<{ Params: { id: string }; Querystring: { hierarchy?: string; resourceMentions?: string; browserTargetMentions?: string; instanceMentions?: string; builtinProviders?: string | string[] } }>("/api/ai-sessions/history/:id", { errorHandler: (error, _request, reply) => sendAiSessionControlError(reply, error) }, async (request, reply) => {
     const detail = aiSessionHistory.detail(request.params.id);
     if (!detail) {
       return reply.code(404).send({ error: AiSessionControlErrorSchema.parse({
@@ -3690,15 +3693,16 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
         message: "AI session history entry not found.",
       }) });
     }
-    reply.header("Vary", `${AI_SESSION_MENTIONS_HEADER}, ${AI_SESSION_RESOURCE_MENTIONS_HEADER}, ${AI_SESSION_BROWSER_TARGET_MENTIONS_HEADER}`);
+    reply.header("Vary", `${AI_SESSION_MENTIONS_HEADER}, ${AI_SESSION_RESOURCE_MENTIONS_HEADER}, ${AI_SESSION_BROWSER_TARGET_MENTIONS_HEADER}, ${AI_SESSION_INSTANCE_MENTIONS_HEADER}`);
     const includeMentions = request.headers[AI_SESSION_MENTIONS_HEADER] === "1";
     const includeResourceMentions = request.headers[AI_SESSION_RESOURCE_MENTIONS_HEADER] === "1" || request.query.resourceMentions === "1";
     const includeBrowserTargetMentions = request.headers[AI_SESSION_BROWSER_TARGET_MENTIONS_HEADER] === "1" || request.query.browserTargetMentions === "1";
+    const includeInstanceMentions = request.headers[AI_SESSION_INSTANCE_MENTIONS_HEADER] === "1" || request.query.instanceMentions === "1";
     return { data: AiSessionHistoryDetailSchema.parse({
       ...detail,
       item: projectAiSessionHistoryItemForConsumer(detail.item, aiSessionConsumerHierarchy(request.query)),
       turns: projectConversationAttachmentTurns(detail.item.id, detail.turns, aiSessionConversationAttachments)
-        ?.map((turn) => projectAiSessionTurnMentions(turn, includeMentions, includeResourceMentions, includeBrowserTargetMentions)),
+        ?.map((turn) => projectAiSessionTurnMentions(turn, includeMentions, includeResourceMentions, includeBrowserTargetMentions, includeInstanceMentions)),
     }) };
   });
 
@@ -3988,12 +3992,13 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
     }
   });
 
-  app.get<{ Params: { id: string }; Querystring: { revision?: string; resourceMentions?: string; browserTargetMentions?: string } }>("/api/ai-sessions/:id", { errorHandler: (error, _request, reply) => sendAiSessionControlError(reply, error) }, async (request, reply) => {
+  app.get<{ Params: { id: string }; Querystring: { revision?: string; resourceMentions?: string; browserTargetMentions?: string; instanceMentions?: string } }>("/api/ai-sessions/:id", { errorHandler: (error, _request, reply) => sendAiSessionControlError(reply, error) }, async (request, reply) => {
     const session = aiSessions.conversation(request.params.id);
     if (!session) return reply.code(404).send({ error: { code: "AI_SESSION_NOT_FOUND", message: "AI session not found." } });
-    reply.header("Vary", `${AI_SESSION_RESOURCE_MENTIONS_HEADER}, ${AI_SESSION_BROWSER_TARGET_MENTIONS_HEADER}`);
+    reply.header("Vary", `${AI_SESSION_RESOURCE_MENTIONS_HEADER}, ${AI_SESSION_BROWSER_TARGET_MENTIONS_HEADER}, ${AI_SESSION_INSTANCE_MENTIONS_HEADER}`);
     const includeResourceMentions = request.headers[AI_SESSION_RESOURCE_MENTIONS_HEADER] === "1" || request.query.resourceMentions === "1";
     const includeBrowserTargetMentions = request.headers[AI_SESSION_BROWSER_TARGET_MENTIONS_HEADER] === "1" || request.query.browserTargetMentions === "1";
+    const includeInstanceMentions = request.headers[AI_SESSION_INSTANCE_MENTIONS_HEADER] === "1" || request.query.instanceMentions === "1";
     const revision = aiSessionDetailRevision(session);
     if (request.query.revision === revision) {
       return { data: AiSessionDetailReadSchema.parse({ kind: "not-modified", revision }) };
@@ -4004,7 +4009,7 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
       cwd: session.cwd,
       error: session.error,
       providerMeta: session.providerMeta,
-      queue: projectAiSessionQueueMentions(session.queue, false, includeResourceMentions, includeBrowserTargetMentions),
+      queue: projectAiSessionQueueMentions(session.queue, false, includeResourceMentions, includeBrowserTargetMentions, includeInstanceMentions),
       subAgents: session.subAgents,
     });
     return { data: AiSessionDetailReadSchema.parse({ kind: "updated", revision, detail }) };
@@ -4176,13 +4181,13 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
     return { data: { message: message && isActiveMessage(request.params.id, message) ? message : null } };
   });
 
-  app.get<{ Params: { id: string; turnId: string }; Querystring: { revision?: string; resourceMentions?: string; browserTargetMentions?: string } }>("/api/ai-sessions/:id/turns/:turnId", { errorHandler: (error, _request, reply) => sendAiSessionControlError(reply, error) }, async (request, reply) => {
+  app.get<{ Params: { id: string; turnId: string }; Querystring: { revision?: string; resourceMentions?: string; browserTargetMentions?: string; instanceMentions?: string } }>("/api/ai-sessions/:id/turns/:turnId", { errorHandler: (error, _request, reply) => sendAiSessionControlError(reply, error) }, async (request, reply) => {
     const session = aiSessions.conversation(request.params.id);
     if (!session) return reply.code(404).send({ error: { code: "AI_SESSION_NOT_FOUND", message: "AI session not found." } });
     const turn = (session.turns || [])
       .find((candidate) => candidate.id === request.params.turnId || candidate.providerTurnId === request.params.turnId);
     if (!turn) return reply.code(404).send({ error: { code: "AI_SESSION_TURN_NOT_FOUND", message: "AI session Turn not found." } });
-    reply.header("Vary", `${AI_SESSION_MENTIONS_HEADER}, ${AI_SESSION_RESOURCE_MENTIONS_HEADER}, ${AI_SESSION_BROWSER_TARGET_MENTIONS_HEADER}`);
+    reply.header("Vary", `${AI_SESSION_MENTIONS_HEADER}, ${AI_SESSION_RESOURCE_MENTIONS_HEADER}, ${AI_SESSION_BROWSER_TARGET_MENTIONS_HEADER}, ${AI_SESSION_INSTANCE_MENTIONS_HEADER}`);
     const revision = aiSessionTurnBodyRevision(turn);
     if (request.query.revision === revision) {
       return { data: AiSessionTurnBodyReadSchema.parse({ kind: "not-modified", revision }) };
@@ -4190,7 +4195,8 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
     const includeLegacyMentions = request.headers[AI_SESSION_MENTIONS_HEADER] === "1";
     const includeResourceMentions = request.headers[AI_SESSION_RESOURCE_MENTIONS_HEADER] === "1" || request.query.resourceMentions === "1";
     const includeBrowserTargetMentions = request.headers[AI_SESSION_BROWSER_TARGET_MENTIONS_HEADER] === "1" || request.query.browserTargetMentions === "1";
-    const body = AiSessionTurnBodySchema.parse({ sessionId: session.id, revision, turn: projectAiSessionTurnMentions(turn, includeLegacyMentions, includeResourceMentions, includeBrowserTargetMentions) });
+    const includeInstanceMentions = request.headers[AI_SESSION_INSTANCE_MENTIONS_HEADER] === "1" || request.query.instanceMentions === "1";
+    const body = AiSessionTurnBodySchema.parse({ sessionId: session.id, revision, turn: projectAiSessionTurnMentions(turn, includeLegacyMentions, includeResourceMentions, includeBrowserTargetMentions, includeInstanceMentions) });
     return { data: AiSessionTurnBodyReadSchema.parse({ kind: "updated", revision, body }) };
   });
 
@@ -4329,17 +4335,18 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
     }
   });
 
-  app.get<{ Params: { id: string }; Querystring: { resourceMentions?: string; browserTargetMentions?: string } }>("/api/ai-sessions/:id/queue", async (request, reply) => {
+  app.get<{ Params: { id: string }; Querystring: { resourceMentions?: string; browserTargetMentions?: string; instanceMentions?: string } }>("/api/ai-sessions/:id/queue", async (request, reply) => {
     const session = aiSessions.get(request.params.id);
     if (!session) {
       return reply.code(404).send({ error: { code: "AI_SESSION_NOT_FOUND", message: "AI session not found." } });
     }
-    reply.header("Vary", `${AI_SESSION_MENTIONS_HEADER}, ${AI_SESSION_RESOURCE_MENTIONS_HEADER}, ${AI_SESSION_BROWSER_TARGET_MENTIONS_HEADER}`);
+    reply.header("Vary", `${AI_SESSION_MENTIONS_HEADER}, ${AI_SESSION_RESOURCE_MENTIONS_HEADER}, ${AI_SESSION_BROWSER_TARGET_MENTIONS_HEADER}, ${AI_SESSION_INSTANCE_MENTIONS_HEADER}`);
     return { data: projectAiSessionQueueMentions(
       session.queue,
       request.headers[AI_SESSION_MENTIONS_HEADER] === "1",
       request.headers[AI_SESSION_RESOURCE_MENTIONS_HEADER] === "1" || request.query.resourceMentions === "1",
       request.headers[AI_SESSION_BROWSER_TARGET_MENTIONS_HEADER] === "1" || request.query.browserTargetMentions === "1",
+      request.headers[AI_SESSION_INSTANCE_MENTIONS_HEADER] === "1" || request.query.instanceMentions === "1",
     ) };
   });
 

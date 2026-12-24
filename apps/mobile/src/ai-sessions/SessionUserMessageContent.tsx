@@ -1,14 +1,16 @@
 import { useMemo } from 'react';
 import { Alert, Text } from 'react-native';
 import { aiSessionMentionTargetSessionId, terminalMentionTargetId } from '@task-handoff/control-plane-client';
-import { parseAiSessionResourceMentionPath, type AiSessionMentionSpan, type AiSessionReference } from '@task-handoff/protocol/ai-sessions';
+import { parseAiSessionInstanceMentionPath, parseAiSessionResourceMentionPath, type AiSessionMentionSpan, type AiSessionReference } from '@task-handoff/protocol/ai-sessions';
 
 import { useMobileToast } from '../components/MobileToast';
 import { SafeMarkdown } from '../components/SafeMarkdown';
 import { useMobileTheme } from '../components/theme';
 import { useI18n } from '../i18n';
 
-export function SessionUserMessageContent({ text, mentions, appSessions, aiSessions, instanceId, onOpenBuiltinBrowser, onOpenFile, onOpenTerminal, onOpenAiSession }: {
+export function SessionUserMessageContent({ text, mentions, appSessions, aiSessions, instanceId, onOpenBuiltinBrowser, onOpenFile, onOpenTerminal, onOpenAiSession, instances, onOpenInstance }: {
+  onOpenInstance?(instanceId: string): void;
+  instances?: readonly { id: string }[];
   text: string;
   mentions?: readonly AiSessionMentionSpan[];
   appSessions?: readonly Record<string, unknown>[];
@@ -25,6 +27,7 @@ export function SessionUserMessageContent({ text, mentions, appSessions, aiSessi
   const inlineSlots = useMemo(() => {
     if (!mentions?.length) return undefined;
     const preview = (reference: AiSessionReference) => {
+      const targetId = reference.kind === 'instance' ? parseAiSessionInstanceMentionPath(reference.path) : undefined;
       const terminalSessionId = reference.kind === 'terminal' && instanceId
         ? terminalMentionTargetId(instanceId, appSessions ?? [], reference)
         : undefined;
@@ -43,6 +46,9 @@ export function SessionUserMessageContent({ text, mentions, appSessions, aiSessi
         : reference.path;
       Alert.alert(reference.name, message, [
         { text: t('common.cancel'), style: 'cancel' },
+        ...(targetId && onOpenInstance && instances?.some(({ id }) => id === targetId) ? [{
+          text: t('nav.instance'), onPress: () => onOpenInstance(targetId),
+        }] : []),
         ...(reference.kind === 'file' && onOpenFile ? [{
           text: t('sessions.linkActions.openFile'),
           onPress: () => {
@@ -78,6 +84,6 @@ export function SessionUserMessageContent({ text, mentions, appSessions, aiSessi
         >{reference.name}</Text> : null;
       },
     };
-  }, [aiSessions, appSessions, colors.primary, colors.surfaceHover, instanceId, mentions, onOpenAiSession, onOpenFile, onOpenTerminal, t, toast]);
+  }, [aiSessions, appSessions, colors.primary, colors.surfaceHover, instanceId, instances, mentions, onOpenAiSession, onOpenInstance, onOpenFile, onOpenTerminal, t, toast]);
   return <SafeMarkdown inlineSlots={inlineSlots} nativeSelectable={false} onOpenBuiltinBrowser={onOpenBuiltinBrowser} onOpenFile={onOpenFile} trimEnd>{text}</SafeMarkdown>;
 }

@@ -9,6 +9,17 @@ import {
 
 const timestamp = "2026-12-03T00:00:00.000Z";
 
+test("instance mentions require visibility at send time even without AI sessions", () => {
+  const visibleInstanceIds = new Set(["here", "there"]);
+  const input = {
+    currentInstanceId: "here", currentSessionId: "current", visibleInstanceIds, sessions: [],
+    references: ["here", "there"].map((id) => ({ kind: "instance" as const, name: "same", path: `instance://${id}` })),
+  };
+  assert.doesNotThrow(() => assertAiSessionReferenceTargets(input));
+  visibleInstanceIds.delete("there");
+  assert.throws(() => assertAiSessionReferenceTargets(input), { code: "AI_SESSION_REFERENCE_UNAVAILABLE", statusCode: 409 });
+});
+
 function session(id: string, overrides: Record<string, unknown> = {}) {
   return {
     id,

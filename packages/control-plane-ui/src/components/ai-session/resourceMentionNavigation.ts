@@ -1,4 +1,5 @@
-import { aiSessionMentionTargetSessionId, terminalMentionTargetId } from "@task-handoff/control-plane-client";
+import { aiSessionMentionTargetSessionId, terminalMentionTargetId, type InstanceMentionCandidate } from "@task-handoff/control-plane-client";
+import { connectionStatusKeys, instanceStatusKeys, translateStatus, type Translate } from "../../i18n/status.ts";
 import { parseAiSessionBrowserTargetMentionPath, parseAiSessionResourceMentionPath, type AiSessionReference } from "@task-handoff/protocol/ai-sessions";
 import type { ComputedRef, InjectionKey } from "vue";
 
@@ -13,6 +14,13 @@ export type ComposerMentionNavigation = {
 };
 
 export const composerMentionNavigationKey: InjectionKey<ComputedRef<ComposerMentionNavigation | undefined>> = Symbol("composer-mention-navigation");
+
+export function instanceMentionDescription(candidate: InstanceMentionCandidate, translate: Translate) {
+  const status = candidate.status === "running"
+    ? translateStatus(connectionStatusKeys, candidate.connectionStatus, translate)
+    : translateStatus(instanceStatusKeys, candidate.status, translate);
+  return `${status} · ${candidate.description}`;
+}
 
 type TerminalMentionInstance = {
   id: string;

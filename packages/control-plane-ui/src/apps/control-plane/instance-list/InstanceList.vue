@@ -150,6 +150,8 @@
             <ContextMenuTrigger as-child>
               <div
                 class="instance-row"
+                @pointerenter="instanceHover.enter(instance)"
+                @pointerleave="instanceHover.cancel"
                 :class="{ active: instance.id === activeInstanceId }"
                 @contextmenu="$emit('selectInstance', instance.id, 'contextmenu')"
               >
@@ -221,6 +223,7 @@
 </template>
 
 <script setup lang="ts">
+import { useInstanceHoverMention } from "../../../components/ai-session/hoverMention";
 import { computed, reactive, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { Boxes, ChevronRight, Container, Copy, Laptop, LoaderCircle, MoreHorizontal, PanelLeftClose, PanelLeftOpen, Pencil, Plug, Plus, RefreshCw, Search, Server, Settings, Terminal, Unplug } from "@lucide/vue";
@@ -238,6 +241,7 @@ import InstanceViewOptionsMenu from "../shared/InstanceViewOptionsMenu.vue";
 import InstanceActionMenuItems from "./InstanceActionMenuItems.vue";
 
 const { t } = useI18n();
+const instanceHover = useInstanceHoverMention("instance-list");
 
 type InstanceNodeAction = "connect" | "disconnect" | "check";
 

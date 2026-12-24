@@ -5,6 +5,7 @@ import {
   AI_SESSION_MENTIONS_HEADER,
   AI_SESSION_RESOURCE_MENTIONS_HEADER,
   AI_SESSION_BROWSER_TARGET_MENTIONS_HEADER,
+  AI_SESSION_INSTANCE_MENTIONS_HEADER,
   type AiSessionMentionSpan,
   AiSessionApprovalInputSchema,
   AiSessionActionCompatibleResponseSchema,
@@ -182,7 +183,7 @@ export function createControlPlaneAiSessionsApi(transport: ControlPlaneClientTra
     if (providers.length) query.set("builtinProviders", providers.join(","));
   };
   const hierarchyQuery = (consumer?: AiSessionAuthorityConsumerOptions) => {
-    const query = new URLSearchParams({ hierarchy: "subagents", nextInputSuggestion: "1" });
+    const query = new URLSearchParams({ hierarchy: "subagents", nextInputSuggestion: "1", resourceMentions: "1", instanceMentions: "1" });
     if (consumer?.sideChats) query.set("sideChats", "1");
     addBuiltinProviderCapabilities(query, consumer);
     return query;
@@ -221,21 +222,23 @@ export function createControlPlaneAiSessionsApi(transport: ControlPlaneClientTra
       addBuiltinProviderCapabilities(query, consumer);
       return requestData(`/api/controlled-instances/${encodeURIComponent(instanceId)}/ai-sessions/history?${query}`, AiSessionHistoryListSchema, { signal });
     },
-    historyDetail(instanceId: string, aiSessionId: string, signal?: AbortSignal, mentions = false, resourceMentions = false, browserTargetMentions = false, consumer?: AiSessionAuthorityConsumerOptions) {
+    historyDetail(instanceId: string, aiSessionId: string, signal?: AbortSignal, mentions = false, resourceMentions = false, browserTargetMentions = false, consumer?: AiSessionAuthorityConsumerOptions, instanceMentions = false) {
       const headers = {
         ...(mentions ? { [AI_SESSION_MENTIONS_HEADER]: "1" } : {}),
         ...(resourceMentions ? { [AI_SESSION_RESOURCE_MENTIONS_HEADER]: "1" } : {}),
         ...(browserTargetMentions ? { [AI_SESSION_BROWSER_TARGET_MENTIONS_HEADER]: "1" } : {}),
+        ...(instanceMentions ? { [AI_SESSION_INSTANCE_MENTIONS_HEADER]: "1" } : {}),
       };
       const query = new URLSearchParams({ hierarchy: "subagents" });
       addBuiltinProviderCapabilities(query, consumer);
       return requestData(`/api/controlled-instances/${encodeURIComponent(instanceId)}/ai-sessions/history/${encodeURIComponent(aiSessionId)}?${query}`, AiSessionHistoryDetailSchema, { signal, ...(Object.keys(headers).length ? { headers } : {}) });
     },
-    detail(instanceId: string, aiSessionId: string, revision?: string, signal?: AbortSignal, resourceMentions = false, browserTargetMentions = false) {
+    detail(instanceId: string, aiSessionId: string, revision?: string, signal?: AbortSignal, resourceMentions = false, browserTargetMentions = false, instanceMentions = false) {
       const query = new URLSearchParams();
       if (revision) query.set("revision", revision);
       if (resourceMentions) query.set("resourceMentions", "1");
       if (browserTargetMentions) query.set("browserTargetMentions", "1");
+      if (instanceMentions) query.set("instanceMentions", "1");
       return requestData(`${sessionRoute(instanceId, aiSessionId)}${query.size ? `?${query}` : ""}`, AiSessionDetailReadSchema, { signal });
     },
     activeMessage(instanceId: string, aiSessionId: string, signal?: AbortSignal) {
@@ -245,14 +248,16 @@ export function createControlPlaneAiSessionsApi(transport: ControlPlaneClientTra
       const query = revision ? `?revision=${encodeURIComponent(revision)}` : "";
       return requestData(`${sessionRoute(instanceId, aiSessionId)}/turns${query}`, AiSessionTurnIndexReadSchema, { signal });
     },
-    turnBody(instanceId: string, aiSessionId: string, turnId: string, revision?: string, signal?: AbortSignal, mentions = false, resourceMentions = false, browserTargetMentions = false) {
+    turnBody(instanceId: string, aiSessionId: string, turnId: string, revision?: string, signal?: AbortSignal, mentions = false, resourceMentions = false, browserTargetMentions = false, instanceMentions = false) {
       const query = new URLSearchParams();
       if (revision) query.set("revision", revision);
       if (browserTargetMentions) query.set("browserTargetMentions", "1");
+      if (instanceMentions) query.set("instanceMentions", "1");
       const headers = {
         ...(mentions ? { [AI_SESSION_MENTIONS_HEADER]: "1" } : {}),
         ...(resourceMentions ? { [AI_SESSION_RESOURCE_MENTIONS_HEADER]: "1" } : {}),
         ...(browserTargetMentions ? { [AI_SESSION_BROWSER_TARGET_MENTIONS_HEADER]: "1" } : {}),
+        ...(instanceMentions ? { [AI_SESSION_INSTANCE_MENTIONS_HEADER]: "1" } : {}),
       };
       return requestData(`${sessionRoute(instanceId, aiSessionId)}/turns/${encodeURIComponent(turnId)}${query.size ? `?${query}` : ""}`, AiSessionTurnBodyReadSchema, { signal, ...(Object.keys(headers).length ? { headers } : {}) });
     },

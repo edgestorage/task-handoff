@@ -33,6 +33,13 @@ test("resource mention labels preserve canonical navigation on activation", () =
   assert.match(label, /function activate\(\) \{[\s\S]*else if \(canGoToResource\.value\) resourceAction\.value\?\.open\?\.\(\);/);
 });
 
+test("instance mentions show details and availability without a go-to action", () => {
+  const actions = label.slice(label.indexOf("const resourceAction ="), label.indexOf("const unavailableLabel ="));
+  assert.doesNotMatch(actions, /"instance"/);
+  assert.match(label, /v-if="targetInstance"[^>]*>\{\{ instanceMentionDescription\(/);
+  assert.match(label, /const resourceUnavailable = computed\(\(\) => props\.reference\.kind === "instance"\s*\? !targetInstance\.value/);
+});
+
 test("mention tooltips stay inside the floating content bounds", () => {
   assert.match(label, /max-width: min\(360px, var\(--reka-hover-card-content-available-width, calc\(100vw - 24px\)\)\);/);
   assert.match(label, /max-height: var\(--reka-hover-card-content-available-height, calc\(100vh - 24px\)\);/);

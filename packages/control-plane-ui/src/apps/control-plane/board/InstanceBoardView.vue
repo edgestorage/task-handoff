@@ -53,6 +53,8 @@
               v-for="instance in group.instances"
               :key="`board-${instance.id}`"
               class="instance-board-card"
+              @pointerenter="instanceHover.enter(instance)"
+              @pointerleave="instanceHover.cancel"
               :class="{ active: instance.id === activeInstanceId }"
             >
             <header class="board-card-head">
@@ -234,6 +236,7 @@
 </template>
 
 <script setup lang="ts">
+import { useInstanceHoverMention } from "../../../components/ai-session/hoverMention";
 import { ChevronDown, ChevronLeft, ChevronRight, ExternalLink, Monitor, Play, Plus, RotateCw, Search, Square } from "@lucide/vue";
 import MarkdownContent from "@task-handoff/web-theme/MarkdownContent.vue";
 import { computed, ref, type ComponentPublicInstance } from "vue";
@@ -271,6 +274,7 @@ import { useAiSessionMessageDeltaDemand } from "../useAiSessionEventDemand";
 type BoardSize = "small" | "medium" | "large";
 
 const { t } = useI18n();
+const instanceHover = useInstanceHoverMention("instance-board");
 const instanceStatusLabel = (status: string) => translateStatus(instanceStatusKeys, status, t);
 const connectionStatusLabel = (status: string) => translateStatus(connectionStatusKeys, status, t);
 

@@ -50,7 +50,7 @@ test("compact and standalone shells reuse one approval panel and place the trigg
   assert.ok(fullscreenToggle >= 0 && storyTrigger > fullscreenToggle && sidebarToggle > storyTrigger);
   assert.equal(actions.match(/<ActionInboxTrigger/g)?.length, 1);
   assert.match(actions, /<ActionInboxTrigger\s+v-if="actionInboxVisible"\s+titlebar[\s\S]*?:items="actionInboxItems"[\s\S]*?@toggle="toggleActionInbox"/);
-  assert.match(actions, /<Teleport defer to="#story-fullscreen-tools" :disabled="!storyResourceFullscreen">[\s\S]*?<ActionInboxTrigger[\s\S]*?<\/Teleport>/);
+  assert.doesNotMatch(actions, /<Teleport\b/);
 });
 
 test("expanded inbox renders one panel with the collapse tab jutting out of its top border", () => {

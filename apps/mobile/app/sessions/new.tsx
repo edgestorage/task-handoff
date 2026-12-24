@@ -5,9 +5,9 @@ import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AI_SESSION_DEFAULT_REASONING_EFFORT, aiSessionMessageForMentionSpans, type AiSessionMentionSpan, type AiSessionModelSelection, type AiSessionPermissionMode, type AiSessionReasoningEffort } from '@task-handoff/protocol/ai-sessions';
-import { normalizeAiSessionMentionCapabilities, normalizeAiSessionReasoningEffortCapabilities } from '@task-handoff/protocol/ai-session-provider-capabilities';
+import { supportsAiSessionComposerMentionKind, normalizeAiSessionReasoningEffortCapabilities } from '@task-handoff/protocol/ai-session-provider-capabilities';
 import { aiSessionMessageText, type AiSessionCatalogModelEntity, type ControlPlaneClient } from '@task-handoff/control-plane-client';
-import { directoryAiSessionProviderCapability, supportsDirectoryAiSessionAttachmentOnlyMessages, supportsDirectoryAiSessionCreationMentions, supportsDirectoryAiSessionMessageMentions } from '@task-handoff/protocol/control-plane-directory';
+import { directoryAiSessionComposerMentionCapabilities, directoryAiSessionProviderCapability, supportsDirectoryAiSessionAttachmentOnlyMessages, supportsDirectoryAiSessionCreationMentions, supportsDirectoryAiSessionMessageMentions } from '@task-handoff/protocol/control-plane-directory';
 
 import { NewSessionForm } from '../../src/ai-sessions/NewSessionForm';
 import { NewWorktreeDialog } from '../../src/ai-sessions/NewWorktreeDialog';
@@ -214,14 +214,14 @@ export default function NewAiSessionRoute() {
   const currentMentions = messageMentions?.scope === mentionScope ? messageMentions.mentions : undefined;
   if (messageMentions && !currentMentions) setMessageMentions(undefined);
   const creationSupportsMentions = supportsDirectoryAiSessionCreationMentions(selectedInstance?.capabilities);
-  const mentionCapabilities = normalizeAiSessionMentionCapabilities(providerCapability);
+  const mentionCapabilities = directoryAiSessionComposerMentionCapabilities(selectedInstance?.capabilities, agent);
   const mentionSettingsReady = creationSupportsMentions && mentionSettings?.controlPlaneId === controlPlaneId ? mentionSettings : undefined;
   const mentionWorkspace = workspaceSelection?.type === 'existing-worktree'
     ? { type: 'worktree' as const, repositoryContextId: workspaceSelection.repositoryContextId, worktreeId: workspaceSelection.worktreeId }
     : workspaceState.mode === 'current-folder' ? { type: 'current' as const } : undefined;
-  const mentionContext = mentionSettingsReady && selectedFolder && mentionWorkspace && !workspaceLoading && (mentionCapabilities.files || mentionCapabilities.directories)
+  const mentionContext = mentionSettingsReady && selectedFolder && mentionWorkspace && !workspaceLoading && (mentionCapabilities.files || mentionCapabilities.directories || supportsAiSessionComposerMentionKind(mentionCapabilities, 'instance'))
     ? {
-        client: mentionSettingsReady.client, instanceId: selectedInstanceId, cwd: selectedFolder.path,
+        client: mentionSettingsReady.client, instanceId: selectedInstanceId, cwd: selectedFolder.path, directory: state,
         capabilities: { ...mentionCapabilities, skills: false, plugins: false, apps: false },
         creation: { cwdFolderId: selectedCwdFolderId, workspaceSelection: mentionWorkspace },
       }

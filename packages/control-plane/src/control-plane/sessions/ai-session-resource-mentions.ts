@@ -4,6 +4,7 @@ import {
   AI_SESSION_RESOURCE_MENTION_SUMMARY_MAX_LENGTH,
   AiSessionResourceMentionCatalogSchema,
   createAiSessionResourceMentionPath,
+  parseAiSessionInstanceMentionPath,
   parseAiSessionResourceMentionPath,
   type AiSessionReference,
   type AiSessionResourceMentionCandidate,
@@ -103,6 +104,13 @@ export function assertAiSessionReferenceTargets(input: AiSessionReferenceAvailab
     `${source.instanceId}\u0000${source.session.id}`
   )));
   for (const reference of input.references) {
+    if (reference.kind === "instance") {
+      const target = parseAiSessionInstanceMentionPath(reference.path);
+      if (!target || !input.visibleInstanceIds.has(target)) {
+        throw aiSessionReferenceError("AI_SESSION_REFERENCE_UNAVAILABLE", `Instance reference is not available: ${reference.name}`, 409);
+      }
+      continue;
+    }
     if (reference.kind !== "ai-session") continue;
     const parsed = parseAiSessionResourceMentionPath("ai-session", reference.path);
     if (!parsed) {
@@ -161,7 +169,7 @@ function aiSessionCandidate(
   );
   const phase = session.phase?.trim() || "unknown";
   const description = truncateText(
-    [instanceName, session.agent, phase !== "unknown" ? phase : ""]
+    [instanceName, session.agent]
       .filter(Boolean)
       .join(" · "),
     AI_SESSION_RESOURCE_MENTION_DESCRIPTION_MAX_LENGTH,

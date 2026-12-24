@@ -48,7 +48,7 @@ export default function HistoryDetailRoute() {
   const actionsBottom = Math.max(insets.bottom, 12);
   useEffect(() => {
     let live = true;
-    void withClient((api) => api.aiSessions.historyDetail(instanceId, historyId, undefined, true)).then((result) => { if (live) { setDetail(result); setModelSelection(result.item.modelSelection); setReasoningEffort(result.item.reasoningEffort || (result.item.agent === 'codex' ? AI_SESSION_DEFAULT_REASONING_EFFORT : undefined)); } }).catch((cause) => { if (live) setError(lifecycleGuidance(cause).message); });
+    void withClient((api) => api.aiSessions.historyDetail(instanceId, historyId, undefined, true, true, false, undefined, true)).then((result) => { if (live) { setDetail(result); setModelSelection(result.item.modelSelection); setReasoningEffort(result.item.reasoningEffort || (result.item.agent === 'codex' ? AI_SESSION_DEFAULT_REASONING_EFFORT : undefined)); } }).catch((cause) => { if (live) setError(lifecycleGuidance(cause).message); });
     return () => { live = false; };
   }, [historyId, instanceId]);
   useEffect(() => {

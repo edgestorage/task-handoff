@@ -17,6 +17,8 @@ import {
   aiSessionReferencesForMentions,
   aiSessionResourceReferenceMatchesInstance,
   createAiSessionBrowserTargetMentionPath,
+  createAiSessionInstanceMentionPath,
+  parseAiSessionInstanceMentionPath,
   createAiSessionResourceMentionPath,
   parseAiSessionBrowserTargetMentionPath,
   parseAiSessionResourceMentionPath,
@@ -193,6 +195,36 @@ test("browser target capabilities are additive and require discovery plus refere
   const candidateOnlyMentions = directoryAiSessionComposerMentionCapabilities(candidateOnly, "codex");
   assert.equal(candidateOnlyMentions.browserTabs, false);
   assert.equal(supportsAiSessionComposerMentionKind(candidateOnlyMentions, "browser-tab"), false);
+});
+
+test("v0.0.80 readers keep text and supported references when an instance is mentioned", () => {
+  const path = createAiSessionInstanceMentionPath("inst_old-id");
+  const reference = AiSessionReferenceSchema.parse({ kind: "instance", name: "box", path });
+  assert.equal(parseAiSessionInstanceMentionPath(path), "inst_old-id");
+  for (const invalid of ["instance://", "instance://a/b", "instance://a b", "instance://a?b", "session://a/b"]) {
+    assert.equal(AiSessionReferenceSchema.safeParse({ ...reference, path: invalid }).success, false);
+  }
+  const mentions = [{ start: 0, end: 5, reference: skillReference }, { start: 6, end: 10, reference }];
+  const text = "@docs @box";
+  const turn = { userMessages: [AiSessionUserMessageDetailSchema.parse({ id: "msg", text, mentions })] };
+  const legacy = projectAiSessionTurnMentions(turn, true, true, true).userMessages[0];
+  assert.equal(legacy?.text, text);
+  assert.deepEqual(legacy?.mentions, [mentions[0]]);
+  assert.deepEqual(projectAiSessionTurnMentions(turn, true, true, true, true).userMessages[0]?.mentions, mentions);
+  const queue = AiSessionQueueSchema.parse({ revision: 1, pendingCount: 1, items: [{
+    id: "queued", message: text, references: [skillReference, reference], mentions,
+    createdAt: "2026-12-03T00:00:00.000Z", updatedAt: "2026-12-03T00:00:00.000Z",
+  }] });
+  const oldItem = projectAiSessionQueueMentions(queue, true, true, true).items[0];
+  assert.deepEqual(oldItem?.references, [skillReference]);
+  assert.deepEqual(oldItem?.mentions, [mentions[0]]);
+  assert.deepEqual(projectAiSessionQueueMentions(queue, true, true, false, true), queue);
+  const capabilities = (instances?: boolean) => directoryAiSessionComposerMentionCapabilities({
+    aiSessionResourceMentions: true,
+    aiSessionProviders: [{ agent: "codex", actions: {}, timeline: {}, mentions: { references: { instances } } }],
+  }, "codex");
+  assert.equal(supportsAiSessionComposerMentionKind(capabilities(), "instance"), false);
+  assert.equal(supportsAiSessionComposerMentionKind(capabilities(true), "instance"), true);
 });
 
 test("legacy projections hide browser targets until separately enabled", () => {
