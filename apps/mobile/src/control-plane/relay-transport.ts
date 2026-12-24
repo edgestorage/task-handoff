@@ -656,7 +656,7 @@ export class RelayControlPlaneTransport implements MobileControlPlaneTransport {
       type: 'event-subscribe',
       body: {
         eventEnvelopeVersion: COMPACT_EVENT_ENVELOPE_VERSION,
-        aiSessionHierarchy: { subagents: true, nextInputSuggestion: true, resourceMentions: true, builtinProviders: [...AI_SESSION_BUILTIN_PROVIDERS] },
+        aiSessionHierarchy: { subagents: true, nextInputSuggestion: true, resourceMentions: true, instanceMentions: true, builtinProviders: [...AI_SESSION_BUILTIN_PROVIDERS] },
         topics: wildcard ? undefined : [...topics].sort(),
         ...MOBILE_RESOURCE_METRIC_SCOPE,
         ...(aiSessionTransient ? { aiSessionTransient } : {}),

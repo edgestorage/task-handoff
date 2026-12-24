@@ -121,6 +121,7 @@ test("legacy Control Plane output receives a same-revision snapshot while a capa
     nextInputSuggestion: true,
     resourceMentions: true,
     browserTargetMentions: true,
+    instanceMentions: true,
     sideChats: true,
   };
   const capableHierarchy = { ...legacyHierarchy, builtinProviders: ["openai"] };

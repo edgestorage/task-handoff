@@ -1,12 +1,14 @@
 <script setup lang="ts">
-import { AppWindow, File, Folder, Globe2, MessagesSquare, Puzzle, SquareTerminal, WandSparkles } from "@lucide/vue";
-import { computed } from "vue";
+import { AppWindow, Boxes, File, Folder, Globe2, MessagesSquare, Puzzle, SquareTerminal, WandSparkles } from "@lucide/vue";
+import { computed, inject } from "vue";
 import { useI18n } from "vue-i18n";
-import { parseAiSessionBrowserTargetMentionPath, type AiSessionReference } from "@task-handoff/protocol/ai-sessions";
+import { parseAiSessionBrowserTargetMentionPath, parseAiSessionInstanceMentionPath, type AiSessionReference } from "@task-handoff/protocol/ai-sessions";
+import { instanceMentionCandidate } from "@task-handoff/control-plane-client";
+import { aiSessionMentionInstancesKey } from "./useAiSessionMentions";
 import { Button } from "../ui/button";
 import { HoverCard, HoverCardContent, HoverCardTrigger } from "../ui/hover-card";
 import type { AiSessionMentionPreview } from "./mentions";
-import type { AiSessionMentionReferenceAction } from "./resourceMentionNavigation";
+import { instanceMentionDescription, type AiSessionMentionReferenceAction } from "./resourceMentionNavigation";
 
 const props = defineProps<{
   reference: AiSessionReference;
@@ -16,12 +18,20 @@ const props = defineProps<{
 }>();
 
 const { t } = useI18n();
+const instances = inject(aiSessionMentionInstancesKey, undefined);
+const targetInstance = computed(() => {
+  if (props.reference.kind !== "instance") return undefined;
+  const id = parseAiSessionInstanceMentionPath(props.reference.path);
+  return instances?.value.find((instance) => instance.id === id);
+});
 const resourceAction = computed(() => props.reference.kind === "terminal"
   || props.reference.kind === "ai-session"
   || props.reference.kind === "browser-tab"
   ? props.referenceAction?.(props.reference)
   : undefined);
-const unavailableLabel = computed(() => props.reference.kind === "ai-session"
+const unavailableLabel = computed(() => props.reference.kind === "instance"
+  ? t("sessions.composer.instanceUnavailable")
+  : props.reference.kind === "ai-session"
   ? t("sessions.composer.aiSessionUnavailable")
   : props.reference.kind === "browser-tab"
   ? t("sessions.composer.browserTabUnavailable")
@@ -29,7 +39,9 @@ const unavailableLabel = computed(() => props.reference.kind === "ai-session"
 const openable = computed(() => Boolean(props.openPath && props.reference.kind === "file"));
 const canGoToResource = computed(() => Boolean(resourceAction.value?.available && resourceAction.value.open));
 const actionable = computed(() => openable.value || canGoToResource.value);
-const resourceUnavailable = computed(() => Boolean(resourceAction.value && !resourceAction.value.available));
+const resourceUnavailable = computed(() => props.reference.kind === "instance"
+  ? !targetInstance.value
+  : resourceAction.value?.available === false);
 const browserTargetId = computed(() => props.reference.kind === "browser-tab"
   ? parseAiSessionBrowserTargetMentionPath(props.reference.path)?.resourceId
   : undefined);
@@ -40,6 +52,7 @@ const icons = {
   plugin: Puzzle,
   skill: WandSparkles,
   terminal: SquareTerminal,
+  instance: Boxes,
   "ai-session": MessagesSquare,
   "browser-tab": Globe2,
 };
@@ -69,6 +82,7 @@ function activate() {
       </HoverCardTrigger>
       <HoverCardContent class="ai-session-mention-tooltip" side="top" align="start" :side-offset="8" :collision-padding="8">
         <span class="ai-session-mention-tooltip__name">{{ reference.name }}</span>
+        <span v-if="targetInstance" class="ai-session-mention-tooltip__meta">{{ instanceMentionDescription(instanceMentionCandidate(targetInstance), t) }}</span>
         <span v-if="preview?.status || preview?.pageHost" class="ai-session-mention-tooltip__meta">
           <span v-if="preview?.status">{{ preview.status }}</span>
           <span v-if="preview?.pageHost">{{ preview.pageHost }}</span>

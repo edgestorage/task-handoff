@@ -2860,6 +2860,10 @@ fn fastify_query_ai_session_consumer_for(
             query.get("browserTargetMentions"),
             Some(Value::String(value)) if value == "1"
         ),
+        instance_mentions: matches!(
+            query.get("instanceMentions"),
+            Some(Value::String(value)) if value == "1"
+        ),
         side_chats: matches!(
             query.get("sideChats"),
             Some(Value::String(value)) if value == "1"
@@ -9742,6 +9746,7 @@ async fn ai_session_history_detail(
                     include_mentions,
                     include_resource_mentions,
                     include_browser_target_mentions,
+                    requests_ai_session_instance_mentions(&headers, &query),
                 );
             }
             vary_ai_session_mentions(Json(ApiEnvelope { data: detail }).into_response())
@@ -9897,6 +9902,16 @@ fn requests_ai_session_browser_target_mentions(
         || fastify_query_string(query, "browserTargetMentions") == Some("1")
 }
 
+fn requests_ai_session_instance_mentions(
+    headers: &HeaderMap,
+    query: &serde_json::Map<String, Value>,
+) -> bool {
+    headers
+        .get(controlled_instance_ai_session::AI_SESSION_INSTANCE_MENTIONS_HEADER)
+        .is_some_and(|value| value == "1")
+        || fastify_query_string(query, "instanceMentions") == Some("1")
+}
+
 fn vary_ai_session_mentions(mut response: Response) -> Response {
     response.headers_mut().append(
         axum::http::header::VARY,
@@ -9916,6 +9931,12 @@ fn vary_ai_session_mentions(mut response: Response) -> Response {
             controlled_instance_ai_session::AI_SESSION_BROWSER_TARGET_MENTIONS_HEADER,
         ),
     );
+    response.headers_mut().append(
+        axum::http::header::VARY,
+        axum::http::HeaderValue::from_static(
+            controlled_instance_ai_session::AI_SESSION_INSTANCE_MENTIONS_HEADER,
+        ),
+    );
     response
 }
 
@@ -9924,8 +9945,10 @@ fn include_ai_session_mention_kind(
     include_legacy: bool,
     include_resources: bool,
     include_browser_targets: bool,
+    include_instances: bool,
 ) -> bool {
     match kind {
+        Some("instance") => include_instances,
         Some("browser-tab") => include_browser_targets,
         Some("terminal" | "ai-session") => include_resources,
         _ => include_legacy || include_resources,
@@ -9937,8 +9960,9 @@ fn project_turn_mentions(
     include_legacy: bool,
     include_resources: bool,
     include_browser_targets: bool,
+    include_instances: bool,
 ) {
-    if include_resources && include_browser_targets {
+    if include_resources && include_browser_targets && include_instances {
         return;
     }
     project_message_mentions(
@@ -9946,6 +9970,7 @@ fn project_turn_mentions(
         include_legacy,
         include_resources,
         include_browser_targets,
+        include_instances,
     );
 }
 
@@ -9954,8 +9979,9 @@ fn project_message_mentions(
     include_legacy: bool,
     include_resources: bool,
     include_browser_targets: bool,
+    include_instances: bool,
 ) {
-    if include_resources && include_browser_targets {
+    if include_resources && include_browser_targets && include_instances {
         return;
     }
     for item in items.and_then(Value::as_array_mut).into_iter().flatten() {
@@ -9972,6 +9998,7 @@ fn project_message_mentions(
                         include_legacy,
                         include_resources,
                         include_browser_targets,
+                        include_instances,
                     )
                 });
                 mentions.is_empty()
@@ -9989,8 +10016,9 @@ fn project_queue_mentions(
     include_legacy: bool,
     include_resources: bool,
     include_browser_targets: bool,
+    include_instances: bool,
 ) {
-    if include_resources && include_browser_targets {
+    if include_resources && include_browser_targets && include_instances {
         return;
     }
     let Some(items) = queue
@@ -10011,6 +10039,7 @@ fn project_queue_mentions(
                     true,
                     include_resources,
                     include_browser_targets,
+                    include_instances,
                 )
             });
         }
@@ -10019,6 +10048,7 @@ fn project_queue_mentions(
             include_legacy,
             include_resources,
             include_browser_targets,
+            include_instances,
         );
     }
 }
@@ -10028,8 +10058,9 @@ fn project_message_mentions_value(
     include_legacy: bool,
     include_resources: bool,
     include_browser_targets: bool,
+    include_instances: bool,
 ) {
-    if include_resources && include_browser_targets {
+    if include_resources && include_browser_targets && include_instances {
         return;
     }
     let remove_mentions =
@@ -10042,6 +10073,7 @@ fn project_message_mentions_value(
                     include_legacy,
                     include_resources,
                     include_browser_targets,
+                    include_instances,
                 )
             });
             mentions.is_empty()
@@ -10141,6 +10173,7 @@ async fn ai_session_detail(
         false,
         requests_ai_session_resource_mentions(&headers, &query),
         requests_ai_session_browser_target_mentions(&headers, &query),
+        requests_ai_session_instance_mentions(&headers, &query),
     );
     if let Value::Object(fields) = source {
         detail.extend(fields);
@@ -14279,7 +14312,7 @@ async fn ai_session_turns(
         })
         .map(|(_, turn)| {
             let mut turn = turn.clone();
-            project_turn_mentions(&mut turn, false, false, false);
+            project_turn_mentions(&mut turn, false, false, false, false);
             turn
         })
         .collect::<Vec<_>>();
@@ -14375,6 +14408,7 @@ async fn ai_session_turn(
         include_mentions,
         include_resource_mentions,
         include_browser_target_mentions,
+        requests_ai_session_instance_mentions(&headers, &query),
     );
     vary_ai_session_mentions(
         Json(ApiEnvelope {
@@ -14729,6 +14763,7 @@ async fn ai_session_queue(
                 requests_ai_session_mentions(&headers),
                 requests_ai_session_resource_mentions(&headers, &query),
                 requests_ai_session_browser_target_mentions(&headers, &query),
+                requests_ai_session_instance_mentions(&headers, &query),
             );
             vary_ai_session_mentions(Json(ApiEnvelope { data }).into_response())
         }
@@ -16395,7 +16430,7 @@ async fn story_ai_session_read(State(state): State<AppState>, Path(id): Path<Str
         Err(response) => return response,
     };
     let mut detail = session.detail();
-    project_queue_mentions(detail.get_mut("queue"), false, false, false);
+    project_queue_mentions(detail.get_mut("queue"), false, false, false, false);
     if let Some(detail) = detail.as_object_mut() {
         detail.insert("id".to_string(), Value::String(session.id.clone()));
         if let Some(selection) = session.model_selection.clone() {
@@ -16469,7 +16504,7 @@ async fn story_ai_session_turn_read(
     };
     let revision = controlled_instance_ai_session::ai_session_turn_body_revision(&turn);
     let mut turn = controlled_instance_ai_session::sanitize_ai_session_protocol_value(&turn);
-    project_turn_mentions(&mut turn, false, false, false);
+    project_turn_mentions(&mut turn, false, false, false, false);
     Json(ApiEnvelope {
         data: json!({
             "body": { "sessionId": session.id, "revision": revision, "turn": turn },
@@ -17027,6 +17062,11 @@ fn parse_subscription(message: &str) -> Option<ClientSubscription> {
                 Some(_) => return None,
             },
             browser_target_mentions: match hierarchy.get("browserTargetMentions") {
+                None => false,
+                Some(Value::Bool(enabled)) => *enabled,
+                Some(_) => return None,
+            },
+            instance_mentions: match hierarchy.get("instanceMentions") {
                 None => false,
                 Some(Value::Bool(enabled)) => *enabled,
                 Some(_) => return None,
@@ -24484,6 +24524,7 @@ mod tests {
                 next_input_suggestion: false,
                 resource_mentions: false,
                 browser_target_mentions: false,
+                instance_mentions: false,
                 side_chats: false,
                 builtin_providers: Default::default(),
             },

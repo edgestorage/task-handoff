@@ -146,6 +146,8 @@ type ResourceMentionNavigation = {
   instanceId?: string;
   onOpenTerminal?(sessionId: string): void | Promise<void>;
   onOpenAiSession?(instanceId: string, sessionId: string): void | Promise<void>;
+  onOpenInstance?(instanceId: string): void;
+  instances?: readonly { id: string }[];
 };
 
 const ResourceMentionNavigationContext = createContext<ResourceMentionNavigation>({});
@@ -189,6 +191,8 @@ export function SessionDetail({
   aiSessions,
   onOpenTerminal,
   onOpenAiSession,
+  onOpenInstance,
+  instances,
   onOpenRemoteDesktopPreview,
   onOpenRemoteDesktopDetail,
   onChangeRemoteDesktopSource,
@@ -237,6 +241,8 @@ export function SessionDetail({
   aiSessions?: readonly Record<string, unknown>[];
   onOpenTerminal?(sessionId: string): void | Promise<void>;
   onOpenAiSession?(instanceId: string, sessionId: string): void | Promise<void>;
+  onOpenInstance?(instanceId: string): void;
+  instances?: readonly { id: string }[];
   onOpenRemoteDesktopPreview?(): void;
   onOpenRemoteDesktopDetail?(): void;
   onChangeRemoteDesktopSource?(): void;
@@ -254,7 +260,9 @@ export function SessionDetail({
     instanceId,
     onOpenTerminal,
     onOpenAiSession,
-  }), [aiSessions, appSessions, instanceId, onOpenAiSession, onOpenTerminal]);
+    onOpenInstance,
+    instances,
+  }), [aiSessions, appSessions, instanceId, onOpenAiSession, onOpenTerminal, onOpenInstance, instances]);
   const previewPresentation = useSessionPreviewPresentation();
   const canExpandRemoteDesktopInline = previewPresentation === 'expanded' && Boolean(renderRemoteDesktopInlinePreview);
   const remoteDesktopExpansionKey = `${previewPresentation}:${session?.id || ''}`;
@@ -1084,6 +1092,8 @@ function UserMessageSegment({
           instanceId={resourceMentionNavigation.instanceId}
           mentions={message.mentions}
           onOpenAiSession={resourceMentionNavigation.onOpenAiSession}
+          onOpenInstance={resourceMentionNavigation.onOpenInstance}
+          instances={resourceMentionNavigation.instances}
           onOpenBuiltinBrowser={onOpenBuiltinBrowser}
           onOpenFile={onOpenFile}
           onOpenTerminal={resourceMentionNavigation.onOpenTerminal}

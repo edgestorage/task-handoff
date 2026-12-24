@@ -103,7 +103,7 @@ test("structured mention groups are capability-driven and creation uses the sess
   assert.match(composer, /\{ kind: "ai-session", labelKey: "sessions\.composer\.aiSessions" \}/);
   assert.match(composer, /candidates: mentions\.candidates\.value\.filter\(\(candidate\) => candidate\.kind === group\.kind\)/);
   assert.match(mentionLoader, /mergeMentionCandidates<ComposerMentionCandidate>\([\s\S]*supportsAiSessionComposerMentionKind/);
-  assert.match(mentionLoader, /serverFilteredSourceIndexes: \[2, 3\]/);
+  assert.match(mentionLoader, /serverFilteredSourceIndexes: \[2, 3, 4\]/);
   assert.match(mentionLoader, /skills: false,[\s\S]*plugins: false,[\s\S]*apps: false,/);
   assert.match(mentionLoader, /searchAiSessionMentionCandidates\(current\.instances, current\.instanceId, query\.value\)/);
   assert.doesNotMatch(mentionLoader, /current\.provider\s*[!=]==?\s*["']codex["']/);

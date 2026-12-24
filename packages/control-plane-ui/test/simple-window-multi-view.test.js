@@ -209,7 +209,7 @@ test("Story keeps the fullscreen control available and hides the sidebar toggle 
   const fullscreenToggle = workbench.indexOf("story-resource-fullscreen-toggle");
   const sidebarToggle = workbench.indexOf("story-resource-toggle", fullscreenToggle + 1);
   assert.ok(fullscreenToggle >= 0 && sidebarToggle > fullscreenToggle);
-  assert.match(workbench, /<template #actions>\s*<template v-if="storyResourceTargetAiSessionId">[\s\S]*?story-resource-fullscreen-toggle[\s\S]*?@click="storyResourceSidebar\.toggleFullscreen"/);
+  assert.match(workbench, /<template #actions>\s*<div id="workbench-floating-panel-actions" class="contents" \/>\s*<template v-if="storyResourceTargetAiSessionId">[\s\S]*?story-resource-fullscreen-toggle[\s\S]*?@click="storyResourceSidebar\.toggleFullscreen"/);
   assert.match(workbench, /:aria-label="t\(storyResourceFullscreen \? 'stories\.resources\.restore' : 'stories\.resources\.fullscreen'\)"/);
   const fullscreenButton = workbench.slice(
     workbench.lastIndexOf("<Button", fullscreenToggle),
@@ -248,7 +248,6 @@ test("Story fullscreen resources reuse the AI board floating dock except side ch
   assert.match(board, /watch\(\[\(\) => props\.dockOnly, dockSessionKey, allCards\], \(\[dockOnly, key\]\) => \{[\s\S]*?selectedCardKey\.value = key;[\s\S]*?if \(detailMode\.value !== "minimized"\) detailMode\.value = "composer";/);
   assert.match(board, /function closeBoardOverlays\(event: MouseEvent\) \{\s*if \(props\.dockOnly\) return;/);
   assert.match(board, /\.ai-board-view\.dock-only \{[\s\S]*?position: absolute;[\s\S]*?pointer-events: none;[\s\S]*?\.ai-board-view\.dock-only :deep\(\.ai-board-floating-dock\) \{\s*pointer-events: auto;/);
-  assert.match(workbench, /<template #context>[\s\S]*?id="story-fullscreen-tools"[\s\S]*?<template #actions>[\s\S]*?<Teleport defer to="#story-fullscreen-tools" :disabled="!storyResourceFullscreen">\s*<div id="workbench-floating-panel-actions" class="contents" \/>/);
 });
 
 test("Home without an instance context shows the existing selection empty state", () => {

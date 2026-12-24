@@ -1301,6 +1301,7 @@ mod tests {
                     browser_target_mentions: entry["browserTargetMentions"]
                         .as_bool()
                         .unwrap_or(false),
+                    instance_mentions: entry["instanceMentions"].as_bool().unwrap_or(false),
                     side_chats: false,
                     builtin_providers: Default::default(),
                 },

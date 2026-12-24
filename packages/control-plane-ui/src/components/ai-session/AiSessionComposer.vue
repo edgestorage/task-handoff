@@ -2,6 +2,10 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, provide, ref, watch } from "vue";
 import { createReusableTemplate } from "@vueuse/core";
 import { useI18n } from "vue-i18n";
+import { Boxes } from "@lucide/vue";
+import { aiSessionMentionDescription } from "@task-handoff/control-plane-client";
+import { aiSessionStatusKeys, translateStatus } from "../../i18n/status.ts";
+import { instanceMentionDescription } from "./resourceMentionNavigation";
 import { supportsAiSessionMentionReferenceKind } from "@task-handoff/protocol/ai-session-provider-capabilities";
 import { formatBytes, formatNumber } from "../../i18n/presentation";
 import type { SupportedLocale } from "../../i18n/locale";
@@ -350,6 +354,7 @@ const mentionGroups = [
   { kind: "directory", labelKey: "sessions.composer.directories", diagnosticCategory: "files" },
   { kind: "app", labelKey: "sessions.composer.apps", diagnosticCategory: "apps" },
   { kind: "terminal", labelKey: "sessions.composer.terminal" },
+  { kind: "instance", labelKey: "sessions.composer.instances" },
   { kind: "ai-session", labelKey: "sessions.composer.aiSessions" },
   { kind: "browser-tab", labelKey: "sessions.composer.browserTabs" },
 ] as const;
@@ -1249,6 +1254,7 @@ function mentionIcon(candidate: ComposerMentionCandidate) {
   if (candidate.kind === "directory") return Folder;
   if (candidate.kind === "app") return AppWindow;
   if (candidate.kind === "terminal") return SquareTerminal;
+  if (candidate.kind === "instance") return Boxes;
   if (candidate.kind === "ai-session") return MessagesSquare;
   if (candidate.kind === "browser-tab") return Globe2;
   return Box;
@@ -1259,7 +1265,9 @@ function mentionIconUrl(candidate: ComposerMentionCandidate) {
 }
 
 function mentionCandidatePreview(candidate: ComposerMentionCandidate) {
-  if (candidate.kind === "terminal" || candidate.kind === "ai-session") {
+  if (candidate.kind === "instance") return instanceMentionDescription(candidate, t);
+  if (candidate.kind === "ai-session") return aiSessionMentionDescription(candidate, translateStatus(aiSessionStatusKeys, candidate.status, t));
+  if (candidate.kind === "terminal") {
     return [candidate.status, candidate.cwd].filter(Boolean).join(" · ");
   }
   if (candidate.kind === "browser-tab") {
@@ -2764,6 +2772,10 @@ watch(() => props.busy, (busy) => {
 
 :global(.ai-session-mention-popover__copy strong) {
   flex: 0 0 auto;
+  max-width: 55%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   font-size: 12px;
   font-weight: 500;
   line-height: 18px;

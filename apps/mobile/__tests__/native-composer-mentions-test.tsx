@@ -40,7 +40,7 @@ const terminal = {
 const aiSession = {
   kind: 'ai-session' as const,
   name: 'Planner',
-  description: 'waiting',
+  description: 'Builder · codex',
   path: 'session://ins_0000000000001/ses_0000000000001',
   status: 'waiting' as const,
   cwd: '/workspace',
@@ -164,6 +164,21 @@ test('stale catalog and file results cannot cross into a different workspace', a
   expect(creationMentionFiles).toHaveBeenCalledWith('i', { query: '', workspaceSelection: { type: 'worktree', repositoryContextId: 'repo', worktreeId: 'tree' } }, expect.anything());
 });
 
+test('instance mentions use directory nodes for discovery without fetching a session catalog', async () => {
+  const { client, resourceMentionCatalog } = fixture();
+  const context: ComposerMentionContext = {
+    client, instanceId: 'i', cwd: '/workspace', creation: {},
+    capabilities: normalizeAiSessionMentionCapabilities({ agent: 'codex', actions: {}, timeline: {}, mentions: { references: { instances: true } } }),
+    directory: {
+      nodes: [{ id: 'node_1', name: 'Build host' }],
+      instances: [{ id: 'inst_2', nodeId: 'node_1', name: 'Linux', status: 'stopped', connectionStatus: 'offline' }],
+    },
+  };
+  const hook = await renderHook(() => useComposerMentions(context, 'build'));
+  expect(hook.result.current.candidates).toMatchObject([{ kind: 'instance', name: 'Linux', path: 'instance://inst_2' }]);
+  expect(resourceMentionCatalog).not.toHaveBeenCalled();
+});
+
 test('resource candidates merge behind composer capabilities with stable ordering', async () => {
   const { client, resourceMentionCatalog } = fixture();
   const context: ComposerMentionContext = { client, instanceId: 'i', sessionId: 's', cwd: '/workspace', capabilities: resourceCapabilities };
@@ -235,8 +250,8 @@ test('native AI Session selection preserves its canonical reference and surround
   const snapshot = { generation: 0, revision: 1, text: 'prefix @pl suffix', start: 10, end: 10, mentions: [], composing: false };
   await fireEvent(screen.getByTestId('native'), 'snapshot', { nativeEvent: snapshot });
   await waitFor(() => expect(resourceMentionCatalog).toHaveBeenCalledWith('i', 's', 'pl', expect.anything()));
-  await waitFor(() => expect(screen.getByRole('button', { name: `Planner, ${aiSession.path}` })).toBeTruthy());
-  await fireEvent.press(screen.getByRole('button', { name: `Planner, ${aiSession.path}` }));
+  const option = await screen.findByRole('button', { name: 'Planner, Builder · codex · Waiting · /workspace' });
+  await fireEvent.press(option);
 
   const [revision, start, end, replacement] = mockReplace.mock.lastCall!;
   expect([revision, start, end]).toEqual([1, 7, 10]);

@@ -433,6 +433,8 @@ export function AiSessionDetailScreen({
       : { headerRight: embeddedHeaderRight, title });
   }, [embeddedHeader, embeddedHeaderRight, embeddedHeaderRightItems, fullScreenGestureEnabled, headerMenuKey, navigation, title]);
   const workspace = <SessionWorkspace
+    directory={directories.controlPlaneId === controlPlaneId ? directories.state : undefined}
+    onOpenInstance={(targetId) => router.push({ pathname: '/instances/[instanceId]', params: { instanceId: targetId } })}
     actions={actions}
     focused={screenFocused}
     aiSessions={aiSessionsSnapshot?.instances.find((entry) => entry.instanceId === instanceId)?.aiSessions.sessions ?? []}

@@ -453,7 +453,10 @@ fn normalize_reference(value: &Value) -> Option<Value> {
             !id.is_empty() && !id.contains('/') && !id.chars().any(char::is_whitespace)
         }),
         "file" | "directory" => crate::is_workspace_reference_path(&path),
-        "terminal" | "ai-session" => {
+        "instance" => {
+            controlled_instance_protocol::parse_ai_session_instance_mention_path(&path).is_some()
+        }
+        "terminal" | "ai-session" | "browser-tab" => {
             controlled_instance_protocol::parse_ai_session_resource_mention_path(kind, &path)
                 .is_some()
         }

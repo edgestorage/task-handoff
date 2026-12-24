@@ -1,7 +1,9 @@
 use crate::agent_subscription::AgentSubscriptionAdapter;
 use crate::codex_app_server::CodexSubAgentTracker;
 use crate::references::resolve_references;
-use crate::resource_mentions::build_resource_dispatch_context_with_browser;
+use crate::resource_mentions::{
+    build_resource_dispatch_context_with_browser, is_resource_reference,
+};
 use crate::{
     AiSession, AiSessionAttachmentDraftStreams, AiSessionConversationAttachmentStore,
     AiSessionMessageAttachmentInput, AiSessionRuntime, AiSessionStoreError,
@@ -1435,12 +1437,7 @@ impl AiSessionController {
         current_session_id: &str,
         references: &[AiSessionReference],
     ) -> Result<PreparedProviderDispatch, ProviderError> {
-        if !references.iter().any(|reference| {
-            matches!(
-                reference.kind.as_str(),
-                "terminal" | "ai-session" | "browser-tab"
-            )
-        }) {
+        if !references.iter().any(is_resource_reference) {
             return Ok(PreparedProviderDispatch {
                 references: references.to_vec(),
                 context: None,
@@ -1458,23 +1455,25 @@ impl AiSessionController {
                     409,
                 )
             })?;
+        let needs = |kind: &str| references.iter().any(|reference| reference.kind == kind);
         let context = build_resource_dispatch_context_with_browser(
             &source.instance_id,
             current_session_id,
-            &(source.app_sessions)(),
-            &(source.ai_sessions)(),
-            &(source.browser_pages)(),
+            &needs("terminal")
+                .then(|| (source.app_sessions)())
+                .unwrap_or_default(),
+            &needs("ai-session")
+                .then(|| (source.ai_sessions)())
+                .unwrap_or_default(),
+            &needs("browser-tab")
+                .then(|| (source.browser_pages)())
+                .unwrap_or_default(),
             references,
         )?;
         Ok(PreparedProviderDispatch {
             references: references
                 .iter()
-                .filter(|reference| {
-                    !matches!(
-                        reference.kind.as_str(),
-                        "terminal" | "ai-session" | "browser-tab"
-                    )
-                })
+                .filter(|reference| !is_resource_reference(reference))
                 .cloned()
                 .collect(),
             context,

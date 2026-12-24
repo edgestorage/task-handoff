@@ -656,14 +656,15 @@ export class AiSessionController {
 
   private prepareProviderDispatch(session: AiSessionStatus, input: AiSessionSendInput): AiSessionSendInput {
     const references = input.references || [];
-    const hasResourceReferences = references.some((reference) => isAiSessionResourceMentionKind(reference.kind));
+    const resourceKinds = new Set(references.map(({ kind }) => kind).filter(isAiSessionResourceMentionKind));
+    const hasResourceReferences = resourceKinds.size > 0;
     const resourceContext = hasResourceReferences
       ? buildResourceDispatchContext({
         instanceId: this.options.instanceId || "",
         currentSessionId: session.id,
-        appSessions: this.options.appSessions?.() || [],
-        aiSessions: this.registry.list(),
-        browserPages: this.options.browserPages?.() || [],
+        appSessions: resourceKinds.has("terminal") ? this.options.appSessions?.() ?? [] : [],
+        aiSessions: resourceKinds.has("ai-session") ? this.registry.list() : [],
+        browserPages: resourceKinds.has("browser-tab") ? this.options.browserPages?.() ?? [] : [],
         references,
       })
       : undefined;

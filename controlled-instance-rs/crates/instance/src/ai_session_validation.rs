@@ -1248,7 +1248,7 @@ fn reference(value: &Value, path: &[String], issues: &mut Vec<Issue>) -> Option<
     let kind = object.get("kind").and_then(Value::as_str);
     let Some(
         kind @ ("skill" | "app" | "plugin" | "file" | "directory" | "terminal" | "ai-session"
-        | "browser-tab"),
+        | "browser-tab" | "instance"),
     ) = kind
     else {
         issues.push(Issue::new(
@@ -1300,6 +1300,18 @@ fn reference(value: &Value, path: &[String], issues: &mut Vec<Issue>) -> Option<
                 issues.push(Issue::new(
                     append_path(path, "path"),
                     "File and directory paths must be relative to the session cwd.",
+                ));
+            }
+            valid
+        }
+        "instance" => {
+            let valid =
+                controlled_instance_protocol::parse_ai_session_instance_mention_path(&path_value)
+                    .is_some();
+            if !valid {
+                issues.push(Issue::new(
+                    append_path(path, "path"),
+                    "Instance paths must use instance://<instanceId>.",
                 ));
             }
             valid

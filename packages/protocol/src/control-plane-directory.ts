@@ -239,6 +239,7 @@ export function directoryAiSessionComposerMentionCapabilities(
     browserTabs,
     references: {
       ...provider.references,
+      instances: resourceMentions && provider.references.instances === true,
       terminal,
       aiSessions,
       browserTabs,

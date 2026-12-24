@@ -7,6 +7,15 @@ import {
 
 const INSTANCE_ID = "ins_0000000000001";
 
+test("instance references provide only canonical target metadata once", () => {
+  const reference = { kind: "instance" as const, name: "Test box", path: "instance://ins_other" };
+  const context = buildResourceDispatchContext({
+    instanceId: INSTANCE_ID, currentSessionId: "current", appSessions: [], aiSessions: [], references: [reference, reference],
+  });
+  assert.equal(context?.match(/Instance: Test box/g)?.length, 1);
+  assert.ok(context?.includes("- instanceId: ins_other\n- reference: instance://ins_other\n- inspect: thctl instance show <instanceId> --json"));
+});
+
 function page(tabRef: string, patch: Record<string, unknown> = {}) {
   return {
     sourceRef: "source_1",

@@ -3,6 +3,7 @@ import {
   AI_SESSION_SENDER_CONTROL_PLANE_HEADER,
   AI_SESSION_RESOURCE_MENTIONS_HEADER,
   AI_SESSION_BROWSER_TARGET_MENTIONS_HEADER,
+  AI_SESSION_INSTANCE_MENTIONS_HEADER,
   type AiSessionMentionSpan,
   AI_SESSION_MAX_MESSAGE_ATTACHMENT_BYTES,
   isAiSessionModelSelectionAllowedForAgent,
@@ -235,13 +236,13 @@ export class AiSessionActionService {
     return parseResponse(AiSessionHistoryListSchema, await this.get(instanceId, `/ai-sessions/history?${query}`));
   }
 
-  async historyDetail(instanceId: string, aiSessionId: string, mentions = false, resourceMentions = false, browserTargetMentions = false): Promise<AiSessionHistoryDetail> {
-    return parseResponse(AiSessionHistoryDetailSchema, await this.get(instanceId, `/ai-sessions/history/${encodeURIComponent(aiSessionId)}?hierarchy=subagents&builtinProviders=openai`, mentions, resourceMentions, browserTargetMentions));
+  async historyDetail(instanceId: string, aiSessionId: string, mentions = false, resourceMentions = false, browserTargetMentions = false, instanceMentions = false): Promise<AiSessionHistoryDetail> {
+    return parseResponse(AiSessionHistoryDetailSchema, await this.get(instanceId, `/ai-sessions/history/${encodeURIComponent(aiSessionId)}?hierarchy=subagents&builtinProviders=openai`, mentions, resourceMentions, browserTargetMentions, instanceMentions));
   }
 
-  async detail(instanceId: string, aiSessionId: string, revision?: string, resourceMentions = false, browserTargetMentions = false) {
+  async detail(instanceId: string, aiSessionId: string, revision?: string, resourceMentions = false, browserTargetMentions = false, instanceMentions = false) {
     const query = revision ? `?revision=${encodeURIComponent(revision)}` : "";
-    const response = await this.get(instanceId, `/ai-sessions/${encodeURIComponent(aiSessionId)}${query}`, false, resourceMentions, browserTargetMentions);
+    const response = await this.get(instanceId, `/ai-sessions/${encodeURIComponent(aiSessionId)}${query}`, false, resourceMentions, browserTargetMentions, instanceMentions);
     const current = AiSessionDetailReadSchema.safeParse(response);
     if (current.success) return current.data;
     // Compatibility for v0.0.23: project the legacy full status into the new
@@ -282,10 +283,10 @@ export class AiSessionActionService {
     }
   }
 
-  async turnBody(instanceId: string, aiSessionId: string, turnId: string, revision?: string, mentions = false, resourceMentions = false, browserTargetMentions = false) {
+  async turnBody(instanceId: string, aiSessionId: string, turnId: string, revision?: string, mentions = false, resourceMentions = false, browserTargetMentions = false, instanceMentions = false) {
     const query = revision ? `?revision=${encodeURIComponent(revision)}` : "";
     try {
-      return parseResponse(AiSessionTurnBodyReadSchema, await this.get(instanceId, `${sessionRoute(aiSessionId, "turns")}/${encodeURIComponent(turnId)}${query}`, mentions, resourceMentions, browserTargetMentions));
+      return parseResponse(AiSessionTurnBodyReadSchema, await this.get(instanceId, `${sessionRoute(aiSessionId, "turns")}/${encodeURIComponent(turnId)}${query}`, mentions, resourceMentions, browserTargetMentions, instanceMentions));
     } catch (error) {
       if (!splitAiSessionReadUnavailable(error)) throw error;
       const legacy = await this.legacyStatus(instanceId, aiSessionId);
@@ -766,8 +767,8 @@ export class AiSessionActionService {
     }));
   }
 
-  async queue(instanceId: string, sessionId: string, resourceMentions = false, browserTargetMentions = false) {
-    return parseResponse(AiSessionQueueSchema, await this.get(instanceId, sessionRoute(sessionId, "queue"), false, resourceMentions, browserTargetMentions));
+  async queue(instanceId: string, sessionId: string, resourceMentions = false, browserTargetMentions = false, instanceMentions = false) {
+    return parseResponse(AiSessionQueueSchema, await this.get(instanceId, sessionRoute(sessionId, "queue"), false, resourceMentions, browserTargetMentions, instanceMentions));
   }
 
   async steerQueuedMessage(instanceId: string, sessionId: string, queueId: string) {
@@ -839,11 +840,12 @@ export class AiSessionActionService {
     }
   }
 
-  private async get(instanceId: string, route: string, mentions = false, resourceMentions = false, browserTargetMentions = false) {
+  private async get(instanceId: string, route: string, mentions = false, resourceMentions = false, browserTargetMentions = false, instanceMentions = false) {
     const headers = {
       ...(mentions ? { [AI_SESSION_MENTIONS_HEADER]: "1" } : {}),
       ...(resourceMentions ? { [AI_SESSION_RESOURCE_MENTIONS_HEADER]: "1" } : {}),
       ...(browserTargetMentions ? { [AI_SESSION_BROWSER_TARGET_MENTIONS_HEADER]: "1" } : {}),
+      ...(instanceMentions ? { [AI_SESSION_INSTANCE_MENTIONS_HEADER]: "1" } : {}),
     };
     return this.options.request(await this.options.requireInstance(instanceId), route, Object.keys(headers).length ? { headers } : undefined);
   }

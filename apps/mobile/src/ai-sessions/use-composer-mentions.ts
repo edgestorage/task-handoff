@@ -1,11 +1,27 @@
 import { useEffect, useState } from 'react';
-import { mergeMentionCandidates, type ComposerMentionCandidate, type ControlPlaneClient } from '@task-handoff/control-plane-client';
+import { mergeMentionCandidates, searchInstanceMentionCandidates, type ComposerMentionCandidate, type ControlPlaneClient, type InstanceMentionSource } from '@task-handoff/control-plane-client';
 import { supportsAiSessionComposerMentionKind, type AiSessionMentionCapabilities } from '@task-handoff/protocol/ai-session-provider-capabilities';
 import type { AiSessionMentionCandidate, AiSessionMentionDiagnostic, AiSessionResourceMentionCandidate } from '@task-handoff/protocol/ai-sessions';
 
 type CreationSearchInput = Parameters<ControlPlaneClient['aiSessions']['creationMentionFiles']>[1];
 
-type MentionContextBase = { client: ControlPlaneClient; instanceId: string; cwd: string; capabilities: AiSessionMentionCapabilities };
+type MentionContextBase = {
+  client: ControlPlaneClient;
+  instanceId: string;
+  cwd: string;
+  capabilities: AiSessionMentionCapabilities;
+  directory?: {
+    nodes: readonly { id: string; name: string }[];
+    instances: readonly InstanceMentionSource[];
+  };
+};
+
+function instanceCandidates(context: ComposerMentionContext, query: string) {
+  if (!context.directory || !supportsAiSessionComposerMentionKind(context.capabilities, 'instance')) return [];
+  const nodes = new Map(context.directory.nodes.map((node) => [node.id, node]));
+  const instances: InstanceMentionSource[] = context.directory.instances.map((instance) => ({ ...instance, node: nodes.get(instance.nodeId) }));
+  return searchInstanceMentionCandidates(instances, context.instanceId, query);
+}
 export type ComposerMentionContext = MentionContextBase & (
   { sessionId: string; creation?: never } | { sessionId?: never; creation: Omit<CreationSearchInput, 'query'> }
 );
@@ -75,10 +91,11 @@ export function useComposerMentions(context: ComposerMentionContext | undefined,
   const activeResources = resourcesEnabled && resources?.key === resourceKey && resources.client === client ? resources : undefined;
   const candidates = capabilities
     ? mergeMentionCandidates<ComposerMentionCandidate>(
-        [activeCatalog?.candidates ?? [], activeFiles?.candidates ?? [], activeResources?.candidates ?? []],
+        [activeCatalog?.candidates ?? [], activeFiles?.candidates ?? [], activeResources?.candidates ?? [],
+          context && query !== undefined ? instanceCandidates(context, query) : []],
         query ?? '',
         (kind) => supportsAiSessionComposerMentionKind(capabilities, kind),
-      { serverFilteredSourceIndexes: [2] },
+        { serverFilteredSourceIndexes: [2, 3] },
       )
     : [];
   return {

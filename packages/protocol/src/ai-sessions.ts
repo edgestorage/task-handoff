@@ -15,6 +15,8 @@ export const AI_SESSION_RESOURCE_MENTIONS_HEADER = "x-task-handoff-ai-session-re
 export const AI_SESSION_RESOURCE_MENTIONS_QUERY_PARAM = "resourceMentions";
 export const AI_SESSION_BROWSER_TARGET_MENTIONS_HEADER = "x-task-handoff-ai-session-browser-target-mentions";
 export const AI_SESSION_BROWSER_TARGET_MENTIONS_QUERY_PARAM = "browserTargetMentions";
+// Compatibility for v0.0.80: resource-aware clients still reject instance references.
+export const AI_SESSION_INSTANCE_MENTIONS_HEADER = "x-task-handoff-ai-session-instance-mentions";
 export const AI_SESSION_RESOURCE_MENTION_MAX_CANDIDATES = 100;
 export const AI_SESSION_BROWSER_TARGET_MENTION_MAX_CANDIDATES = 100;
 export const AI_SESSION_BROWSER_TARGET_MENTION_DESCRIPTION_MAX_LENGTH = 1000;
@@ -525,11 +527,11 @@ export const AiSessionRenameResultSchema = z.object({
 export const AiSessionLegacyReferenceKindSchema = z.enum(["skill", "app", "plugin", "file", "directory"]);
 export const AiSessionResourceMentionKindSchema = z.enum(["terminal", "ai-session"]);
 export const AiSessionBrowserTargetMentionKindSchema = z.literal("browser-tab");
-export const AiSessionReferenceKindSchema = z.enum(["skill", "app", "plugin", "file", "directory", "terminal", "ai-session", "browser-tab"]);
+export const AiSessionReferenceKindSchema = z.enum(["skill", "app", "plugin", "file", "directory", "terminal", "instance", "ai-session", "browser-tab"]);
 
 export type AiSessionResourceMentionKind = z.infer<typeof AiSessionResourceMentionKindSchema>;
 export type AiSessionBrowserTargetMentionKind = z.infer<typeof AiSessionBrowserTargetMentionKindSchema>;
-export type AiSessionResourceReferenceKind = AiSessionResourceMentionKind | AiSessionBrowserTargetMentionKind;
+export type AiSessionResourceReferenceKind = AiSessionResourceMentionKind | AiSessionBrowserTargetMentionKind | "instance";
 
 const AI_SESSION_RESOURCE_MENTION_SCHEMES: Record<AiSessionResourceMentionKind, string> = {
   terminal: "terminal",
@@ -540,6 +542,17 @@ function isAiSessionResourceId(value: string) {
   return value.length > 0
     && Array.from(value).length <= 240
     && !/[\s/\\?#\0]/u.test(value);
+}
+
+export function parseAiSessionInstanceMentionPath(value: string) {
+  const instanceId = value.startsWith("instance://") ? value.slice("instance://".length) : "";
+  return isAiSessionResourceId(instanceId) && Array.from(instanceId).length <= 160 ? instanceId : undefined;
+}
+
+export function createAiSessionInstanceMentionPath(instanceId: string) {
+  const path = `instance://${instanceId}`;
+  if (!parseAiSessionInstanceMentionPath(path)) throw new Error("Invalid instance reference ID.");
+  return path;
 }
 
 export function parseAiSessionResourceMentionPath(
@@ -586,6 +599,7 @@ export function aiSessionResourceReferenceMatchesInstance(
   reference: Pick<AiSessionReference, "kind" | "path">,
   instanceId: string,
 ) {
+  if (reference.kind === "instance") return parseAiSessionInstanceMentionPath(reference.path) === instanceId;
   if (reference.kind === "browser-tab") {
     return parseAiSessionBrowserTargetMentionPath(reference.path)?.instanceId === instanceId;
   }
@@ -594,7 +608,7 @@ export function aiSessionResourceReferenceMatchesInstance(
 }
 
 export function isAiSessionResourceMentionKind(kind: string): kind is AiSessionResourceReferenceKind {
-  return kind === "terminal" || kind === "ai-session" || kind === "browser-tab";
+  return kind === "terminal" || kind === "ai-session" || kind === "browser-tab" || kind === "instance";
 }
 
 export function isAiSessionBrowserTargetMentionKind(kind: string): kind is "browser-tab" {
@@ -666,6 +680,10 @@ export const AiSessionReferenceSchema = z.discriminatedUnion("kind", [
       (value) => isAiSessionResourceMentionPath("terminal", value),
       "Terminal paths must use terminal://<instanceId>/<appSessionId>.",
     ),
+  }),
+  AiSessionReferenceBaseSchema.extend({
+    kind: z.literal("instance"),
+    path: NonEmptyTrimmedTextSchema.refine(parseAiSessionInstanceMentionPath, "Instance paths must use instance://<instanceId>."),
   }),
   AiSessionReferenceBaseSchema.extend({
     kind: z.literal("ai-session"),
@@ -796,9 +814,10 @@ export function projectAiSessionTurnMentions<Turn extends { userMessages?: AiSes
   includeLegacyMentions: boolean,
   includeResourceMentions = false,
   includeBrowserTargetMentions = false,
+  includeInstanceMentions = false,
 ): Turn {
   if (!turn.userMessages?.some((message) => message.mentions)) return turn;
-  if (includeResourceMentions && includeBrowserTargetMentions) return turn;
+  if (includeResourceMentions && includeBrowserTargetMentions && includeInstanceMentions) return turn;
   let changed = false;
   const userMessages = turn.userMessages.map((message) => {
     if (!message.mentions) return message;
@@ -807,6 +826,7 @@ export function projectAiSessionTurnMentions<Turn extends { userMessages?: AiSes
       includeLegacyMentions,
       includeResourceMentions,
       includeBrowserTargetMentions,
+      includeInstanceMentions,
     ));
     if (mentions.length) {
       if (mentions.length === message.mentions.length) return message;
@@ -825,7 +845,9 @@ function includeMentionKind(
   includeLegacyMentions: boolean,
   includeResourceMentions: boolean,
   includeBrowserTargetMentions: boolean,
+  includeInstanceMentions: boolean,
 ) {
+  if (kind === "instance") return includeInstanceMentions;
   if (isAiSessionBrowserTargetMentionKind(kind)) return includeBrowserTargetMentions;
   if (isAiSessionResourceMentionKind(kind)) return includeResourceMentions;
   return includeLegacyMentions || includeResourceMentions;
@@ -1545,20 +1567,23 @@ export function projectAiSessionQueueMentions(
   includeLegacyMentions = false,
   includeResourceMentions = false,
   includeBrowserTargetMentions = false,
+  includeInstanceMentions = false,
 ) {
-  if (includeResourceMentions && includeBrowserTargetMentions) return queue;
+  if (includeResourceMentions && includeBrowserTargetMentions && includeInstanceMentions) return queue;
   if (!queue.items.some((item) => (
     item.references.some((reference) => !includeMentionKind(
       reference.kind,
       true,
       includeResourceMentions,
       includeBrowserTargetMentions,
+      includeInstanceMentions,
     ))
     || item.mentions?.some((span) => !includeMentionKind(
       span.reference.kind,
       includeLegacyMentions,
       includeResourceMentions,
       includeBrowserTargetMentions,
+      includeInstanceMentions,
     ))
   ))) return queue;
   return {
@@ -1569,6 +1594,7 @@ export function projectAiSessionQueueMentions(
         true,
         includeResourceMentions,
         includeBrowserTargetMentions,
+        includeInstanceMentions,
       ));
       if (!item.mentions) return references === item.references ? item : { ...item, references };
       const mentions = item.mentions.filter((span) => includeMentionKind(
@@ -1576,6 +1602,7 @@ export function projectAiSessionQueueMentions(
         includeLegacyMentions,
         includeResourceMentions,
         includeBrowserTargetMentions,
+        includeInstanceMentions,
       ));
       if (mentions.length) return references === item.references && mentions === item.mentions ? item : { ...item, references, mentions };
       const { mentions: _mentions, ...withoutMentions } = item;
@@ -2339,6 +2366,7 @@ export type AiSessionHierarchyConsumer = {
   nextInputSuggestion?: boolean;
   resourceMentions?: boolean;
   browserTargetMentions?: boolean;
+  instanceMentions?: boolean;
   /**
    * Compatibility for v0.0.67: side chats are transient Story resources, not
    * ordinary sessions. Consumers that do not opt in never receive them.
@@ -2372,6 +2400,7 @@ function consumerRetainsAllAiSessionFields(consumer: AiSessionHierarchyConsumer)
     && consumer.nextInputSuggestion === true
     && consumer.resourceMentions === true
     && consumer.browserTargetMentions === true
+    && consumer.instanceMentions === true
     && consumer.sideChats === true
     && AI_SESSION_BUILTIN_PROVIDERS.every((provider) => consumer.builtinProviders?.includes(provider) === true);
 }
@@ -2437,6 +2466,7 @@ function projectSessionForConsumer<T extends {
         true,
         consumer?.resourceMentions === true,
         consumer?.browserTargetMentions === true,
+        consumer?.instanceMentions === true,
       ),
     );
     if (queue !== projected.queue) projected = { ...projected, queue } as T;

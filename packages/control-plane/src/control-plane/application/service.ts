@@ -2598,7 +2598,7 @@ export class ControlPlaneService {
           return { streamId: `bootstrap:${instance.id}:ai.sessions`, revision: 0, lastEventAt: instance.aiSessions.updatedAt, snapshot: instance.aiSessions };
         }
         try {
-          return parseResponse(AiSessionsStateSchema, await this.instanceRequest(instance, "/ai-sessions/state?hierarchy=subagents&nextInputSuggestion=1&sideChats=1&builtinProviders=openai"));
+          return parseResponse(AiSessionsStateSchema, await this.instanceRequest(instance, "/ai-sessions/state?hierarchy=subagents&nextInputSuggestion=1&resourceMentions=1&instanceMentions=1&sideChats=1&builtinProviders=openai"));
         } catch (error) {
           this.logWarn(
             { instanceId: instance.id, error: errorMessage(error), errorCode: "AI_SESSION_LIVE_REFRESH_FAILED" },
@@ -2660,7 +2660,7 @@ export class ControlPlaneService {
 
   async recoverAiSessionSnapshot(instanceId: string) {
     const instance = await this.requireControlledInstance(instanceId, true) as ControlledInstance;
-    return parseResponse(AiSessionsStateSchema, await this.instanceRequest(instance, "/ai-sessions/state?hierarchy=subagents&nextInputSuggestion=1&sideChats=1&builtinProviders=openai"));
+    return parseResponse(AiSessionsStateSchema, await this.instanceRequest(instance, "/ai-sessions/state?hierarchy=subagents&nextInputSuggestion=1&resourceMentions=1&instanceMentions=1&sideChats=1&builtinProviders=openai"));
   }
 
   async recoverAppSessionDelta(instanceId: string, streamId: string, sinceRevision: number): Promise<AppSessionDeltaResponse> {
@@ -2952,8 +2952,8 @@ export class ControlPlaneService {
     return this.aiSessionActionService.listHistory(instanceId, agents);
   }
 
-  getAiSessionHistoryDetail(instanceId: string, aiSessionId: string, mentions = false, resourceMentions = false, browserTargetMentions = false) {
-    return this.aiSessionActionService.historyDetail(instanceId, aiSessionId, mentions, resourceMentions, browserTargetMentions);
+  getAiSessionHistoryDetail(instanceId: string, aiSessionId: string, mentions = false, resourceMentions = false, browserTargetMentions = false, instanceMentions = false) {
+    return this.aiSessionActionService.historyDetail(instanceId, aiSessionId, mentions, resourceMentions, browserTargetMentions, instanceMentions);
   }
 
   getAiSessionTimeline(instanceId: string, aiSessionId: string, revision?: string) {
@@ -3406,17 +3406,17 @@ export class ControlPlaneService {
     references: readonly AiSessionReference[],
     visibleInstanceIds: ReadonlySet<string>,
   ) {
-    if (!references.some((reference) => reference.kind === "ai-session")) return;
-    const snapshot = await this.listAiSessions();
+    const snapshot = references.some((reference) => reference.kind === "ai-session")
+      ? await this.listAiSessions() : undefined;
     assertAiSessionReferenceTargets({
       references,
       currentInstanceId: instanceId,
       currentSessionId: sessionId,
       visibleInstanceIds,
-      sessions: snapshot.instances.flatMap((entry) => entry.aiSessions.sessions.map((session) => ({
+      sessions: snapshot?.instances.flatMap((entry) => entry.aiSessions.sessions.map((session) => ({
         instanceId: entry.instanceId,
         session,
-      }))),
+      }))) ?? [],
     });
   }
 
@@ -3466,20 +3466,20 @@ export class ControlPlaneService {
     return this.aiSessionActionService.executeCommand(instanceId, sessionId, input);
   }
 
-  aiSessionQueue(instanceId: string, sessionId: string, resourceMentions = false, browserTargetMentions = false) {
-    return this.aiSessionActionService.queue(instanceId, sessionId, resourceMentions, browserTargetMentions);
+  aiSessionQueue(instanceId: string, sessionId: string, resourceMentions = false, browserTargetMentions = false, instanceMentions = false) {
+    return this.aiSessionActionService.queue(instanceId, sessionId, resourceMentions, browserTargetMentions, instanceMentions);
   }
 
-  getAiSessionDetail(instanceId: string, sessionId: string, revision?: string, resourceMentions = false, browserTargetMentions = false) {
-    return this.aiSessionActionService.detail(instanceId, sessionId, revision, resourceMentions, browserTargetMentions);
+  getAiSessionDetail(instanceId: string, sessionId: string, revision?: string, resourceMentions = false, browserTargetMentions = false, instanceMentions = false) {
+    return this.aiSessionActionService.detail(instanceId, sessionId, revision, resourceMentions, browserTargetMentions, instanceMentions);
   }
 
   getAiSessionTurnIndex(instanceId: string, sessionId: string, revision?: string) {
     return this.aiSessionActionService.turnIndex(instanceId, sessionId, revision);
   }
 
-  getAiSessionTurnBody(instanceId: string, sessionId: string, turnId: string, revision?: string, mentions = false, resourceMentions = false, browserTargetMentions = false) {
-    return this.aiSessionActionService.turnBody(instanceId, sessionId, turnId, revision, mentions, resourceMentions, browserTargetMentions);
+  getAiSessionTurnBody(instanceId: string, sessionId: string, turnId: string, revision?: string, mentions = false, resourceMentions = false, browserTargetMentions = false, instanceMentions = false) {
+    return this.aiSessionActionService.turnBody(instanceId, sessionId, turnId, revision, mentions, resourceMentions, browserTargetMentions, instanceMentions);
   }
 
   getAiSessionActiveMessage(instanceId: string, sessionId: string) {

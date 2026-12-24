@@ -1733,7 +1733,7 @@ test('compact workspace keeps the committed Turn visible and applies only the la
 
   screen.getByText('Third prompt');
   screen.getByText('3 / 3');
-  await waitFor(() => expect(turnBody).toHaveBeenCalledWith(instanceId, compact.id, 'turn-2', undefined, undefined, true, true));
+  await waitFor(() => expect(turnBody).toHaveBeenCalledWith(instanceId, compact.id, 'turn-2', undefined, undefined, true, true, false, true));
   await fireEvent.press(screen.getByRole('button', { name: 'Previous turn' }));
   await waitFor(() => expect(screen.getByTestId('session-turn-loading-indicator')).toBeTruthy());
   expect(screen.getByTestId('session-turn-loading-overlay')).toBeTruthy();
@@ -1742,7 +1742,7 @@ test('compact workspace keeps the committed Turn visible and applies only the la
   screen.getByText('3 / 3');
 
   await fireEvent.press(screen.getByRole('button', { name: 'Previous turn' }));
-  await waitFor(() => expect(turnBody).toHaveBeenCalledWith(instanceId, compact.id, 'turn-1', undefined, undefined, true, true));
+  await waitFor(() => expect(turnBody).toHaveBeenCalledWith(instanceId, compact.id, 'turn-1', undefined, undefined, true, true, false, true));
   await act(async () => {
     resolveSecond({ kind: 'updated', revision: 'body-2', body: { sessionId: compact.id, revision: 'body-2', turn: turnBodies[1] } });
     await secondRead;
@@ -1917,7 +1917,7 @@ test('compact workspace does not render the list summary before the initial Turn
       updatedAt: compact.updatedAt,
     }],
   })));
-  await waitFor(() => expect(turnBody).toHaveBeenCalledWith(instanceId, compact.id, 'turn-initial', undefined, undefined, true, true));
+  await waitFor(() => expect(turnBody).toHaveBeenCalledWith(instanceId, compact.id, 'turn-initial', undefined, undefined, true, true, false, true));
   expect(screen.queryByText('List summary prompt')).toBeNull();
 
   await act(async () => {

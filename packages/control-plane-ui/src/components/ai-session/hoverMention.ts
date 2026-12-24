@@ -1,5 +1,5 @@
 import { inject, onBeforeUnmount, provide, shallowRef, type InjectionKey, type Ref } from "vue";
-import { mentionCandidateKey, type ComposerMentionCandidate } from "@task-handoff/control-plane-client";
+import { instanceMentionCandidate, mentionCandidateKey, type ComposerMentionCandidate, type InstanceMentionSource } from "@task-handoff/control-plane-client";
 import {
   AI_SESSION_RESOURCE_MENTION_DESCRIPTION_MAX_LENGTH,
   AI_SESSION_RESOURCE_MENTION_MAX_CANDIDATES,
@@ -137,6 +137,24 @@ export function useComposerHoverMentionController() {
   return inject(composerHoverMentionControllerKey, undefined);
 }
 
+export function useInstanceHoverMention(source: string) {
+  const controller = useComposerHoverMentionController();
+  const key = (id: string) => composerHoverMentionKey(source, id);
+  let activeId: string | undefined;
+  function cancel() {
+    if (activeId) controller?.cancel(key(activeId));
+    activeId = undefined;
+  }
+  onBeforeUnmount(cancel);
+  return {
+    enter(instance: InstanceMentionSource) {
+      activeId = instance.id;
+      controller?.schedule(key(instance.id), instanceMentionCandidate(instance));
+    },
+    cancel,
+  };
+}
+
 export function composerHoverMentionKey(source: string, ...parts: string[]) {
   return [source, ...parts].join(":");
 }
@@ -185,11 +203,9 @@ export function aiSessionHoverMentionCandidate(input: {
   const path = resourceMentionPath("ai-session", input.instanceId, id);
   if (!path) return undefined;
   const name = truncate(input.session.title?.trim() || input.session.userPrompt?.trim() || input.session.summary?.trim() || id, 240);
-  const phase = input.session.phase?.trim() || "unknown";
   const description = truncate([
     input.instanceName?.trim() || input.instanceId,
     input.session.agent,
-    phase !== "unknown" ? phase : "",
   ].filter(Boolean).join(" · "), AI_SESSION_RESOURCE_MENTION_DESCRIPTION_MAX_LENGTH);
   const parsedStatus = AiSessionResourceMentionStatusSchema.safeParse(input.session.status);
   return {
@@ -212,7 +228,7 @@ export function searchAiSessionMentionCandidates(
   return instances.flatMap((instance) => instance.aiSessions.sessions.flatMap((session) => {
     if (isAiSessionSideChat(session)) return [];
     const candidate = aiSessionHoverMentionCandidate({ instanceId: instance.id, instanceName: instance.name, session });
-    if (!candidate || (search && ![candidate.name, candidate.description, instance.id, session.cwd, session.status, session.summary]
+    if (!candidate || (search && ![candidate.name, candidate.description, instance.id, session.cwd, session.status, session.phase, session.summary]
       .some((value) => value?.toLowerCase().includes(search)))) return [];
     return [{ candidate, currentInstance: instance.id === currentInstanceId, updatedAt: session.updatedAt }];
   })).sort((left, right) => (

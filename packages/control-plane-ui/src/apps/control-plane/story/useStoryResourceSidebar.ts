@@ -75,12 +75,10 @@ export function useStoryResourceSidebar(input: {
   const pendingAppByAiSession = reactive<Record<string, string>>({});
   const orderByAiSession = reactive<Record<string, string[]>>({});
   const contextKey = computed(() => aiSessionResourceContextKey(input.instanceId.value, input.aiSessionId.value));
-  const presentation = ref<"sidebar" | "story" | "resource" | "new-tab">("sidebar");
-  watch([contextKey, () => input.compactShellMode?.value], ([key, compact]) => {
-    presentation.value = key && compact ? "story" : "sidebar";
-  }, { immediate: true, flush: "sync" });
-  const fullscreen = computed(() => presentation.value !== "sidebar");
-  const storyTabActive = computed(() => presentation.value === "story");
+  const compactContextKey = computed(() => input.compactShellMode?.value ? contextKey.value : "");
+  const presentation = ref<"sidebar" | "story" | "resource" | "new-tab">("story");
+  const fullscreen = computed(() => Boolean(compactContextKey.value) && presentation.value !== "sidebar");
+  const storyTabActive = computed(() => fullscreen.value && presentation.value === "story");
   const visible = computed({
     get: () => Boolean(contextKey.value && visibleByAiSession[contextKey.value]),
     set(value: boolean) {
@@ -93,8 +91,10 @@ export function useStoryResourceSidebar(input: {
     if (fullscreen.value) presentation.value = "story";
   }
 
+  watch(compactContextKey, showStory, { flush: "sync" });
+
   function toggleFullscreen() {
-    if (!contextKey.value || !input.compactShellMode?.value) return;
+    if (!compactContextKey.value) return;
     if (fullscreen.value) presentation.value = "sidebar";
     else if (!visible.value) presentation.value = "story";
     else presentation.value = activeKey.value ? "resource" : "new-tab";

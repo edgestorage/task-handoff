@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import test from "node:test";
 import { nextTick, ref } from "vue";
+import { searchInstanceMentionCandidates } from "@task-handoff/control-plane-client";
 import { useDockMention } from "../src/apps/control-plane/ai-board/useDockMention.ts";
 import {
   COMPOSER_HOVER_MENTION_HOLD_MS,
@@ -17,6 +18,21 @@ import {
 import { mentionMessageForBindings, replaceMentionToken } from "../src/components/ai-session/mentions.ts";
 
 const composer = fs.readFileSync(new URL("../src/components/ai-session/AiSessionComposer.vue", import.meta.url), "utf8");
+
+test("same-name instance candidates keep their ID through search, hover and insertion", () => {
+  const box = { id: "inst_a", name: "Dev", nodeId: "node_1", node: { name: "Laptop" }, status: "stopped", connectionStatus: "offline" };
+  const instances = [box, { ...box, id: "inst_b", connectionStatus: "online" }];
+  const [candidate] = searchInstanceMentionCandidates(instances, "inst_a", "laptop");
+  assert.equal(candidate.path, "instance://inst_a");
+  assert.match(candidate.description, /inst_a/);
+  assert.equal(searchInstanceMentionCandidates(instances, "inst_a", "inst_b")[0].path, "instance://inst_b");
+  assert.equal(composerHoverMentionSupported(candidate, { mentions: { references: {} } }), false);
+  assert.equal(composerHoverMentionSupported(candidate, { mentions: { references: { instances: true } } }), true);
+  const draft = replaceMentionToken({ value: "check @dev", cursor: 10, trigger: "@", candidate, bindings: [] });
+  assert.deepEqual(mentionMessageForBindings(draft.value, draft.bindings).references, [
+    { kind: "instance", name: "Dev", path: "instance://inst_a" },
+  ]);
+});
 const composerMention = fs.readFileSync(new URL("../src/components/ai-session/AiSessionComposerMention.vue", import.meta.url), "utf8");
 const resourceNavigation = fs.readFileSync(new URL("../src/components/ai-session/resourceMentionNavigation.ts", import.meta.url), "utf8");
 const workbench = fs.readFileSync(new URL("../src/apps/control-plane/ControlPlaneWorkbench.vue", import.meta.url), "utf8");
@@ -72,7 +88,7 @@ test("hover mention candidates use canonical AI Session and Terminal paths", () 
   }), {
     kind: "ai-session",
     name: "Discuss release",
-    description: "Test node · codex · idle",
+    description: "Test node · codex",
     path: "session://inst_0000000000001/ais_0000000000001",
     status: "idle",
     cwd: "/workspace",

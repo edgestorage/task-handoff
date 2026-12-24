@@ -138,6 +138,7 @@ export const sessions = {
     resumePending: "The conversation started, but its runtime state is not confirmed yet. Please try again shortly.", continueFailed: "Failed to continue this conversation.",
   },
   composer: {
+    instances: "Instances", instanceUnavailable: "Instance unavailable",
     options: "Composer options",
     resizeCompactHeight: "Resize the composer (compact bar)",
     plugins: "Plugins", skills: "Skills", files: "Files", directories: "Directories", apps: "Apps", terminal: "Terminal", aiSessions: "AI Sessions", browserTabs: "Browser Tabs", openTerminal: "Open Terminal", openAiSession: "Open AI Session", goTo: "Go to", terminalUnavailable: "Terminal unavailable", aiSessionUnavailable: "AI Session unavailable", browserTabUnavailable: "Browser tab unavailable", browserTargetId: "TargetId: {targetId}", stopTurn: "Stop current AI turn", send: "Send message", sending: "Sending…", stopping: "Stopping…", editingQueuedMessage: "Editing queued message", editingGoal: "Editing goal", saveQueuedMessage: "Save queued message", saveGoal: "Save goal", saving: "Saving…", cancelQueuedEdit: "Cancel queued message editing", cancelGoalEdit: "Cancel goal editing",

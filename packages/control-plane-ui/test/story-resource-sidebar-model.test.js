@@ -232,7 +232,7 @@ test("an open sidebar follows container width proportionally within layout bound
   assert.equal(storyResourceSidebarProportionalWidth(512, 0, 1200), 512);
 });
 
-test("compact Story sessions start on the conversation and restore their own sidebar on exit", async (context) => {
+test("compact Story keeps the chosen fullscreen mode across sessions and restores each sidebar independently", async (context) => {
   const storage = localStorageWindow();
   const preference = "task-handoff.control-plane.story-resources.visible-by-ai-session";
   const saved = JSON.stringify({
@@ -280,8 +280,22 @@ test("compact Story sessions start on the conversation and restore their own sid
   sidebar.toggleFullscreen();
   aiSessionId.value = "ai-a";
   await nextTick();
-  assert.equal(sidebar.storyTabActive.value, true);
+  assert.equal(sidebar.fullscreen.value, false);
+  assert.equal(sidebar.storyTabActive.value, false);
   assert.equal(sidebar.visible.value, true);
+  assert.equal(sidebar.displayedResource.value.sessionId, "shared");
+  aiSessionId.value = "";
+  await nextTick();
+  assert.equal(sidebar.panelVisible.value, false);
+  aiSessionId.value = "ai-b";
+  await nextTick();
+  assert.equal(sidebar.fullscreen.value, false);
+  assert.equal(sidebar.panelVisible.value, false);
+  sidebar.toggleFullscreen();
+  aiSessionId.value = "ai-a";
+  await nextTick();
+  assert.equal(sidebar.fullscreen.value, true);
+  assert.equal(sidebar.storyTabActive.value, true);
   assert.equal(storage.values.get(preference), saved);
   compact.value = false;
   assert.equal(sidebar.fullscreen.value, false);

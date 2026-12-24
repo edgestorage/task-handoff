@@ -1,5 +1,6 @@
 import { useQueryClient } from "@tanstack/vue-query";
-import { computed, onBeforeUnmount, ref, toValue, watch, type InjectionKey, type MaybeRefOrGetter, type Ref } from "vue";
+import { computed, inject, onBeforeUnmount, ref, toValue, watch, type InjectionKey, type MaybeRefOrGetter, type Ref } from "vue";
+import { searchInstanceMentionCandidates } from "@task-handoff/control-plane-client";
 import type { AiSessionMentionCandidate, AiSessionMentionCatalog, AiSessionMentionDiagnostic, InstanceBoardItem, InstanceWithAiSessions } from "../../api/types";
 import {
   hasAiSessionMentions,
@@ -120,6 +121,7 @@ export function aiSessionCreationMentionContext(input: {
 }
 
 export function useAiSessionMentions(context: MaybeRefOrGetter<AiSessionMentionContext | undefined>, t: Translate) {
+  const instances = inject(aiSessionMentionInstancesKey, undefined);
   const queryClient = useQueryClient();
   const open = ref(false);
   const query = ref("");
@@ -156,12 +158,15 @@ export function useAiSessionMentions(context: MaybeRefOrGetter<AiSessionMentionC
         ? searchAiSessionMentionCandidates(current.instances, current.instanceId, query.value)
         : resourceCandidates.value,
       browserTargetCandidates.value,
+      open.value && supportsAiSessionComposerMentionKind(current.mentions, "instance")
+        ? searchInstanceMentionCandidates(instances?.value ?? (current.kind === "creation" ? current.instances : []), current.instanceId, query.value)
+        : [],
     ];
     return mergeMentionCandidates<ComposerMentionCandidate>(
       sources,
       query.value,
       (kind) => supportsAiSessionComposerMentionKind(current.mentions, kind),
-      { serverFilteredSourceIndexes: [2, 3] },
+      { serverFilteredSourceIndexes: [2, 3, 4] },
     );
   });
 

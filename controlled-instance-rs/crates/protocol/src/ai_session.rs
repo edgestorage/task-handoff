@@ -588,6 +588,7 @@ pub struct AiSessionConsumerProjection {
     pub next_input_suggestion: bool,
     pub resource_mentions: bool,
     pub browser_target_mentions: bool,
+    pub instance_mentions: bool,
     /// Compatibility for v0.0.67: transient side chats are hidden by default.
     pub side_chats: bool,
     /// Compatibility for v0.0.78: built-in selections are omitted unless the
@@ -615,12 +616,16 @@ pub fn project_ai_sessions_snapshot_for_consumer(
             session.next_input_suggestion = None;
             session.next_input_suggestion_error = None;
         }
-        if !consumer.resource_mentions || !consumer.browser_target_mentions {
+        if !consumer.resource_mentions
+            || !consumer.browser_target_mentions
+            || !consumer.instance_mentions
+        {
             for item in &mut session.queue.items {
                 project_ai_session_queue_item_resource_mentions(
                     item,
                     consumer.resource_mentions,
                     consumer.browser_target_mentions,
+                    consumer.instance_mentions,
                 );
             }
         }
@@ -693,7 +698,10 @@ fn project_ai_session_summary_value(summary: &mut Value, consumer: AiSessionCons
         object.remove("nextInputSuggestion");
         object.remove("nextInputSuggestionError");
     }
-    if !consumer.resource_mentions || !consumer.browser_target_mentions {
+    if !consumer.resource_mentions
+        || !consumer.browser_target_mentions
+        || !consumer.instance_mentions
+    {
         if let Some(items) = object
             .get_mut("queue")
             .and_then(|queue| queue.get_mut("items"))
@@ -704,6 +712,7 @@ fn project_ai_session_summary_value(summary: &mut Value, consumer: AiSessionCons
                     item,
                     consumer.resource_mentions,
                     consumer.browser_target_mentions,
+                    consumer.instance_mentions,
                 );
             }
         }
@@ -747,8 +756,10 @@ fn project_ai_session_queue_item_resource_mentions(
     item: &mut Value,
     include_legacy_resource_mentions: bool,
     include_browser_target_mentions: bool,
+    include_instance_mentions: bool,
 ) {
     let include = |kind: Option<&str>| match kind {
+        Some("instance") => include_instance_mentions,
         Some("browser-tab") => include_browser_target_mentions,
         Some("terminal" | "ai-session") => include_legacy_resource_mentions,
         _ => true,
@@ -1052,6 +1063,11 @@ fn is_js_whitespace(character: char) -> bool {
     )
 }
 
+pub fn parse_ai_session_instance_mention_path(value: &str) -> Option<&str> {
+    let id = value.strip_prefix("instance://")?;
+    (valid_resource_id(id) && id.chars().count() <= 160).then_some(id)
+}
+
 pub fn parse_ai_session_resource_mention_path(kind: &str, value: &str) -> Option<(String, String)> {
     let scheme = match kind {
         "terminal" => "terminal",
@@ -1092,6 +1108,9 @@ pub fn ai_session_resource_mention_matches_instance(
     path: &str,
     instance_id: &str,
 ) -> bool {
+    if kind == "instance" {
+        return parse_ai_session_instance_mention_path(path) == Some(instance_id);
+    }
     parse_ai_session_resource_mention_path(kind, path)
         .is_some_and(|(target_instance_id, _)| target_instance_id == instance_id)
 }
@@ -1658,6 +1677,7 @@ mod tests {
                 next_input_suggestion: true,
                 resource_mentions: false,
                 browser_target_mentions: false,
+                instance_mentions: false,
                 side_chats: false,
                 builtin_providers: Default::default(),
             },
@@ -1677,6 +1697,7 @@ mod tests {
                 next_input_suggestion: true,
                 resource_mentions: true,
                 browser_target_mentions: false,
+                instance_mentions: false,
                 side_chats: false,
                 builtin_providers: Default::default(),
             },
@@ -1769,6 +1790,7 @@ mod tests {
                     next_input_suggestion: true,
                     resource_mentions,
                     browser_target_mentions,
+                    instance_mentions: false,
                     side_chats: false,
                     builtin_providers: Default::default(),
                 },
@@ -1846,6 +1868,7 @@ mod tests {
             next_input_suggestion: true,
             resource_mentions: true,
             browser_target_mentions: true,
+            instance_mentions: true,
             side_chats: true,
             builtin_providers: AiSessionBuiltinProviderSet::from_providers([
                 AiSessionBuiltinProvider::OpenAi,
@@ -1896,6 +1919,7 @@ mod tests {
                 next_input_suggestion: false,
                 resource_mentions: false,
                 browser_target_mentions: false,
+                instance_mentions: false,
                 side_chats: false,
                 builtin_providers: Default::default(),
             },
@@ -1912,6 +1936,7 @@ mod tests {
                 next_input_suggestion: true,
                 resource_mentions: true,
                 browser_target_mentions: false,
+                instance_mentions: false,
                 side_chats: true,
                 builtin_providers: Default::default(),
             },
@@ -1969,6 +1994,7 @@ mod tests {
                 next_input_suggestion: true,
                 resource_mentions: false,
                 browser_target_mentions: false,
+                instance_mentions: false,
                 side_chats: false,
                 builtin_providers: Default::default(),
             },
@@ -2012,6 +2038,7 @@ mod tests {
                 next_input_suggestion: false,
                 resource_mentions: false,
                 browser_target_mentions: false,
+                instance_mentions: false,
                 side_chats: false,
                 builtin_providers: Default::default(),
             },

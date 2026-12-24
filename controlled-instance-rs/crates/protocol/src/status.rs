@@ -476,6 +476,7 @@ impl AiSessionMentionCapabilities {
                 terminal: false,
                 ai_sessions: false,
                 browser_tabs: false,
+                instances: false,
             },
         }
     }
@@ -496,6 +497,7 @@ impl AiSessionMentionCapabilities {
                 terminal: true,
                 ai_sessions: true,
                 browser_tabs: true,
+                instances: true,
             },
         }
     }
@@ -516,6 +518,7 @@ impl AiSessionMentionCapabilities {
                 terminal: true,
                 ai_sessions: true,
                 browser_tabs: true,
+                instances: true,
             },
         }
     }
@@ -524,6 +527,8 @@ impl AiSessionMentionCapabilities {
 #[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
 #[serde(default, rename_all = "camelCase")]
 pub struct AiSessionMentionReferenceCapabilities {
+    #[serde(default, deserialize_with = "deserialize_true_only_capability")]
+    pub instances: bool,
     pub files: bool,
     pub directories: bool,
     #[serde(default, deserialize_with = "deserialize_true_only_capability")]
@@ -554,15 +559,17 @@ where
             matches!(object.get("terminal"), Some(Value::Bool(true))),
             matches!(object.get("aiSessions"), Some(Value::Bool(true))),
             matches!(object.get("browserTabs"), Some(Value::Bool(true))),
+            matches!(object.get("instances"), Some(Value::Bool(true))),
         )
     });
     let mut references: AiSessionMentionReferenceCapabilities = value
         .and_then(|value| serde_json::from_value(value).ok())
         .unwrap_or_default();
-    if let Some((terminal, ai_sessions, browser_tabs)) = resource_flags {
+    if let Some((terminal, ai_sessions, browser_tabs, instances)) = resource_flags {
         references.terminal = terminal;
         references.ai_sessions = ai_sessions;
         references.browser_tabs = browser_tabs;
+        references.instances = instances;
     }
     Ok(references)
 }
@@ -1030,7 +1037,7 @@ mod tests {
                 "terminal": true,
                 "aiSessions": true,
                 "browserTabs": true,
-                "references": { "files": true, "directories": true, "terminal": true, "aiSessions": true, "browserTabs": true, "future": true },
+                "references": { "files": true, "directories": true, "terminal": true, "aiSessions": true, "browserTabs": true, "instances": true, "future": true },
                 "future": true
             }
         }))
@@ -1051,6 +1058,15 @@ mod tests {
         assert_eq!(serialized["mentions"]["references"]["terminal"], true);
         assert_eq!(serialized["mentions"]["references"]["aiSessions"], true);
         assert_eq!(serialized["mentions"]["references"]["browserTabs"], true);
+        assert_eq!(serialized["mentions"]["references"]["instances"], true);
+        let mut legacy = serialized["mentions"].clone();
+        legacy["references"]
+            .as_object_mut()
+            .unwrap()
+            .remove("instances");
+        let legacy: AiSessionMentionCapabilities = serde_json::from_value(legacy).unwrap();
+        assert!(!legacy.references.instances);
+        assert!(legacy.references.ai_sessions);
         assert!(serialized["mentions"]["references"].get("future").is_none());
         assert!(serialized["mentions"].get("future").is_none());
     }

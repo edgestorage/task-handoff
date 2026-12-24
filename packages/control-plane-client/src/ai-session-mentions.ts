@@ -5,11 +5,58 @@ import type {
   AiSessionBrowserTargetMentionCandidate,
   AiSessionResourceMentionCandidate,
 } from '@task-handoff/protocol/ai-sessions';
-import { parseAiSessionResourceMentionPath } from '@task-handoff/protocol/ai-sessions';
+import { AI_SESSION_RESOURCE_MENTION_MAX_CANDIDATES, createAiSessionInstanceMentionPath, parseAiSessionResourceMentionPath } from '@task-handoff/protocol/ai-sessions';
 import { normalizeAppSessionStatus } from '@task-handoff/protocol/app-sessions';
 
 export type AiSessionMentionToken = { start: number; end: number; query: string };
-export type ComposerMentionCandidate = AiSessionMentionCandidate | AiSessionResourceMentionCandidate | AiSessionBrowserTargetMentionCandidate;
+export type InstanceMentionSource = {
+  id: string;
+  name: string;
+  nodeId: string;
+  node?: { name: string };
+  runtime?: { type?: string };
+  status: string;
+  connectionStatus: string;
+};
+export type InstanceMentionCandidate = {
+  kind: 'instance';
+  name: string;
+  path: string;
+  description: string;
+  status: string;
+  connectionStatus: string;
+};
+export type ComposerMentionCandidate = AiSessionMentionCandidate | AiSessionResourceMentionCandidate | AiSessionBrowserTargetMentionCandidate | InstanceMentionCandidate;
+
+export function instanceMentionCandidate(instance: InstanceMentionSource, disambiguate = false): InstanceMentionCandidate {
+  return {
+    kind: 'instance',
+    name: instance.name,
+    path: createAiSessionInstanceMentionPath(instance.id),
+    description: [disambiguate && instance.id, instance.node?.name || instance.nodeId, instance.runtime?.type].filter(Boolean).join(' · '),
+    status: instance.status,
+    connectionStatus: instance.connectionStatus,
+  };
+}
+
+export function searchInstanceMentionCandidates(instances: readonly InstanceMentionSource[], currentId: string, query: string) {
+  const search = query.trim().toLocaleLowerCase();
+  const counts = new Map<string, number>();
+  for (const { name } of instances) counts.set(name, (counts.get(name) ?? 0) + 1);
+  const rank = (instance: InstanceMentionSource) => {
+    const exact = search && [instance.name, instance.id].some((value) => value.toLocaleLowerCase() === search);
+    return (exact ? 4 : 0) + (instance.id === currentId ? 2 : 0) + Number(instance.connectionStatus === 'online');
+  };
+  return instances.filter((instance) => !search || [instance.id, instance.name, instance.node?.name, instance.nodeId]
+    .some((value) => value?.toLocaleLowerCase().includes(search)))
+    .sort((left, right) => rank(right) - rank(left) || left.name.localeCompare(right.name) || left.id.localeCompare(right.id))
+    .slice(0, search ? AI_SESSION_RESOURCE_MENTION_MAX_CANDIDATES : 5)
+    .map((instance) => instanceMentionCandidate(instance, (counts.get(instance.name) ?? 0) > 1));
+}
+
+export function aiSessionMentionDescription(candidate: AiSessionResourceMentionCandidate, status: string = candidate.status) {
+  return [candidate.description, status, candidate.cwd].filter(Boolean).join(' · ');
+}
 
 const kindOrder: Record<AiSessionReferenceKind, number> = {
   plugin: 0,
@@ -18,8 +65,9 @@ const kindOrder: Record<AiSessionReferenceKind, number> = {
   directory: 3,
   app: 4,
   terminal: 5,
-  'ai-session': 6,
-  'browser-tab': 7,
+  instance: 6,
+  'ai-session': 7,
+  'browser-tab': 8,
 };
 
 export function mentionCandidateKey(candidate: Pick<ComposerMentionCandidate, 'kind' | 'path'>) {
@@ -51,7 +99,7 @@ export function sortMentionCandidates<T extends Pick<ComposerMentionCandidate, '
       kindOrder[left.kind] - kindOrder[right.kind]
       // AI Sessions arrive ordered by recency; preserve that order instead of
       // re-sorting the recent window alphabetically.
-      || (left.kind === 'ai-session' ? 0 : left.name.localeCompare(right.name))
+      || (left.kind === 'ai-session' || left.kind === 'instance' ? 0 : left.name.localeCompare(right.name))
     ));
 }
 

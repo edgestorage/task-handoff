@@ -614,9 +614,9 @@
             </DropdownMenuContent>
           </DropdownMenu>
         </div>
-        <div id="story-fullscreen-tools" class="contents" />
       </template>
       <template #actions>
+        <div id="workbench-floating-panel-actions" class="contents" />
         <template v-if="storyResourceTargetAiSessionId">
           <TooltipProvider :delay-duration="120">
             <Tooltip>
@@ -639,17 +639,14 @@
             </Tooltip>
           </TooltipProvider>
         </template>
-        <Teleport defer to="#story-fullscreen-tools" :disabled="!storyResourceFullscreen">
-          <div id="workbench-floating-panel-actions" class="contents" />
-          <ActionInboxTrigger
-            v-if="actionInboxVisible"
-            titlebar
-            :items="actionInboxItems"
-            :expanded="!actionInboxCollapsed"
-            :preview="actionInboxPreview"
-            @toggle="toggleActionInbox"
-          />
-        </Teleport>
+        <ActionInboxTrigger
+          v-if="actionInboxVisible"
+          titlebar
+          :items="actionInboxItems"
+          :expanded="!actionInboxCollapsed"
+          :preview="actionInboxPreview"
+          @toggle="toggleActionInbox"
+        />
         <template v-if="storyMode && !settingsMode && !storyResourceFullscreen">
           <TooltipProvider :delay-duration="120">
             <Tooltip>
