@@ -26,6 +26,16 @@ test("v0.0.81 stays local and manual selection matches both instance and session
   ]), { activeCount: 0, waitingCount: 1, approval: true });
 });
 
+test("iOS retries live activity tokens after transport failures and drops superseded reports", { skip: process.platform !== "darwin" }, (context) => {
+  const root = mkdtempSync(join(tmpdir(), "activity-tokens-"));
+  context.after(() => rmSync(root, { recursive: true, force: true }));
+  const mobile = fileURLToPath(new URL("../../../apps/mobile/", import.meta.url));
+  const binary = join(root, "token-check");
+  execFileSync("xcrun", ["swiftc", join(mobile, "modules/task-handoff-notifications/ios/ActivityTokenQueue.swift"),
+    join(mobile, "scripts/check-activity-token-queue.swift"), "-o", binary]);
+  execFileSync(binary);
+});
+
 test("signed previews coalesce deltas but complete and advance unread sessions immediately", async (context) => {
   const now = Date.now();
   context.mock.timers.enable({ apis: ["Date"], now });
@@ -46,7 +56,7 @@ test("signed previews coalesce deltas but complete and advance unread sessions i
     { id: "older", title: "private-old", status: "idle", updatedAt: new Date(now - 1).toISOString(), unread: true, lastMessage: "private-older" },
     { id: "latest", title: "private-new", status: "running", updatedAt: new Date(now).toISOString(), unread: false, lastMessage: "" },
   ];
-  const instances = [{ id: "one", nodeId: "node" }, { id: "hidden", nodeId: "other" }];
+  const instances = [{ id: "one", nodeId: "node", online: true }, { id: "hidden", nodeId: "other", online: true }, { id: "offline", nodeId: "node", online: false }];
   let text = "private-initial";
   let reads = 0;
   const delivery = new ActivityDelivery({ database, origin, signer, allows: async (_row, source) => source?.instanceId !== "hidden",
@@ -76,6 +86,7 @@ test("signed previews coalesce deltas but complete and advance unread sessions i
     grantJson: JSON.stringify(grant), targetJson: JSON.stringify({ kind: "summary", previewKey: device.publicKey.export({ format: "jwk" }) }) });
   await delivery.refresh();
   assert.deepEqual(previews, [text]);
+  assert.equal(calls[0]?.state.activeCount, 1);
   assert.deepEqual(events.aiSessionTransientDemand().messageDeltas.instanceIds, ["one"]);
   const delta = (instanceId: string) => delivery.messages.changed({ type: AiSessionEventType.MessageDelta, payload: {
     instanceId, sessionId: "latest", turnId: "turn", itemId: "item", generatedAt: new Date().toISOString(), delta: "not the snapshot",
@@ -130,7 +141,7 @@ test("signed activity grant follows permitted instances, deduplicates projection
   const signer = identity.notificationSigner();
   const calls: Array<{ url: string; body: any }> = [];
   let authorized = true;
-  const instances = [{ id: "private-one", nodeId: "private-node" }, { id: "hidden", nodeId: "other-node" }];
+  const instances = [{ id: "private-one", nodeId: "private-node", online: true }, { id: "hidden", nodeId: "other-node", online: true }, { id: "offline", nodeId: "other", online: false }];
   const options = { database, signer, origin: "https://gateway.example.test",
     allows: async (_owner: unknown, source?: { instanceId: string }) => authorized && source?.instanceId !== "hidden",
     fetchImpl: (async (url, init) => {
@@ -140,7 +151,7 @@ test("signed activity grant follows permitted instances, deduplicates projection
   const devices = new ControlPlaneNotificationDevices(options);
   const delivery = new ActivityDelivery(options, {
     cachedControlledInstanceAccess: () => instances,
-    listAiSessions: async () => ({ instances: instances.filter(({ id }) => id !== "offline").map(({ id }) => ({ instanceId: id, aiSessions: {
+    listAiSessions: async () => ({ instances: instances.map(({ id }) => ({ instanceId: id, aiSessions: {
       sessions: [{ id: "private-session", status: "running", title: "private-title" }],
     } })) }) as never,
   }, assert.fail);
@@ -159,12 +170,12 @@ test("signed activity grant follows permitted instances, deduplicates projection
   await delivery.refresh();
   assert.equal(calls.length, 1);
   assert.equal(calls[0].body.state.activeCount, 1);
-  instances.push({ id: "new", nodeId: "new-node" });
+  instances.push({ id: "new", nodeId: "new-node", online: true });
   await delivery.refresh();
   assert.equal(calls[1].body.state.activeCount, 2);
   assert.ok(calls[1].body.revision > calls[0].body.revision);
   assert.doesNotMatch(JSON.stringify(calls), /private-|hidden|new-node/);
-  instances.splice(0, instances.length, { id: "offline", nodeId: "other" });
+  instances.splice(0, instances.length, { id: "offline", nodeId: "other", online: false });
   await delivery.refresh();
   assert.equal(calls[2].body.state.activeCount, 0);
   authorized = false;

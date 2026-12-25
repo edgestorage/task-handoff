@@ -334,6 +334,7 @@ import { ScrollArea } from "../../../components/ui/scroll-area";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "../../../components/ui/tooltip";
 import { showControlPlaneToast, showDelayedControlPlaneLoadingToast } from "../useControlPlaneToasts";
 import { useAiSessionTimelinePresentation } from "../useAiSessionTimelinePresentation";
+import { useNotificationSessionView } from "../notifications/useNotificationCenter";
 import { useAiSessionTimelineViewMode } from "../useAiSessionTimelineViewMode";
 import { useAiSessionConversationProjection } from "../useAiSessionConversationProjection";
 import { useAiSessionMessageDeltaDemand, useAiSessionTimelineDemand } from "../useAiSessionEventDemand";
@@ -1478,6 +1479,12 @@ const selectedCardShowsLatest = computed(() => {
   if (!card) return false;
   if (effectiveTimelineViewMode.value === "full") return selectedCardAtLatest.value;
   return promptIndexFor(card) >= promptCount(card.session) - 1;
+});
+useNotificationSessionView(() => {
+  const card = selectedCard.value;
+  if (!card || detailMode.value !== "expanded") return;
+  return { nodeId: card.instance.nodeId, instanceId: card.instance.id, sessionId: card.session.id,
+    canRead: selectedCardShowsLatest.value && selectedCardContentState.value === "ready" };
 });
 let markingReadSessionId = "";
 watch(() => ({

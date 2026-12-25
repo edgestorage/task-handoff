@@ -5,6 +5,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { buildSettingsSections, filterSettingsSections, settingsNavigationMode } from "../src/apps/control-plane/settings/settingsSections.ts";
 import { settings } from "../src/i18n/locales/zh-CN/settings.ts";
+import { navigation } from "../src/i18n/locales/zh-CN/navigation.ts";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const read = (relative) => fs.readFileSync(path.join(root, relative), "utf8");
@@ -131,8 +132,8 @@ test("the directory has unique destinations and search never exposes hidden entr
   const previous = globalThis.__TASK_HANDOFF_FEATURE_FLAGS__;
   context.after(() => { globalThis.__TASK_HANDOFF_FEATURE_FLAGS__ = previous; });
   globalThis.__TASK_HANDOFF_FEATURE_FLAGS__ = { officialAccount: true };
-  const translate = (key) => key.split(".").reduce((value, part) => value?.[part], { settings }) ?? key;
-  const groups = (allowed) => buildSettingsSections(translate, { manageSecrets: allowed, manageSettings: allowed, manageUsers: allowed });
+  const translate = (key) => key.split(".").reduce((value, part) => value?.[part], { settings, navigation }) ?? key;
+  const groups = (allowed, notifications = allowed) => buildSettingsSections(translate, { notifications, manageSecrets: allowed, manageSettings: allowed, manageUsers: allowed });
   const ids = (sections, query = "") => filterSettingsSections(sections, query).flatMap((group) => group.items.map((item) => item.id));
   const full = groups(true);
   assert.deepEqual(full.map((group) => group.label), ["计算资源", "常规", "开发与 AI", "连接与集成", "云平台", "系统管理"]);
@@ -140,8 +141,11 @@ test("the directory has unique destinations and search never exposes hidden entr
   assert.deepEqual(ids([full[2]]), ["models", "subscriptions", "embedded-browser", "projects", "git-credentials", "triggers"]);
   assert.deepEqual(ids([full[3]]), ["chat", "remote-desktop"]);
   assert.deepEqual(ids([full[4]]), ["cloud-connectivity"]);
-  assert.equal(new Set(ids(full)).size, 19);
-  assert.equal(ids(full).length, 19);
+  assert.equal(new Set(ids(full)).size, 20);
+  assert.equal(ids(full).length, 20);
+  assert.deepEqual(ids([full[1]], "通知设置"), ["notifications"]);
+  assert.deepEqual(ids(groups(false, true), "通知中心"), ["notifications"]);
+  assert.deepEqual(ids(groups(true, false), "通知中心"), []);
   assert.deepEqual(ids(full, "ChatGPT"), ["subscriptions"]);
   assert.deepEqual(ids(full, "订阅"), ["subscriptions"]);
   for (const [query, target] of [["微信", "chat"], ["ssh", "git-credentials"], ["API KEY", "models"], ["深色", "basic"], ["定时任务", "triggers"], ["CLI", "mobile-sessions"], ["turn", "remote-desktop"], ["stun", "remote-desktop"], ["日志", "maintenance"]]) {

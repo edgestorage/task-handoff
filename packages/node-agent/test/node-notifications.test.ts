@@ -13,18 +13,25 @@ import { nodeAgentStorePaths } from "../src/persistence/paths.ts";
 const source = { instanceId: "instance_a", sessionId: "session_a", invocationId: "call_one" };
 const message = { title: "Done", message: "Tests passed" };
 
-function fixture(context: TestContext, legacy = false) {
+function fixture(context: TestContext, beforeMigration?: string) {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), "node-notifications-"));
   const paths = nodeAgentStorePaths(directory);
-  if (legacy) {
+  if (beforeMigration) {
     const prior = new DatabaseSync(paths.databasePath);
     prior.exec(`CREATE TABLE na_migration_ledger (
       id TEXT PRIMARY KEY NOT NULL, checksum TEXT NOT NULL, applied_at TEXT NOT NULL, details TEXT NOT NULL
     )`);
     for (const migration of nodeAgentMigrations) {
-      if (migration.id === "0035_node_notifications") break;
+      if (migration.id === beforeMigration) break;
       prior.exec(migration.sql);
       prior.prepare("INSERT INTO na_migration_ledger VALUES (?, ?, ?, ?)").run(migration.id, migration.checksum, new Date().toISOString(), "{}");
+    }
+    if (beforeMigration === "0042_completion_notification_titles") {
+      const insert = prior.prepare(`INSERT INTO na_notifications VALUES (?, 'instance_a', 'session_a', ?, ?, ?, ?, 'success', ?)`);
+      const createdAt = new Date(100).toISOString();
+      insert.run("old", "\nsession-completion:one", 1, "Session completed", "Original", createdAt);
+      insert.run("agent", "call_one", 2, "Agent title", "Agent body", createdAt);
+      insert.run("latest", "\nsession-completion:two", 3, "Session completed", "😀".repeat(80), createdAt);
     }
     prior.close();
   }
@@ -47,7 +54,7 @@ function fixture(context: TestContext, legacy = false) {
 }
 
 test("v0.0.79 and v0.0.81 upgrade, offline acceptance, durable replay and conflicting invocation", async (context) => {
-  const { store, restart } = fixture(context, true);
+  const { store, restart } = fixture(context, "0035_node_notifications");
   assert.deepEqual(store.policy(), { enabled: true, sessionCompletion: false, revision: 1 });
   const first = store.accept(source, message);
   assert.equal(first.created, true);
@@ -58,6 +65,16 @@ test("v0.0.79 and v0.0.81 upgrade, offline acceptance, durable replay and confli
   assert.deepEqual(reopened.accept(source, message), { ...first, created: false });
   assert.throws(() => reopened.accept(source, { ...message, title: "Changed" }), { code: "NOTIFICATION_INVOCATION_CONFLICT" });
   assert.deepEqual(reopened.page(source).items, [first.notification]);
+});
+
+test("existing completion titles migrate once, leaving agent content and delivery IDs intact", async (context) => {
+  const { store, restart } = fixture(context, "0042_completion_notification_titles");
+  const query = { instanceId: source.instanceId, view: "center" as const };
+  const page = store.page(query);
+  assert.deepEqual(page.items.map(({ id, title, message }) => [id, title, message]), [
+    ["latest", "😀".repeat(49) + "…", "Session completed"], ["agent", "Agent title", "Agent body"],
+  ]);
+  assert.deepEqual((await restart()).page(query), page);
 });
 
 test("completion policy and per-turn dedup survive restart without consuming agent quota or accepting spoofed origins", async (context) => {
@@ -74,6 +91,33 @@ test("completion policy and per-turn dedup survive restart without consuming age
   assert.equal(agent.created, true);
   assert.equal(agent.notification.sessionCompletion, undefined);
   assert.equal(reopened.page(source).revision, 2);
+});
+
+test("center pages collapse only matching completions before paging without changing the delivery log", async (context) => {
+  const { store, restart } = fixture(context);
+  store.updatePolicy({ enabled: true, sessionCompletion: true, expectedRevision: 1 });
+  const { instanceId, sessionId } = source;
+  const first = store.acceptCompletion(instanceId, sessionId, "one", "Build", "First")!;
+  store.accept(source, message);
+  store.acceptCompletion(instanceId, "other", "one", "Build", "Other session");
+  store.acceptCompletion(instanceId, sessionId, "two", "Build", "Second");
+  store.acceptCompletion("other", sessionId, "one", "Build", "Other instance");
+  store.acceptCompletion(instanceId, sessionId, "three", "文".repeat(98) + "😀ab", "回".repeat(498) + "😀ab");
+  const reopened = await restart();
+  const query = { instanceId, view: "center" as const, limit: 2 };
+  const latest = reopened.page(query);
+  assert.deepEqual(latest.supersededRevisions, [1, 4]);
+  assert.deepEqual(latest.items.map(item => item.revision), [5, 3]);
+  assert.equal(latest.items[0].title, "文".repeat(98) + "…");
+  assert.equal(latest.items[0].message, "回".repeat(498) + "…");
+  assert.equal(latest.hasMore, true);
+  const earlier = reopened.page({ ...query, before: 3 });
+  assert.deepEqual(earlier.items.map(item => item.revision), [2]);
+  assert.equal(earlier.hasMore, false);
+  assert.deepEqual(reopened.page({ ...query, after: 2 }).items.map(item => item.revision), [3, 5]);
+  assert.equal(reopened.page({ ...query, instanceId: "other" }).items[0].message, "Other instance");
+  assert.deepEqual(reopened.page({ instanceId, after: 0 }).items.map(item => item.revision), [1, 2, 3, 4, 5]);
+  assert.deepEqual(reopened.acceptCompletion(instanceId, sessionId, "one", "Replay"), { ...first, created: false });
 });
 
 test("per-instance paging and catch-up are revision ordered even for identical timestamps", (context) => {

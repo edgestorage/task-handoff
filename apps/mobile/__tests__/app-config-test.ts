@@ -16,6 +16,8 @@ const CLOUD_DISCOVERY_FIXTURE = {
 describe('mobile native feature variants', () => {
   const managedEnvironmentVariables = [
     'TASK_HANDOFF_MOBILE_VARIANT',
+    'TASK_HANDOFF_MOBILE_PUSH',
+    'TASK_HANDOFF_GOOGLE_SERVICES_JSON',
     'TASK_HANDOFF_CLOUD_ENV',
     'TASK_HANDOFF_CLOUD_SERVICE_ORIGIN',
     'TASK_HANDOFF_CLOUD_STAGING_ORIGIN',
@@ -116,6 +118,18 @@ describe('mobile native feature variants', () => {
     expect(config.ios.bundleIdentifier).toBe('com.taskhandoff.mobile');
     expect(config.android.package).toBe('com.taskhandoff.mobile');
     expect(config.plugins).toContain('./plugins/with-task-handoff-android-release');
+  });
+
+  test('Android release enables Firebase only with an explicit push flag and client file', () => {
+    process.env.TASK_HANDOFF_MOBILE_VARIANT = 'production';
+    const configure = jest.requireActual('../app.config.js');
+    delete process.env.TASK_HANDOFF_GOOGLE_SERVICES_JSON;
+    process.env.TASK_HANDOFF_MOBILE_PUSH = '1';
+    expect(configure().android.googleServicesFile).toBeUndefined();
+    process.env.TASK_HANDOFF_GOOGLE_SERVICES_JSON = '/tmp/google-services.json';
+    expect(configure().android.googleServicesFile).toBe('/tmp/google-services.json');
+    delete process.env.TASK_HANDOFF_MOBILE_PUSH;
+    expect(configure().android.googleServicesFile).toBeUndefined();
   });
 
   test('production ignores the staging override while staging uses the configured cloud identity', () => {

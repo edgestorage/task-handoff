@@ -1370,7 +1370,10 @@ test("command and ordinary activity details share the Shell card while diff and 
   assert.match(group, /v-else-if="activity.activityKind === 'reasoning' && activity.output"[\s\S]*<MarkdownContent :content="activity.output"/);
   assert.match(group, /<AiSessionActivityResult v-else[^>]*:shell="isCommandActivity\(activity\)"[^>]*:input="aiSessionActivityDetailInput\(activity\)"/);
   assert.match(result, /<ScrollArea v-if="content"/);
-  assert.match(group, /:output-truncated="activity.outputTruncated"/);
+  assert.match(group, /:output-truncated="activity.activityKind !== 'fileChange' && activity.outputTruncated"/);
+  assert.match(group, /<AiSessionDiffCounts v-if="fileSummary\(activity\)\?\.totals"[^>]*\/>/);
+  assert.match(group, /<AiSessionFileChanges [^]*?<span v-if="activity.activityKind === 'fileChange' && activity.outputTruncated"[^>]*>[^<]*sessions.timeline.outputTruncated/);
+  assert.doesNotMatch(group, /activity.outputTruncated && \(activity.activityKind === 'reasoning' \|\| fileChanges/);
   assert.match(result, /<header[^>]*>[^]*?commandShell[^]*?v-if="outputTruncated"[^]*?sessions.timeline.outputTruncated[^]*?<\/header>/);
   assert.match(result, /\.ai-session-activity-result-truncated \{[^}]*var\(--status-warning\)/);
   assert.doesNotMatch(result.split("</header>")[1].split("</template>")[0], /outputTruncated/);

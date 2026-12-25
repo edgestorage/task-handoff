@@ -304,7 +304,14 @@ export class MobileAiSessionStore {
       this.terminalTurnAuthorities.deleteWhere((key) => terminalAuthorityKeyOwner(key) === controlPlaneId);
       this.recordSnapshotTerminalAuthorities(controlPlaneId, authoritativeSnapshot);
     }
-    const messages = reconcileStreamingMessages(current.messages, authoritativeSnapshot, current.snapshot);
+    const messages = reconcileStreamingMessages(current.messages, authoritativeSnapshot, current.snapshot, (session, message) => {
+      const latest = session.latestTurnRef;
+      if (!latest || session.turns || (session.lastMessageItemId && session.lastMessageItemId !== message.itemId)) return false;
+      const owner = mobileConversationInstanceKey(controlPlaneId, message.instanceId);
+      const indexed = this.conversations.turnEntry(owner, session.id, latest.id);
+      return aiSessionMessageMatchesTurn(message, indexed ?? latest)
+        && this.conversations.turnRevision(owner, session.id, latest.id) !== latest.bodyRevision;
+    });
     for (const [key, positioned] of this.positionedMessages) {
       const [owner, instanceId, sessionId] = JSON.parse(key) as [string, string, string];
       if (owner !== controlPlaneId) continue;
@@ -1147,7 +1154,8 @@ function preserveNewerAiSessionEntries(
 function reconcileStreamingMessages(
   messages: Readonly<Record<string, MobileStreamingMessage>>,
   snapshot: ControlPlaneAiSessions,
-  previous?: ControlPlaneAiSessions,
+  previous: ControlPlaneAiSessions | undefined,
+  awaitingBody: (session: ControlPlaneAiSessionSummary, message: MobileStreamingMessage) => boolean,
 ) {
   const next: Record<string, MobileStreamingMessage> = {};
   for (const [key, message] of Object.entries(messages)) {
@@ -1159,7 +1167,13 @@ function reconcileStreamingMessages(
     const turn = session.turns?.find((candidate) => aiSessionMessageMatchesTurn(message, candidate));
     const authoritativeText = turn?.lastMessageItemId === message.itemId ? turn.lastMessage : undefined;
     const status = aiSessionAuthoritativeMessageStatus(session, turn?.status);
-    if (status !== 'streaming') continue;
+    if (status !== 'streaming') {
+      if ((status === 'complete' || status === 'failed') && awaitingBody(session, message)) {
+        next[key] = { ...message, status, settledAt: message.settledAt ?? snapshot.updatedAt };
+      }
+      continue;
+    }
+    if (message.status === 'complete' || message.status === 'failed') continue;
     next[key] = {
       ...message,
       receivedText: authoritativeText ?? message.receivedText,

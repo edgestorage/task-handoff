@@ -1,5 +1,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 
+export const LIST_SIDEBAR_MIN_WIDTH = 240;
+
 export type ResizablePaneOptions = {
   /** localStorage 键：记住用户拖出的列表栏宽度。 */
   widthStorageKey: string;

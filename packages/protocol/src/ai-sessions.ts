@@ -158,6 +158,26 @@ export const AiSessionTimelineAgentMessageSchema = AiSessionTimelineItemBaseSche
   text: z.string(),
 });
 
+const AiSessionFileChangeTotalsSchema = z.object({
+  additions: z.number().int().nonnegative(),
+  deletions: z.number().int().nonnegative(),
+});
+
+export type AiSessionFileChangeTotals = z.infer<typeof AiSessionFileChangeTotalsSchema>;
+
+export function aiSessionDiffLineCounts(diff: string): AiSessionFileChangeTotals {
+  let additions = 0;
+  let deletions = 0;
+  let inHunk = false;
+  for (const line of diff.split("\n")) {
+    if (line.startsWith("@@ ")) inHunk = true;
+    else if (line.startsWith("diff --git ")) inHunk = false;
+    else if (line.startsWith("+") && (inHunk || !line.startsWith("+++ "))) additions++;
+    else if (line.startsWith("-") && (inHunk || !line.startsWith("--- "))) deletions++;
+  }
+  return { additions, deletions };
+}
+
 export const AiSessionTimelineActivitySchema = AiSessionTimelineItemBaseSchema.extend({
   type: z.literal("activity"),
   activityKind: NonEmptyTrimmedTextSchema.max(120),
@@ -167,6 +187,7 @@ export const AiSessionTimelineActivitySchema = AiSessionTimelineItemBaseSchema.e
   input: z.string().max(100_000).optional(),
   output: z.string().max(1_000_000).optional(),
   outputTruncated: z.boolean().optional(),
+  fileChangeTotals: AiSessionFileChangeTotalsSchema.optional(),
   paths: z.array(NonEmptyTrimmedTextSchema.max(4096)).max(500).optional(),
   exitCode: z.number().int().optional(),
   durationMs: z.number().int().nonnegative().optional(),

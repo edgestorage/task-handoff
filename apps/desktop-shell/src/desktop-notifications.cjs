@@ -1,7 +1,7 @@
 const maxActiveNotices = 64;
 
 function createDesktopNotifications({ Notification, canPresent, open, reportFailure }) {
-  const active = new Set();
+  const active = new Map();
 
   function close(notice) {
     active.delete(notice);
@@ -13,7 +13,14 @@ function createDesktopNotifications({ Notification, canPresent, open, reportFail
   }
 
   function clear() {
-    for (const notice of active) close(notice);
+    for (const notice of active.keys()) close(notice);
+  }
+
+  function dismiss(target) {
+    for (const [notice, current] of active) {
+      if (current.scope === target?.scope && current.nodeId === target.nodeId && current.instanceId === target.instanceId
+        && current.id === target.id && current.revision === target.revision) close(notice);
+    }
   }
 
   function show(input) {
@@ -27,7 +34,7 @@ function createDesktopNotifications({ Notification, canPresent, open, reportFail
     let notice;
     try {
       notice = new Notification({ title, body });
-      active.add(notice);
+      active.set(notice, target);
       notice.once("close", (details) => {
         if (details?.reason !== "timedOut") active.delete(notice);
       });
@@ -38,7 +45,7 @@ function createDesktopNotifications({ Notification, canPresent, open, reportFail
         if (active.delete(notice)) open(target);
       });
       notice.show();
-      if (active.size > maxActiveNotices) close(active.values().next().value);
+      if (active.size > maxActiveNotices) close(active.keys().next().value);
       return active.has(notice);
     } catch {
       active.delete(notice);
@@ -47,7 +54,7 @@ function createDesktopNotifications({ Notification, canPresent, open, reportFail
     }
   }
 
-  return { show, clear };
+  return { show, dismiss, clear };
 }
 
 module.exports = { createDesktopNotifications };

@@ -2,11 +2,13 @@ use crate::AiSession;
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 use chrono::{SecondsFormat, Utc};
 use controlled_instance_core::atomic::write_json_atomic;
+use controlled_instance_core::text::{truncate_utf16, utf16_len};
 use controlled_instance_protocol::{
-    AiSessionConversationAttachment, AiSessionTimeline, AiSessionTimelineItem,
-    AiSessionTimelineItemRevision, AiSessionTimelineSyncRead, AiSessionTimelineVersionedItem,
-    AiSessionToolActivityWindow, AiSessionTurnTimeline, AI_SESSION_MAX_TIMELINE_ATTACHMENTS,
-    AI_SESSION_TIMELINE_SYNC_MAX_ITEMS, AI_SESSION_TOOL_ACTIVITY_WINDOW_MAX_ITEMS,
+    AiSessionConversationAttachment, AiSessionFileChangeTotals, AiSessionTimeline,
+    AiSessionTimelineItem, AiSessionTimelineItemRevision, AiSessionTimelineSyncRead,
+    AiSessionTimelineVersionedItem, AiSessionToolActivityWindow, AiSessionTurnTimeline,
+    AI_SESSION_MAX_TIMELINE_ATTACHMENTS, AI_SESSION_TIMELINE_SYNC_MAX_ITEMS,
+    AI_SESSION_TOOL_ACTIVITY_WINDOW_MAX_ITEMS,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -421,33 +423,97 @@ pub fn validate_known_timeline_items(
     Ok(())
 }
 
-const ACTIVITY_OUTPUT_MAX_BYTES: usize = 1024;
+const COMMAND_OUTPUT_MAX_BYTES: usize = 4 * 1024;
+const FILE_OUTPUT_MAX_BYTES: usize = 32 * 1024;
+const OUTPUT_MAX_UNITS: usize = 1_000_000;
 
 pub(crate) fn bounded_activity_output(
     mut output: Option<String>,
     activity_kind: &str,
-) -> (Option<String>, bool) {
-    let Some(value) = output
-        .as_mut()
-        .filter(|value| value.len() > ACTIVITY_OUTPUT_MAX_BYTES)
-    else {
-        return (output, false);
+) -> (Option<String>, bool, Option<AiSessionFileChangeTotals>) {
+    let Some(value) = output.as_mut() else {
+        return (output, false, None);
     };
+    let limit = match activity_kind {
+        "commandExecution" => COMMAND_OUTPUT_MAX_BYTES,
+        "fileChange" | "fileRead" => FILE_OUTPUT_MAX_BYTES,
+        _ if value.len() > OUTPUT_MAX_UNITS && utf16_len(value) > OUTPUT_MAX_UNITS => {
+            return (Some(truncate_utf16(value, OUTPUT_MAX_UNITS)), true, None);
+        }
+        _ => return (output, false, None),
+    };
+    if value.len() <= limit {
+        return (output, false, None);
+    }
+    let mut totals = None;
     if activity_kind == "fileChange" {
-        if let Some(preview) = file_change_preview(value) {
-            return (Some(preview), true);
+        if let Some((preview, counts)) = file_change_preview(value) {
+            return (Some(preview), true, Some(counts));
+        }
+        let mut counts = AiSessionFileChangeTotals::default();
+        count_diff_lines(&mut counts, value);
+        if counts.additions + counts.deletions > 0 {
+            totals = Some(counts);
         }
     }
-    value.truncate(value.floor_char_boundary(ACTIVITY_OUTPUT_MAX_BYTES));
+    value.truncate(value.floor_char_boundary(limit));
     value.shrink_to_fit();
-    (output, true)
+    (output, true, totals)
 }
 
-fn file_change_preview(value: &str) -> Option<String> {
+fn count_diff_lines(totals: &mut AiSessionFileChangeTotals, diff: &str) {
+    let mut in_hunk = false;
+    for line in diff.lines() {
+        if line.starts_with("@@ ") {
+            in_hunk = true;
+        } else if line.starts_with("diff --git ") {
+            in_hunk = false;
+        } else if line.starts_with('+') && (in_hunk || !line.starts_with("+++ ")) {
+            totals.additions += 1;
+        } else if line.starts_with('-') && (in_hunk || !line.starts_with("--- ")) {
+            totals.deletions += 1;
+        }
+    }
+}
+
+fn file_change_preview(value: &str) -> Option<(String, AiSessionFileChangeTotals)> {
     let changes: Vec<Value> = serde_json::from_str(value).ok()?;
-    changes.first()?.get("path")?.as_str()?;
+    let first = changes.first()?;
+    first
+        .get("path")
+        .or_else(|| first.get("filePath"))
+        .or_else(|| first.get("relativePath"))?
+        .as_str()?;
+    let mut totals = AiSessionFileChangeTotals::default();
+    for change in &changes {
+        let kind = change
+            .pointer("/kind/type")
+            .or_else(|| change.get("kind"))
+            .or_else(|| change.get("type"))
+            .and_then(Value::as_str);
+        let Some(diff) = [
+            "/diff",
+            "/patch",
+            "/kind/unified_diff",
+            "/kind/unifiedDiff",
+            "/kind/content",
+        ]
+        .iter()
+        .find_map(|path| change.pointer(path).and_then(Value::as_str)) else {
+            continue;
+        };
+        match kind {
+            Some("add") if !diff.starts_with("@@ ") => {
+                totals.additions += diff.lines().count() as u64
+            }
+            Some("delete") if !diff.starts_with("@@ ") => {
+                totals.deletions += diff.lines().count() as u64
+            }
+            _ => count_diff_lines(&mut totals, diff),
+        }
+    }
     let mut entries = Vec::new();
-    let mut remaining = ACTIVITY_OUTPUT_MAX_BYTES - 2;
+    let mut remaining = FILE_OUTPUT_MAX_BYTES - 2;
     for mut change in changes {
         if !entries.is_empty() {
             if remaining == 0 {
@@ -461,10 +527,15 @@ fn file_change_preview(value: &str) -> Option<String> {
             entries.push(entry);
             continue;
         }
-        let Some(Value::String(diff)) = change.get_mut("diff").map(Value::take) else {
+        let field = if change.get("diff").is_some_and(Value::is_string) {
+            "diff"
+        } else {
+            "patch"
+        };
+        let Some(Value::String(diff)) = change.get_mut(field).map(Value::take) else {
             break;
         };
-        change["diff"] = Value::String(String::new());
+        change[field] = Value::String(String::new());
         let Some(mut budget) = remaining.checked_sub(serde_json::to_string(&change).ok()?.len())
         else {
             break;
@@ -478,16 +549,17 @@ fn file_change_preview(value: &str) -> Option<String> {
             budget -= size;
             end += character.len_utf8();
         }
-        change["diff"] = Value::String(diff[..end].to_owned());
+        change[field] = Value::String(diff[..end].to_owned());
         entries.push(serde_json::to_string(&change).ok()?);
         break;
     }
-    Some(format!("[{}]", entries.join(",")))
+    Some((format!("[{}]", entries.join(",")), totals))
 }
 
 #[derive(Debug, Clone, Default)]
 pub(crate) struct ActivityOutputStream {
     value: String,
+    units: usize,
     truncated: bool,
 }
 
@@ -499,9 +571,11 @@ pub(crate) enum ActivityOutputUpdate {
 
 impl ActivityOutputStream {
     pub(crate) fn new(initial: &str) -> Self {
+        let value = truncate_utf16(initial, OUTPUT_MAX_UNITS);
         Self {
-            value: initial[..initial.floor_char_boundary(ACTIVITY_OUTPUT_MAX_BYTES)].to_owned(),
-            truncated: initial.len() > ACTIVITY_OUTPUT_MAX_BYTES,
+            units: utf16_len(&value),
+            truncated: value.len() < initial.len(),
+            value,
         }
     }
 
@@ -516,17 +590,17 @@ impl ActivityOutputStream {
         if self.truncated {
             return ActivityOutputUpdate::Ignored;
         }
-        if self.value.len() + delta.len() <= ACTIVITY_OUTPUT_MAX_BYTES {
+        let units = utf16_len(delta);
+        if self.units + units <= OUTPUT_MAX_UNITS {
             self.value.push_str(delta);
+            self.units += units;
             return ActivityOutputUpdate::Delta;
         }
         self.truncated = true;
-        let overflow = delta.ceil_char_boundary(ACTIVITY_OUTPUT_MAX_BYTES + 1 - self.value.len());
-        self.value.push_str(&delta[..overflow]);
-        let replacement = self.value.clone();
-        self.value
-            .truncate(self.value.floor_char_boundary(ACTIVITY_OUTPUT_MAX_BYTES));
-        ActivityOutputUpdate::Replacement(replacement)
+        let prefix = truncate_utf16(delta, OUTPUT_MAX_UNITS - self.units);
+        self.value.push_str(&prefix);
+        self.units += utf16_len(&prefix);
+        ActivityOutputUpdate::Replacement(self.value.clone())
     }
 }
 
@@ -562,6 +636,7 @@ fn sanitize_item(mut item: AiSessionTimelineItem) -> Option<AiSessionTimelineIte
             input,
             output,
             output_truncated,
+            file_change_totals,
             paths,
             ..
         } => {
@@ -580,12 +655,16 @@ fn sanitize_item(mut item: AiSessionTimelineItem) -> Option<AiSessionTimelineIte
                     .is_some_and(|value| zod_string_len(value) > 100_000)
                 || output
                     .as_deref()
-                    .is_some_and(|value| zod_string_len(value) > 1_000_000)
+                    .is_some_and(|value| utf16_len(value) > OUTPUT_MAX_UNITS)
             {
                 return None;
             }
-            let (preview, truncated) = bounded_activity_output(output.take(), activity_kind);
+            let (preview, truncated, totals) =
+                bounded_activity_output(output.take(), activity_kind);
             *output = preview;
+            if !*output_truncated {
+                *file_change_totals = totals;
+            }
             *output_truncated |= truncated;
             if let Some(paths) = paths {
                 if paths.len() > 500 {
@@ -681,6 +760,7 @@ mod tests {
             input: None,
             output: None,
             output_truncated: false,
+            file_change_totals: None,
             paths: None,
             exit_code: None,
             duration_ms: None,
@@ -740,14 +820,44 @@ mod tests {
     }
 
     #[test]
+    fn activity_output_limits_follow_the_projected_kind() {
+        let text = "🙂".repeat(8192);
+        for kind in ["fileRead", "fileChange"] {
+            assert_eq!(
+                bounded_activity_output(Some(text.clone()), kind),
+                (Some(text.clone()), false, None)
+            );
+            assert_eq!(
+                bounded_activity_output(Some(format!("{text}x")), kind),
+                (Some(text.clone()), true, None)
+            );
+        }
+        for kind in ["fileSearch", "fileList", "reasoning", "dynamicToolCall"] {
+            let value = format!("{text}x");
+            assert_eq!(
+                bounded_activity_output(Some(value.clone()), kind),
+                (Some(value), false, None)
+            );
+        }
+    }
+
+    #[test]
     fn file_change_output_keeps_a_parseable_diff_within_budget() {
         let changes = serde_json::json!([
             {"path": "small.ts", "diff": "+ok"},
-            {"path": "large.ts", "diff": "+中🙂\"\\\n".repeat(1200)}
+            {"path": "large.ts", "diff": "+中🙂\"\\\n".repeat(4000)}
         ]);
-        let (preview, truncated) = bounded_activity_output(Some(changes.to_string()), "fileChange");
+        let (preview, truncated, totals) =
+            bounded_activity_output(Some(changes.to_string()), "fileChange");
+        assert_eq!(
+            totals,
+            Some(AiSessionFileChangeTotals {
+                additions: 4001,
+                deletions: 0
+            })
+        );
         let preview = preview.unwrap();
-        assert!(truncated && preview.len() <= ACTIVITY_OUTPUT_MAX_BYTES);
+        assert!(truncated && (32_760..=32_768).contains(&preview.len()));
         let parsed: Value = serde_json::from_str(&preview).unwrap();
         assert_eq!(parsed[0], changes[0]);
         assert_eq!(parsed[1]["path"], "large.ts");
@@ -775,7 +885,7 @@ mod tests {
         else {
             panic!("expected activity");
         };
-        assert_eq!(output, &"中".repeat(341));
+        assert_eq!(output, &"中".repeat(1365));
         store
             .replace_items("thread-1", items.clone())
             .expect("replace");
@@ -932,6 +1042,7 @@ mod tests {
                     input: None,
                     output: None,
                     output_truncated: false,
+                    file_change_totals: None,
                     paths: None,
                     exit_code: None,
                     duration_ms: None,
@@ -997,6 +1108,7 @@ mod tests {
             input: None,
             output: None,
             output_truncated: false,
+            file_change_totals: None,
             paths: None,
             exit_code: None,
             duration_ms: None,
@@ -1013,6 +1125,7 @@ mod tests {
             input: None,
             output: None,
             output_truncated: false,
+            file_change_totals: None,
             paths: None,
             exit_code: None,
             duration_ms: None,

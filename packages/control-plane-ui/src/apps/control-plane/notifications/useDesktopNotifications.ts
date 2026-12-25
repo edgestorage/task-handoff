@@ -1,11 +1,12 @@
-import { computed, onScopeDispose, watch, type Ref } from "vue";
-import { useStorage } from "@vueuse/core";
+import { onScopeDispose, watch, type Ref } from "vue";
 import { createBrowserUuid } from "../../../lib/random-id.ts";
 import type { CenterItem, NotificationTarget } from "./useNotificationCenter.ts";
+import { useNotificationPreference } from "./useNotificationPreference.ts";
 
 type DesktopTarget = NotificationTarget & { scope: string };
 export type DesktopNotificationBridge = {
   show: (input: { title: string; body: string; target: DesktopTarget }) => Promise<boolean>;
+  dismiss?: (target: DesktopTarget) => void;
   clear: () => void;
   onOpen: (listener: (target: DesktopTarget) => void) => () => void;
 };
@@ -18,9 +19,8 @@ export function useDesktopNotifications(
   open: (target: NotificationTarget) => void,
 ) {
   if (!bridge) return;
-  const prefix = computed(() => `task-handoff.notifications.${userId.value ?? ""}`);
-  const enabled = useStorage(() => `${prefix.value}.enabled`, true, undefined, { writeDefaults: false, flush: "sync" });
-  const preview = useStorage(() => `${prefix.value}.preview`, false, undefined, { writeDefaults: false, flush: "sync" });
+  const enabled = useNotificationPreference(userId, "enabled", true);
+  const preview = useNotificationPreference(userId, "preview", false);
   let scope = createBrowserUuid();
   watch([access, enabled, preview], () => {
     scope = createBrowserUuid();
@@ -37,9 +37,12 @@ export function useDesktopNotifications(
     if (!enabled.value || !access.value) return false;
     return bridge.show({
       target: { nodeId, instanceId, id, revision, scope },
-      title: preview.value ? (sessionCompletion ? summary(true) : title) : "TaskHandoff",
+      title: preview.value ? title : "TaskHandoff",
       body: preview.value ? message : summary(Boolean(sessionCompletion)),
     });
   };
-  return { enabled, preview, present };
+  function dismiss(target: NotificationTarget) {
+    if (access.value) bridge?.dismiss?.({ ...target, scope });
+  }
+  return { enabled, preview, present, dismiss };
 }

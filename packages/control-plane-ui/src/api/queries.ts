@@ -963,6 +963,10 @@ export function createControlledInstance(input: CreateControlledInstanceInput) {
   return postApiData<CreateControlledInstanceResult>("controlled-instances", input);
 }
 
+export function fetchControlledInstance(id: string, signal?: AbortSignal) {
+  return getApiData<import("./types").ControlledInstance>(`controlled-instances/${encodeURIComponent(id)}`, { signal });
+}
+
 export function updateControlledInstance(id: string, input: UpdateControlledInstanceInput) {
   return patchApiData<InstanceBoardItem>(`controlled-instances/${id}`, input);
 }

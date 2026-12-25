@@ -32,6 +32,20 @@
         </ControlPlaneSelect>
       </div>
 
+      <div v-if="canManageInstances && (filteredModels.length || selectedModels.length)" class="model-batch-bar">
+        <label class="model-batch-select">
+          <Checkbox :model-value="visibleSelection" :disabled="!filteredModels.length" @update:model-value="toggleVisibleModels($event === true)" />
+          {{ t('settings.modelRegistry.selectVisible') }}
+        </label>
+        <Button v-if="selectedModels.length" size="sm" variant="ghost" @click="selectedIds.clear()">
+          {{ t('settings.modelRegistry.clearSelected', { count: selectedModels.length }) }}<X />
+        </Button>
+        <div class="model-batch-actions">
+          <Button size="sm" variant="outline" :disabled="!selectedModels.some(model => model.enabled)" @click="openBatch('add', selectedModels)"><Plus />{{ t('settings.modelRegistry.addToInstances') }}</Button>
+          <Button size="sm" variant="outline" :disabled="!selectedModels.length" @click="openBatch('remove', selectedModels)"><Unlink />{{ t('settings.modelRegistry.removeFromInstances') }}</Button>
+        </div>
+      </div>
+
       <section v-if="modelRegistry.data.value?.nodeDiagnostics.length" class="model-diagnostics" role="status" aria-live="polite">
         <div class="model-diagnostics-head">
           <AlertTriangle :size="16" aria-hidden="true" />
@@ -80,6 +94,7 @@
               <div class="model-row-main">
                 <div class="model-identity">
                   <div class="model-title-line">
+                    <Checkbox v-if="canManageInstances" :model-value="selectedIds.has(model.id)" :aria-label="t('settings.modelRegistry.selectModel', { name: model.name })" @update:model-value="toggleModel(model.id, $event === true)" />
                     <strong>{{ model.name }}</strong>
                     <Badge variant="secondary">{{ compatibleAppLabel(model) }}</Badge>
                     <Badge :variant="model.enabled ? 'default' : 'secondary'">{{ model.enabled ? t("settings.modelRegistry.enabled") : t("settings.modelRegistry.disabled") }}</Badge>
@@ -169,6 +184,11 @@
                   <DropdownMenu>
                     <DropdownMenuTrigger as-child><Button variant="ghost" size="icon" :aria-label="t('settings.modelRegistry.moreActions')" :disabled="savingModelId === model.id || deletingModelId === model.id"><MoreHorizontal :size="16" /></Button></DropdownMenuTrigger>
                     <DropdownMenuContent align="end" :side-offset="6">
+                      <template v-if="canManageInstances">
+                        <DropdownMenuItem :disabled="!model.enabled" @select="openBatch('add', [model])"><Plus />{{ t('settings.modelRegistry.addToInstances') }}</DropdownMenuItem>
+                        <DropdownMenuItem @select="openBatch('remove', [model])"><Unlink />{{ t('settings.modelRegistry.removeFromInstances') }}</DropdownMenuItem>
+                        <DropdownMenuSeparator />
+                      </template>
                       <DropdownMenuItem @select="openCopyDialog(model)"><Copy /><span>{{ t("settings.modelRegistry.copy") }}</span></DropdownMenuItem>
                       <DropdownMenuSeparator v-if="model.locations?.some((location) => location.type === 'control-plane')" />
                       <DropdownMenuItem v-if="model.locations?.some((location) => location.type === 'control-plane')" :disabled="!canMoveModel(model.id, -1)" @select="moveModel(model.id, -1)"><ChevronUp /><span>{{ t("settings.modelRegistry.moveUp") }}</span></DropdownMenuItem>
@@ -209,6 +229,9 @@
       </template>
     </div>
   </ScrollArea>
+
+  <ModelInstanceBatchDialog v-if="canManageInstances && batch" :action="batch.action" :models="batchModels" :instances="instances" :node-name="nodeName"
+    @close="batch = undefined" @saved="finishBatch" />
 
   <Dialog :open="editorOpen" @update:open="handleEditorOpenChange">
     <DialogContent class="model-editor-dialog w-[min(680px,calc(100vw-32px))] max-w-none gap-0 overflow-hidden p-0">
@@ -364,9 +387,9 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
 import { useI18n } from "vue-i18n";
-import { Activity, AlertTriangle, Boxes, Check, ChevronDown, ChevronUp, ChevronsUpDown, Combine, Copy, KeyRound, Layers, Link2, MapPin, MoreHorizontal, Plus, RefreshCw, Search, Settings, Trash2, X } from "@lucide/vue";
+import { Activity, AlertTriangle, Boxes, Check, ChevronDown, ChevronUp, ChevronsUpDown, Combine, Copy, KeyRound, Layers, Link2, MapPin, MoreHorizontal, Plus, RefreshCw, Search, Settings, Trash2, Unlink, X } from "@lucide/vue";
 import { MODEL_REQUEST_MAPPING_PRESETS } from "@task-handoff/protocol/control-plane";
-import type { InstanceBoardItem, ModelApp, ModelConfig, ModelLocation, ModelSelection } from "../../../api/types";
+import type { InstanceBoardItem, ModelApp, ModelConfig, ModelLocation } from "../../../api/types";
 import { useModelRegistryQuery, useModelsQuery, useNodesQuery } from "../../../api/queries";
 import { instanceStatusKeys, translateStatus } from "../../../i18n/status";
 import { invalidateControlPlaneDomains } from "../../../api/queryInvalidation";
@@ -387,11 +410,13 @@ import ControlPlaneSelect from "../shared/ControlPlaneSelect.vue";
 import ControlPlaneSelectItem from "../shared/ControlPlaneSelectItem.vue";
 import ModelEntryList from "./ModelEntryList.vue";
 import { modelUpstreamName, useModelSettings } from "./useModelSettings";
-import { modelSupportsApp } from "../instance-settings/instanceSettingsState";
+import { instanceSelectionIds, modelSupportsApp } from "../instance-settings/instanceSettingsState";
+import ModelInstanceBatchDialog from "./ModelInstanceBatchDialog.vue";
+import { modelReferenceId, type ModelBatchAction } from "./modelInstanceBatch";
 
 type FilterValue = "all" | string;
 type NodeLocation = Extract<ModelLocation, { type: "node" }>;
-const props = withDefaults(defineProps<{ instances?: InstanceBoardItem[] }>(), { instances: () => [] });
+const props = withDefaults(defineProps<{ instances?: InstanceBoardItem[]; canManageInstances?: boolean }>(), { instances: () => [] });
 const emit = defineEmits<{ openInstanceSettings: [instanceId: string, section: "models"] }>();
 const { t } = useI18n();
 const queryClient = useQueryClient();
@@ -446,6 +471,28 @@ const modelGroups = computed(() => {
   }
   return groups;
 });
+const selectedIds = ref(new Set<string>());
+const selectedModels = computed(() => (models.data.value || []).filter((model) => selectedIds.value.has(model.id)));
+const visibleSelection = computed(() => {
+  const count = filteredModels.value.filter((model) => selectedIds.value.has(model.id)).length;
+  return count === 0 ? false : count === filteredModels.value.length ? true : "indeterminate";
+});
+const batch = ref<{ action: ModelBatchAction; ids: Set<string> }>();
+const batchModels = computed(() => (models.data.value || []).filter((model) => batch.value?.ids.has(model.id)));
+function toggleModel(id: string, checked: boolean) {
+  if (checked) selectedIds.value.add(id);
+  else selectedIds.value.delete(id);
+}
+function toggleVisibleModels(checked: boolean) {
+  for (const model of filteredModels.value) toggleModel(model.id, checked);
+}
+function openBatch(action: ModelBatchAction, items: ModelConfig[]) {
+  batch.value = { action, ids: new Set(items.map((model) => model.id)) };
+}
+function finishBatch() {
+  for (const model of batchModels.value) selectedIds.value.delete(model.id);
+  batch.value = undefined;
+}
 function clearFilters() { searchQuery.value = ""; appFilter.value = "all"; locationFilter.value = "all"; statusFilter.value = "all"; }
 function nodeName(nodeId: string) { return (nodes.data.value || []).find((node) => node.id === nodeId)?.name || nodeId; }
 function modelLocationKey(location: ModelLocation) { return location.type === "control-plane" ? "control-plane" : `node:${location.nodeId}`; }
@@ -464,21 +511,11 @@ function toggleReferenceGroup(modelId: string, location: NodeLocation) {
   else next.add(key);
   expandedReferenceGroups.value = next;
 }
-/**
- * Instances on nodes that predate stable identities store the content-hash
- * projection, so the entity id and both revisions identify the same model.
- */
-function instanceSelectionIds(selection: ModelSelection | undefined) {
-  if (!selection) return [];
-  return selection.modelEntityIds?.length
-    ? selection.modelEntityIds
-    : [selection.codexModelHash, selection.claudeModelHash, selection.opencodeModelHash].filter((id): id is string => Boolean(id));
-}
 function nodeReferenceInstances(model: ModelConfig, location: NodeLocation) {
-  const candidateIds = new Set([model.id, model.revision, location.revision].filter((id): id is string => Boolean(id)));
+  const entityId = modelReferenceId(model.id);
   return (props.instances || [])
     .filter((instance) => instance.nodeId === location.nodeId
-      && instanceSelectionIds(instance.modelSelection).some((id) => candidateIds.has(id)))
+      && instanceSelectionIds(instance.modelSelection).some((id) => modelReferenceId(id) === entityId))
     .sort((left, right) => left.name.localeCompare(right.name));
 }
 /** Node reference counts include replicas the control plane cannot resolve to an instance yet. */
@@ -546,6 +583,9 @@ async function confirmMerge() {
 .model-page-head p, .model-form-section h3, .model-form-section p { margin: 0; }
 .model-page-head p { color: var(--text-muted); font-size: 12px; line-height: 1.45; }
 .model-toolbar { display: grid; gap: 8px; grid-template-columns: minmax(240px,1fr) 150px 180px 150px; }
+.model-batch-bar, .model-batch-actions, .model-batch-select { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.model-batch-bar { font-size: 13px; min-height: 32px; }
+.model-batch-actions { margin-inline-start: auto; }
 .model-search { align-items: center; display: flex; min-width: 0; position: relative; }
 .model-search > svg { color: var(--text-muted); left: 10px; pointer-events: none; position: absolute; z-index: 1; }
 .model-search :deep(input) { padding-left: 32px; }

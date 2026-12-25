@@ -299,15 +299,24 @@ export class ControlPlaneNodeAgentGateway {
   async notificationPage(node: Node, instanceId: string, input: NodeNotificationQuery) {
     this.requireNotificationCapability(node);
     const query = new URLSearchParams({ limit: String(input.limit) });
+    if (input.view) query.set("view", input.view);
     if (input.after !== undefined) query.set("after", String(input.after));
     if (input.before !== undefined) query.set("before", String(input.before));
     const page = await this.client.requestSchema(node, `/instances/${encodeURIComponent(instanceId)}/notifications?${query}`, NodeNotificationPageSchema);
     const floor = page.expiredThrough ?? 0;
-    const expected = input.after === undefined ? Math.min(page.revision, (input.before ?? Number.MAX_SAFE_INTEGER) - 1) : Math.max(input.after, floor) + 1;
-    const available = Math.max(0, input.after === undefined ? expected - floor : page.revision - expected + 1);
-    if (floor > page.revision || page.items.length !== Math.min(available, input.limit) || page.hasMore !== (available > input.limit)
-      || page.items.some((item, index) => item.instanceId !== instanceId
-        || item.revision !== expected + (input.after === undefined ? -index : index))) {
+    const skipped = new Set(page.supersededRevisions);
+    const ascending = input.after !== undefined;
+    const step = ascending ? 1 : -1;
+    let expected = ascending ? Math.max(input.after!, floor) + 1 : Math.min(page.revision, (input.before ?? Number.MAX_SAFE_INTEGER) - 1);
+    const expectedItems: number[] = [];
+    while (expected > floor && expected <= page.revision && expectedItems.length <= input.limit) {
+      if (!skipped.has(expected)) expectedItems.push(expected);
+      expected += step;
+    }
+    if (floor > page.revision || (input.view !== "center" && skipped.size) || skipped.size !== (page.supersededRevisions?.length ?? 0)
+      || page.supersededRevisions?.some(revision => revision <= floor || revision >= page.revision)
+      || page.items.length !== Math.min(expectedItems.length, input.limit) || page.hasMore !== (expectedItems.length > input.limit)
+      || page.items.some((item, index) => item.instanceId !== instanceId || item.revision !== expectedItems[index])) {
       throw Object.assign(new Error("Invalid notification page scope or revision."), { statusCode: 502, code: "INVALID_NOTIFICATION_PAGE" });
     }
     return page;

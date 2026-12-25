@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { ref } from "vue";
 import { useNotificationCenter } from "../src/apps/control-plane/notifications/useNotificationCenter.ts";
 import { NotificationChangedEvent, NotificationExpiredEvent } from "@task-handoff/protocol/node-notifications";
 import { NotificationReadChangedEvent } from "@task-handoff/protocol/notification-center";
@@ -16,6 +17,166 @@ function hint(revision) {
   return { type: NotificationChangedEvent, scope, payload: { revision, notificationId: `ntf${revision}` } };
 }
 const flush = () => new Promise((resolve) => setImmediate(resolve));
+
+test("viewing the latest reply acknowledges only that session's completions, including older pages", async () => {
+  const reads = [];
+  const acknowledged = Promise.withResolvers();
+  const snapshot = page(4, [4, 3], true);
+  snapshot.shards[0].items[0].sessionCompletion = true;
+  const earlier = page(4, [2, 1]);
+  earlier.shards[0].readRevision = 1;
+  for (const item of earlier.shards[0].items) item.sessionCompletion = true;
+  earlier.shards[0].items[0].sessionId = "other";
+  const center = useNotificationCenter({
+    notifications: async ({ before }) => before === 3 ? earlier : snapshot,
+    readNotification: async ({ instanceId, notificationId, revision }) => {
+      reads.push([instanceId, notificationId, revision]);
+      await acknowledged.promise;
+      return { notificationId, readRevision: reads.length };
+    },
+  });
+  await center.recover();
+  const leave = center.viewSession({ ...scope, sessionId: "session" });
+  await flush();
+  assert.equal(center.unread.value, 4);
+  acknowledged.resolve();
+  await flush();
+  assert.deepEqual(reads, [["inst", "ntf4", 4], ["inst", "ntf1", 1]]);
+  assert.equal(center.unread.value, 2);
+  assert.deepEqual(center.items.value.filter(item => item.read).map(item => item.id), ["ntf4", "ntf1"]);
+  leave();
+});
+
+test("a visible session consumes late completions before presentation and leaving restores alerts", async () => {
+  const shown = [];
+  const reads = [];
+  const center = useNotificationCenter({
+    notifications: async ({ after }) => {
+      if (after === undefined) return page(0, []);
+      const delta = page(after + 1, [after + 1], false, reads.length);
+      delta.shards[0].items[0].sessionCompletion = true;
+      return delta;
+    },
+    readNotification: async ({ notificationId }) => ({ notificationId, readRevision: reads.push(notificationId) }),
+  }, async item => { shown.push(item.id); return false; });
+  const leave = center.viewSession({ ...scope, sessionId: "session" });
+  await center.recover();
+  center.applyEvent(hint(1));
+  await flush();
+  assert.deepEqual(reads, ["ntf1"]);
+  assert.deepEqual(shown, []);
+  leave();
+  center.applyEvent(hint(2));
+  await flush();
+  assert.deepEqual(shown, ["ntf2"]);
+  assert.equal(center.banners.value.length, 1);
+  center.viewSession({ ...scope, nodeId: "other", sessionId: "session" });
+  center.viewSession({ ...scope, instanceId: "other", sessionId: "session" });
+  await flush();
+  assert.equal(center.unread.value, 1);
+  center.viewSession({ ...scope, sessionId: "session" });
+  await flush();
+  assert.deepEqual(reads, ["ntf1", "ntf2"]);
+  assert.equal(center.banners.value.length, 0);
+  assert.equal(center.unread.value, 0);
+});
+
+test("a completion replaces its read or unread predecessor without dropping other alerts or reloading history", async () => {
+  for (const read of [false, true]) {
+    const snapshot = page(3, [3, 2, 1], false, Number(read));
+    const [other, , previous] = snapshot.shards[0].items;
+    Object.assign(other, { sessionCompletion: true, sessionId: "other" });
+    previous.sessionCompletion = true;
+    const delta = page(4, [4], false, 1);
+    delta.shards[0].items[0].sessionCompletion = true;
+    const dismissed = [];
+    const center = useNotificationCenter({ notifications: async ({ after }) => after === 3 ? delta : snapshot },
+      undefined, target => dismissed.push(target.id));
+    await center.recover();
+    center.applyEvent(hint(4));
+    await flush();
+    assert.deepEqual(center.items.value.map(item => item.revision), [4, 3, 2]);
+    assert.equal(center.unread.value, 3);
+    assert.deepEqual(center.banners.value.map(item => item.id), ["ntf4"]);
+    assert.deepEqual(dismissed, ["ntf1"]);
+  }
+});
+
+test("failed completion reads stay unread without showing a banner for the open session", async () => {
+  const delta = page(2, [1, 2]);
+  delta.shards[0].items[0].sessionCompletion = true;
+  const center = useNotificationCenter({
+    notifications: async ({ after }) => after === undefined ? page(0, []) : delta,
+    readNotification: async () => { throw new Error("offline"); },
+  });
+  center.viewSession({ ...scope, sessionId: "session" });
+  await center.recover();
+  center.applyEvent(hint(1));
+  center.applyEvent(hint(2));
+  await flush();
+  assert.equal(center.failed.value, true);
+  assert.equal(center.unread.value, 2);
+  assert.deepEqual(center.banners.value.map(item => item.id), ["ntf2"]);
+});
+
+test("an open conversation suppresses only its own completions before the latest reply is readable", async () => {
+  const delta = page(3, [1, 2, 3]);
+  const [current, other] = delta.shards[0].items;
+  current.sessionCompletion = true;
+  Object.assign(other, { sessionCompletion: true, sessionId: "other" });
+  const center = useNotificationCenter({
+    notifications: async ({ after }) => after === undefined ? page(0, []) : delta,
+    readNotification: async () => assert.fail("not at the latest reply"),
+  });
+  await center.recover();
+  const leave = center.viewSession({ ...scope, sessionId: "session", canRead: false });
+  center.applyEvent(hint(1));
+  leave();
+  center.applyEvent(hint(2));
+  center.applyEvent(hint(3));
+  await flush();
+  assert.deepEqual(center.banners.value.map(item => item.id), ["ntf2", "ntf3"]);
+  const leaveOther = center.viewSession({ ...scope, sessionId: "other", canRead: false });
+  leaveOther();
+  await flush();
+  assert.deepEqual(center.banners.value.map(item => item.id), ["ntf3"]);
+  assert.equal(center.unread.value, 3);
+  assert.equal(center.failed.value, false);
+});
+
+test("turning off banners clears visible and pending alerts without disabling desktop or the inbox", async () => {
+  const enabled = ref(true);
+  const desktop = [];
+  const delayed = Promise.withResolvers();
+  const center = useNotificationCenter({ notifications: async ({ after }) =>
+    after === undefined ? page(0, []) : page(after + 1, [after + 1]) }, async item => {
+    desktop.push(item.id);
+    return item.revision === 2 ? delayed.promise : false;
+  }, undefined, enabled);
+  await center.recover();
+  center.applyEvent(hint(1));
+  center.applyEvent(hint(2));
+  await flush();
+  assert.deepEqual(center.banners.value.map(item => item.id), ["ntf1"]);
+  enabled.value = false;
+  assert.deepEqual(center.banners.value, []);
+  center.applyEvent(hint(3));
+  enabled.value = true;
+  delayed.resolve(false);
+  await flush();
+  assert.deepEqual(center.banners.value, []);
+  enabled.value = false;
+  center.applyEvent(hint(4));
+  await flush();
+  assert.deepEqual(center.banners.value, []);
+  enabled.value = true;
+  center.applyEvent(hint(5));
+  await flush();
+  assert.deepEqual(center.banners.value.map(item => item.id), ["ntf5"]);
+  assert.deepEqual(desktop, ["ntf1", "ntf2", "ntf3", "ntf4", "ntf5"]);
+  assert.equal(center.items.value.length, 5);
+  assert.equal(center.unread.value, 5);
+});
 
 test("expiry clears cached notifications at the same revision without presenting a new alert", async () => {
   const center = useNotificationCenter({ notifications: async ({ instanceId }) => {

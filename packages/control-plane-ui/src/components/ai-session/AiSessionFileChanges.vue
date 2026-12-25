@@ -3,10 +3,7 @@
     <article v-for="change in renderedChanges" :key="`${change.path}:${change.movePath || ''}`" class="ai-session-file-change">
       <header class="ai-session-file-change-header">
         <span class="ai-session-file-change-name" :title="change.movePath || change.path">{{ fileName(change.movePath || change.path) }}</span>
-        <span class="ai-session-file-change-counts" aria-hidden="true">
-          <span class="additions">+{{ change.additions }}</span>
-          <span class="deletions">-{{ change.deletions }}</span>
-        </span>
+        <AiSessionDiffCounts :counts="change" />
         <button type="button" class="ai-session-file-change-copy" :aria-label="t('sessions.timeline.copyDiff')" :title="t('sessions.timeline.copyDiff')" @click="copyDiff(change.diff)">
           <Check v-if="copiedDiff === change.diff" :size="14" />
           <Copy v-else :size="14" />
@@ -36,8 +33,10 @@ import { showControlPlaneToast } from "../../apps/control-plane/useControlPlaneT
 import { sourceLanguageForPath } from "../source-code/sourceLanguage";
 import { ScrollArea } from "../ui/scroll-area";
 import { parseAiSessionDiff, type AiSessionFileChange } from "@task-handoff/control-plane-client";
+import type { AiSessionFileChangeTotals } from "@task-handoff/protocol/ai-sessions";
+import AiSessionDiffCounts from "./AiSessionDiffCounts.vue";
 
-const props = defineProps<{ changes: AiSessionFileChange[] }>();
+const props = defineProps<{ changes: (AiSessionFileChange & AiSessionFileChangeTotals)[] }>();
 const { t } = useI18n();
 const copiedDiff = ref("");
 let copiedTimer: ReturnType<typeof setTimeout> | undefined;
@@ -45,12 +44,7 @@ let copiedTimer: ReturnType<typeof setTimeout> | undefined;
 const renderedChanges = computed(() => props.changes.map((change) => {
   const language = sourceLanguageForPath(change.movePath || change.path);
   const lines = parseAiSessionDiff(change.diff).map((line) => ({ ...line, highlighted: highlightSource(line.content, language) }));
-  return {
-    ...change,
-    lines,
-    additions: lines.filter((line) => line.kind === "addition").length,
-    deletions: lines.filter((line) => line.kind === "deletion").length,
-  };
+  return { ...change, lines };
 }));
 
 onBeforeUnmount(() => { if (copiedTimer) clearTimeout(copiedTimer); });
@@ -85,9 +79,6 @@ async function copyDiff(diff: string) {
 .ai-session-file-change { min-width: 0; overflow: hidden; border: 1px solid var(--line-subtle); border-radius: 8px; background: var(--surface); }
 .ai-session-file-change-header { display: flex; min-height: 30px; align-items: center; gap: 6px; border-bottom: 1px solid var(--line-subtle); background: var(--surface-raised); padding: 0 6px 0 10px; }
 .ai-session-file-change-name { min-width: 0; overflow: hidden; color: var(--text-strong); font-size: 12px; font-weight: 400; text-overflow: ellipsis; white-space: nowrap; }
-.ai-session-file-change-counts { display: flex; flex: 0 0 auto; gap: 5px; font: 12px/1 var(--font-mono, monospace); }
-.ai-session-file-change-counts .additions { color: var(--status-success); }
-.ai-session-file-change-counts .deletions { color: var(--status-danger); }
 .ai-session-file-change-copy { display: inline-flex; width: 24px; height: 24px; flex: 0 0 auto; align-items: center; justify-content: center; margin-left: auto; border: 0; border-radius: 4px; background: transparent; color: var(--text-muted); cursor: pointer; padding: 0; }
 .ai-session-file-change-copy:hover, .ai-session-file-change-copy:focus-visible { outline: 0; background: var(--surface-hover); color: var(--text); }
 .ai-session-file-change-scroll { width: 100%; max-height: 360px; }

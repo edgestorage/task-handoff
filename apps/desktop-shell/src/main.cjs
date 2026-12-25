@@ -1509,6 +1509,9 @@ function isNotificationOwner(event) {
 }
 
 ipcMain.handle("task-handoff:notification-show", (event, input) => isNotificationOwner(event) && desktopNotifications.show(input));
+ipcMain.on("task-handoff:notification-dismiss", (event, target) => {
+  if (isNotificationOwner(event)) desktopNotifications.dismiss(target);
+});
 ipcMain.on("task-handoff:notification-clear", (event) => {
   if (isNotificationOwner(event)) desktopNotifications.clear();
 });

@@ -17,12 +17,19 @@ after(() => window.close());
 
 const vue = await import("vue");
 const reka = await import("reka-ui");
-const { useNotificationCenter } = await import("../src/apps/control-plane/notifications/useNotificationCenter.ts");
+const { notificationSessionViewKey, useNotificationCenter, useNotificationSessionView } = await import("../src/apps/control-plane/notifications/useNotificationCenter.ts");
+const { useNotificationPreference } = await import("../src/apps/control-plane/notifications/useNotificationPreference.ts");
 const { useDesktopNotifications } = await import("../src/apps/control-plane/notifications/useDesktopNotifications.ts");
 const modules = {
   vue, "reka-ui": reka, "@vueuse/core": await import("@vueuse/core"), "@lucide/vue": await import("@lucide/vue"),
   "vue-i18n": { useI18n: () => ({ t: (key) => key, locale: vue.ref("en-US") }) },
   "../../../components/ui/button": { Button: "button" },
+  "../../../components/ui/dropdown-menu": {
+    DropdownMenu: reka.DropdownMenuRoot, DropdownMenuTrigger: reka.DropdownMenuTrigger, DropdownMenuItem: reka.DropdownMenuItem,
+    DropdownMenuContent: (props, { slots }) => vue.h(reka.DropdownMenuPortal, null, {
+      default: () => vue.h(reka.DropdownMenuContent, props, slots),
+    }),
+  },
   "../../../components/ui/badge": { Badge: "span" },
   "../../../components/ui/tooltip": { Tooltip: reka.TooltipRoot, TooltipProvider: reka.TooltipProvider, TooltipTrigger: reka.TooltipTrigger, TooltipContent: reka.TooltipContent },
   "../../../components/ui/scroll-area": { ScrollArea: "div" },
@@ -41,8 +48,87 @@ function compile(name) {
   return exports;
 }
 modules["./NotificationPolicy.vue"] = compile("NotificationPolicy");
+modules["./NotificationSettings.vue"] = compile("NotificationSettings");
 modules["./NotificationRow.vue"] = compile("NotificationRow");
 const exports = compile("NotificationCenter");
+
+test("only a focused visible session acknowledges completions and unmount stops acknowledgement", async (context) => {
+  const scope = { nodeId: "node", instanceId: "inst" };
+  const reads = [];
+  const closed = [];
+  const center = useNotificationCenter({
+    notifications: async ({ after }) => {
+      const revision = (after ?? 0) + 1;
+      return { unavailable: [], shards: [{ ...scope, revision, readRevision: reads.length, hasMore: false,
+        items: [{ id: `notice-${revision}`, sessionId: "session", revision, sessionCompletion: true, read: false }] }] };
+    },
+    readNotification: async ({ notificationId }) => ({ notificationId, readRevision: reads.push(notificationId) }),
+  }, undefined, target => closed.push(target));
+  await center.recover();
+  context.mock.method(document, "hasFocus", () => false);
+  const app = vue.createApp({ setup() {
+    useNotificationSessionView(() => ({ ...scope, sessionId: "session" }));
+    return () => null;
+  } });
+  app.provide(notificationSessionViewKey, center.viewSession);
+  app.mount("#app");
+  const flush = () => new Promise(resolve => setImmediate(resolve));
+  await flush();
+  assert.deepEqual(reads, []);
+  window.dispatchEvent(new Event("focus"));
+  await flush();
+  assert.deepEqual(reads, ["notice-1"]);
+  assert.deepEqual(closed, [{ ...scope, id: "notice-1", revision: 1 }]);
+  window.dispatchEvent(new Event("blur"));
+  await flush();
+  center.applyEvent({ type: "ai-session.notification.changed", scope, payload: { revision: 2, notificationId: "notice-2" } });
+  await flush();
+  assert.equal(center.unread.value, 1);
+  assert.equal(center.banners.value.length, 0);
+  window.dispatchEvent(new Event("focus"));
+  await flush();
+  assert.deepEqual(reads, ["notice-1", "notice-2"]);
+  app.unmount();
+  center.applyEvent({ type: "ai-session.notification.changed", scope, payload: { revision: 3, notificationId: "notice-3" } });
+  await flush();
+  assert.equal(center.unread.value, 1);
+  assert.equal(center.banners.value.length, 1);
+});
+
+test("web-only users can toggle banners in either settings surface, with a default-on preference per user", async (context) => {
+  const user = vue.ref("banner-first");
+  const app = vue.createApp({ setup() {
+    const bannersEnabled = useNotificationPreference(user, "banners", true);
+    const preferences = { bannersEnabled, nodes: [], policyVersions: {} };
+    const center = useNotificationCenter({}, undefined, undefined, bannersEnabled);
+    return () => [vue.h(exports.default, { center, preferences, sources: [] }),
+      vue.h(modules["./NotificationSettings.vue"].default, { ...preferences, page: true })];
+  } });
+  app.mount("#app");
+  context.after(() => app.unmount());
+  const flush = () => new Promise(resolve => setImmediate(resolve));
+  document.querySelector(".notification-trigger").click();
+  await flush();
+  document.querySelector(".notification-panel header button[aria-label='navigation.notifications.settings']").click();
+  await flush();
+  const toggle = root => document.querySelector(`${root} [aria-label='navigation.notifications.banners']`);
+  const panel = toggle(".notification-panel");
+  const page = toggle(".basic-settings-page");
+  assert.equal(page.getAttribute("aria-checked"), "true");
+  page.click();
+  await flush();
+  assert.equal(panel.getAttribute("aria-checked"), "false");
+  assert.equal(window.localStorage.getItem("task-handoff.notifications.banner-first.banners"), "false");
+  user.value = "banner-second";
+  await flush();
+  assert.equal(page.getAttribute("aria-checked"), "true");
+  user.value = "banner-first";
+  await flush();
+  assert.equal(page.getAttribute("aria-checked"), "false");
+  panel.click();
+  await flush();
+  assert.equal(page.getAttribute("aria-checked"), "true");
+});
 
 test("desktop preferences are personal, hide previews by default and reject clicks from a previous account", async (context) => {
   const user = vue.ref("first");
@@ -59,7 +145,11 @@ test("desktop preferences are personal, hide previews by default and reject clic
   const center = useNotificationCenter({});
   const app = vue.createApp({ setup() {
     desktop = useDesktopNotifications(bridge, access, user, () => "New notification", (target) => opened.push(target));
-    return () => vue.h(exports.default, { center, desktop, nodes: [], sources: [], manage: false });
+    const preferences = { bannersEnabled: vue.ref(true), desktop, nodes: [], policyVersions: center.policyVersions.value };
+    return () => [
+      vue.h(exports.default, { center, preferences, sources: [] }),
+      vue.h(modules["./NotificationSettings.vue"].default, { ...preferences, page: true }),
+    ];
   } });
   app.mount("#app");
   context.after(() => app.unmount());
@@ -75,12 +165,20 @@ test("desktop preferences are personal, hide previews by default and reject clic
   await flush();
   document.querySelector(".notification-panel header button[aria-label='navigation.notifications.settings']").click();
   await flush();
-  const [enabled, preview] = document.querySelectorAll('.preference [role="switch"]');
+  const [, enabled, preview] = document.querySelectorAll('.notification-panel .preference [role="switch"]');
+  const [, pageEnabled, pagePreview] = document.querySelectorAll('.basic-settings-page .preference [role="switch"]');
   assert.equal(enabled.getAttribute("aria-checked"), "true");
   assert.equal(preview.getAttribute("aria-checked"), "false");
+  pageEnabled.click();
+  await flush();
+  assert.equal(enabled.getAttribute("aria-checked"), "false");
+  assert.equal(preview.disabled, true);
+  pageEnabled.click();
+  await flush();
   preview.click();
   await flush();
-  await desktop.present(item);
+  assert.equal(pagePreview.getAttribute("aria-checked"), "true");
+  await desktop.present({ ...item, sessionCompletion: true });
   assert.equal(sent[1].title, item.title);
   assert.equal(sent[1].body, item.message);
   user.value = "second";
@@ -97,15 +195,7 @@ test("desktop preferences are personal, hide previews by default and reject clic
   assert.ok(bridge.clear.mock.callCount() > 0);
 });
 
-test("only overflowing messages expand, without opening or reading the notification", async (context) => {
-  const original = window.ResizeObserver;
-  let resize;
-  window.ResizeObserver = globalThis.ResizeObserver = class {
-    constructor(callback) { resize = callback; }
-    observe() {}
-    disconnect() {}
-  };
-  context.after(() => { window.ResizeObserver = globalThis.ResizeObserver = original; });
+test("a multiline notification opens from the preview without a separate expand button", async (context) => {
   const item = { title: "Update", level: "info", message: "First\nSecond\nThird", read: false, createdAt: new Date().toISOString() };
   const opened = context.mock.fn();
   const app = vue.createApp(modules["./NotificationRow.vue"].default, { item, source: "Demo", timestamp: "12:30", fullTime: "Today 12:30", onOpen: opened });
@@ -113,49 +203,68 @@ test("only overflowing messages expand, without opening or reading the notificat
   context.after(() => app.unmount());
   await vue.nextTick();
   const message = document.querySelector(".message");
-  assert.equal(document.querySelector(".details-toggle"), null);
+  assert.equal(document.querySelectorAll("#app button").length, 1);
   assert.equal(document.querySelector(".meta svg"), null);
-  Object.defineProperties(message, { clientHeight: { value: 36 }, scrollHeight: { value: 54 } });
-  resize();
-  await vue.nextTick();
-  const toggle = document.querySelector(".details-toggle");
-  assert.equal(toggle.getAttribute("aria-controls"), message.id);
-  toggle.click();
-  await vue.nextTick();
-  assert.equal(toggle.getAttribute("aria-expanded"), "true");
-  assert.equal(message.classList.contains("collapsed"), false);
-  toggle.click();
-  await vue.nextTick();
-  assert.ok(message.classList.contains("collapsed"));
+  assert.equal(document.querySelector(".meta time").title, "Today 12:30");
+  assert.equal(message.textContent, item.message);
   assert.ok(document.querySelector(".unread-label"));
-  assert.equal(opened.mock.callCount(), 0);
+  message.click();
+  assert.equal(opened.mock.callCount(), 1);
 });
 
-test("completion is independently switchable on upgraded nodes and absent on legacy nodes", async (context) => {
+test("one completion switch updates supported nodes without changing individual agent permissions", async (context) => {
   const api = modules["../../../api/sharedClient"].sharedControlPlaneClient.nodeAdmin;
   const updates = [];
-  api.getNotificationPolicy = async (id) => ({ enabled: false, revision: 3, ...(id === "new" ? { sessionCompletion: false } : {}) });
+  const policies = {
+    one: { enabled: false, revision: 3, sessionCompletion: false },
+    two: { enabled: true, revision: 7, sessionCompletion: false },
+    old: { enabled: true, revision: 1 },
+  };
+  api.getNotificationPolicy = async (id) => policies[id];
   api.updateNotificationPolicy = async (id, input) => {
     updates.push([id, input]);
-    return { enabled: input.enabled, sessionCompletion: true, revision: input.expectedRevision + 1 };
+    if (input.expectedRevision !== policies[id].revision) throw new Error("conflict");
+    return policies[id] = { ...policies[id], ...input, revision: input.expectedRevision + 1 };
   };
-  const nodes = [{ id: "new", name: "Current", supportsCompletion: true }, { id: "old", name: "Old" }];
-  const app = vue.createApp({ render: () => vue.h("ul", nodes.map((node) => vue.h(modules["./NotificationPolicy.vue"].default, { node }))) });
+  const nodes = Object.keys(policies).map((id) => ({ id, name: id, supportsCompletion: id !== "old" }));
+  const policyVersions = vue.reactive({});
+  const app = vue.createApp(modules["./NotificationSettings.vue"].default, { page: true, bannersEnabled: vue.ref(true), nodes, policyVersions });
   app.mount("#app");
   context.after(() => app.unmount());
   const flush = () => new Promise((resolve) => setImmediate(resolve));
   await flush();
   const switches = document.querySelectorAll('.policy [role="switch"]');
   assert.equal(switches.length, 3);
-  switches[1].click();
+  assert.equal(document.querySelectorAll('.notification-settings h3').length, 1);
+  const nodeLabels = document.querySelectorAll('.policy .name label');
+  assert.deepEqual(Array.from(nodeLabels, label => label.textContent), ["one", "two", "old"]);
+  assert.deepEqual(Array.from(nodeLabels, label => label.control), Array.from(switches));
+  const master = document.querySelectorAll('[aria-label="navigation.notifications.completion"]');
+  assert.equal(master.length, 1);
+  master[0].click();
   await flush();
+  assert.equal(master[0].getAttribute("aria-checked"), "true");
   assert.equal(switches[0].getAttribute("aria-checked"), "false");
   assert.equal(switches[1].getAttribute("aria-checked"), "true");
-  switches[0].click();
+  nodeLabels[0].click();
   await flush();
-  assert.deepEqual(updates, [["new", { enabled: false, sessionCompletion: true, expectedRevision: 3 }],
-    ["new", { enabled: true, expectedRevision: 4 }]]);
-  assert.equal(switches[1].getAttribute("aria-checked"), "true");
+  assert.deepEqual(updates, [["one", { enabled: false, sessionCompletion: true, expectedRevision: 3 }],
+    ["two", { enabled: true, sessionCompletion: true, expectedRevision: 7 }],
+    ["one", { enabled: true, expectedRevision: 4 }]]);
+  assert.equal(master[0].getAttribute("aria-checked"), "true");
+  policies.two = { enabled: true, sessionCompletion: false, revision: 9 };
+  policyVersions.two = 9;
+  await flush();
+  assert.match(document.querySelector(".notification-settings").textContent, /completionPartial/);
+  master[0].click();
+  await flush();
+  assert.deepEqual(updates.slice(3), [["two", { enabled: true, sessionCompletion: true, expectedRevision: 9 }]]);
+  master[0].click();
+  await flush();
+  assert.equal(master[0].getAttribute("aria-checked"), "false");
+  assert.equal(policies.one.sessionCompletion, false);
+  assert.equal(policies.two.sessionCompletion, false);
+  assert.equal(policies.old.sessionCompletion, undefined);
 });
 
 test("node switches work independently, recover conflicts and disappear when management is revoked", async (context) => {
@@ -177,7 +286,9 @@ test("node switches work independently, recover conflicts and disappear when man
   await center.recover();
   const manage = vue.ref(true);
   const nodes = Object.keys(policies).map((id) => ({ id, name: id }));
-  const app = vue.createApp({ render: () => vue.h(exports.default, { center, nodes, sources: [], manage: manage.value }) });
+  const app = vue.createApp({ render: () => vue.h(exports.default, {
+    center, sources: [], preferences: manage.value ? { bannersEnabled: vue.ref(true), nodes, policyVersions: center.policyVersions.value } : undefined,
+  }) });
   app.mount("#app");
   context.after(() => app.unmount());
   const flush = () => new Promise((resolve) => setImmediate(resolve));
@@ -191,6 +302,7 @@ test("node switches work independently, recover conflicts and disappear when man
   document.querySelector('.policy button:not([role="switch"])').click();
   await flush();
   assert.deepEqual(states(), ["false", "true"]);
+  assert.equal(document.querySelector('[aria-label="navigation.notifications.completion"]'), null);
   switches()[0].click();
   await flush();
   assert.deepEqual(updates, [["one", { enabled: true, expectedRevision: 1 }]]);
@@ -212,7 +324,53 @@ test("node switches work independently, recover conflicts and disappear when man
   assert.equal(document.querySelector(".read-all").disabled, true);
 });
 
-test("live banners expire, but the center stays open until outside interaction, Escape or explicit close", async (context) => {
+test("the menu before dismiss turns off banners without opening or reading a notification", async (context) => {
+  context.mock.timers.enable({ apis: ["Date", "setTimeout"], now: 10000 });
+  const scope = { nodeId: "node", instanceId: "inst" };
+  const bannersEnabled = vue.ref(true);
+  const center = useNotificationCenter({ notifications: async ({ after }) => {
+    const revision = after === undefined ? 0 : after + 1;
+    const items = revision ? [{ id: `ntf${revision}`, sessionId: "session", revision, read: false,
+      title: "Build", message: "Done", level: "success", createdAt: new Date().toISOString() }] : [];
+    return { unavailable: [], shards: [{ ...scope, revision, readRevision: 0, hasMore: false, items }] };
+  } }, undefined, undefined, bannersEnabled);
+  const opened = context.mock.fn();
+  const preferences = { bannersEnabled, nodes: [], policyVersions: {} };
+  const app = vue.createApp(exports.default, { center, preferences, sources: [], onOpen: opened });
+  app.mount("#app");
+  context.after(() => app.unmount());
+  await center.recover();
+  const flush = () => new Promise(resolve => setImmediate(resolve));
+  const send = async revision => {
+    center.applyEvent({ type: "ai-session.notification.changed", scope, payload: { revision, notificationId: `ntf${revision}` } });
+    await flush();
+  };
+  await send(1);
+  document.querySelector(".notification-banner .dismiss").click();
+  await flush();
+  assert.equal(bannersEnabled.value, true);
+  await send(2);
+  const trigger = document.querySelector('.notification-banner [aria-haspopup="menu"]');
+  assert.ok(trigger.nextElementSibling.matches(".dismiss"));
+  trigger.click();
+  await flush();
+  context.mock.timers.tick(6000);
+  await flush();
+  const actions = document.querySelectorAll('[role="menuitem"]');
+  assert.equal(actions.length, 1);
+  assert.equal(actions[0].textContent, "navigation.notifications.disableBanners");
+  actions[0].click();
+  await flush();
+  assert.equal(bannersEnabled.value, false);
+  assert.equal(document.querySelector('[role="menu"]'), null);
+  await send(3);
+  assert.equal(document.querySelector(".notification-banner"), null);
+  assert.equal(center.unread.value, 3);
+  assert.equal(opened.mock.callCount(), 0);
+  assert.equal(center.failed.value, false);
+});
+
+test("live banners expire and opening a notification closes the center even without navigation", async (context) => {
   context.mock.timers.enable({ apis: ["Date", "setTimeout"], now: 10000 });
   const scope = { nodeId: "node", instanceId: "inst" };
   const items = [];
@@ -230,7 +388,8 @@ test("live banners expire, but the center stays open until outside interaction, 
       return { notificationId, readRevision: read.size };
     },
   });
-  const app = vue.createApp(exports.default, { center, nodes: [], sources: [], manage: false, onOpen: (item) => opened.push(item.id) });
+  const sources = [{ id: scope.instanceId, name: "Local2" }];
+  const app = vue.createApp(exports.default, { center, sources, onOpen: (item) => opened.push(item.id) });
   app.mount("#app");
   context.after(() => app.unmount());
   await center.recover();
@@ -239,12 +398,21 @@ test("live banners expire, but the center stays open until outside interaction, 
   const send = async () => {
     const revision = items.length + 1;
     const id = `notification-${revision}`;
-    items.push({ id, revision, title: id, message: "Content", level: "info", createdAt: new Date().toISOString(), read: false });
+    items.push({ id, revision, title: id, message: "Content", level: "info", createdAt: new Date().toISOString(), read: false,
+      sessionId: "session", sessionCompletion: revision === 1 });
     center.applyEvent({ type: "ai-session.notification.changed", scope, payload: { revision, notificationId: id } });
     await flush();
   };
   await send();
-  assert.equal(find(".notification-banner .title").textContent, "notification-1");
+  const checkHeading = (selector) => {
+    const heading = find(`${selector} .meta`);
+    assert.equal(heading.querySelector(".source").textContent, "Local2");
+    assert.equal(heading.querySelector(".source").title, "Local2");
+    assert.equal(heading.querySelector(".title").textContent, "notification-1");
+    assert.equal(heading.querySelector(".title").title, "notification-1");
+  };
+  checkHeading(".notification-banner");
+  assert.equal(find(".notification-banner time, .notification-banner .unread-label"), null);
   context.mock.timers.tick(2000);
   find(".notification-viewport").dispatchEvent(new Event("pointermove"));
   context.mock.timers.tick(6000);
@@ -263,6 +431,8 @@ test("live banners expire, but the center stays open until outside interaction, 
   await flush();
   assert.equal(find(".notification-banner"), null);
   assert.ok(find(".notification-panel"));
+  checkHeading(".notification-row:last-child");
+  assert.equal(find(".notification-row:last-child .message").textContent, "Content");
   const wrapper = find(".notification-panel").closest("[data-reka-popper-content-wrapper]");
   assert.ok(wrapper.style.getPropertyValue("--reka-popper-anchor-width"));
   assert.ok(find(".notification-trigger").classList.contains("active"));
@@ -286,10 +456,21 @@ test("live banners expire, but the center stays open until outside interaction, 
   assert.equal(document.querySelectorAll(".notification-panel .entry").length, 3);
   assert.equal(document.querySelectorAll(".unread-label").length, 3);
   find(".notification-panel .entry").click();
+  assert.equal(center.expanded.value, false);
   await flush();
   assert.deepEqual(opened, ["notification-3"]);
   assert.equal(center.unread.value, 2);
+  assert.equal(find(".notification-panel"), null);
+  find(".notification-trigger").click();
+  await flush();
   assert.equal(document.querySelectorAll(".unread-label").length, 2);
+  find(".notification-panel .entry").click();
+  assert.equal(center.expanded.value, false);
+  await flush();
+  assert.deepEqual(opened, ["notification-3", "notification-3"]);
+  assert.equal(center.unread.value, 2);
+  find(".notification-trigger").click();
+  await flush();
   find(".notification-panel header button:last-child").click();
   await flush();
   assert.equal(center.expanded.value, false);

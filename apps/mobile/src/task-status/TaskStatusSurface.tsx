@@ -31,14 +31,21 @@ export function TaskStatusSurface() {
     () => new Map(instances.map((instance) => [instance.id, instance.name])),
     [instances],
   );
+  const onlineInstances = useMemo(() => instances.length
+    ? new Set(instances.filter((instance) => instance.connectionStatus === 'online').map((instance) => instance.id))
+    : undefined, [instances]);
+  const visibleSnapshot = useMemo(() => !snapshot || !onlineInstances ? snapshot : {
+    ...snapshot,
+    instances: snapshot.instances.filter((entry) => onlineInstances.has(entry.instanceId)),
+  }, [onlineInstances, snapshot]);
   const projection = useMemo(
-    () => projectTaskStatus(snapshot, instanceNames, t, messages),
-    [instanceNames, messages, snapshot, t],
+    () => projectTaskStatus(visibleSnapshot, instanceNames, t, messages),
+    [instanceNames, messages, t, visibleSnapshot],
   );
   const liveActivityProjection = useMemo(() => {
     if (autoStart) return projection;
     if (!trackedSession || trackedSession.controlPlaneId !== controlPlaneId) return undefined;
-    const session = snapshot?.instances
+    const session = visibleSnapshot?.instances
       .find((entry) => entry.instanceId === trackedSession.instanceId)
       ?.aiSessions.sessions.find((candidate) => candidate.id === trackedSession.sessionId);
     return session
@@ -50,11 +57,11 @@ export function TaskStatusSurface() {
         trackedSession.instanceId,
       )
       : undefined;
-  }, [autoStart, controlPlaneId, instanceNames, messages, projection, snapshot, t, trackedSession]);
+  }, [autoStart, controlPlaneId, instanceNames, messages, projection, t, trackedSession, visibleSnapshot]);
   const endLiveActivity = autoStart
-    ? Boolean(snapshot && !liveActivityProjection?.shouldShowLiveActivity)
+    ? Boolean(visibleSnapshot && !liveActivityProjection?.shouldShowLiveActivity)
       : trackedSession
-      ? Boolean(controlPlaneId && (trackedSession.controlPlaneId !== controlPlaneId || snapshot) && !liveActivityProjection?.shouldShowLiveActivity)
+      ? Boolean(controlPlaneId && (trackedSession.controlPlaneId !== controlPlaneId || visibleSnapshot) && !liveActivityProjection?.shouldShowLiveActivity)
       : true;
   const activityUrl = !autoStart && trackedSession
     ? Linking.createURL(`/sessions/${encodeURIComponent(trackedSession.instanceId)}/${encodeURIComponent(trackedSession.sessionId)}`)
@@ -142,8 +149,8 @@ export function TaskStatusSurface() {
     return () => { live = false; };
   }, [activityUrl, autoStart, available, controlPlaneId, endLiveActivity, liveActivityProjection, loaded, localOnly, projection.props, stopTracking, trackedSession]);
 
-  if (!available || !loaded || !localOnly || !target || !snapshot || !connected) return null;
-  return snapshot.instances.flatMap(({ instanceId, aiSessions }) => aiSessions.sessions
+  if (!available || !loaded || !localOnly || !target || !visibleSnapshot || !connected) return null;
+  return visibleSnapshot.instances.flatMap(({ instanceId, aiSessions }) => aiSessions.sessions
     .filter((session) => session.status === 'running' && (target.kind === 'summary'
       || (target.instanceId === instanceId && target.sessionId === session.id)))
     .map((session) => <LocalActivityStream key={JSON.stringify([controlPlaneId, instanceId, session.id])}

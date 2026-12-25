@@ -212,6 +212,46 @@ describe('active assistant message recovery', () => {
     expect(app.store.session(controlPlaneId, instanceId, sessionId)?.turns?.[0].lastMessage).toBe(prefix + ' final');
   });
 
+  test('a compact completion keeps received text until the matching Turn body takes over', async () => {
+    const app = await harness();
+    indexTurn(app.store);
+    app.store.setSessionTurn(controlPlaneId, instanceId, sessionId, 'body-2', { ...turn, status: 'running' });
+    const text = prefix.repeat(150);
+    app.delta(text, 0);
+    expect(app.text()).toBe(text);
+    const completed = projection('idle', 2);
+    const summary = completed.instances[0].aiSessions.sessions[0];
+    summary.latestTurnRef = { id: turn.id, bodyRevision: 'body-3' };
+    summary.lastMessageItemId = itemId;
+    summary.lastMessage = text.slice(0, 800);
+    app.store.replaceSnapshot(controlPlaneId, completed);
+    const view = () => app.store.sessionView(controlPlaneId, instanceId, sessionId);
+    expect(view().messages).toEqual([expect.objectContaining({ itemId, receivedText: text, status: 'complete' })]);
+    app.delta(' late', text.length);
+    app.store.replaceSnapshot(controlPlaneId, completed);
+    expect(app.text()).toBe(text);
+    expect(app.store.setSessionTurn(controlPlaneId, instanceId, sessionId, 'body-3', {
+      ...turn, revision: 3, status: 'completed', lastMessageItemId: itemId, lastMessage: 'Corrected final answer',
+    }, 'body-3')).toBe(true);
+    expect(view().messages).toEqual([]);
+    expect(view().session?.turns?.[0].lastMessage).toBe('Corrected final answer');
+  });
+
+  test('a compact completion cannot carry a different item or Turn across the handoff', async () => {
+    for (const [latestId, finalItem] of [[turn.id, 'other-item'], ['other-turn', itemId]]) {
+      const app = await harness();
+      indexTurn(app.store);
+      app.delta(prefix, 0);
+      expect(app.text()).toBe(prefix);
+      const completed = projection('idle', 2);
+      const summary = completed.instances[0].aiSessions.sessions[0];
+      summary.latestTurnRef = { id: latestId, bodyRevision: 'body-3' };
+      summary.lastMessageItemId = finalItem;
+      app.store.replaceSnapshot(controlPlaneId, completed);
+      expect(app.text()).toBeUndefined();
+    }
+  });
+
   test('a newer running body replaces stale text only after the HTTP timeline proves item order', async () => {
     const app = await harness();
     indexTurn(app.store);

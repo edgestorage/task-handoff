@@ -65,6 +65,7 @@ test("HTTP recovery and personal read events never expose another user's notific
   const instance = (id: string) => ({ id, nodeId: "node" }) as never;
   const requests: unknown[] = [];
   let expiredThrough = 0;
+  let supersededRevisions: number[] = [];
   const items = [1, 2].map((revision) => ({ id: `ntf${revision}`, sessionId: "ses", instanceId: "inst", revision,
     createdAt: "2026-12-24T00:00:00.000Z", level: "info" as const, title: "Done", message: "Complete" }));
   registerNotificationCenter(app, {
@@ -80,10 +81,11 @@ test("HTTP recovery and personal read events never expose another user's notific
     notificationPage: async (_node, id, query) => {
       assert.equal(id, "inst");
       requests.push(query);
-      const retained = items.filter((item) => item.revision > expiredThrough);
+      const skipped = query.view === "center" ? supersededRevisions : [];
+      const retained = items.filter((item) => item.revision > expiredThrough && !skipped.includes(item.revision));
       const matches = query.after !== undefined ? retained.filter((item) => item.revision > query.after!)
         : retained.filter((item) => !query.before || item.revision < query.before).reverse();
-      return { revision: items.length, expiredThrough, items: matches.slice(0, query.limit), hasMore: matches.length > query.limit };
+      return { revision: items.length, expiredThrough, supersededRevisions: skipped, items: matches.slice(0, query.limit), hasMore: matches.length > query.limit };
     },
   }, events, async () => ({ id: "actual-mobile-session", userId: "one", expiresAt: new Date(Date.now() + 60_000).toISOString() }));
   const path = "/api/ai-sessions/notifications";
@@ -116,7 +118,7 @@ test("HTTP recovery and personal read events never expose another user's notific
   assert.equal((await readAll("inst", "ntf104")).statusCode, 404);
   requests.length = 0;
   assert.equal((await readAll()).json().data.readRevision, 103);
-  assert.deepEqual(requests, [{ after: 102, limit: 1 }]);
+  assert.deepEqual(requests, [{ view: "center", after: 102, limit: 1 }]);
   assert.equal((await readAll()).json().data.readRevision, 103);
   assert.equal(received.length, 2);
   const scope = { userId: "one", nodeId: "node", instanceId: "inst" };
@@ -138,6 +140,38 @@ test("HTTP recovery and personal read events never expose another user's notific
   expiredThrough = 104;
   assert.equal((await shard("one")).readRevision, 104);
   assert.deepEqual((await shard("two")).items, []);
+  for (const revision of [105, 106]) items.push({ ...items[0], id: `ntf${revision}`, revision });
+  const mark = (revision: number) => app.inject({ method: "POST", url: `${path}/read`, headers: { user: "one" },
+    payload: { instanceId: "inst", notificationId: `ntf${revision}`, revision } });
+  assert.equal((await mark(106)).json().data.readRevision, 105);
+  items.push({ ...items[0], id: "ntf107", revision: 107 });
+  supersededRevisions = [106];
+  for (const user of ["one", "two"]) {
+    const visible = await shard(user);
+    assert.equal(visible.readRevision, 105);
+    assert.deepEqual(visible.items.map((item: { revision: number }) => item.revision), [107, 105]);
+    assert.equal("supersededRevisions" in visible, false);
+  }
+  assert.equal((await mark(106)).statusCode, 404);
+  assert.equal((await mark(107)).json().data.readRevision, 106);
+  assert.equal((await shard("two")).readRevision, 105);
+  assert.equal((await mark(105)).json().data.readRevision, 107);
+});
+
+test("gateway only accepts declared center gaps and keeps delivery paging contiguous", async () => {
+  const agent = publicNodeAgentCapabilities({ capabilities: { notifications: true, sessionCompletionNotifications: true } });
+  const node = { id: "node", capabilities: { agent } } as Node;
+  const page = { revision: 5, supersededRevisions: [1, 4], hasMore: true,
+    items: [5, 3].map(revision => ({ instanceId: "inst", revision })) };
+  const gateway = new ControlPlaneNodeAgentGateway({ requestSchema: async (_node: Node, path: string) => {
+    assert.equal(path.includes("view=center"), !path.includes("after=0"));
+    return page;
+  } } as never);
+  const query = { view: "center" as const, limit: 2 };
+  assert.equal(await gateway.notificationPage(node, "inst", query), page);
+  await assert.rejects(gateway.notificationPage(node, "inst", { after: 0, limit: 2 }), { code: "INVALID_NOTIFICATION_PAGE" });
+  page.supersededRevisions = [1];
+  await assert.rejects(gateway.notificationPage(node, "inst", query), { code: "INVALID_NOTIFICATION_PAGE" });
 });
 
 test("v0.0.80 without notification capability never receives policy requests", () => {

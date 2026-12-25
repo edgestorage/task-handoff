@@ -257,7 +257,7 @@ impl AcpToolSnapshot {
         command: Option<String>,
     ) -> AiSessionTimelineItem {
         let paths = normalize_paths(paths);
-        let (output, output_truncated) =
+        let (output, output_truncated, file_change_totals) =
             crate::timeline::bounded_activity_output(output, activity_kind);
         AiSessionTimelineItem::Activity {
             id: self.id.clone(),
@@ -269,6 +269,7 @@ impl AcpToolSnapshot {
             input: command.and_then(|command| non_empty_text(&command, MAX_INPUT)),
             output,
             output_truncated,
+            file_change_totals,
             paths: (!paths.is_empty()).then_some(paths),
             exit_code: output_exit_code(self.raw_output.as_ref()),
             duration_ms: None,
@@ -297,9 +298,16 @@ impl AcpToolSnapshot {
 }
 
 #[test]
-fn acp_activity_output_is_bounded() {
+fn acp_activity_output_uses_the_tool_kind() {
     let mut snapshot = AcpToolSnapshot::new("call-1".into(), "turn-1".into());
     snapshot.raw_output = Some(Value::String("中".repeat(2000)));
+    snapshot.kind = ToolKind::Read;
+    assert!(
+        matches!(snapshot.activity(), AiSessionTimelineItem::Activity {
+        output: Some(output), output_truncated: false, ..
+    } if output == "中".repeat(2000))
+    );
+    snapshot.kind = ToolKind::Execute;
     let AiSessionTimelineItem::Activity {
         output: Some(output),
         output_truncated: true,
@@ -308,7 +316,7 @@ fn acp_activity_output_is_bounded() {
     else {
         panic!("expected tool output");
     };
-    assert_eq!(output, "中".repeat(341));
+    assert_eq!(output, "中".repeat(1365));
 }
 
 fn is_list_tool(snapshot: &AcpToolSnapshot, kind: ToolKind) -> bool {

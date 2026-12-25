@@ -1125,20 +1125,27 @@ impl OpenCodeSessionProvider {
                 {
                     ActivityOutputUpdate::Ignored => return,
                     ActivityOutputUpdate::Replacement(output) => {
+                        let mut item = activity(
+                            item_id.to_string(),
+                            turn_id,
+                            "reasoning",
+                            "Reasoning",
+                            Some(AiSessionTimelineActivityStatus::Running),
+                            None,
+                            Some(output),
+                            None,
+                            None,
+                            None,
+                        );
+                        if let AiSessionTimelineItem::Activity {
+                            output_truncated, ..
+                        } = &mut item
+                        {
+                            *output_truncated = true;
+                        }
                         let _ = self.events.send(ProviderEvent::TimelineItem {
                             provider_session_id: provider_session_id.to_string(),
-                            item: activity(
-                                item_id.to_string(),
-                                turn_id,
-                                "reasoning",
-                                "Reasoning",
-                                Some(AiSessionTimelineActivityStatus::Running),
-                                None,
-                                Some(output),
-                                None,
-                                None,
-                                None,
-                            ),
+                            item,
                         });
                         return;
                     }
@@ -3965,10 +3972,15 @@ fn project_tool(
                 .as_str()
                 .filter(|text| !text.is_empty())
         });
-    let (output, output_truncated) = crate::timeline::bounded_activity_output(
+    let (output, output_truncated, output_totals) = crate::timeline::bounded_activity_output(
         raw_output.map(str::to_owned),
         &descriptor.activity_kind,
     );
+    let (input, change_truncated, input_totals) = if descriptor.activity_kind == "fileChange" {
+        crate::timeline::bounded_activity_output(descriptor.input, &descriptor.activity_kind)
+    } else {
+        (descriptor.input, false, None)
+    };
     let failed_exit = descriptor.activity_kind == "commandExecution"
         && descriptor.exit_code.is_some_and(|exit| exit != 0);
     let status = match (state.get("status").and_then(Value::as_str), failed_exit) {
@@ -3992,9 +4004,10 @@ fn project_tool(
         title: descriptor.title,
         status: Some(status),
         summary: descriptor.summary,
-        input: descriptor.input,
+        input,
         output,
-        output_truncated,
+        output_truncated: output_truncated || change_truncated,
+        file_change_totals: output_totals.or(input_totals),
         paths: descriptor.paths,
         exit_code: descriptor.exit_code,
         duration_ms,
@@ -4014,7 +4027,8 @@ fn activity(
     paths: Option<Vec<String>>,
     exit_code: Option<i64>,
 ) -> AiSessionTimelineItem {
-    let (output, output_truncated) = crate::timeline::bounded_activity_output(output, kind);
+    let (output, output_truncated, file_change_totals) =
+        crate::timeline::bounded_activity_output(output, kind);
     AiSessionTimelineItem::Activity {
         id,
         turn_id: turn_id.to_string(),
@@ -4025,6 +4039,7 @@ fn activity(
         input,
         output,
         output_truncated,
+        file_change_totals,
         paths,
         exit_code,
         duration_ms: None,
@@ -5634,6 +5649,26 @@ mod tests {
         );
     }
 
+    #[test]
+    fn file_change_output_caps_structured_patch_metadata() {
+        let state = json!({"metadata": {"files": [{"filePath": "main.rs", "diff": "+中".repeat(9000)}]}, "output": "done"});
+        let AiSessionTimelineItem::Activity {
+            input: Some(input),
+            output: Some(output),
+            output_truncated: true,
+            ..
+        } = project_tool("edit-1", "turn-1", "apply_patch", state.as_object())
+        else {
+            panic!("expected bounded file change");
+        };
+        assert_eq!(output, "done");
+        assert!((32_765..=32_768).contains(&input.len()));
+        assert_eq!(
+            serde_json::from_str::<Value>(&input).unwrap()[0]["filePath"],
+            "main.rs"
+        );
+    }
+
     #[tokio::test]
     async fn stale_snapshot_does_not_reopen_truncated_reasoning_output() {
         let mut stale = running_projection();
@@ -5650,12 +5685,12 @@ mod tests {
         live.reasoning_outputs
             .get_mut("r1")
             .unwrap()
-            .append(&"a".repeat(1025));
+            .append(&"a".repeat(1_000_001));
         reconcile_reasoning(&mut stale, &live);
         assert!(
             matches!(stale.timeline.last(), Some(AiSessionTimelineItem::Activity {
             output: Some(output), output_truncated: true, ..
-        }) if output == &"a".repeat(1024))
+        }) if output == &"a".repeat(1_000_000))
         );
         let (provider, mut events) = live_provider(stale);
         provider.emit_part_delta("s1", "u1", "r1", "reasoning", &"b".repeat(1024));
@@ -5670,7 +5705,7 @@ mod tests {
             .insert("r1".into(), ("u1".into(), "a1".into(), "reasoning".into()));
         projection.reasoning_outputs.insert(
             "r1".into(),
-            crate::timeline::ActivityOutputStream::new(&"a".repeat(1020)),
+            crate::timeline::ActivityOutputStream::new(&"a".repeat(999_998)),
         );
         let (provider, mut events) = live_provider(projection);
         for delta in ["🙂", "b", "more"] {
@@ -5690,7 +5725,7 @@ mod tests {
             panic!("expected one delta and one truncated replacement");
         };
         assert_eq!(delta, "🙂");
-        assert_eq!(output, &format!("{}🙂", "a".repeat(1020)));
+        assert_eq!(output, &format!("{}🙂", "a".repeat(999_998)));
     }
 
     #[tokio::test]

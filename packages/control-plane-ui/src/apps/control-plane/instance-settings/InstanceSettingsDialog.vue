@@ -678,7 +678,7 @@ import { translateApiError } from "../../../i18n/apiError";
 import { runtimeDisplayName } from "../shared/runtimeDisplay";
 import { authorizeInstanceGitCredential, revokeInstanceGitCredential, useGitCredentialsQuery, useInstanceGitCredentialAssignmentsQuery } from "../../../api/queries";
 import { showControlPlaneToast } from "../useControlPlaneToasts";
-import { instanceModelEntityId, instanceModelIdMatches } from "./instanceSettingsState";
+import { instanceModelEntityId, instanceModelIdMatches, instanceSelectionIds } from "./instanceSettingsState";
 import { instanceSourceLabel, instanceSourceLocation, instanceStatusBadgeLabel } from "../useInstanceStatus";
 import { remoteDesktopCapabilities, remoteDesktopVisibleForPlatform } from "../remoteDesktopCapability";
 import { getRemoteDesktopPermissions, getRemoteDesktopSettings, requestRemoteDesktopPermission as postRemoteDesktopPermission, updateRemoteDesktopSettings, type RemoteDesktopSettings } from "../../../api/remoteDesktop";
@@ -1276,7 +1276,7 @@ const attachmentRetentionWillShorten = computed(() => Boolean(
 ));
 const legacyModelSelectionNeedsUpgrade = computed(() => {
   const selection = props.instance?.modelSelection;
-  return Boolean(selection && !selection.modelEntityIds?.length && legacyModelEntityIds(selection).length);
+  return Boolean(selection && selection.modelEntityIds === undefined && instanceSelectionIds(selection).length);
 });
 const modelSelectionDirty = computed(() => JSON.stringify(normalizedSelection(modelSelection.value)) !== JSON.stringify(normalizedSelection(props.instance?.modelSelection || {})));
 const modelsChanged = computed(() => legacyModelSelectionNeedsUpgrade.value || modelSelectionDirty.value);
@@ -1507,16 +1507,8 @@ const modelEntityIds = computed<string[]>({
   },
 });
 
-function legacyModelEntityIds(value: ModelSelection) {
-  return [...new Set([value.codexModelHash, value.claudeModelHash, value.opencodeModelHash]
-    .filter((id): id is string => typeof id === "string" && id.length > 0))];
-}
-
 function normalizedSelection(value: ModelSelection): ModelSelection {
-  const ids = value.modelEntityIds !== undefined
-    ? value.modelEntityIds
-    : legacyModelEntityIds(value);
-  return { modelEntityIds: [...new Set(ids)] };
+  return { modelEntityIds: instanceSelectionIds(value) };
 }
 
 async function saveGeneral() {

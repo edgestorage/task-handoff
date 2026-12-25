@@ -140,7 +140,8 @@ export class ActivityDelivery {
       const previous = this.sent.get(row.revision);
       const participants = new Set<string>();
       let incomplete = false;
-      for (const { nodeId, id: instanceId } of instances) {
+      for (const { nodeId, id: instanceId, online } of instances) {
+        if (!online) continue;
         if (target.kind === "session" && instanceId !== target.instanceId) continue;
         if (!await allows(row, { nodeId, instanceId })) continue;
         const sessions = snapshots.get(instanceId);

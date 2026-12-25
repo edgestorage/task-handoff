@@ -51,7 +51,12 @@ export function registerNotificationCenter(app: FastifyInstance, service: Pick<C
         after = batch.items.at(-1)!.revision;
       }
     }
-    return service.notificationReads.resolve(scope, { expiredThrough, mark, legacy });
+    const { through, sparse, changed } = await service.notificationReads.resolve(scope, { expiredThrough, mark, legacy });
+    const covered = new Set([...sparse].filter(revision => revision <= page.revision));
+    for (const revision of page.supersededRevisions ?? []) {
+      if (revision > through) covered.add(revision);
+    }
+    return { through, sparse, changed, readRevision: Math.min(through, page.revision) + covered.size };
   }
   app.post(`${path}/device`, async (request, reply) => {
     reply.header("cache-control", "private, no-store");
@@ -75,10 +80,9 @@ export function registerNotificationCenter(app: FastifyInstance, service: Pick<C
     const batch = sources.slice(0, batchSize);
     const pages = await Promise.allSettled(batch.map(async ({ id: instanceId, nodeId }) => {
       const page = await service.notificationPage(nodeId, instanceId, {
-        before: query.before, after: query.after, limit: query.limit ?? (query.instanceId ? 50 : 10),
+        view: "center", before: query.before, after: query.after, limit: query.limit ?? (query.instanceId ? 50 : 10),
       });
-      const { through, sparse } = await reads({ userId, nodeId, instanceId }, page);
-      const readRevision = Math.min(through, page.revision) + [...sparse].filter((revision) => revision <= page.revision).length;
+      const { through, sparse, readRevision } = await reads({ userId, nodeId, instanceId }, page);
       return NotificationShardSchema.parse({ nodeId, instanceId, revision: page.revision, expiredThrough: page.expiredThrough,
         readRevision, hasMore: page.hasMore,
         items: page.items.map((item) => ({ ...item, read: item.revision <= through || sparse.has(item.revision) })),
@@ -100,7 +104,7 @@ export function registerNotificationCenter(app: FastifyInstance, service: Pick<C
     if (!allows(source)) throw notFound();
     const { nodeId } = source;
     const scope = { userId, nodeId, instanceId };
-    const page = await service.notificationPage(nodeId, instanceId, { after: revision - 1, limit: 1 });
+    const page = await service.notificationPage(nodeId, instanceId, { view: "center", after: revision - 1, limit: 1 });
     if (page.items[0]?.id !== notificationId || page.items[0].revision !== revision) throw notFound();
     const { changed, readRevision } = await reads(scope, page, { revision, all });
     const data = { notificationId, readRevision, ...(all && { throughRevision: revision }) };

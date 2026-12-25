@@ -149,13 +149,18 @@ test("authoritative live completion writes one notification per root turn, indep
   const page = (await app.inject("/api/node-agent/instances/inst/notifications?after=0")).json().data;
   assert.equal(page.revision, 1);
   assert.equal(page.items[0].sessionCompletion, true);
-  assert.equal(page.items[0].message, "Build check");
+  assert.equal(page.items[0].title, "Build check");
+  assert.equal(page.items[0].message, "Private response");
   assert.equal(page.items[0].sessionId, "session");
-  assert.doesNotMatch(JSON.stringify(page), /Private response|invocationId/);
+  assert.doesNotMatch(JSON.stringify(page), /invocationId/);
+  assert.doesNotMatch(JSON.stringify(events), /Private response|Build check/);
   assert.deepEqual(events.at(-1), [NotificationChangedEvent, { notificationId: page.items[0].id, revision: 1 }, "inst"]);
   assert.deepEqual((await patch(2, true)).json().data, { enabled: true, sessionCompletion: true, revision: 3 });
   publish(15, "idle", "sixth");
   assert.equal(store.page(session).revision, 2);
+  const center = (await app.inject("/api/node-agent/instances/inst/notifications?view=center")).json().data;
+  assert.deepEqual(center.supersededRevisions, [1]);
+  assert.deepEqual(center.items.map((item: { revision: number }) => item.revision), [2]);
   for (const [revision, kind] of [[16, "subagent"], [18, "side-chat"]] as const) {
     const lineage = { kind, parentProviderSessionId: "parent" };
     publish(revision, "running", kind, { lineage });

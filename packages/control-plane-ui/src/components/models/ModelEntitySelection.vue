@@ -103,6 +103,7 @@ import { computed, nextTick, ref } from "vue";
 import { useI18n } from "vue-i18n";
 import { ChevronDown, ChevronUp, ExternalLink, GripVertical, Plus, X } from "@lucide/vue";
 import type { ModelConfig } from "../../api/types";
+import { canAssignInstanceModel } from "../../apps/control-plane/instance-settings/instanceSettingsState";
 import { Button } from "../ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "../ui/dropdown-menu";
 
@@ -121,7 +122,7 @@ const emit = defineEmits<{
 const { t } = useI18n();
 
 const eligibleModels = computed(() => props.models
-  .filter((model) => model.enabled && model.locations?.some((location) => location.enabled && (location.type === "control-plane" || location.nodeId === props.nodeId)))
+  .filter((model) => canAssignInstanceModel(model, props.nodeId))
   .sort((a, b) => a.order - b.order || a.name.localeCompare(b.name) || a.id.localeCompare(b.id)));
 const modelById = computed(() => new Map(props.models.map((model) => [model.id, model])));
 function canonicalModelId(id: string) {

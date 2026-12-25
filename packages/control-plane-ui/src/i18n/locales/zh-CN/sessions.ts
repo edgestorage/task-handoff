@@ -192,6 +192,7 @@ export const sessions = {
     noFileDiff: "没有可用的文本差异",
     commandShell: "Shell",
     outputTruncated: "输出已截断",
+    previewCounts: "预览",
     copyOutput: "复制输出",
     copyDetails: "复制详情",
     noCommandOutput: "没有输出",

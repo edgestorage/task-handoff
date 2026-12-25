@@ -37,7 +37,8 @@
               <component :is="activityIcon(activity)" v-else class="ai-session-activity-kind-icon" :size="15" aria-hidden="true" />
               <span class="ai-session-activity-title">{{ activityLabel(activity) }}</span>
               <span v-if="activitySummary(activity)" class="ai-session-activity-summary" :title="activityHoverText(activity)">{{ activitySummary(activity) }}</span>
-              <span v-if="activity.outputTruncated && (activity.activityKind === 'reasoning' || fileChanges(activity).length)" class="ai-session-activity-truncated">{{ t("sessions.timeline.outputTruncated") }}</span>
+              <AiSessionDiffCounts v-if="fileSummary(activity)?.totals" :counts="fileSummary(activity)!.totals!" :partial="fileSummary(activity)?.partial" />
+              <span v-if="activity.outputTruncated && activity.activityKind === 'reasoning'" class="ai-session-activity-truncated">{{ t("sessions.timeline.outputTruncated") }}</span>
               <small v-if="!isCommandActivity(activity) && visibleStatus(activity.status)">{{ statusLabel(activity.status!) }}</small>
               <ChevronRight v-if="activityIcon(activity)" class="ai-session-activity-disclosure-trailing" :size="15" aria-hidden="true" />
             </button>
@@ -57,7 +58,8 @@
                       <div><MarkdownContent :content="activity.output" :code-tools="markdownCodeTools" /></div>
                     </AiSessionSelectionMenu>
                   </template>
-                  <AiSessionActivityResult v-else :title="activityLabel(activity)" :shell="isCommandActivity(activity)" :input="aiSessionActivityDetailInput(activity)" :output="activity.output" :output-truncated="activity.outputTruncated" :exit-code="activity.exitCode" />
+                  <AiSessionActivityResult v-else :title="activityLabel(activity)" :shell="isCommandActivity(activity)" :input="aiSessionActivityDetailInput(activity)" :output="activity.output" :output-truncated="activity.activityKind !== 'fileChange' && activity.outputTruncated" :exit-code="activity.exitCode" />
+                  <span v-if="activity.activityKind === 'fileChange' && activity.outputTruncated" class="ai-session-activity-truncated">{{ t("sessions.timeline.outputTruncated") }}</span>
                 </div>
               </div>
             </Transition>
@@ -97,10 +99,11 @@ import {
   Wrench,
 } from "@lucide/vue";
 import type { AiSessionTimelineActivity } from "@task-handoff/protocol/ai-sessions";
-import { aiSessionActivityDetailInput, aiSessionFileChanges, localizedAiSessionActivityTitle } from "@task-handoff/control-plane-client";
+import { aiSessionActivityDetailInput, aiSessionFileChangeSummary, localizedAiSessionActivityTitle } from "@task-handoff/control-plane-client";
 import AiSessionSelectionMenu from "./AiSessionSelectionMenu.vue";
 import AiSessionActivityResult from "./AiSessionActivityResult.vue";
 import AiSessionFileChanges from "./AiSessionFileChanges.vue";
+import AiSessionDiffCounts from "./AiSessionDiffCounts.vue";
 import AiSessionToolImagePreview from "./AiSessionToolImagePreview.vue";
 import {
   beginDisclosureTransition,
@@ -158,7 +161,9 @@ const markdownCodeTools = computed(() => ({
 const latest = computed(() => props.activities.at(-1));
 const summaryLabel = computed(() => t("sessions.timeline.activityCount", { count: props.activities.length }));
 const summaryAvailable = computed(() => props.summaryVisible && props.activities.length > 1);
-const fileChangesByActivityId = computed(() => new Map(props.activities.map((activity) => [activity.id, aiSessionFileChanges(activity)])));
+const fileSummaries = computed(() => new Map(props.activities
+  .filter((activity) => activity.activityKind === "fileChange")
+  .map((activity) => [activity.id, aiSessionFileChangeSummary(activity)])));
 const groupOpen = ref(props.summaryVisible ? props.open : true);
 const groupVisible = computed(() => !summaryAvailable.value || groupOpen.value);
 const openActivities = ref(new Set<string>());
@@ -175,9 +180,8 @@ function toolImageUrl(activity: AiSessionTimelineActivity) {
     || activity.status === "running" || activity.status === "failed") return;
   return `/api/controlled-instances/${encodeURIComponent(instanceId)}/ai-sessions/${encodeURIComponent(sessionId)}/turns/${encodeURIComponent(activity.turnId)}/tool-activity/${encodeURIComponent(activity.id)}/image`;
 }
-function fileChanges(activity: AiSessionTimelineActivity) {
-  return fileChangesByActivityId.value.get(activity.id) || [];
-}
+function fileSummary(activity: AiSessionTimelineActivity) { return fileSummaries.value.get(activity.id); }
+function fileChanges(activity: AiSessionTimelineActivity) { return fileSummary(activity)?.changes ?? []; }
 function statusLabel(status: NonNullable<AiSessionTimelineActivity["status"]>) {
   return t(`sessions.timeline.status.${status}`);
 }
@@ -316,6 +320,7 @@ function runtimePathBasename(path: string) {
 .ai-session-activity-item-head[aria-expanded="true"] > .ai-session-activity-disclosure-trailing { transform: rotate(90deg); }
 .ai-session-activity-item-head > .ai-session-activity-summary::before { content: "\00b7"; margin-right: 5px; }
 .ai-session-activity-truncated { color: color-mix(in srgb, var(--status-warning) 74%, var(--text)); font-size: 12px; white-space: normal; }
+.ai-session-activity-details-content > .ai-session-activity-truncated { justify-self: center; padding: 4px 0; }
 .ai-session-activity-item-head small {
   flex: 0 0 auto;
   margin-left: auto;

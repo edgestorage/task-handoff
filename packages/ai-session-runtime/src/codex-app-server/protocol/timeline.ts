@@ -113,6 +113,7 @@ function codexTimelineSemanticIdentity(item: AiSessionTimelineItem) {
     item.input,
     item.output,
     item.outputTruncated,
+    item.fileChangeTotals,
     item.paths,
     item.exitCode,
   ]);

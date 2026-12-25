@@ -1654,6 +1654,7 @@ import AiSessionStreamingMarkdown from "../../../components/ai-session/AiSession
 import { vAiSessionCardAutoScroll } from "../../../components/ai-session/aiSessionCardAutoScroll";
 import AiSessionToolActivity from "../../../components/ai-session/AiSessionToolActivity.vue";
 import { useAiSessionTimelinePresentation } from "../useAiSessionTimelinePresentation";
+import { useNotificationSessionView } from "../notifications/useNotificationCenter";
 import { useAiSessionConversationWidth } from "../useAiSessionConversationWidth";
 import { useAiSessionTimelineViewMode } from "../useAiSessionTimelineViewMode";
 import { useAiSessionQueuePlacement } from "../useAiSessionQueuePlacement";
@@ -1678,6 +1679,7 @@ import { showControlPlaneToast, showDelayedControlPlaneLoadingToast } from "../u
 import { nativeNodeFolderSelectionResult, nodeLocalFolderDisplayName, nodePathName, relativeNodePathSegments, type NativeNodeFolderPicker } from "../nodePath";
 import { filterInstanceCwdFolders, findInstanceCwdFolderByPath, partitionInstanceCwdFolders, selectableInstanceCwdFolders } from "../shared/instanceCwdFolders";
 import { createOrReuseNodeLocalFolder } from "../shared/nodeLocalFolderConflict";
+import { LIST_SIDEBAR_MIN_WIDTH } from "../shared/useResizablePane";
 import NodeStorageFolderPickerDialog from "../settings/NodeStorageFolderPickerDialog.vue";
 import ControlPlaneInput from "../shared/ControlPlaneInput.vue";
 import InstanceActionMenuContent from "../shared/InstanceActionMenuContent.vue";
@@ -1793,8 +1795,6 @@ const SHOW_EMPTY_PATH_GROUPS_STORAGE_KEY = "task-handoff.control-plane.ai-sessio
 const SORT_BY_STATUS_STORAGE_KEY = "task-handoff.control-plane.ai-sessions-sort-by-status";
 const SESSION_LIST_LAYOUT_STORAGE_KEY = "task-handoff.control-plane.ai-sessions-list-layout";
 const SIDEBAR_WIDTH_STORAGE_KEY = "task-handoff.control-plane.ai-sessions-sidebar-width";
-const SIDEBAR_WIDTH_DEFAULT = 360;
-const SIDEBAR_WIDTH_MIN = 260;
 const SIDEBAR_WIDTH_MAX = 520;
 
 function storedGroupByPath() {
@@ -1820,13 +1820,13 @@ function storedSessionListLayout(): AiSessionListLayout {
 }
 
 function clampSidebarWidth(value: number) {
-  return Math.min(SIDEBAR_WIDTH_MAX, Math.max(SIDEBAR_WIDTH_MIN, Math.round(value)));
+  return Math.min(SIDEBAR_WIDTH_MAX, Math.max(LIST_SIDEBAR_MIN_WIDTH, Math.round(value)));
 }
 
 function storedSidebarWidth() {
   const stored = window.localStorage?.getItem(SIDEBAR_WIDTH_STORAGE_KEY);
   const value = stored ? Number(stored) : Number.NaN;
-  return Number.isFinite(value) ? clampSidebarWidth(value) : SIDEBAR_WIDTH_DEFAULT;
+  return Number.isFinite(value) ? clampSidebarWidth(value) : LIST_SIDEBAR_MIN_WIDTH;
 }
 
 const props = defineProps<{
@@ -3011,6 +3011,12 @@ const selectedSessionShowsLatest = computed(() => {
   if (effectiveTimelineViewMode.value === "full") return isFollowingLatest.value;
   return promptIndexFor(session) >= latestPromptIndex(session);
 });
+useNotificationSessionView(() => {
+  const session = selectedSession.value;
+  if (!session || historyMode.value || showNewSession.value) return;
+  return { nodeId: props.instance.nodeId, instanceId: props.instance.id, sessionId: session.id,
+    canRead: selectedSessionShowsLatest.value && selectedSessionContentState.value === "ready" };
+});
 let markingReadSessionId = "";
 watch(() => ({
   id: selectedSession.value?.id,
@@ -3545,7 +3551,8 @@ function startSidebarResize(event: PointerEvent) {
   const maximumWidth = sessionListCompact.value
     ? Math.min(SIDEBAR_WIDTH_MAX, Math.max(0, panelBounds.width.value - 40))
     : SIDEBAR_WIDTH_MAX;
-  const minimumWidth = Math.min(SIDEBAR_WIDTH_MIN, maximumWidth);
+  const minimumWidth = LIST_SIDEBAR_MIN_WIDTH;
+  if (maximumWidth <= minimumWidth) return;
   document.body.classList.add("session-ai-sidebar-resizing");
   const handlePointerMove = (moveEvent: PointerEvent) => {
     sidebarWidth.value = Math.min(maximumWidth, Math.max(minimumWidth, Math.round(startWidth + moveEvent.clientX - startX)));

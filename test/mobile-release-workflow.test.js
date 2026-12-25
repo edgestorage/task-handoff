@@ -43,6 +43,19 @@ test("mobile releases use the production variant and official thandoff cloud ide
   assert.equal(discovery.fallbackOrigin, "https://cloud.thandoff.com");
 });
 
+test("Android releases opt into FCM before prebuild and check the APK before publication", () => {
+  const android = workflow.slice(workflow.indexOf("\n  android:"), workflow.indexOf("\n  ios:"));
+  const prebuild = android.indexOf("expo prebuild --clean --platform android");
+  const setup = android.slice(0, prebuild);
+  assert.ok(prebuild > 0);
+  assert.match(setup, /secrets\.ANDROID_GOOGLE_SERVICES_JSON_BASE64/);
+  assert.match(setup, /if \[\[ -z "\$GOOGLE_SERVICES_JSON_BASE64" \]\]; then[^]*?exit 0/);
+  assert.match(setup, /TASK_HANDOFF_MOBILE_PUSH=1" >> "\$GITHUB_ENV"/);
+  assert.match(setup, /TASK_HANDOFF_GOOGLE_SERVICES_JSON=\$config_path" >> "\$GITHUB_ENV"/);
+  const check = android.indexOf("string/google_app_id");
+  assert.ok(check > prebuild && check < android.indexOf("name: Publish Android APK to GitHub Release"));
+});
+
 test("iOS releases sign the notification service and validate production APNs before upload", () => {
   const ios = workflow.slice(workflow.indexOf("\n  ios:"));
   assert.match(ios, /environment: ios-production\n    env:\n      TASK_HANDOFF_MOBILE_PUSH: "1"\n      TASK_HANDOFF_APNS_ENVIRONMENT: production/);

@@ -1,10 +1,11 @@
-import { BadgeCheck, Box, Cloud, Container, Cpu, GitBranch, Globe, KeyRound, Keyboard, Layers, Link2, MessagesSquare, Monitor, MonitorSmartphone, Palette, RefreshCw, Server, Users, Zap } from "@lucide/vue";
+import { BadgeCheck, Bell, Box, Cloud, Container, Cpu, GitBranch, Globe, KeyRound, Keyboard, Layers, Link2, MessagesSquare, Monitor, MonitorSmartphone, Palette, RefreshCw, Server, Users, Zap } from "@lucide/vue";
 import { isFeatureEnabled } from "../../../lib/featureFlags.ts";
 
 export type PreferenceSection = "basic" | "input" | "public-access" | "maintenance";
-export type SettingsSection = PreferenceSection | "chat" | "images" | "environment-templates" | "projects" | "nodes" | "instances" | "models" | "subscriptions" | "git-credentials" | "triggers" | "mobile-sessions" | "users" | "cloud-connectivity" | "remote-desktop" | "embedded-browser";
+export type SettingsSection = PreferenceSection | "chat" | "images" | "environment-templates" | "projects" | "nodes" | "instances" | "models" | "subscriptions" | "git-credentials" | "triggers" | "notifications" | "mobile-sessions" | "users" | "cloud-connectivity" | "remote-desktop" | "embedded-browser";
 
 type SettingsSectionAccess = {
+  notifications: boolean;
   manageSecrets: boolean;
   manageSettings: boolean;
   manageUsers: boolean;
@@ -38,6 +39,7 @@ export function buildSettingsSections(t: (key: string) => string, access: Settin
       items: [
         { id: "basic", label: t("settings.basic"), icon: Palette, keywords: t("settings.directory.appearanceTerms") },
         { id: "input", label: t("settings.directory.input"), icon: Keyboard, keywords: t("settings.directory.inputTerms") },
+        ...(access.notifications ? [{ id: "notifications" as const, label: t("navigation.notifications.settings"), icon: Bell, keywords: t("navigation.notifications.title") }] : []),
         { id: "mobile-sessions", label: t("settings.mobileSessions.navigation"), icon: MonitorSmartphone, keywords: t("settings.mobileSessions.description") + " CLI" },
       ],
     },

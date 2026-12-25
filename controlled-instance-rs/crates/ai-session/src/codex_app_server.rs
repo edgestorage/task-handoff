@@ -5058,7 +5058,7 @@ fn project_codex_timeline_activity(
         "enteredReviewMode" | "exitedReviewMode" => summary = string_field(item, "review"),
         _ => {}
     }
-    let (output, output_truncated) =
+    let (output, output_truncated, file_change_totals) =
         crate::timeline::bounded_activity_output(output, &projected_kind);
     AiSessionTimelineItem::Activity {
         id: id.to_string(),
@@ -5074,6 +5074,7 @@ fn project_codex_timeline_activity(
         input: bounded(input, 100_000),
         output,
         output_truncated,
+        file_change_totals,
         paths: paths.map(|mut values| {
             values.truncate(500);
             values
@@ -5315,6 +5316,7 @@ fn codex_timeline_semantic_identity(item: &AiSessionTimelineItem) -> String {
             input,
             output,
             output_truncated,
+            file_change_totals,
             paths,
             exit_code,
             ..
@@ -5327,6 +5329,7 @@ fn codex_timeline_semantic_identity(item: &AiSessionTimelineItem) -> String {
             input,
             output,
             output_truncated.then_some(true),
+            file_change_totals,
             paths,
             exit_code,
         ]))
@@ -8505,12 +8508,12 @@ mod tests {
     #[test]
     fn codex_command_output_is_bounded_in_utf8_bytes() {
         for (output, expected) in [
-            ("a".repeat(1024), "a".repeat(1024)),
-            ("a".repeat(1025), "a".repeat(1024)),
-            ("中".repeat(2000), "中".repeat(341)),
+            ("a".repeat(4096), "a".repeat(4096)),
+            ("a".repeat(4097), "a".repeat(4096)),
+            ("中".repeat(2000), "中".repeat(1365)),
             (
-                format!("a{}", "🙂".repeat(256)),
-                format!("a{}", "🙂".repeat(255)),
+                format!("a{}", "🙂".repeat(1024)),
+                format!("a{}", "🙂".repeat(1023)),
             ),
         ] {
             let truncated = output != expected;

@@ -558,6 +558,19 @@ test('detail preserves turn and streaming message identity order', () => {
   expect(items[1]).toEqual(expect.objectContaining({ streamKey: 'turn-1:item-1', streaming: true }));
 });
 
+test.each([detailItems, conversationDetailItems])('%p keeps the assistant row and playback identity through completion', (project) => {
+  const message = { instanceId: 'instance-1', sessionId: session.id, turnId: 'provider-turn', itemId: 'item-1', receivedText: 'Final answer', status: 'streaming' as const, updatedAt: session.updatedAt };
+  const turn = { ...session.turns![0], providerTurnId: message.turnId };
+  const running = { ...session, turns: [turn] };
+  const completed = { ...session, status: 'idle' as const, turns: [{
+    ...turn, status: 'completed' as const, lastMessageItemId: message.itemId, lastMessage: message.receivedText,
+  }] };
+  const live = project(running, [message]).find((item) => item.role === 'assistant')!;
+  const final = project(completed, []).find((item) => item.role === 'assistant');
+  expect(final).toMatchObject({ id: live.id, streamKey: live.streamKey, text: live.text, streaming: false });
+  expect(final?.actions).toBeDefined();
+});
+
 test('streaming detail comparison skips unchanged history rows and updates the live row', () => {
   const history = { id: 'history-1', role: 'assistant' as const, text: 'Settled answer', actions: { timestamp: '2026-08-05T00:00:00.000Z' } };
   const streaming = { id: 'stream-1', role: 'assistant' as const, text: 'Live', streaming: true, streamKey: 'turn-1:item-1' };
@@ -3182,13 +3195,13 @@ test('assistant markdown trims its end spacing when message actions are visible'
 });
 
 test('streaming text uses the Web fade duration while tables and reduced motion disable character fades', () => {
-  expect(CHARACTER_FADE_MS).toBe(150);
+  expect(CHARACTER_FADE_MS).toBe(240);
   expect(shouldAnimateMarkdownText(true, false, ['paragraph'])).toBe(true);
   expect(shouldAnimateMarkdownText(true, false, ['td', 'tr', 'table'])).toBe(false);
   expect(shouldAnimateMarkdownText(true, true, ['paragraph'])).toBe(false);
 });
 
-test('new text nodes created during streaming run the 150ms character fade', async () => {
+test('new text nodes created during streaming run the 240ms character fade', async () => {
   const timing = jest.spyOn(Animated, 'timing').mockImplementation((_value, config) => ({
     reset: () => undefined,
     start: () => undefined,
@@ -3216,6 +3229,26 @@ test('active iOS Markdown keeps the animated RN text tree until the response set
   expect(paragraph.props.selectable).toBe(true);
   expect(paragraph.props.uiTextView).toBeUndefined();
   await screen.unmount();
+});
+
+test('settling multi-paragraph Markdown does not fade already visible text again', async () => {
+  const timing = jest.spyOn(Animated, 'timing');
+  jest.useFakeTimers();
+  try {
+    const content = 'First paragraph\n\nSecond paragraph';
+    const screen = await render(<SafeMarkdown streamKey="turn:item" streaming nativeSelectable={false}>{content}</SafeMarkdown>);
+    await screen.rerender(<SafeMarkdown streamKey="turn:item" streaming nativeSelectable={false}>{content + '!'}</SafeMarkdown>);
+    await act(() => jest.advanceTimersByTime(500));
+    expect(timing).toHaveBeenCalled();
+    timing.mockClear();
+    await screen.rerender(<SafeMarkdown streamKey="turn:item" nativeSelectable={false}>{content + '!'}</SafeMarkdown>);
+    expect(timing).not.toHaveBeenCalled();
+    screen.getByText('Second paragraph!');
+    await screen.unmount();
+  } finally {
+    timing.mockRestore();
+    jest.useRealTimers();
+  }
 });
 
 test('independent character animations coalesce their completed state into one frame', async () => {

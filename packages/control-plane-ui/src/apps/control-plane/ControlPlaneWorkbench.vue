@@ -334,10 +334,10 @@
             </ScrollArea>
           </DropdownMenuContent>
         </DropdownMenu>
+        <span class="story-resource-toggle-divider" aria-hidden="true" />
         <NotificationCenter v-if="notificationAccess" v-bind="notificationProps" @open="openNotification" @retry="recoverNotifications" />
         <Transition name="action-inbox-slot">
           <div v-if="actionInboxVisible && actionInboxCollapsed" class="action-inbox-slot">
-            <span class="story-resource-toggle-divider" aria-hidden="true" />
             <ActionInboxTrigger
               :items="actionInboxItems"
               :expanded="!actionInboxCollapsed"
@@ -346,7 +346,6 @@
             />
           </div>
         </Transition>
-        <span class="story-resource-toggle-divider" aria-hidden="true" />
         <TooltipProvider :delay-duration="120">
           <Tooltip>
             <TooltipTrigger as-child>
@@ -950,6 +949,7 @@
         v-model:collapsed="settingsNavigationCollapsed"
         :choose-project-folder="desktopBridge?.chooseProjectFolder"
         :desktop-updates="desktopUpdates"
+        :notification-preferences="notificationPreferences"
         :update-center-supported="updateCenter.supported.value === true"
         :update-center-disabled="updateCenter.disabled.value"
         :node-update-signal="nodeUpdateSignal"
@@ -1331,7 +1331,8 @@ import ActionInbox from "./action-inbox/ActionInbox.vue";
 import type { Item as ActionInboxItem } from "./action-inbox/ActionInbox.vue";
 import ActionInboxTrigger from "./action-inbox/ActionInboxTrigger.vue";
 import NotificationCenter from "./notifications/NotificationCenter.vue";
-import { useNotificationCenter, type CenterItem } from "./notifications/useNotificationCenter";
+import { notificationSessionViewKey, useNotificationCenter, type CenterItem } from "./notifications/useNotificationCenter";
+import { useNotificationPreference } from "./notifications/useNotificationPreference";
 import { useDesktopNotifications, type DesktopNotificationBridge } from "./notifications/useDesktopNotifications";
 import { nodeAgentCapabilitiesFromPublicNode, supportsNodeNotifications, supportsSessionCompletionNotifications } from "@task-handoff/protocol/node-agent-capabilities";
 import { aiSessionApprovalItems, type AiSessionApprovalDecision } from "./action-inbox/aiSessionApprovals";
@@ -2821,8 +2822,10 @@ const notificationAccess = computed(() => {
   if (access.permissionIds.includes("nodes:read") && !notificationNodes.value.length) return "";
   return currentAccessEpoch(access);
 });
+const notificationUserId = computed(() => currentAccess.data.value?.userId);
+const bannersEnabled = useNotificationPreference(notificationUserId, "banners", true);
 const desktopNotifications = useDesktopNotifications(
-  desktopBridge?.notifications, notificationAccess, computed(() => currentAccess.data.value?.userId),
+  desktopBridge?.notifications, notificationAccess, notificationUserId,
   (completion) => t(completion ? "navigation.notifications.completed" : "navigation.notifications.systemSummary"),
   (target) => {
     const item = notificationCenter.resolve(target);
@@ -2835,15 +2838,24 @@ const desktopNotifications = useDesktopNotifications(
     openNotification(item);
   },
 );
-const notificationCenter = useNotificationCenter(sharedControlPlaneClient.aiSessions, desktopNotifications?.present);
+const notificationCenter = useNotificationCenter(sharedControlPlaneClient.aiSessions, desktopNotifications?.present, desktopNotifications?.dismiss, bannersEnabled);
+provide(notificationSessionViewKey, notificationCenter.viewSession);
+const notificationPreferences = computed(() => {
+  if (!notificationAccess.value) return;
+  const managedNodes = currentAccess.data.value?.permissionIds.includes("secrets:manage") ? notificationNodes.value : [];
+  return {
+    bannersEnabled,
+    desktop: desktopNotifications,
+    nodes: managedNodes.map((node) => ({
+      id: node.id, name: node.name,
+      supportsCompletion: supportsSessionCompletionNotifications(nodeAgentCapabilitiesFromPublicNode(node.capabilities)),
+    })),
+    policyVersions: notificationCenter.policyVersions.value,
+  };
+});
 const notificationProps = computed(() => ({
   center: notificationCenter,
-  desktop: desktopNotifications,
-  nodes: notificationNodes.value.map((node) => ({
-    id: node.id, name: node.name,
-    supportsCompletion: supportsSessionCompletionNotifications(nodeAgentCapabilitiesFromPublicNode(node.capabilities)),
-  })),
-  manage: notificationNodes.value.length > 0 && currentAccess.data.value?.permissionIds.includes("secrets:manage") === true,
+  preferences: notificationPreferences.value,
   sources: boardInstancesWithAiSessions.value.map((instance) => ({
     id: instance.id, name: instanceDisplayName(instance),
   })),

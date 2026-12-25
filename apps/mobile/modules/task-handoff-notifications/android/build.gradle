@@ -8,10 +8,15 @@ version = '0.0.1'
 
 android {
   namespace 'expo.modules.taskhandoffnotifications'
+
+  defaultConfig {
+    versionName project.version
+  }
 }
 
 dependencies {
   implementation 'com.facebook.react:react-android'
+  implementation 'com.google.android.gms:play-services-base:18.9.0'
   implementation platform('com.google.firebase:firebase-bom:34.7.0')
   implementation 'com.google.firebase:firebase-messaging'
   implementation 'org.bouncycastle:bcprov-jdk18on:1.79'

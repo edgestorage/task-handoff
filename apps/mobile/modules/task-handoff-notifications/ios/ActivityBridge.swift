@@ -24,7 +24,9 @@ actor ActivityBridge {
   private let sequenceName = "activity.sequence"
   private var pendingPreview: P256.KeyAgreement.PrivateKey?
   private var observing = Set<String>()
+  private var queue = ActivityTokenQueue()
   private var uploads: Task<Void, Never>?
+  private var retry: Task<Void, Never>?
   private let session: URLSession = {
     let config = URLSessionConfiguration.ephemeral
     config.httpCookieStorage = nil
@@ -75,6 +77,8 @@ actor ActivityBridge {
     pendingPreview = nil
     if let next, current() == next {
       if let store, try store.load()?.grant != next { throw ActivityPreview.Failure.grant }
+      queue.resume()
+      flush(next)
       return
     }
     try store?.remove()
@@ -83,6 +87,10 @@ actor ActivityBridge {
       try NotificationVault.remove("activity.preview.key")
     }
     try NotificationVault.remove(grantName)
+    retry?.cancel()
+    uploads?.cancel()
+    uploads = nil
+    queue = ActivityTokenQueue()
     for activity in Live.activities where activity.content.state.name == "TaskStatusActivity" {
       await activity.end(nil, dismissalPolicy: .immediate)
     }
@@ -135,16 +143,19 @@ actor ActivityBridge {
     } : nil
     let tokens = Task {
       var last = activity.pushToken
-      if let last { enqueue(generation, last) }
+      if let last, !Task.isCancelled, current() == owner { enqueue(generation, last) }
       for await token in activity.pushTokenUpdates {
-        guard current() == owner else { break }
+        guard !Task.isCancelled, current() == owner else { break }
         if token != last { enqueue(generation, token); last = token }
       }
     }
     Task {
       for await state in activity.activityStateUpdates {
         if state == .ended || state == .dismissed {
-          if current() == owner && state == .dismissed { enqueue(generation, nil) }
+          if current() == owner {
+            if state == .dismissed { enqueue(generation, nil) }
+            else { queue.discard(generation) }
+          }
           break
         }
       }
@@ -158,16 +169,39 @@ actor ActivityBridge {
 
   private func enqueue(_ generation: String?, _ data: Data?) {
     guard let owner = current() else { return }
-    let prior = uploads
+    queue.enqueue(generation, data)
+    flush(owner)
+  }
+
+  private func flush(_ owner: ActivityRegistration) {
+    retry?.cancel()
+    retry = nil
+    guard uploads == nil, let next = queue.next else { return }
+    let formatter = ISO8601DateFormatter()
+    formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+    guard let expiry = formatter.date(from: owner.expiresAt), expiry > Date(), current() == owner else {
+      queue = ActivityTokenQueue()
+      return
+    }
+    if next.due > .now {
+      retry = Task {
+        do { try await Task.sleep(until: next.due, clock: .continuous) } catch { return }
+        if !Task.isCancelled { flush(owner) }
+      }
+      return
+    }
     uploads = Task {
-      await prior?.value
-      guard current() == owner else { return }
-      do { try await report(owner, generation, data.map(hex)) } catch { return }
+      guard !Task.isCancelled else { return }
+      let status = try? await report(owner, next.generation, next.token.map(hex))
+      guard !Task.isCancelled else { return }
+      uploads = nil
+      queue.complete(next, status: status)
+      flush(owner)
     }
   }
 
-  private func report(_ grant: ActivityRegistration, _ generation: String?, _ token: String?) async throws {
-    let sequence = ((try? JSONDecoder().decode(Int.self, from: NotificationVault.data(sequenceName))) ?? 0) + 1
+  private func report(_ grant: ActivityRegistration, _ generation: String?, _ token: String?) async throws -> Int {
+    let sequence = (try NotificationVault.existingData(sequenceName).map { try JSONDecoder().decode(Int.self, from: $0) } ?? 0) + 1
     try NotificationVault.put(sequenceName, JSONEncoder().encode(sequence))
     let proof: [Any] = ["task-handoff:activity", "2026-12-24", "token", grant.senderPublicKey, grant.installationId,
       grant.grantRevision, grant.expiresAt, sequence, generation as Any, token as Any]
@@ -180,11 +214,8 @@ actor ActivityBridge {
     request.httpMethod = "POST"
     request.setValue("application/json", forHTTPHeaderField: "Content-Type")
     request.httpBody = try JSONSerialization.data(withJSONObject: body)
-    for attempt in 0..<3 {
-      guard current() == grant else { return }
-      if let (_, response) = try? await session.data(for: request), let http = response as? HTTPURLResponse,
-        http.statusCode < 500 && http.statusCode != 429 { return }
-      try await Task.sleep(for: .seconds(1 << attempt))
-    }
+    let (_, response) = try await session.data(for: request)
+    guard let http = response as? HTTPURLResponse else { throw NotificationFailure.invalid }
+    return http.statusCode
   }
 }

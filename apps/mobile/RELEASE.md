@@ -69,6 +69,11 @@ Create a protected GitHub environment named `android-production`, require a revi
 | `ANDROID_KEYSTORE_PASSWORD` | Keystore password |
 | `ANDROID_KEY_ALIAS` | Release key alias, such as `taskhandoff` |
 | `ANDROID_KEY_PASSWORD` | Private key password |
+| `ANDROID_GOOGLE_SERVICES_JSON_BASE64` | Optional: one-line Base64 of the Firebase Android `google-services.json` client file for `com.taskhandoff.mobile` |
+
+For FCM, register `com.taskhandoff.mobile` in Firebase and encode the downloaded client file with `base64 -i google-services.json | pbcopy` on macOS. Configure the matching project's FCM HTTP v1 credentials only on the Coordinator. Never use a service account file in the mobile build. Without the optional secret the workflow still publishes an APK without FCM; a supplied but invalid configuration fails the build.
+
+The same APK works with or without Google Play services. On Android 8+ with working Play services, Firebase configuration and a push-capable Control Plane, check notification permission, background delivery and opening a notification. Without Play services, check that the app connects normally without prompting for notification permission or showing push settings.
 
 Restrict both production environments to the `mobile-v*` tag namespace.
 

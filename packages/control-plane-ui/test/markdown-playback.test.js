@@ -28,28 +28,65 @@ async function visibility(state) {
   await nextTick();
 }
 
-test("a burst or accumulated backlog skips the queue, then small live additions animate", async (context) => {
+function playbackClock(context) {
+  const frames = new Map();
+  let frameId = 0;
+  let time = 0;
+  context.mock.method(performance, "now", () => time);
+  context.mock.method(globalThis, "requestAnimationFrame", (callback) => {
+    frames.set(++frameId, callback);
+    return frameId;
+  });
+  context.mock.method(globalThis, "cancelAnimationFrame", (id) => frames.delete(id));
+  return () => {
+    time += 40;
+    for (const [id, callback] of [...frames]) {
+      frames.delete(id);
+      callback(time);
+    }
+  };
+}
+
+test("larger live backlogs advance faster without jumping to the end", async (context) => {
+  const advance = playbackClock(context);
+  const views = [20, 160, 2000, 60000].map((size) => {
+    const view = start(context);
+    view.content.value += "字".repeat(size);
+    return view;
+  });
+  await nextTick();
+  for (const view of views) {
+    assert.equal(view.displayContent.value, "initial");
+    assert.equal(view.revealEnabled.value, true);
+  }
+  advance();
+  let previousCount = 0;
+  for (const view of views) {
+    const count = view.displayContent.value.length - "initial".length;
+    assert.ok(count > previousCount);
+    assert.notEqual(view.displayContent.value, view.content.value);
+    previousCount = count;
+  }
+  for (let frame = 0; frame < 50; frame++) advance();
+  for (const view of views) assert.equal(view.displayContent.value, view.content.value);
+});
+
+test("finishing a visible stream plays the remaining text progressively", async (context) => {
+  const advance = playbackClock(context);
   const view = start(context);
-  assert.equal(view.displayContent.value, "initial");
-  assert.equal(view.revealEnabled.value, false);
-  view.content.value += "x".repeat(2000);
-  await nextTick();
-  assert.equal(view.displayContent.value, view.content.value);
-  assert.equal(view.revealEnabled.value, false);
-  view.content.value += "a".repeat(80);
-  await nextTick();
-  assert.equal(view.revealEnabled.value, true);
-  assert.notEqual(view.displayContent.value, view.content.value);
-  view.content.value += "b".repeat(80);
-  await nextTick();
-  assert.equal(view.displayContent.value, view.content.value);
   view.content.value += "c".repeat(75);
   await nextTick();
   view.streaming.value = false;
   await nextTick();
-  assert.equal(view.displayContent.value, view.content.value);
+  assert.equal(view.displayContent.value, "initial");
+  assert.equal(view.revealEnabled.value, true);
+  assert.equal(view.pacingFinal.value, false);
+  advance();
+  assert.notEqual(view.displayContent.value, "initial");
+  assert.notEqual(view.displayContent.value, view.content.value);
+  for (let frame = 0; frame < 30; frame++) advance();
   assert.equal(view.pacingFinal.value, true);
-  assert.equal(view.revealEnabled.value, false);
+  assert.equal(view.displayContent.value, view.content.value);
 });
 
 test("hidden completion restores the final snapshot without replay on return", async (context) => {

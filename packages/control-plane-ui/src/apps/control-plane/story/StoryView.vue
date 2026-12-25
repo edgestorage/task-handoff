@@ -661,7 +661,7 @@ import { Tabs, TabsList, TabsTrigger } from "../../../components/ui/tabs";
 import { Popover, PopoverContent, PopoverTrigger } from "../../../components/ui/popover";
 import ControlPlaneSelect from "../shared/ControlPlaneSelect.vue";
 import ControlPlaneSelectItem from "../shared/ControlPlaneSelectItem.vue";
-import { useResizablePane } from "../shared/useResizablePane";
+import { LIST_SIDEBAR_MIN_WIDTH, useResizablePane } from "../shared/useResizablePane";
 import { ContextMenu, ContextMenuTrigger } from "../../../components/ui/context-menu";
 import AiSessionCardContextMenu from "../../../components/ai-session/AiSessionCardContextMenu.vue";
 import AiSessionMarks from "../../../components/ai-session/AiSessionMarks.vue";
@@ -1218,8 +1218,8 @@ const {
 } = useResizablePane({
   widthStorageKey: "task-handoff.control-plane.stories.sidebar-width",
   collapseStorageKey: "task-handoff.control-plane.stories.sidebar-collapse-mode",
-  defaultWidth: 320,
-  minWidth: 240,
+  defaultWidth: LIST_SIDEBAR_MIN_WIDTH,
+  minWidth: LIST_SIDEBAR_MIN_WIDTH,
   maxWidth: 520,
   compactBreakpoint: STORY_SIDEBAR_COMPACT_BREAKPOINT,
   collapsedWidth: "0px",
@@ -2653,7 +2653,7 @@ onBeforeUnmount(() => {
 .story-title-name-input:disabled { cursor:progress; opacity:.72; }
 .story-description,.story-content-header small { color:var(--text-muted); font-size:12px; }
 .story-description { max-width:720px; margin:8px 0 0; line-height:1.5; }
-.story-workspace { position:relative; display:grid; grid-template-columns:var(--story-sidebar-layout-width,minmax(240px,var(--story-sidebar-width,320px))) 2px minmax(0,1fr); gap:0; flex:1 1 auto; min-height:0; margin-top:0; overflow:hidden; transition:none; }
+.story-workspace { position:relative; display:grid; grid-template-columns:var(--story-sidebar-layout-width) 2px minmax(0,1fr); gap:0; flex:1 1 auto; min-height:0; margin-top:0; overflow:hidden; transition:none; }
 .story-workspace-animating { transition:grid-template-columns 180ms cubic-bezier(.2,0,0,1); }
 .story-sidebar { display:grid; min-width:0; min-height:0; grid-template-rows:auto minmax(0,1fr); }
 .story-sidebar-actions { display:flex; align-items:center; gap:6px; padding:0 10px 5px; }
@@ -2690,7 +2690,7 @@ onBeforeUnmount(() => {
 .story-workspace[data-resizing="true"] { user-select:none; cursor:col-resize; }
 .story-workspace[data-resizing="true"] { transition:none; }
 .story-workspace.story-workspace-collapsed { grid-template-columns:var(--story-sidebar-layout-width) 0px minmax(0,1fr); overflow:visible; }
-.story-workspace.story-workspace-collapsed .story-sidebar { position:absolute; z-index:30; inset:calc(-1 * var(--story-view-padding-block)) auto calc(-1 * var(--story-view-padding-block)) 0; width:min(var(--story-sidebar-width,320px),100%); border-right:1px solid var(--line); background:var(--workspace-bg); box-shadow:12px 0 32px rgb(0 0 0 / 20%); opacity:0; pointer-events:none; transform:translateX(-4px); visibility:hidden; padding-top:var(--story-view-padding-block); transition:opacity 140ms ease,transform 180ms cubic-bezier(.2,0,0,1),visibility 0s linear 180ms; }
+.story-workspace.story-workspace-collapsed .story-sidebar { position:absolute; z-index:30; inset:calc(-1 * var(--story-view-padding-block)) auto calc(-1 * var(--story-view-padding-block)) 0; width:min(var(--story-sidebar-width),100%); border-right:1px solid var(--line); background:var(--workspace-bg); box-shadow:12px 0 32px rgb(0 0 0 / 20%); opacity:0; pointer-events:none; transform:translateX(-4px); visibility:hidden; padding-top:var(--story-view-padding-block); transition:opacity 140ms ease,transform 180ms cubic-bezier(.2,0,0,1),visibility 0s linear 180ms; }
 .story-workspace.story-workspace-collapsed.story-workspace-overlay-open .story-sidebar { opacity:1; pointer-events:auto; transform:translateX(0); visibility:visible; transition-delay:0s; }
 .story-workspace.story-workspace-collapsed .story-sidebar-resize-handle { position:absolute; z-index:31; inset:calc(-1 * var(--story-view-padding-block)) auto calc(-1 * var(--story-view-padding-block)) 0; width:11px; min-width:11px; height:auto; margin:0; }
 .story-workspace.story-workspace-collapsed .story-sidebar-resize-handle::after { position:absolute; top:50%; bottom:auto; left:4px; width:3px; height:44px; margin:0; border-radius:999px; background:var(--line-strong); box-shadow:none; opacity:0; transform:translateY(-50%); }

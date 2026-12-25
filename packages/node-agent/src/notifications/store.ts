@@ -22,7 +22,13 @@ const projection = `id, instance_id AS instanceId, session_id AS sessionId, revi
 
 function record(row: Record<string, unknown>) {
   return recordSchema.parse(typeof row.invocationId === "string" && row.invocationId.startsWith(completionPrefix)
-    ? { ...row, sessionCompletion: true } : row);
+    ? { ...row, title: excerpt(String(row.title), recordSchema.shape.title.maxLength!), sessionCompletion: true } : row);
+}
+
+function excerpt(text: string, limit: number) {
+  if (text.length <= limit) return text;
+  const prefix = text.slice(0, limit - 1);
+  return `${prefix.replace(/[\uD800-\uDBFF]$/, "").trimEnd()}…`;
 }
 
 export class NodeNotificationStore {
@@ -118,10 +124,11 @@ export class NodeNotificationStore {
     return this.insert(sourceSchema.parse(source), input, quota);
   }
 
-  acceptCompletion(instanceId: string, sessionId: string, turnId: string, title: string) {
+  acceptCompletion(instanceId: string, sessionId: string, turnId: string, title: string, message?: string) {
     if (!this.policy().sessionCompletion) return;
+    const fields = SendNotificationInputSchema.shape;
     return this.insert({ instanceId, sessionId, invocationId: completionPrefix + turnId }, {
-      title: "Session completed", message: title, level: "success",
+      title: excerpt(title, fields.title.maxLength!), message: excerpt(message || "Session completed", fields.message.maxLength!), level: "success",
     });
   }
 
@@ -174,13 +181,19 @@ export class NodeNotificationStore {
   }
 
   page(input: z.input<typeof pageSchema>) {
-    const { instanceId, before, after, limit } = pageSchema.parse(input);
+    const { instanceId, before, after, limit, view } = pageSchema.parse(input);
     this.expireDue();
     const { revision, expiredThrough } = this.bounds(instanceId);
+    const supersededRevisions = view === "center" ? this.client.prepare(`SELECT revision FROM (
+      SELECT revision, MAX(revision) OVER (PARTITION BY session_id) AS latest FROM na_notifications
+      WHERE instance_id = ? AND instr(invocation_id, ?) = 1
+    ) WHERE revision < latest ORDER BY revision`).all(instanceId, completionPrefix).map(row => Number(row.revision)) : [];
     const range = after !== undefined ? "revision > ? ORDER BY revision ASC" : "revision < ? ORDER BY revision DESC";
-    const rows = this.client.prepare(`SELECT ${projection} FROM na_notifications WHERE instance_id = ? AND ${range} LIMIT ?`)
-      .all(instanceId, after ?? before ?? Number.MAX_SAFE_INTEGER, limit + 1);
+    const exclude = supersededRevisions.length ? "AND revision NOT IN (SELECT value FROM json_each(?))" : "";
+    const rows = this.client.prepare(`SELECT ${projection} FROM na_notifications WHERE instance_id = ? ${exclude} AND ${range} LIMIT ?`)
+      .all(instanceId, ...(exclude ? [JSON.stringify(supersededRevisions)] : []), after ?? before ?? Number.MAX_SAFE_INTEGER, limit + 1);
     const items = rows.slice(0, limit).map(record);
-    return { revision, ...(expiredThrough > 0 && { expiredThrough }), items, hasMore: rows.length > limit };
+    return { revision, ...(expiredThrough > 0 && { expiredThrough }), ...(supersededRevisions.length > 0 && { supersededRevisions }),
+      items, hasMore: rows.length > limit };
   }
 }

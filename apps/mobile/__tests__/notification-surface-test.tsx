@@ -15,6 +15,8 @@ const mockRouter = { push: jest.fn() };
 const mockApi = { aiSessions: { notifications: jest.fn(), detail: jest.fn() } };
 const mockTranslate = (key: string) => key;
 const mockOrigin = jest.fn();
+const mockSubscribe = jest.fn();
+const mockSubscriptions = jest.fn(async () => [mockItem]);
 let mockLifecycle: (state: string) => void;
 let mockDomain: { onEvent(event: object): void; start(signal: AbortSignal): Promise<void> };
 const mockRuntime = { notificationCapability: true, api: mockApi, profile: mockProfile, phase: 'connected', coordinator: {
@@ -24,7 +26,9 @@ const mockRuntime = { notificationCapability: true, api: mockApi, profile: mockP
 jest.mock('expo-router', () => ({ router: mockRouter }));
 jest.mock('../src/control-plane/client', () => ({ createMobileControlPlaneClient: () => ({ api: mockApi }) }));
 jest.mock('../src/control-plane/runtime', () => ({ mobileProfileStore: mockProfiles }));
-jest.mock('../src/control-plane/use-mobile-control-plane-runtime', () => ({ useMobileControlPlaneRuntime: () => mockRuntime }));
+jest.mock('../src/control-plane/use-mobile-control-plane-runtime', () => ({
+  useMobileControlPlaneRuntime: () => mockRuntime, useOptionalMobileControlPlaneRuntime: () => mockRuntime,
+}));
 jest.mock('../src/i18n', () => ({ useI18n: () => ({ t: mockTranslate }) }));
 jest.mock('../src/components/theme', () => ({ useMobileTheme: () => ({ colors: {} }) }));
 jest.mock('../src/platform/lifecycle', () => ({ subscribeToAppLifecycle: (listener: typeof mockLifecycle) => {
@@ -32,8 +36,9 @@ jest.mock('../src/platform/lifecycle', () => ({ subscribeToAppLifecycle: (listen
 } }));
 jest.mock('../src/notifications/devices', () => ({ nativePush: mockNative, originatingSubscription: mockOrigin,
   selectNotificationProfile: async () => undefined, retryNotificationRevocations: async () => undefined,
-  reportDevice: mockReport, subscriptions: async () => [mockItem], watchSubscriptions: () => jest.fn() }));
+  reportDevice: mockReport, subscriptions: mockSubscriptions, subscribeDevice: mockSubscribe, watchSubscriptions: () => jest.fn() }));
 const { NotificationSurface } = jest.requireActual<typeof import('../src/notifications/NotificationSurface')>('../src/notifications/NotificationSurface');
+const { NotificationSettings } = jest.requireActual<typeof import('../src/notifications/NotificationSettings')>('../src/notifications/NotificationSettings');
 const event = { type: 'ai-session.notification.changed', scope: { instanceId: 'inst', nodeId: 'node' },
   payload: { revision: 2, notificationId: 'notification' } };
 const record = { id: mockRoute.id, sessionId: mockRoute.sessionId, revision: 2, title: 'Title', message: 'Message',
@@ -51,6 +56,7 @@ beforeEach(() => {
   jest.clearAllMocks();
   AppState.currentState = 'active';
   mockRuntime.profile = mockProfile;
+  mockNative.configured = true;
   mockProfiles.active.mockResolvedValue(mockProfile);
   mockOrigin.mockResolvedValue({ profile: mockProfile, item: mockItem });
   mockNative.takeOpened.mockResolvedValue(null);
@@ -66,6 +72,25 @@ afterEach(() => {
   AppState.currentState = originalState;
   jest.restoreAllMocks();
   jest.useRealTimers();
+});
+
+test('unavailable system push hides both settings entries and skips automatic registration', async () => {
+  mockNative.configured = false;
+  const screen = await render(<SafeAreaProvider initialMetrics={metrics}>
+    <NotificationSurface /><NotificationSettings /><NotificationSettings drawer />
+  </SafeAreaProvider>);
+  expect(screen.queryByRole('button')).toBeNull();
+  expect(mockSubscriptions).not.toHaveBeenCalled();
+  expect(mockSubscribe).not.toHaveBeenCalled();
+  expect(mockNative.takeOpened).not.toHaveBeenCalled();
+  expect(mockReport).not.toHaveBeenCalled();
+  expect(Alert.alert).not.toHaveBeenCalled();
+});
+
+test('a supported device with no subscription automatically starts registration', async () => {
+  mockSubscriptions.mockResolvedValueOnce([]).mockResolvedValueOnce([]);
+  await render(surface());
+  expect(mockSubscribe).toHaveBeenCalledTimes(1);
 });
 
 test('foreground renews at the Control Plane deadline only while active, without polling notification history', async () => {

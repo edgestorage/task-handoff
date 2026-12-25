@@ -1,4 +1,4 @@
-import { isManagedWorkspace } from "@task-handoff/protocol/control-plane";
+import { instanceLivenessAt, isManagedWorkspace, projectInstanceConnectionStatus } from "@task-handoff/protocol/control-plane";
 import type { NotificationPolicyMutation, NodeNotificationQuery } from "@task-handoff/protocol/node-notifications";
 import { DesktopTurnSettingsService } from "../remote-desktop/turn-settings.ts";
 import { BrowserPolicyStore } from "../instances/browser-policy.ts";
@@ -214,7 +214,7 @@ import { NodeJoinService } from "../nodes/join-service.ts";
 import { NodeInstallClaims } from "../nodes/install-claims.ts";
 import { ControlPlaneModelService } from "../models/service.ts";
 import { ControlPlaneModelRepository } from "../models/repository.ts";
-import { ControlledInstanceGateway, isInstanceProxyOnline } from "../instances/gateway.ts";
+import { ControlledInstanceGateway, hasInstanceProxyEndpoint, isInstanceProxyOnline } from "../instances/gateway.ts";
 import { InstanceBoardReader } from "../instances/board-reader.ts";
 import { ControlledInstanceCreator } from "../instances/creator.ts";
 import { ControlPlaneTriggerService, type ControlPlaneTriggerEvent } from "../triggers/service.ts";
@@ -1776,7 +1776,20 @@ export class ControlPlaneService {
   }
 
   cachedControlledInstanceAccess() {
-    return this.readCachedNodeInstances().items.map((instance) => ({ id: instance.id, nodeId: instance.nodeId }));
+    const nodes = new Map(this.listNodes().map((node) => [node.id, node]));
+    const now = Date.now();
+    return this.readCachedNodeInstances().items.map((instance) => {
+      const connectionStatus = projectInstanceConnectionStatus({
+        current: instance.connectionStatus,
+        nodeConnectionEnabled: nodes.get(instance.nodeId)?.connectionEnabled,
+        liveness: instanceLivenessAt(instance.lastHeartbeatAt, now),
+      });
+      return {
+        id: instance.id,
+        nodeId: instance.nodeId,
+        online: connectionStatus === "online" && hasInstanceProxyEndpoint(instance),
+      };
+    });
   }
 
   async instanceResourceMetrics(instanceId: string) {

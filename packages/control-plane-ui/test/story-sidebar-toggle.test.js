@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import test from "node:test";
 import { createRenderer } from "vue";
-import { useResizablePane } from "../src/apps/control-plane/shared/useResizablePane.ts";
+import { LIST_SIDEBAR_MIN_WIDTH, useResizablePane } from "../src/apps/control-plane/shared/useResizablePane.ts";
 
 const read = (relativePath) => fs.readFileSync(new URL(`../src/${relativePath}`, import.meta.url), "utf8");
 const workbench = read("apps/control-plane/ControlPlaneWorkbench.vue");
@@ -12,8 +12,8 @@ const resizablePane = read("apps/control-plane/shared/useResizablePane.ts");
 const zhStories = read("i18n/locales/zh-CN/stories.ts");
 const enStories = read("i18n/locales/en-US/stories.ts");
 
-function mountSidebar(context, width) {
-  const storage = new Map();
+function mountSidebar(context, width, savedWidth) {
+  const storage = new Map(savedWidth === undefined ? [] : [["width", savedWidth]]);
   const previousWindow = globalThis.window;
   const previousObserver = globalThis.ResizeObserver;
   let measure;
@@ -31,8 +31,8 @@ function mountSidebar(context, width) {
   const app = renderer.createApp({
     setup() {
       pane = useResizablePane({
-        widthStorageKey: "width", collapseStorageKey: "collapse", defaultWidth: 320,
-        minWidth: 240, maxWidth: 520, compactBreakpoint: 600, collapsedWidth: "0px", overlayCloseDelayMs: 0,
+        widthStorageKey: "width", collapseStorageKey: "collapse", defaultWidth: LIST_SIDEBAR_MIN_WIDTH,
+        minWidth: LIST_SIDEBAR_MIN_WIDTH, maxWidth: 520, compactBreakpoint: 600, collapsedWidth: "0px", overlayCloseDelayMs: 0,
       });
       pane.paneEl.value = { getBoundingClientRect: () => ({ width }) };
       return () => null;
@@ -47,9 +47,20 @@ function mountSidebar(context, width) {
   return { pane, storage, resize(nextWidth) { width = nextWidth; measure(); } };
 }
 
+test("Story and AI session lists default to the same minimum without overriding a saved width", (context) => {
+  const panel = read("apps/control-plane/instance-detail/AiSessionPanel.vue");
+  const styles = read("apps/control-plane/instance-detail/AiSessionPanel.css");
+  assert.equal(LIST_SIDEBAR_MIN_WIDTH, 240);
+  assert.match(storyView, /defaultWidth: LIST_SIDEBAR_MIN_WIDTH,\s*minWidth: LIST_SIDEBAR_MIN_WIDTH/);
+  assert.match(panel, /clampSidebarWidth\(value\) : LIST_SIDEBAR_MIN_WIDTH/);
+  assert.match(panel, /const minimumWidth = LIST_SIDEBAR_MIN_WIDTH;\s*if \(maximumWidth <= minimumWidth\) return;/);
+  assert.match(styles, /grid-template-columns: var\(--session-ai-sidebar-width\) 2px minmax\(0, 1fr\)/);
+  assert.equal(mountSidebar(context, 1000, "375").pane.paneLayoutWidth.value, "375px");
+});
+
 test("Story list stays accessible across session switches until content is clicked", async (context) => {
   const { pane, resize, storage } = mountSidebar(context, 1000);
-  assert.equal(pane.paneLayoutWidth.value, "320px");
+  assert.equal(pane.paneLayoutWidth.value, "240px");
   resize(520);
   assert.equal(pane.paneLayoutWidth.value, "0px");
   assert.equal(pane.paneVisible.value, true);
@@ -65,7 +76,7 @@ test("Story list stays accessible across session switches until content is click
   assert.equal(pane.paneVisible.value, false);
   assert.equal(storage.has("collapse"), false);
   resize(600);
-  assert.equal(pane.paneLayoutWidth.value, "320px");
+  assert.equal(pane.paneLayoutWidth.value, "240px");
   assert.equal(pane.paneOverlayOpen.value, false);
   resize(599);
   assert.equal(pane.paneVisible.value, true);
@@ -142,7 +153,7 @@ test("Story overlay reaches the vertical Story edges without losing its inner to
   assert.match(storyView, /--story-view-padding-block:12px/);
   assert.match(storyView, /story-workspace\.story-workspace-collapsed \{ grid-template-columns:var\(--story-sidebar-layout-width\) 0px minmax\(0,1fr\); overflow:visible; \}/);
   assert.match(storyView, /inset:calc\(-1 \* var\(--story-view-padding-block\)\) auto calc\(-1 \* var\(--story-view-padding-block\)\) 0/);
-  assert.match(storyView, /width:min\(var\(--story-sidebar-width,320px\),100%\)/);
+  assert.match(storyView, /width:min\(var\(--story-sidebar-width\),100%\)/);
   assert.match(storyView, /padding-top:var\(--story-view-padding-block\)/);
   assert.doesNotMatch(storyView, /@media \(max-width:800px\) \{ \.story-view \{ --story-view-padding-block:/);
   assert.doesNotMatch(storyView, /@media \(max-width:560px\) \{ \.story-view \{/);

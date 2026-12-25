@@ -1,4 +1,4 @@
-import type { AiSessionTimelineActivity } from "@task-handoff/protocol/ai-sessions";
+import { aiSessionDiffLineCounts, type AiSessionTimelineActivity } from "@task-handoff/protocol/ai-sessions";
 
 export type AiSessionFileChange = {
   path: string;
@@ -18,10 +18,30 @@ const maxFiles = 200;
 const maxRenderedLines = 5_000;
 
 export function aiSessionFileChanges(activity: AiSessionTimelineActivity): AiSessionFileChange[] {
+  return readFileChanges(activity, maxFiles);
+}
+
+export function aiSessionFileChangeSummary(activity: AiSessionTimelineActivity) {
+  const files = readFileChanges(activity);
+  const totals = { additions: 0, deletions: 0 };
+  const changes = files.map((file) => {
+    const counts = aiSessionDiffLineCounts(file.diff);
+    totals.additions += counts.additions;
+    totals.deletions += counts.deletions;
+    return { ...file, ...counts };
+  });
+  return {
+    changes: changes.slice(0, maxFiles),
+    totals: activity.fileChangeTotals ?? (files.length ? totals : undefined),
+    partial: Boolean(activity.outputTruncated && !activity.fileChangeTotals),
+  };
+}
+
+function readFileChanges(activity: AiSessionTimelineActivity, limit?: number): AiSessionFileChange[] {
   if (activity.activityKind !== "fileChange") return [];
-  const outputChanges = structuredChanges(activity.output);
+  const outputChanges = structuredChanges(activity.output, limit);
   if (outputChanges.length) return outputChanges;
-  const inputChanges = structuredChanges(activity.input);
+  const inputChanges = structuredChanges(activity.input, limit);
   if (inputChanges.length) return inputChanges;
   const diff = activity.input?.trim();
   const path = activity.paths?.[0];
@@ -42,7 +62,7 @@ export function parseAiSessionDiff(diff: string): AiSessionDiffLine[] {
       newLine = Number(hunk[3]);
       continue;
     }
-    if (isPatchMetadata(rawLine)) continue;
+    if (isPatchMetadata(rawLine, oldLine !== undefined)) continue;
     if (rawLine.startsWith("+")) {
       result.push({ kind: "addition", content: rawLine.slice(1), ...(newLine === undefined ? {} : { newLine }) });
       if (newLine !== undefined) newLine += 1;
@@ -61,12 +81,12 @@ export function parseAiSessionDiff(diff: string): AiSessionDiffLine[] {
   return result;
 }
 
-function structuredChanges(value: string | undefined) {
+function structuredChanges(value: string | undefined, limit?: number) {
   if (!value) return [];
   let parsed: unknown;
   try { parsed = JSON.parse(value); } catch { return []; }
   if (!Array.isArray(parsed)) return [];
-  return parsed.slice(0, maxFiles).flatMap((raw): AiSessionFileChange[] => {
+  return parsed.slice(0, limit).flatMap((raw): AiSessionFileChange[] => {
     if (!isRecord(raw)) return [];
     const path = stringField(raw, "path") || stringField(raw, "filePath") || stringField(raw, "relativePath");
     if (!path) return [];
@@ -85,7 +105,7 @@ function nestedDiff(kind: unknown) {
 }
 
 function normalizeFileChangeDiff(kind: string | undefined, diff: string | undefined) {
-  if (!diff) return diff ?? "";
+  if (!diff || diff.startsWith("@@ ")) return diff ?? "";
   if (kind === "add") return contentToDiff(diff, "addition");
   if (kind === "delete") return contentToDiff(diff, "deletion");
   return diff;
@@ -103,9 +123,9 @@ function looksLikeDiff(value: string) {
   return /(^|\n)(?:@@ |\+[^+]|-[^-])/.test(value);
 }
 
-function isPatchMetadata(line: string) {
-  return line.startsWith("diff --git ") || line.startsWith("index ") || line.startsWith("--- ")
-    || line.startsWith("+++ ") || line.startsWith("\\ No newline") || line.startsWith("@@@");
+function isPatchMetadata(line: string, inHunk: boolean) {
+  return line.startsWith("diff --git ") || line.startsWith("index ") || (!inHunk && (line.startsWith("--- ")
+    || line.startsWith("+++ "))) || line.startsWith("\\ No newline") || line.startsWith("@@@");
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

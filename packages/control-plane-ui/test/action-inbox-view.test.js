@@ -22,13 +22,11 @@ test("collapsed entry appears between the user/settings control and the right si
   assert.match(workbench, /<ActionInbox\s+:items="actionInboxItems"[\s\S]*?@collapse="actionInboxCollapsed = true"/);
 });
 
-test("collapsed entry animates its own divider slot so the left controls slide left", () => {
-  const slot = workbench.indexOf('<div v-if="actionInboxVisible && actionInboxCollapsed" class="action-inbox-slot">');
-  const slotDivider = workbench.indexOf('<span class="story-resource-toggle-divider" aria-hidden="true" />', slot);
-  const slotTrigger = workbench.indexOf('<ActionInboxTrigger', slot);
-  assert.ok(slot < slotDivider && slotDivider < slotTrigger);
-  assert.match(workbench, /<Transition name="action-inbox-slot">/);
-  assert.match(workbenchStyles, /\.action-inbox-slot\s*\{[\s\S]*?justify-content:\s*flex-end;[\s\S]*?width:\s*39px;/);
+test("notifications and approvals share the tool group after the fixed settings divider", () => {
+  const actions = workbench.slice(workbench.indexOf('class="control-plane-settings-trigger"'), workbench.indexOf('data-workbench-search-trigger'));
+  assert.match(actions, /<\/DropdownMenu>\s*<span class="story-resource-toggle-divider" aria-hidden="true" \/>\s*<NotificationCenter\b[^>]*\/>\s*<Transition name="action-inbox-slot">/);
+  assert.equal(actions.match(/story-resource-toggle-divider/g)?.length, 1);
+  assert.match(workbenchStyles, /\.action-inbox-slot\s*\{[\s\S]*?justify-content:\s*flex-end;[\s\S]*?width:\s*30px;/);
   assert.match(workbenchStyles, /\.action-inbox-slot-enter-active,\s*\.action-inbox-slot-leave-active\s*\{[\s\S]*?overflow:\s*hidden;[\s\S]*?transition:[^;]*width/);
   assert.match(workbenchStyles, /\.action-inbox-slot-enter-from,\s*\.action-inbox-slot-leave-to\s*\{\s*width:\s*0;/);
   assert.match(workbenchStyles, /\.action-inbox-slot-enter-from,\s*\.action-inbox-slot-leave-to\s*\{\s*width:\s*0;\s*margin-left:\s*-8px;/);

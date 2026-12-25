@@ -107,6 +107,9 @@
         :refresh-chat="refreshChat"
       />
 
+      <ScrollArea v-else-if="settingsSection === 'notifications' && notificationPreferences" class="settings-section-scroll settings-page-scroll" :horizontal="false">
+        <NotificationSettings class="settings-section-scroll-content settings-content-page" v-bind="notificationPreferences" page />
+      </ScrollArea>
       <MobileSessionsSettingsSection v-else-if="settingsSection === 'mobile-sessions'" />
 
 
@@ -117,7 +120,7 @@
 
       <CloudConnectivitySettingsSection v-else-if="settingsSection === 'cloud-connectivity'" />
 
-      <ModelSettingsSection v-else-if="settingsSection === 'models'" :instances="instances" @open-instance-settings="(instanceId, section) => emit('openInstanceSettings', instanceId, section)" />
+      <ModelSettingsSection v-else-if="settingsSection === 'models'" :instances="instances" :can-manage-instances="currentAccess.data.value?.permissionIds.includes('instances:manage')" @open-instance-settings="(instanceId, section) => emit('openInstanceSettings', instanceId, section)" />
       <ScrollArea v-else-if="settingsSection === 'subscriptions'" class="settings-section-scroll settings-page-scroll" :horizontal="false">
         <div class="settings-content-page"><CodexSubscriptionSettings :instances="instances" /></div>
       </ScrollArea>
@@ -559,6 +562,7 @@ import { normalizeProxyOrigin, proxyClaimForceDeleteAllowed, proxyClaimValidatio
 import type { NodeJoinedEvent } from "@task-handoff/protocol/control-plane";
 import { buildSettingsSections, settingsNavigationMode, type SettingsSection } from "./settingsSections";
 import SettingsNavigation from "./SettingsNavigation.vue";
+import NotificationSettings, { type NotificationPreferences } from "../notifications/NotificationSettings.vue";
 import { isFeatureEnabled } from "../../../lib/featureFlags";
 import type { WindowChromeDensity } from "../useWorkbenchLayoutPreferences";
 
@@ -574,6 +578,7 @@ type NodeDiagnosticLog = {
 const props = withDefaults(defineProps<{
   chooseProjectFolder?: () => Promise<string | { path: string; ownerNodeId?: string } | undefined>;
   desktopUpdates: ReturnType<typeof useDesktopUpdates>;
+  notificationPreferences?: NotificationPreferences;
   updateCenterSupported?: boolean;
   updateCenterDisabled?: boolean;
   nodeUpdateSignal?: { nodeId?: string };
@@ -606,6 +611,7 @@ const canManageUsers = computed(() => currentAccess.data.value?.permissionIds.in
 const canManageSettings = computed(() => currentAccess.data.value?.permissionIds.includes("settings:manage") === true);
 const canManageSecrets = computed(() => authSession.data.value?.enabled !== true || currentAccess.data.value?.permissionIds.includes("secrets:manage") === true);
 const settingsSections = computed(() => buildSettingsSections(t, {
+  notifications: Boolean(props.notificationPreferences),
   manageSecrets: canManageSecrets.value,
   manageSettings: canManageSettings.value,
   manageUsers: canManageUsers.value,

@@ -1,6 +1,7 @@
 import type { ControlPlaneClient } from '@task-handoff/control-plane-client';
 import type { NotificationDeviceRequest } from '@task-handoff/protocol/node-notifications';
 import type { MobileControlPlaneProfile } from '../src/control-plane/profile';
+import { PermissionsAndroid, Platform } from 'react-native';
 import { notificationProfiles } from '../src/notifications/navigation';
 
 const mockStore = new Map<string, string>();
@@ -52,6 +53,30 @@ function controlPlane(origin = 'https://push.example.test') {
 
 beforeEach(() => { mockStore.clear(); jest.clearAllMocks(); });
 
+test('Android requests permission and registers with FCM only when native push is available', async () => {
+  const { api, request } = controlPlane();
+  const direct = profile('android');
+  const original = Object.getOwnPropertyDescriptors(Platform);
+  const permission = jest.spyOn(PermissionsAndroid, 'request').mockResolvedValue(PermissionsAndroid.RESULTS.GRANTED);
+  try {
+    Object.defineProperties(Platform, { OS: { value: 'android', configurable: true }, Version: { value: 33, configurable: true } });
+    mockNative.configured = false;
+    await expect(devices.subscribeDevice(api, direct)).rejects.toThrow('Push unavailable');
+    expect(permission).not.toHaveBeenCalled();
+    expect(mockNative.token).not.toHaveBeenCalled();
+    expect(request).not.toHaveBeenCalled();
+    expect(mockFetch).not.toHaveBeenCalled();
+    mockNative.configured = true;
+    await devices.subscribeDevice(api, direct);
+    expect(permission).toHaveBeenCalledWith(PermissionsAndroid.PERMISSIONS.POST_NOTIFICATIONS);
+    expect(JSON.parse(String(mockFetch.mock.calls[0][1].body))).toMatchObject({ platform: 'fcm', token: 'private-push-token' });
+  } finally {
+    Object.defineProperties(Platform, original);
+    mockNative.configured = true;
+    permission.mockRestore();
+  }
+});
+
 test('activity tracking is independent of alert permission and never leaks the selected session to the gateway', async () => {
   const { api, request } = controlPlane();
   const direct = profile('home');
@@ -62,6 +87,8 @@ test('activity tracking is independent of alert permission and never leaks the s
   const expires = await sync();
   expect(expires).toBeTruthy();
   expect(await sync()).toBe(expires);
+  expect(mockNative.configureActivity).toHaveBeenCalledTimes(2);
+  expect(mockNative.configureActivity.mock.calls[1]).toEqual(mockNative.configureActivity.mock.calls[0]);
   expect(mockNative.token).not.toHaveBeenCalled();
   expect(request.mock.calls.map(([input]) => input.device.action)).toEqual(['activity-prepare', 'activity-activate']);
   expect(request.mock.calls[0][0].device).toMatchObject({ previewKey: { kty: 'EC', crv: 'P-256', x: 'x'.repeat(43), y: 'y'.repeat(43) } });

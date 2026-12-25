@@ -11,7 +11,7 @@
 .session-ai-workspace {
   display: grid;
   position: relative;
-  grid-template-columns: minmax(260px, var(--session-ai-sidebar-width, 360px)) 2px minmax(0, 1fr);
+  grid-template-columns: var(--session-ai-sidebar-width) 2px minmax(0, 1fr);
   column-gap: 0;
   min-height: 0;
   overflow: hidden;
@@ -86,7 +86,7 @@
   inset: 0 auto 0 0;
   z-index: 30;
   display: grid;
-  width: min(var(--session-ai-sidebar-width, 360px), 100% - 40px);
+  width: min(var(--session-ai-sidebar-width), 100% - 40px);
   background: var(--workspace-bg);
   border-right: 1px solid var(--line-strong);
   box-shadow: 10px 0 24px rgb(0 0 0 / 18%);
@@ -158,7 +158,7 @@
   position: relative;
   grid-template-rows: auto minmax(0, 1fr);
   gap: 6px;
-  width: min(var(--session-ai-sidebar-width, 360px), 520px);
+  width: var(--session-ai-sidebar-width);
   max-width: 520px;
   min-width: 0;
   min-height: 0;

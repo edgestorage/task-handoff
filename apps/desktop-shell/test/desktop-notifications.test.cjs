@@ -35,6 +35,19 @@ test("only eligible notices reach the OS and a timed-out Windows toast remains c
   assert.deepEqual(opened, [target]);
 });
 
+test("reading a notice closes only the matching desktop target in the current account", () => {
+  const { center, notices, opened } = setup();
+  center.show(input);
+  center.show({ ...input, target: { ...target, id: "other" } });
+  center.dismiss({ ...target, scope: "previous" });
+  assert.equal(notices[0].closed, undefined);
+  center.dismiss(target);
+  assert.equal(notices[0].closed, true);
+  notices[0].emit("click");
+  assert.deepEqual(opened, []);
+  assert.equal(notices[1].closed, undefined);
+});
+
 test("dismissed, failed and cleared notices cannot open stale targets", () => {
   const { center, notices, opened, failures } = setup();
   for (const id of ["first", "second", "third"]) center.show({ ...input, target: { ...target, id } });

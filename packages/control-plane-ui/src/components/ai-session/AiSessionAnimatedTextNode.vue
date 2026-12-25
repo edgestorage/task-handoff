@@ -14,7 +14,9 @@
 import type { Ref } from "vue";
 import { computed, inject, onBeforeUnmount, ref, useAttrs, watch } from "vue";
 
-const CHARACTER_FADE_MS = 150;
+const CHARACTER_FADE_MS = 240;
+const characterFadeDuration = `${CHARACTER_FADE_MS}ms`;
+const MAX_INDIVIDUAL_CHARACTERS_PER_FRAME = 12;
 
 const props = defineProps<{
   node: {
@@ -88,7 +90,8 @@ function appendCharacters(value: string) {
     return;
   }
 
-  const additions = graphemes(value).map((text) => {
+  const segments = value.length > MAX_INDIVIDUAL_CHARACTERS_PER_FRAME ? [value] : graphemes(value);
+  const additions = segments.map((text) => {
     coordinator?.begin();
     return { id: ++nextSegmentId, text, settled: false, counted: Boolean(coordinator) };
   });
@@ -167,7 +170,7 @@ onBeforeUnmount(clearPendingSegments);
 
 .ai-session-animated-character {
   display: inline;
-  animation: ai-session-character-fade 150ms ease-out both;
+  animation: ai-session-character-fade v-bind(characterFadeDuration) ease-out both;
   will-change: opacity;
 }
 

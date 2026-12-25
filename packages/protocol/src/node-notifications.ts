@@ -25,11 +25,13 @@ export const NodeNotificationSchema = SendNotificationInputSchema.extend({
   revision: z.int().positive(), createdAt: z.iso.datetime(),
 });
 export const NodeNotificationQuerySchema = z.object({
+  view: z.literal("center").optional(),
   before: z.coerce.number().int().positive().optional(),
   after: z.coerce.number().int().nonnegative().optional(),
   limit: z.coerce.number().int().min(1).max(100).default(50),
 }).refine(({ before, after }) => before === undefined || after === undefined);
 export const NodeNotificationPageSchema = z.object({
+  supersededRevisions: z.array(z.int().positive()).optional(),
   expiredThrough: z.int().nonnegative().optional(),
   revision: z.int().nonnegative(), items: z.array(NodeNotificationSchema), hasMore: z.boolean(),
 });
@@ -55,9 +57,25 @@ export const ActivityPreviewKeySchema = encryptionKey;
 export type ActivitySession = {
   id: string; status: string; phase?: string | null; unread?: boolean; title?: string;
   updatedAt?: string; completedAt?: string; lastMessage?: string; activeTurnId?: string; lastMessageItemId?: string;
-  turns?: readonly { id: string; lastMessage?: string; updatedAt?: string; completedAt?: string }[];
+  lastUserMessageAt?: string; startedAt?: string; userPrompt?: string;
+  turns?: readonly { id: string; lastMessage?: string; updatedAt?: string; completedAt?: string; startedAt?: string; userPrompt?: string }[];
 };
 export type ActivityMessage = { text: string; updatedAt: string };
+
+function activityTimestamp(value: string | undefined) {
+  const time = value ? Date.parse(value) : NaN;
+  return Number.isFinite(time) ? time : 0;
+}
+
+export function activityLastUserMessageAt(session: ActivitySession) {
+  const direct = activityTimestamp(session.lastUserMessageAt);
+  if (direct) return direct;
+  let latest = 0;
+  for (const turn of session.turns ?? []) {
+    if (turn.userPrompt?.trim()) latest = Math.max(latest, activityTimestamp(turn.startedAt));
+  }
+  return latest || (session.userPrompt?.trim() ? activityTimestamp(session.startedAt) : 0);
+}
 
 export function activityCandidate<Session extends ActivitySession>(instanceId: string, session: Session, stream?: ActivityMessage) {
   const running = session.status === "running";
@@ -67,11 +85,14 @@ export function activityCandidate<Session extends ActivitySession>(instanceId: s
   const changed = (running ? stream?.updatedAt : turn?.completedAt || session.completedAt) || turn?.updatedAt || session.updatedAt;
   const priority = running && stream?.text.trim() ? -1 : running && message ? 0 : session.unread && !running ? 1
     : session.status === "waiting" && session.phase === "approval" ? 2 : running ? 3 : session.status === "waiting" ? 4 : 5;
-  return { instanceId, session, priority, changed: changed ? Date.parse(changed) : 0, message };
+  return {
+    instanceId, session, priority, changed: activityTimestamp(changed),
+    userMessageAt: activityLastUserMessageAt(session), message,
+  };
 }
 
 export function compareActivityCandidates(left: ReturnType<typeof activityCandidate>, right: ReturnType<typeof activityCandidate>) {
-  return left.priority - right.priority || right.changed - left.changed
+  return left.priority - right.priority || right.userMessageAt - left.userMessageAt || right.changed - left.changed
     || left.instanceId.localeCompare(right.instanceId) || left.session.id.localeCompare(right.session.id);
 }
 

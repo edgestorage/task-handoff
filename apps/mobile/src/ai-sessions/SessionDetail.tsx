@@ -755,14 +755,15 @@ export function detailItems(
     const hasStreamedText = Boolean(streamed?.receivedText.trim());
     const response = hasStreamedText ? streamed!.receivedText : turn.lastMessage?.trim() || turn.summary?.trim();
     if (response) {
-      const streamedItemIndex = hasStreamedText ? items.findIndex((item) => item.id === `timeline:${streamed!.itemId}`) : -1;
-      const fallbackResponseIndex = items.findLastIndex((item) => item.role === 'assistant');
-      const responseIndex = hasStreamedText && hasTimeline ? streamedItemIndex : fallbackResponseIndex;
+      const itemId = hasStreamedText ? streamed!.itemId : turn.lastMessageItemId;
+      const responseIndex = itemId
+        ? items.findIndex((item) => item.role === 'assistant' && item.messageId === itemId)
+        : items.findLastIndex((item) => item.role === 'assistant');
       const responseItem: DetailItem = {
-        ...(responseIndex >= 0 ? items[responseIndex] : undefined),
-        id: hasStreamedText ? `timeline:${streamed!.itemId}` : `${turn.id}:assistant`,
+        id: `${turn.id}:assistant`,
         role: 'assistant',
-        streamKey: hasStreamedText ? `${turn.id}:${streamed!.itemId}` : undefined,
+        messageId: itemId ?? items[responseIndex]?.messageId,
+        streamKey: itemId ? `${turn.id}:${itemId}` : undefined,
         streaming: streamed?.status === 'streaming',
         text: response,
         turn,

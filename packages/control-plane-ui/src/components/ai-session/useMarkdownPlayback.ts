@@ -3,8 +3,7 @@ import { useSmoothMarkdownStream } from "markstream-vue";
 import { ref, watch, type Ref } from "vue";
 
 const usePageVisibility = createSharedComposable(useDocumentVisibility);
-const maxLiveBacklog = 120;
-const maxFinishingBacklog = 48;
+const playbackLatencyMs = 320;
 
 export function useMarkdownPlayback(
   sourceKey: Readonly<Ref<string>>,
@@ -15,12 +14,11 @@ export function useMarkdownPlayback(
   const revealEnabled = ref(false);
   const pacing = useSmoothMarkdownStream({
     minCharsPerSecond: 30,
-    maxCharsPerSecond: 240,
-    targetLatencyMs: 240,
-    catchUpLatencyMs: 160,
-    catchUpThreshold: 48,
+    maxCharsPerSecond: 60_000,
+    targetLatencyMs: playbackLatencyMs,
+    catchUpLatencyMs: playbackLatencyMs,
     maxCommitFps: 30,
-    maxCharsPerCommit: 12,
+    maxCharsPerCommit: 3_000,
     startDelayMs: 0,
     flushOnFinish: false,
   });
@@ -29,10 +27,8 @@ export function useMarkdownPlayback(
     [sourceKey, receivedContent, sourceStreaming, visibility],
     ([key, content, streaming, page], [previousKey, previousContent, wasStreaming, previousPage]) => {
       if (page === "hidden" && previousPage === "hidden") return;
-      const backlog = content.length - pacing.visible.value.length;
       if (page !== "visible" || previousPage !== "visible" || key !== previousKey
-        || !wasStreaming || !content.startsWith(previousContent)
-        || backlog > (streaming ? maxLiveBacklog : maxFinishingBacklog)) {
+        || !wasStreaming || !content.startsWith(previousContent)) {
         revealEnabled.value = false;
         pacing.reset(content);
         if (!streaming) pacing.finish({ flush: true });

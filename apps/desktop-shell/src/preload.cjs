@@ -12,6 +12,7 @@ const thMiniAppDebugEnabled = !["0", "false", "off", "no"].includes(
 contextBridge.exposeInMainWorld("taskHandoffDesktop", {
   notifications: {
     show: (input) => ipcRenderer.invoke("task-handoff:notification-show", input),
+    dismiss: (target) => ipcRenderer.send("task-handoff:notification-dismiss", target),
     clear: () => ipcRenderer.send("task-handoff:notification-clear"),
     onOpen: (listener) => {
       const handler = (_event, target) => listener(target);

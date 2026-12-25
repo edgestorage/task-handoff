@@ -1,62 +1,45 @@
 <script setup lang="ts">
-import { ref, useId } from "vue";
-import { useResizeObserver } from "@vueuse/core";
-import { ChevronDown, CircleAlert, CircleCheck, TriangleAlert } from "@lucide/vue";
+import { CircleAlert, CircleCheck, Info, TriangleAlert } from "@lucide/vue";
 import { useI18n } from "vue-i18n";
-import { Badge } from "../../../components/ui/badge";
-import { Button } from "../../../components/ui/button";
 import type { CenterItem } from "./useNotificationCenter";
 
-defineProps<{ item: CenterItem; source: string; timestamp: string; fullTime: string }>();
+defineProps<{ item: CenterItem; source: string; banner?: boolean; timestamp?: string; fullTime?: string }>();
 const emit = defineEmits<{ open: [] }>();
 const { t } = useI18n();
-const icons = { success: CircleCheck, warning: TriangleAlert, error: CircleAlert };
-const messageId = useId();
-const message = ref<HTMLElement>();
-const expanded = ref(false);
-const truncated = ref(false);
-useResizeObserver(message, () => {
-  if (message.value && !expanded.value) truncated.value = message.value.scrollHeight > message.value.clientHeight + 1;
-});
+const icons = { info: Info, success: CircleCheck, warning: TriangleAlert, error: CircleAlert };
 </script>
 
 <template>
-  <li class="notification-row">
-    <button type="button" class="entry" :class="{ unread: !item.read }" @click="emit('open')">
-      <span class="meta">
-        <component v-if="item.level !== 'info'" :is="icons[item.level]" :size="14" :data-level="item.level" aria-hidden="true" />
-        <span class="sr-only">{{ t(`navigation.notifications.${item.level}`) }}</span>
-        <span class="source" :title="source">{{ source }}</span>
-        <Badge v-if="!item.read" variant="secondary" class="unread-label">{{ t('navigation.notifications.unread') }}</Badge>
-        <time :datetime="item.createdAt" :title="fullTime">{{ timestamp }}</time>
+  <button type="button" class="entry" :class="{ banner }" @click="emit('open')">
+    <span class="meta">
+      <component v-if="banner || item.level !== 'info'" :is="icons[item.level]" :size="14" :data-level="item.level" aria-hidden="true" />
+      <span class="sr-only">{{ t(`navigation.notifications.${item.level}`) }}</span>
+      <span class="source" :title="source">{{ source }}</span>
+      <span class="title" :title="item.title">{{ item.title }}</span>
+      <span v-if="!banner && !item.read" class="unread-label" :title="t('navigation.notifications.unread')">
+        <span class="sr-only">{{ t('navigation.notifications.unread') }}</span>
       </span>
-      <span class="title">{{ item.sessionCompletion ? t('navigation.notifications.completed') : item.title }}</span>
-      <span :id="messageId" ref="message" class="message" :class="{ collapsed: !expanded }">{{ item.message }}</span>
-    </button>
-    <Button v-if="truncated" variant="ghost" size="sm" class="details-toggle" :aria-expanded="expanded"
-      :aria-controls="messageId" @click="expanded = !expanded">
-      {{ t(expanded ? 'navigation.notifications.collapse' : 'navigation.notifications.expand') }}
-      <ChevronDown aria-hidden="true" />
-    </Button>
-  </li>
+      <time v-if="!banner" :datetime="item.createdAt" :title="fullTime">{{ timestamp }}</time>
+    </span>
+    <span class="message">{{ item.message }}</span>
+  </button>
 </template>
 
 <style scoped>
-.notification-row + .notification-row { border-top: 1px solid var(--line); }
-.notification-row:hover, .notification-row:focus-within { background: var(--surface-hover); }
-.entry { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; width: 100%; padding: 12px; text-align: start; overflow-wrap: anywhere; outline-offset: -2px; }
-.meta { display: flex; align-items: center; gap: 6px; color: var(--text-muted); font-size: 12px; line-height: 18px; }
-.source { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.entry { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; width: 100%; min-width: 0; padding: 8px; text-align: start; outline-offset: -2px; color: var(--text-muted); font-size: 12px; line-height: 18px; }
+.entry:not(.banner) { border-radius: var(--control-plane-menu-item-radius); }
+.entry:not(.banner):is(:hover, :focus-visible) { background: var(--surface-hover); }
+.banner { padding: 9px 4px 9px 11px; }
+.meta { display: flex; align-items: center; gap: 6px; }
+.source, .title, time { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.source { flex: none; max-width: 25%; }
+.title { flex: 1; min-width: 0; color: var(--text-strong); font-size: 13px; font-weight: 500; }
 .meta svg, time, .unread-label { flex: none; }
-time { margin-inline-start: auto; }
+time { max-width: 34%; font-variant-numeric: tabular-nums; }
+[data-level="info"] { color: var(--status-info); }
 [data-level="error"] { color: var(--status-danger); }
 [data-level="warning"] { color: var(--status-warning); }
 [data-level="success"] { color: var(--status-success); }
-.unread-label { padding: 0 6px; line-height: 16px; font-weight: 400; color: var(--text-strong); background: var(--surface-active); }
-.title { color: var(--text-strong); font-size: 14px; font-weight: 500; line-height: 20px; }
-.message { color: var(--text-muted); font-size: 12px; line-height: 18px; white-space: pre-wrap; }
-.collapsed { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-.details-toggle { display: flex; margin: -8px 6px 8px; padding: 0 6px; height: 24px; gap: 3px; font-size: 12px; font-weight: 400; color: var(--text-muted); }
-.details-toggle:hover { color: var(--text-strong); }
-.details-toggle[aria-expanded="true"] svg { transform: rotate(180deg); }
+.unread-label { width: 6px; height: 6px; border-radius: 50%; background: var(--brand-accent); }
+.message { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; white-space: pre-wrap; }
 </style>

@@ -2,6 +2,8 @@ package expo.modules.taskhandoffnotifications
 
 import android.app.NotificationManager
 import android.os.Build
+import com.google.android.gms.common.ConnectionResult
+import com.google.android.gms.common.GoogleApiAvailability
 import com.google.firebase.FirebaseApp
 import com.google.firebase.messaging.FirebaseMessaging
 import expo.modules.kotlin.Promise
@@ -16,9 +18,14 @@ class TaskHandoffNotificationsModule : Module() {
   private val context get() = requireNotNull(appContext.reactContext).applicationContext
   private var pending: String? = null
 
+  private fun canRegisterForPush(): Boolean =
+    Build.VERSION.SDK_INT >= 26 &&
+      FirebaseApp.getApps(context).any { it.name == FirebaseApp.DEFAULT_APP_NAME } &&
+      GoogleApiAvailability.getInstance().isGooglePlayServicesAvailable(context) == ConnectionResult.SUCCESS
+
   override fun definition() = ModuleDefinition {
     Name("TaskHandoffNotifications")
-    Constants { mapOf("configured" to (Build.VERSION.SDK_INT >= 26 && FirebaseApp.getApps(context).isNotEmpty())) }
+    Constant("configured") { canRegisterForPush() }
     Events("opened", "tokenChanged")
     OnCreate { notifyTokenChanged = { sendEvent("tokenChanged", emptyMap<String, Any>()) } }
     OnDestroy { notifyTokenChanged = null }
@@ -30,7 +37,9 @@ class TaskHandoffNotificationsModule : Module() {
       }
     }
     AsyncFunction("token") { promise: Promise ->
-      if (!context.getSystemService(NotificationManager::class.java).areNotificationsEnabled()) {
+      if (!canRegisterForPush()) {
+        promise.reject("PUSH_UNAVAILABLE", "FCM unavailable.", null)
+      } else if (!context.getSystemService(NotificationManager::class.java).areNotificationsEnabled()) {
         promise.reject("PUSH_DENIED", "Notifications not allowed.", null)
       } else {
         FirebaseMessaging.getInstance().token.addOnCompleteListener { task ->

@@ -157,6 +157,28 @@ jobs:
             -alias "$TASK_HANDOFF_ANDROID_KEY_ALIAS" >/dev/null
           echo "TASK_HANDOFF_ANDROID_KEYSTORE=$keystore_path" >> "$GITHUB_ENV"
 
+      - name: Configure optional Android FCM
+        env:
+          GOOGLE_SERVICES_JSON_BASE64: ${{ secrets.ANDROID_GOOGLE_SERVICES_JSON_BASE64 }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -z "$GOOGLE_SERVICES_JSON_BASE64" ]]; then
+            echo "::notice::No Firebase client configuration; building the APK without FCM."
+            exit 0
+          fi
+          config_path="$RUNNER_TEMP/google-services.json"
+          umask 077
+          printf '%s' "$GOOGLE_SERVICES_JSON_BASE64" | base64 --decode > "$config_path"
+          if ! jq -e '(.private_key == null) and (.project_info.project_number | length > 0) and
+            any(.client[]; .client_info.android_client_info.package_name == "com.taskhandoff.mobile" and
+              (.client_info.mobilesdk_app_id | length > 0) and any(.api_key[]; .current_key | length > 0))' "$config_path" >/dev/null; then
+            echo "::error::Expected Firebase Android client configuration for com.taskhandoff.mobile."
+            exit 1
+          fi
+          echo "TASK_HANDOFF_MOBILE_PUSH=1" >> "$GITHUB_ENV"
+          echo "TASK_HANDOFF_GOOGLE_SERVICES_JSON=$config_path" >> "$GITHUB_ENV"
+
       - name: Generate production Android project
         working-directory: apps/mobile
         env:
@@ -209,6 +231,12 @@ jobs:
             echo "::error::Android artifact version metadata does not match the release."
             exit 1
           fi
+          if [[ -n "${TASK_HANDOFF_GOOGLE_SERVICES_JSON:-}" ]]; then
+            "$aapt2_path" dump resources "$ARTIFACT" | grep -F 'string/google_app_id' >/dev/null || {
+              echo "::error::Missing Firebase app ID in the signed APK."
+              exit 1
+            }
+          fi
           manifest_path="$RUNNER_TEMP/TaskHandoff-android-app.config.json"
           unzip -p "$ARTIFACT" assets/app.config > "$manifest_path"
           node apps/mobile/scripts/check-release-manifest.mjs "$manifest_path"
@@ -232,9 +260,9 @@ jobs:
               --title "TaskHandoff Mobile $VERSION"
           fi
 
-      - name: Remove temporary Android signing material
+      - name: Remove temporary Android signing and Firebase files
         if: always()
-        run: rm -f "$RUNNER_TEMP/taskhandoff-android-release.jks"
+        run: rm -f "$RUNNER_TEMP/taskhandoff-android-release.jks" "$RUNNER_TEMP/google-services.json" apps/mobile/android/app/google-services.json
 
   ios:
     name: Submit iOS to App Store Connect

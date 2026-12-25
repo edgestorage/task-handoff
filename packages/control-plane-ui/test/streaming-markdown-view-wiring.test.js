@@ -78,9 +78,7 @@ test("streaming Markdown uses markstream pacing with independent character revea
   assert.match(message, /useMarkdownPlayback\(sourceKey, receivedContent, sourceStreaming\)/);
   assert.match(playback, /const pacing = useSmoothMarkdownStream\(\{/);
   assert.match(playback, /minCharsPerSecond: 30/);
-  assert.match(playback, /maxCharsPerSecond: 240/);
   assert.match(playback, /maxCommitFps: 30/);
-  assert.match(playback, /maxCharsPerCommit: 12/);
   assert.match(message, /:smooth-streaming="false"/);
   assert.match(message, /:typewriter="false"/);
   assert.match(message, /:final="isFinal"/);
@@ -91,7 +89,8 @@ test("streaming Markdown uses markstream pacing with independent character revea
   assert.match(animatedText, /new Intl\.Segmenter\(undefined, \{ granularity: "grapheme" \}\)/);
   assert.match(animatedText, /v-for="segment in pendingSegments"/);
   assert.match(animatedText, /:key="segment\.id"/);
-  assert.match(animatedText, /animation: ai-session-character-fade 150ms ease-out both/);
+  assert.match(animatedText, /const CHARACTER_FADE_MS = 240;/);
+  assert.match(animatedText, /animation: ai-session-character-fade v-bind\(characterFadeDuration\) ease-out both/);
   assert.match(animatedText, /@animationend\.stop="settleSegment\(segment\.id\)"/);
   assert.match(animatedText, /function settlePendingSegments\(\)/);
   assert.match(animatedText, /settlePendingSegments\(\);\s*\n\s*settledContent\.value \+= value;/);

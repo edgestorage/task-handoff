@@ -907,4 +907,8 @@ CREATE TABLE na_notification_retention (
   expired_through INTEGER NOT NULL CHECK(expired_through > 0)
 );
 `),
+  migration("0042_completion_notification_titles", `
+UPDATE na_notifications SET title = message, message = title
+WHERE instr(invocation_id, char(10) || 'session-completion:') = 1;
+`),
 ] as const;

@@ -44,6 +44,12 @@ pub enum AiSessionTimelineActivityStatus {
     Waiting,
 }
 
+#[derive(Debug, Default, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+pub struct AiSessionFileChangeTotals {
+    pub additions: u64,
+    pub deletions: u64,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(
     tag = "type",
@@ -78,6 +84,8 @@ pub enum AiSessionTimelineItem {
         output: Option<String>,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         output_truncated: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        file_change_totals: Option<AiSessionFileChangeTotals>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         paths: Option<Vec<String>>,
         #[serde(default, skip_serializing_if = "Option::is_none")]

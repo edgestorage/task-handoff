@@ -1292,9 +1292,7 @@
 }
 
 /*
- * The approval trigger owns both its divider and the collapsed width of the
- * slot, so appearing/disappearing animates the toolbar push instead of
- * snapping the icon in. The negative margin cancels the padding that keeps the
+ * The negative margin cancels the padding that keeps the
  * count badge outside the overflow clip during the transition, and the
  * collapsed margin-left eats one 8px flex gap so removing the slot at the end
  * of the leave does not shift the controls on the left.
@@ -1305,8 +1303,7 @@
   flex: 0 0 auto;
   align-items: center;
   justify-content: flex-end;
-  gap: 8px;
-  width: 39px;
+  width: 30px;
   margin: -4px -4px 0 0;
   padding: 4px 4px 0 0;
 }

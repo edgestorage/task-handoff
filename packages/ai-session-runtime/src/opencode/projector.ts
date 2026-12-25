@@ -303,10 +303,13 @@ function activeTools(messages: OpenCodeMessage[]) {
 
 function projectOpenCodeToolActivity(id: string, turnId: string, tool: string, state: Record<string, unknown>) {
   const projected = openCodeToolDescriptor(tool, state);
+  const change = projected.activityKind === "fileChange" ? boundedActivityOutput(projected.input, projected.activityKind) : undefined;
   return activity(id, turnId, projected.activityKind, projected.title, {
     status: toolStatus(state.status, projected.activityKind === "commandExecution" ? projected.exitCode : undefined),
     summary: projected.summary,
-    input: projected.input,
+    input: change?.output ?? projected.input,
+    outputTruncated: change?.outputTruncated,
+    fileChangeTotals: change?.fileChangeTotals,
     output: toolOutput(state),
     paths: projected.paths,
     exitCode: projected.exitCode,

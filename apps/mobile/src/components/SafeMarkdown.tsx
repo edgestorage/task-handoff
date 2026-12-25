@@ -321,22 +321,24 @@ export function SafeMarkdown({
   const { t } = useI18n();
   const styles = useMemo(() => markdownStyles(colors, compact), [colors, compact]);
   const RuntimeImage = useContext(MarkdownImageContext);
-  const reducedMotion = useReduceMotion(Boolean(streamKey));
   const preparedSlots = useMemo(() => !streaming && inlineSlots ? prepareInlineSlots(children, inlineSlots.ranges) : undefined, [children, inlineSlots, streaming]);
   const source = preparedSlots?.source ?? sanitizeMarkdown(children);
   const paced = useStreamingMarkdown(source, streaming, streamKey);
+  const playing = streaming || paced.visible !== source;
+  const revealEnabled = playing && paced.revealEnabled;
+  const reducedMotion = useReduceMotion(playing && Boolean(streamKey));
   // UITextView cannot host Animated.Text nodes. Keep the animated RN text tree
   // while authoritative output is changing (or the local reveal is catching
   // up), then switch the settled block to the native selectable text tree.
-  const nativeSelectable = allowNativeSelectable && !preparedSlots && Platform.OS === 'ios' && !streaming && paced.visible === source;
+  const nativeSelectable = allowNativeSelectable && !preparedSlots && Platform.OS === 'ios' && !playing;
   const blockAccumulator = useMemo(() => new StreamingMarkdownBlockAccumulator(streamKey), [streamKey]);
-  const blocks = streaming
+  const blocks = playing
     ? blockAccumulator.advance(paced.visible)
     : undefined;
   const sources: StreamingMarkdownBlock[] = blocks
     ? [...blocks.stable, blocks.tail]
     : [{ id: 0, source: paced.visible }];
-  const deferFinalCodeHighlight = streaming && hasUnclosedMarkdownFence(blocks?.tail.source ?? paced.visible);
+  const deferFinalCodeHighlight = playing && hasUnclosedMarkdownFence(blocks?.tail.source ?? paced.visible);
   const [linkMenu, setLinkMenu] = useState<{ anchor: FloatingMenuAnchor; url: string }>();
   // The map is intentionally replaced when the authoritative stream identity changes.
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -365,7 +367,7 @@ export function SafeMarkdown({
     }
   }, []);
   const rules = useMemo(() => {
-    const base = createRules(paced.revealEnabled, reducedMotion, trimEnd, deferFinalCodeHighlight, nativeSelectable, openLinkMenu, t('sessions.linkActions.hint'), colors.background, streamKey, textStreamState);
+    const base = createRules(revealEnabled, reducedMotion, trimEnd, deferFinalCodeHighlight, nativeSelectable, openLinkMenu, t('sessions.linkActions.hint'), colors.background, streamKey, textStreamState);
     base.image = (node, children, parents, ruleStyles, ...args) => {
       const source = node.attributes.src ?? '';
       const path = markdownImagePath(source);
@@ -382,7 +384,7 @@ export function SafeMarkdown({
       return <Text key={node.key}>{parts.map((part, index) => index % 2 ? inlineSlots.render(Number(part)) : part)}</Text>;
     };
     return { ...base, text: renderText };
-  }, [RuntimeImage, colors.background, deferFinalCodeHighlight, inlineSlots, nativeSelectable, openLinkMenu, paced.revealEnabled, preparedSlots, reducedMotion, streamKey, styles, t, textStreamState, trimEnd]);
+  }, [RuntimeImage, colors.background, deferFinalCodeHighlight, inlineSlots, nativeSelectable, openLinkMenu, preparedSlots, reducedMotion, revealEnabled, streamKey, styles, t, textStreamState, trimEnd]);
   const renderer = useMemo(() => new AstRenderer(
     { ...renderRules, ...rules },
     styles,
@@ -442,7 +444,7 @@ const MarkdownChunk = memo(function MarkdownChunk({
 type SafeMarkdownStyles = ReturnType<typeof markdownStyles>;
 type SafeRenderRule = (node: ASTNode, children: ReactNode[], parentNodes: ASTNode[], styles: SafeMarkdownStyles, ...args: unknown[]) => ReactNode;
 
-export const CHARACTER_FADE_MS = 150;
+export const CHARACTER_FADE_MS = 240;
 type RevealSegment = { id: number; opacity: Animated.Value; text: string };
 type RevealState = { pending: RevealSegment[]; settled: string };
 

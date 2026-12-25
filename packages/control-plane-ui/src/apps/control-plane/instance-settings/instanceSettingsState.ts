@@ -1,4 +1,14 @@
-import type { ModelApp, ModelConfig } from "../../../api/types";
+import type { ModelApp, ModelConfig, ModelSelection } from "../../../api/types";
+
+export function instanceSelectionIds(selection: ModelSelection) {
+  const ids = selection.modelEntityIds ?? [selection.codexModelHash, selection.claudeModelHash, selection.opencodeModelHash]
+    .filter((id): id is string => typeof id === "string" && id.length > 0);
+  return [...new Set(ids)];
+}
+
+export function canAssignInstanceModel(model: ModelConfig, nodeId: string) {
+  return model.enabled && model.locations?.some((location) => location.enabled && (location.type === "control-plane" || location.nodeId === nodeId)) === true;
+}
 
 function modelOrder(a: ModelConfig, b: ModelConfig) {
   return a.order - b.order || a.name.localeCompare(b.name) || a.id.localeCompare(b.id);

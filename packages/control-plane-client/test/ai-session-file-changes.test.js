@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { aiSessionFileChanges, parseAiSessionDiff } from "../src/ai-session-file-changes.ts";
+import { aiSessionFileChanges, aiSessionFileChangeSummary, parseAiSessionDiff } from "../src/ai-session-file-changes.ts";
 
 function activity(input = {}) {
   return {
@@ -12,6 +12,29 @@ function activity(input = {}) {
     ...input,
   };
 }
+
+test("file change summary totals all files independently of the render cap", () => {
+  const output = JSON.stringify([
+    { path: "a.ts", diff: "--- a/a.ts\n+++ b/a.ts\n@@ -1 +1 @@\n-old\n+new\n" },
+    { path: "b.ts", kind: "add", diff: "@@ -0,0 +1,6000 @@\n" + "+line\n".repeat(6000) },
+    { path: "c.ts", kind: { type: "delete" }, diff: "a\nb\n" },
+  ]);
+  const result = aiSessionFileChangeSummary(activity({ output }));
+  assert.deepEqual(result.totals, { additions: 6001, deletions: 3 });
+  assert.equal(result.changes[1].additions, 6000);
+  assert.equal(result.partial, false);
+});
+
+test("truncated changes use source totals and label legacy preview counts", () => {
+  const preview = activity({ output: JSON.stringify([{ path: "a.ts", diff: "+new\n-old" }]), outputTruncated: true });
+  const fileChangeTotals = { additions: 15, deletions: 8 };
+  const result = aiSessionFileChangeSummary({ ...preview, fileChangeTotals });
+  assert.deepEqual(result.totals, fileChangeTotals);
+  assert.equal(result.partial, false);
+  const legacy = aiSessionFileChangeSummary(preview);
+  assert.deepEqual(legacy.totals, { additions: 1, deletions: 1 });
+  assert.equal(legacy.partial, true);
+});
 
 test("normalizes Codex fileChange output without adding a public protocol model", () => {
   const changes = aiSessionFileChanges(activity({

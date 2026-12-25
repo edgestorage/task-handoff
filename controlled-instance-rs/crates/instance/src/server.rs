@@ -22966,6 +22966,7 @@ mod tests {
                     input: None,
                     output: None,
                     output_truncated: false,
+                    file_change_totals: None,
                     paths: None,
                     exit_code: None,
                     duration_ms: None,
