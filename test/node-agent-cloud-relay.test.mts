@@ -670,6 +670,49 @@ test("binding without an origin fails closed when no discovery record is configu
   assert.deepEqual(stub.state.redemptions, []);
 });
 
+test("node manager replacement verifies the original handle, destination and token before retiring the old binding", async (context) => {
+  const original = cloudRelayCloudStub({ serviceOrigin: SERVICE_ORIGIN });
+  const cloudOrigin = "https://new.example.com";
+  const next = cloudRelayCloudStub({ serviceOrigin: cloudOrigin, accountId: "account_next", nodeHandle: "nrh_next_handle" });
+  const { app, identityService } = await cloudRelayFixture(context, original, {
+    fetchImpl: (input, init) => String(input).startsWith(cloudOrigin) ? next.fetchImpl(input, init) : original.fetchImpl(input, init),
+  });
+  const current = await bind(app, original);
+  const url = "/api/node-agent/cloud-relay/replace";
+  const payload = { cloudOrigin, bindingToken: next.state.bindingToken, expectedNodeHandle: current.nodeHandle, targetAccountId: "account_next" };
+  const replace = (overrides = {}) => app.inject({ method: "POST", url, headers: authorizationHeaders(), payload: { ...payload, ...overrides } });
+  assert.equal((await replace({ expectedNodeHandle: "nrh_other" })).statusCode, 409);
+  assert.equal(next.state.redemptions.length, 0);
+  assert.notEqual((await replace({ bindingToken: "thnb_invalid_binding_token_0000000000" })).statusCode, 201);
+  assert.equal(identityService.cloudRelayBinding()?.nodeHandle, current.nodeHandle);
+  assert.equal(original.state.unbinds, 0);
+  const response = await replace();
+  assert.equal(response.statusCode, 201, response.body);
+  assert.equal(identityService.cloudRelayBinding()?.accountId, "account_next");
+  assert.equal(original.state.unbinds, 1);
+});
+
+test("an old relay pairing cannot replace the node binding and is retired on local takeover", async (context) => {
+  const original = cloudRelayCloudStub({ serviceOrigin: SERVICE_ORIGIN });
+  const cloudOrigin = "https://new.example.com";
+  const next = cloudRelayCloudStub({ serviceOrigin: cloudOrigin, accountId: "account_next", nodeHandle: "nrh_next_handle" });
+  const { app, relay, identityService, planeFor, localHeaders } = await cloudRelayFixture(context, original, {
+    fetchImpl: (input, init) => String(input).startsWith(cloudOrigin) ? next.fetchImpl(input, init) : original.fetchImpl(input, init),
+  });
+  const controlPlaneId = "control_plane_retired";
+  planeFor(controlPlaneId);
+  const current = await bind(app, original);
+  identityService.saveCloudRelayPairing({ controlPlaneId, keyId: "key_retired", secret: "old-pairing-secret-for-notification-test" });
+  const url = "/api/node-agent/cloud-relay/replace";
+  const payload = { cloudOrigin, bindingToken: next.state.bindingToken, expectedNodeHandle: current.nodeHandle, targetAccountId: "account_next" };
+  const result = await app.inject({ method: "POST", url, headers: localHeaders("POST", url, payload), payload });
+  assert.equal(result.statusCode, 403, result.body);
+  assert.equal(next.state.redemptions.length, 0);
+  await relay.bind(payload);
+  assert.equal(identityService.cloudRelayPairing(controlPlaneId), undefined);
+  assert.equal(identityService.listCloudControlPlaneTrust().pins[0]?.status, "revoked");
+});
+
 test("a claiming Control Plane gets a paired channel, tunnel requests round-trip and the pairing survives reconnect", async (t) => {
   const stub = cloudRelayCloudStub({ serviceOrigin: SERVICE_ORIGIN });
   const { app, relay, identityService, planeFor, connect, localHeaders } = await cloudRelayFixture(t, stub);

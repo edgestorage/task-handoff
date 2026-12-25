@@ -306,6 +306,10 @@ function openHelpLink(url: string) {
   flex: 0 0 auto;
 }
 
+.simple-window-titlebar-actions:not(:has(> .windows-native-window-control-space)) {
+  margin-right: 12px;
+}
+
 .simple-window-titlebar-actions > .windows-native-window-control-space {
   margin-left: 4px;
 }

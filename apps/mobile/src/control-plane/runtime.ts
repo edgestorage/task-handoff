@@ -97,6 +97,7 @@ let clearingActiveCloudAccount: Promise<void> | undefined;
 async function clearActiveCloudAccountArtifacts() {
   if (!clearingActiveCloudAccount) {
     clearingActiveCloudAccount = (async () => {
+      await (await import('../notifications/devices')).removeSubscriptions().catch(() => undefined);
       await mobileSecureStore.remove(ACTIVE_CLOUD_ACCOUNT_KEY);
       await mobileProfileStore.removeCloudAccountProfiles();
       emitCloudAccountState();
@@ -130,6 +131,7 @@ export const mobilePermissionStore = new MobileAiSessionPermissionStore(mobileFi
 
 export async function deleteMobileControlPlaneProfile(profile: MobileControlPlaneProfile) {
   const controlPlaneId = profile.identity.controlPlaneId;
+  await (await import('../notifications/devices')).removeSubscriptions(profile);
   if (profile.access.kind === 'direct') {
     const revoked = await attemptRemoteMobileSessionRevocation(() => createDirectControlPlaneClient(profile, mobileSecureStore).api.auth.logoutMobile());
     if (!revoked) mobileMetrics.record('profile.warning', { reason: 'remote-revocation-failed' });

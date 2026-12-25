@@ -16,6 +16,7 @@ import { TaskStatusSettingsProvider } from '../src/task-status/settings';
 import { CarPlaySurface } from '../src/carplay/CarPlaySurface';
 import { MobileControlPlaneRuntimeProvider } from '../src/control-plane/use-mobile-control-plane-runtime';
 import { MobileSessionRecovery } from '../src/control-plane/MobileSessionRecovery';
+import { NotificationSurface } from '../src/notifications/NotificationSurface';
 import { MobileToastProvider } from '../src/components/MobileToast';
 import { ActiveTriggersProvider } from '../src/triggers/use-active-triggers';
 import { StoryNodeFilterProvider } from '../src/stories/use-story-node-filter';
@@ -139,6 +140,7 @@ function LocalizedRootLayout() {
                     <Stack.Screen name="icon-gallery" options={{ title: 'Ionicons 图标选择' }} />
                     <Stack.Screen name="markdown-demo" options={{ title: 'Markdown Demo', ...iosTransparentHeaderOptions(dark) }} />
                   </Stack>
+                  <NotificationSurface />
                   </ActiveTriggersProvider>
                   </ActiveAppSessionsProvider>
                 </ActiveAiSessionsProvider>

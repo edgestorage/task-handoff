@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { NOTIFICATION_AGENT_TOOL_NAMES, NotificationAgentToolNameSchema } from "./notification-agent-tools.ts";
 import { AGENT_INVOCATION_TOOL_NAMES, AgentInvocationToolNameSchema } from "./agent-invocation-tools.ts";
 import { BROWSER_AGENT_TOOL_NAMES, BrowserAgentToolNameSchema } from "./browser-agent-tools.ts";
 import { TH_MINI_APP_AGENT_TOOL_NAMES, ThMiniAppAgentToolNameSchema } from "./th-mini-app-agent-tools.ts";
@@ -13,6 +14,7 @@ export const AI_SESSION_AGENT_TOOL_NAMES = [
   ...BROWSER_AGENT_TOOL_NAMES,
   ...SESSION_TRIGGER_AGENT_TOOL_NAMES,
   ...THCTL_INSTANCE_AGENT_TOOL_NAMES,
+  ...NOTIFICATION_AGENT_TOOL_NAMES,
 ] as const;
 
 export const AiSessionAgentToolNameSchema = z.union([
@@ -22,6 +24,7 @@ export const AiSessionAgentToolNameSchema = z.union([
   BrowserAgentToolNameSchema,
   SessionTriggerAgentToolNameSchema,
   ThctlInstanceAgentToolNameSchema,
+  NotificationAgentToolNameSchema,
 ]);
 export type AiSessionAgentToolName = z.infer<typeof AiSessionAgentToolNameSchema>;
 

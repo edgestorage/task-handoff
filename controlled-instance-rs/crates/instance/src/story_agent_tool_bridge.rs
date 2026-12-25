@@ -90,7 +90,23 @@ async fn invoke_for_session(
         arguments,
         call_id,
     } = invocation;
-    if tool == AiSessionAgentToolName::ListSessionTriggers {
+    if tool == AiSessionAgentToolName::SendNotification {
+        let call_id = call_id
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .ok_or_else(|| {
+                StoryToolError::new(
+                    "NOTIFICATION_IDENTITY_REQUIRED",
+                    "Notification requires a provider-owned call identity.",
+                    400,
+                )
+            })?;
+        let request_id = invocation_request_id(provider, provider_session_id, Some(call_id));
+        state
+            .story_tools
+            .send_notification(session, arguments, &request_id)
+            .await
+    } else if tool == AiSessionAgentToolName::ListSessionTriggers {
         crate::session_trigger_agent_tools::list_session_triggers(state, session)
     } else if tool == AiSessionAgentToolName::SetSessionTrigger {
         let request_id = invocation_request_id(provider, provider_session_id, call_id);
@@ -174,6 +190,8 @@ pub fn required_thread_id_for(
                 "Agent"
             } else if tool.is_th_mini_app() {
                 "TH Mini App"
+            } else if tool == AiSessionAgentToolName::SendNotification {
+                "notification"
             } else if tool.is_browser() {
                 "Browser"
             } else if tool.is_thctl_instance() {

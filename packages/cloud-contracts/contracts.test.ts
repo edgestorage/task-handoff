@@ -68,6 +68,38 @@ import {
 const at = "2026-08-10T00:00:00.000Z";
 const fingerprint = `sha256:${"a".repeat(43)}`;
 
+test("v0.0.80 mobile sessions remain independent of notification subscriptions", () => {
+  const device = { id: "session_a", kind: "mobile", deviceName: "Phone", createdAt: at, expiresAt: at };
+  assert.deepEqual(DeviceSessionSchema.parse({ ...device, notificationToken: "private" }), device);
+  const recipient = {
+    senderPublicKey: "a".repeat(43), grantRevision: 1, installationId: "installed-device", expiresAt: at,
+    encryptionKey: { kty: "EC", crv: "P-256", x: "b".repeat(43), y: "c".repeat(43) },
+  };
+  for (const mode of ["direct", "cloud-relay"]) {
+    assert.deepEqual(publicContracts.NotificationRecipientSchema.parse({
+      ...recipient, mode, platformToken: "private", accountId: "hidden", future: {},
+      encryptionKey: { ...recipient.encryptionKey, d: "not public" },
+    }), recipient);
+  }
+  assert.equal(publicContracts.NotificationRecipientSchema.safeParse({ ...recipient, grantRevision: 0 }).success, false);
+  assert.equal(publicContracts.NotificationRecipientSchema.safeParse({ ...recipient, encryptionKey: undefined }).success, false);
+});
+
+test("notification wire fields exclude private content and do not accept plaintext as a ciphertext", () => {
+  const envelope = {
+    installationId: "device", grantRevision: 1, senderPublicKey: "a".repeat(43), deliveryKey: "b".repeat(43),
+    signature: "c".repeat(86), expiresAt: at, ciphertext: `abc..${"x".repeat(16)}.abcd.${"x".repeat(22)}`,
+  };
+  assert.deepEqual(publicContracts.NotificationEnvelopeSchema.parse({
+    ...envelope, title: "secret", message: "not-for-cloud", instanceId: "private", future: true,
+  }), envelope);
+  for (const ciphertext of ["plaintext", `abc..${"x".repeat(16)}.${"y".repeat(3400)}.${"z".repeat(22)}`]) {
+    assert.equal(publicContracts.NotificationEnvelopeSchema.safeParse({ ...envelope, ciphertext }).success, false);
+  }
+  assert.deepEqual(publicContracts.NotificationSubmissionResultSchema.parse({ status: "accepted", deliveryKey: envelope.deliveryKey, future: true }),
+    { status: "accepted", deliveryKey: envelope.deliveryKey });
+});
+
 test("public protocol versions use independent YYYY-MM-DD constants", () => {
   for (const version of [OFFICIAL_ACCOUNT_API_PROTOCOL_VERSION, CONTROL_PLANE_BINDING_PROTOCOL_VERSION, CONTROL_PLANE_REGISTRATION_PROTOCOL_VERSION, CONTROL_PLANE_REGISTRATION_PROTOCOL_VERSION_V2, OUTBOUND_CONNECTION_PROTOCOL_VERSION, RELAY_FRAMING_PROTOCOL_VERSION]) {
     assert.match(version, /^\d{4}-\d{2}-\d{2}$/);

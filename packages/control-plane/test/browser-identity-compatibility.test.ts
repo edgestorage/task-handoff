@@ -15,6 +15,7 @@ test("mobile-v0.0.12 / v0.0.49 identity consumers keep their original signed pro
   identity.init();
   const legacy = identity.publicDocument("required");
   assert.equal(legacy.data.payload.capabilities.browserTunnel, undefined);
+  assert.equal(legacy.data.payload.capabilities.notificationPush, undefined);
   // Frozen schema order from v0.0.49 / mobile-v0.0.12. An additive field signed
   // by default would fail this reconstruction even when the reader strips it.
   const p = legacy.data.payload;
@@ -28,6 +29,7 @@ test("mobile-v0.0.12 / v0.0.49 identity consumers keep their original signed pro
   const key = createPublicKey({ key: { kty: "OKP", crv: "Ed25519", x: p.publicKey.value }, format: "jwk" });
   assert.equal(verify(null, Buffer.from(JSON.stringify(reconstructed)), key, Buffer.from(legacy.data.signature, "base64url")), true);
   const extended = identity.publicDocument("required", Date.now(), true);
+  assert.equal(extended.data.payload.capabilities.notificationPush, true);
   assert.equal(supportsControlPlaneBrowserChannel(extended.data.payload.capabilities), true);
   assert.equal(supportsControlPlaneRemoteDesktopRelay(extended.data.payload.capabilities), true);
   assert.equal(verify(null, Buffer.from(controlPlaneIdentitySigningInput(extended.data.payload)), key, Buffer.from(extended.data.signature, "base64url")), true);

@@ -1875,8 +1875,18 @@ function restoreStorySelection(resource: Resource) {
   selectedResource.value = resource;
   if (resource.story.archivedAt) {
     archiveRevealed.value = true;
-    void nextTick(() => storyTreeRowElement(resource.story)?.scrollIntoView({ behavior: storyScrollBehavior(), block: "nearest" }));
+    if (resource.kind !== "session") void nextTick(() => storyTreeRowElement(resource.story)?.scrollIntoView({ behavior: storyScrollBehavior(), block: "nearest" }));
   }
+  if (resource.kind === "session") void nextTick(() => {
+    if (resourceKey(selectedResource.value) !== resourceKey(resource)) return;
+    storyScrollViewport()?.querySelector<HTMLElement>(".story-session-tree-row.active")?.scrollIntoView({ behavior: storyScrollBehavior(), block: "nearest" });
+  });
+}
+function focusStorySession(selection: Extract<StorySelection, { kind: "session" }>) {
+  const resource = resolveSelection(selection);
+  if (resource?.kind !== "session" || !sessionIsOnline(resource.story, resource.entry)) return false;
+  restoreStorySelection(resource);
+  return true;
 }
 watch(() => storySelectionKey(props.selection), () => {
   if (storySelectionKey(props.selection) === storySelectionKey(selectionForResource(selectedResource.value))) return;
@@ -2336,6 +2346,7 @@ function closeStorySidebarOverlay() {
 }
 
 defineExpose({
+  focusStorySession,
   canStartSelectedStorySession,
   startSelectedStorySession,
   toggleSidebarCollapsed: toggleSidebarFromTitlebar,

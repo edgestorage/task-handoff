@@ -160,6 +160,13 @@ export type ControlPlaneTriggerCatalogRepository = {
 
 export type ControlPlaneTriggerTemplateCollection = ControlPlaneRecordCollection<ControlPlaneTriggerTemplateRecord>;
 
+export type NotificationReadScope = { userId: string; nodeId: string; instanceId: string };
+export type NotificationReadRepository = {
+  snapshot(scope: NotificationReadScope, ids: readonly string[]): Promise<{ readRevision: number; readIds: Set<string> }>;
+  insert(scope: NotificationReadScope, notificationId: string): Promise<boolean>;
+  insertMany(scope: NotificationReadScope, notificationIds: readonly string[]): Promise<string[]>;
+};
+
 export type ControlPlaneDatabaseRepository = {
   readonly dialect: "sqlite" | "postgresql";
   readonly users: ControlPlaneRecordCollection<UserAccountRecord>;
@@ -185,6 +192,8 @@ export type ControlPlaneDatabaseRepository = {
   readonly triggerTemplates: ControlPlaneTriggerTemplateCollection;
   readonly triggerCatalog: ControlPlaneTriggerCatalogRepository;
   readonly desktopTurn: DesktopTurnRepository;
+  readonly notificationReads: NotificationReadRepository;
+  readonly notificationPush: import("../../auth/database/notification-push.ts").NotificationPushRepository;
   readonly browserPolicy: {
     get(): Promise<unknown>;
     put(value: import("@task-handoff/protocol/embedded-browser-control").BrowserAutomationPolicy): Promise<void>;

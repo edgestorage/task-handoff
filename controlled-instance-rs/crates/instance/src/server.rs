@@ -11892,6 +11892,7 @@ fn parse_agent_tool_invocation(
             .copied()
             .filter(|value| {
                 *value != "agent_run"
+                    && *value != "send_notification"
                     && !controlled_instance_protocol::BROWSER_AGENT_TOOL_NAMES.contains(value)
                     && !controlled_instance_protocol::TH_MINI_APP_AGENT_TOOL_NAMES.contains(value)
                     && !controlled_instance_protocol::SESSION_TRIGGER_AGENT_TOOL_NAMES
@@ -11967,6 +11968,12 @@ fn parse_agent_tool_invocation(
                     "values": thctl_values,
                     "path": [],
                     "message": format!("Invalid input: expected {thctl_message}"),
+                }],
+                [{
+                    "code": "invalid_value",
+                    "values": ["send_notification"],
+                    "path": [],
+                    "message": "Invalid input: expected \"send_notification\"",
                 }],
             ],
             "path": ["tool"],

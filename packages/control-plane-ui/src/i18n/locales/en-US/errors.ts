@@ -25,6 +25,8 @@ export const errors = {
   CLOUD_BINDING_CREDENTIAL_REQUIRED: "This Control Plane's saved binding is missing its cloud credential. Sign in again and complete the binding to restore it.",
   CLOUD_CONTROL_REGISTRATION_RETRY_REQUIRED: "The cloud registration challenge expired or is no longer valid. Start the sign-in or binding again.",
   CLOUD_CONTROL_REGISTRATION_REJECTED: "The cloud platform rejected this Control Plane's registration. Check the cloud binding and try again.",
+  CLOUD_NODE_BOUND_TO_ANOTHER_ACCOUNT: "The node retains a binding to another account. Ask the node administrator to verify ownership and resolve the old binding on the node.",
+  CLOUD_NODE_BINDING_CHANGED: "The node binding or target account changed. Refresh and confirm again.",
   CLOUD_NODE_TRUST_RETRY_COORDINATOR_UNSUPPORTED: "The current Coordinator does not support requesting a new trust request. Upgrade the Coordinator first.",
   CLOUD_NODE_TRUST_RETRY_NODE_AGENT_UNSUPPORTED: "The current Node Agent does not support requesting a new trust request. Upgrade the Node Agent on the target machine first.",
   CLOUD_NODE_TRUST_RETRY_NODE_AGENT_NOT_OBSERVED: "The Coordinator has not observed this Node Agent's capability declaration. Upgrade the Node Agent, or wait for it to reconnect and try again.",

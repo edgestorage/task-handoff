@@ -252,6 +252,9 @@ export const settings = {
     edit: "编辑 / 轮换", configure: "配置", moreActions: "更多操作", enable: "启用", disable: "停用", delete: "删除", saving: "正在保存", saved: "Git 凭据已保存。", saveFailed: "无法保存 Git 凭据。", deleteFailed: "无法删除 Git 凭据。", deleteTitle: "删除 {name}？", deleteDescription: "已授权给实例的凭据不能删除，请先撤销相应实例授权。", discardTitle: "放弃未保存的更改？", discardDescription: "此 Git 凭据的更改尚未保存。", discard: "放弃更改", status: { enabled: "已启用", disabled: "已停用" },
   },
   cloud: {
+    nodeBoundAccount: "绑定账号：{email}", nodePreviousAccount: "原绑定账号：{email}（绑定已失效）", nodeEmailUnavailable: "邮箱不可用", currentCloudAccount: "当前登录账号",
+    nodeForceBind: "强制换绑", nodeForceTitle: "确认强制换绑“{name}”？", nodeForceDescription: "将节点从 {from} 换绑到 {to}。旧账号的云端连接和授权将失效，本地连接、实例和会话不受影响。", nodeUpgradeRequired: "需升级节点后换绑",
+    nodeUnverified: "无法确认绑定", nodeShared: "共享节点", nodeSuspended: "已暂停", nodeUnavailable: "当前账号不可用", nodeRebind: "重新绑定",
     requestRetrySignIn: "重新登录",
     requestRetryBind: "重新绑定",
     requestRetrySignInAndBind: "重新登录并绑定",

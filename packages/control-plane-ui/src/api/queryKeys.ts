@@ -15,6 +15,7 @@ export const controlPlaneQueryKeys = {
   cloudAccessSettings: ["cloud-access-settings"] as const,
   cloudAccount: ["cloud-account"] as const,
   cloudAccountNodes: ["cloud-account-nodes"] as const,
+  cloudNodeBinding: ["cloud-node-binding"] as const,
   cloudNodeRelay: ["cloud-node-relay"] as const,
   projects: ["control-plane-projects"] as const,
   models: ["control-plane-models"] as const,

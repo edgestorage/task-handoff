@@ -1,4 +1,7 @@
 import type { ControlPlaneClient } from '@task-handoff/control-plane-client';
+import { controlPlaneIdentitySigningInput } from '@task-handoff/protocol/control-plane-access';
+import * as Crypto from 'expo-crypto';
+import nacl from 'tweetnacl';
 import type { CloudClientTrustOutcome } from '@task-handoff/cloud-contracts/mobile';
 
 import type { MobileControlPlaneProfile } from '../src/control-plane/profile';
@@ -48,7 +51,7 @@ function domain(key: string, topics: string[], background = false): MobileContro
   };
 }
 
-function harness() {
+function harness(selected: MobileControlPlaneProfile = profile) {
   let handlers: MobileControlPlaneEventHandlers | undefined;
   const close = jest.fn();
   const updateTopics = jest.fn((topics: readonly string[]) => { if (handlers) handlers.topics = [...topics]; });
@@ -82,7 +85,7 @@ function harness() {
     connectEvents,
   } as unknown as MobileControlPlaneTransport;
   return {
-    coordinator: new MobileControlPlaneConnectionCoordinator(profile, api, transport),
+    coordinator: new MobileControlPlaneConnectionCoordinator(selected, api, transport),
     authSession,
     authorizeDeviceTrustRetry,
     close,
@@ -228,6 +231,30 @@ describe('MobileControlPlaneConnectionCoordinator', () => {
     completions[1]();
     await flushCoordinator();
     expect(runtime.coordinator.isTopicSyncing('ai.sessions')).toBe(false);
+    runtime.coordinator.stop();
+  });
+
+  test.each(['cloud', 'direct', 'wrong-key', 'tampered'])('resolves push for a cloud directory ID distinct from the signed local ID: %s', async (mode) => {
+    const keys = nacl.sign.keyPair();
+    const encode = (bytes: Uint8Array) => btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
+    const digest = await Crypto.digest(Crypto.CryptoDigestAlgorithm.SHA256, keys.publicKey.slice().buffer as ArrayBuffer);
+    const fingerprint = `sha256:${encode(new Uint8Array(digest))}`;
+    const runtime = harness({ ...profile,
+      identity: { ...profile.identity, controlPlaneId: 'cp_directory', publicKeyFingerprint: mode === 'wrong-key' ? profile.identity.publicKeyFingerprint : fingerprint },
+      access: mode === 'direct' ? profile.access : { kind: 'cloud-relay', serviceOrigin: 'https://cloud.example.com', bindingId: 'binding', bindingRevision: 1,
+        accountSession: { id: 'account', secureCredentialKey: 'credential' }, transport: { request: true, stream: true, webSocket: true } },
+    });
+    const { data } = await runtime.identity();
+    Object.assign(data.payload.publicKey, { value: encode(keys.publicKey), fingerprint });
+    data.payload.capabilities.notificationPush = true;
+    data.signature = encode(nacl.sign.detached(new TextEncoder().encode(controlPlaneIdentitySigningInput(data.payload)), keys.secretKey));
+    if (mode === 'tampered') data.payload.capabilities.stories = false;
+    runtime.identity.mockResolvedValue({ data });
+    runtime.coordinator.register(domain('ai', ['ai.sessions']));
+    runtime.coordinator.setEnvironment({ foreground: true, connected: true });
+    await flushCoordinator();
+    expect(runtime.coordinator.currentCapabilities.notificationPush).toBe(mode === 'cloud');
+    expect(runtime.coordinator.snapshot().phase).toBe('connected');
     runtime.coordinator.stop();
   });
 

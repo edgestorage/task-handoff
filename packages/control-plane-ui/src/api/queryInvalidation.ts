@@ -61,6 +61,7 @@ const domainQueryKeys: Record<Exclude<ControlPlaneQueryDomain, "manual">, () => 
   ],
   nodeTrust: () => [controlPlaneQueryKeys.nodeControlPlaneTrust()],
   cloudNodeRelay: () => [
+    controlPlaneQueryKeys.cloudNodeBinding,
     controlPlaneQueryKeys.cloudAccountNodes,
     controlPlaneQueryKeys.cloudNodeRelay,
     controlPlaneQueryKeys.nodeControlPlaneTrust(),

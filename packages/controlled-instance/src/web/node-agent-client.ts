@@ -22,6 +22,8 @@ import {
   type StoryContentPageResult,
 } from "@task-handoff/protocol/stories";
 import { StoryAgentContentSetResultSchema } from "@task-handoff/protocol/story-agent-tools";
+import { NotificationInvocationSchema } from "@task-handoff/protocol/node-notifications";
+import { SendNotificationResultSchema } from "@task-handoff/protocol/notification-agent-tools";
 import {
   sanitizeStoryAgentToolResolution,
   type StoryAgentToolName,
@@ -308,6 +310,16 @@ export class NodeAgentRegistrationClient {
       options.signal,
     );
     return TH_MINI_APP_AGENT_TOOL_SCHEMAS[tool].output.parse(result);
+  }
+
+  async sendNotification(sessionId: string, clientRequestId: string, input: unknown) {
+    const response = await this.request(
+      `node-agent/instances/${encodeURIComponent(this.requiredInstanceId())}/ai-sessions/${encodeURIComponent(sessionId)}/notifications`,
+      NotificationInvocationSchema.parse({ clientRequestId, input }),
+    );
+    const receipt = SendNotificationResultSchema.safeParse(response);
+    if (!receipt.success) throw Object.assign(new Error("Invalid notification receipt."), { code: "NOTIFICATION_RESPONSE_INVALID", statusCode: 502 });
+    return receipt.data;
   }
 
   async invokeAgentRun(sessionId: string, clientRequestId: string, args: unknown) {

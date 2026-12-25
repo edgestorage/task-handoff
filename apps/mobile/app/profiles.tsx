@@ -15,6 +15,7 @@ import { isMobileFeatureEnabled, isMobileTestMode } from '../src/platform/build-
 import { NativeProfilesScreen } from '../src/control-plane/NativeProfilesScreen';
 import { NativeActionButton } from '../src/components/NativeActionButton';
 import { useI18n, type LocalePreference } from '../src/i18n';
+import { NotificationSettings } from '../src/notifications/NotificationSettings';
 import { clearDiagnosticLogs, copyRecentDiagnosticLogs, getDiagnosticLogsEnabled, setDiagnosticLogsEnabled, subscribeDiagnosticLogs } from '../src/observability/diagnostic-logs';
 import {
   setSessionPreviewPresentation,
@@ -140,6 +141,7 @@ export default function ProfilesScreen({ embeddedInTabs = false }: { embeddedInT
               <Icon color={colors.textMuted} name="chevron-forward" size={13} />
             </Pressable>
           </View>
+          <NotificationSettings />
           <LanguageRow />
           <AppearanceRow />
           <RemoteDesktopPreviewRow />

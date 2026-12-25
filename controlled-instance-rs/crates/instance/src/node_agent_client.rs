@@ -813,6 +813,20 @@ impl NodeAgentClient {
         response_data(response).await
     }
 
+    pub async fn send_notification(
+        &self,
+        session_id: &str,
+        request: Value,
+    ) -> Result<Value, NodeAgentClientError> {
+        let instance_id = self.required_instance_id()?;
+        let path = format!(
+            "node-agent/instances/{}/ai-sessions/{}/notifications",
+            encode_path(&instance_id),
+            encode_path(session_id)
+        );
+        response_data(self.request(Method::POST, &path, Some(request)).await?).await
+    }
+
     pub async fn invoke_agent_run(
         &self,
         session_id: &str,

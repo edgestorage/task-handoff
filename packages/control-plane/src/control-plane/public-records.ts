@@ -4,6 +4,8 @@ import {
   FinalComputerPlatformSchema,
   FinalComputerArchSchema,
   NodeAgentCapabilitiesSchema,
+  nodeAgentCapabilitiesFromPublicNode,
+  supportsNodeNotifications,
   ModelConfigSchema,
   modelContentRevision,
   normalizeModelNameEntries,
@@ -20,6 +22,7 @@ import {
 import {
   ControlPlaneInstanceDirectoryEntrySchema,
   ControlPlaneNodeDirectoryEntrySchema,
+  DirectoryNotificationCapability,
   instanceDirectoryAvailableActions,
   projectControlPlaneDirectoryCapabilities,
 } from "@task-handoff/protocol/control-plane-directory";
@@ -63,6 +66,8 @@ export function publicNode<T extends Node>(node: T) {
 
 export function publicNodeDirectory(node: Node & { connectionPhase?: "connecting" | "handshaking" | "healthy" | "reconnecting" | "suspect" | "offline" }) {
   const proxyError = node.proxyState?.lastError;
+  const capabilities = Object.keys(node.capabilities).filter((name) => name !== DirectoryNotificationCapability);
+  if (supportsNodeNotifications(nodeAgentCapabilitiesFromPublicNode(node.capabilities))) capabilities.push(DirectoryNotificationCapability);
   return ControlPlaneNodeDirectoryEntrySchema.parse({
     id: node.id,
     name: node.name,
@@ -73,7 +78,7 @@ export function publicNodeDirectory(node: Node & { connectionPhase?: "connecting
     connectionPhase: node.connectionPhase,
     lastSeenAt: node.lastSeenAt,
     observedAt: node.updatedAt,
-    capabilities: Object.keys(node.capabilities).sort(),
+    capabilities: capabilities.sort(),
     error: proxyError ? { code: proxyError.code, message: "Node connection failed. Use the desktop Control Plane for diagnostics." } : undefined,
   });
 }

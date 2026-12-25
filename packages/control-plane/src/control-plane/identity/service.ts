@@ -88,6 +88,8 @@ export class ControlPlaneIdentityService {
           nodeInstallClaims: { ...(directInstall ? { direct: true } : {}), ...(cloudInstall ? { cloud: true } : {}) },
         } : {}),
         browserTunnel: { direct: true, cloudRelay: true },
+        notificationPush: true,
+        liveActivities: true,
         remoteDesktop: { direct: true, cloudRelay: true },
       } : {}),
       aiSessions: true,
@@ -153,6 +155,15 @@ export class ControlPlaneIdentityService {
       publicKey: identity.publicKey,
       fingerprint: publicKeyFingerprint(identity.publicKey),
     } as const;
+  }
+
+  notificationSigner() {
+    const key = this.privateKey();
+    return { publicKey: this.publicIdentity().publicKey, sign: (input: string) => {
+      const domain = JSON.parse(input)?.[0];
+      if (!["task-handoff:notification", "task-handoff:notification-grant", "task-handoff:activity"].includes(domain)) throw new Error("Invalid notification domain");
+      return crypto.sign(null, Buffer.from(input), key).toString("base64url");
+    } };
   }
 
   signCloudBindingChallenge(payload: unknown) {

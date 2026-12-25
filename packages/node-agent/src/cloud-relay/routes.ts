@@ -1,5 +1,5 @@
 import type { FastifyInstance } from "fastify";
-import { NodeAgentCloudRelayBindRequestSchema } from "@task-handoff/protocol/control-plane";
+import { NodeAgentCloudRelayBindRequestSchema, NodeAgentCloudRelayReplaceRequestSchema } from "@task-handoff/protocol/control-plane";
 import type { NodeAgentCloudRelayClient } from "./client.ts";
 
 type Options = {
@@ -12,7 +12,15 @@ type Options = {
  * credentials and relay keys never appear in argv, logs or the status output.
  */
 export function registerNodeAgentCloudRelayRoutes(app: FastifyInstance, options: Options) {
-  app.get("/api/node-agent/cloud-relay", async () => ({ data: options.client.status() }));
+  app.get("/api/node-agent/cloud-relay", async (request) => ({
+    data: (request.query as { includeAccount?: string }).includeAccount === "true" ? await options.client.accountStatus() : options.client.status(),
+  }));
+
+  app.post("/api/node-agent/cloud-relay/replace", async (request, reply) => {
+    options.client.assertNodeManager(request.nodeAgentAuthKeyId, request.nodeAgentLocalManagerAuth);
+    const input = NodeAgentCloudRelayReplaceRequestSchema.parse(request.body ?? {});
+    return reply.code(201).send({ data: await options.client.bind(input) });
+  });
 
   app.post("/api/node-agent/cloud-relay/bind", async (request, reply) => {
     const input = NodeAgentCloudRelayBindRequestSchema.parse(request.body ?? {});

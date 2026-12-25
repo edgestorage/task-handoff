@@ -266,6 +266,7 @@ impl StoryToolService {
         if !SCOPED_AGENT_TOOLS_SUPPORTED.contains(&agent) {
             return AI_SESSION_AGENT_TOOL_NAMES
                 .iter()
+                .filter(|tool| **tool != "send_notification" || self.node_agent.enabled())
                 .map(|tool| (*tool).to_string())
                 .collect();
         }
@@ -286,6 +287,13 @@ impl StoryToolService {
 
     async fn resolve_instance_agent_tools(&self) -> Vec<String> {
         let mut tools = self.resolve_th_mini_app_agent_tools().await;
+        if self.node_agent.enabled() {
+            tools.push(
+                AiSessionAgentToolName::SendNotification
+                    .as_str()
+                    .to_string(),
+            );
+        }
         for tool in controlled_instance_protocol::BROWSER_AGENT_TOOL_NAMES {
             if !tools.iter().any(|value| value == tool) {
                 tools.push((*tool).to_string());
@@ -561,6 +569,35 @@ impl StoryToolService {
         Ok(value)
     }
 
+    pub async fn send_notification(
+        &self,
+        session: &AiSession,
+        arguments: Value,
+        request_id: &str,
+    ) -> Result<Value, StoryToolError> {
+        let input = notification_input(&arguments)?;
+        let result = self
+            .node_agent
+            .send_notification(
+                &session.id,
+                json!({ "clientRequestId": request_id, "input": input }),
+            )
+            .await?;
+        let id = result
+            .get("notificationId")
+            .and_then(Value::as_str)
+            .map(trim_js_whitespace)
+            .filter(|id| !id.is_empty() && result["status"] == "accepted")
+            .ok_or_else(|| {
+                StoryToolError::new(
+                    "NOTIFICATION_RESPONSE_INVALID",
+                    "Invalid notification receipt.",
+                    502,
+                )
+            })?;
+        Ok(json!({ "status": "accepted", "notificationId": id }))
+    }
+
     pub async fn invoke_agent_run(
         &self,
         session: &AiSession,
@@ -799,6 +836,32 @@ impl AiSessionStoryAgentToolResolver for StoryToolService {
     async fn resolve(&self, agent: &str, story_id: Option<&str>) -> Vec<String> {
         self.resolve_agent_tools(agent, story_id).await
     }
+}
+
+fn notification_input(arguments: &Value) -> Result<Value, StoryToolError> {
+    let invalid = || {
+        StoryToolError::new(
+            "NOTIFICATION_INPUT_INVALID",
+            "Invalid notification content.",
+            400,
+        )
+    };
+    let text = |key: &str, limit: usize| {
+        arguments
+            .get(key)
+            .and_then(Value::as_str)
+            .map(trim_js_whitespace)
+            .filter(|value| !value.is_empty() && value.encode_utf16().count() <= limit)
+            .ok_or_else(invalid)
+    };
+    let level = match arguments.get("level") {
+        None => "info",
+        Some(value) => value
+            .as_str()
+            .filter(|level| matches!(*level, "info" | "success" | "warning" | "error"))
+            .ok_or_else(invalid)?,
+    };
+    Ok(json!({ "title": text("title", 100)?, "message": text("message", 500)?, "level": level }))
 }
 
 fn require_story(session: &AiSession) -> Result<(), StoryToolError> {
@@ -1417,6 +1480,25 @@ async fn open_private_file(path: &Path) -> Result<tokio::fs::File, StoryToolErro
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn notification_input_projects_only_allowed_content() {
+        let input = json!({"title":"  Done  ","message":" 完成 ","sessionId":"fake","clientRequestId":"spoof"});
+        assert_eq!(
+            notification_input(&input).unwrap(),
+            json!({"title":"Done","message":"完成","level":"info"})
+        );
+        for invalid in [
+            json!({"title":" ","message":"Done"}),
+            json!({"title":"\u{1f600}".repeat(51),"message":"Done"}),
+            json!({"title":"Done","message":"ok","level":null}),
+        ] {
+            assert_eq!(
+                notification_input(&invalid).unwrap_err().code,
+                "NOTIFICATION_INPUT_INVALID"
+            );
+        }
+    }
     use crate::{config::ControlMode, node_agent_client::NodeAgentClientConfig};
     use std::time::Duration;
 

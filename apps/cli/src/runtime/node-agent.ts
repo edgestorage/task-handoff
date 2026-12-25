@@ -169,6 +169,7 @@ async function connectControlPlane(options: {
 }
 
 async function bindCloudRelay(options: {
+  force?: boolean;
   cloudOrigin?: string;
   bindingToken: string;
   displayName?: string;
@@ -176,24 +177,15 @@ async function bindCloudRelay(options: {
   ipcPath?: string;
   token?: string;
 }) {
-  const headers = {
-    "content-type": "application/json",
-    ...(options.token ? { authorization: `Bearer ${options.token}` } : {}),
-  };
-  const body = JSON.stringify({
+  const current = options.force ? await requestNodeAgent(options, "/cloud-relay") as { bound: boolean; nodeHandle?: string } : undefined;
+  if (options.force && (!current?.bound || !current.nodeHandle)) throw new Error("There is no cloud binding to replace. Run cloud-bind without --force.");
+  const body = {
+    ...(current ? { expectedNodeHandle: current.nodeHandle } : {}),
     ...(options.cloudOrigin ? { cloudOrigin: options.cloudOrigin } : {}),
     bindingToken: options.bindingToken,
     ...(options.displayName ? { displayName: options.displayName } : {}),
-  });
-  const response = options.endpoint
-    ? await fetch(`${options.endpoint.replace(/\/$/, "")}/api/node-agent/cloud-relay/bind`, { method: "POST", headers, body })
-    : await fetchNodeAgentIpc(options.ipcPath!, "/cloud-relay/bind", { method: "POST", headers, body });
-  const payload = (await response.json().catch(() => ({}))) as {
-    data?: { nodeHandle?: unknown; channels?: unknown };
-    error?: { message?: string };
   };
-  if (!response.ok) throw new Error(payload.error?.message || `Cloud relay binding failed with HTTP ${response.status}`);
-  return payload.data || {};
+  return await requestNodeAgent(options, current ? "/cloud-relay/replace" : "/cloud-relay/bind", "POST", body) as { nodeHandle?: string };
 }
 
 type NodeAgentRequestOptions = {
@@ -591,6 +583,7 @@ async function main() {
   program
     .command("cloud-bind")
     .description("Bind this Node Agent to a cloud platform account with a one-time binding token.")
+    .option("--force", "Replace the existing account binding and disconnect its cloud channels")
     .option("--cloud-origin <url>", "Pin the cloud platform origin and bypass cloud discovery")
     .addOption(new Option("--binding-token <token>", "One-time binding token from the cloud platform").conflicts("bindingTokenStdin"))
     .option("--binding-token-stdin", "Read the one-time binding token from one line of standard input")
@@ -603,6 +596,7 @@ async function main() {
     .action(async (options) => {
       const bindingToken = await readOneTimeToken(options.bindingToken, options.bindingTokenStdin, "--binding-token");
       const result = await bindCloudRelay({
+        force: options.force,
         cloudOrigin: options.cloudOrigin,
         bindingToken,
         displayName: options.displayName,

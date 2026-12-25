@@ -1229,14 +1229,7 @@
   line-height: 0;
 }
 
-.standalone-instance-detail .simple-window-titlebar-actions > .story-resource-toggle-trigger:last-child {
-  margin-right: 12px;
-}
-
-.main-window-compact .simple-window-titlebar-actions > .story-resource-toggle-trigger:last-child {
-  margin-right: 12px;
-}
-
+.control-plane-shell :deep(.notification-trigger.control-plane-icon-button.inline-flex),
 .control-plane-shell :deep(.floating-panel-restore.control-plane-icon-button.inline-flex),
 .control-plane-actions .control-plane-icon-button.inline-flex,
 .simple-window-titlebar-actions .control-plane-icon-button.inline-flex {
@@ -1253,6 +1246,7 @@
   transition: background-color 0.15s ease, color 0.15s ease;
 }
 
+.control-plane-shell :deep(.notification-trigger.control-plane-icon-button.inline-flex:not(.active):hover),
 .control-plane-shell :deep(.floating-panel-restore.control-plane-icon-button.inline-flex:not(.active):hover),
 .control-plane-actions .control-plane-icon-button.inline-flex:not(.active):hover,
 .simple-window-titlebar-actions .control-plane-icon-button.inline-flex:not(.active):hover {
@@ -1260,6 +1254,7 @@
   color: hsl(var(--accent-foreground));
 }
 
+.control-plane-shell :deep(.notification-trigger.control-plane-icon-button.inline-flex:focus-visible),
 .control-plane-shell :deep(.floating-panel-restore.control-plane-icon-button.inline-flex:focus-visible),
 .control-plane-actions .control-plane-icon-button.inline-flex:focus-visible,
 .simple-window-titlebar-actions .control-plane-icon-button.inline-flex:focus-visible {
@@ -1277,6 +1272,7 @@
   cursor: default;
 }
 
+.control-plane-shell :deep(.notification-trigger.control-plane-icon-button.inline-flex.active),
 .control-plane-actions .story-resource-toggle.active,
 .simple-window-titlebar-actions .story-resource-toggle.active {
   background: var(--surface-active);

@@ -187,7 +187,8 @@ test("compact and standalone approvals sit left of the titlebar sidebar button o
   const storyTrigger = actions.indexOf('<ActionInboxTrigger');
   const storyToggle = actions.indexOf('story-resource-toggle', storyTrigger);
   assert.ok(fullscreenToggle >= 0 && storyTrigger > fullscreenToggle && storyToggle > storyTrigger);
-  assert.match(actions, /<ActionInboxTrigger\s+v-if="actionInboxVisible"\s+titlebar/);
+  assert.match(actions, /<NotificationCenter\s+v-if="notificationAccess"[^>]*\/>\s*<ActionInboxTrigger\s+v-if="actionInboxVisible"/);
+  assert.match(titlebar, /\.simple-window-titlebar-actions:not\(:has\(> \.windows-native-window-control-space\)\)\s*\{\s*margin-right: 12px;/);
   assert.equal(actions.match(/<ActionInboxTrigger/g)?.length, 1);
   const instanceDetail = read("apps/control-plane/instance-detail/InstanceDetail.vue");
   assert.doesNotMatch(instanceDetail, /session-tools/);

@@ -28,6 +28,8 @@ export const errors = {
   CLOUD_BINDING_CREDENTIAL_REQUIRED: "本地绑定缺少云端凭据，无法恢复注册。请重新登录并完成绑定。",
   CLOUD_CONTROL_REGISTRATION_RETRY_REQUIRED: "云端注册验证已过期或失效，请重新发起登录或绑定。",
   CLOUD_CONTROL_REGISTRATION_REJECTED: "云平台拒绝了此控制面板的注册，请检查云端绑定状态后重试。",
+  CLOUD_NODE_BOUND_TO_ANOTHER_ACCOUNT: "节点保留着其他账号的绑定。请由节点管理员确认归属并在节点上处理旧绑定。",
+  CLOUD_NODE_BINDING_CHANGED: "节点绑定或目标账号已变化，请刷新后重新确认。",
   CLOUD_NODE_TRUST_RETRY_COORDINATOR_UNSUPPORTED: "当前 Coordinator 不支持重新申请，请先升级 Coordinator。",
   CLOUD_NODE_TRUST_RETRY_NODE_AGENT_UNSUPPORTED: "当前 Node Agent 不支持重新申请，请先升级目标机器上的 Node Agent。",
   CLOUD_NODE_TRUST_RETRY_NODE_AGENT_NOT_OBSERVED: "Coordinator 尚未收到 Node Agent 的能力声明。请升级 Node Agent，或等待节点重新连接后重试。",

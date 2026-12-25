@@ -40,6 +40,10 @@ function testBridge(invocations, thctlInstanceTools, thMiniAppDebugEnabled = tru
     thctlInstanceTools,
     thMiniAppDebugEnabled,
     service: {
+      sendNotification: async (session, args, clientRequestId) => {
+        invocations.push({ session, tool: "send_notification", args, clientRequestId });
+        return { status: "accepted", notificationId: "ntf_test" };
+      },
       invoke: async (session, tool, args) => {
         invocations.push({ session, tool, args });
         if (tool === "story_run_action") return { session: { instanceId: "instance-1", sessionId: "created-session" } };
@@ -88,6 +92,29 @@ function testBridge(invocations, thctlInstanceTools, thMiniAppDebugEnabled = tru
     },
   });
 }
+
+test("notification bridge requires provider identity and strips model routing fields", async (context) => {
+  const invocations = [];
+  const app = Fastify();
+  context.after(() => app.close());
+  testBridge(invocations).register(app);
+  const send = (callId, title = " Done ") => app.inject({
+    method: "POST", url: "/api/internal/agent-tools/invoke", headers: { authorization: "Bearer bridge-token" },
+    payload: { provider: "opencode", providerSessionId: "opencode-provider-session", tool: "send_notification", callId,
+      arguments: { title, message: " complete ", sessionId: "forged", callId: "forged", clientRequestId: "forged" } },
+  });
+  assert.equal((await send()).json().error.code, "NOTIFICATION_IDENTITY_REQUIRED");
+  assert.equal((await send("call", " ")).json().error.code, "NOTIFICATION_INPUT_INVALID");
+  assert.equal(invocations.length, 0);
+  assert.deepEqual((await send("call")).json().data, { status: "accepted", notificationId: "ntf_test" });
+  await send("call");
+  await send("next");
+  assert.equal(invocations[0].session.id, "opencode-ai-session");
+  assert.deepEqual(invocations[0].args, { title: "Done", message: "complete", level: "info" });
+  assert.match(invocations[0].clientRequestId, /^agent_tool_[0-9a-f]{64}$/);
+  assert.equal(invocations[0].clientRequestId, invocations[1].clientRequestId);
+  assert.notEqual(invocations[0].clientRequestId, invocations[2].clientRequestId);
+});
 
 test("OpenCode bridge authenticates and resolves provider session identity", async () => {
   const invocations = [];
@@ -167,6 +194,7 @@ test("Codex MCP bridge uses trusted request metadata to resolve an existing AI S
     assert.deepEqual(listed.tools.map((tool) => tool.name).sort(), [
       ...STORY_AGENT_TOOL_NAMES,
       ...AGENT_INVOCATION_TOOL_NAMES,
+      "send_notification",
       ...BROWSER_AGENT_TOOL_NAMES,
       ...SESSION_TRIGGER_AGENT_TOOL_NAMES,
     ].sort());
@@ -295,6 +323,22 @@ test("Codex MCP bridge uses trusted request metadata to resolve an existing AI S
     assert.ok(triggerTool.inputSchema.properties.sessionTriggerId);
     assert.equal("providerSessionId" in triggerTool.inputSchema.properties, false);
     assert.equal("clientRequestId" in triggerTool.inputSchema.properties, false);
+    const notify = (metadata) => client.callTool({
+      name: "send_notification", arguments: { title: "Ready", message: "Review available" },
+      _meta: { threadId: "codex-provider-session", ...metadata },
+    });
+    assert.equal((await notify({})).isError, true);
+    assert.equal((await notify({ threadId: "missing", toolCallId: "notify-call" })).isError, true);
+    for (const metadata of [{ toolCallId: "notify-call" }, { callId: "notify-call" }]) {
+      const sent = await notify(metadata);
+      assert.deepEqual(sent.structuredContent, { status: "accepted", notificationId: "ntf_test" });
+    }
+    const notifications = invocations.filter((entry) => entry.tool === "send_notification");
+    assert.equal(notifications.length, 2);
+    assert.equal(notifications[0].session.id, "codex-ai-session");
+    assert.deepEqual(notifications[0].args, { title: "Ready", message: "Review available", level: "info" });
+    assert.match(notifications[0].clientRequestId, /^agent_tool_[a-f0-9]{64}$/);
+    assert.equal(notifications[0].clientRequestId, notifications[1].clientRequestId);
     const removeTool = listed.tools.find((tool) => tool.name === "remove_session_trigger");
     assert.deepEqual(Object.keys(removeTool.inputSchema.properties), ["sessionTriggerId"]);
     assert.ok(removeTool.outputSchema.properties.removed);
@@ -380,9 +424,13 @@ test("MCP tools/list keeps all Node and Rust descriptions aligned within the Cod
     assert.deepEqual(catalog.tools.map(({ name }) => name), TH_MINI_APP_AGENT_TOOL_NAMES);
     const tools = [...(await client.listTools()).tools, ...catalog.tools];
     assert.deepEqual(tools.map((tool) => tool.name).sort(), rustTools.map((tool) => tool.name).sort());
-    for (const { name, description, inputSchema } of tools) {
+    for (const { name, description, inputSchema, outputSchema } of tools) {
       const rust = rustTools.find((tool) => tool.name === name);
       assert.equal(description, rust.description, `${name} tool description drifted`);
+      if (name === "send_notification") {
+        assert.deepEqual(inputSchema, rust.inputSchema);
+        assert.deepEqual(outputSchema, rust.outputSchema);
+      }
       assert.deepEqual(collectSchemaDescriptions(inputSchema), collectSchemaDescriptions(rust.inputSchema), `${name} field descriptions drifted`);
       for (const schema of [inputSchema, rust.inputSchema]) {
         const bytes = Buffer.byteLength(JSON.stringify(schema));

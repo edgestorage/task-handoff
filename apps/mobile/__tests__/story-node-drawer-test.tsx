@@ -1,6 +1,8 @@
 import { fireEvent, render } from '@testing-library/react-native';
 import { router } from 'expo-router';
-import { StyleSheet } from 'react-native';
+import { Alert, StyleSheet } from 'react-native';
+import { DirectoryNotificationCapability } from '@task-handoff/protocol/control-plane-directory';
+import { nativePush, removeSubscriptions, subscribeDevice, subscriptions, type Subscription } from '../src/notifications/devices';
 
 import { InstanceDrawerContent } from '../src/instance-scope/InstanceDrawerContent';
 import { mobileDarkColors, mobileLightColors } from '../src/components/theme';
@@ -13,6 +15,12 @@ import { useStoryNodeFilter } from '../src/stories/use-story-node-filter';
 let mockPathname = '/stories';
 let mockCloudRelayEnabled = false;
 let mockDarkTheme = false;
+let mockStaging = true;
+jest.mock('../src/notifications/devices', () => ({
+  nativePush: { configured: true, test: jest.fn() }, subscriptions: jest.fn(), watchSubscriptions: () => () => {},
+  subscribeDevice: jest.fn(), removeSubscriptions: jest.fn(),
+}));
+jest.mock('../src/notifications/NotificationSection', () => jest.requireActual('../src/notifications/NotificationSection.tsx'));
 jest.mock('../src/components/theme', () => {
   const actual = jest.requireActual<typeof import('../src/components/theme')>('../src/components/theme');
   return {
@@ -29,6 +37,7 @@ jest.mock('expo-router/drawer', () => {
 jest.mock('../src/control-plane/use-mobile-control-plane-runtime', () => { const useMobileControlPlaneRuntime = jest.fn(); return { useMobileControlPlaneRuntime, useOptionalMobileControlPlaneRuntime: useMobileControlPlaneRuntime }; });
 jest.mock('../src/control-plane/use-cloud-account-state', () => ({ useCloudAccountState: jest.fn() }));
 jest.mock('../src/platform/build-variant', () => ({
+  get isMobileStagingMode() { return mockStaging; },
   isMobileFeatureEnabled: () => mockCloudRelayEnabled,
 }));
 jest.mock('../src/directories/use-directories', () => ({ useActiveDirectories: jest.fn() }));
@@ -48,18 +57,81 @@ beforeEach(() => {
   mockPathname = '/stories';
   mockCloudRelayEnabled = false;
   mockDarkTheme = false;
-  mockRuntime.mockReturnValue({ triggerCapability: false } as ReturnType<typeof useMobileControlPlaneRuntime>);
+  mockStaging = true;
+  nativePush!.configured = true;
+  jest.mocked(subscriptions).mockResolvedValue([]);
+  mockRuntime.mockReturnValue({ triggerCapability: false, notificationCapability: true, api: {},
+    profile: { identity: { controlPlaneId: 'cp_a' }, access: { kind: 'direct', origin: 'https://control.example' } },
+  } as unknown as ReturnType<typeof useMobileControlPlaneRuntime>);
   mockCloudAccount.mockReturnValue({ phase: 'signed-out' } as ReturnType<typeof useCloudAccountState>);
   mockDirectories.mockReturnValue({ controlPlaneOrigin: 'https://control.example', state: {
     phase: 'ready',
     nodes: [
-      { id: 'node-a', name: 'Node A', status: 'online', health: 'ok' },
+      { id: 'node-a', name: 'Node A', status: 'online', health: 'ok', capabilities: [DirectoryNotificationCapability] },
       { id: 'node-b', name: 'Node B', status: 'offline', health: 'unknown' },
     ],
     instances: [{ id: 'instance-a', nodeId: 'node-a', name: 'Instance A' }],
   } } as unknown as ReturnType<typeof useActiveDirectories>);
   mockInstanceScope.mockReturnValue({ scope: { kind: 'all' }, setScope: jest.fn() });
   mockStoryNodeFilter.mockReturnValue({ filter: { kind: 'all' }, setFilter: jest.fn() });
+});
+
+test.each(['/stories', '/inbox'])('single Control Plane bell on %s opens settings without selecting or subscribing', async (pathname) => {
+  mockPathname = pathname;
+  const screen = await render(<InstanceDrawerContent {...drawerProps} />);
+  expect(screen.queryByLabelText('Agent notifications · Node B')).toBeNull();
+  await fireEvent.press(screen.getByLabelText('Agent notifications'));
+  expect(screen.getByText('Notify this device')).toBeTruthy();
+  expect(screen.getByText('Agent notifications')).toBeTruthy();
+  expect(screen.getByRole('header', { name: 'https://control.example' })).toBeTruthy();
+  expect(screen.getByLabelText('Sound')).toBeDisabled();
+  expect(mockStoryNodeFilter.mock.results[0].value.setFilter).not.toHaveBeenCalled();
+  expect(subscribeDevice).not.toHaveBeenCalled();
+  await fireEvent.press(screen.getByRole('button', { name: 'Done' }));
+  expect(screen.queryByText('Notify this device')).toBeNull();
+  if (pathname === '/inbox') expect(screen.getByText('Instance A')).toBeTruthy();
+  await screen.unmount();
+});
+
+test('the bell preserves sound when changing previews and uses the current profile for removal', async () => {
+  jest.mocked(subscriptions).mockResolvedValue([{ preview: false, sound: false } as Subscription]);
+  const screen = await render(<InstanceDrawerContent {...drawerProps} />);
+  await fireEvent.press(screen.getByLabelText('Agent notifications'));
+  const { api, profile } = mockRuntime.mock.results[0].value;
+  await fireEvent(screen.getByLabelText('Show message previews'), 'valueChange', true);
+  expect(subscribeDevice).toHaveBeenCalledWith(api, profile, { preview: true, sound: false });
+  await fireEvent.press(screen.getByLabelText('Test on this device'));
+  expect(nativePush!.test).toHaveBeenCalledWith('This is a local test notification.', false);
+  await fireEvent(screen.getByLabelText('Notify this device'), 'valueChange', false);
+  expect(removeSubscriptions).toHaveBeenCalledWith(profile, true, api);
+});
+
+test('the bell omits local testing outside staging even with an active subscription', async () => {
+  mockStaging = false;
+  jest.mocked(subscriptions).mockResolvedValue([{ preview: true, sound: true } as Subscription]);
+  const screen = await render(<InstanceDrawerContent {...drawerProps} />);
+  await fireEvent.press(screen.getByLabelText('Agent notifications'));
+  expect(screen.getByLabelText('Show message previews')).toBeEnabled();
+  expect(screen.queryByLabelText('Test on this device')).toBeNull();
+});
+
+test('permission denial offers system settings without changing the subscription', async () => {
+  const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
+  jest.mocked(subscribeDevice).mockRejectedValueOnce({ code: 'PUSH_DENIED' });
+  const screen = await render(<InstanceDrawerContent {...drawerProps} />);
+  await fireEvent.press(screen.getByLabelText('Agent notifications'));
+  await fireEvent(screen.getByLabelText('Notify this device'), 'valueChange', true);
+  expect(alert).toHaveBeenCalledWith('Agent notifications', 'Notifications are off in system settings.',
+    expect.arrayContaining([expect.objectContaining({ text: 'Settings' })]));
+  expect(screen.queryByLabelText('Test on this device')).toBeNull();
+  alert.mockRestore();
+});
+
+test('builds without native push omit node bells', async () => {
+  nativePush!.configured = false;
+  const screen = await render(<InstanceDrawerContent {...drawerProps} />);
+  expect(screen.queryByLabelText('Agent notifications')).toBeNull();
+  await screen.unmount();
 });
 
 test('drawer hides the Thandoff account entry unless cloud Relay is enabled', async () => {

@@ -1,4 +1,6 @@
 import { z } from "zod";
+import type { AiSessionAgentToolName } from "@task-handoff/protocol/ai-session-agent-tools";
+import { NOTIFICATION_AGENT_TOOL_DESCRIPTIONS, SendNotificationInputSchema } from "@task-handoff/protocol/notification-agent-tools";
 import {
   STORY_AGENT_TOOL_DESCRIPTIONS,
   STORY_AGENT_TOOL_NAMES,
@@ -14,13 +16,11 @@ import {
 import {
   AGENT_INVOCATION_TOOL_DESCRIPTION,
   AGENT_INVOCATION_TOOL_SCHEMA,
-  type AgentInvocationToolName,
 } from "@task-handoff/protocol/agent-invocation-tools";
-import { BROWSER_AGENT_TOOL_DESCRIPTIONS, BROWSER_AGENT_TOOL_NAMES, type BrowserAgentToolName } from "@task-handoff/protocol/browser-agent-tools";
+import { BROWSER_AGENT_TOOL_DESCRIPTIONS, BROWSER_AGENT_TOOL_NAMES } from "@task-handoff/protocol/browser-agent-tools";
 import {
   THCTL_INSTANCE_AGENT_TOOL_DESCRIPTIONS,
   THCTL_INSTANCE_AGENT_TOOL_SCHEMAS,
-  type ThctlInstanceAgentToolName,
 } from "@task-handoff/protocol/thctl-instance-agent-tools";
 import {
   SESSION_TRIGGER_AGENT_TOOL_DESCRIPTIONS,
@@ -41,7 +41,7 @@ type PluginOptions = {
   fetch?: typeof globalThis.fetch;
 };
 
-async function invoke(options: PluginOptions, tool: StoryAgentToolName | ThMiniAppAgentToolName | AgentInvocationToolName | BrowserAgentToolName | SessionTriggerAgentToolName | ThctlInstanceAgentToolName, args: unknown, context: OpenCodeToolContext) {
+async function invoke(options: PluginOptions, tool: AiSessionAgentToolName, args: unknown, context: OpenCodeToolContext) {
   const endpoint = options.endpoint?.trim();
   const token = options.token?.trim();
   if (!endpoint || !token) throw new Error("TaskHandoff Story tools are not configured.");
@@ -85,6 +85,11 @@ export function createOpenCodeStoryPlugin(options: PluginOptions = {
         args: inputShape(name),
         execute: (args: unknown, context: OpenCodeToolContext) => invoke(options, name, args, context),
       }] as const),
+      ["send_notification", {
+        description: NOTIFICATION_AGENT_TOOL_DESCRIPTIONS.send_notification,
+        args: SendNotificationInputSchema.shape,
+        execute: (args: unknown, context: OpenCodeToolContext) => invoke(options, "send_notification", args, context),
+      }],
       ["agent_run", {
         description: AGENT_INVOCATION_TOOL_DESCRIPTION,
         args: AGENT_INVOCATION_TOOL_SCHEMA.input.shape,

@@ -126,7 +126,11 @@
           <p v-else-if="!canAddCloudNodes" class="cloud-node-picker-warning" role="status">
             {{ t("settings.cloud.nodeAddRequiresBinding") }}
           </p>
-          <p v-if="nodes.isLoading.value" class="cloud-node-picker-state" role="status">{{ t("settings.cloud.nodeListLoading") }}</p>
+          <div v-if="canAddCloudNodes && directory.error.value" class="cloud-node-picker-error" role="alert">
+            <span>{{ errorText(directory.error.value) }}</span>
+            <Button variant="outline" size="sm" @click="directory.refetch()">{{ t("common.actions.retry") }}</Button>
+          </div>
+          <p v-if="nodes.isLoading.value || directory.isLoading.value" class="cloud-node-picker-state" role="status">{{ t("settings.cloud.nodeListLoading") }}</p>
           <div v-else-if="nodes.error.value" class="cloud-node-picker-error" role="alert">
             <span>{{ t("settings.cloud.nodeListFailed") }} {{ errorText(nodes.error.value) }}</span>
             <Button variant="outline" size="sm" @click="nodes.refetch()">{{ t("common.actions.retry") }}</Button>
@@ -134,21 +138,22 @@
           <p v-else-if="!cloudNodes.length" class="cloud-node-picker-state">{{ t("settings.cloud.nodeListEmpty") }}</p>
           <div v-else class="cloud-node-picker-list">
             <button
-              v-for="node in cloudNodes"
+              v-for="{ node, publication } in cloudNodes"
               :key="node.id"
               type="button"
               class="cloud-node-row"
-              :disabled="Boolean(nodeCloudHandle(node)) || Boolean(addingNodeId) || busy || !canAddCloudNodes"
+              :disabled="!publication.actionable || Boolean(addingNodeId) || busy || !canAddCloudNodes"
               @click="addNode(node)"
             >
               <span class="cloud-node-identity">
                 <strong>{{ node.name }}</strong>
                 <small>{{ nodeMeta(node) }}</small>
+                <small v-if="bindingLabel(node)" :title="bindingLabel(node)">{{ bindingLabel(node) }}</small>
               </span>
               <span class="cloud-node-action">
-                <Badge v-if="nodeCloudHandle(node)" variant="secondary">{{ t("settings.cloud.nodeAdded") }}</Badge>
+                <Badge v-if="!publication.actionable" variant="secondary">{{ t(`settings.cloud.${publication.label}`) }}</Badge>
                 <template v-else>
-                  <span>{{ nodeActionLabel(node) }}</span>
+                  <span>{{ addingNodeId === node.id ? t("settings.cloud.nodeAdding") : t(`settings.cloud.${publication.label}`) }}</span>
                   <Cloud :size="14" aria-hidden="true" />
                 </template>
               </span>
@@ -221,6 +226,7 @@
     </div>
   </ScrollArea>
 
+  <CloudNodeReplacementDialog v-if="confirmation" :confirmation="confirmation" @cancel="confirmation = undefined" @confirm="({ node, replacement }) => addNode(node, replacement)" />
   <Dialog :open="stepUpOpen" @update:open="(open) => { if (!open) cancelStepUp(); }">
     <DialogContent class="cloud-step-up-dialog">
       <form class="cloud-step-up-form" @submit.prevent="confirmStepUp">
@@ -272,7 +278,9 @@
 import { computed, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { Cloud, ExternalLink } from "@lucide/vue";
-import { CLOUD_ACCOUNT_NODE_HANDLE_LABEL } from "@task-handoff/protocol/control-plane";
+import { cloudNodePublication } from "./cloudAccountNodeCandidates";
+import CloudNodeReplacementDialog from "./CloudNodeReplacementDialog.vue";
+import { useCloudNodeBindings, type Replacement } from "./useCloudNodeBindings";
 import { ApiError } from "../../../api/client";
 import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "../../../components/ui/alert-dialog";
 import { Badge } from "../../../components/ui/badge";
@@ -282,7 +290,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Input } from "../../../components/ui/input";
 import { ScrollArea } from "../../../components/ui/scroll-area";
 import { Tabs, TabsList, TabsTrigger } from "../../../components/ui/tabs";
-import { bindCloudRelayNode, createCloudBindingRequest, createCloudSignInAndBindRequest, createCloudSignInRequest, disconnectCloudAccount, resetConflictingCloudBinding, signOutCloudAccount, stepUpControlPlaneAuthentication, updateCloudAvailableRoles, updateCloudRemoteAccess, useCloudAccessSettingsQuery, useCloudAccountQuery, useCloudConnectivityQuery, useCloudNodeRelayQuery, useNodesQuery } from "../../../api/queries";
+import { bindCloudRelayNode, createCloudBindingRequest, createCloudSignInAndBindRequest, createCloudSignInRequest, disconnectCloudAccount, resetConflictingCloudBinding, signOutCloudAccount, stepUpControlPlaneAuthentication, updateCloudAvailableRoles, updateCloudRemoteAccess, useCloudAccessSettingsQuery, useCloudAccountQuery, useCloudConnectivityQuery, useCloudAccountNodesQuery, useNodesQuery } from "../../../api/queries";
 import type { Node } from "../../../api/types";
 import { translateApiError } from "../../../i18n/apiError";
 import { nodeConnectionModeKeys, nodeRuntimeStatusKeys, translateStatus } from "../../../i18n/status";
@@ -305,7 +313,6 @@ const loginIntent = ref<LoginIntent | null>(null);
 const signOutOpen = ref(false);
 const disconnectOpen = ref(false);
 const addingNodeId = ref("");
-const addedCloudNodeHandles = ref<Record<string, string>>({});
 const state = computed(() => query.data.value);
 const activeOrigin = computed(() => state.value?.activeOrigin);
 const originConflict = computed(() => state.value?.originConflict);
@@ -314,11 +321,17 @@ const accessSettings = useCloudAccessSettingsQuery({ enabled: () => state.value?
 const session = computed(() => account.data.value);
 const signedIn = computed(() => Boolean(session.value?.signedIn));
 const reauthRequired = computed(() => Boolean(session.value?.reauthRequired));
-const cloudNodes = computed(() => nodes.data.value || []);
 const canAddCloudNodes = computed(() => signedIn.value && state.value?.status === "active" && !originConflict.value);
-const nodeRelay = useCloudNodeRelayQuery({
-  enabled: () => canAddCloudNodes.value,
+const directory = useCloudAccountNodesQuery({
+  enabled: () => tab.value === "node-management" && canAddCloudNodes.value,
 });
+const { bindings, label: bindingLabel, confirmation, confirm, refreshBinding } = useCloudNodeBindings(
+  () => tab.value === "node-management" ? nodes.data.value ?? [] : [], () => session.value);
+const cloudNodes = computed(() => (nodes.data.value ?? []).map((node) => {
+  const binding = bindings.value.get(node.id);
+  const verified = binding && canAddCloudNodes.value && !directory.error.value && !directory.isFetching.value;
+  return { node, publication: cloudNodePublication(node, verified ? directory.data.value : undefined, binding) };
+}));
 const pendingScope = computed(() => session.value?.pendingRequest?.scope);
 const pendingUrl = computed(() => session.value?.pendingRequest?.authorizationUrl);
 const requestFailure = computed(() => session.value?.requestFailure);
@@ -422,17 +435,6 @@ const catalogPublicationLabel = computed(() => {
 });
 const errorText = (error: unknown) => translateApiError(error, t, t("settings.cloud.loadFailed"));
 const nodeMeta = (node: Node) => `${translateStatus(nodeRuntimeStatusKeys, node.status, t)} · ${translateStatus(nodeConnectionModeKeys, node.connectionMode, t)}`;
-const nodeCloudHandle = (node: Node) => {
-  if (node.connectionPath?.kind === "cloud-relay") return node.connectionPath.nodeHandle;
-  const linkedHandle = node.labels[CLOUD_ACCOUNT_NODE_HANDLE_LABEL];
-  if (linkedHandle) return linkedHandle;
-  const addedHandle = addedCloudNodeHandles.value[node.id];
-  if (addedHandle) return addedHandle;
-  return nodeRelay.data.value?.channels.find((channel) => channel.nodeId === node.id && channel.connected)?.nodeHandle || "";
-};
-const nodeActionLabel = (node: Node) => {
-  return addingNodeId.value === node.id ? t("settings.cloud.nodeAdding") : t("settings.cloud.nodeAdd");
-};
 const formatDate = (value: string) => new Intl.DateTimeFormat(locale.value, { dateStyle: "medium", timeStyle: "short" }).format(new Date(value));
 const reopen = (url?: string) => { if (url) window.open(url, "_blank", "noopener,noreferrer"); };
 const refresh = async () => { await Promise.all([account.refetch(), query.refetch()]); };
@@ -636,17 +638,17 @@ async function setDeviceAccess(enabled: boolean) {
     pendingAction.value = null;
   }
 }
-async function addNode(node: Node) {
-  if (addingNodeId.value || busy.value || !canAddCloudNodes.value || nodeCloudHandle(node)) return;
+async function addNode(node: Node, replacement?: Replacement) {
+  confirmation.value = undefined;
+  const row = cloudNodes.value.find((entry) => entry.node.id === node.id);
+  if (addingNodeId.value || busy.value || !row?.publication.actionable) return;
+  if (!replacement && row.publication.label === "nodeForceBind") return confirm(node);
   addingNodeId.value = node.id;
   try {
-    const result = await bindCloudRelayNode(node.id);
-    if (!result.bound) throw new Error(t("settings.cloud.nodeAddFailed"));
-    if (result.nodeHandle) {
-      addedCloudNodeHandles.value = { ...addedCloudNodeHandles.value, [node.id]: result.nodeHandle };
-    }
+    const result = await bindCloudRelayNode(node.id, replacement);
+    await Promise.all([directory.refetch(), nodes.refetch(), refreshBinding(node.id)]);
+    if (!result.bound || result.rebindRequired || !cloudNodes.value.some((row) => row.node.id === node.id && row.publication.label === "nodeAdded" && row.publication.handle === result.nodeHandle)) throw new Error(t("settings.cloud.nodeAddFailed"));
     showControlPlaneToast(t("settings.cloud.nodeAddDone", { name: node.name }), "success");
-    await Promise.all([nodeRelay.refetch(), nodes.refetch()]);
   } catch (error) {
     showControlPlaneToast(translateApiError(error, t, t("settings.cloud.nodeAddFailed")), "error");
   } finally {

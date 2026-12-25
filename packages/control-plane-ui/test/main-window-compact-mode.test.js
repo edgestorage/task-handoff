@@ -71,7 +71,7 @@ test("main window compact mode reuses titlebar tabs without standalone-only acti
   assert.match(titlebar, /v-if="showWindowMinimize"[^>]*@click\.stop="\$emit\('windowAction', 'minimize'\)"/);
   assert.match(titlebar, /v-if="showWindowMaximize"[^>]*@click\.stop="\$emit\('windowAction', 'toggle-maximize'\)"/);
   assert.match(workbench, /:session-toolbar-target="compactSessionToolbarTarget"/);
-  assert.match(workbench, /<SimpleWindowTitlebar[\s\S]*?<ActionInboxTrigger\s+v-if="actionInboxVisible"\s+titlebar/);
+  assert.match(workbench, /<SimpleWindowTitlebar[\s\S]*?<ActionInboxTrigger\s+v-if="actionInboxVisible"\s+:items="actionInboxItems"/);
   assert.match(workbench, /:compact-shell="compactShellMode"/);
   assert.match(workbench, /<StoryResourceSidebar\s+v-if="compactShellMode && storyResourceSidebar\.panelVisible\.value"[\s\S]*?header-target="#instance-detail-titlebar-tabs"/);
   assert.match(workbench, /function setWorkbenchView\(view: WorkbenchView\): boolean \| Promise<boolean> \{\s*if \(view === "story" && workbenchView\.value === "story" && storyResourceFullscreen\.value\) \{\s*storyResourceSidebar\.showStory\(\);[\s\S]*?return true;\s*\}\s*if \(!standaloneMode\.value\) \{\s*if \(compactShellMode\.value && view === "instance" && activeInstanceId\.value\) \{\s*selectSession\("ai-sessions"\);\s*\}\s*workbenchView\.value = view;\s*settingsMode\.value = false;\s*closeFloatingLayers\(\);\s*return true;\s*\}/);

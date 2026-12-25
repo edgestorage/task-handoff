@@ -113,6 +113,8 @@ import { StoryContextResolutionService } from "./stories/story-context-resolutio
 import { StoryAiSessionCloseService } from "./stories/ai-session-close-service.ts";
 import { StoryDecisionCommandService } from "./stories/decision-service.ts";
 import { openNodeAgentDatabase } from "./persistence/database.ts";
+import { NodeNotificationStore } from "./notifications/store.ts";
+import { registerNotificationRoutes } from "./notifications/routes.ts";
 import { createNodeAgentRepository } from "./persistence/repository.ts";
 import { InstanceIdleSessionRetentionCoordinator, StoryIdleSessionRetentionCoordinator } from "./stories/idle-retention.ts";
 import { AssistantStoryService, type AssistantStoryInitializationResult } from "./stories/assistant-service.ts";
@@ -390,9 +392,10 @@ function isUnixSocketRequest(request: { ip?: string; socket: { remoteAddress?: s
     && !request.socket.remoteFamily;
 }
 
-function isInstanceReportRoute(url: string) {
+function isInstanceReportRoute(url: string, method: string) {
   const path = url.split("?")[0];
   return /^\/api\/node-agent\/instances\/[^/]+\/(register|heartbeat|capabilities)$/.test(path)
+    || (method === "POST" && /^\/api\/node-agent\/instances\/[^/]+\/ai-sessions\/[^/]+\/notifications$/.test(path))
     || /^\/api\/node-agent\/instances\/[^/]+\/session-trigger-agent-tools\/authorize$/.test(path)
     || /^\/api\/node-agent\/instances\/[^/]+\/git-credentials\//.test(path)
     || /^\/api\/node-agent\/instances\/[^/]+\/stories\/[^/]+\/context\/resolve$/.test(path)
@@ -2062,7 +2065,7 @@ export async function createNodeAgentApp(options: CreateNodeAgentAppOptions = {}
 
   app.addHook("preHandler", async (request) => {
     if (containerIpcRequests.has(request.raw)) {
-      if (isInstanceReportRoute(request.url)) return;
+      if (isInstanceReportRoute(request.url, request.method)) return;
       const error = new Error("Container IPC only accepts instance-scoped node agent requests.");
       Object.assign(error, { statusCode: 401, code: "NODE_AGENT_CONTAINER_IPC_ROUTE_FORBIDDEN" });
       throw error;
@@ -2096,7 +2099,7 @@ export async function createNodeAgentApp(options: CreateNodeAgentAppOptions = {}
     if (isPairingCompleteRoute(request.url)) {
       return;
     }
-    if (isInstanceReportRoute(request.url)) {
+    if (isInstanceReportRoute(request.url, request.method)) {
       return;
     }
     if (pairedHmac.hasRemoteSecrets()) {
@@ -2182,6 +2185,8 @@ export async function createNodeAgentApp(options: CreateNodeAgentAppOptions = {}
   });
 
   const nodeAgentCapabilityDocument = () => ({
+    notifications: true,
+    cloudRelayReplacement: true,
     modelEndpointProbe: true,
     managedModels: {
       multiEntityAssignment: true,
@@ -2406,6 +2411,16 @@ export async function createNodeAgentApp(options: CreateNodeAgentAppOptions = {}
     assistantStories,
   });
   registerSessionTriggerSourceAuthorizationRoutes(app, state, { aiSessionProjection: eventForwarder });
+  const notificationStore = new NodeNotificationStore(storyDatabase);
+  registerNotificationRoutes(app, {
+    store: notificationStore,
+    authenticate: (instanceId, headers) => state.authenticateInstance(instanceId, bearerToken(headers)),
+    sessions: (instanceId) => {
+      const instance = state.requireInstance(instanceId);
+      return (eventForwarder.aiSessionSnapshot(instanceId) ?? instance.aiSessions).sessions;
+    },
+    publish: (type, payload, instanceId) => eventForwarder.publish(type, payload, { nodeId, ...(instanceId && { instanceId }) }),
+  });
 
   registerEnvironmentTemplateRoutes(app, environmentTemplates);
   if (kubernetesAdapter && kubernetesRuntime) registerRetainedStorage(app, state, kubernetesAdapter, kubernetesRuntime.id,

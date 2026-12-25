@@ -1,4 +1,4 @@
-import { fireEvent, render, waitFor } from '@testing-library/react-native';
+import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
 import { Platform } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
@@ -10,6 +10,8 @@ import {
 } from '../src/control-plane/profile';
 import { mobileProfileStore } from '../src/control-plane/runtime';
 import { useCloudAccountState } from '../src/control-plane/use-cloud-account-state';
+import { subscribeDevice, subscriptions, watchSubscriptions, type Subscription } from '../src/notifications/devices';
+import { useOptionalMobileControlPlaneRuntime } from '../src/control-plane/use-mobile-control-plane-runtime';
 
 const mockPush = jest.fn();
 jest.mock('expo-router', () => ({
@@ -17,11 +19,16 @@ jest.mock('expo-router', () => ({
   Stack: { Screen: () => null },
 }));
 jest.mock('../src/control-plane/NativeProfilesScreen', () => ({ NativeProfilesScreen: () => null }));
+jest.mock('../src/control-plane/use-mobile-control-plane-runtime', () => ({ useOptionalMobileControlPlaneRuntime: jest.fn() }));
+jest.mock('../src/notifications/NotificationSection', () => jest.requireActual('../src/notifications/NotificationSection.tsx'));
+jest.mock('../src/notifications/devices', () => ({
+  nativePush: { configured: true }, subscriptions: jest.fn(), watchSubscriptions: jest.fn(() => () => {}), subscribeDevice: jest.fn(),
+}));
 jest.mock('../src/control-plane/use-cloud-account-state', () => ({ useCloudAccountState: jest.fn() }));
 jest.mock('../src/control-plane/runtime', () => ({
   mobileProfileStore: { active: jest.fn(), list: jest.fn(), subscribe: jest.fn(() => () => undefined) },
 }));
-jest.mock('../src/platform/build-variant', () => ({ isMobileFeatureEnabled: () => true, isMobileTestMode: false }));
+jest.mock('../src/platform/build-variant', () => ({ isMobileFeatureEnabled: () => true, isMobileTestMode: false, isMobileStagingMode: false }));
 
 const mockStore = jest.mocked(mobileProfileStore);
 const mockCloudAccount = jest.mocked(useCloudAccountState);
@@ -50,7 +57,27 @@ beforeAll(() => { Object.defineProperty(Platform, 'OS', { configurable: true, va
 afterAll(() => { Object.defineProperty(Platform, 'OS', { configurable: true, value: originalPlatform, writable: true }); });
 beforeEach(() => {
   mockPush.mockClear();
+  jest.mocked(useOptionalMobileControlPlaneRuntime).mockReset();
   mockCloudAccount.mockReturnValue({ phase: 'signed-out' });
+});
+
+test('Settings follows the current Control Plane subscription without requiring a cloud account', async () => {
+  mockStore.list.mockResolvedValue([direct]);
+  mockStore.active.mockResolvedValue(direct);
+  const runtime = { profile: direct, api: {}, notificationCapability: true } as ReturnType<typeof useOptionalMobileControlPlaneRuntime>;
+  jest.mocked(useOptionalMobileControlPlaneRuntime).mockReturnValue(runtime);
+  jest.mocked(subscriptions).mockResolvedValue([]);
+  const screen = await render(<SafeAreaProvider initialMetrics={metrics}><ProfilesScreen /></SafeAreaProvider>);
+  expect(await screen.findByText('Agent notifications')).toBeTruthy();
+  expect(await screen.findByLabelText('Sound')).toBeDisabled();
+  expect(subscribeDevice).not.toHaveBeenCalled();
+  jest.mocked(subscriptions).mockResolvedValue([{ preview: true, sound: true } as Subscription]);
+  await act(async () => { jest.mocked(watchSubscriptions).mock.calls[0][0](); });
+  expect(screen.getByLabelText('Sound')).toBeEnabled();
+  expect(screen.queryByLabelText('Test on this device')).toBeNull();
+  jest.mocked(useOptionalMobileControlPlaneRuntime).mockReturnValue({ ...runtime!, notificationCapability: false });
+  await screen.rerender(<SafeAreaProvider initialMetrics={metrics}><ProfilesScreen /></SafeAreaProvider>);
+  expect(screen.queryByText('Agent notifications')).toBeNull();
 });
 
 test('keeps diagnostic logging out of the initial profile screen', async () => {

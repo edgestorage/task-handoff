@@ -25,6 +25,8 @@ export const ControlPlanePublicCapabilitiesSchema = z.object({
   instanceBoard: z.boolean(),
   triggers: z.boolean().optional(),
   stories: z.boolean().optional(),
+  notificationPush: z.boolean().optional(),
+  liveActivities: z.boolean().optional(),
   cliSessions: z.boolean().optional(),
   localCliSessions: z.boolean().optional(),
   accessManagement: ControlPlaneAccessManagementCapabilitySchema.optional(),
@@ -39,6 +41,14 @@ export function normalizeControlPlanePublicCapabilities(capabilities: unknown) {
 
 export function controlPlaneAccessManagementCapabilities(capabilities: unknown) {
   return normalizeControlPlanePublicCapabilities(capabilities)?.accessManagement;
+}
+
+export function supportsControlPlaneNotificationPush(capabilities: unknown) {
+  return normalizeControlPlanePublicCapabilities(capabilities)?.notificationPush === true;
+}
+
+export function supportsControlPlaneLiveActivities(capabilities: unknown) {
+  return normalizeControlPlanePublicCapabilities(capabilities)?.liveActivities === true;
 }
 
 export function supportsNodeInstallClaims(capabilities: unknown, path: "direct" | "cloud") {

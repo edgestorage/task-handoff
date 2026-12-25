@@ -1027,6 +1027,7 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
       ? (await nodeAgentClient.resolveThMiniAppAgentTools()).enabledTools
       : [];
     return resolveGlobalAgentToolNames({
+      managed: nodeAgentClient.enabled(),
       thMiniAppTools,
       thctlInstanceConnectionsReady: THCTL_INSTANCE_CONNECTIONS_READY,
     });
@@ -1036,7 +1037,7 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
   ): Promise<AiSessionAgentToolName[]> => {
     // Unsupported providers expose the full MCP surface and rely on Node Agent
     // authorization for every call until they gain a session-level allowlist.
-    if (!supportsScopedAgentToolVisibility(session.agent)) return fallbackAgentToolSurface();
+    if (!supportsScopedAgentToolVisibility(session.agent)) return fallbackAgentToolSurface(nodeAgentClient.enabled());
     const globalTools = await resolveGlobalAgentTools();
     const storyTools = session.storyId
       ? (await nodeAgentClient.resolveStoryAgentToolsForSession(session.id, session.storyId)).enabledTools
@@ -1051,7 +1052,7 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
     agent: string,
     sessionId?: string,
   ): Promise<AiSessionAgentToolName[]> => {
-    if (!supportsScopedAgentToolVisibility(agent)) return fallbackAgentToolSurface();
+    if (!supportsScopedAgentToolVisibility(agent)) return fallbackAgentToolSurface(nodeAgentClient.enabled());
     const globalTools = await resolveGlobalAgentTools();
     const storyTools = storyId
       ? (await (sessionId

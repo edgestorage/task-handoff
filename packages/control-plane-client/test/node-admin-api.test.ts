@@ -127,6 +127,18 @@ test("node admin folder and runtime routes preserve query parameters", async () 
   ]);
 });
 
+test("notification policy targets only the node and rejects legacy session writes", async () => {
+  const { api, requests } = fixture(() => ({ data: { enabled: true, revision: 4, sessionEnabled: false, extra: 1 } }));
+  const session = { instanceId: "instance", sessionId: "session/1", startedAt: TS };
+  assert.deepEqual(await api.getNotificationPolicy("node"), { enabled: true, revision: 4 });
+  assert.equal(requests[0].path, "/api/nodes/node/settings/notifications");
+  const input = { expectedRevision: 4, enabled: true, deviceToken: "untrusted" };
+  assert.throws(() => api.updateNotificationPolicy("node", { ...input, session } as never));
+  await api.updateNotificationPolicy("node", input);
+  assert.deepEqual(JSON.parse(String(requests[1].init?.body)), { expectedRevision: 4, enabled: true });
+  assert.equal(requests[1].init?.method, "PATCH");
+});
+
 test("node admin settings, updates, pairing and join routes", async () => {
   const { api, requests } = fixture((path) => {
     if (path.endsWith("/settings/external-listener")) return { data: { bindScope: "loopback", host: "127.0.0.1", port: 4711, status: "listening", source: "bootstrap" } };

@@ -98,6 +98,18 @@
       "types": "./src/ai-session-provider-capabilities.ts",
       "default": "./src/ai-session-provider-capabilities.ts"
     },
+    "./notification-center": {
+      "types": "./src/notification-center.ts",
+      "default": "./src/notification-center.ts"
+    },
+    "./node-notifications": {
+      "types": "./src/node-notifications.ts",
+      "default": "./src/node-notifications.ts"
+    },
+    "./notification-agent-tools": {
+      "types": "./src/notification-agent-tools.ts",
+      "default": "./src/notification-agent-tools.ts"
+    },
     "./ai-session-agent-tools": {
       "types": "./src/ai-session-agent-tools.ts",
       "default": "./src/ai-session-agent-tools.ts"

@@ -14,24 +14,26 @@ import type { TaskStatusProps } from '../src/task-status/model';
 
 const TaskStatusActivity = (props: TaskStatusProps) => {
   'widget';
+  const unread = props.unreadCount ?? 0;
   const accent = props.status === 'problem'
     ? '#FF453A'
     : props.status === 'waiting'
       ? '#FF9F0A'
       : props.status === 'active'
         ? '#64D2FF'
-        : '#8E8E93';
+        : unread ? '#30D158' : '#8E8E93';
   const symbol = props.status === 'problem'
     ? 'exclamationmark.triangle.fill'
     : props.status === 'waiting'
       ? 'hand.raised.fill'
       : props.status === 'active'
         ? 'sparkles'
-        : 'checkmark.circle.fill';
+        : unread ? 'envelope.badge.fill' : 'checkmark.circle.fill';
   const CountSummary = () => (
     <HStack spacing={8}>
-      <Text modifiers={[font({ weight: 'medium', size: 11 }), foregroundStyle('#64D2FF')]}>▶ {props.activeCount}</Text>
-      <Text modifiers={[font({ weight: 'medium', size: 11 }), foregroundStyle('#FF9F0A')]}>◷ {props.waitingCount}</Text>
+      {props.activeCount > 0 ? <Text modifiers={[font({ weight: 'medium', size: 12 }), foregroundStyle('#64D2FF')]}>▶ {props.activeCount}</Text> : null}
+      {props.waitingCount > 0 ? <Text modifiers={[font({ weight: 'medium', size: 12 }), foregroundStyle('#FF9F0A')]}>◷ {props.waitingCount}</Text> : null}
+      {unread > 0 ? <Text modifiers={[font({ weight: 'medium', size: 12 }), foregroundStyle('#30D158')]}>{props.unreadLabel} {unread}</Text> : null}
     </HStack>
   );
 
@@ -54,13 +56,13 @@ const TaskStatusActivity = (props: TaskStatusProps) => {
       <HStack spacing={8} modifiers={[padding({ all: 10 })]}>
         <Image systemName={symbol} size={15} color={accent} />
         <VStack alignment="leading" spacing={2} modifiers={[frame({ maxWidth: Infinity, alignment: 'leading' })]}>
-          <Text modifiers={[font({ weight: 'semibold', size: 12 }), foregroundStyle(accent), lineLimit(1)]}>{props.statusLabel}</Text>
+          <Text modifiers={[font({ weight: 'semibold', size: 12 }), foregroundStyle(accent), lineLimit(1)]}>{unread ? `${props.unreadLabel} ${unread}` : props.statusLabel}</Text>
           <Text modifiers={[font({ weight: 'medium', size: 13 }), foregroundStyle('#FFFFFF'), lineLimit(1)]}>{props.message}</Text>
         </VStack>
       </HStack>
     ),
     compactLeading: <Image systemName={symbol} size={14} color={accent} />,
-    compactTrailing: <Text modifiers={[font({ weight: 'semibold', size: 12 }), foregroundStyle(accent)]}>{props.activeCount + props.waitingCount}</Text>,
+    compactTrailing: <Text modifiers={[font({ weight: 'semibold', size: 12 }), foregroundStyle(unread ? '#30D158' : accent)]}>{unread || props.activeCount + props.waitingCount}</Text>,
     minimal: <Image systemName={symbol} size={14} color={accent} />,
     expandedLeading: (
       <HStack spacing={6} modifiers={[padding({ leading: 6 })]}>

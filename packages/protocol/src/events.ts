@@ -1,6 +1,8 @@
 import { z } from "zod";
 import type { AiSessionConsumerHierarchyCapabilities } from "./ai-session-provider-capabilities.ts";
 import { AgentSubscriptionEventTopic } from "./agent-subscription.ts";
+import { NotificationChangedEvent } from "./node-notifications.ts";
+import { NotificationReadChangedEvent } from "./notification-center.ts";
 import { AiSessionMessagePositionSchema, type AiSessionMessagePosition } from "./ai-sessions.ts";
 
 export type EventScope = {
@@ -171,6 +173,8 @@ export function projectEventEnvelope<T>(
     ? options.publicScope && event.scope.instanceId
       ? {
           instanceId: event.scope.instanceId,
+          ...((event.type === NotificationChangedEvent || event.type === NotificationReadChangedEvent) && event.scope.nodeId
+            ? { nodeId: event.scope.nodeId } : {}),
           ...(event.topic === AgentSubscriptionEventTopic && event.scope.agent ? { agent: event.scope.agent } : {}),
         }
       : event.scope

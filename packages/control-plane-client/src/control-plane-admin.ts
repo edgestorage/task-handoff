@@ -146,6 +146,13 @@ const CloudNodeClaimRevocationSchema = z.object({
  * bind for a machine that already runs an agent, and the installer command for
  * a machine with nothing deployed.
  */
+const CloudNodeBindingInfoSchema = z.object({
+  targetMaskedEmail: z.string().max(320).regex(/^[^@\s*]?\*{3}@[^@\s]+$/u).optional(),
+  bound: z.boolean(), nodeHandle: z.string().min(1).optional(), sameAccount: z.boolean(),
+  rebindRequired: z.boolean(), canReplace: z.boolean(),
+  maskedEmail: z.string().max(320).regex(/^[^@\s*]?\*{3}@[^@\s]+$/u).optional(),
+});
+
 const CloudRelayNodeBindingSchema = z.object({
   bound: z.boolean(),
   nodeHandle: z.string().trim().min(1).max(160).optional(),
@@ -289,8 +296,11 @@ export function createControlPlaneAdminApi(transport: ControlPlaneClientTranspor
     cloudNodeRelayState(signal?: AbortSignal) {
       return requestData("/api/cloud-connectivity/node-relay", CloudNodeRelayStateSchema, { signal });
     },
-    bindCloudRelayNode(nodeId: string) {
-      return requestData(`/api/nodes/${encodeURIComponent(nodeId)}/cloud-relay-binding`, CloudRelayNodeBindingSchema, jsonRequest("POST", {}));
+    cloudNodeBindingInfo(nodeId: string, signal?: AbortSignal) {
+      return requestData(`/api/nodes/${encodeURIComponent(nodeId)}/cloud-relay-binding`, CloudNodeBindingInfoSchema, { signal });
+    },
+    bindCloudRelayNode(nodeId: string, replacement?: { expectedNodeHandle: string; targetAccountId: string }) {
+      return requestData(`/api/nodes/${encodeURIComponent(nodeId)}/cloud-relay-binding`, CloudRelayNodeBindingSchema, jsonRequest("POST", replacement ? { replacement } : {}));
     },
     proxyInvites(signal?: AbortSignal) {
       return requestData("/api/control-plane-proxy/invites", z.array(PublicProxyInviteSchema), { signal });

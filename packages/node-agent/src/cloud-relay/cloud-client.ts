@@ -5,6 +5,7 @@ import {
   NODE_RELAY_FAILED_CONTROL_PLANE_IDS_HEADER,
   NODE_RELAY_TRUST_RETRY_CAPABILITY,
   NodeRelayAllocationResponseSchema,
+  NodeRelayAccountHintSchema,
   NodeRelayAllocationRequestV2Schema,
   NodeRelayBindingRedemptionRequestSchema,
   NodeRelayBindingRedemptionSchema,
@@ -108,6 +109,10 @@ export class NodeRelayCloudClient {
       ...(input.probeEvidence ? { probeEvidence: input.probeEvidence } : {}),
     });
     return this.post("/api/v1/node-relay/v2/allocations", body, { credential, advertiseCapabilities: true, failedControlPlaneIds: input.failedControlPlaneIds }, (data) => NodeRelayAllocationResponseSchema.parse(data).allocations);
+  }
+
+  async accountHint(credential: string) {
+    return this.post("/api/v1/node-relay/v1/account", {}, { credential }, (data) => NodeRelayAccountHintSchema.parse(data));
   }
 
   async unbind(credential: string) {

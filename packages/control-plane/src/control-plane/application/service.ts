@@ -1,4 +1,5 @@
 import { isManagedWorkspace } from "@task-handoff/protocol/control-plane";
+import type { NotificationPolicyMutation, NodeNotificationQuery } from "@task-handoff/protocol/node-notifications";
 import { DesktopTurnSettingsService } from "../remote-desktop/turn-settings.ts";
 import { BrowserPolicyStore } from "../instances/browser-policy.ts";
 import type { DesktopManagedOperation } from "@task-handoff/runtime-shared/remote-desktop-managed";
@@ -397,6 +398,8 @@ export class ControlPlaneService {
   private marketCatalogRefreshTimer: NodeJS.Timeout | undefined;
   readonly desktopTurn: DesktopTurnSettingsService;
   readonly browserPolicy: BrowserPolicyStore;
+  readonly notificationReads: ControlPlaneDatabase["notificationReads"];
+  notificationDevices?: import("../notifications/devices.ts").ControlPlaneNotificationDevices;
   readonly gitCredentials: ControlPlaneGitCredentialService;
   private readonly chatBridgeService: ChatBridgeService;
   private readonly chatSessionService: ChatSessionService;
@@ -428,6 +431,7 @@ export class ControlPlaneService {
     if (!options.database || !options.secrets) throw new Error("Control Plane database and secret envelope service are required.");
     this.desktopTurn = new DesktopTurnSettingsService(options.database.desktopTurn, options.secrets);
     this.browserPolicy = new BrowserPolicyStore(options.database.browserPolicy);
+    this.notificationReads = options.database.notificationReads;
     this.paths = paths;
     this.fetchImpl = options.fetchImpl || fetch;
     this.dockerCommandRunner = options.dockerCommandRunner;
@@ -1451,6 +1455,23 @@ export class ControlPlaneService {
     return this.nodeAgentGateway.getModelRelay(node);
   }
 
+  async notificationPage(nodeId: string, instanceId: string, query: NodeNotificationQuery) {
+    return this.nodeAgentGateway.notificationPage(await this.nodeWithFreshCapabilityDocument(nodeId), instanceId, query);
+  }
+
+  async notificationDevice(authority: import("../notifications/devices.ts").Authority, device: import("@task-handoff/protocol/node-notifications").NotificationDeviceRequest["device"]) {
+    if (!this.notificationDevices) throw Object.assign(new Error("Push unavailable"), { statusCode: 503 });
+    return this.notificationDevices.handle(authority, device);
+  }
+
+  async getNodeNotificationPolicy(id: string) {
+    return this.nodeAgentGateway.getNotificationPolicy(await this.nodeWithFreshCapabilityDocument(id));
+  }
+
+  async updateNodeNotificationPolicy(id: string, input: NotificationPolicyMutation) {
+    return this.nodeAgentGateway.updateNotificationPolicy(await this.nodeWithFreshCapabilityDocument(id), input);
+  }
+
   async updateNodeModelRelay(id: string, input: unknown) {
     const node = await this.nodeWithFreshCapabilityDocument(id);
     return this.nodeAgentGateway.updateModelRelay(node, input);
@@ -1494,9 +1515,9 @@ export class ControlPlaneService {
     return this.nodeAgentGateway.bindNodeCloudRelay(node, input);
   }
 
-  async getNodeCloudRelayStatus(id: string) {
+  async getNodeCloudRelayStatus(id: string, includeAccount = false) {
     const node = this.requireNode(id);
-    return this.nodeAgentGateway.cloudRelayStatus(node);
+    return this.nodeAgentGateway.cloudRelayStatus(node, includeAccount);
   }
 
   async listNodeControlPlanePairings(id: string) {

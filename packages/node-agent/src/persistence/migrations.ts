@@ -820,4 +820,82 @@ CREATE TABLE na_retained_kubernetes_storage (
   deleting INTEGER NOT NULL DEFAULT 0 CHECK(deleting IN (0,1))
 );
 `),
+  migration("0035_node_notifications", `
+CREATE TABLE na_notifications (
+  id TEXT PRIMARY KEY NOT NULL,
+  instance_id TEXT NOT NULL,
+  session_id TEXT NOT NULL,
+  invocation_id TEXT NOT NULL,
+  revision INTEGER NOT NULL CHECK(revision > 0),
+  title TEXT NOT NULL,
+  message TEXT NOT NULL,
+  level TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  UNIQUE(instance_id, session_id, invocation_id),
+  UNIQUE(instance_id, revision)
+);
+CREATE INDEX na_notifications_recent ON na_notifications(created_at, instance_id, session_id);
+CREATE TABLE na_notification_deliveries (
+  notification_id TEXT NOT NULL REFERENCES na_notifications(id) ON DELETE CASCADE,
+  installation_id TEXT NOT NULL,
+  grant_revision INTEGER NOT NULL CHECK(grant_revision > 0),
+  state TEXT NOT NULL CHECK(state IN ('waiting','ready','presented','submitted','revoked','rejected','expired')),
+  attempts INTEGER NOT NULL DEFAULT 0,
+  expires_at INTEGER NOT NULL,
+  due_at INTEGER NOT NULL,
+  PRIMARY KEY(notification_id, installation_id)
+);
+CREATE INDEX na_notification_due ON na_notification_deliveries(due_at)
+  WHERE state IN ('waiting','ready');
+CREATE INDEX na_notification_installation ON na_notification_deliveries(installation_id, grant_revision, state);
+`),
+  migration("0036_notification_policy", `
+CREATE TABLE na_notification_policy (
+  singleton INTEGER PRIMARY KEY CHECK(singleton = 1),
+  enabled INTEGER NOT NULL CHECK(enabled IN (0,1)),
+  revision INTEGER NOT NULL CHECK(revision >= 0)
+);
+INSERT INTO na_notification_policy VALUES (1, 0, 0);
+CREATE TABLE na_notification_sessions (
+  instance_id TEXT NOT NULL REFERENCES na_instances(id) ON DELETE CASCADE ON UPDATE CASCADE,
+  session_id TEXT NOT NULL,
+  started_at TEXT NOT NULL,
+  PRIMARY KEY(instance_id, session_id)
+);
+`),
+  migration("0037_notification_devices", `
+CREATE TABLE na_notification_sender (
+  singleton INTEGER PRIMARY KEY CHECK(singleton = 1),
+  private_key BLOB NOT NULL,
+  revision INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE na_notification_devices (
+  installation_id TEXT PRIMARY KEY,
+  grant_revision INTEGER NOT NULL UNIQUE,
+  control_plane_id TEXT NOT NULL,
+  pairing_key_id TEXT,
+  principal TEXT NOT NULL,
+  authority_id TEXT NOT NULL,
+  node_handle TEXT,
+  origin TEXT NOT NULL,
+  public_key_x TEXT NOT NULL,
+  public_key_y TEXT NOT NULL,
+  expires_at INTEGER NOT NULL,
+  sequence INTEGER NOT NULL
+);
+CREATE TABLE na_notification_device_scopes (
+  grant_revision INTEGER NOT NULL REFERENCES na_notification_devices(grant_revision) ON DELETE CASCADE,
+  instance_id TEXT NOT NULL REFERENCES na_instances(id) ON DELETE CASCADE ON UPDATE CASCADE,
+  PRIMARY KEY(grant_revision, instance_id)
+);
+CREATE INDEX na_notification_scopes_by_instance ON na_notification_device_scopes(instance_id, grant_revision);
+`),
+  migration("0038_node_only_notification_policy", `
+UPDATE na_notification_policy SET enabled = 0, revision = revision + 1 WHERE enabled = 1;
+DELETE FROM na_notification_sessions;
+UPDATE na_notification_deliveries SET state = 'revoked' WHERE state IN ('waiting', 'ready');
+`),
+  migration("0039_enable_unconfigured_notifications", `
+UPDATE na_notification_policy SET enabled = 1, revision = 1 WHERE enabled = 0 AND revision = 0;
+`),
 ] as const;

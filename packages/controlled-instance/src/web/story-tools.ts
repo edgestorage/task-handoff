@@ -58,6 +58,10 @@ export class StoryAgentToolService {
     return this.nodeAgent.invokeStoryAgentTool(session.id, name, value);
   }
 
+  async sendNotification(session: AiSessionStatus, value: unknown, clientRequestId: string) {
+    return this.nodeAgent.sendNotification(session.id, clientRequestId, value);
+  }
+
   async invokeAgentRun(session: AiSessionStatus, value: unknown, clientRequestId: string) {
     const input = AgentInvocationToolInputSchema.parse(value);
     const member = this.memberForSession?.(session.id);

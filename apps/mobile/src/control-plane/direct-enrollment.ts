@@ -98,7 +98,7 @@ function encodeBase64Url(value: Uint8Array) {
   return globalThis.btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
 }
 
-async function verifyIdentity(payload: ControlPlanePublicIdentityPayload, signature: string) {
+export async function verifyControlPlaneIdentity(payload: ControlPlanePublicIdentityPayload, signature: string) {
   const issuedAt = Date.parse(payload.issuedAt);
   const expiresAt = Date.parse(payload.expiresAt);
   if (expiresAt <= issuedAt) {
@@ -156,7 +156,7 @@ export async function probeDirectControlPlane(
     if (cause instanceof DirectEnrollmentError) throw cause;
     throw new DirectEnrollmentError('DIRECT_TLS_OR_NETWORK_FAILED', 'Could not connect to the Control Plane.', true);
   }
-  await verifyIdentity(document.data.payload, document.data.signature);
+  await verifyControlPlaneIdentity(document.data.payload, document.data.signature);
   return { origin, identity: document.data.payload };
 }
 

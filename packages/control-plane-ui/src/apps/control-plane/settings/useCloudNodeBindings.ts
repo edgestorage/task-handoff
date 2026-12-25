@@ -1,0 +1,40 @@
+import { computed, ref } from "vue";
+import { useQueries, useQueryClient } from "@tanstack/vue-query";
+import { useI18n } from "vue-i18n";
+import { controlPlaneQueryKeys } from "../../../api/queryKeys";
+import { sharedControlPlaneClient } from "../../../api/sharedClient";
+import type { Node } from "../../../api/types";
+
+export type Replacement = { expectedNodeHandle: string; targetAccountId: string };
+export type BindingConfirmation = { node: Node; replacement: Replacement; from: string; to: string };
+
+export function useCloudNodeBindings(nodes: () => readonly Node[], account: () => { accountId?: string; email?: string } | undefined) {
+  const { t } = useI18n();
+  const queryClient = useQueryClient();
+  const confirmation = ref<BindingConfirmation>();
+  const queries = useQueries({ queries: computed(() => nodes().map((node) => ({
+    queryKey: [...controlPlaneQueryKeys.cloudNodeBinding, node.id, account()?.accountId, node.status],
+    queryFn: ({ signal }: { signal: AbortSignal }) => sharedControlPlaneClient.admin.cloudNodeBindingInfo(node.id, signal),
+    enabled: node.status === "online", retry: false,
+  }))) });
+  const bindings = computed(() => new Map(nodes().map((node, index) => {
+    const query = queries.value[index];
+    return [node.id, !query?.isError && !query?.isFetching ? query?.data : undefined] as const;
+  })));
+  function label(node: Node) {
+    const binding = bindings.value.get(node.id);
+    if (!binding?.bound) return "";
+    const email = binding.maskedEmail ?? t("settings.cloud.nodeEmailUnavailable");
+    return t(binding.rebindRequired ? "settings.cloud.nodePreviousAccount" : "settings.cloud.nodeBoundAccount", { email });
+  }
+  function confirm(node: Node) {
+    const binding = bindings.value.get(node.id);
+    const session = account();
+    if (!binding?.canReplace || !binding.nodeHandle || !session?.accountId) return;
+    confirmation.value = { node, replacement: { expectedNodeHandle: binding.nodeHandle, targetAccountId: session.accountId },
+      from: binding.maskedEmail ?? t("settings.cloud.nodeEmailUnavailable"),
+      to: binding.targetMaskedEmail ?? t("settings.cloud.currentCloudAccount") };
+  }
+  const refreshBinding = (nodeId: string) => queryClient.invalidateQueries({ queryKey: [...controlPlaneQueryKeys.cloudNodeBinding, nodeId] });
+  return { bindings, label, confirmation, confirm, refreshBinding };
+}

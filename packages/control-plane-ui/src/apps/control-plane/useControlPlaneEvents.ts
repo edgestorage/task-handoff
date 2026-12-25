@@ -127,6 +127,7 @@ export function useControlPlaneEvents(input: {
     applyEvent: (payload: unknown) => void;
     recoverOpen: () => void | Promise<void>;
   };
+  notifications?: { applyEvent: (event: EventMessage) => boolean };
   deviceTrust?: {
     applyEvent: (payload: unknown) => void;
     recoverOpen: () => void | Promise<void>;
@@ -393,6 +394,7 @@ export function useControlPlaneEvents(input: {
   }
 
   function applyToCache(event: EventMessage) {
+    if (input.notifications?.applyEvent(event)) return true;
     if (event.type === AgentSubscriptionEventType.Updated) {
       applyCodexSubscriptionEvent(event);
       return true;
@@ -464,7 +466,7 @@ export function useControlPlaneEvents(input: {
       if (!handled) void input.thMiniApps?.recoverOpen();
       return handled;
     }
-    if (event.type === "node.control-plane-trust.changed") {
+    if (event.type === "node.control-plane-trust.changed" || event.type === "node.cloud-relay.bound") {
       queueDomainInvalidation("cloudNodeRelay");
       return true;
     }

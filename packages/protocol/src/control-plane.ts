@@ -3209,6 +3209,11 @@ export const NodeAgentCloudRelayBindRequestSchema = z
     displayName: NonEmptyTrimmedTextSchema.max(160).optional(),
   });
 
+export const NodeAgentCloudRelayReplaceRequestSchema = NodeAgentCloudRelayBindRequestSchema.extend({
+  expectedNodeHandle: NonEmptyTrimmedTextSchema.max(160),
+  targetAccountId: IdSchema.optional(),
+});
+
 export const NodeAgentCloudRelayErrorSchema = z
   .object({
     code: NonEmptyTrimmedTextSchema.max(160),
@@ -3233,6 +3238,7 @@ export const NodeAgentCloudRelayChannelSchema = z
 export const NodeAgentCloudRelayStatusSchema = z
   .object({
     bound: z.boolean(),
+    maskedEmail: z.string().max(320).regex(/^[^@\s*]?\*{3}@[^@\s]+$/u).optional(),
     // True while the account binding exists but its credential was refused:
     // the node keeps its local identity and asks for a fresh binding command.
     rebindRequired: z.boolean().optional(),

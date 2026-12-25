@@ -393,6 +393,38 @@ CREATE TABLE cp_trigger_templates (
 CREATE INDEX cp_trigger_templates_config_hash_idx ON cp_trigger_templates(config_hash);
 `;
 
+const liveActivities = `
+CREATE TABLE cp_activity_grants (
+  installation_id TEXT PRIMARY KEY, revision BIGINT NOT NULL UNIQUE, principal TEXT NOT NULL,
+  authority_id TEXT NOT NULL, origin TEXT NOT NULL, grant_json TEXT NOT NULL, target_json TEXT NOT NULL
+);
+`;
+
+const notificationPush = `
+CREATE TABLE IF NOT EXISTS cp_notification_grants (
+  installation_id TEXT PRIMARY KEY, revision BIGINT NOT NULL UNIQUE, principal TEXT NOT NULL,
+  authority_id TEXT NOT NULL, origin TEXT NOT NULL, grant_json TEXT NOT NULL, sequence BIGINT NOT NULL,
+  activated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS cp_notification_revisions (name TEXT PRIMARY KEY, revision BIGINT NOT NULL);
+CREATE TABLE IF NOT EXISTS cp_notification_outbox (
+  grant_revision BIGINT NOT NULL REFERENCES cp_notification_grants(revision) ON DELETE CASCADE,
+  notification_id TEXT NOT NULL, node_id TEXT NOT NULL, instance_id TEXT NOT NULL, revision BIGINT NOT NULL,
+  due_at TEXT NOT NULL, expires_at TEXT NOT NULL, attempts INTEGER NOT NULL,
+  PRIMARY KEY (grant_revision, notification_id)
+);
+CREATE INDEX IF NOT EXISTS cp_notification_due ON cp_notification_outbox(due_at);
+`;
+
+const notificationReads = `
+CREATE TABLE cp_notification_reads (
+  user_id TEXT NOT NULL,
+  node_id TEXT NOT NULL,
+  instance_id TEXT NOT NULL,
+  notification_id TEXT NOT NULL,
+  PRIMARY KEY(user_id, node_id, instance_id, notification_id)
+);`;
+
 export const sqliteMigrations = [
   migration("0001_user_access", sqliteInitial),
   migration("0002_p0_persistence", sqliteP0Persistence),
@@ -545,6 +577,9 @@ CREATE INDEX cp_thctl_instance_approvals_user_idx ON cp_thctl_instance_approvals
   migration("0016_trigger_catalog", sqliteTriggerCatalog),
   migration("0017_trigger_template_snapshots", sqliteTriggerTemplateSnapshots),
   migration("0018_trigger_templates", sqliteTriggerTemplates),
+  migration("0019_notification_reads", notificationReads),
+  migration("0020_notification_push", notificationPush),
+  migration("0021_live_activities", liveActivities),
 ];
 export const postgresqlMigrations = [
   migration("0001_user_access", postgresqlInitial),
@@ -656,4 +691,7 @@ CREATE INDEX cp_thctl_instance_approvals_user_idx ON cp_thctl_instance_approvals
   migration("0016_trigger_catalog", postgresqlTriggerCatalog),
   migration("0017_trigger_template_snapshots", postgresqlTriggerTemplateSnapshots),
   migration("0018_trigger_templates", postgresqlTriggerTemplates),
+  migration("0019_notification_reads", notificationReads),
+  migration("0020_notification_push", notificationPush),
+  migration("0021_live_activities", liveActivities),
 ];

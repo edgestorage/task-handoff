@@ -689,6 +689,23 @@ export class AccessRepository {
     return `sha256:${createHash("sha256").update(Buffer.from(publicKey, "base64url")).digest("base64url")}`;
   }
 
+  retireCloudRelayTrust(nodeHandle: string, now: string) {
+    const { pins, requests } = this.listCloudControlPlaneTrust(now);
+    const reason = "node-binding-replaced";
+    for (const pin of pins) {
+      if (pin.nodeHandle !== nodeHandle || pin.status !== "active") continue;
+      this.revokeCloudControlPlaneTrustPin({
+        pinId: pin.id, expectedRevision: pin.authorizationRevision, expectedFingerprint: this.controlPlaneFingerprint(pin.controlPlanePublicKey),
+        actor: { type: "system", id: "node-agent" }, reason,
+      }, now);
+    }
+    for (const request of requests) {
+      if (request.nodeHandle === nodeHandle && request.status === "pending") {
+        this.withdrawCloudControlPlaneTrustRequests({ controlPlaneId: request.controlPlaneId, reason, now });
+      }
+    }
+  }
+
   deleteCloudRelayBinding() {
     return Number(this.client.prepare("DELETE FROM na_cloud_relay_bindings WHERE singleton_key = 1").run().changes) > 0;
   }

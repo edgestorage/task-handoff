@@ -41,7 +41,7 @@ test("compact and standalone shells reuse one approval panel and place the trigg
   assert.doesNotMatch(workbench, /v-if="!standaloneMode && actionInboxCollapsed"/);
   assert.doesNotMatch(workbench, /compactApprovalInSessionTools/);
   assert.doesNotMatch(workbench, /<template #session-tools>/);
-  assert.match(trigger, /\.action-inbox-trigger\.inline-flex\.action-inbox-trigger-titlebar:last-child\s*\{\s*margin-right:\s*12px;/);
+  assert.doesNotMatch(trigger, /\.action-inbox-trigger[^{}]*:last-child\s*\{[^}]*margin-right:/);
   const actionsStart = workbench.indexOf('<template #actions>');
   const actions = workbench.slice(actionsStart, workbench.indexOf('</SimpleWindowTitlebar>', actionsStart));
   const fullscreenToggle = actions.indexOf('story-resource-fullscreen-toggle');
@@ -49,7 +49,7 @@ test("compact and standalone shells reuse one approval panel and place the trigg
   const sidebarToggle = actions.indexOf('story-resource-toggle', storyTrigger);
   assert.ok(fullscreenToggle >= 0 && storyTrigger > fullscreenToggle && sidebarToggle > storyTrigger);
   assert.equal(actions.match(/<ActionInboxTrigger/g)?.length, 1);
-  assert.match(actions, /<ActionInboxTrigger\s+v-if="actionInboxVisible"\s+titlebar[\s\S]*?:items="actionInboxItems"[\s\S]*?@toggle="toggleActionInbox"/);
+  assert.match(actions, /<NotificationCenter\b[^>]*\/>\s*<ActionInboxTrigger\s+v-if="actionInboxVisible"\s+:items="actionInboxItems"[\s\S]*?@toggle="toggleActionInbox"/);
   assert.doesNotMatch(actions, /<Teleport\b/);
 });
 

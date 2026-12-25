@@ -450,6 +450,11 @@ export const ControlPlaneNodeDirectoryEntrySchema = z.object({
 
 export const ControlPlaneNodeDirectorySchema = z.array(ControlPlaneNodeDirectoryEntrySchema);
 
+export const DirectoryNotificationCapability = "agent.notifications";
+export function supportsDirectoryNotifications(capabilities: readonly string[] | undefined) {
+  return capabilities?.includes(DirectoryNotificationCapability) === true;
+}
+
 export const ControlPlaneAvailableAppSchema = z.object({
   id: z.string().trim().min(1).max(120),
   name: z.string().trim().min(1).max(120),

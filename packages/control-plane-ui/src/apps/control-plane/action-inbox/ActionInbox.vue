@@ -228,7 +228,7 @@ import { formatDateTime } from "../../../i18n/presentation";
 import type { SupportedLocale } from "../../../i18n/locale";
 import type { AiSessionApprovalDecision } from "./aiSessionApprovals";
 import { actionInboxPlacement } from "./toastPlacement";
-import { visibleToastBounds } from "../../../components/ui/sonner/toastRegion";
+import { notificationBounds, visibleToastBounds } from "../../../components/ui/sonner/toastRegion";
 import { visibleActionInboxCount, visibleActionInboxItems, type ActionInboxItem } from "./items";
 import StoryDecisionAnswer from "../story/StoryDecisionAnswer.vue";
 
@@ -330,7 +330,7 @@ let frame = 0;
 
 function measure() {
   frame = 0;
-  const placement = actionInboxPlacement(window.innerWidth, window.innerHeight, visibleToastBounds.value);
+  const placement = actionInboxPlacement(window.innerWidth, window.innerHeight, [...visibleToastBounds.value, ...notificationBounds.value]);
   top.value = placement.top;
   right.value = placement.right;
   availableHeight.value = placement.availableHeight;
@@ -340,7 +340,7 @@ function scheduleMeasure() {
   if (!frame) frame = requestAnimationFrame(measure);
 }
 
-watch(visibleToastBounds, scheduleMeasure);
+watch([visibleToastBounds, notificationBounds], scheduleMeasure);
 onMounted(() => {
   window.addEventListener('resize', scheduleMeasure);
   scheduleMeasure();

@@ -3,6 +3,7 @@ import { DrawerContentScrollView, type DrawerContentComponentProps } from 'expo-
 import { router, usePathname } from 'expo-router';
 import { ActivityIndicator, Image, Pressable, StyleSheet, Text, View } from 'react-native';
 import { allNodesVisible, nodeIsSelected, toggleNodeVisibility } from '@task-handoff/control-plane-client';
+import { type ControlPlaneNodeDirectoryEntry } from '@task-handoff/protocol/control-plane-directory';
 
 import { Icon, type IconName } from '../components/Icon';
 import { EmptyState } from '../components/EmptyState';
@@ -16,6 +17,7 @@ import { useMobileControlPlaneRuntime } from '../control-plane/use-mobile-contro
 import { useCloudAccountState } from '../control-plane/use-cloud-account-state';
 import { isMobileFeatureEnabled } from '../platform/build-variant';
 import { useStoryNodeFilter } from '../stories/use-story-node-filter';
+import { NotificationSettings } from '../notifications/NotificationSettings';
 
 export function InstanceDrawerContent(props: DrawerContentComponentProps) {
   useDismissInstanceDrawerOnAppBackground(props.navigation);
@@ -49,6 +51,7 @@ export function InstanceDrawerContent(props: DrawerContentComponentProps) {
           <Text style={[styles.product, { color: colors.text }]}>TaskHandoff</Text>
           <Text numberOfLines={1} style={[styles.controlPlane, { color: colors.textMuted }]}>{controlPlaneLabel}</Text>
         </View>
+        <NotificationSettings drawer />
         <Pressable
           accessibilityLabel={t('workbenchSearch.title')}
           accessibilityRole="button"
@@ -65,27 +68,12 @@ export function InstanceDrawerContent(props: DrawerContentComponentProps) {
         <View style={styles.storyNodeList}>
           {state.nodes.map((node) => {
             const selected = nodeIsSelected(storyNodeFilter, node.id);
-            const connecting = node.connectionPhase === 'connecting' || node.connectionPhase === 'handshaking' || node.connectionPhase === 'reconnecting';
-            const paused = node.connectionEnabled === false;
-            const status = nodeStateLabel(node, t);
-            return <Pressable
-              accessibilityRole="checkbox"
-              accessibilityState={{ checked: selected }}
+            return <DrawerNodeRow node={node} selected={selected}
               key={node.id}
               onPress={() => setStoryNodeFilter(toggleNodeVisibility(storyNodeFilter, node.id, !selected, state.nodes.map((candidate) => candidate.id)))}
-              style={({ pressed }) => [styles.nodeRow, selected && { backgroundColor: colors.workbenchSelectionBackground }, pressed && styles.pressed]}
-              testID={`drawer-node-${node.id}`}
             >
-              <Icon color={colors.textMuted} name="server-outline" size={16} />
-              <View style={styles.nodeCopy}>
-                <Text numberOfLines={1} style={[styles.nodeLabel, { color: colors.text }]}>{nodeDisplayName(node, t)}</Text>
-                {status ? <View style={styles.nodeStatusRow}>
-                  {connecting && !paused ? <ActivityIndicator color={colors.primary} size="small" /> : <View style={[styles.statusDot, { backgroundColor: paused ? colors.textMuted : node.health === 'ok' && node.status === 'online' ? colors.sessionActive : node.health === 'failed' ? colors.error : colors.textMuted }]} />}
-                  <Text style={[styles.nodeStatus, { color: connecting && !paused ? colors.primary : colors.textMuted }]}>{status}</Text>
-                </View> : null}
-              </View>
               <Icon color={selected ? colors.primary : colors.border} name={selected ? 'checkmark-circle' : 'ellipse-outline'} size={20} />
-            </Pressable>;
+            </DrawerNodeRow>;
           })}
         </View>
       </> : <>
@@ -95,27 +83,13 @@ export function InstanceDrawerContent(props: DrawerContentComponentProps) {
           {state.nodes.map((node) => {
             const instances = instancesByNode.get(node.id) ?? [];
             const isCollapsed = collapsed[node.id] === true;
-            const connecting = node.connectionPhase === 'connecting' || node.connectionPhase === 'handshaking' || node.connectionPhase === 'reconnecting';
-            const paused = node.connectionEnabled === false;
-            const status = nodeStateLabel(node, t);
             return <View key={node.id}>
-              <Pressable
-                accessibilityRole="button"
-                accessibilityState={{ expanded: !isCollapsed }}
+              <DrawerNodeRow node={node} expanded={!isCollapsed}
                 onPress={() => setCollapsed((current) => ({ ...current, [node.id]: !isCollapsed }))}
-                style={({ pressed }) => [styles.nodeRow, pressed && styles.pressed]}
               >
-                <Icon color={colors.textMuted} name="server-outline" size={16} />
-                <View style={styles.nodeCopy}>
-                  <Text numberOfLines={1} style={[styles.nodeLabel, { color: colors.text }]}>{nodeDisplayName(node, t)}</Text>
-                  {status ? <View style={styles.nodeStatusRow}>
-                    {connecting && !paused ? <ActivityIndicator color={colors.primary} size="small" /> : <View style={[styles.statusDot, { backgroundColor: paused ? colors.textMuted : node.health === 'ok' && node.status === 'online' ? colors.sessionActive : node.health === 'failed' ? colors.error : colors.textMuted }]} />}
-                    <Text style={[styles.nodeStatus, { color: connecting && !paused ? colors.primary : colors.textMuted }]}>{status}</Text>
-                  </View> : null}
-                </View>
                 <Text style={[styles.count, { color: colors.textMuted }]}>{instances.length}</Text>
                 <Icon color={colors.textMuted} name={isCollapsed ? 'chevron-down' : 'chevron-up'} size={12} />
-              </Pressable>
+              </DrawerNodeRow>
               {!isCollapsed ? <View style={styles.instanceList}>{instances.map((instance) =>
                 <DrawerRow
                   active={scope.kind === 'instance' && scope.instanceId === instance.id}
@@ -174,6 +148,33 @@ export function InstanceDrawerContent(props: DrawerContentComponentProps) {
   </View>;
 }
 
+function DrawerNodeRow({ node, selected, expanded, onPress, children }: {
+  node: ControlPlaneNodeDirectoryEntry; selected?: boolean; expanded?: boolean; onPress(): void; children: React.ReactNode;
+}) {
+  const { colors } = useMobileTheme();
+  const { t } = useI18n();
+  const name = nodeDisplayName(node, t);
+  const paused = node.connectionEnabled === false;
+  const connecting = !paused && (node.connectionPhase === 'connecting' || node.connectionPhase === 'handshaking' || node.connectionPhase === 'reconnecting');
+  const status = nodeStateLabel(node, t);
+  return <View style={styles.nodeActions}>
+    <Pressable accessibilityRole={selected === undefined ? 'button' : 'checkbox'}
+      accessibilityState={selected === undefined ? { expanded } : { checked: selected }}
+      onPress={onPress} testID={`drawer-node-${node.id}`}
+      style={({ pressed }) => [styles.nodeRow, selected && { backgroundColor: colors.workbenchSelectionBackground }, pressed && styles.pressed]}>
+      <Icon color={colors.textMuted} name="server-outline" size={16} />
+      <View style={styles.nodeCopy}>
+        <Text numberOfLines={1} style={[styles.nodeLabel, { color: colors.text }]}>{name}</Text>
+        {status ? <View style={styles.nodeStatusRow}>
+          {connecting ? <ActivityIndicator color={colors.primary} size="small" /> : <View style={[styles.statusDot, { backgroundColor: paused ? colors.textMuted : node.health === 'ok' && node.status === 'online' ? colors.sessionActive : node.health === 'failed' ? colors.error : colors.textMuted }]} />}
+          <Text style={[styles.nodeStatus, { color: connecting ? colors.primary : colors.textMuted }]}>{status}</Text>
+        </View> : null}
+      </View>
+      {children}
+    </Pressable>
+  </View>;
+}
+
 function DrawerRow({ active = false, count, icon, label, nested = false, onPress, subtitle, testID }: { active?: boolean; count?: number; icon: 'all' | 'instance' | 'nodes' | 'settings' | 'triggers'; label: string; nested?: boolean; onPress(): void; subtitle?: string; testID?: string }) {
   const { colors } = useMobileTheme();
   const iconName: IconName = icon === 'all' ? 'grid-outline' : icon === 'nodes' ? 'server-outline' : icon === 'settings' ? 'settings-outline' : icon === 'triggers' ? 'flash' : 'layers-outline';
@@ -208,7 +209,8 @@ const styles = StyleSheet.create({
   rowLabel: { fontSize: 16 },
   rowSubtitle: { fontSize: 12 },
   activeLabel: { fontWeight: '600' },
-  nodeRow: { alignItems: 'center', borderRadius: 10, flexDirection: 'row', gap: 10, minHeight: 48, paddingHorizontal: 9, paddingVertical: 4 },
+  nodeActions: { alignItems: 'center', flexDirection: 'row', gap: 8 },
+  nodeRow: { flex: 1, minWidth: 0, alignItems: 'center', borderRadius: 10, flexDirection: 'row', gap: 10, minHeight: 48, paddingHorizontal: 9, paddingVertical: 4 },
   nodeCopy: { flex: 1, gap: 2, minWidth: 0 },
   nodeLabel: { fontSize: 15, fontWeight: '600' },
   nodeStatusRow: { alignItems: 'center', flexDirection: 'row', gap: 5, minHeight: 16 },

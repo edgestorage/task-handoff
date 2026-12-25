@@ -67,6 +67,17 @@ export const NodeRelayBindingRedemptionRequestSchema = z.object({
   displayName: z.string().trim().min(1).max(160).optional(),
 });
 
+export const NodeRelayAccountHintSchema = z.object({
+  maskedEmail: z.string().max(320).regex(/^[^@\s*]?\*{3}@[^@\s]+$/u).optional(),
+});
+
+export function maskNodeRelayEmail(email: string | undefined) {
+  const parts = email?.trim().split("@");
+  if (!parts || parts.length !== 2 || !parts[0] || !parts[1] || /\s/.test(email!)) return undefined;
+  const local = Array.from(parts[0]);
+  return `${local.length > 1 && local[0] !== "*" ? local[0] : ""}***@${parts[1]}`;
+}
+
 export const NodeRelayCredentialSchema = z.object({
   credential: OpaqueSecretSchema,
   expiresAt: DateTimeSchema,

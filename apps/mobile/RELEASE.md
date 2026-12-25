@@ -8,8 +8,9 @@ GitHub Actions owns the mobile release workflow. Expo generates both native proj
 2. Register these identifiers in the Apple Developer portal:
    - App ID `com.taskhandoff.mobile`, with App Groups and Push Notifications enabled.
    - Widget extension ID `com.taskhandoff.mobile.widgets`, with App Groups enabled.
-   - App Group `group.com.taskhandoff.mobile`, assigned to both identifiers.
-3. Create Apple App Store distribution provisioning profiles for both identifiers. The profiles must contain the App Group entitlement; the main App profile must also contain the production push entitlement generated for task status Live Activities.
+   - App Group `group.com.taskhandoff.mobile`, assigned to the main app and widget.
+   - Notification service extension ID `com.taskhandoff.mobile.notifications` (no Widget App Group required).
+3. Create App Store distribution profiles for all three targets using the same distribution certificate. The main app and widget require the App Group. The main app also needs production push; the app and notification service must both be allowed to use the `TEAM_ID.com.taskhandoff.mobile.notifications` Keychain group.
 4. Export an **Apple Distribution** certificate and its private key as a password-protected `.p12`. The `MAC_CSC_LINK` used by the desktop release normally contains a Developer ID Application certificate and cannot sign an iOS App Store build.
 5. Reuse the desktop release App Store Connect API key if its role can upload builds. The workflow uses the existing `APPLE_API_KEY_P8`, `APPLE_API_KEY_ID`, and `APPLE_API_ISSUER` secrets.
 
@@ -19,13 +20,14 @@ Encode each binary signing asset as one-line Base64 before storing it in GitHub:
 base64 -i TaskHandoff-Apple-Distribution.p12 | pbcopy
 base64 -i TaskHandoff-AppStore.mobileprovision | pbcopy
 base64 -i TaskHandoff-Widget-AppStore.mobileprovision | pbcopy
+base64 -i TaskHandoff-Notification-AppStore.mobileprovision | pbcopy
 ```
 
 Add this GitHub repository variable:
 
 | Variable | Value |
 | --- | --- |
-| `APPLE_TEAM_ID` | Apple Developer team identifier used by both iOS targets |
+| `APPLE_TEAM_ID` | Apple Developer team identifier used by all iOS targets |
 
 Add these GitHub Actions secrets. The iOS-only values may be scoped to the protected `ios-production` environment:
 
@@ -38,6 +40,9 @@ Add these GitHub Actions secrets. The iOS-only values may be scoped to the prote
 | `IOS_DISTRIBUTION_CERTIFICATE_PASSWORD` | Password used when exporting the `.p12` |
 | `IOS_APP_PROVISIONING_PROFILE` | Base64-encoded App Store profile for `com.taskhandoff.mobile` |
 | `IOS_WIDGET_PROVISIONING_PROFILE` | Base64-encoded App Store profile for `com.taskhandoff.mobile.widgets` |
+| `IOS_NOTIFICATION_PROVISIONING_PROFILE` | Base64-encoded App Store profile for `com.taskhandoff.mobile.notifications` |
+
+The iOS job enables `TASK_HANDOFF_MOBILE_PUSH=1` and `TASK_HANDOFF_APNS_ENVIRONMENT=production` for both TestFlight and App Store builds. It verifies the signed app, notification service, shared Keychain group and production push entitlement before upload. The APNs provider key is a Coordinator credential, not the App Store Connect upload key. Never inject it into the mobile job or app.
 
 Create a protected GitHub environment named `ios-production` and require a reviewer. Protect the `mobile-v*` tag namespace so only release maintainers can create or update release tags. Pull requests and untrusted forks must never receive release secrets.
 
@@ -81,7 +86,7 @@ The `oss` remote is the public GitHub repository in the standard local checkout.
 The `Mobile Release` workflow runs every Expo, Gradle, and Xcode step with `TASK_HANDOFF_MOBILE_VARIANT=production` and the production `TASK_HANDOFF_CLOUD_*` identity. This ensures the JavaScript bundle, embedded Expo manifest, native projects, and release checks all use the same `cloud.thandoff.com` configuration. The workflow validates the production Expo configuration and runs the complete mobile release check, then starts two independent jobs:
 
 - Android waits at the protected `android-production` environment, generates the native project, builds a signed release APK with Gradle, verifies its signature and embedded production manifest, and attaches it as `TaskHandoff-<version>-android.apk` to the tag's GitHub Release.
-- iOS waits at the protected `ios-production` environment. After approval, a GitHub-hosted macOS runner generates the native project, imports the Apple Distribution certificate and both provisioning profiles into temporary signing stores, archives and exports the IPA with Xcode, verifies the IPA's version, build number, extensions, and embedded production manifest, and uploads it to App Store Connect.
+- iOS waits at the protected `ios-production` environment. After approval, a GitHub-hosted macOS runner generates the native project, imports the Apple Distribution certificate and all three provisioning profiles into temporary signing stores, archives and exports the IPA with Xcode, verifies the IPA's version, build number, extensions, and embedded production manifest, and uploads it to App Store Connect.
 
 ## Cloud account providers
 

@@ -15,6 +15,7 @@ import { Alert, View } from 'react-native';
 
 import { useMobileTheme } from '../components/theme';
 import { useI18n } from '../i18n';
+import { NotificationSettings } from '../notifications/NotificationSettings';
 import { clearDiagnosticLogs, copyRecentDiagnosticLogs, getDiagnosticLogsEnabled, setDiagnosticLogsEnabled, subscribeDiagnosticLogs } from '../observability/diagnostic-logs';
 import { useTaskStatusSettings } from '../task-status/settings';
 import { setSessionPreviewPresentation, useSessionPreviewPresentation } from '../remote-desktop/session-preview-presentation';
@@ -60,6 +61,7 @@ export function NativeProfilesScreen(props: NativeProfilesScreenProps) {
               <Label title={t('profiles.loading')} systemImage="arrow.triangle.2.circlepath" />
             </Section>
           ) : <ConnectedProfiles {...props} />}
+          <NotificationSettings />
           <Section title={t('locale.language')}>
             <Button label={`${preference === 'system' ? '✓ ' : ''}${t('locale.system')}`} systemImage="gearshape" onPress={() => { void setPreference('system'); }} />
             <Button label={`${preference === 'en-US' ? '✓ ' : ''}${t('locale.english')}`} systemImage="globe" onPress={() => { void setPreference('en-US'); }} />

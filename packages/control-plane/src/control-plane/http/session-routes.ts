@@ -29,6 +29,7 @@ import {
 } from "./route-params.ts";
 import { assertRequestInstanceVisible, requestCanAccessInstance, requestVisibleInstanceIds } from "./access-projection.ts";
 import { controlPlaneRequestActor } from "./request-actor.ts";
+import { registerNotificationCenter } from "./notification-center.ts";
 import { nodeJson } from "./node-agent-request.ts";
 import { errorDiagnostic } from "../common/helpers.ts";
 import { parseResponse } from "@task-handoff/protocol/response-validation";
@@ -182,6 +183,11 @@ export function registerSessionRoutes({
   aiSessionAttachments,
   aiSessionAttachmentCache,
 }: RegisterSessionRoutesOptions) {
+  registerNotificationCenter(app, service, events, async (request) => {
+    const header = request.headers.authorization;
+    if (!header?.startsWith("Bearer ")) return;
+    return (await auth.sessions.resolve(header.slice(7), ["mobile"]))?.session;
+  });
   app.get("/api/app-sessions", async (request) => {
     const query = z.object({
       refresh: z.string().optional(),

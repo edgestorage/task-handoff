@@ -370,9 +370,44 @@ export class NodeAgentCloudRelayClient {
     return this.options.identity.prepareCloudInstallClaim(target, origin => this.validatePinnedOrigin(origin));
   }
 
-  async bind(input: { cloudOrigin?: string; bindingToken: string; displayName?: string }) {
+  assertNodeManager(keyId?: string, local?: boolean) {
+    if (local) return;
+    const authority = keyId && this.options.identity.resolveControlPlaneAuthority(keyId);
+    if (authority && !this.binding()?.pairedControlPlaneIds.includes(authority.controlPlaneId)) return;
+    throw Object.assign(new Error("An independent node management connection is required."), { statusCode: 403, code: "NODE_AGENT_CLOUD_RELAY_MANAGER_REQUIRED" });
+  }
+
+  async accountStatus(): Promise<NodeAgentCloudRelayStatus> {
     const current = this.binding();
-    if (current?.status === "active") {
+    if (!current || current.status !== "active" || Date.parse(current.credentialExpiresAt) <= this.now()) return this.status();
+    try {
+      const hint = await (await this.boundCloudClient(current)).accountHint(current.credential);
+      const status = this.status();
+      if (!status.rebindRequired && this.binding()?.relayPublicKey === current.relayPublicKey) return { ...status, ...hint };
+    } catch (error) {
+      this.options.host.log.debug?.({ code: (error as { code?: string }).code }, "node cloud account hint unavailable");
+    }
+    return this.status();
+  }
+
+  private changingBinding = false;
+
+  private async changeBinding<Result>(change: () => Promise<Result>) {
+    if (this.changingBinding) throw Object.assign(new Error("A cloud binding change is in progress."), { statusCode: 409, code: "NODE_AGENT_CLOUD_RELAY_BUSY" });
+    this.changingBinding = true;
+    try { return await change(); } finally { this.changingBinding = false; }
+  }
+
+  bind(input: { cloudOrigin?: string; bindingToken: string; displayName?: string; expectedNodeHandle?: string; targetAccountId?: string }) {
+    return this.changeBinding(() => this.bindAccount(input));
+  }
+
+  private async bindAccount(input: { cloudOrigin?: string; bindingToken: string; displayName?: string; expectedNodeHandle?: string; targetAccountId?: string }) {
+    const current = this.binding();
+    if (input.expectedNodeHandle && input.expectedNodeHandle !== current?.nodeHandle) {
+      throw Object.assign(new Error("The node binding changed before confirmation."), { statusCode: 409, code: "CLOUD_NODE_BINDING_CHANGED" });
+    }
+    if (current?.status === "active" && !input.expectedNodeHandle) {
       throw Object.assign(new Error("This node is already bound to a cloud account."), { statusCode: 409, code: "NODE_AGENT_CLOUD_RELAY_ALREADY_BOUND" });
     }
     const explicitOrigin = input.cloudOrigin?.trim();
@@ -414,31 +449,49 @@ export class NodeAgentCloudRelayClient {
         code: "NODE_AGENT_CLOUD_RELAY_TRUST_ANCHOR_MISSING",
       });
     }
+    const previous = this.binding();
+    if (previous?.relayPublicKey !== current?.relayPublicKey || (input.targetAccountId && input.targetAccountId !== redeemed.accountId)
+      || (previous && !input.expectedNodeHandle && previous.accountId !== redeemed.accountId)) {
+      await cloud.unbind(redeemed.credential).catch(() => undefined);
+      throw Object.assign(new Error("The node binding or destination account changed."), { statusCode: 409, code: "CLOUD_NODE_BINDING_CHANGED" });
+    }
     const timestamp = new Date(this.now()).toISOString();
-    this.options.identity.saveCloudRelayBinding({
-      status: "active",
-      nodeHandle: redeemed.nodeHandle,
-      accountId: redeemed.accountId,
-      cloudOrigin,
-      cloudOriginMode: explicitOrigin ? "pinned" : "discovered",
-      serviceOrigin: redeemedOrigin,
-      credential: redeemed.credential,
-      credentialExpiresAt: redeemed.credentialExpiresAt,
-      serviceSigningKey: redeemed.serviceSigningKey,
-      relayPublicKey: relayKeys.publicKey,
-      relayPrivateKey: relayKeys.privateKey,
-      pairedControlPlaneIds: current?.pairedControlPlaneIds ?? [],
-      boundAt: timestamp,
-    });
+    const retained = previous?.nodeHandle === redeemed.nodeHandle && previous.accountId === redeemed.accountId && previous.serviceOrigin === redeemedOrigin;
+    try {
+      this.options.identity.replaceCloudRelayBinding({
+        status: "active",
+        nodeHandle: redeemed.nodeHandle,
+        accountId: redeemed.accountId,
+        cloudOrigin,
+        cloudOriginMode: explicitOrigin ? "pinned" : "discovered",
+        serviceOrigin: redeemedOrigin,
+        credential: redeemed.credential,
+        credentialExpiresAt: redeemed.credentialExpiresAt,
+        serviceSigningKey: redeemed.serviceSigningKey,
+        relayPublicKey: relayKeys.publicKey,
+        relayPrivateKey: relayKeys.privateKey,
+        pairedControlPlaneIds: retained ? previous.pairedControlPlaneIds : [],
+        boundAt: timestamp,
+      });
+    } catch (error) {
+      await cloud.unbind(redeemed.credential).catch(() => undefined);
+      throw error;
+    }
+    if (previous) {
+      this.clearPoll();
+      this.control.stop();
+      this.closeAllChannels("binding-replaced");
+    }
     this.lastError = undefined;
     this.stopped = false;
     this.control.restart();
+    if (previous && !retained && previous.status === "active") {
+      await this.revokeRegistration(previous);
+    }
     return this.status();
   }
 
-  async unbind() {
-    const binding = this.binding();
-    if (!binding) return { unbound: false, cloudUnbind: "not-bound" as const };
+  private async revokeRegistration(binding: NodeAgentCloudRelayBinding) {
     let cloudUnbind: "confirmed" | "unavailable" = "unavailable";
     try {
       await (await this.boundCloudClient(binding)).unbind(binding.credential);
@@ -449,6 +502,17 @@ export class NodeAgentCloudRelayClient {
         code: (error as { code?: unknown })?.code,
       }, "node agent cloud relay unbind could not be confirmed with the cloud");
     }
+    return cloudUnbind;
+  }
+
+  unbind() {
+    return this.changeBinding(() => this.unbindAccount());
+  }
+
+  private async unbindAccount() {
+    const binding = this.binding();
+    if (!binding) return { unbound: false, cloudUnbind: "not-bound" as const };
+    const cloudUnbind = await this.revokeRegistration(binding);
     this.closeAllChannels("unbound");
     this.control.stop();
     this.clearPoll();
@@ -630,11 +694,11 @@ export class NodeAgentCloudRelayClient {
       await this.renewCredentialIfDue(binding);
       if (this.stopped) return;
       const current = this.binding();
-      if (!current || current.status !== "active") return;
+      if (!current || current.relayPublicKey !== binding.relayPublicKey || current.status !== "active") return;
       const refreshControlPlaneIds = [...this.refreshControlPlaneIds];
       const failedControlPlaneIds = [...this.failedControlPlaneIds];
       const allocations = await this.reconnectAllocations(current, refreshControlPlaneIds, failedControlPlaneIds);
-      if (this.stopped) return;
+      if (this.stopped || this.binding()?.relayPublicKey !== current.relayPublicKey) return;
       for (const controlPlaneId of failedControlPlaneIds) this.failedControlPlaneIds.delete(controlPlaneId);
       if (this.applyAllocations(current, allocations)) {
         this.lastError = undefined;
@@ -644,6 +708,7 @@ export class NodeAgentCloudRelayClient {
     } catch (error) {
       if (this.stopped) return;
       const failed = this.binding();
+      if (failed?.relayPublicKey !== binding.relayPublicKey) return;
       if (credentialRejected(error)) {
         this.markRebindRequired(error);
         return;
@@ -735,6 +800,7 @@ export class NodeAgentCloudRelayClient {
     const renewBefore = this.options.credentialRenewBeforeMs ?? DEFAULT_CREDENTIAL_RENEW_BEFORE_MS;
     if (Date.parse(binding.credentialExpiresAt) - this.now() > renewBefore) return;
     const renewed = await (await this.boundCloudClient(binding)).renew(binding.credential);
+    if (this.stopped || this.binding()?.relayPublicKey !== binding.relayPublicKey) return;
     this.options.identity.updateCloudRelayBinding((current) => ({
       ...current,
       credential: renewed.credential,

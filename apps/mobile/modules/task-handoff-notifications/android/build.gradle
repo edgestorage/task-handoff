@@ -1,0 +1,18 @@
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+group = 'expo.modules.taskhandoffnotifications'
+version = '0.0.1'
+
+android {
+  namespace 'expo.modules.taskhandoffnotifications'
+}
+
+dependencies {
+  implementation 'com.facebook.react:react-android'
+  implementation platform('com.google.firebase:firebase-bom:34.7.0')
+  implementation 'com.google.firebase:firebase-messaging'
+  implementation 'org.bouncycastle:bcprov-jdk18on:1.79'
+}

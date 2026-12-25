@@ -312,6 +312,36 @@ export const sessionTriggerPresence = sqliteTable("cp_session_trigger_presence",
   index("cp_session_trigger_presence_instance_idx").on(table.instanceId),
 ]);
 
+export const activityGrants = sqliteTable("cp_activity_grants", {
+  installationId: text("installation_id").primaryKey(), revision: integer("revision").notNull().unique(),
+  principal: text("principal").notNull(), authorityId: text("authority_id").notNull(), origin: text("origin").notNull(),
+  grantJson: text("grant_json").notNull(), targetJson: text("target_json").notNull(),
+});
+
+export const notificationGrants = sqliteTable("cp_notification_grants", {
+  installationId: text("installation_id").primaryKey(), revision: integer("revision").notNull().unique(),
+  principal: text("principal").notNull(), authorityId: text("authority_id").notNull(), origin: text("origin").notNull(),
+  grantJson: text("grant_json").notNull(), sequence: integer("sequence").notNull(), activatedAt: text("activated_at").notNull(),
+});
+
+export const notificationRevisions = sqliteTable("cp_notification_revisions", {
+  name: text("name").primaryKey(), revision: integer("revision").notNull(),
+});
+
+export const notificationOutbox = sqliteTable("cp_notification_outbox", {
+  grantRevision: integer("grant_revision").notNull().references(() => notificationGrants.revision, { onDelete: "cascade" }),
+  notificationId: text("notification_id").notNull(), nodeId: text("node_id").notNull(), instanceId: text("instance_id").notNull(),
+  revision: integer("revision").notNull(), dueAt: text("due_at").notNull(), expiresAt: text("expires_at").notNull(),
+  attempts: integer("attempts").notNull(),
+}, (table) => [primaryKey({ columns: [table.grantRevision, table.notificationId] }), index("cp_notification_due").on(table.dueAt)]);
+
+export const notificationReads = sqliteTable("cp_notification_reads", {
+  userId: text("user_id").notNull(),
+  nodeId: text("node_id").notNull(),
+  instanceId: text("instance_id").notNull(),
+  notificationId: text("notification_id").notNull(),
+}, (table) => [primaryKey({ columns: [table.userId, table.nodeId, table.instanceId, table.notificationId] })]);
+
 export const triggerInstanceCatalogRevisions = sqliteTable("cp_trigger_instance_catalog_revisions", {
   instanceId: text("instance_id").primaryKey(),
   revision: integer("revision").notNull(),

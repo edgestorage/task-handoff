@@ -38,10 +38,12 @@ module.exports = () => {
     'expo-apple-authentication',
     './modules/task-handoff-browser/plugin/withTaskHandoffBrowser',
     './plugins/with-task-handoff-native-markdown',
+    ...(process.env.TASK_HANDOFF_MOBILE_PUSH === '1' ? ['./plugins/with-task-handoff-notifications'] : []),
     ...(taskStatusWidgetsEnabled ? [[
       'expo-widgets',
       {
         bundleIdentifier: `${variant.applicationId}.widgets`,
+        enablePushNotifications: process.env.TASK_HANDOFF_MOBILE_PUSH === '1',
         groupIdentifier: `group.${variant.applicationId}`,
         widgets: [{
           name: 'TaskStatusWidget',
@@ -79,6 +81,8 @@ module.exports = () => {
     android: {
       ...baseConfig.android,
       package: variant.applicationId,
+      ...(process.env.TASK_HANDOFF_MOBILE_PUSH === '1' && process.env.TASK_HANDOFF_GOOGLE_SERVICES_JSON
+        ? { googleServicesFile: process.env.TASK_HANDOFF_GOOGLE_SERVICES_JSON } : {}),
       usesCleartextTraffic: variantName === 'development',
     },
     extra: {

@@ -9,7 +9,7 @@ import {
   type ReactNode,
 } from 'react';
 import type { ControlPlaneClient } from '@task-handoff/control-plane-client';
-import type { ControlPlanePublicCapabilities } from '@task-handoff/protocol/control-plane-access';
+import { supportsControlPlaneLiveActivities, supportsControlPlaneNotificationPush, type ControlPlanePublicCapabilities } from '@task-handoff/protocol/control-plane-access';
 import { AiSessionTransientSubscriptionSchema, type AiSessionTransientSubscription } from '@task-handoff/protocol/events';
 import type { CloudClientTrustOutcome } from '@task-handoff/cloud-contracts/mobile';
 
@@ -18,6 +18,7 @@ import { subscribeToAppLifecycle } from '../platform/lifecycle';
 import { subscribeToNetworkState } from '../platform/network';
 import { MobileReconnectBackoff } from '../platform/reconnect';
 import { createMobileControlPlaneClient } from './client';
+import { verifyControlPlaneIdentity } from './direct-enrollment';
 import type { MobileControlPlaneProfile } from './profile';
 import { mobileProfileStore, mobileSecureStore } from './runtime';
 import {
@@ -454,10 +455,14 @@ export class MobileControlPlaneConnectionCoordinator {
         : undefined;
       if (!this.live(epoch, abortController)) return;
       const payload = identity?.data.payload;
-      if (payload?.controlPlaneId === this.profile.identity.controlPlaneId
-        && payload.publicKey.fingerprint === this.profile.identity.publicKeyFingerprint) {
-        this.currentCapabilities = payload.capabilities;
-      }
+      const pinned = payload && payload.publicKey.fingerprint === this.profile.identity.publicKeyFingerprint;
+      const matches = pinned && (this.profile.access.kind === 'direct'
+        ? payload.controlPlaneId === this.profile.identity.controlPlaneId
+        : await verifyControlPlaneIdentity(payload, identity.data.signature).then(() => true, () => false));
+      if (!this.live(epoch, abortController)) return;
+      this.currentCapabilities = matches ? payload.capabilities : { ...this.profile.capabilities, notificationPush: false, liveActivities: false };
+      diagnosticLog.info('runtime.identity.capabilities', { matched: !!matches,
+        notificationPush: supportsControlPlaneNotificationPush(this.currentCapabilities) });
       this.publish(this.deviceTrustValue?.state === 'pending'
         ? { phase: 'approved-connecting', deviceTrust: this.deviceTrustValue }
         : { phase: this.controlPlaneClosed
@@ -763,6 +768,8 @@ export type MobileControlPlaneRuntimeValue = {
   phase: MobileControlPlaneRuntimePhase;
   profile?: MobileControlPlaneProfile;
   retryDeviceTrust(): boolean;
+  notificationCapability?: boolean;
+  liveActivityCapability?: boolean;
   triggerCapability: boolean;
   storyCapability: boolean;
   transport?: MobileControlPlaneTransport;
@@ -849,6 +856,8 @@ export function MobileControlPlaneRuntimeProvider({
     phase: activePhase,
     profile: active?.profile,
     retryDeviceTrust: () => active?.coordinator.retryDeviceTrust() ?? false,
+    notificationCapability: supportsControlPlaneNotificationPush(active?.coordinator.currentCapabilities),
+    liveActivityCapability: supportsControlPlaneLiveActivities(active?.coordinator.currentCapabilities),
     triggerCapability: (active?.coordinator.currentCapabilities.triggers ?? active?.direct.transport.currentCapabilities?.triggers ?? active?.profile.capabilities.triggers) === true,
     storyCapability: (active?.coordinator.currentCapabilities.stories ?? active?.direct.transport.currentCapabilities?.stories ?? active?.profile.capabilities.stories) === true,
     transport: active?.direct.transport,

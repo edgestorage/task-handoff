@@ -123,7 +123,7 @@ const STORED_PROFILE_FIELDS = {
   access: ['kind', 'origin', 'secureSessionKey', 'serviceOrigin', 'bindingId', 'bindingRevision', 'accountSession', 'transport', 'resourceAccess'],
   'access.accountSession': ['id', 'secureCredentialKey'],
   'access.transport': ['request', 'stream', 'webSocket'],
-  capabilities: ['authentication', 'aiSessions', 'nodes', 'instanceBoard', 'triggers', 'stories'],
+  capabilities: ['authentication', 'aiSessions', 'nodes', 'instanceBoard', 'triggers', 'stories', 'notificationPush', 'liveActivities'],
 } as const;
 
 export function storedMobileControlPlaneProfileUnknownFields(input: unknown) {
@@ -156,7 +156,7 @@ export function sanitizeStoredMobileControlPlaneProfile(input: unknown) {
   const profile = pick(input, ['version', 'identity', 'access', 'capabilities', 'createdAt', 'updatedAt']);
   if (!profile || typeof profile !== 'object' || Array.isArray(profile)) return profile;
   const value = profile as Record<string, unknown>;
-  const capabilities = pick(value.capabilities, ['authentication', 'aiSessions', 'nodes', 'instanceBoard', 'triggers', 'stories']);
+  const capabilities = pick(value.capabilities, ['authentication', 'aiSessions', 'nodes', 'instanceBoard', 'triggers', 'stories', 'notificationPush', 'liveActivities']);
   const access = pick(value.access, ['kind', 'origin', 'secureSessionKey', 'serviceOrigin', 'bindingId', 'bindingRevision', 'accountSession', 'transport', 'resourceAccess']);
   const accessRecord = access && typeof access === 'object' && !Array.isArray(access) ? access as Record<string, unknown> : undefined;
   const sanitizedAccess = accessRecord

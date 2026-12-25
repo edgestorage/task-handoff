@@ -9,7 +9,6 @@
           :class="{
             'action-inbox-trigger-empty': !items.length,
             'action-inbox-trigger-compact': compact,
-            'action-inbox-trigger-titlebar': titlebar,
             active: expanded,
           }"
           :aria-label="triggerLabel"
@@ -46,12 +45,10 @@ const props = withDefaults(defineProps<{
   items: ActionInboxItem[];
   expanded?: boolean;
   compact?: boolean;
-  titlebar?: boolean;
   preview: (item: ActionInboxItem) => string;
 }>(), {
   expanded: false,
   compact: false,
-  titlebar: false,
 });
 const emit = defineEmits<{ toggle: [] }>();
 const { t } = useI18n();
@@ -114,10 +111,6 @@ const triggerLabel = computed(() => {
   height: 28px;
   flex: 0 0 28px;
   border-radius: 7px;
-}
-
-.action-inbox-trigger.inline-flex.action-inbox-trigger-titlebar:last-child {
-  margin-right: 12px;
 }
 
 .action-inbox-trigger-count {

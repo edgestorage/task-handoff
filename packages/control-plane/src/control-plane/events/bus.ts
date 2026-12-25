@@ -3,6 +3,8 @@ import { AiSessionEventTopic, AiSessionEventType, AiSessionMessageDeltaEventSche
 import { AiSessionConsumerHierarchyCapabilitiesSchema, type AiSessionConsumerHierarchyCapabilities } from "@task-handoff/protocol/ai-session-provider-capabilities";
 import type { ControlPlanePermissionId } from "@task-handoff/protocol/control-plane-access";
 import { OPERATION_APPROVAL_PERMISSION } from "@task-handoff/protocol/operation-approvals";
+import { NotificationChangedEvent, NotificationPolicyChangedEvent } from "@task-handoff/protocol/node-notifications";
+import { NotificationReadChangedEvent } from "@task-handoff/protocol/notification-center";
 
 export type ControlPlaneEvent<T = unknown> = {
   v: 1;
@@ -62,7 +64,7 @@ function eventId() {
 
 export class ControlPlaneEventBus {
   private readonly clients = new Set<EventSocket>();
-  private readonly listeners = new Map<(event: EventEnvelope, projection?: AiSessionConsumerProjectionContext) => void, { audienceUserId?: string; authorizationRevision?: number }>();
+  private readonly listeners = new Map<(event: EventEnvelope, projection?: AiSessionConsumerProjectionContext) => void, { audienceUserId?: string; principalUserId?: string; authorizationRevision?: number }>();
   private readonly transientDemandListeners = new Set<(demand: ControlPlaneAiSessionTransientDemand) => void>();
   private readonly resourceMetricDemandListeners = new Set<(demand: ControlPlaneResourceMetricDemand) => void>();
   private readonly externalTransientDemands = new Map<symbol, AiSessionTransientSubscription | undefined>();
@@ -124,7 +126,8 @@ export class ControlPlaneEventBus {
     });
   }
 
-  publish<T>(type: string, payload: T, options: { scope?: EventScope; topic?: string; sourceEvent?: Pick<EventEnvelope, "id" | "createdAt" | "replay" | "messagePosition">; audienceUserId?: string; aiSessionProjection?: AiSessionConsumerProjectionContext } = {}): ControlPlaneEvent<T> {
+  publish<T>(type: string, payload: T, options: { scope?: EventScope; topic?: string; sourceEvent?: Pick<EventEnvelope, "id" | "createdAt" | "replay" | "messagePosition">; audienceUserId?: string; principalUserId?: string; aiSessionProjection?: AiSessionConsumerProjectionContext } = {}): ControlPlaneEvent<T> {
+    if (type === NotificationReadChangedEvent && !options.principalUserId) throw new Error("Personal notification event requires a principal.");
     const event = this.createEvent(type, payload, options);
     if (NODE_DERIVED_EVENT_TOPICS.has(event.topic) && !event.scope?.nodeId && !event.scope?.instanceId) {
       this.droppedUnscopedNodeEvents += 1;
@@ -136,6 +139,7 @@ export class ControlPlaneEventBus {
     let compactFrame: { encoded: string; bytes: number } | undefined;
     for (const [listener, audience] of this.listeners) {
       if (options.audienceUserId && audience.audienceUserId !== options.audienceUserId) continue;
+      if (options.principalUserId && audience.principalUserId !== options.principalUserId) continue;
       try {
         listener(event, options.aiSessionProjection);
       } catch {
@@ -143,6 +147,7 @@ export class ControlPlaneEventBus {
       }
     }
     for (const client of this.clients) {
+      if (options.principalUserId && client.authorization?.userId !== options.principalUserId) continue;
       const audienceMatches = !options.audienceUserId
         || client.authorization?.userId === options.audienceUserId
         || client.authorization?.ownerUserId === options.audienceUserId;
@@ -197,7 +202,7 @@ export class ControlPlaneEventBus {
    * while still receiving normal broadcast events. Without it a listener sees
    * the same public stream as before and never receives personal approvals.
    */
-  on(listener: (event: EventEnvelope, projection?: AiSessionConsumerProjectionContext) => void, options: { audienceUserId?: string; authorizationRevision?: number } = {}) {
+  on(listener: (event: EventEnvelope, projection?: AiSessionConsumerProjectionContext) => void, options: { audienceUserId?: string; principalUserId?: string; authorizationRevision?: number } = {}) {
     this.listeners.set(listener, options);
     return () => {
       this.listeners.delete(listener);
@@ -433,6 +438,9 @@ const NODE_DERIVED_EVENT_TOPICS = new Set([
 
 function authorizedEvent(client: EventSocket, event: EventEnvelope) {
   const authorization = client.authorization;
+  if ((event.type === NotificationChangedEvent || event.type === NotificationReadChangedEvent)
+    && (!event.scope?.instanceId || !authorization?.permissionIds.includes("ai-sessions:read"))) return false;
+  if (event.type === NotificationPolicyChangedEvent && (!event.scope?.nodeId || !authorization?.permissionIds.includes("secrets:manage"))) return false;
   if (event.type === "thctl.instance-connections.changed"
     && (!event.scope?.instanceId || !authorization?.permissionIds.includes("instances:interactive"))) return false;
   if (event.type === "operation-approval.changed") {
@@ -441,7 +449,7 @@ function authorizedEvent(client: EventSocket, event: EventEnvelope) {
   if (event.type === "cloud-node-relay.changed") {
     return authorization?.permissionIds.includes("settings:manage") === true;
   }
-  if (event.type === "device-trust.changed" || event.type === "node.control-plane-trust.changed") {
+  if (event.type === "device-trust.changed" || event.type === "node.control-plane-trust.changed" || event.type === "node.cloud-relay.bound") {
     return authorization?.permissionIds.includes("settings:manage") === true;
   }
   if (event.type === "desktop-turn.updated") return authorization?.permissionIds.includes("settings:manage") === true;

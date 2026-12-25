@@ -334,6 +334,7 @@
             </ScrollArea>
           </DropdownMenuContent>
         </DropdownMenu>
+        <NotificationCenter v-if="notificationAccess" v-bind="notificationProps" @open="openNotification" @retry="recoverNotifications" />
         <Transition name="action-inbox-slot">
           <div v-if="actionInboxVisible && actionInboxCollapsed" class="action-inbox-slot">
             <span class="story-resource-toggle-divider" aria-hidden="true" />
@@ -616,9 +617,9 @@
             </Tooltip>
           </TooltipProvider>
         </template>
+        <NotificationCenter v-if="notificationAccess" v-bind="notificationProps" @open="openNotification" @retry="recoverNotifications" />
         <ActionInboxTrigger
           v-if="actionInboxVisible"
-          titlebar
           :items="actionInboxItems"
           :expanded="!actionInboxCollapsed"
           :preview="actionInboxPreview"
@@ -1329,6 +1330,9 @@ import AiSessionPanel from "./instance-detail/AiSessionPanel.vue";
 import ActionInbox from "./action-inbox/ActionInbox.vue";
 import type { Item as ActionInboxItem } from "./action-inbox/ActionInbox.vue";
 import ActionInboxTrigger from "./action-inbox/ActionInboxTrigger.vue";
+import NotificationCenter from "./notifications/NotificationCenter.vue";
+import { useNotificationCenter, type CenterItem } from "./notifications/useNotificationCenter";
+import { nodeAgentCapabilitiesFromPublicNode, supportsNodeNotifications } from "@task-handoff/protocol/node-agent-capabilities";
 import { aiSessionApprovalItems, type AiSessionApprovalDecision } from "./action-inbox/aiSessionApprovals";
 import { mergeActionInboxItems } from "./action-inbox/items";
 import { applyStoryDecisionUpdate, isStoryDecisionResumePending, storyDecisionItemsOutsideSessionDisplay, type StoryDecisionList } from "./action-inbox/storyDecisionItems";
@@ -2807,7 +2811,35 @@ async function recoverThMiniAppDebugRequests() {
   await thMiniAppDebugRequests.recover();
 }
 
+const notificationCenter = useNotificationCenter(sharedControlPlaneClient.aiSessions);
+const notificationNodes = computed(() => (nodes.data.value ?? []).filter((node) =>
+  supportsNodeNotifications(nodeAgentCapabilitiesFromPublicNode(node.capabilities))));
+const notificationAccess = computed(() => {
+  const access = currentAccess.data.value;
+  if (!authSession.data.value?.authenticated || !access?.permissionIds.includes("ai-sessions:read")) return "";
+  if (access.permissionIds.includes("nodes:read") && !notificationNodes.value.length) return "";
+  return currentAccessEpoch(access);
+});
+const notificationProps = computed(() => ({
+  center: notificationCenter,
+  nodes: notificationNodes.value,
+  manage: notificationNodes.value.length > 0 && currentAccess.data.value?.permissionIds.includes("secrets:manage") === true,
+  sources: boardInstancesWithAiSessions.value.map((instance) => ({
+    id: instance.id, name: instanceDisplayName(instance),
+  })),
+}));
+function recoverNotifications() {
+  if (notificationAccess.value) void notificationCenter.recover(sessionQueryInstanceId.value || undefined);
+  else notificationCenter.reset();
+}
+function openNotification(item: CenterItem) {
+  void selectAiSessionTarget(item.instanceId, item.sessionId, item.nodeId);
+}
+watch([notificationAccess, sessionQueryInstanceId], recoverNotifications, { immediate: true, flush: "sync" });
+onBeforeUnmount(notificationCenter.reset);
+
 useControlPlaneEvents({
+  notifications: notificationCenter,
   instanceId: sessionQueryInstanceId,
   resourceMetricInstanceIds: resourceMetricEventInstanceIds,
   enabled: sessionEventsEnabled,
@@ -2850,6 +2882,8 @@ useControlPlaneEvents({
   thMiniAppWidgets,
   thMiniAppDebug: { applyEvent: handleThMiniAppDebugRequest, recoverOpen: recoverThMiniAppDebugRequests },
   onAuthoritativeState(authoritative, authorizationLost) {
+    if (authorizationLost) notificationCenter.reset();
+    else if (authoritative) recoverNotifications();
     if (authoritative) {
       updateCenter.recover();
       nodeUpdateSignal.value = {};
@@ -4324,27 +4358,57 @@ async function selectInstance(id: string) {
   });
 }
 
-async function selectAiSessionTarget(instanceId: string, sessionId: string) {
-  if (storyMode.value) {
-    const selection = storySessionSelectionForAiSession(instanceId, sessionId, boardInstancesWithAiSessions.value);
-    if (selection) {
-      if (!nodeIsVisible(nodeFilter.value, selection.ownerNodeId)) {
-        nodeFilter.value = toggleNodeVisibility(nodeFilter.value, selection.ownerNodeId, true, nodeFilterOptions.value.map((node) => node.id));
-      }
-      storySelection.value = selection;
+let sessionTargetRequest = 0;
+async function selectAiSessionTarget(instanceId: string, sessionId: string, sourceNodeId?: string) {
+  const request = ++sessionTargetRequest;
+  const view = workbenchView.value;
+  const access = notificationAccess.value;
+  const current = () => request === sessionTargetRequest && view === workbenchView.value
+    && (!sourceNodeId || (access && access === notificationAccess.value));
+  if (sourceNodeId && (board.isLoading.value || controlPlaneAiSessions.isLoading.value)) {
+    await Promise.all([
+      board.isLoading.value && board.refetch({ cancelRefetch: false }),
+      controlPlaneAiSessions.isLoading.value && controlPlaneAiSessions.refetch({ cancelRefetch: false }),
+    ]);
+    if (!current()) return;
+  }
+  const findSource = () => boardInstancesWithAiSessions.value.find((instance) =>
+    instance.id === instanceId && (!sourceNodeId || instance.nodeId === sourceNodeId));
+  const hasSession = () => findSource()?.aiSessions.sessions.some((session) => session.id === sessionId);
+  if (sourceNodeId) {
+    if (!current() || !hasSession()) {
+      showToast(t("sessions.composer.aiSessionUnavailable"), errorToast);
       return;
+    }
+    settingsMode.value = false;
+  }
+  if (storyMode.value) {
+    const target = storySessionSelectionForAiSession(instanceId, sessionId, boardInstancesWithAiSessions.value);
+    if (target) {
+      if (storyCatalog.nodeLoadState(target.ownerNodeId) === "loading") await storyCatalog.refetch(target.ownerNodeId);
+      if (!current()) return;
+      if (!nodeIsVisible(nodeFilter.value, target.ownerNodeId)) {
+        nodeFilter.value = toggleNodeVisibility(nodeFilter.value, target.ownerNodeId, true, nodeFilterOptions.value.map((node) => node.id));
+      }
+      await nextTick();
+      if (!current()) return;
+      const source = findSource();
+      const selection = source && storySessionSelectionForAiSession(instanceId, sessionId, [source]);
+      if (selection && searchStoryView.value?.focusStorySession(selection)) {
+        storySelection.value = selection;
+        storyResourceSidebar.showStory();
+        closeStoryResourceOverlay();
+        return;
+      }
     }
   }
   if (storyMode.value || activeInstanceId.value !== instanceId) {
-    const target = boardInstancesWithAiSessions.value
-      .find((instance) => instance.id === instanceId)
-      ?.aiSessions.sessions.some((session) => session.id === sessionId);
-    if (!target) {
+    if (!hasSession()) {
       showToast(t("sessions.composer.aiSessionUnavailable"), errorToast);
       return;
     }
     const switched = await openInstanceViewFor(instanceId);
-    if (!switched) return;
+    if (!switched || request !== sessionTargetRequest) return;
     closeFloatingLayers();
   }
   selectAiSession(instanceId, sessionId);

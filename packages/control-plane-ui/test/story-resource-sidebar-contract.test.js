@@ -44,7 +44,7 @@ test("resource toggle follows account controls and is separated as its own tool"
   assert.match(workbench, /<TooltipTrigger as-child>[\s\S]*class="story-resource-toggle-trigger"[\s\S]*class="control-plane-icon-button story-resource-toggle"/);
   assert.match(workbenchStyles, /\.story-resource-toggle-trigger\s*\{[\s\S]*display:\s*inline-flex;[\s\S]*width:\s*30px;[\s\S]*height:\s*30px;[\s\S]*align-items:\s*center;[\s\S]*justify-content:\s*center;[\s\S]*line-height:\s*0;/);
   assert.match(workbenchStyles, /\.story-resource-toggle-trigger svg\s*\{[\s\S]*display:\s*block;/);
-  assert.match(workbenchStyles, /\.standalone-instance-detail \.simple-window-titlebar-actions > \.story-resource-toggle-trigger:last-child\s*\{\s*margin-right:\s*12px;/);
+  assert.doesNotMatch(workbenchStyles, /\.story-resource-toggle-trigger:last-child/);
   assert.match(workbenchStyles, /\.simple-window-titlebar-actions \.control-plane-icon-button\.inline-flex\s*\{[\s\S]*width:\s*30px;[\s\S]*height:\s*30px;/);
   assert.match(workbenchStyles, /\.control-plane-actions \.control-plane-icon-button\.inline-flex[\s\S]*?\{[\s\S]*?width:\s*30px;[\s\S]*?border-radius:\s*6px;/);
   const standardTopbar = workbench.slice(0, workbench.indexOf("<SimpleWindowTitlebar"));

@@ -7,6 +7,38 @@ import { parseTaskStatusSettings } from '../src/task-status/settings';
 const t = (key: Parameters<typeof translate>[1], params?: Parameters<typeof translate>[2]) => translate('en-US', key, params);
 
 describe('task status projection', () => {
+  test('shows the last changed AI stream, then the newest unread reply until all are read', () => {
+    const first = '2026-08-08T00:00:00.000Z';
+    const second = '2026-08-08T00:01:00.000Z';
+    const third = '2026-08-08T00:02:00.000Z';
+    const base = { agent: 'codex', phase: 'unknown', startedAt: first, status: 'idle', unread: true };
+    const snapshot = ControlPlaneAiSessionsSchema.parse({ updatedAt: third, instances: [{
+      instanceId: 'one', streamId: 'stream', revision: 1,
+      aiSessions: { runningCount: 2, waitingCount: 0, staleCount: 0, updatedAt: third, sessions: [
+        { ...base, id: 'old', updatedAt: first, lastMessage: 'Older reply' },
+        { ...base, id: 'new', updatedAt: second, lastMessage: 'Newest unread' },
+        { ...base, id: 'read', updatedAt: third, lastMessage: 'Already read', unread: false },
+        { ...base, id: 'a', updatedAt: third, unread: false, status: 'running', activeTurnId: 'turn' },
+        { ...base, id: 'b', updatedAt: first, unread: false, status: 'running', activeTurnId: 'turn' },
+      ] },
+    }] });
+    const live = { instanceId: 'one', turnId: 'turn', itemId: 'item', status: 'streaming' as const };
+    const project = () => projectTaskStatus(snapshot, new Map(), t, [
+      { ...live, sessionId: 'a', updatedAt: first, receivedText: 'Earlier' },
+      { ...live, sessionId: 'b', updatedAt: second, receivedText: 'Latest stream' },
+      { ...live, sessionId: 'a', turnId: 'previous', updatedAt: third, receivedText: 'Stale' },
+    ]);
+    expect(project().props).toMatchObject({ activeCount: 2, unreadCount: 2, message: 'Latest stream' });
+    const sessions = snapshot.instances[0].aiSessions.sessions;
+    sessions.splice(3);
+    expect(project()).toMatchObject({ shouldShowLiveActivity: true, props: { unreadCount: 2, message: 'Newest unread' } });
+    expect(projectSessionTaskStatus(sessions[1], 'Mac', t)).toMatchObject({ shouldShowLiveActivity: true, props: { unreadCount: 1 } });
+    sessions[1].unread = false;
+    expect(project().props).toMatchObject({ unreadCount: 1, message: 'Older reply' });
+    sessions[0].unread = false;
+    expect(project().shouldShowLiveActivity).toBe(false);
+  });
+
   test('prioritizes an approval and derives all counts from the authoritative snapshot', () => {
     const snapshot = ControlPlaneAiSessionsSchema.parse({
       updatedAt: '2026-08-08T00:10:00.000Z',

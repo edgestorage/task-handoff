@@ -43,6 +43,7 @@ test("OpenCode Story plugin does not expose session identity as a model argument
   assert.deepEqual(Object.keys(hooks.tool), [
     ...STORY_AGENT_TOOL_NAMES,
     ...TH_MINI_APP_AGENT_TOOL_NAMES,
+    "send_notification",
     ...AGENT_INVOCATION_TOOL_NAMES,
     ...BROWSER_AGENT_TOOL_NAMES,
     ...SESSION_TRIGGER_AGENT_TOOL_NAMES,

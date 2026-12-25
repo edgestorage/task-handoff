@@ -16,6 +16,7 @@ import {
   NodeAgentInstanceLifecycleResultSchema,
   NodeAgentPairingInviteResponseSchema,
   NodeAgentCloudRelayBindRequestSchema,
+  NodeAgentCloudRelayReplaceRequestSchema,
   NodeAgentCloudRelayStatusSchema,
   NodeAgentControlPlaneConnectionCreateResultSchema,
   NodeAgentControlPlanePairingSchema,
@@ -33,6 +34,7 @@ import {
   UpdateJobSchema,
   supportsNodeModelRelayImagePruning,
   supportsNodeModelRelay,
+  supportsNodeNotifications,
   supportsNodeModelRelayUnknownModelPolicy,
   nodeAgentCapabilitiesFromPublicNode,
   safeParseStoredControlledInstance,
@@ -48,7 +50,12 @@ import {
   type ApplyUpdateRequest,
   type UpdateNodeAgentModelRelay,
 } from "@task-handoff/protocol/control-plane";
-import type { AiSessionsSnapshot } from "@task-handoff/protocol/ai-sessions";
+import { AI_SESSION_SENDER_CONTROL_PLANE_HEADER, type AiSessionsSnapshot } from "@task-handoff/protocol/ai-sessions";
+import {
+  NotificationPolicySchema, NotificationPolicyMutationSchema,
+  NodeNotificationPageSchema, type NodeNotificationQuery,
+  type NotificationPolicyMutation,
+} from "@task-handoff/protocol/node-notifications";
 import { NodeAgentReleaseObservationSchema } from "@task-handoff/protocol/node-agent-updates";
 import { ControlPlaneNodeAgentClient, nodeAgentScopedError, type NodeAgentScopedError } from "./client.ts";
 import type {
@@ -278,6 +285,40 @@ export class ControlPlaneNodeAgentGateway {
     });
   }
 
+  private requireNotificationCapability(node: Node) {
+    if (supportsNodeNotifications(nodeAgentCapabilitiesFromPublicNode(node.capabilities))) return;
+    throw Object.assign(new Error("This node does not support notifications."), {
+      statusCode: 409, code: "NODE_NOTIFICATIONS_UNSUPPORTED",
+    });
+  }
+
+  async notificationPage(node: Node, instanceId: string, input: NodeNotificationQuery) {
+    this.requireNotificationCapability(node);
+    const query = new URLSearchParams({ limit: String(input.limit) });
+    if (input.after !== undefined) query.set("after", String(input.after));
+    if (input.before !== undefined) query.set("before", String(input.before));
+    const page = await this.client.requestSchema(node, `/instances/${encodeURIComponent(instanceId)}/notifications?${query}`, NodeNotificationPageSchema);
+    const expected = input.after === undefined ? Math.min(page.revision, (input.before ?? Number.MAX_SAFE_INTEGER) - 1) : input.after + 1;
+    if (page.items.length > input.limit || page.items.some((item, index) => item.instanceId !== instanceId
+      || item.revision > page.revision || item.revision !== expected + (input.after === undefined ? -index : index))) {
+      throw Object.assign(new Error("Invalid notification page scope or revision."), { statusCode: 502, code: "INVALID_NOTIFICATION_PAGE" });
+    }
+    return page;
+  }
+
+  getNotificationPolicy(node: Node) {
+    this.requireNotificationCapability(node);
+    return this.client.requestSchema(node, "/settings/notifications", NotificationPolicySchema);
+  }
+
+  updateNotificationPolicy(node: Node, input: NotificationPolicyMutation) {
+    this.requireNotificationCapability(node);
+    return this.client.requestSchema(node, "/settings/notifications", NotificationPolicySchema, {
+      method: "PATCH", headers: { "content-type": "application/json" },
+      body: JSON.stringify(NotificationPolicyMutationSchema.parse(input)),
+    });
+  }
+
   getModelRelay(node: Node) {
     this.requireModelRelayCapability(node);
     return this.client.requestSchema(node, "/settings/model-relay", NodeAgentModelRelaySchema);
@@ -380,16 +421,17 @@ export class ControlPlaneNodeAgentGateway {
    * node redeems it cloud-side; this Control Plane stays a courier.
    */
   bindNodeCloudRelay(node: Node, input: unknown) {
-    const parsed = NodeAgentCloudRelayBindRequestSchema.parse(input);
-    return this.client.requestSchema(node, "/cloud-relay/bind", NodeAgentCloudRelayStatusSchema, {
+    const replace = typeof input === "object" && input !== null && "expectedNodeHandle" in input;
+    const parsed = (replace ? NodeAgentCloudRelayReplaceRequestSchema : NodeAgentCloudRelayBindRequestSchema).parse(input);
+    return this.client.requestSchema(node, replace ? "/cloud-relay/replace" : "/cloud-relay/bind", NodeAgentCloudRelayStatusSchema, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify(parsed),
     });
   }
 
-  cloudRelayStatus(node: Node) {
-    return this.client.requestSchema(node, "/cloud-relay", NodeAgentCloudRelayStatusSchema);
+  cloudRelayStatus(node: Node, includeAccount = false) {
+    return this.client.requestSchema(node, includeAccount ? "/cloud-relay?includeAccount=true" : "/cloud-relay", NodeAgentCloudRelayStatusSchema);
   }
 
   createControlPlaneConnection(node: Node, input: unknown) {

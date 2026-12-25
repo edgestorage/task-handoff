@@ -21,7 +21,8 @@ import type { FastifyReply, FastifyRequest } from "fastify";
 import type { FastifyServerOptions } from "fastify";
 import { z } from "zod";
 import { TtyStreamSnapshotMessageSchema } from "@task-handoff/protocol/app-sessions";
-import { RelayTtySnapshotEnvelopeSchema, UpdateControlPlaneAvailableRolesSchema } from "@task-handoff/cloud-contracts";
+import { maskNodeRelayEmail, RelayTtySnapshotEnvelopeSchema, UpdateControlPlaneAvailableRolesSchema } from "@task-handoff/cloud-contracts";
+import { supportsNodeCloudRelayReplacement } from "@task-handoff/protocol/control-plane";
 import type { CloudDeviceTrustRoleOption } from "@task-handoff/protocol/device-trust";
 import { CONTROL_PLANE_PROTOCOL_VERSION, ControlPlaneHealthResponseSchema, ControlPlaneSecurityWarningCode, GitProvisioningTerminalEventType, ImagePullTerminalEventType, NodeStateProjectionEventSchema, UpdateControlPlaneSettingsSchema, type BuildInfo, type ControlPlaneSecurityWarning, type Node } from "@task-handoff/protocol/control-plane";
 import { createId } from "@task-handoff/runtime-shared/persistence/store";
@@ -53,6 +54,9 @@ import { checkNodeAndNotify, publishNodeChecked } from "../nodes/check.ts";
 import { ControlPlaneUpdateCenter } from "../updates/center.ts";
 import { registerUpdateCenterRoutes } from "./update-center-routes.ts";
 import { scopeAllows } from "../auth/authorization.ts";
+import { NotificationChangedEvent, NotificationPolicyChangedEvent } from "@task-handoff/protocol/node-notifications";
+import { NotificationReadChangedEvent } from "@task-handoff/protocol/notification-center";
+import { NotificationDelivery } from "../notifications/delivery.ts";
 import { controlPlaneStorePaths } from "../persistence/paths.ts";
 import { createControlPlaneDatabase } from "../persistence/database/index.ts";
 import { importLegacyP0Json } from "../persistence/database/legacy-p0-import.ts";
@@ -98,6 +102,7 @@ import { CloudConnectivityBackgroundRuntime } from "../cloud-connectivity/coordi
 import { assertCloudOwnerChangeAllowed } from "../cloud-connectivity/owner-binding.ts";
 import { relayTraceFromEnvironment } from "../cloud-connectivity/relay-trace.ts";
 import { nodeRelayTraceFromEnvironment } from "../cloud-connectivity/node-relay-trace.ts";
+import { nodePublicationAction } from "../cloud-connectivity/node-publication.ts";
 import { CloudAccountSessionService } from "../cloud-connectivity/account-session.ts";
 import { CloudRelayNodeAgentTransport } from "../nodes/cloud-relay-transport.ts";
 import { nodeRelayInstallCommand } from "../cloud-connectivity/node-install-command.ts";
@@ -609,6 +614,11 @@ export async function createControlPlaneApp(options: CreateControlPlaneAppOption
       });
     },
   });
+  let delivery: NotificationDelivery | undefined;
+  const notificationFailure = () => app.log.warn("notification delivery reconciliation failed");
+  const reconcileNotificationDevices = () => {
+    void delivery?.devices.reconcile().catch(notificationFailure);
+  };
   const stopTriggerPresenceEvents = events.on((event) => {
     if (event.type !== "trigger.session.changed" && event.type !== "trigger.updated" && event.type !== "instance.deleted") return;
     void service.applyTriggerEvent(event).catch((error) => {
@@ -629,6 +639,7 @@ export async function createControlPlaneApp(options: CreateControlPlaneAppOption
       connectedUpdateGenerations.set(observation.nodeId, observation.generation);
       updateCenter?.refreshNode(observation.nodeId, true);
       reconcileBrowserPolicy?.(observation.nodeId);
+      void delivery?.recover(observation.nodeId).catch(notificationFailure);
       void service.refreshTriggerPresenceForNode(observation.nodeId).catch((error) => {
         app.log.warn({ nodeId: observation.nodeId, error }, "control plane trigger presence refresh failed");
       });
@@ -650,6 +661,7 @@ export async function createControlPlaneApp(options: CreateControlPlaneAppOption
     onUserAuthorizationChanged: (change) => {
       events.invalidateUserAuthorization(change.userId, change.authorizationRevision);
       authorizationConnections.invalidate(change.userId, change.authorizationRevision);
+      reconcileNotificationDevices();
       void thctlInstanceConnectionChannel?.revalidateUser(change.userId).catch((error) => {
         app.log.warn({ error, userId: change.userId }, "managed thctl approval revalidation failed");
       });
@@ -677,9 +689,11 @@ export async function createControlPlaneApp(options: CreateControlPlaneAppOption
     {
       autoApproveRequests: cloudDeviceTrustAutoApprove,
       closePinSessions: async (pin, reason) => {
+        reconcileNotificationDevices();
         await Promise.all([trustedDeviceSessions.closePin(pin.id, pin.authorizationRevision, reason), desktopAccess?.invalidate(p => p.actor.type === "cloud-account" && p.actor.deviceTrustPinId === pin.id)]);
       },
       closeAllSessions: async (reason) => {
+        reconcileNotificationDevices();
         await Promise.all([trustedDeviceSessions.closeAll(reason), desktopAccess?.invalidate(p => p.actor.type === "cloud-account")]);
       },
       onChanged: ({ bindingId, revision }) => {
@@ -816,15 +830,16 @@ export async function createControlPlaneApp(options: CreateControlPlaneAppOption
       const stopEvents = events.on((event, projection) => {
         if (!acceptsResourceMetricInstance(metricScope, event)) return;
         if (!cloudEventAllowed(actor, event)) return;
-        if (event.topic === "update-center") {
+        if (event.topic === "update-center" || event.type === NotificationChangedEvent || event.type === NotificationReadChangedEvent || event.type === NotificationPolicyChangedEvent) {
           const { nodeId, instanceId } = event.scope || {};
           if (!nodeId || !scopeAllows(actor, instanceId ? { kind: "instance-derived", instanceId, nodeId } : { kind: "node", nodeId })) return;
         }
         if ((selected.has("*") || selected.has(event.topic) || selected.has(event.type)) && aiSessionTransientSubscriptionAccepts(aiSessionTransient, event)) listener(projectAuthorityEvent(event, aiSessionHierarchy, projection));
-      }, actor.ownerUserId ? {
+      }, {
+        principalUserId: `cloud-account:${actor.accountId}`,
         audienceUserId: actor.ownerUserId,
         authorizationRevision: actor.ownerAuthorizationRevision,
-      } : {});
+      });
       // Install delivery before publishing upstream demand so a synchronous
       // source replay cannot overtake this relay consumer.
       const stopTransientDemand = aiSessionTransient
@@ -960,6 +975,7 @@ export async function createControlPlaneApp(options: CreateControlPlaneAppOption
   const storySessionIndex = new StorySessionIndex();
   aiSessionAggregator.onSnapshot((update) => {
     storySessionIndex.replaceInstance(update.instanceId, update.aiSessions);
+    delivery?.devices.activities?.schedule();
   });
   const appSessionAggregator = new ControlPlaneAppSessionAggregator({
     bootstrap: () => service.bootstrapAppSessionsFromInstances(),
@@ -1109,6 +1125,30 @@ export async function createControlPlaneApp(options: CreateControlPlaneAppOption
   const cloudOriginConflict = cloudConnectivity.snapshot().originConflict;
   if (cloudOriginConflict) app.log.warn({ code: "CLOUD_SERVICE_ORIGIN_CHANGED", bindingServiceOrigin: cloudConnectivity.snapshot().serviceOrigin, ...cloudOriginConflict }, "Cloud connections paused: binding authority differs from configured origin.");
   cloudAccountSession.init();
+  delivery = new NotificationDelivery({ database, events, origin: cloudServiceOrigin, signer: identity.notificationSigner(),
+    inbox: service, warn: notificationFailure,
+    async allows({ principal, authorityId }, source) {
+      if (source && !service.nodes.get(source.nodeId)) return false;
+      if (principal.startsWith("cloud-account:")) {
+        const pin = await database.cloudDeviceTrust.getPin(authorityId);
+        const binding = cloudConnectivity.snapshot();
+        if (binding.status !== "active" || binding.originConflict || pin?.status !== "active" || pin.bindingId !== binding.bindingId
+          || `cloud-account:${pin.accountId}` !== principal) return false;
+        const role = await auth.users.roleAuthorization(pin.roleId).catch(() => undefined);
+        return role?.permissionIds.includes("ai-sessions:read") === true;
+      }
+      const session = await database.sessions.get(authorityId);
+      if (session?.clientType !== "mobile" || session.userId !== principal || Date.parse(session.expiresAt) <= Date.now()) return false;
+      const access = await auth.users.authorization(principal).catch(() => undefined);
+      return !!access && session.authorizationRevision === access.authorizationRevision && access.permissionIds.includes("ai-sessions:read")
+        && (!source || instanceScopeAllows(access.nodeScope, access.instanceScope, source.instanceId, source.nodeId));
+    },
+  });
+  service.notificationDevices = delivery.devices;
+  app.addHook("onReady", async () => {
+    reconcileNotificationDevices();
+    void delivery?.recover().catch(notificationFailure);
+  });
   if (cloudConnectivityEnabled) cloudConnectivityRuntime.start();
   let pairingRecoveryInFlight: Promise<void> | undefined;
   let pairingRecoveryTimer: ReturnType<typeof setInterval> | undefined;
@@ -1161,6 +1201,7 @@ export async function createControlPlaneApp(options: CreateControlPlaneAppOption
   await app.register(cookie);
   await app.register(websocket, { options: TASK_HANDOFF_WEBSOCKET_SERVER_OPTIONS });
   app.addHook("onClose", async () => {
+    await delivery?.close();
     updateCenter?.close();
     await cloudConnectivityRuntime.stop();
     if (pairingRecoveryTimer) clearInterval(pairingRecoveryTimer);
@@ -1628,6 +1669,22 @@ export async function createControlPlaneApp(options: CreateControlPlaneAppOption
     return { data: await cloudConnectivityRuntime.cancelNodeBindingToken(tokenId) };
   });
 
+  const canReplaceNodeBinding = (node: ReturnType<typeof service.requireNode>) => node.connectionPath.kind === "direct"
+    && supportsNodeCloudRelayReplacement((node.capabilities.agent as { capabilities?: unknown } | undefined)?.capabilities);
+
+  app.get("/api/nodes/:id/cloud-relay-binding", async (request) => {
+    const actor = await requireCloudConnectivityAdmin(request);
+    const nodeId = String((request.params as { id?: unknown }).id ?? "");
+    assertCan(actor, "manage-node-auth", { type: "node", nodeId });
+    const node = service.requireNode(nodeId);
+    const status = await service.getNodeCloudRelayStatus(nodeId, true);
+    const session = cloudAccountSession.snapshot();
+    const sameAccount = Boolean(status.bound && session.signedIn && status.accountId && status.accountId === session.accountId);
+    const maskedEmail = status.maskedEmail ?? (sameAccount ? maskNodeRelayEmail(session.email) : undefined);
+    return { data: { bound: status.bound, nodeHandle: status.nodeHandle, maskedEmail, sameAccount, targetMaskedEmail: maskNodeRelayEmail(session.email),
+      rebindRequired: status.rebindRequired === true, canReplace: canReplaceNodeBinding(node) } };
+  });
+
   // Guided binding (path one): a signed-in Control Plane hands one of its
   // already-managed nodes a one-time binding token over the existing tunnel.
   // The node redeems it directly with the cloud; this Control Plane only
@@ -1635,17 +1692,21 @@ export async function createControlPlaneApp(options: CreateControlPlaneAppOption
   // path deliberately omits the onboarding hint: publishing an existing node
   // must not auto-claim a relay channel back into this Control Plane.
   app.post("/api/nodes/:id/cloud-relay-binding", async (request) => {
-    await requireCloudConnectivityAdmin(request);
+    const actor = await requireCloudConnectivityAdmin(request);
     const nodeId = String((request.params as { id?: unknown }).id ?? "");
+    assertCan(actor, "manage-node-auth", { type: "node", nodeId });
     const node = service.requireNode(nodeId);
-    const cloudAccountId = cloudConnectivity.snapshot().accountId;
-    const finalize = async (status: { bound: boolean; nodeHandle?: string; accountId?: string }, token?: { tokenId: string; expiresAt: string }) => {
+    const { replacement } = z.object({ replacement: z.object({ expectedNodeHandle: z.string().min(1), targetAccountId: z.string().min(1) }).optional() }).parse(request.body ?? {});
+    const binding = cloudConnectivity.snapshot();
+    const cloudAccountId = binding.accountId;
+    if (replacement && (!canReplaceNodeBinding(node) || binding.status !== "active" || binding.originConflict || !cloudAccountId || cloudAccountSession.snapshot().accountId !== cloudAccountId)) {
+      throw Object.assign(new Error("The node or destination account is unavailable for replacement."), { statusCode: 409, code: "CLOUD_NODE_BINDING_CHANGED" });
+    }
+    const current = await service.getNodeCloudRelayStatus(nodeId);
+    const finalize = async (status: typeof current, token?: { tokenId: string; expiresAt: string }) => {
       const nodeHandle = status.nodeHandle;
-      if (!status.bound || !nodeHandle) {
+      if (nodePublicationAction(status, cloudAccountId) !== "reuse" || !nodeHandle) {
         throw Object.assign(new Error("The node did not return its cloud account handle."), { statusCode: 502, code: "CLOUD_NODE_BINDING_HANDLE_UNAVAILABLE" });
-      }
-      if (status.accountId && cloudAccountId && status.accountId !== cloudAccountId) {
-        throw Object.assign(new Error("This node is already bound to a different cloud account."), { statusCode: 409, code: "CLOUD_NODE_BOUND_TO_ANOTHER_ACCOUNT" });
       }
       const linked = await service.linkNodeToCloudAccount(nodeId, nodeHandle);
       // A node that already exists locally must keep its original connection.
@@ -1665,8 +1726,7 @@ export async function createControlPlaneApp(options: CreateControlPlaneAppOption
     // Older UI builds may already have bound this node and left a cloud-relay
     // duplicate behind. Treat the bind action as idempotent so one click can
     // restore the original connection and converge the records.
-    const current = await service.getNodeCloudRelayStatus(nodeId).catch(() => undefined);
-    if (current?.bound && current.nodeHandle) return await finalize(current);
+    if (nodePublicationAction(current, cloudAccountId, replacement) === "reuse") return await finalize(current);
 
     const issued = await cloudConnectivityRuntime.issueNodeBindingToken({ displayName: node.name, onboarding: false });
     const bindingToken = typeof issued.bindingToken === "string" ? issued.bindingToken : "";
@@ -1675,8 +1735,12 @@ export async function createControlPlaneApp(options: CreateControlPlaneAppOption
     }
     let result;
     try {
+      if (replacement && (cloudConnectivity.snapshot().bindingId !== binding.bindingId || cloudAccountSession.snapshot().accountId !== cloudAccountId)) {
+        throw Object.assign(new Error("The destination account changed."), { statusCode: 409, code: "CLOUD_NODE_BINDING_CHANGED" });
+      }
       result = await service.bindNodeCloudRelay(nodeId, {
-        cloudOrigin: cloudConnectivity.snapshot().serviceOrigin,
+        ...replacement,
+        cloudOrigin: binding.serviceOrigin,
         bindingToken,
         ...(node.name ? { displayName: node.name } : {}),
       });
@@ -1763,7 +1827,7 @@ export async function createControlPlaneApp(options: CreateControlPlaneAppOption
     webSession: boolean,
   ) => {
     const eventInstanceId = typeof eventQuery.instanceId === "string" ? eventQuery.instanceId.trim() : "";
-    const visibleInstances = actor?.type === "user"
+    const visibleInstances = actor?.type === "user" || actor?.type === "cloud-account"
       ? (await service.listControlledInstances()).filter((instance) => instanceScopeAllows(actor.nodeScope, actor.instanceScope, instance.id, instance.nodeId))
       : undefined;
     const visibleInstanceIds = visibleInstances ? new Set(visibleInstances.map((instance) => instance.id)) : undefined;
@@ -1805,10 +1869,10 @@ export async function createControlPlaneApp(options: CreateControlPlaneAppOption
           ...(webSession ? { webSession: true as const } : {}),
           authorizationRevision: actor.authorizationRevision,
           permissionIds: actor.permissionIds,
-          ...(actor.type === "user" && actor.nodeScope.kind === "selected" ? {
+          ...(actor.nodeScope.kind === "selected" ? {
             allowedNodeIds: new Set(actor.nodeScope.nodeIds),
           } : {}),
-          ...(actor.type === "user" && (actor.instanceScope?.kind === "selected" || actor.nodeScope.kind === "selected") ? {
+          ...(actor.instanceScope?.kind === "selected" || actor.nodeScope.kind === "selected" ? {
             allowedInstanceIds: visibleInstanceIds,
           } : {}),
         },
@@ -2155,7 +2219,10 @@ export async function createControlPlaneApp(options: CreateControlPlaneAppOption
       return actor.type === "cloud-account";
     },
   });
-  const releaseDesktopLogout = auth.sessions.onSessionRevoked(id => { void desktopAccess?.invalidate(p => p.actor.type === "user" && p.deviceSessionId === id); });
+  const releaseDesktopLogout = auth.sessions.onSessionRevoked(id => {
+    reconcileNotificationDevices();
+    void desktopAccess?.invalidate(p => p.actor.type === "user" && p.deviceSessionId === id);
+  });
   app.addHook("onClose", async () => { releaseDesktopLogout(); });
   registerBrowserRelayRoutes({ app, service, auth, authorizationConnections, events, browserAccess, browserRelay });
   reconcileBrowserPolicy = registerEmbeddedBrowserControlRoutes({ app, service, auth, authorizationConnections, events }).reconcile;

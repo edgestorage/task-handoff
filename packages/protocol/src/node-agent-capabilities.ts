@@ -157,6 +157,8 @@ export const NodeAgentKubernetesCapabilitiesSchema = z.object({
 export type NodeAgentKubernetesOperation = keyof z.infer<typeof NodeAgentKubernetesCapabilitiesSchema>;
 
 export const NodeAgentCapabilitiesSchema = z.object({
+  cloudRelayReplacement: z.boolean().optional(),
+  notifications: z.boolean().optional(),
   retainedStorage: z.boolean().optional(),
   kubernetes: NodeAgentKubernetesCapabilitiesSchema.optional(),
   modelEndpointProbe: z.boolean().optional(),
@@ -220,6 +222,8 @@ export function normalizeNodeAgentCapabilities(capabilities: unknown): NodeAgent
   const parsed = NodeAgentCapabilitiesSchema.safeParse({
     ...source,
     retainedStorage: source.retainedStorage === true,
+    notifications: source.notifications === true,
+    cloudRelayReplacement: source.cloudRelayReplacement === true,
     updateObservation: typeof source.updateObservation === "boolean" ? source.updateObservation : undefined,
     ...(rawStories ? { stories: { ...rawStories, contextSettings, assistantStories } } : {}),
     agentExecution: undefined,
@@ -338,6 +342,10 @@ export function supportsNodeCodexManagedSettings(capabilities: unknown) {
 }
 
 /** 缺失即不支持；旧 Node Agent 不提供控制面信任快照与撤销接口。 */
+export function supportsNodeCloudRelayReplacement(capabilities: unknown) {
+  return normalizeNodeAgentCapabilities(capabilities).cloudRelayReplacement === true;
+}
+
 export function supportsNodeControlPlaneTrust(capabilities: unknown) {
   return NodeAgentCapabilitiesSchema.safeParse(capabilities).data?.controlPlaneTrust === true;
 }
@@ -400,6 +408,10 @@ export function nodeStoryAgentToolCapabilities(capabilities: unknown) {
 /** 缺失即不支持 decision 功能域；只关闭该域，不影响 Story 与 AI Session。 */
 export function supportsNodeStoryDecisionTools(capabilities: unknown) {
   return nodeStoryAgentToolCapabilities(capabilities).decisions;
+}
+
+export function supportsNodeNotifications(capabilities: unknown) {
+  return normalizeNodeAgentCapabilities(capabilities).notifications === true;
 }
 
 /** 缺失即不支持TH小程序 Agent 工具域；只关闭该域，不影响已有 Story 工具。 */

@@ -1,4 +1,9 @@
 import { z } from "zod";
+import { NotificationDeviceRequestSchema, NotificationDeviceResultSchema, type NotificationDeviceRequest } from "@task-handoff/protocol/node-notifications";
+import {
+  NotificationCenterPageSchema, NotificationCenterQuerySchema, NotificationReadRequestSchema, NotificationReadResultSchema,
+  type NotificationCenterQuery, type NotificationReadRequest,
+} from "@task-handoff/protocol/notification-center";
 import {
   AI_SESSION_ATTACHMENT_DRAFT_STREAM_CHUNK_BYTES,
   AI_SESSION_BUILTIN_PROVIDERS,
@@ -190,6 +195,25 @@ export function createControlPlaneAiSessionsApi(transport: ControlPlaneClientTra
   };
 
   return {
+    notifications(input: NotificationCenterQuery = {}, signal?: AbortSignal) {
+      const query = new URLSearchParams();
+      for (const [key, value] of Object.entries(NotificationCenterQuerySchema.parse(input))) {
+        if (value !== undefined) query.set(key, String(value));
+      }
+      return requestData(`/api/ai-sessions/notifications${query.size ? `?${query}` : ""}`, NotificationCenterPageSchema, { signal });
+    },
+    notificationDevice(input: NotificationDeviceRequest, signal?: AbortSignal) {
+      return requestData("/api/ai-sessions/notifications/device", NotificationDeviceResultSchema,
+        jsonRequest("POST", NotificationDeviceRequestSchema.parse(input), signal));
+    },
+    readNotification(input: NotificationReadRequest, signal?: AbortSignal) {
+      return requestData("/api/ai-sessions/notifications/read", NotificationReadResultSchema,
+        jsonRequest("POST", NotificationReadRequestSchema.parse(input), signal));
+    },
+    readAllNotifications(input: NotificationReadRequest, signal?: AbortSignal) {
+      return requestData("/api/ai-sessions/notifications/read-all", NotificationReadResultSchema,
+        jsonRequest("POST", NotificationReadRequestSchema.parse(input), signal));
+    },
     searchHistory(query: string, signal?: AbortSignal) {
       return requestData("/api/ai-sessions/history/search", ControlPlaneAiSessionHistorySearchResultSchema,
         jsonRequest("POST", ControlPlaneAiSessionHistorySearchInputSchema.parse({ query }), signal));

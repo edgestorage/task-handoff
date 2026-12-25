@@ -8,3 +8,4 @@ export * from "./versions.ts";
 export * from "./client.ts";
 export * from "./device-auth.ts";
 export * from "./mobile-client.ts";
+export * from "./notifications.ts";

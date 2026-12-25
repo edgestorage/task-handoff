@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { CLOUD_ACCOUNT_NODE_HANDLE_LABEL, NodeSchema } from "@task-handoff/protocol/control-plane";
-import { cloudAccountNodeCandidates } from "../src/apps/control-plane/settings/cloudAccountNodeCandidates.ts";
+import { cloudAccountNodeCandidates, cloudNodePublication } from "../src/apps/control-plane/settings/cloudAccountNodeCandidates.ts";
 
 const timestamp = "2026-10-29T00:00:00.000Z";
 function item(nodeHandle, overrides = {}) {
@@ -17,6 +17,36 @@ function node(nodeHandle, overrides = {}) {
     createdAt: timestamp, updatedAt: timestamp, ...overrides,
   });
 }
+
+test("a local IPC label is not evidence of an active publication in this account", () => {
+  const local = node("nrh_old");
+  for (const directory of [undefined, { ...account([]), signedIn: false }]) {
+    assert.deepEqual(cloudNodePublication(local, directory), { label: "nodeUnverified", actionable: false });
+  }
+  for (const items of [[item("nrh_other")], [item("nrh_old", { status: "revoked" })]]) {
+    assert.deepEqual(cloudNodePublication(local, account(items)), { label: "nodeRebind", actionable: true });
+  }
+  assert.equal(cloudNodePublication(local, account([item("nrh_old")])).handle, "nrh_old");
+  assert.equal(cloudNodePublication(node(undefined, { labels: {} }), account([])).label, "nodeAdd");
+  for (const overrides of [{ status: "suspended" }, { access: { kind: "shared" } }]) {
+    assert.equal(cloudNodePublication(local, account([item("nrh_old", overrides)])).actionable, false);
+  }
+  const relay = node("nrh_relay", { connectionMode: "cloud-relay", connectionPath: { kind: "cloud-relay", nodeHandle: "nrh_relay" } });
+  assert.equal(cloudNodePublication(relay, account([])).actionable, false);
+});
+
+test("independent node management permits explicit replacement even for a live shared listing", () => {
+  const directory = account([item("nrh_real", { access: { kind: "shared" } })]);
+  const binding = { bound: true, nodeHandle: "nrh_real", sameAccount: false, canReplace: true, rebindRequired: false };
+  const local = node("nrh_stale");
+  for (const rebindRequired of [false, true]) {
+    assert.deepEqual(cloudNodePublication(local, directory, { ...binding, rebindRequired }), { label: "nodeForceBind", actionable: true });
+  }
+  assert.equal(cloudNodePublication(local, directory, { ...binding, canReplace: false }).actionable, false);
+  assert.equal(cloudNodePublication(local, account([item("nrh_real")]), { ...binding, sameAccount: true }).handle, "nrh_real");
+  const relay = node("nrh_real", { connectionMode: "cloud-relay", connectionPath: { kind: "cloud-relay", nodeHandle: "nrh_real" } });
+  assert.equal(cloudNodePublication(relay, directory, binding).actionable, false);
+});
 
 test("an account-published local node is not offered as another connection without a relay channel", () => {
   const directory = account([item("nrh_macmini"), item("nrh_another")]);

@@ -45,6 +45,9 @@ test("database setup uses canonical ordered cp-prefixed migrations per dialect",
       "0016_trigger_catalog",
       "0017_trigger_template_snapshots",
       "0018_trigger_templates",
+      "0019_notification_reads",
+      "0020_notification_push",
+      "0021_live_activities",
     ]);
     assert.doesNotMatch(migrations[0]!.sql, /control_plane_/);
     assert.match(migrations[0]!.sql, /CREATE TABLE cp_user_access_grants/);
@@ -246,6 +249,7 @@ test("fresh user store defaults to SQLite and initializes canonical system roles
     try {
       const tables = database.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE 'cp_%' ORDER BY name").all().map((row) => row.name);
       assert.deepEqual(tables, [
+        "cp_activity_grants",
         "cp_chat_bridges",
         "cp_chat_session_bindings",
         "cp_cloud_device_pins",
@@ -265,6 +269,10 @@ test("fresh user store defaults to SQLite and initializes canonical system roles
         "cp_models",
         "cp_node_pairing_revocations",
         "cp_nodes",
+        "cp_notification_grants",
+        "cp_notification_outbox",
+        "cp_notification_reads",
+        "cp_notification_revisions",
         "cp_roles",
         "cp_session_trigger_presence",
         "cp_thctl_instance_approvals",

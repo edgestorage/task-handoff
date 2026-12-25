@@ -131,7 +131,7 @@ test("cloud nodes are published from an independent tab without a global relay s
 
   assert.match(tabs, /value="connection"[\s\S]*value="node-management"[\s\S]*value="roles"[\s\S]*value="trusted-devices"/);
   assert.match(component, /v-if="tab === 'node-management' && state\?\.status === 'active' && !originConflict"/);
-  assert.match(component, /tab === 'node-management'[\s\S]*settings\.cloud\.nodeManagementNote[\s\S]*v-for="node in cloudNodes"/);
+  assert.match(component, /tab === 'node-management'[\s\S]*settings\.cloud\.nodeManagementNote[\s\S]*v-for="\{ node, publication \} in cloudNodes"/);
   assert.doesNotMatch(component, /settings\.cloud\.nodeRelay|setScope\('nodeRelay'/);
   assert.match(component, /nodeManagementRequiresConnection/);
   assert.match(component, /nodeManagementUnbindNote/);
@@ -149,13 +149,16 @@ test("adding a cloud node never mutates a relay authorization switch", () => {
   const english = read("src/i18n/locales/en-US/settings.ts");
 
   assert.match(bind, /@click="primaryAction"/);
-  assert.match(bind, /async function bind\(\)[\s\S]*bindCloudRelayNode/);
+  assert.match(bind, /async function bind\(replacement\?: Replacement\)[\s\S]*bindCloudRelayNode/);
+  assert.match(bind, /bindingLabel\(selectedNode\)/);
+  assert.match(bind, /<CloudNodeReplacementDialog/);
   assert.doesNotMatch(bind, /updateCloudScopes|nodeRelay/);
   assert.match(bind, /emit\("open-cloud-settings"\)/);
   assert.match(bind, /cloudRelayBindSignInAction/);
   assert.match(bind, /cloudRelayBindSetupAction/);
   assert.doesNotMatch(bind, /cloudRelayBindEnableScope|cloudRelayBindRequiresScope/);
-  assert.match(bind, /CLOUD_ACCOUNT_NODE_HANDLE_LABEL/);
+  assert.match(bind, /cloudNodePublication\(props.selectedNode/);
+  assert.match(bind, /useCloudAccountNodesQuery/);
   assert.match(bind, /<Badge v-if="linkedHandle"/);
   assert.match(detail, /@open-cloud-settings="emit\('open-cloud-settings'\)"/);
   assert.match(settings, /<NodeDetailPanel[\s\S]*@open-cloud-settings="setSettingsSection\('cloud-connectivity'\)"/);
@@ -169,15 +172,17 @@ test("cloud nodes expose a clickable list of local nodes to publish", () => {
   const component = read("src/apps/control-plane/settings/CloudConnectivitySettingsSection.vue");
 
   assert.match(component, /useNodesQuery\(\)/);
-  assert.match(component, /v-for="node in cloudNodes"/);
+  assert.match(component, /v-for="\{ node, publication \} in cloudNodes"/);
   assert.match(component, /class="cloud-node-row"/);
   assert.match(component, /@click="addNode\(node\)"/);
-  assert.match(component, /bindCloudRelayNode\(node\.id\)/);
+  assert.match(component, /bindCloudRelayNode\(node\.id, replacement\)/);
+  assert.match(component, /bindingLabel\(node\)/);
+  assert.match(component, /<CloudNodeReplacementDialog/);
   assert.doesNotMatch(component, /updateCloudScopes|setCloudScopes|nodeRelay\s*:/);
-  assert.match(component, /nodeCloudHandle\(node\)/);
-  assert.match(component, /CLOUD_ACCOUNT_NODE_HANDLE_LABEL/);
-  assert.match(component, /node\.labels\[CLOUD_ACCOUNT_NODE_HANDLE_LABEL\]/);
-  assert.match(component, /settings\.cloud\.nodeAdded/);
+  assert.match(component, /useCloudAccountNodesQuery/);
+  assert.match(component, /cloudNodePublication\(node,/);
+  assert.match(component, /!publication.actionable/);
+  assert.doesNotMatch(component, /addedCloudNodeHandles/);
   assert.match(component, /class="cloud-directory cloud-node-picker"/);
 });
 

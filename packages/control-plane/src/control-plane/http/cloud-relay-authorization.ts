@@ -79,6 +79,7 @@ const EVENT_PERMISSION_PREFIXES: ReadonlyArray<readonly [string, ControlPlanePer
 /** Events are a read surface. Unknown families fail closed instead of inheriting a broad allow. */
 export function cloudEventPermission(event: Pick<EventEnvelope, "type">): ControlPlanePermissionId | undefined {
   const type = String(event.type);
+  if (type === "node.notification-policy.changed") return "secrets:manage";
   if (type === "device-trust.changed" || type === "node.control-plane-trust.changed") return "settings:manage";
   return EVENT_PERMISSION_PREFIXES.find(([prefix]) => type.startsWith(prefix))?.[1];
 }
@@ -177,7 +178,8 @@ function apiRouteAuthorization(method: string, path: string): { action: ControlP
   // AI session aggregates are read surfaces: the reconnect sync route posts its
   // known checkpoints but only reads session metadata. These routes share the AI
   // Session read permission and filter by visible instances in the handler.
-  if (path === "/api/ai-sessions" || path === "/api/ai-sessions/sync" || path === "/api/ai-sessions/history/search") {
+  if (path === "/api/ai-sessions/notifications" || path === "/api/ai-sessions/notifications/read" || path === "/api/ai-sessions/notifications/read-all" || path === "/api/ai-sessions/notifications/device"
+    || path === "/api/ai-sessions" || path === "/api/ai-sessions/sync" || path === "/api/ai-sessions/history/search") {
     return { action: "read", resource: { type: "ai-session" } };
   }
   if (path.startsWith("/api/control-plane-proxy")) {
@@ -187,6 +189,9 @@ function apiRouteAuthorization(method: string, path: string): { action: ControlP
     return { action: "manage-settings", resource: { type: "control-plane-settings" } };
   }
   if (path.startsWith("/api/nodes")) {
+    if (/^\/api\/nodes\/[^/]+\/settings\/notifications$/.test(path)) {
+      return { action: "manage-node-auth", resource: { type: "node" } };
+    }
     if (/^\/api\/nodes\/[^/]+\/retained-storage(?:\/|$)/.test(path)) {
       return { action: 'update', resource: { type: 'node' } };
     }

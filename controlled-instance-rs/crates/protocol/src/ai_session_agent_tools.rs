@@ -34,6 +34,7 @@ pub const AI_SESSION_AGENT_TOOL_NAMES: &[&str] = &[
     "set_session_trigger",
     "remove_session_trigger",
     "thctl_instance_connection",
+    "send_notification",
 ];
 
 pub const BROWSER_AGENT_TOOL_NAMES: &[&str] = &["browser_cdp_access"];
@@ -86,6 +87,7 @@ pub enum AiSessionAgentToolName {
     SetSessionTrigger,
     RemoveSessionTrigger,
     ThctlInstanceConnection,
+    SendNotification,
 }
 
 impl AiSessionAgentToolName {
@@ -119,6 +121,7 @@ impl AiSessionAgentToolName {
         Self::SetSessionTrigger,
         Self::RemoveSessionTrigger,
         Self::ThctlInstanceConnection,
+        Self::SendNotification,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -152,6 +155,7 @@ impl AiSessionAgentToolName {
             Self::SetSessionTrigger => "set_session_trigger",
             Self::RemoveSessionTrigger => "remove_session_trigger",
             Self::ThctlInstanceConnection => "thctl_instance_connection",
+            Self::SendNotification => "send_notification",
         }
     }
 
@@ -220,6 +224,7 @@ mod tests {
         assert!(names.contains("set_session_trigger"));
         assert!(names.contains("remove_session_trigger"));
         assert!(names.contains("thctl_instance_connection"));
+        assert!(names.contains("send_notification"));
     }
 
     #[test]

@@ -43,6 +43,21 @@ test("mobile releases use the production variant and official thandoff cloud ide
   assert.equal(discovery.fallbackOrigin, "https://cloud.thandoff.com");
 });
 
+test("iOS releases sign the notification service and validate production APNs before upload", () => {
+  const ios = workflow.slice(workflow.indexOf("\n  ios:"));
+  assert.match(ios, /environment: ios-production\n    env:\n      TASK_HANDOFF_MOBILE_PUSH: "1"\n      TASK_HANDOFF_APNS_ENVIRONMENT: production/);
+  assert.doesNotMatch(workflow, /secrets\.[A-Z_]*APNS/);
+  assert.match(ios, /secrets\.IOS_NOTIFICATION_PROVISIONING_PROFILE/);
+  assert.match(ios, /plutil -extract Entitlements json -o - "\$plist_path"/);
+  assert.doesNotMatch(ios, /plutil -convert json -o - "\$plist_path"/);
+  assert.match(ios, /install_profile notification com\.taskhandoff\.mobile\.notifications IOS_NOTIFICATION_PROVISIONING_PROFILE/);
+  assert.match(ios, /"AgentNotificationService" => ENV.fetch\("NOTIFICATION_PROFILE_NAME"\)/);
+  assert.match(ios, /"com\.taskhandoff\.mobile\.notifications": process.env.NOTIFICATION_PROFILE_NAME/);
+  const check = ios.indexOf('node apps/mobile/scripts/check-ios-notification-signing.mjs "$app_path"');
+  assert.ok(check > 0 && check < ios.indexOf("name: Upload iOS application to App Store Connect"));
+  assert.match(ios, /steps\.signing\.outputs\.installed_notification_profile_path/);
+});
+
 test("mobile releases stamp the same GitHub run number into Expo, Gradle and Xcode", () => {
   assert.match(workflow, /build_number: \$\{\{ steps\.release\.outputs\.build_number \}\}/);
   assert.match(workflow, /set-release-version\.mjs "\$version" "\$GITHUB_RUN_NUMBER"/);

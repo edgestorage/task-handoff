@@ -300,8 +300,8 @@ export function cancelCloudNodeBindingToken(tokenId: string) {
   return sharedControlPlaneClient.admin.cancelCloudNodeBindingToken(tokenId);
 }
 
-export function bindCloudRelayNode(nodeId: string) {
-  return sharedControlPlaneClient.admin.bindCloudRelayNode(nodeId);
+export function bindCloudRelayNode(nodeId: string, replacement?: { expectedNodeHandle: string; targetAccountId: string }) {
+  return sharedControlPlaneClient.admin.bindCloudRelayNode(nodeId, replacement);
 }
 
 export function disconnectCloudAccount() {

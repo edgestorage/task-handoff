@@ -3359,6 +3359,31 @@
     }
   },
   {
+    "name": "send_notification",
+    "execution": { "taskSupport": "forbidden" },
+    "description": "Post a notification from this session to the node's notification center and eligible subscribed devices. Use only when requested, for an important outcome, or when human attention is needed. Do not include secrets or routine progress. This does not end the turn. Accepted means saved on the node, not delivered or read.",
+    "inputSchema": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "message": { "type": "string", "minLength": 1, "maxLength": 500 },
+        "level": { "default": "info", "type": "string", "enum": ["info", "success", "warning", "error"] }
+      },
+      "required": ["title", "message"]
+    },
+    "outputSchema": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "type": "object",
+      "properties": {
+        "status": { "type": "string", "const": "accepted" },
+        "notificationId": { "type": "string", "minLength": 1 }
+      },
+      "required": ["status", "notificationId"],
+      "additionalProperties": false
+    }
+  },
+  {
     "name": "agent_run",
     "description": "Delegate to an authorized Agent and wait for its bounded final result. The runtime supplies the caller identity and request id.",
     "inputSchema": {

@@ -1,0 +1,5 @@
+<resources>
+  <string name="th_notification_generic">收到新的 Agent 通知</string>
+  <string name="th_notification_channel">Agent 通知</string>
+  <string name="th_notification_silent">Agent 通知（静音）</string>
+</resources>

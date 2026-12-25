@@ -1,0 +1,6 @@
+{
+  "name": "task-handoff-notifications",
+  "version": "0.0.1",
+  "private": true,
+  "peerDependencies": { "expo": "~57.0.31" }
+}

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { NotificationPolicySchema, NotificationPolicyMutationSchema, type NotificationPolicyMutation } from "@task-handoff/protocol/node-notifications";
 import {
   ApplyUpdateRequestSchema,
   LocalDockerImageSchema,
@@ -168,6 +169,13 @@ export function createControlPlaneNodeAdminApi(transport: ControlPlaneClientTran
     updateExternalListener(nodeId: string, input: unknown) {
       const parsed = UpdateNodeAgentExternalListenerSchema.parse(input);
       return requestData(`${nodePath(nodeId)}/settings/external-listener`, NodeAgentExternalListenerSchema, jsonRequest("PATCH", parsed));
+    },
+    getNotificationPolicy(nodeId: string, signal?: AbortSignal) {
+      return requestData(`${nodePath(nodeId)}/settings/notifications`, NotificationPolicySchema, { signal });
+    },
+    updateNotificationPolicy(nodeId: string, input: NotificationPolicyMutation) {
+      return requestData(`${nodePath(nodeId)}/settings/notifications`, NotificationPolicySchema,
+        jsonRequest("PATCH", NotificationPolicyMutationSchema.parse(input)));
     },
     getModelRelay(nodeId: string, signal?: AbortSignal) {
       return requestData(`${nodePath(nodeId)}/settings/model-relay`, NodeAgentModelRelaySchema, { signal });

@@ -242,6 +242,9 @@ jobs:
     runs-on: macos-latest
     timeout-minutes: 90
     environment: ios-production
+    env:
+      TASK_HANDOFF_MOBILE_PUSH: "1"
+      TASK_HANDOFF_APNS_ENVIRONMENT: production
     steps:
       - uses: actions/checkout@v7
         with:
@@ -296,10 +299,12 @@ jobs:
           IOS_DISTRIBUTION_CERTIFICATE_PASSWORD: ${{ secrets.IOS_DISTRIBUTION_CERTIFICATE_PASSWORD }}
           IOS_APP_PROVISIONING_PROFILE: ${{ secrets.IOS_APP_PROVISIONING_PROFILE }}
           IOS_WIDGET_PROVISIONING_PROFILE: ${{ secrets.IOS_WIDGET_PROVISIONING_PROFILE }}
+          IOS_NOTIFICATION_PROVISIONING_PROFILE: ${{ secrets.IOS_NOTIFICATION_PROVISIONING_PROFILE }}
         shell: bash
         run: |
           set -euo pipefail
-          for name in APPLE_API_KEY_P8 APPLE_API_KEY_ID APPLE_API_ISSUER APPLE_TEAM_ID IOS_DISTRIBUTION_CERTIFICATE_P12 IOS_DISTRIBUTION_CERTIFICATE_PASSWORD IOS_APP_PROVISIONING_PROFILE IOS_WIDGET_PROVISIONING_PROFILE; do
+          umask 077
+          for name in APPLE_API_KEY_P8 APPLE_API_KEY_ID APPLE_API_ISSUER APPLE_TEAM_ID IOS_DISTRIBUTION_CERTIFICATE_P12 IOS_DISTRIBUTION_CERTIFICATE_PASSWORD IOS_APP_PROVISIONING_PROFILE IOS_WIDGET_PROVISIONING_PROFILE IOS_NOTIFICATION_PROVISIONING_PROFILE; do
             if [[ -z "${!name:-}" ]]; then
               echo "::error::Missing required GitHub Actions secret or variable: $name"
               exit 1
@@ -309,13 +314,9 @@ jobs:
           keychain_path="$RUNNER_TEMP/taskhandoff-ios-signing.keychain-db"
           keychain_password="$(openssl rand -base64 32)"
           certificate_path="$RUNNER_TEMP/taskhandoff-ios-distribution.p12"
-          app_profile_path="$RUNNER_TEMP/taskhandoff-app.mobileprovision"
-          widget_profile_path="$RUNNER_TEMP/taskhandoff-widget.mobileprovision"
           api_key_path="$RUNNER_TEMP/AuthKey_${APPLE_API_KEY_ID}.p8"
 
           IOS_CERTIFICATE_PATH="$certificate_path" node -e 'require("node:fs").writeFileSync(process.env.IOS_CERTIFICATE_PATH, Buffer.from(process.env.IOS_DISTRIBUTION_CERTIFICATE_P12, "base64"))'
-          IOS_APP_PROFILE_PATH="$app_profile_path" node -e 'require("node:fs").writeFileSync(process.env.IOS_APP_PROFILE_PATH, Buffer.from(process.env.IOS_APP_PROVISIONING_PROFILE, "base64"))'
-          IOS_WIDGET_PROFILE_PATH="$widget_profile_path" node -e 'require("node:fs").writeFileSync(process.env.IOS_WIDGET_PROFILE_PATH, Buffer.from(process.env.IOS_WIDGET_PROVISIONING_PROFILE, "base64"))'
           APPLE_API_KEY_PATH="$api_key_path" node -e 'require("node:fs").writeFileSync(process.env.APPLE_API_KEY_PATH, Buffer.from(process.env.APPLE_API_KEY_P8, "base64"))'
           chmod 600 "$api_key_path"
 
@@ -332,46 +333,50 @@ jobs:
           fi
 
           install_profile() {
-            local source_path="$1"
+            local kind="$1"
             local expected_bundle_id="$2"
-            local plist_path="$3"
+            local source_path="$RUNNER_TEMP/taskhandoff-$kind.mobileprovision"
+            local plist_path="$RUNNER_TEMP/taskhandoff-$kind-profile.plist"
+            node -e 'require("node:fs").writeFileSync(process.argv[1], Buffer.from(process.env[process.argv[2]], "base64"))' "$source_path" "$3"
             security cms -D -i "$source_path" > "$plist_path"
-            local profile_uuid profile_name profile_json installed_path
+            local profile_uuid profile_name entitlements installed_path
             profile_uuid="$(plutil -extract UUID raw -o - "$plist_path")"
             profile_name="$(plutil -extract Name raw -o - "$plist_path")"
-            profile_json="$(plutil -convert json -o - "$plist_path")"
-            PROFILE_JSON="$profile_json" EXPECTED_APPLICATION_IDENTIFIER="$APPLE_TEAM_ID.$expected_bundle_id" node -e '
-              const profile = JSON.parse(process.env.PROFILE_JSON);
-              const entitlements = profile.Entitlements || {};
-              if (profile.TeamIdentifier?.[0] !== process.env.APPLE_TEAM_ID) throw new Error("Provisioning profile belongs to a different Apple team.");
+            if [[ "$(plutil -extract TeamIdentifier.0 raw -o - "$plist_path")" != "$APPLE_TEAM_ID" ]]; then
+              echo "::error::Provisioning profile belongs to a different Apple team."
+              exit 1
+            fi
+            if plutil -type ProvisionedDevices "$plist_path" >/dev/null 2>&1 || [[ "$(plutil -extract ProvisionsAllDevices raw -o - "$plist_path" 2>/dev/null || true)" == true ]]; then
+              echo "::error::Provisioning profile is not an App Store distribution profile."
+              exit 1
+            fi
+            entitlements="$(plutil -extract Entitlements json -o - "$plist_path")"
+            ENTITLEMENTS="$entitlements" EXPECTED_APPLICATION_IDENTIFIER="$APPLE_TEAM_ID.$expected_bundle_id" node -e '
+              const entitlements = JSON.parse(process.env.ENTITLEMENTS);
               if (entitlements["application-identifier"] !== process.env.EXPECTED_APPLICATION_IDENTIFIER) throw new Error(`Provisioning profile does not match ${process.env.EXPECTED_APPLICATION_IDENTIFIER}.`);
-              if (Object.hasOwn(profile, "ProvisionedDevices") || profile.ProvisionsAllDevices) throw new Error("Provisioning profile is not an App Store distribution profile.");
               if (entitlements["get-task-allow"] !== false) throw new Error("Provisioning profile allows debugging and is not an App Store profile.");
-              if (!entitlements["com.apple.security.application-groups"]?.includes("group.com.taskhandoff.mobile")) throw new Error("Provisioning profile is missing group.com.taskhandoff.mobile.");
+              const notificationGroup = `${process.env.APPLE_TEAM_ID}.com.taskhandoff.mobile.notifications`;
+              if (process.env.EXPECTED_APPLICATION_IDENTIFIER !== notificationGroup && !entitlements["com.apple.security.application-groups"]?.includes("group.com.taskhandoff.mobile")) throw new Error("Provisioning profile is missing group.com.taskhandoff.mobile.");
+              if (!process.env.EXPECTED_APPLICATION_IDENTIFIER.endsWith(".widgets") && !entitlements["keychain-access-groups"]?.some(group => group === notificationGroup || group === `${process.env.APPLE_TEAM_ID}.*`)) throw new Error("Provisioning profile does not allow the notification Keychain group.");
               if (process.env.EXPECTED_APPLICATION_IDENTIFIER.endsWith("com.taskhandoff.mobile") && entitlements["aps-environment"] !== "production") throw new Error("Main App provisioning profile is missing the production push entitlement.");
             '
             mkdir -p "$HOME/Library/MobileDevice/Provisioning Profiles"
             installed_path="$HOME/Library/MobileDevice/Provisioning Profiles/$profile_uuid.mobileprovision"
             cp "$source_path" "$installed_path"
-            printf '%s\t%s\n' "$profile_name" "$installed_path"
+            echo "installed_${kind}_profile_path=$installed_path" >> "$GITHUB_OUTPUT"
+            echo "${kind}_profile_name=$profile_name" >> "$GITHUB_OUTPUT"
           }
 
-          IFS=$'\t' read -r app_profile_name installed_app_profile_path <<< "$(install_profile "$app_profile_path" com.taskhandoff.mobile "$RUNNER_TEMP/taskhandoff-app-profile.plist")"
-          IFS=$'\t' read -r widget_profile_name installed_widget_profile_path <<< "$(install_profile "$widget_profile_path" com.taskhandoff.mobile.widgets "$RUNNER_TEMP/taskhandoff-widget-profile.plist")"
-          {
-            echo "keychain_path=$keychain_path"
-            echo "api_key_path=$api_key_path"
-            echo "app_profile_name=$app_profile_name"
-            echo "widget_profile_name=$widget_profile_name"
-            echo "installed_app_profile_path=$installed_app_profile_path"
-            echo "installed_widget_profile_path=$installed_widget_profile_path"
-          } >> "$GITHUB_OUTPUT"
+          install_profile app com.taskhandoff.mobile IOS_APP_PROVISIONING_PROFILE
+          install_profile widget com.taskhandoff.mobile.widgets IOS_WIDGET_PROVISIONING_PROFILE
+          install_profile notification com.taskhandoff.mobile.notifications IOS_NOTIFICATION_PROVISIONING_PROFILE
 
       - name: Archive and export signed iOS application
         env:
           APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
           APP_PROFILE_NAME: ${{ steps.signing.outputs.app_profile_name }}
           WIDGET_PROFILE_NAME: ${{ steps.signing.outputs.widget_profile_name }}
+          NOTIFICATION_PROFILE_NAME: ${{ steps.signing.outputs.notification_profile_name }}
           RELEASE_VERSION: ${{ needs.verify.outputs.version }}
           RELEASE_BUILD_NUMBER: ${{ needs.verify.outputs.build_number }}
         working-directory: apps/mobile
@@ -390,6 +395,7 @@ jobs:
           profiles = {
             "TaskHandoff" => ENV.fetch("APP_PROFILE_NAME"),
             "ExpoWidgetsTarget" => ENV.fetch("WIDGET_PROFILE_NAME"),
+            "AgentNotificationService" => ENV.fetch("NOTIFICATION_PROFILE_NAME"),
           }
 
           profiles.each do |target_name, profile_name|
@@ -430,6 +436,7 @@ jobs:
               provisioningProfiles: {
                 "com.taskhandoff.mobile": process.env.APP_PROFILE_NAME,
                 "com.taskhandoff.mobile.widgets": process.env.WIDGET_PROFILE_NAME,
+                "com.taskhandoff.mobile.notifications": process.env.NOTIFICATION_PROFILE_NAME,
               },
               signingStyle: "manual",
               stripSwiftSymbols: true,
@@ -452,6 +459,7 @@ jobs:
 
       - name: Validate signed iOS production artifact
         env:
+          APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
           RELEASE_VERSION: ${{ needs.verify.outputs.version }}
           RELEASE_BUILD_NUMBER: ${{ needs.verify.outputs.build_number }}
         shell: bash
@@ -482,12 +490,13 @@ jobs:
             exit 1
           fi
 
-          extension_count=0
+          node apps/mobile/scripts/check-ios-notification-signing.mjs "$app_path"
+          found_widget=false
           for extension_path in "$app_path"/PlugIns/*.appex; do
             [[ -d "$extension_path" ]] || continue
-            extension_count=$((extension_count + 1))
             extension_info="$extension_path/Info.plist"
             extension_bundle_id="$(plutil -extract CFBundleIdentifier raw -o - "$extension_info")"
+            if [[ "$extension_bundle_id" == com.taskhandoff.mobile.widgets ]]; then found_widget=true; fi
             extension_version="$(plutil -extract CFBundleShortVersionString raw -o - "$extension_info")"
             extension_build="$(plutil -extract CFBundleVersion raw -o - "$extension_info")"
             if [[ "$extension_bundle_id" != com.taskhandoff.mobile.* ]]; then
@@ -499,8 +508,8 @@ jobs:
               exit 1
             fi
           done
-          if [[ "$extension_count" -eq 0 ]]; then
-            echo "::error::The IPA contains no app extensions"
+          if [[ "$found_widget" != true ]]; then
+            echo "::error::The IPA is missing the widget extension"
             exit 1
           fi
 
@@ -533,7 +542,10 @@ jobs:
         shell: bash
         run: |
           security delete-keychain "$RUNNER_TEMP/taskhandoff-ios-signing.keychain-db" >/dev/null 2>&1 || true
-          rm -f "$RUNNER_TEMP/AuthKey_${APPLE_API_KEY_ID}.p8" "$RUNNER_TEMP/taskhandoff-ios-distribution.p12" "$RUNNER_TEMP/taskhandoff-app.mobileprovision" "$RUNNER_TEMP/taskhandoff-widget.mobileprovision"
-          for profile_path in "${{ steps.signing.outputs.installed_app_profile_path }}" "${{ steps.signing.outputs.installed_widget_profile_path }}"; do
-            [[ -n "$profile_path" ]] && rm -f "$profile_path"
+          rm -f "$RUNNER_TEMP/AuthKey_${APPLE_API_KEY_ID}.p8" "$RUNNER_TEMP/taskhandoff-ios-distribution.p12"
+          for kind in app widget notification; do
+            rm -f "$RUNNER_TEMP/taskhandoff-$kind.mobileprovision" "$RUNNER_TEMP/taskhandoff-$kind-profile.plist"
+          done
+          for profile_path in "${{ steps.signing.outputs.installed_app_profile_path }}" "${{ steps.signing.outputs.installed_widget_profile_path }}" "${{ steps.signing.outputs.installed_notification_profile_path }}"; do
+            if [[ -n "$profile_path" ]]; then rm -f "$profile_path"; fi
           done

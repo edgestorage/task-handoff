@@ -249,6 +249,9 @@ export const settings = {
     edit: "Edit / rotate", configure: "Configure", moreActions: "More actions", enable: "Enable", disable: "Disable", delete: "Delete", saving: "Saving", saved: "Git credential saved.", saveFailed: "Could not save the Git credential.", deleteFailed: "Could not delete the Git credential.", deleteTitle: "Delete {name}?", deleteDescription: "Credentials assigned to instances cannot be deleted until those assignments are revoked.", discardTitle: "Discard unsaved changes?", discardDescription: "Changes to this Git credential have not been saved.", discard: "Discard changes", status: { enabled: "Enabled", disabled: "Disabled" },
   },
   cloud: {
+    nodeBoundAccount: "Bound account: {email}", nodePreviousAccount: "Previous account: {email} (binding inactive)", nodeEmailUnavailable: "Email unavailable", currentCloudAccount: "the signed-in account",
+    nodeForceBind: "Replace binding", nodeForceTitle: "Replace the binding for “{name}”?", nodeForceDescription: "Move this node from {from} to {to}. The previous account will lose its cloud connections and access. Local connections, instances and sessions are unaffected.", nodeUpgradeRequired: "Upgrade node to replace binding",
+    nodeUnverified: "Binding unverified", nodeShared: "Shared node", nodeSuspended: "Suspended", nodeUnavailable: "Unavailable for this account", nodeRebind: "Rebind",
     requestRetrySignIn: "Sign in again",
     requestRetryBind: "Bind again",
     requestRetrySignInAndBind: "Sign in and bind again",

@@ -1,4 +1,7 @@
-import type { FastifyInstance } from "fastify";
+import type { FastifyInstance, FastifyRequest } from "fastify";
+import { NotificationPolicyMutationSchema } from "@task-handoff/protocol/node-notifications";
+import { assertCan, nodeScopeAllows } from "../auth/authorization.ts";
+import { controlPlaneRequestActor } from "./request-actor.ts";
 import {
   ApplyUpdateRequestSchema,
   CLOUD_ACCOUNT_NODE_HANDLE_LABEL,
@@ -117,6 +120,24 @@ export function registerNodeRoutes({
       events.publish("node.external-listener.updated", { nodeId: id, bindScope: listener.bindScope, port: listener.port });
       return listener;
     });
+  });
+  const authorizeNotifications = (request: FastifyRequest, nodeId: string) => {
+    const actor = controlPlaneRequestActor(request);
+    if (!actor) throw Object.assign(new Error("Authentication required."), { statusCode: 401, code: "UNAUTHORIZED" });
+    assertCan(actor, "manage-node-auth", { type: "node", nodeId });
+    const scoped = actor.type === "user" || actor.type === "cloud-account";
+    if (scoped && !nodeScopeAllows(actor.nodeScope, nodeId)) throw notificationScopeError();
+  };
+  app.get("/api/nodes/:id/settings/notifications", async (request) => {
+    const { id } = IdParamsSchema.parse(request.params);
+    authorizeNotifications(request, id);
+    return { data: await service.getNodeNotificationPolicy(id) };
+  });
+  app.patch("/api/nodes/:id/settings/notifications", async (request) => {
+    const { id } = IdParamsSchema.parse(request.params);
+    const mutation = NotificationPolicyMutationSchema.parse(request.body);
+    authorizeNotifications(request, id);
+    return { data: await service.updateNodeNotificationPolicy(id, mutation) };
   });
   app.get("/api/nodes/:id/settings/model-relay", async (request) => ({
     data: await service.getNodeModelRelay(IdParamsSchema.parse(request.params).id),
@@ -334,6 +355,12 @@ export function registerNodeRoutes({
   }));
 
   registerNodeAgentTunnelRoutes({ app, service, events, nodeAgentTunnel, errorPayload });
+}
+
+function notificationScopeError() {
+  return Object.assign(new Error("The requested resource is not visible."), {
+    statusCode: 404, code: "CONTROL_PLANE_RESOURCE_NOT_VISIBLE",
+  });
 }
 
 function requireVisibleNode(request: Parameters<typeof requestCanAccessNode>[0], nodeId: string) {

@@ -4,13 +4,14 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import type { AiSessionStatus } from "@task-handoff/protocol/ai-sessions";
 import { z } from "zod";
+import { AiSessionAgentToolNameSchema } from "@task-handoff/protocol/ai-session-agent-tools";
+import { NOTIFICATION_AGENT_TOOL_DESCRIPTIONS, SendNotificationInputSchema, SendNotificationResultSchema } from "@task-handoff/protocol/notification-agent-tools";
 import type { StoryAgentToolService } from "./story-tools.ts";
 import type { ThMiniAppAgentToolService } from "./th-mini-app-agent-tools.ts";
 import {
   STORY_AGENT_TOOL_DESCRIPTIONS,
   STORY_AGENT_TOOL_NAMES,
   STORY_AGENT_TOOL_SCHEMAS,
-  StoryAgentToolNameSchema,
   type StoryAgentToolName,
 } from "@task-handoff/protocol/story-agent-tools";
 import {
@@ -18,22 +19,18 @@ import {
   TH_MINI_APP_AGENT_TOOL_DESCRIPTIONS,
   TH_MINI_APP_AGENT_TOOL_NAMES,
   TH_MINI_APP_AGENT_TOOL_SCHEMAS,
-  ThMiniAppAgentToolNameSchema,
   isThMiniAppAgentToolName,
 } from "@task-handoff/protocol/th-mini-app-agent-tools";
 import {
   AGENT_INVOCATION_TOOL_DESCRIPTION,
   AGENT_INVOCATION_TOOL_SCHEMA,
-  AgentInvocationToolNameSchema,
 } from "@task-handoff/protocol/agent-invocation-tools";
-import { BROWSER_AGENT_TOOL_DESCRIPTIONS, BROWSER_AGENT_TOOL_NAMES, BrowserAgentToolNameSchema } from "@task-handoff/protocol/browser-agent-tools";
+import { BROWSER_AGENT_TOOL_DESCRIPTIONS, BROWSER_AGENT_TOOL_NAMES } from "@task-handoff/protocol/browser-agent-tools";
 import { EmbeddedBrowserCdpAccessResultSchema, type EmbeddedBrowserCdpAccessResult } from "@task-handoff/protocol/embedded-browser-control";
 import {
   THCTL_INSTANCE_AGENT_TOOL_DESCRIPTIONS,
   THCTL_INSTANCE_AGENT_TOOL_NAMES,
   THCTL_INSTANCE_AGENT_TOOL_SCHEMAS,
-  ThctlInstanceAgentToolNameSchema,
-  type ThctlInstanceAgentToolName,
 } from "@task-handoff/protocol/thctl-instance-agent-tools";
 import type { ThctlInstanceAgentTools } from "./thctl-instance-agent-tools.ts";
 import {
@@ -57,7 +54,7 @@ const TH_MINI_APP_MCP_INSTRUCTIONS = "TH Mini Apps (小程序) are interactive a
 const InvocationSchema = z.object({
   provider: z.literal("opencode"),
   providerSessionId: z.string().min(1).max(240),
-  tool: z.union([StoryAgentToolNameSchema, ThMiniAppAgentToolNameSchema, AgentInvocationToolNameSchema, BrowserAgentToolNameSchema, SessionTriggerAgentToolNameSchema, ThctlInstanceAgentToolNameSchema]),
+  tool: AiSessionAgentToolNameSchema,
   arguments: z.unknown().optional(),
   callId: z.string().trim().min(1).max(240).optional(),
 });
@@ -166,6 +163,9 @@ export class StoryAgentToolBridge {
         const input = InvocationSchema.parse(request.body || {});
         const session = this.options.resolveSession(input.provider, input.providerSessionId);
         if (!session) throw Object.assign(new Error("AI Session was not found for the Story tool call."), { code: "AI_SESSION_NOT_FOUND", statusCode: 404 });
+        if (input.tool === "send_notification") {
+          return { data: await this.notify(session, input.provider, input.providerSessionId, input.callId, input.arguments) };
+        }
         const sessionTriggerTool = SessionTriggerAgentToolNameSchema.safeParse(input.tool);
         const data = sessionTriggerTool.success
           ? await this.sessionTriggerTools().invoke(
@@ -346,6 +346,19 @@ export class StoryAgentToolBridge {
         });
       }
     }
+    server.registerTool("send_notification", {
+      description: NOTIFICATION_AGENT_TOOL_DESCRIPTIONS.send_notification,
+      inputSchema: SendNotificationInputSchema,
+      outputSchema: SendNotificationResultSchema,
+    }, async (args, extra) => {
+      const threadId = extra._meta?.threadId;
+      if (typeof threadId !== "string" || !threadId) throw Object.assign(new Error("Codex did not provide a thread identity for the notification tool call."), { code: "AI_SESSION_IDENTITY_REQUIRED", statusCode: 400 });
+      const session = this.options.resolveSession("codex", threadId);
+      if (!session) throw Object.assign(new Error("AI Session was not found for the Story tool call."), { code: "AI_SESSION_NOT_FOUND", statusCode: 404 });
+      const callId = [extra._meta?.toolCallId, extra._meta?.callId].find((value): value is string => typeof value === "string");
+      const result = await this.notify(session, "codex", threadId, callId, args);
+      return { content: [{ type: "text" as const, text: JSON.stringify(result) }], structuredContent: result };
+    });
     server.registerTool("agent_run", {
       description: AGENT_INVOCATION_TOOL_DESCRIPTION,
       inputSchema: AGENT_INVOCATION_TOOL_SCHEMA.input,
@@ -364,6 +377,15 @@ export class StoryAgentToolBridge {
       return { content: [{ type: "text" as const, text: JSON.stringify(result) }], structuredContent: result };
     });
     return server;
+  }
+
+  private async notify(session: AiSessionStatus, provider: "opencode" | "codex", providerSessionId: string, callId: string | undefined, args: unknown) {
+    if (!callId?.trim()) throw Object.assign(new Error("Notification requires a provider-owned call identity."), {
+      code: "NOTIFICATION_IDENTITY_REQUIRED", statusCode: 400,
+    });
+    const parsed = SendNotificationInputSchema.safeParse(args);
+    if (!parsed.success) throw Object.assign(new Error("Invalid notification content."), { code: "NOTIFICATION_INPUT_INVALID", statusCode: 400 });
+    return this.options.service.sendNotification(session, parsed.data, invocationRequestId(provider, providerSessionId, callId.trim()));
   }
 
   private async browserCdpAccess(session: AiSessionStatus): Promise<EmbeddedBrowserCdpAccessResult> {

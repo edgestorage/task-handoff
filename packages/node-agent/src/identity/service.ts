@@ -515,6 +515,17 @@ export class NodeAgentIdentityService {
     });
   }
 
+  replaceCloudRelayBinding(binding: Omit<NodeAgentCloudRelayBinding, "updatedAt">) {
+    return this.repository.transaction(() => {
+      const previous = this.cloudRelayBinding();
+      if (previous && (previous.nodeHandle !== binding.nodeHandle || previous.accountId !== binding.accountId || previous.serviceOrigin !== binding.serviceOrigin)) {
+        this.clearCloudRelayPairings();
+        this.repository.retireCloudRelayTrust(previous.nodeHandle, now());
+      }
+      return this.saveCloudRelayBinding(binding);
+    });
+  }
+
   clearCloudRelayBinding() {
     this.repository.deleteCloudRelayBinding();
   }
