@@ -17,6 +17,8 @@ export const repository = {
     line: "打开第 {line} 行", clear: "清除选择", stale: "变更已更新，请刷新后重试。", partialBatch: "部分文件已处理，请刷新后核对剩余文件。",
   },
   fileManager: {
+    tree: "树形列表", grid: "平铺", searchFolders: "搜索当前目录下的文件夹", moreFolders: "加载更多文件夹",
+    limitedFolders: "此节点仅返回部分目录，搜索范围受限。", selectedFolder: "已选择", chooseFolder: "选择此文件夹", chooseTitle: "选择文件夹 · {name}",
     actions: "文件管理器操作",
     showGit: "显示 Git 状态", hasChanges: "目录内有变更", hasConflicts: "目录内有冲突",
     attach: "添加到 AI 会话附件", insertPath: "插入路径到 AI 输入框", alreadyAttached: "该文件已在附件中。",

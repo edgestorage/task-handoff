@@ -61,7 +61,7 @@ import { createBuiltinProjectFolderProjection } from "./builtin-projects/catalog
 import { DockerImageService } from "./docker-images.ts";
 import { NodeAgentInstanceEventForwarder } from "./events.ts";
 import { createThrottledResourceMetricsPublisher, DockerRuntimeMetricsCollector } from "./runtime-metrics.ts";
-import { folderPlaces, listFolderTree } from "./folders.ts";
+import { folderPlaces, listFolderPage, listFolderTree } from "./folders.ts";
 import { nodeAgentStorePaths, type NodeAgentStorePaths } from "./persistence/paths.ts";
 import { NodeAgentPersistenceMaintenance } from "./persistence/maintenance.ts";
 import { acquireNodeAgentSingletonLock, defaultNodeAgentSingletonLockPath } from "./process/singleton-lock.ts";
@@ -2221,6 +2221,7 @@ export async function createNodeAgentApp(options: CreateNodeAgentAppOptions = {}
     codexManagedSettings: true,
     controlPlaneTrust: true,
     folderPlaces: true,
+    folderPages: true,
     localFolderNameUpdate: true,
     updateObservation: true,
     kubernetes: kubernetesCapabilities(),
@@ -2362,6 +2363,7 @@ export async function createNodeAgentApp(options: CreateNodeAgentAppOptions = {}
     },
     listLocalFolders: () => state.listLocalFolders(),
     listFolderPlaces: folderPlaces,
+    listFolderPage,
     listFolderTree,
     createLocalFolder: (input) => state.createLocalFolder(input),
     updateLocalFolder: (id, input) => state.updateLocalFolder(id, input),

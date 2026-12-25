@@ -11,6 +11,9 @@ import {
   NodeAgentModelRelaySchema,
   NodeAgentPairingInviteResponseSchema,
   NodeFolderPlaceSchema,
+  NodeFolderPageSchema,
+  nodeFolderPageParams,
+  type NodeFolderPageQuery,
   NodeFolderTreeEntrySchema,
   NodeImageAvailabilitySchema,
   NodeJoinInviteStatusSchema,
@@ -119,6 +122,9 @@ export function createControlPlaneNodeAdminApi(transport: ControlPlaneClientTran
     },
     listFolders(nodeId: string, signal?: AbortSignal) {
       return requestData(folderPath(nodeId), z.array(NodeLocalFolderSchema), { signal });
+    },
+    listFolderPage(nodeId: string, input: NodeFolderPageQuery, signal?: AbortSignal) {
+      return requestData(`${nodePath(nodeId)}/folders/page?${nodeFolderPageParams(input)}`, NodeFolderPageSchema, { signal });
     },
     listFolderPlaces(nodeId: string, signal?: AbortSignal) {
       return requestData(`${nodePath(nodeId)}/folders/places`, z.array(NodeFolderPlaceSchema), { signal });

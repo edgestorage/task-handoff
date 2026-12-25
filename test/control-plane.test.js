@@ -1896,6 +1896,9 @@ function createMockNodeAgentFetch(options = {}) {
     if (path === "/folders/tree") {
       return jsonResponse(options.folderTree || []);
     }
+    if (path === "/folders/page") {
+      return jsonResponse({ path: "/workspace", version: "snapshot", entries: [{ name: "project", path: "/workspace/project" }] });
+    }
     if (path === "/folders/places") {
       if (options.folderPlacesUnsupported) return errorResponse("Folder places are unavailable.", 404, "NOT_FOUND");
       return jsonResponse(options.folderPlaces || []);
@@ -10675,12 +10678,37 @@ test("node agent proxies instance websocket subprotocols", async (t) => {
   ]);
 });
 
+test("folder pages use the v0.0.79 tree only when the node lacks folderPages", async () => {
+  const { ControlPlaneService } = require("../packages/control-plane/src/control-plane/application/service.ts");
+  const capabilities = { folderPlaces: true };
+  const node = { capabilities: { agent: { capabilities } } };
+  const entry = { path: "/work/project", name: "project" };
+  const request = { path: "/work", search: "PRO" };
+  const service = Object.create(ControlPlaneService.prototype);
+  service.requireNode = () => node;
+  service.nodeAgentGateway = {
+    listFolderTree(target, input) {
+      assert.equal(target, node);
+      assert.deepEqual(input, { path: "/work", depth: 1 });
+      return [{ path: "/work", children: [{ ...entry, children: [] }, { name: "other", path: "/work/other" }] }];
+    },
+    listFolderPage(target, input) {
+      assert.equal(target, node);
+      assert.deepEqual(input, request);
+      return { path: "/work", entries: [entry], version: "current" };
+    },
+  };
+  assert.deepEqual(await service.listNodeFolderPage("node", request), { path: "/work", entries: [entry], limited: true });
+  capabilities.folderPages = true;
+  assert.deepEqual(await service.listNodeFolderPage("node", request), { path: "/work", entries: [entry], version: "current" });
+});
+
 test("control plane checks node agent runtime targets and lists their images", async (t) => {
   const timestamp = new Date().toISOString();
   const nodeAgentOptions = {
     nodeId: "node_agent",
     health: {
-      capabilities: { folderPlaces: true },
+      capabilities: { folderPlaces: true, folderPages: true },
       build: {
         component: "node-agent",
         packageName: "@task-handoff/node-agent",
@@ -10770,7 +10798,7 @@ test("control plane checks node agent runtime targets and lists their images", a
     role: "node-agent",
     nodeId: "node_agent",
     protocolVersion: CONTROL_PLANE_PROTOCOL_VERSION,
-    capabilities: { folderPlaces: true },
+    capabilities: { folderPlaces: true, folderPages: true },
     build: {
       component: "node-agent",
       packageName: "@task-handoff/node-agent",
@@ -10804,6 +10832,9 @@ test("control plane checks node agent runtime targets and lists their images", a
   const folders = await json(app, "GET", "/api/nodes/node_agent/folders/tree?path=%2Fworkspace&depth=1");
   assert.equal(folders.statusCode, 200);
   assert.equal(folders.body.data[0].children[0].path, "/workspace/project");
+  const page = await json(app, "GET", "/api/nodes/node_agent/folders/page?path=%2Fworkspace&search=pro&offset=80");
+  assert.equal(page.statusCode, 200);
+  assert.deepEqual(page.body.data, { path: "/workspace", version: "snapshot", entries: [{ name: "project", path: "/workspace/project" }] });
   const places = await json(app, "GET", "/api/nodes/node_agent/folders/places");
   assert.equal(places.statusCode, 200);
   assert.deepEqual(places.body.data, [
@@ -10820,6 +10851,7 @@ test("control plane checks node agent runtime targets and lists their images", a
     ["GET", "http://agent.example:8091/api/node-agent/runtimes", true, undefined],
     ["GET", "http://agent.example:8091/api/node-agent/docker/images", true, undefined],
     ["GET", "http://agent.example:8091/api/node-agent/folders/tree?path=%2Fworkspace&depth=1", true, undefined],
+    ["GET", "http://agent.example:8091/api/node-agent/folders/page?path=%2Fworkspace&search=pro&offset=80", true, undefined],
     ["GET", "http://agent.example:8091/api/node-agent/folders/places", true, undefined],
     ["GET", "http://agent.example:8091/api/node-agent/folders/places", true, undefined],
     ["GET", "http://agent.example:8091/api/node-agent/folders/tree?depth=0", true, undefined],

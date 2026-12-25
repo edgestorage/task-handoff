@@ -283,6 +283,15 @@ async function workspace(t, apiOverrides = {}, propOverrides = {}, desktopOverri
   return { ...mounted, calls, toasts };
 }
 
+test("grid shows only the current level and preserves the expanded tree", async (context) => {
+  const { state } = await workspace(context);
+  await state.toggleDirectory(entry(runtimePath("docs"), "directory"));
+  state.layout.value = "grid";
+  assert.deepEqual(state.workspaceTreeNodes.value.map((node) => node.name), ["docs", "README.md"]);
+  state.layout.value = "tree";
+  assert.deepEqual(state.workspaceTreeNodes.value.map((node) => node.name), ["docs", "guide.md", "README.md"]);
+});
+
 test("up from a preview browses its containing directory, then continues up from the directory", async (t) => {
   const { state, calls } = await workspace(t);
   const path = runtimePath("docs/guide.md");
@@ -661,11 +670,9 @@ test("back restores search, selection, scroll and expansion; a new navigation di
 
 test("typed paths enter a directory or open a file without overwriting the browser root", async (t) => {
   const { state } = await workspace(t);
-  state.pathText.value = "docs";
-  await state.submitPath();
+  await state.submitPath("docs");
   assert.equal(state.currentDirectoryPath.value, runtimePath("docs"));
-  state.pathText.value = runtimePath("README.md");
-  await state.submitPath();
+  await state.submitPath(runtimePath("README.md"));
   assert.equal(state.currentFilePath.value, runtimePath("README.md"));
   await state.travel(-1);
   assert.equal(state.currentDirectoryPath.value, runtimePath("docs"));
@@ -679,8 +686,7 @@ test("typed paths show directory loading until the target resolves", async (t) =
       return new Promise((resolve) => { finish = () => resolve({ path, snapshotId: "target", entries: [] }); });
     },
   });
-  state.pathText.value = "docs";
-  const navigation = state.submitPath();
+  const navigation = state.submitPath("docs");
   await tick();
   assert.equal(state.loadingDirectoryPath.value, runtimePath("docs"));
   finish();

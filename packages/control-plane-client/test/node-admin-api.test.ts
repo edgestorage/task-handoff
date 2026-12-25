@@ -100,6 +100,7 @@ test("node admin routes never surface node auth secrets", async () => {
 test("node admin folder and runtime routes preserve query parameters", async () => {
   const { api, requests } = fixture((path, init) => {
     if (path.includes("/folders/tree")) return { data: [{ name: "workspace", path: "/workspace", children: [] }] };
+    if (path.includes("/folders/page")) return { data: { path: "/workspace", version: "one", entries: [], future: true } };
     if (path.endsWith("/folders/places")) return { data: [{ kind: "home", name: "Home", path: "/home/agent" }] };
     if (path.includes("/runtimes/")) return { data: runtime() };
     if (path.endsWith("/runtimes")) return { data: [runtime()] };
@@ -110,6 +111,7 @@ test("node admin folder and runtime routes preserve query parameters", async () 
   const folders = await api.listFolders("nod_0000000000001");
   assert.equal(folders[0].path, "/workspace");
   await api.listFolderTree("nod_0000000000001", { path: "/workspace", depth: 2 });
+  assert.deepEqual(await api.listFolderPage("nod_0000000000001", { path: "/workspace", search: "a&b", offset: 80 }), { path: "/workspace", version: "one", entries: [] });
   await api.listFolderPlaces("nod_0000000000001");
   await api.createFolder("nod_0000000000001", { name: "w", path: "/w" });
   await api.removeFolder("nod_0000000000001", "nlf/one");
@@ -119,6 +121,7 @@ test("node admin folder and runtime routes preserve query parameters", async () 
   assert.deepEqual(requests.map((entry) => [entry.path, entry.init?.method]), [
     ["/api/nodes/nod_0000000000001/local-folders", undefined],
     ["/api/nodes/nod_0000000000001/folders/tree?path=%2Fworkspace&depth=2", undefined],
+    ["/api/nodes/nod_0000000000001/folders/page?path=%2Fworkspace&search=a%26b&offset=80", undefined],
     ["/api/nodes/nod_0000000000001/folders/places", undefined],
     ["/api/nodes/nod_0000000000001/local-folders", "POST"],
     ["/api/nodes/nod_0000000000001/local-folders/nlf%2Fone", "DELETE"],

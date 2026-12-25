@@ -1,4 +1,5 @@
 import type { FastifyInstance } from "fastify";
+import { NodeFolderPageQuerySchema, type NodeFolderPageQuery } from "@task-handoff/protocol/control-plane";
 import { conditionalJsonResponse } from "../conditional-json.ts";
 import {
   CreateLocalFolderSchema,
@@ -16,6 +17,7 @@ type RuntimeRouteOperations = {
   checkRuntime(id: string): Promise<unknown>;
   listLocalFolders(): unknown;
   listFolderPlaces(): unknown;
+  listFolderPage(input: NodeFolderPageQuery): Promise<unknown>;
   listFolderTree(input: ReturnType<typeof FolderTreeQuerySchema.parse>): unknown;
   createLocalFolder(input: ReturnType<typeof CreateLocalFolderSchema.parse>): unknown;
   updateLocalFolder(id: string, input: ReturnType<typeof UpdateLocalFolderSchema.parse>): unknown;
@@ -41,6 +43,9 @@ export function registerRuntimeRoutes(app: FastifyInstance, operations: RuntimeR
 
   app.get("/api/node-agent/local-folders", async () => ({ data: operations.listLocalFolders() }));
   app.get("/api/node-agent/folders/places", async () => ({ data: operations.listFolderPlaces() }));
+  app.get("/api/node-agent/folders/page", async (request) => ({
+    data: await operations.listFolderPage(NodeFolderPageQuerySchema.parse(request.query)),
+  }));
   app.get("/api/node-agent/folders/tree", async (request) => ({
     data: operations.listFolderTree(FolderTreeQuerySchema.parse(request.query)),
   }));

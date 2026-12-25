@@ -65,33 +65,26 @@
                 >
                   <SourceStep
                     v-model:new-project-open="newProjectOpen"
-                    :can-browse-project-folder="canBrowseProjectFolder"
                     :can-create-project="canCreateProject"
                     :can-manage-secrets="canManageSecrets"
                     :can-select-local-folder="canSelectLocalFolder"
                     :choose-folder-value="chooseFolderValue"
                     :creating-local-folder="creatingLocalFolder"
                     :creating-project="creatingProject"
-                    :loading-node-folder-tree="loadingNodeFolderTree"
                     :local-folder-select-value="localFolderSelectValue"
                     :local-folders="localFolders.data.value || []"
                     :local-path-open="localPathOpen"
                     :local-path-placeholder="localPathPlaceholder"
                     :git-credentials="gitCredentials.data.value || []"
                     :new-project="newProject"
-                    :node-folder-tree-error="nodeFolderTreeError"
-                    :node-folder-tree-rows="nodeFolderTreeRows"
                     :project-create-error="projectCreateError"
                     :projects="workspaceProjects"
-                    :show-node-folder-tree="showNodeFolderTree"
                     :source-draft="sourceDraft"
                     :can-select-managed="workspaceOptions.managed"
                     :can-select-git="workspaceOptions.git"
                     @choose-project-folder-path="chooseProjectFolderPath"
                     @create-project="createQuickProject"
-                    @load-node-folder-roots="loadNodeFolderRoots"
                     @select-local-folder="selectLocalFolder"
-                    @select-node-folder-path="selectNodeFolderPath"
                     @select-source-mode="selectSourceMode"
                     @set-local-folder-path="setLocalFolderPath"
                   />
@@ -117,6 +110,14 @@
       </div>
     </DialogContent>
   </Dialog>
+  <ProjectFolderPicker
+    v-if="runtimeDraft.nodeId"
+    v-model:open="folderPickerOpen"
+    choose-only
+    :node-id="runtimeDraft.nodeId"
+    :node-name="selectedNode?.name || runtimeDraft.nodeId"
+    @selected="setLocalFolderPath"
+  />
 </template>
 
 <script setup lang="ts">
@@ -127,7 +128,7 @@ import { ArrowRight, Check, LoaderCircle, Plus, X } from "@lucide/vue";
 import { useI18n } from "vue-i18n";
 import { supportsNodeGitWorkspaceProvisioning, supportsNodeManagedGitCredentialRegistry } from "@task-handoff/protocol/control-plane";
 import { translateApiError } from "../../i18n/apiError";
-import { checkNodeRuntime, createControlledInstance, createImage, createProject, listNodeFolderTree, useAuthSessionQuery, useCurrentAccessQuery, useEnvironmentTemplatesQuery, useGitCredentialsQuery, useImageOptionsQuery, useModelsQuery, useNodeImageAvailabilityQuery, useNodeLocalFoldersQuery, useNodeRuntimesPayloadQuery, useNodesQuery, useProjectsQuery } from "../../api/queries";
+import { checkNodeRuntime, createControlledInstance, createImage, createProject, useAuthSessionQuery, useCurrentAccessQuery, useEnvironmentTemplatesQuery, useGitCredentialsQuery, useImageOptionsQuery, useModelsQuery, useNodeImageAvailabilityQuery, useNodeLocalFoldersQuery, useNodeRuntimesPayloadQuery, useNodesQuery, useProjectsQuery } from "../../api/queries";
 import { controlPlaneQueryKeys } from "../../api/queryKeys.ts";
 import type { CreateControlledInstanceResult, InstanceBoardItem } from "../../api/types";
 import { Button } from "../../components/ui/button";
@@ -137,10 +138,9 @@ import RuntimeStep from "./new-instance/RuntimeStep.vue";
 import SourceStep from "./new-instance/SourceStep.vue";
 import { dockerDaemonDetails, nodePlatform, type DockerRuntimeCheckState } from "./new-instance/dockerRuntimeGuidance";
 import { defaultImageTag, resolveImageTag } from "./new-instance/imageTagSelection";
-import type { NodeFolderTreeNode } from "./new-instance/nodeFolderTree";
+import ProjectFolderPicker from "./shared/ProjectFolderPicker.vue";
 import type { InstanceDraft, NewImageDraft, NewProjectDraft, ProjectFolderSelection, RuntimeDraft, SourceDraft, SourceMode, WizardStep } from "./new-instance/newInstanceTypes";
 import { nodeFolderSelectionMode, nodePathName } from "./nodePath";
-import { useNodeFolderBrowser } from "./useNodeFolderBrowser";
 import { showControlPlaneToast } from "./useControlPlaneToasts";
 
 const { t } = useI18n();
@@ -202,18 +202,7 @@ const sourceDraft = reactive<SourceDraft>({
   localFolderId: "",
   localPath: "",
 });
-const {
-  error: nodeFolderTreeError,
-  loadRoots: loadNodeFolderRootsForNode,
-  loading: loadingNodeFolderTree,
-  reset: resetNodeFolderTree,
-  rows: nodeFolderTreeRows,
-  selectFolder: expandNodeFolder,
-} = useNodeFolderBrowser({
-  errorText,
-  load: listNodeFolderTree,
-  onSelect: setLocalFolderPath,
-});
+const folderPickerOpen = ref(false);
 const runtimeDraft = reactive<RuntimeDraft>({
   nodeId: "",
   runtimeId: "",
@@ -265,8 +254,6 @@ const localFolderPath = computed(() => sourceDraft.localPath.trim());
 const localFolderSelectValue = computed(() => (localPathOpen.value || localFolderPath.value ? chooseFolderValue : sourceDraft.localFolderId));
 const selectedWorkspaceNodeIsControlPlaneLocal = computed(() => selectedNode.value?.labels[CONTROL_PLANE_LOCAL_NODE_LABEL] === "true");
 const folderSelectionMode = computed(() => nodeFolderSelectionMode(selectedWorkspaceNodeIsControlPlaneLocal.value, Boolean(props.chooseProjectFolder)));
-const canBrowseProjectFolder = computed(() => folderSelectionMode.value === "native");
-const showNodeFolderTree = computed(() => sourceDraft.mode === "local-folder" && localPathOpen.value && Boolean(runtimeDraft.nodeId) && folderSelectionMode.value === "node");
 const localPathPlaceholder = computed(() => (folderSelectionMode.value === "native" ? "/Users/me/project" : "/path/to/project/on-node"));
 const runtimesForSelectedNode = workspaceRuntimes;
 const selectedNodePlatform = computed(() => nodePlatform(selectedNode.value));
@@ -386,21 +373,9 @@ watch(
   { immediate: true },
 );
 
-watch(
-  () => runtimeDraft.nodeId,
-  () => {
-    resetNodeFolderTree();
-  },
-);
-
-watch(
-  showNodeFolderTree,
-  (open) => {
-    if (open && !nodeFolderTreeRows.value.length) {
-      void loadNodeFolderRoots();
-    }
-  },
-);
+watch(() => [runtimeDraft.nodeId, runtimeDraft.runtimeId, sourceDraft.mode], () => {
+  folderPickerOpen.value = false;
+});
 
 watch(
   () => imageOptions.data.value,
@@ -526,13 +501,8 @@ function selectSourceMode(mode: SourceMode) {
 function selectLocalFolder(value: string) {
   projectCreateError.value = "";
   if (value === chooseFolderValue) {
-    sourceDraft.localFolderId = "";
-    localPathOpen.value = true;
-    if (canBrowseProjectFolder.value) {
-      void chooseProjectFolderPath();
-    } else {
-      void loadNodeFolderRoots();
-    }
+    if (!sourceDraft.localFolderId) localPathOpen.value = true;
+    void chooseProjectFolderPath();
     return;
   }
   sourceDraft.localFolderId = value;
@@ -724,8 +694,8 @@ async function createQuickProject() {
 }
 
 async function chooseProjectFolderPath() {
-  if (!canBrowseProjectFolder.value) {
-    localPathOpen.value = true;
+  if (folderSelectionMode.value === "node") {
+    folderPickerOpen.value = Boolean(runtimeDraft.nodeId);
     return;
   }
   const nodeId = runtimeDraft.nodeId;
@@ -742,8 +712,7 @@ async function chooseProjectFolderPath() {
   }
   creatingLocalFolder.value = true;
   try {
-    sourceDraft.localFolderId = "";
-    sourceDraft.localPath = path;
+    setLocalFolderPath(path);
   } catch (error) {
     showControlPlaneToast(errorText(error), "error");
   } finally {
@@ -757,14 +726,6 @@ function setLocalFolderPath(value: string) {
   if (value.trim()) {
     sourceDraft.localFolderId = "";
   }
-}
-
-async function loadNodeFolderRoots() {
-  await loadNodeFolderRootsForNode(runtimeDraft.nodeId);
-}
-
-async function selectNodeFolderPath(folder: NodeFolderTreeNode) {
-  await expandNodeFolder(folder);
 }
 
 async function createQuickImage() {

@@ -76,20 +76,11 @@
       </div>
       <span v-if="localPathOpen || sourceDraft.localPath" class="field-with-action">
         <ControlPlaneInput :model-value="sourceDraft.localPath" :placeholder="localPathPlaceholder" @update:model-value="$emit('set-local-folder-path', $event)" />
-        <Button v-if="canBrowseProjectFolder" variant="outline" size="sm" :disabled="creatingLocalFolder" @click="$emit('choose-project-folder-path')">
+        <Button variant="outline" size="sm" :disabled="creatingLocalFolder" @click="$emit('choose-project-folder-path')">
           <FolderOpen :size="14" />
           <span>{{ creatingLocalFolder ? t("instances.create.choosing") : t("instances.create.browse") }}</span>
         </Button>
       </span>
-      <NodeFolderTree
-        v-if="showNodeFolderTree"
-        :error="nodeFolderTreeError"
-        :loading="loadingNodeFolderTree"
-        :rows="nodeFolderTreeRows"
-        :selected-path="sourceDraft.localPath"
-        @refresh="$emit('load-node-folder-roots')"
-        @select="$emit('select-node-folder-path', $event)"
-      />
     </div>
 
     <p v-if="projectCreateError" class="control-plane-error">{{ projectCreateError }}</p>
@@ -109,15 +100,12 @@ import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "../../
 import ControlPlaneInput from "../shared/ControlPlaneInput.vue";
 import ControlPlaneSelect from "../shared/ControlPlaneSelect.vue";
 import ControlPlaneSelectItem from "../shared/ControlPlaneSelectItem.vue";
-import NodeFolderTree from "./NodeFolderTree.vue";
-import type { NodeFolderTreeNode } from "./nodeFolderTree";
 import type { NewProjectDraft, SourceDraft, SourceMode } from "./newInstanceTypes";
 
 const { locale, t } = useI18n();
 const noCredentialValue = "__none__";
 
 const props = defineProps<{
-  canBrowseProjectFolder: boolean;
   canCreateProject: boolean;
   canManageSecrets: boolean;
   canSelectLocalFolder: boolean;
@@ -125,19 +113,15 @@ const props = defineProps<{
   creatingLocalFolder: boolean;
   creatingProject: boolean;
   gitCredentials: GitCredentialPublic[];
-  loadingNodeFolderTree: boolean;
   localFolderSelectValue: string;
   localFolders: NodeLocalFolder[];
   localPathOpen: boolean;
   localPathPlaceholder: string;
   newProject: NewProjectDraft;
   newProjectOpen: boolean;
-  nodeFolderTreeError: string;
-  nodeFolderTreeRows: NodeFolderTreeNode[];
   canSelectManaged: boolean;
   projectCreateError: string;
   projects: Project[];
-  showNodeFolderTree: boolean;
   sourceDraft: SourceDraft;
   canSelectGit: boolean;
 }>();
@@ -147,9 +131,7 @@ const enabledGitCredentials = computed(() => props.gitCredentials.filter((creden
 const emit = defineEmits<{
   "choose-project-folder-path": [];
   "create-project": [];
-  "load-node-folder-roots": [];
   "select-local-folder": [value: string];
-  "select-node-folder-path": [folder: NodeFolderTreeNode];
   "select-source-mode": [mode: SourceMode];
   "set-local-folder-path": [value: string];
   "update:newProjectOpen": [open: boolean];

@@ -23,6 +23,9 @@ import {
   NodeAgentControlPlanePairingIdentityRequestSchema,
   NodeAgentControlPlaneConnectionSchema,
   NodeFolderTreeEntrySchema,
+  NodeAgentFolderPageSchema,
+  nodeFolderPageParams,
+  type NodeFolderPageQuery,
   NodeFolderPlaceSchema,
   NodeLocalFolderSchema,
   NodeModelAssignmentSchema,
@@ -525,6 +528,10 @@ export class ControlPlaneNodeAgentGateway {
     }
     const query = params.toString();
     return this.client.requestSchema(node, `/folders/tree${query ? `?${query}` : ""}`, z.array(NodeFolderTreeEntrySchema));
+  }
+
+  listFolderPage(node: Node, input: NodeFolderPageQuery) {
+    return this.client.requestSchema(node, `/folders/page?${nodeFolderPageParams(input)}`, NodeAgentFolderPageSchema);
   }
 
   listFolderPlaces(node: Node) {

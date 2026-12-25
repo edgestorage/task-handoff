@@ -1,13 +1,13 @@
 <template>
-  <div class="repository-file-tree" role="tree" :aria-label="label" :data-density="view ? (view.compact ? 'compact' : 'standard') : undefined">
+  <div class="repository-file-tree" :role="grid ? 'listbox' : 'tree'" :aria-label="label" :data-grid="grid || undefined" :data-density="view ? (view.compact ? 'compact' : 'standard') : undefined" @click.self="emit('clear')">
     <div v-for="(node, index) in nodes" :key="node.id" class="repository-tree-item" :data-tools="$slots.actions ? '' : undefined" :style="{ '--repository-tree-depth': node.depth }" role="none">
     <slot name="leading" :node="node" />
     <button
       type="button"
       class="repository-file-tree-row"
-      role="treeitem"
-      :aria-level="node.depth + 1"
-      :aria-expanded="node.expandable ? Boolean(node.expanded) : undefined"
+      :role="grid ? 'option' : 'treeitem'"
+      :aria-level="grid ? undefined : node.depth + 1"
+      :aria-expanded="!grid && node.expandable ? Boolean(node.expanded) : undefined"
       :aria-selected="enabled(node) ? Boolean(node.active) : undefined"
       :data-active="node.active ? 'true' : undefined"
       :data-loading="node.loading ? 'true' : undefined"
@@ -20,16 +20,16 @@
       :title="node.path"
       @focus="focusedId = node.id"
       @keydown="handleKey($event, node, index)"
-      @click.capture="enabled(node) && emit('highlight', node)"
+      @click.capture="enabled(node) && (!selectDirectory || !($event.target as Element).closest('.repository-file-tree-disclosure')) && emit('highlight', node)"
       @contextmenu="enabled(node) && emit('highlight', node)"
       @click="($slots.leading || !hasDisclosure(node)) && enabled(node) && $event.detail < 2 && emit('select', node)"
       @dblclick="node.kind === 'directory' && enabled(node) && emit('enterDirectory', node)"
     >
-      <span v-if="!$slots.leading && hasDisclosure(node)" class="repository-file-tree-disclosure" :data-loading="node.loading ? 'true' : undefined" :title="node.loading ? t('repository.workspace.directoryLoading') : node.expandable ? undefined : t('repository.fileManager.enterDirectory')" @click.stop="activateDisclosure(node)" @dblclick.stop>
+      <span v-if="!grid && !$slots.leading && hasDisclosure(node)" class="repository-file-tree-disclosure" :data-loading="node.loading ? 'true' : undefined" :title="node.loading ? t('repository.workspace.directoryLoading') : node.expandable ? undefined : t('repository.fileManager.enterDirectory')" @click.stop="activateDisclosure(node)" @dblclick.stop>
         <LoaderCircle v-if="node.loading" class="repository-file-tree-spin" :size="13" aria-hidden="true" />
         <ChevronRight v-else class="repository-file-tree-chevron" :class="{ open: node.expanded }" :size="13" />
       </span>
-      <span v-else-if="!$slots.leading" class="repository-file-tree-spacer" />
+      <span v-else-if="!grid && !$slots.leading" class="repository-file-tree-spacer" />
       <RepositoryEntryIcon v-if="view" :node="node" />
       <Folder v-else-if="node.kind === 'directory'" :size="14" />
       <FileDiff v-else-if="node.icon === 'diff'" :size="14" />
@@ -81,8 +81,9 @@ export type RepositoryFileTreeNode = {
   changes?: ExplorerChange[];
 };
 
-const props = defineProps<{ label: string; nodes: RepositoryFileTreeNode[]; view?: ExplorerView }>();
+const props = defineProps<{ label: string; nodes: RepositoryFileTreeNode[]; view?: ExplorerView; grid?: boolean; selectDirectory?: boolean }>();
 const emit = defineEmits<{
+  clear: [];
   highlight: [node: RepositoryFileTreeNode];
   select: [node: RepositoryFileTreeNode];
   enterDirectory: [node: RepositoryFileTreeNode];
@@ -115,6 +116,11 @@ function activateDisclosure(node: RepositoryFileTreeNode) {
 
 function handleKey(event: KeyboardEvent, node: RepositoryFileTreeNode, index: number) {
   if (event.metaKey || event.ctrlKey || event.altKey) return;
+  if ((props.selectDirectory || props.grid) && event.key === " ") {
+    event.preventDefault();
+    emit("highlight", node);
+    return;
+  }
   if (hasDisclosure(node) && (event.key === " " || (!props.view && event.key === "Enter"))) {
     event.preventDefault();
     activateDisclosure(node);
@@ -122,21 +128,26 @@ function handleKey(event: KeyboardEvent, node: RepositoryFileTreeNode, index: nu
   }
   if (!props.view) return;
   const rows = props.nodes;
+  const tree = (event.currentTarget as HTMLElement).closest(".repository-file-tree");
+  const columns = props.grid && tree && (event.key === "ArrowUp" || event.key === "ArrowDown")
+    ? getComputedStyle(tree).gridTemplateColumns.split(" ").length : 1;
   let next = index;
   switch (event.key) {
     case "Enter": emit("select", node); break;
-    case "F2": emit("rename", node); break;
-    case "ArrowDown": next++; break;
-    case "ArrowUp": next--; break;
+    case "F2": if (!props.selectDirectory) emit("rename", node); break;
+    case "ArrowDown": next += columns; break;
+    case "ArrowUp": next -= columns; break;
     case "Home": next = 0; break;
     case "End": next = rows.length - 1; break;
     case "ArrowRight":
+      if (props.grid) { next++; break; }
       if (node.expandable && !node.expanded) {
         if (!node.loading) emit("toggle", node);
       }
       else if (rows[index + 1]?.depth > node.depth) next++;
       break;
     case "ArrowLeft":
+      if (props.grid) { next--; break; }
       if (node.expanded) emit("toggle", node);
       else if (node.depth) while (next > 0 && rows[next].depth >= node.depth) next--;
       break;
@@ -150,7 +161,6 @@ function handleKey(event: KeyboardEvent, node: RepositoryFileTreeNode, index: nu
     if (event.key === "ArrowRight") return;
     next += direction;
   }
-  const tree = (event.currentTarget as HTMLElement).closest('[role="tree"]');
   if (rows[next]) tree?.querySelector<HTMLElement>(`[data-node-index="${next}"]`)?.focus();
 }
 </script>
@@ -207,6 +217,13 @@ function handleKey(event: KeyboardEvent, node: RepositoryFileTreeNode, index: nu
   .repository-tree-actions:not(:empty)::before { content: ""; position: absolute; inset: 0 100% 0 -12px; background: linear-gradient(to right, transparent, var(--tree-row-bg)); pointer-events: none; }
   .repository-tree-item:not(:hover, :focus-within, :has([data-state="open"])) .repository-tree-actions { opacity: 0; pointer-events: none; }
 }
+.repository-file-tree[data-grid] { grid-template-columns: repeat(auto-fill, minmax(min(100%, 104px), 1fr)); gap: 6px; padding: 6px; align-content: start; }
+.repository-file-tree[data-grid] .repository-file-tree-row { flex-direction: column; padding: 10px 6px 6px; gap: 6px; text-align: center; cursor: pointer; min-height: 94px; }
+.repository-file-tree[data-grid] .repository-file-tree-row::before { display: none; }
+.repository-file-tree[data-grid] .repository-file-tree-row > svg { width: 34px; height: 34px; }
+.repository-file-tree[data-grid] .repository-file-tree-label { width: 100%; align-content: start; }
+.repository-file-tree[data-grid] .repository-file-tree-label > span { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow-wrap: anywhere; white-space: normal; }
+.repository-file-tree[data-grid] .repository-file-tree-git { position: absolute; top: 6px; right: 6px; }
 @container (max-width: 320px) { .repository-file-tree-size { display: none; } }
 @media (pointer: coarse) { .repository-file-tree[data-density] .repository-file-tree-row { min-height: 44px; } }
 @keyframes repository-file-tree-spin { to { transform: rotate(360deg); } }

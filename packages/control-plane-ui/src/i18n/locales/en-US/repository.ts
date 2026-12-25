@@ -19,6 +19,8 @@ export const repository = {
     line: "Open line {line}", clear: "Clear selection", stale: "Changes have moved. Refresh and try again.", partialBatch: "Some files were processed. Refresh to check the remaining files.",
   },
   fileManager: {
+    tree: "Tree view", grid: "Grid view", searchFolders: "Search folders in this directory", moreFolders: "Load more folders",
+    limitedFolders: "This node may return only part of the directory. Search is limited.", selectedFolder: "Selected", chooseFolder: "Select folder", chooseTitle: "Select folder · {name}",
     actions: "File manager actions",
     showGit: "Show Git status", hasChanges: "Contains changes", hasConflicts: "Contains conflicts",
     attach: "Attach to AI session", insertPath: "Insert path into AI draft", alreadyAttached: "This file is already attached.",

@@ -1,31 +1,11 @@
 <template>
-  <NodeStorageFolderPickerDialog
-    :breadcrumbs="picker.breadcrumbs.value"
-    :can-confirm="picker.canConfirm.value"
-    :can-go-up="picker.canGoUp.value"
-    :current-path="picker.currentPath.value"
-    :error="picker.error.value"
-    :loading="picker.loading.value"
-    :node-name="nodeName"
-    :open="open"
-    :places="picker.places.value"
-    :rows="picker.rows.value"
-    :selected-path="picker.selectedPath.value"
-    :submit-error="picker.submitError.value"
-    :submitting="picker.submitting.value"
-    @confirm="confirm"
-    @navigate="picker.navigateTo"
-    @refresh="picker.refresh"
-    @select="picker.selectFolder"
-    @up="picker.goUp"
-    @update:open="setOpen"
-  />
+  <NodeStorageFolderPickerDialog :picker="picker" :choose-only="chooseOnly" @confirm="confirm" @cancel="setOpen(false)" />
 </template>
 
 <script setup lang="ts">
 import { watch } from "vue";
 import { useI18n } from "vue-i18n";
-import { createNodeLocalFolder, listNodeFolderPlaces, listNodeFolderTree, listNodeLocalFolders } from "../../../api/queries";
+import { createNodeLocalFolder, listNodeFolderPage, listNodeFolderPlaces, listNodeFolderTree, listNodeLocalFolders } from "../../../api/queries";
 import type { NodeLocalFolder } from "../../../api/types";
 import NodeStorageFolderPickerDialog from "../settings/NodeStorageFolderPickerDialog.vue";
 import { useNodeStorageFolderPicker } from "../settings/useNodeStorageFolderPicker";
@@ -34,6 +14,7 @@ import { createOrReuseNodeLocalFolder } from "./nodeLocalFolderConflict";
 
 const props = defineProps<{
   folders?: NodeLocalFolder[];
+  chooseOnly?: boolean;
   nodeId: string;
   nodeName: string;
   open: boolean;
@@ -41,12 +22,17 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   created: [folder: NodeLocalFolder];
+  selected: [path: string];
   "update:open": [open: boolean];
 }>();
 const { t } = useI18n();
 
 const picker = useNodeStorageFolderPicker({
   createFolder: async (nodeId, input) => {
+    if (props.chooseOnly) {
+      emit("selected", input.path);
+      return;
+    }
     const folder = await createOrReuseNodeLocalFolder({
       createFolder: () => createNodeLocalFolder(nodeId, input),
       knownFolders: props.folders || [],
@@ -54,11 +40,12 @@ const picker = useNodeStorageFolderPicker({
       nodeId,
       path: input.path,
     });
-    emit("created", folder);
+    if (props.open && nodeId === props.nodeId) emit("created", folder);
     return folder;
   },
   errorText: (error) => translateApiError(error, t),
   loadFolders: listNodeFolderTree,
+  loadPage: listNodeFolderPage,
   loadPlaces: listNodeFolderPlaces,
   refresh: async () => undefined,
 });

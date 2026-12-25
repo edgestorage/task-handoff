@@ -81,4 +81,23 @@ test("click and context menu select rows independently of opening files or enter
   loadingRow.dispatchEvent(new window.KeyboardEvent("keydown", { key: " ", bubbles: true }));
   await vue.nextTick();
   assert.equal(events.length, eventCount);
+
+  const pickerEvents = [];
+  const picker = vue.createApp(exports.default, {
+    label: "Folders", nodes: nodes.slice(0, 2), view: {}, grid: true, selectDirectory: true,
+    onHighlight: node => pickerEvents.push(`highlight:${node.id}`),
+    onSelect: node => pickerEvents.push(`open:${node.id}`),
+    onEnterDirectory: node => pickerEvents.push(`enter:${node.id}`),
+  });
+  const container = document.createElement("div");
+  document.body.append(container);
+  picker.mount(container);
+  context.after(() => picker.unmount());
+  const tile = container.querySelector('[role="option"]');
+  assert.equal(container.querySelector('.repository-file-tree-disclosure'), null);
+  tile.click();
+  tile.dispatchEvent(new window.KeyboardEvent("keydown", { key: " ", bubbles: true }));
+  tile.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+  tile.dispatchEvent(new window.MouseEvent("dblclick", { bubbles: true }));
+  assert.deepEqual(pickerEvents, ["highlight:src", "highlight:src", "open:src", "enter:src"]);
 });

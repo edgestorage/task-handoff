@@ -10,7 +10,7 @@
       <small>{{ directoryLoadError.path }}</small>
       <RepositoryErrorNotice :error="directoryLoadError.error" :fallback="t('repository.errors.directoryLoad')" />
     </div>
-    <RepositoryFileTree :label="t('repository.workspace.explorer')" :nodes="nodes" :view="view"
+    <RepositoryFileTree :label="t('repository.workspace.explorer')" :nodes="nodes" :view="view" :grid="grid"
       @highlight="$emit('highlight', $event)" @select="$emit('select', $event)" @enter-directory="$emit('select', $event)"
       @toggle="$emit('toggle', $event)" @rename="$emit('rename', $event)" />
     <div v-if="!nodes.length" class="repository-workspace-picker-empty">{{ t(searchQuery ? "repository.workspace.noSearchResults" : view ? "repository.fileManager.empty" : "repository.workspace.empty") }}</div>
@@ -27,6 +27,7 @@ import type { ExplorerView } from "./fileExplorer";
 
 defineProps<{
   directoryLoading?: boolean;
+  grid?: boolean;
   directoryLoadError?: { path: string; error: unknown };
   loading: boolean;
   nodes: RepositoryFileTreeNode[];

@@ -542,14 +542,9 @@ export function listNodeLocalFolders(nodeId: string) {
   return sharedControlPlaneClient.nodeAdmin.listFolders(nodeId);
 }
 
+export const listNodeFolderPage = sharedControlPlaneClient.nodeAdmin.listFolderPage;
+
 export function listNodeFolderTree(nodeId: string, input: { path?: string; depth?: number } = {}) {
-  const params = new URLSearchParams();
-  if (input.path) {
-    params.set("path", input.path);
-  }
-  if (input.depth !== undefined) {
-    params.set("depth", String(input.depth));
-  }
   return sharedControlPlaneClient.nodeAdmin.listFolderTree(nodeId, input);
 }
 

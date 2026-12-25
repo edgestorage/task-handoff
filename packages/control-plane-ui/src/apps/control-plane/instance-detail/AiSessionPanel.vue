@@ -1509,27 +1509,7 @@
         </article>
       </Transition>
     </Teleport>
-    <NodeStorageFolderPickerDialog
-      :breadcrumbs="newProjectPicker.breadcrumbs.value"
-      :can-confirm="newProjectPicker.canConfirm.value"
-      :can-go-up="newProjectPicker.canGoUp.value"
-      :current-path="newProjectPicker.currentPath.value"
-      :error="newProjectPicker.error.value"
-      :loading="newProjectPicker.loading.value"
-      :node-name="newProjectPicker.targetNode.value?.name || instance.nodeId"
-      :open="newProjectPicker.dialogOpen.value"
-      :places="newProjectPicker.places.value"
-      :rows="newProjectPicker.rows.value"
-      :selected-path="newProjectPicker.selectedPath.value"
-      :submit-error="newProjectPicker.submitError.value"
-      :submitting="newProjectPicker.submitting.value"
-      @confirm="confirmNewProject"
-      @navigate="newProjectPicker.navigateTo"
-      @refresh="newProjectPicker.refresh"
-      @select="newProjectPicker.selectFolder"
-      @up="newProjectPicker.goUp"
-      @update:open="newProjectPicker.setOpen"
-    />
+    <NodeStorageFolderPickerDialog :picker="newProjectPicker" @confirm="newProjectPicker.confirm" @cancel="newProjectPicker.close" />
     <Dialog :open="Boolean(pathGroupRenameTarget)" @update:open="setPathGroupRenameOpen">
       <DialogContent class="session-ai-path-rename-dialog">
         <DialogHeader>
@@ -1627,7 +1607,7 @@ import { isAiAgentId, type AiAgentId } from "../../../components/aiAgentIcon";
 import AiSessionForkConfirmDialog from "../../../components/ai-session/AiSessionForkConfirmDialog.vue";
 import { aiSessionListKey } from "./aiSessionList";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "../../../components/ui/dialog";
-import { checkoutAiSessionWorkspaceBranch, closeAiSession, createAiSession, createNodeLocalFolder, editAiSessionQueuedMessage, getAiSessionHistory, getAiSessionHistoryDetail, getAiSessionWorkspace, interruptAiSession, listNodeFolderPlaces, listNodeFolderTree, listNodeLocalFolders, markAiSessionRead, markAiSessionUnread, openAiSessionApp, removeAiSessionQueuedMessage, reorderAiSessionQueuedMessages, resolveAiSessionApproval, resumeAiSession, retryAiSessionQueuedMessage, sendAiSessionMessage, setAiSessionQueuePaused, steerAiSessionQueuedMessage, updateAiSessionModelSelection, updateAiSessionReasoningEffort, updateControlledInstance, updateNodeLocalFolder, uploadAiSessionAttachment, useControlPlaneSettingsQuery, useModelsQuery, useStoriesQuery } from "../../../api/queries";
+import { checkoutAiSessionWorkspaceBranch, closeAiSession, createAiSession, createNodeLocalFolder, editAiSessionQueuedMessage, getAiSessionHistory, getAiSessionHistoryDetail, getAiSessionWorkspace, interruptAiSession, listNodeFolderPage, listNodeFolderPlaces, listNodeFolderTree, listNodeLocalFolders, markAiSessionRead, markAiSessionUnread, openAiSessionApp, removeAiSessionQueuedMessage, reorderAiSessionQueuedMessages, resolveAiSessionApproval, resumeAiSession, retryAiSessionQueuedMessage, sendAiSessionMessage, setAiSessionQueuePaused, steerAiSessionQueuedMessage, updateAiSessionModelSelection, updateAiSessionReasoningEffort, updateControlledInstance, updateNodeLocalFolder, uploadAiSessionAttachment, useControlPlaneSettingsQuery, useModelsQuery, useStoriesQuery } from "../../../api/queries";
 import { createRepositoryWorkspaceWorktree, getRepositoryContext } from "../../../api/repository";
 import { controlPlaneQueryKeys } from "../../../api/queryKeys.ts";
 import { executeAiSessionCommand } from "../../../api/ai-session-commands";
@@ -2631,6 +2611,7 @@ watch(newSessionFolderId, (folderId) => {
   if (folder) newSessionFolderPathsByInstance.set(props.instance.id, folder.path);
 }, { immediate: true, flush: "sync" });
 async function registerNewSessionFolder(nodeId: string, input: { name: string; path: string }) {
+  const instanceId = props.instance.id;
   const folder = await createOrReuseNodeLocalFolder({
     createFolder: () => createNodeLocalFolder(nodeId, input),
     knownFolders: knownNewSessionFolders.value,
@@ -2638,6 +2619,7 @@ async function registerNewSessionFolder(nodeId: string, input: { name: string; p
     nodeId,
     path: input.path,
   });
+  if (props.instance.id !== instanceId || props.instance.nodeId !== nodeId) return folder;
   if (!(props.nodeLocalFolders || []).some((candidate) => candidate.id === folder.id)) {
     createdNewSessionFolders.value = [...createdNewSessionFolders.value.filter((candidate) => candidate.id !== folder.id), folder];
   }
@@ -2723,11 +2705,13 @@ const newProjectPicker = useNodeStorageFolderPicker({
   createFolder: registerNewSessionFolder,
   errorText: (error) => translateApiError(error, t),
   loadFolders: listNodeFolderTree,
+  loadPage: listNodeFolderPage,
   loadPlaces: listNodeFolderPlaces,
   refresh: async () => {
     await queryClient.invalidateQueries({ queryKey: ["control-plane-node-local-folders", props.instance.nodeId] });
   },
 });
+watch(() => props.instance.id, newProjectPicker.close);
 const newSessionFolderGroups = computed(() => {
   const matchingFolders = filterInstanceCwdFolders(newSessionFolders.value, newSessionFolderQuery.value, locale.value as string);
   const { pinned, builtin, user } = partitionInstanceCwdFolders(matchingFolders, props.creationPinnedFolderIds);
@@ -4373,9 +4357,6 @@ async function openNewProject() {
   }
 }
 
-async function confirmNewProject() {
-  await newProjectPicker.confirm();
-}
 
 async function createNewSession(permissionMode?: AiSessionPermissionMode) {
   if (creationMention && !creationMention.hasUserText.value && !newSessionAttachments.value.length) return;

@@ -1,8 +1,9 @@
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { z } from "zod";
-import type { NodeFolderTreeEntry } from "@task-handoff/protocol/control-plane";
+import type { NodeFolderPageQuery, NodeFolderTreeEntry } from "@task-handoff/protocol/control-plane";
 import { FolderTreeQuerySchema } from "./schemas.ts";
 
 export const MAX_FOLDER_TREE_CHILDREN = 80;
@@ -90,6 +91,28 @@ function readFolderTree(folderPath: string, depth: number): NodeFolderTreeEntry 
       })
     : [];
   return { name, path: resolvedPath, children };
+}
+
+export async function listFolderPage(input: NodeFolderPageQuery) {
+  const directory = requireBrowsableFolderPath(input.path);
+  const search = input.search?.toLowerCase();
+  const names: string[] = [];
+  const entries = await fs.promises.readdir(directory, { withFileTypes: true });
+  for (const entry of entries) {
+    if (search && !entry.name.toLowerCase().includes(search)) continue;
+    if (entry.isDirectory() || (entry.isSymbolicLink() && (await fs.promises.stat(path.join(directory, entry.name)).catch(() => undefined))?.isDirectory())) {
+      names.push(entry.name);
+    }
+  }
+  names.sort((left, right) => left.localeCompare(right) || (left < right ? -1 : left > right ? 1 : 0));
+  const offset = input.offset ?? 0;
+  const end = offset + MAX_FOLDER_TREE_CHILDREN;
+  return {
+    path: directory,
+    version: createHash("sha256").update(JSON.stringify(names)).digest("base64url"),
+    entries: names.slice(offset, end).map((name) => ({ name, path: path.join(directory, name) })),
+    ...(end < names.length ? { nextOffset: end } : {}),
+  };
 }
 
 export function listFolderTree(input: z.infer<typeof FolderTreeQuerySchema>) {

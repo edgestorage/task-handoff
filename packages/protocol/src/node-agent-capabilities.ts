@@ -173,6 +173,7 @@ export const NodeAgentCapabilitiesSchema = z.object({
   // Additive capability: older node-agents cannot project a custom suggestion model.
   aiSessionNextInputSuggestionModelSelection: z.boolean().optional(),
   folderPlaces: z.boolean().optional(),
+  folderPages: z.boolean().optional(),
   localFolderNameUpdate: z.boolean().optional(),
   updateObservation: z.boolean().optional(),
   // Additive capability: absent on v0.0.21 node-agents.
@@ -448,6 +449,10 @@ export function supportsNodeGitWorkspaceProvisioning(capabilities: unknown, runt
 
 export function supportsNodeFolderPlaces(capabilities: unknown) {
   return NodeAgentCapabilitiesSchema.safeParse(capabilities).data?.folderPlaces === true;
+}
+
+export function supportsNodeFolderPages(capabilities: unknown) {
+  return NodeAgentCapabilitiesSchema.safeParse(capabilities).data?.folderPages === true;
 }
 
 export function supportsNodeUpdateObservation(capabilities: unknown) {

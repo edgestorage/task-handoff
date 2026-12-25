@@ -318,27 +318,7 @@
           />
         </TooltipProvider>
       </div>
-      <NodeStorageFolderPickerDialog
-        :breadcrumbs="nodeStorageFolderBreadcrumbs"
-        :can-confirm="nodeStorageFolderCanConfirm"
-        :can-go-up="nodeStorageFolderCanGoUp"
-        :current-path="nodeStorageFolderCurrentPath"
-        :error="nodeStorageFolderError"
-        :loading="nodeStorageFolderLoading"
-        :node-name="nodeStorageFolderTarget?.name || ''"
-        :open="nodeStorageFolderDialogOpen"
-        :places="nodeStorageFolderPlaces"
-        :rows="nodeStorageFolderRows"
-        :selected-path="nodeStorageFolderSelectedPath"
-        :submit-error="nodeStorageFolderSubmitError"
-        :submitting="nodeStorageFolderSubmitting"
-        @confirm="confirmNodeStorageFolder"
-        @navigate="navigateNodeStorageFolder"
-        @refresh="refreshNodeStorageFolderRoots"
-        @select="selectNodeStorageFolder"
-        @up="goUpNodeStorageFolder"
-        @update:open="setNodeStorageFolderDialogOpen"
-      />
+      <NodeStorageFolderPickerDialog :picker="storageFolderPicker" @confirm="storageFolderPicker.confirm" @cancel="storageFolderPicker.close" />
       <NodeOnboardingDialog
         :runtimes="nodeRuntimeItems"
         :node-joined-event="nodeJoinedEvent"
@@ -862,29 +842,13 @@ const chatSettings = useChatBridgeSettings({
 });
 const {
   checkingRuntimeId,
-  closeNodeStorageFolderPicker,
-  confirmNodeStorageFolder,
-  goUpNodeStorageFolder,
+  storageFolderPicker,
   creatingNodeLocalFolder,
   deletingNodeLocalFolderId,
   deletingRuntimeId,
   isControlPlaneBuiltinNode,
   isControlPlaneLocalNode,
   nodeLocalFolders,
-  nodeStorageFolderCanConfirm,
-  nodeStorageFolderBreadcrumbs,
-  nodeStorageFolderCanGoUp,
-  nodeStorageFolderCurrentPath,
-  nodeStorageFolderDialogOpen,
-  nodeStorageFolderError,
-  nodeStorageFolderLoading,
-  nodeStorageFolderPlaces,
-  nodeStorageFolderRows,
-  nodeStorageFolderSelectedPath,
-  nodeStorageFolderSubmitError,
-  nodeStorageFolderSubmitting,
-  nodeStorageFolderTarget,
-  navigateNodeStorageFolder,
   nodeLocationLabel,
   orderedNodes,
   removeNodeLocalFolder,
@@ -899,10 +863,7 @@ const {
   selectedNodeIsLocal,
   selectedNodeRuntimes,
   selectNode,
-  selectNodeStorageFolder,
-  setNodeStorageFolderDialogOpen,
   submitNodeLocalFolder,
-  refreshNodeStorageFolderRoots,
 } = useNodeResourceSettings({
   chooseProjectFolder: props.chooseProjectFolder,
   errorText,
@@ -1589,7 +1550,7 @@ function setSettingsSection(section: SettingsSection) {
 }
 
 watch(settingsSection, (section) => {
-  if (section !== "nodes") closeNodeStorageFolderPicker();
+  if (section !== "nodes") storageFolderPicker.close();
   clearNodeFeedback();
   publicBaseUrlMessage.value = "";
   if (section === "chat") void refreshChat();

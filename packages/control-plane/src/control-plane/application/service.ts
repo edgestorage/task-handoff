@@ -36,6 +36,10 @@ import {
   supportsControlledInstanceThMiniAppAgentTools,
   supportsGitCredentialProxy,
   supportsNodeFolderPlaces,
+  nodeAgentCapabilitiesFromPublicNode,
+  supportsNodeFolderPages,
+  type NodeFolderPageQuery,
+  type NodeFolderPage,
   supportsNodeRuntimeOperation,
   type NodeAgentKubernetesOperation,
   supportsNodeLocalFolderNameUpdate,
@@ -1243,11 +1247,25 @@ export class ControlPlaneService {
     return this.nodeAgentGateway.listFolderTree(node, input);
   }
 
+  async listNodeFolderPage(nodeId: string, input: NodeFolderPageQuery): Promise<NodeFolderPage> {
+    const node = this.requireNode(nodeId);
+    if (supportsNodeFolderPages(nodeAgentCapabilitiesFromPublicNode(node.capabilities))) {
+      return this.nodeAgentGateway.listFolderPage(node, input);
+    }
+    // Compatibility for v0.0.79: the bounded tree cannot report truncation or search later pages.
+    const [root] = await this.nodeAgentGateway.listFolderTree(node, { path: input.path, depth: 1 });
+    if (!root) throw Object.assign(new Error("Directory not found"), { statusCode: 404, code: "NODE_FOLDER_PATH_NOT_FOUND" });
+    const search = input.search?.toLowerCase();
+    return {
+      path: root.path,
+      entries: root.children.filter(({ name }) => !search || name.toLowerCase().includes(search)).map(({ name, path }) => ({ name, path })),
+      limited: true,
+    };
+  }
+
   async listNodeFolderPlaces(nodeId: string) {
     const node = this.requireNode(nodeId);
-    const agentCapabilities = node.capabilities?.agent && typeof node.capabilities.agent === "object"
-      ? (node.capabilities.agent as { capabilities?: unknown }).capabilities
-      : undefined;
+    const agentCapabilities = nodeAgentCapabilitiesFromPublicNode(node.capabilities);
     if (!supportsNodeFolderPlaces(agentCapabilities)) {
       // Compatibility for v0.0.21: missing capability means the node-agent exposes roots only.
       const roots = await this.nodeAgentGateway.listFolderTree(node, { depth: 0 });

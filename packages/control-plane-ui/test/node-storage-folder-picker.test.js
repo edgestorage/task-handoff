@@ -5,7 +5,6 @@ import test from "node:test";
 import { useNodeStorageFolderPicker } from "../src/apps/control-plane/settings/useNodeStorageFolderPicker.ts";
 
 const dialog = fs.readFileSync(new URL("../src/apps/control-plane/settings/NodeStorageFolderPickerDialog.vue", import.meta.url), "utf8");
-const tree = fs.readFileSync(new URL("../src/apps/control-plane/new-instance/NodeFolderTree.vue", import.meta.url), "utf8");
 
 function entry(name, path, children = []) {
   return { name, path, children };
@@ -28,11 +27,8 @@ function setup(overrides = {}) {
       return { id: "folder_1", nodeId, name: input.name, path: input.path };
     },
     errorText: (error) => error instanceof Error ? error.message : String(error),
-    loadFolders: async (_nodeId, input) => input.depth === 0
-      ? [entry("workspace", "/workspace")]
-      : input.path === "/workspace"
-        ? [entry("workspace", "/workspace", [entry("project", "/workspace/project")])]
-        : [entry("project", "/workspace/project")],
+    loadFolders: async () => [entry("workspace", "/workspace")],
+    loadPage: async (_nodeId, { path }) => ({ path, version: "one", entries: path === "/workspace" ? [{ name: "project", path: "/workspace/project" }] : [] }),
     loadPlaces: async () => [{ kind: "home", name: "workspace", path: "/workspace" }, { kind: "root", name: "/", path: "/" }],
     refresh: async () => {
       refreshes += 1;
@@ -96,17 +92,67 @@ test("registration errors preserve selection and allow retry", async () => {
   assert.equal(picker.dialogOpen.value, false);
 });
 
-test("late quick locations do not override navigation performed while the dialog initializes", async () => {
+test("selection is separate from navigation and history, including selecting the current directory", async () => {
+  const { picker } = setup();
+  await picker.openForNode({ id: "node", name: "Node" });
+  picker.selectFolder(picker.rows.value[0]);
+  assert.equal(picker.currentPath.value, "/workspace");
+  assert.equal(picker.selectedPath.value, "/workspace/project");
+  picker.selectFolder();
+  assert.equal(picker.selectedPath.value, "/workspace");
+  await picker.navigateTo("/workspace/project");
+  await picker.travel("back");
+  assert.equal(picker.currentPath.value, "/workspace");
+  await picker.travel("forward");
+  assert.equal(picker.currentPath.value, "/workspace/project");
+  await picker.goUp();
+  assert.equal(picker.selectedPath.value, "/workspace");
+});
+
+test("pending, failed and superseded requests never submit a previous directory", async () => {
+  const slow = deferred();
+  const { picker, creates } = setup({ loadPage: async (_node, { path }) => {
+    if (path === "/slow") return slow.promise;
+    if (path === "/bad") throw new Error("denied");
+    return { path, version: "one", entries: [] };
+  } });
+  await picker.openForNode({ id: "node", name: "Node" });
+  const stale = picker.navigateTo("/slow");
+  assert.equal(await picker.confirm(), false);
+  await picker.navigateTo("/bad");
+  slow.resolve({ path: "/slow", version: "old", entries: [] });
+  await stale;
+  assert.equal(picker.error.value, "denied");
+  assert.equal(await picker.confirm(), false);
+  assert.deepEqual(creates, []);
+  await picker.refresh();
+  assert.equal(picker.canConfirm.value, true);
+});
+
+test("pagination appends matching versions and reloads after changes", async () => {
+  let version = "one";
+  const { picker } = setup({ loadPage: async (_node, { path, offset = 0, search }) => ({
+    path, version, nextOffset: offset + 1, entries: [{ name: search || version + offset, path: path + "/" + offset }],
+  }) });
+  await picker.openForNode({ id: "node", name: "Node" });
+  await picker.readBranch("/workspace");
+  assert.deepEqual(picker.rows.value.map(row => row.name), ["one0", "one1"]);
+  version = "two";
+  await picker.readBranch("/workspace");
+  assert.deepEqual(picker.rows.value.map(row => row.name), ["two0"]);
+  picker.setSearch("project");
+  assert.equal(picker.canConfirm.value, false);
+  await picker.refresh();
+  assert.deepEqual(picker.rows.value.map(row => row.name), ["project"]);
+});
+
+test("late quick locations do not replace an explicitly entered path", async () => {
   const places = deferred();
   const { picker } = setup({ loadPlaces: () => places.promise });
-  const opening = picker.openForNode({ id: "node_remote", name: "Remote" });
-  while (picker.currentPath.value !== "/workspace") await Promise.resolve();
-
+  const opening = picker.openForNode({ id: "node", name: "Node" });
   await picker.navigateTo("/workspace/project");
   places.resolve([{ kind: "home", name: "workspace", path: "/workspace" }]);
   await opening;
-
-  assert.equal(picker.currentPath.value, "/workspace/project");
   assert.equal(picker.selectedPath.value, "/workspace/project");
 });
 
@@ -119,7 +165,7 @@ test("a stale open request cannot populate a reopened dialog for the same node",
       : Promise.resolve([{ kind: "home", name: "current", path: "/workspace/project" }]),
   });
   const staleOpening = picker.openForNode({ id: "node_remote", name: "Remote" });
-  while (picker.currentPath.value !== "/workspace") await Promise.resolve();
+  assert.equal(picker.canConfirm.value, false);
   picker.close();
   await picker.openForNode({ id: "node_remote", name: "Remote" });
 
@@ -130,18 +176,19 @@ test("a stale open request cannot populate a reopened dialog for the same node",
   assert.equal(picker.currentPath.value, "/workspace/project");
 });
 
-test("node folder dialog exposes quick locations and current-directory navigation", () => {
-  assert.match(dialog, /<NodeFolderTree[\s\S]*directory[\s\S]*:places="places"[\s\S]*@navigate="\$emit\('navigate', \$event\)"[\s\S]*@up="\$emit\('up'\)"/);
-  assert.doesNotMatch(dialog, /node-storage-folder-selection/);
-  assert.match(tree, /class="node-folder-places"/);
-  assert.match(tree, /place\.kind === "home" \? t\("instances\.create\.folders\.home"\)/);
-  assert.match(tree, /class="node-folder-navigation"/);
-  assert.match(tree, /class="node-folder-address"/);
-  assert.match(tree, /@click="beginPathEdit"/);
-  assert.match(tree, /v-if="editingPath"[\s\S]*@keydown\.enter\.prevent="commitPathEdit"[\s\S]*@keydown\.esc\.prevent="cancelPathEdit"/);
-  assert.match(tree, /v-for="\(crumb, index\) in breadcrumbs"/);
-  assert.match(tree, /:aria-current="index === breadcrumbs\.length - 1 \? 'page' : undefined"/);
-  assert.match(tree, /pathNavigation\.value\?\.scrollTo/);
-  assert.match(tree, /folderListContent\.value\?\.parentElement\?\.scrollTo\(\{ top: 0, left: 0 \}\)/);
-  assert.match(tree, /grid-template-columns: 180px minmax\(0, 1fr\)/);
+test("node folder dialog shares file manager navigation and both layouts without runtime actions", () => {
+  assert.match(dialog, /<FileManagerNavigation/);
+  assert.match(dialog, /<FileManagerLayout v-model="layout" mode="select-directory"/);
+  assert.match(dialog, /<RepositoryFileTree[\s\S]*select-directory/);
+  assert.match(dialog, /@highlight="browser.selectFolder"/);
+  assert.match(dialog, /@enter-directory="browser.navigateTo/);
+  assert.doesNotMatch(dialog, /runtimeFile|createNodeLocalFolder|@rename/);
+});
+
+test("new instance selection only fills the path; native selection stays available", () => {
+  const modal = fs.readFileSync(new URL("../src/apps/control-plane/NewInstanceModal.vue", import.meta.url), "utf8");
+  const project = fs.readFileSync(new URL("../src/apps/control-plane/shared/ProjectFolderPicker.vue", import.meta.url), "utf8");
+  assert.match(modal, /<ProjectFolderPicker[\s\S]*choose-only[\s\S]*@selected="setLocalFolderPath"/);
+  assert.match(modal, /folderSelectionMode\.value === "node"[\s\S]*props\.chooseProjectFolder/);
+  assert.match(project, /if \(props\.chooseOnly\) \{\s*emit\("selected", input\.path\);\s*return;\s*\}\s*const folder = await createOrReuseNodeLocalFolder/);
 });

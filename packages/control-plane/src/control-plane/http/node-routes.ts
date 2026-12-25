@@ -6,6 +6,7 @@ import {
   ApplyUpdateRequestSchema,
   CLOUD_ACCOUNT_NODE_HANDLE_LABEL,
   NodeJoinInviteStatusSchema,
+  NodeFolderPageQuerySchema,
   UpdateCheckRequestSchema,
   UpdateNodeAgentExternalListenerSchema,
 } from "@task-handoff/protocol/control-plane";
@@ -286,6 +287,9 @@ export function registerNodeRoutes({
   })));
   app.get("/api/nodes/:id/folders/places", async (request) => ({
     data: await service.listNodeFolderPlaces(IdParamsSchema.parse(request.params).id),
+  }));
+  app.get("/api/nodes/:id/folders/page", async (request) => ({
+    data: await service.listNodeFolderPage(IdParamsSchema.parse(request.params).id, NodeFolderPageQuerySchema.parse(request.query)),
   }));
   app.get("/api/nodes/:id/folders/tree", async (request) => {
     const params = IdParamsSchema.parse(request.params);

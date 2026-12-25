@@ -1,18 +1,19 @@
-import { computed, ref } from "vue";
-import type { NodeFolderPlace, NodeFolderTreeEntry, NodeLocalFolder } from "../../../api/types";
+import { computed, getCurrentScope, onScopeDispose, ref, watch } from "vue";
+import type { NodeFolderPlace, NodeFolderTreeEntry } from "../../../api/types";
 import { nodePathName } from "../nodePath.ts";
-import { useNodeFolderBrowser } from "../useNodeFolderBrowser.ts";
+import { useNodeFolderPages, type FolderPageLoader } from "../file-manager/useNodeFolderPages.ts";
 import { translateApiError } from "../../../i18n/apiError.ts";
 import type { Translate } from "../../../i18n/status.ts";
 
 type NodeFolderTreeLoader = (nodeId: string, input: { path?: string; depth?: number }) => Promise<NodeFolderTreeEntry[]>;
 type NodeFolderPlacesLoader = (nodeId: string) => Promise<NodeFolderPlace[]>;
-type CreateNodeFolder = (nodeId: string, input: { name: string; path: string }) => Promise<NodeLocalFolder>;
+type CreateNodeFolder = (nodeId: string, input: { name: string; path: string }) => Promise<unknown>;
 
 type UseNodeStorageFolderPickerOptions = {
   createFolder: CreateNodeFolder;
   errorText: (error: unknown) => string;
   loadFolders: NodeFolderTreeLoader;
+  loadPage: FolderPageLoader;
   loadPlaces: NodeFolderPlacesLoader;
   refresh: () => Promise<void>;
   translate?: Translate;
@@ -28,30 +29,39 @@ export function useNodeStorageFolderPicker(options: UseNodeStorageFolderPickerOp
   const submitError = ref("");
   const places = ref<NodeFolderPlace[]>([]);
   let dialogGeneration = 0;
-  const browser = useNodeFolderBrowser({
-    errorText: options.errorText,
-    load: options.loadFolders,
-    presentation: "directory",
-    translate: options.translate,
-  });
+  const browser = useNodeFolderPages(options.loadPage, translateError);
+  if (getCurrentScope()) onScopeDispose(close);
+  watch(browser.selectedPath, () => { submitError.value = ""; });
 
-  const canConfirm = computed(() => Boolean(targetNode.value && browser.selectedPath.value.trim() && !submitting.value));
+  const canConfirm = computed(() => Boolean(targetNode.value && browser.selectedPath.value.trim() && !submitting.value
+    && !browser.loading.value && !browser.error.value && !browser.pending.value.size));
 
   async function openForNode(node: { id: string; name: string }) {
     const generation = ++dialogGeneration;
-    browser.reset();
+    browser.reset(node.id);
+    const opening = browser.navigationSignal();
+    places.value = [];
+    submitting.value = false;
     targetNode.value = { id: node.id, name: node.name };
     submitError.value = "";
     dialogOpen.value = true;
-    const initialBrowserRevision = browser.revision.value;
-    const placesRequest = options.loadPlaces(node.id).catch(() => []);
-    await browser.loadRoots(node.id);
-    if (generation !== dialogGeneration || !dialogOpen.value || targetNode.value?.id !== node.id) return;
-    const loadedPlaces = await placesRequest;
-    if (generation !== dialogGeneration || !dialogOpen.value || targetNode.value?.id !== node.id) return;
-    places.value = loadedPlaces;
-    const home = loadedPlaces.find((place) => place.kind === "home");
-    if (home && browser.revision.value === initialBrowserRevision) await browser.navigateTo(home.path);
+    browser.loading.value = true;
+    try {
+      let locations = await options.loadPlaces(node.id).catch(() => []);
+      if (generation !== dialogGeneration) return;
+      if (!locations.length) {
+        const roots = await options.loadFolders(node.id, { depth: 0 });
+        locations = roots.map(({ path, name }) => ({ path, name, kind: "root" as const }));
+      }
+      if (generation !== dialogGeneration) return;
+      places.value = locations;
+      const initial = locations.find((place) => place.kind === "home") ?? locations[0];
+      if (initial && !opening.aborted) await browser.navigateTo(initial.path);
+    } catch (cause) {
+      if (!opening.aborted) browser.error.value = translateError(cause);
+    } finally {
+      if (!opening.aborted) browser.loading.value = false;
+    }
   }
 
   function close() {
@@ -71,7 +81,7 @@ export function useNodeStorageFolderPicker(options: UseNodeStorageFolderPickerOp
   async function confirm() {
     const node = targetNode.value;
     const path = browser.selectedPath.value.trim();
-    if (!node || !path || submitting.value) return false;
+    if (!node || !canConfirm.value) return false;
 
     const generation = dialogGeneration;
     submitting.value = true;
@@ -88,13 +98,15 @@ export function useNodeStorageFolderPicker(options: UseNodeStorageFolderPickerOp
       }
       return false;
     }
-    if (generation === dialogGeneration) close();
+    if (generation !== dialogGeneration) return false;
+    close();
     await options.refresh().catch(() => undefined);
     return true;
   }
 
   return {
     ...browser,
+    refresh: () => browser.currentPath.value ? browser.refresh() : targetNode.value && openForNode(targetNode.value),
     canConfirm,
     close,
     confirm,

@@ -126,7 +126,7 @@ test("the agent definition keeps its prompt as adapter-mapped appended instructi
 });
 
 test("the agent editor reuses the instance-scoped AI session selection logic", () => {
-  assert.match(editor, /load: \(id, input\) => listNodeFolderTree\(id, input\)/);
+  assert.match(editor, /<ProjectFolderPicker[\s\S]*:node-id="nodeId"[\s\S]*@created="useBrowsedFolder"/);
   assert.match(editor, /selectableInstanceCwdFolders\(instance, \[/);
   assert.match(editor, /useNodeLocalFoldersQuery\(nodeId\)/);
   assert.match(editor, /aiSessionLaunchableAppsForInstance\(selectedInstance\.value, t\)/);
@@ -138,7 +138,7 @@ test("the agent editor selects only folders the instance can resolve, including 
   assert.match(editor, /const workspaceFolderValue = "__instance_workspace__";/);
   assert.match(editor, /const chooseFolderValue = "__choose_folder__";/);
   assert.match(editor, /const canRegisterFolder = computed\(\(\) => selectedInstance\.value\?\.source\.type === "local-folder" && !isManagedWorkspace\(selectedInstance\.value\)\)/);
-  assert.match(editor, /createNodeLocalFolder\(nodeId\.value, \{ name: nodePathName\(path\), path \}\)/);
+  assert.match(editor, /folder\.nodeId !== nodeId\.value \|\| !canRegisterFolder\.value/);
   // 「实例工作区」必须落到已登记的节点文件夹 id 上，未登记时不提供该选项。
   assert.match(editor, /return folderCandidates\.value\.find\(\(folder\) => findInstanceCwdFolderByPath\(\[folder\], sourcePath\)\);/);
   assert.match(editor, /draft\.value\.cwdFolderId = instanceWorkspaceFolder\.value\?\.id \|\| "";/);

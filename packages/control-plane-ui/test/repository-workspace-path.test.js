@@ -21,7 +21,7 @@ test("the toolbar exposes parent navigation and keeps file commands in the porta
     .map(([content]) => content)
     .find((content) => content.includes("openInSystemFileManager"));
 
-  assert.match(head, /:disabled="!parentDirectoryPath[^\"]*"[\s\S]*@click="goToParentDirectory"/);
+  assert.match(head, /:can-up="!!parentDirectoryPath[^\"]*"[\s\S]*@up="goToParentDirectory"/);
   assert.ok(menu, "file actions menu should be rendered in the toolbar");
   for (const action of ["openInSystemFileManager", "copyCurrentPath", "openChangesReview", "openRenameDialog", "openDeleteDialog"]) {
     assert.match(menu, new RegExp(`@select="${action}`));
@@ -30,7 +30,7 @@ test("the toolbar exposes parent navigation and keeps file commands in the porta
 });
 
 test("repository path bar hides the scrollbar while retaining direct wheel scrolling", async () => {
-  const workspace = await readFile(workspaceUrl, "utf8");
+  const workspace = await readFile(new URL("../file-manager/FileManagerNavigation.vue", workspaceUrl), "utf8");
 
   assert.match(workspace, /class="repository-workspace-path"[\s\S]*@wheel="scrollBreadcrumb"/);
   assert.match(workspace, /function scrollBreadcrumb\(event: WheelEvent\) \{[\s\S]*element\.scrollLeft \+= event\.deltaY;[\s\S]*event\.preventDefault\(\);/);

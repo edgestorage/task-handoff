@@ -59,25 +59,14 @@
               <small v-else class="agent-editor-hint">{{ t("agents.editor.folderHint") }}</small>
               <code class="agent-editor-folder-path">{{ draft.cwdFolderPath || t("agents.editor.folderUnset") }}</code>
             </label>
-            <div v-if="folderBrowserOpen" class="agent-editor-folder">
-              <p class="agent-editor-hint">{{ t("agents.editor.folderBrowseHint", { node: nodeLabel }) }}</p>
-              <NodeFolderTree
-                :key="nodeId"
-                :error="browser.error.value"
-                :loading="browser.loading.value"
-                :rows="browser.rows.value"
-                :selected-path="browser.selectedPath.value"
-                @refresh="browser.refresh"
-                @select="browser.selectFolder"
-              />
-              <div class="agent-editor-actions">
-                <Button type="button" variant="outline" size="sm" :disabled="!browser.selectedPath.value || registeringFolder" @click="useBrowsedFolder">
-                  <FolderCheck :size="14" />
-                  <span>{{ registeringFolder ? t("agents.editor.folderRegistering") : t("agents.editor.folderUse") }}</span>
-                </Button>
-              </div>
-              <p v-if="folderError" class="agent-editor-blocked" role="alert">{{ folderError }}</p>
-            </div>
+            <ProjectFolderPicker
+              v-if="canRegisterFolder && nodeId"
+              v-model:open="folderBrowserOpen"
+              :node-id="nodeId"
+              :node-name="nodeLabel"
+              :folders="folderCandidates"
+              @created="useBrowsedFolder"
+            />
           </section>
 
           <section class="agent-editor-section">
@@ -164,13 +153,13 @@
 import { isManagedWorkspace } from "@task-handoff/protocol/control-plane";
 import { computed, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
-import { ChevronDown, FolderCheck, X } from "@lucide/vue";
+import { ChevronDown, X } from "@lucide/vue";
 import { defaultAiSessionModelSelection, deriveAiSessionModelGroups, type AiSessionModelOption } from "@task-handoff/control-plane-client";
 import { AI_SESSION_DEFAULT_REASONING_EFFORT } from "@task-handoff/protocol/ai-sessions";
 import type { AiSessionEntityModelSelection, AiSessionPermissionMode, AiSessionReasoningEffort } from "@task-handoff/protocol/ai-sessions";
 import { normalizeAiSessionModelSelectionCapabilities, normalizeAiSessionReasoningEffortCapabilities } from "@task-handoff/protocol/ai-session-provider-capabilities";
 import { directoryAiSessionProviderCapability } from "@task-handoff/protocol/control-plane-directory";
-import { createNodeLocalFolder, listNodeFolderTree, useModelsQuery, useNodeLocalFoldersQuery } from "@/api/queries";
+import { useModelsQuery, useNodeLocalFoldersQuery } from "@/api/queries";
 import type { InstanceBoardItem, NodeLocalFolder } from "@/api/types";
 import { translateApiError } from "@/i18n/apiError";
 import { Button } from "@/components/ui/button";
@@ -184,10 +173,9 @@ import { AI_SESSION_REASONING_EFFORTS } from "@/components/ai-session/aiSessionR
 import { sameModelSelectionRef } from "@/components/ai-session/modelSelectionRef";
 import ControlPlaneSelect from "../shared/ControlPlaneSelect.vue";
 import ControlPlaneSelectItem from "../shared/ControlPlaneSelectItem.vue";
-import { nodeLocalFolderDisplayName, nodePathName } from "../nodePath";
+import { nodeLocalFolderDisplayName } from "../nodePath";
 import { findInstanceCwdFolderByPath, selectableInstanceCwdFolders } from "../shared/instanceCwdFolders";
-import NodeFolderTree from "../new-instance/NodeFolderTree.vue";
-import { useNodeFolderBrowser } from "../useNodeFolderBrowser";
+import ProjectFolderPicker from "../shared/ProjectFolderPicker.vue";
 import { aiSessionLaunchableAppsForInstance } from "../useInstanceSessions";
 import { agentDraftFromDefinition, emptyAgentDraft } from "./agentCatalog";
 import type { AgentCatalogAgent, AgentEditorDraft } from "./agentCatalogTypes";
@@ -224,8 +212,6 @@ const nodeLabel = computed(() => selectedInstance.value?.node?.name || nodeId.va
 const nodeLocalFolders = useNodeLocalFoldersQuery(nodeId);
 const createdFolders = ref<NodeLocalFolder[]>([]);
 const folderBrowserOpen = ref(false);
-const registeringFolder = ref(false);
-const folderError = ref("");
 const workspaceFolderValue = "__instance_workspace__";
 const chooseFolderValue = "__choose_folder__";
 const storedFolderValue = "__stored_folder__";
@@ -251,11 +237,6 @@ const folderSelectionValue = computed(() => {
 });
 const storedFolderUnavailable = computed(() => Boolean(draft.value.cwdFolderPath) && !draft.value.cwdFolderId && folderSelectionValue.value === storedFolderValue);
 
-const browser = useNodeFolderBrowser({
-  errorText: (cause) => translateApiError(cause, t),
-  load: (id, input) => listNodeFolderTree(id, input),
-  translate: t,
-});
 const candidateInstances = computed(() => {
   const scoped = props.agent ? props.instances.filter((instance) => instance.nodeId === props.agent?.nodeId) : props.instances;
   return [...scoped].sort((left, right) => left.nodeId.localeCompare(right.nodeId) || left.name.localeCompare(right.name));
@@ -312,7 +293,7 @@ const canSubmit = computed(() => Boolean(
 
 watch(() => props.open, (open) => {
   if (open) initialize();
-  else browser.reset();
+  else folderBrowserOpen.value = false;
 }, { immediate: true });
 
 watch(modelOptions, (options) => {
@@ -401,7 +382,6 @@ function initialize() {
   const agent = props.agent;
   draft.value = agent ? agentDraftFromDefinition(agent) : emptyAgentDraft();
   folderBrowserOpen.value = false;
-  folderError.value = "";
   saving.value = false;
   saveError.value = "";
   createdFolders.value = [];
@@ -424,7 +404,6 @@ function selectInstance(instanceId: string) {
   draft.value.cwdFolderId = "";
   draft.value.cwdFolderPath = "";
   folderBrowserOpen.value = false;
-  folderError.value = "";
   createdFolders.value = [];
   const agentId = launchableAgents.value.some((candidate) => candidate.id === draft.value.providerId) ? draft.value.providerId : launchableAgents.value[0]?.id || "";
   applyAgent(agentId);
@@ -459,10 +438,8 @@ function applyDefaultFolder() {
 }
 
 function selectFolder(value: string) {
-  folderError.value = "";
   if (value === chooseFolderValue) {
     folderBrowserOpen.value = true;
-    if (nodeId.value) void browser.loadRoots(nodeId.value);
     return;
   }
   folderBrowserOpen.value = false;
@@ -476,20 +453,10 @@ function selectFolder(value: string) {
   draft.value.cwdFolderPath = folder?.path || "";
 }
 
-async function useBrowsedFolder() {
-  const path = browser.selectedPath.value.trim();
-  if (!path || !nodeId.value || registeringFolder.value) return;
-  registeringFolder.value = true;
-  folderError.value = "";
-  try {
-    const folder = await createNodeLocalFolder(nodeId.value, { name: nodePathName(path), path });
-    createdFolders.value = [...createdFolders.value, folder];
-    selectFolder(folder.id);
-  } catch (cause) {
-    folderError.value = translateApiError(cause, t);
-  } finally {
-    registeringFolder.value = false;
-  }
+function useBrowsedFolder(folder: NodeLocalFolder) {
+  if (folder.nodeId !== nodeId.value || !canRegisterFolder.value) return;
+  if (!folderCandidates.value.some((candidate) => candidate.id === folder.id)) createdFolders.value.push(folder);
+  selectFolder(folder.id);
 }
 
 function setOpen(open: boolean) {
@@ -537,7 +504,6 @@ async function submit() {
 .agent-editor-model-trigger:disabled { color: var(--control-plane-select-placeholder); cursor: default; }
 .agent-editor-textarea { min-height: 66px; font-size: 13px; }
 .agent-editor-hint { margin: 0; color: var(--text-muted); font-size: 12px; }
-.agent-editor-folder { display: grid; gap: 8px; }
 .agent-editor-folder-path { min-width: 0; color: var(--text); font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace); font-size: 12px; overflow-wrap: anywhere; }
 .agent-editor-field-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 6px 12px; margin: 0; }
 .agent-editor-field-list > div { display: flex; gap: 8px; min-width: 0; }

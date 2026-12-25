@@ -1,5 +1,5 @@
 import { computed, ref, watch, type Ref } from "vue";
-import { checkNodeRuntime, createNodeLocalFolder, deleteNodeLocalFolder, deleteNodeRuntime, listNodeFolderPlaces, listNodeFolderTree, updateNodeLocalFolder, useNodeLocalFoldersQuery } from "../../../api/queries";
+import { checkNodeRuntime, createNodeLocalFolder, deleteNodeLocalFolder, deleteNodeRuntime, listNodeFolderPage, listNodeFolderPlaces, listNodeFolderTree, updateNodeLocalFolder, useNodeLocalFoldersQuery } from "../../../api/queries";
 import type { InstanceBoardItem, Node, NodeLocalFolder, NodeRuntime } from "../../../api/types";
 import { nativeNodeFolderSelectionResult, nodeFolderSelectionMode, nodePathName } from "../nodePath";
 import { runtimeDisplayName } from "../shared/runtimeDisplay";
@@ -47,6 +47,7 @@ export function useNodeResourceSettings({ chooseProjectFolder, errorText, instan
     createFolder: createNodeLocalFolder,
     errorText,
     loadFolders: listNodeFolderTree,
+    loadPage: listNodeFolderPage,
     loadPlaces: listNodeFolderPlaces,
     refresh: refreshFolders,
     translate: t,
@@ -189,27 +190,13 @@ export function useNodeResourceSettings({ chooseProjectFolder, errorText, instan
 
   return {
     checkingRuntimeId,
-    closeNodeStorageFolderPicker: storageFolderPicker.close,
-    confirmNodeStorageFolder: storageFolderPicker.confirm,
+    storageFolderPicker,
     creatingNodeLocalFolder,
     deletingNodeLocalFolderId,
     deletingRuntimeId,
     isControlPlaneBuiltinNode,
     isControlPlaneLocalNode,
     localNodeId,
-    nodeStorageFolderCanConfirm: storageFolderPicker.canConfirm,
-    nodeStorageFolderBreadcrumbs: storageFolderPicker.breadcrumbs,
-    nodeStorageFolderCanGoUp: storageFolderPicker.canGoUp,
-    nodeStorageFolderCurrentPath: storageFolderPicker.currentPath,
-    nodeStorageFolderDialogOpen: storageFolderPicker.dialogOpen,
-    nodeStorageFolderError: storageFolderPicker.error,
-    nodeStorageFolderLoading: storageFolderPicker.loading,
-    nodeStorageFolderPlaces: storageFolderPicker.places,
-    nodeStorageFolderRows: storageFolderPicker.rows,
-    nodeStorageFolderSelectedPath: storageFolderPicker.selectedPath,
-    nodeStorageFolderSubmitError: storageFolderPicker.submitError,
-    nodeStorageFolderSubmitting: storageFolderPicker.submitting,
-    nodeStorageFolderTarget: storageFolderPicker.targetNode,
     nodeLocalFolders,
     nodeLocationLabel,
     orderedNodes,
@@ -225,13 +212,6 @@ export function useNodeResourceSettings({ chooseProjectFolder, errorText, instan
     selectedNodeIsLocal,
     selectedNodeRuntimes,
     selectNode,
-    selectNodeStorageFolder: storageFolderPicker.selectFolder,
-    navigateNodeStorageFolder: storageFolderPicker.navigateTo,
-    goUpNodeStorageFolder: storageFolderPicker.goUp,
-    setNodeStorageFolderDialogOpen: storageFolderPicker.setOpen,
     submitNodeLocalFolder,
-    refreshNodeStorageFolderRoots: () => {
-      return storageFolderPicker.refresh();
-    },
   };
 }

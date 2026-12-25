@@ -3295,6 +3295,34 @@ export const NodeImageAvailabilitySchema = z.object({
   error: TrimmedTextSchema.max(2048).optional(),
 });
 
+export const NodeFolderPageQuerySchema = z.object({
+  path: z.string().min(1),
+  search: z.string().optional(),
+  offset: z.coerce.number().int().nonnegative().optional(),
+});
+export type NodeFolderPageQuery = z.infer<typeof NodeFolderPageQuerySchema>;
+
+export function nodeFolderPageParams(input: NodeFolderPageQuery) {
+  const query = new URLSearchParams({ path: input.path });
+  if (input.search) query.set("search", input.search);
+  if (input.offset !== undefined) query.set("offset", String(input.offset));
+  return query.toString();
+}
+
+const folderListing = z.object({
+  path: z.string().min(1),
+  entries: z.array(z.object({ name: z.string().min(1), path: z.string().min(1) })),
+});
+export const NodeAgentFolderPageSchema = folderListing.extend({
+  version: z.string().min(1),
+  nextOffset: z.number().int().positive().optional(),
+});
+export const NodeFolderPageSchema = z.union([
+  NodeAgentFolderPageSchema,
+  folderListing.extend({ limited: z.literal(true) }),
+]);
+export type NodeFolderPage = z.infer<typeof NodeFolderPageSchema>;
+
 export type NodeFolderTreeEntry = {
   name: string;
   path: string;

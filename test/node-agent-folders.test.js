@@ -4,11 +4,28 @@ const os = require("node:os");
 const path = require("node:path");
 const test = require("node:test");
 
-const { filesystemRoots, folderPlaces, listFolderTree, MAX_FOLDER_TREE_CHILDREN, requireBrowsableFolderPath } = require("../packages/node-agent/src/folders.ts");
+const { filesystemRoots, folderPlaces, listFolderPage, listFolderTree, MAX_FOLDER_TREE_CHILDREN, requireBrowsableFolderPath } = require("../packages/node-agent/src/folders.ts");
 const { createNodeAgentApp } = require("../packages/node-agent/src/app.ts");
 const { nodeAgentStorePaths } = require("../packages/node-agent/src/persistence/paths.ts");
 const { UpdateLocalFolderSchema } = require("../packages/node-agent/src/schemas.ts");
 const { NodeAgentState } = require("../packages/node-agent/src/state.ts");
+
+test("folder pages search past the v0.0.79 tree limit, exclude files and version the listing", async (context) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "task-handoff-folder-page-"));
+  context.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  for (let index = 0; index < MAX_FOLDER_TREE_CHILDREN; index++) fs.mkdirSync(path.join(root, `dir-${index}`));
+  fs.mkdirSync(path.join(root, "Zebra"));
+  fs.writeFileSync(path.join(root, "zebra.txt"), "");
+  const first = await listFolderPage({ path: root });
+  assert.equal(first.entries.length, MAX_FOLDER_TREE_CHILDREN);
+  const last = await listFolderPage({ path: root, offset: first.nextOffset });
+  assert.equal(last.version, first.version);
+  assert.equal(last.nextOffset, undefined);
+  assert.deepEqual(last.entries, [{ name: "Zebra", path: path.join(root, "Zebra") }]);
+  assert.deepEqual((await listFolderPage({ path: root, search: "zEB" })).entries, last.entries);
+  fs.mkdirSync(path.join(root, "another"));
+  assert.notEqual((await listFolderPage({ path: root })).version, first.version);
+});
 
 test("folder picker starts at filesystem roots", () => {
   const roots = filesystemRoots();
@@ -137,6 +154,14 @@ test("local folder API reports a duplicate project with the existing folder iden
     await app.close();
     fs.rmSync(dataDir, { recursive: true, force: true });
   });
+
+  const page = await app.inject({
+    method: "GET",
+    url: `/api/node-agent/folders/page?path=${encodeURIComponent(dataDir)}&search=WORKSPACE&future=1`,
+    headers: { authorization: "Bearer agent-secret" },
+  });
+  assert.equal(page.statusCode, 200);
+  assert.deepEqual(page.json().data.entries, [{ path: workspace, name: "workspace" }]);
 
   const created = await app.inject({
     method: "POST",
