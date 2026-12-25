@@ -1,8 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import type { ControlPlaneInstanceResourceEntry } from '@task-handoff/control-plane-client';
-import { supportsControlledInstanceRuntimeFiles } from '@task-handoff/protocol/control-plane';
-import { directoryRemoteDesktopCapabilities } from '@task-handoff/protocol/control-plane-directory';
+import { directoryFileCapabilities, directoryRemoteDesktopCapabilities } from '@task-handoff/protocol/control-plane-directory';
 
 import { AppSessionDetailScreen } from '../app-sessions/AppSessionDetailScreen';
 import { appLaunchIcon } from '../app-sessions/app-launch-icon';
@@ -20,9 +19,11 @@ import { mobileBrowserCapability } from '../control-plane/browser-context';
 import { useMobileControlPlaneRuntime } from '../control-plane/use-mobile-control-plane-runtime';
 import { useI18n } from '../i18n';
 import { RepositoryResourceView } from '../repository/RepositoryResourceView';
+import type { RepositoryComposer } from './SessionWorkspace';
 import { mobileResourceWorkspaceStore, openRepositoryFileResource, openSessionResource, removeSessionResource, sessionResourceKey, type SessionResource } from './resource-workspace-model';
 
-export function SessionResourcePanel({ contextKey, controlPlaneId, expanded, instance, instanceId, onFractionChange, onOpenRemoteDesktop, session, sessionId, syncReady }: {
+export function SessionResourcePanel({ contextKey, controlPlaneId, expanded, instance, instanceId, onCompose, onFractionChange, onOpenRemoteDesktop, session, sessionId, syncReady }: {
+  onCompose?: RepositoryComposer;
   contextKey: string;
   controlPlaneId: string;
   expanded: boolean;
@@ -233,7 +234,9 @@ export function SessionResourcePanel({ contextKey, controlPlaneId, expanded, ins
             key={`${contextKey}:${session?.cwd || ''}:${session?.cwdFolderId || ''}:${resource.page}`}
             active={visible} client={runtime.api} cwdFolderId={session?.cwdFolderId} fileRequest={resource.fileRequest}
             onOpenBuiltinBrowser={openBuiltinBrowser} onOpenFile={openRepositoryFile} onOpenFiles={openFiles}
-            page={resource.page} ready={ready} refreshToken={actionTokens[key] ?? 0} runtimeFiles={supportsControlledInstanceRuntimeFiles(instanceCapabilities)} runtimeRoot={session?.cwd}
+            {...directoryFileCapabilities(instanceCapabilities)}
+            onCompose={onCompose}
+            page={resource.page} ready={ready} refreshToken={actionTokens[key] ?? 0} runtimeRoot={session?.cwd}
             target={target} workspaceIdentity={JSON.stringify([contextKey, session?.cwd || '', session?.cwdFolderId || ''])}
           /> : apps.some((app) => app.id === resource.sessionId) ? <AppSessionDetailScreen resource active={visible && ready} instanceId={instanceId} sessionId={resource.sessionId} onClosed={() => remove(key)} />
             : <EmptyState icon="alert-circle-outline" message={t('sessionResources.unavailable')} />}

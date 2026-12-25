@@ -36,6 +36,7 @@ import {
   RuntimeFileDrivesSchema,
   RuntimeFileMutationResultSchema,
   RuntimeFileRenameRequestSchema,
+  RuntimeFileSearchResultSchema,
   RuntimeFileWriteRequestSchema,
   type RuntimeFileCreateRequest,
   type RuntimeFileDeleteRequest,
@@ -46,11 +47,13 @@ import {
 import type { ControlPlaneClientTransport } from "./transport.ts";
 import { responseSchema } from "@task-handoff/protocol/response-validation";
 import { jsonRequest } from "./json-request.ts";
+import { binaryUnsupported } from "./errors.ts";
 import {
   normalizeRuntimeFileContent,
   normalizeRuntimeFileDirectoryListing,
   normalizeRuntimeFileDrives,
   normalizeRuntimeFileMutationResult,
+  normalizeRuntimeFileSearchResult,
 } from "./repository-path.ts";
 
 const DataSchema = <T extends z.ZodType>(schema: T) => z.object({ data: schema });
@@ -97,6 +100,15 @@ export function repositoryWorkspaceResource(target: RepositoryWorkspaceTarget, r
 }
 
 export function createControlPlaneRepositoryApi(transport: ControlPlaneClientTransport) {
+  const requestContent = async (url: string, options?: { signal?: AbortSignal; previewBytes?: number }) => {
+    if (!transport.requestBinary) throw binaryUnsupported();
+    const limit = options?.previewBytes;
+    if (limit !== undefined && (!Number.isSafeInteger(limit) || limit < 1)) throw new RangeError('Invalid preview byte budget');
+    // The inclusive range asks for one sentinel byte so a truncated preview is never treated as a complete file.
+    const response = await transport.requestBinary(url, { signal: options?.signal, ...(limit ? { headers: { Range: `bytes=0-${limit}` } } : {}) });
+    if (limit && response.body.byteLength > limit) throw Object.assign(new Error('Preview exceeds memory budget'), { code: 'FILE_PREVIEW_TOO_LARGE' });
+    return response;
+  };
   const requestData = async <T>(path: string, schema: z.ZodType<T>, init?: RequestInit) => (
     (await transport.request(path, responseSchema(DataSchema(schema)), init)).data
   );
@@ -122,14 +134,24 @@ export function createControlPlaneRepositoryApi(transport: ControlPlaneClientTra
     async file(target: RepositorySessionTarget, path: string, options?: { signal?: AbortSignal }) {
       return requestData(repositoryReadUrl(target, "files", { path }), RepositoryFileContentSchema, { signal: options?.signal });
     },
+    async fileContent(target: RepositorySessionTarget, path: string, options?: { signal?: AbortSignal; previewBytes?: number }) {
+      return requestContent(repositoryReadUrl(target, "files/content", { path }), options);
+    },
     async runtimeDirectory(target: RepositorySessionTarget, path = "", options?: { signal?: AbortSignal }) {
       return normalizeRuntimeFileDirectoryListing(await requestData(`${runtimeFileSessionBasePath(target)}/directories?${new URLSearchParams({ path })}`, RuntimeFileDirectoryListingSchema, { signal: options?.signal }));
+    },
+    async searchRuntimeFiles(target: RepositorySessionTarget, path: string, query: string, limit = 100, options?: { signal?: AbortSignal }) {
+      const params = new URLSearchParams({ path, query, limit: String(limit) });
+      return normalizeRuntimeFileSearchResult(await requestData(`${runtimeFileSessionBasePath(target)}/files/search?${params}`, RuntimeFileSearchResultSchema, { signal: options?.signal }));
     },
     async runtimeDrives(target: RepositorySessionTarget, options?: { signal?: AbortSignal }): Promise<RuntimeFileDrives> {
       return normalizeRuntimeFileDrives(await requestData(`${runtimeFileSessionBasePath(target)}/drives`, RuntimeFileDrivesSchema, { signal: options?.signal }));
     },
     async runtimeFile(target: RepositorySessionTarget, path: string, options?: { signal?: AbortSignal }) {
       return normalizeRuntimeFileContent(await requestData(`${runtimeFileSessionBasePath(target)}/files?${new URLSearchParams({ path })}`, RuntimeFileContentSchema, { signal: options?.signal }));
+    },
+    async runtimeFileContent(target: RepositorySessionTarget, path: string, options?: { signal?: AbortSignal; previewBytes?: number }) {
+      return requestContent(`${runtimeFileSessionBasePath(target)}/content?${new URLSearchParams({ path })}`, options);
     },
     async createRuntimeFile(target: RepositorySessionTarget, input: RuntimeFileCreateRequest, options?: { signal?: AbortSignal }) {
       const body = RuntimeFileCreateRequestSchema.parse(input);

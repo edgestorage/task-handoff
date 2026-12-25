@@ -1,4 +1,6 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, type ReactNode, type Ref } from 'react';
+import { AI_SESSION_MAX_MESSAGE_ATTACHMENTS } from '@task-handoff/protocol/ai-sessions';
+import { appendRepositoryPath, canAttachRuntimeFile, isAbsoluteRuntimePath, runtimeFileAttachment } from '@task-handoff/control-plane-client';
 import * as Crypto from 'expo-crypto';
 import { File } from 'expo-file-system';
 import { CircleHelp, CornerDownRight, GripVertical, Pause, Pencil, Play, RotateCcw, Trash2, type LucideIcon } from 'lucide-react-native';
@@ -9,7 +11,7 @@ import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
 import { aiSessionCommandRequiresIdle, aiSessionMessageText, canInterruptAiSession, isAiSessionApprovalPending, parseAiSessionCommand, type ControlPlaneAiSessionSummary, type ControlPlaneClient } from '@task-handoff/control-plane-client';
 import type { MobileModelGroup } from './model-selection';
 import { AI_SESSION_DEFAULT_REASONING_EFFORT, AiSessionCommandInputSchema, aiSessionMessageForMentionSpans, type AiSessionCommandInput, type AiSessionGoal, type AiSessionMentionCandidate, type AiSessionPermissionMode, type AiSessionQueuedMessage, type AiSessionReasoningEffort } from '@task-handoff/protocol/ai-sessions';
-import { directoryAiSessionComposerMentionCapabilities, directoryAiSessionProviderCapability, supportsDirectoryAiSessionAttachmentOnlyMessages, supportsDirectoryAiSessionMessageMentions, supportsDirectoryAiSessionQueuePause, supportsDirectoryAiSessionSendIdempotency, supportsDirectoryAiSessionTimelineCapability, type ControlPlaneInstanceDirectoryEntry } from '@task-handoff/protocol/control-plane-directory';
+import { directoryAiSessionComposerMentionCapabilities, directoryAiSessionProviderCapability, supportsDirectoryAiSessionAttachmentOnlyMessages, supportsDirectoryAiSessionMessageMentions, supportsDirectoryAiSessionQueuePause, supportsDirectoryAiSessionSendIdempotency, supportsDirectoryAiSessionTimelineCapability, supportsDirectoryRuntimeFiles, type ControlPlaneInstanceDirectoryEntry } from '@task-handoff/protocol/control-plane-directory';
 import { hasAiSessionMentions, normalizeAiSessionReasoningEffortCapabilities } from '@task-handoff/protocol/ai-session-provider-capabilities';
 import { StoryDecisionChangedEventType, type StoryDecision } from '@task-handoff/protocol/stories';
 import type { SessionTriggerView } from '@task-handoff/protocol/triggers';
@@ -73,7 +75,11 @@ function missingTimelineSyncRoute(error: unknown) {
     || candidate.code === 'ROUTE_NOT_FOUND';
 }
 
+export type RepositoryComposerInput = { instanceId: string; sessionId: string; path: string; file?: { name: string; size?: number } };
+export type RepositoryComposer = (input: RepositoryComposerInput) => boolean;
+
 export function SessionWorkspace({
+  repositoryComposerRef,
   controlPlaneId,
   instanceId,
   instanceName,
@@ -117,6 +123,7 @@ export function SessionWorkspace({
   loadError,
   onRetryLoad,
 }: {
+  repositoryComposerRef?: Ref<RepositoryComposer>;
   controlPlaneId: string;
   instanceId: string;
   instanceName?: string;
@@ -178,6 +185,7 @@ export function SessionWorkspace({
   const [composerDraft, setDraft] = useState(emptyDraft);
   const draft = composerDraft.text;
   const latestDraft = useRef(emptyDraft);
+  const restoringDraft = useRef(false);
   const draftTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const [permissionSelection, setPermissionSelection] = useState<{
     key: string;
@@ -334,9 +342,10 @@ export function SessionWorkspace({
     let live = true;
     latestDraft.current = emptyDraft;
     setDraft(emptyDraft);
+    restoringDraft.current = Boolean(sessionId && drafts);
     if (sessionId && drafts) void drafts.read(controlPlaneId, instanceId, sessionId).then((loaded) => {
       if (live && latestDraft.current === emptyDraft) { latestDraft.current = loaded; setDraft(loaded); }
-    });
+    }).finally(() => { if (live) restoringDraft.current = false; });
     return () => {
       live = false;
       if (draftTimer.current) clearTimeout(draftTimer.current);
@@ -615,6 +624,27 @@ export function SessionWorkspace({
   const composerBackdropStyle = useAnimatedStyle(() => ({
     height: interpolate(composerExpansion.value, [0, 1], [SESSION_COMPOSER_COLLAPSED_HEIGHT, composerExpandedHeight.value]),
   }));
+  useImperativeHandle(repositoryComposerRef, () => (input: RepositoryComposerInput) => {
+    if (!session || session.id !== input.sessionId || instanceId !== input.instanceId || syncPhase !== 'ready' || !isAbsoluteRuntimePath(input.path)
+      || activeQueueEdit || activeGoalEdit || restoringDraft.current) return false;
+    const phase = actions?.state(mobileAiSessionBusyKey(controlPlaneId, instanceId, session.id, 'send'))?.phase;
+    if (phase === 'busy' || phase === 'result-unknown') return false;
+    if (input.file) {
+      if (!canAttachRuntimeFile(session.cwd, input.path) || attachments.length >= AI_SESSION_MAX_MESSAGE_ATTACHMENTS
+        || attachments.some(({ uploadRef }) => uploadRef?.source.type === 'runtime-path' && uploadRef.source.path === input.path)) return false;
+      const uploadRef = runtimeFileAttachment({ ...input.file, path: input.path }, `local_${Crypto.randomUUID()}`);
+      if (!uploadRef || (maxFileAttachmentBytes && uploadRef.kind === 'file' && uploadRef.size > maxFileAttachmentBytes)) return false;
+      setAttachments((current) => [...current, { localId: uploadRef.id, kind: uploadRef.kind, name: uploadRef.name, mime: uploadRef.mime, size: uploadRef.size, phase: 'uploaded', uploadRef }]);
+    } else {
+      const current = latestDraft.current;
+      const next = { ...current, text: appendRepositoryPath(current.text, input.path) };
+      latestDraft.current = next;
+      setDraft(next);
+      if (draftTimer.current) clearTimeout(draftTimer.current);
+      if (drafts) void drafts.write(controlPlaneId, instanceId, session.id, next);
+    }
+    return true;
+  });
   const queueDragStyle = useAnimatedStyle(() => ({
     transform: [{ translateY: queueDragOffsetY.value }],
   }));
@@ -1163,6 +1193,7 @@ export function SessionWorkspace({
           appSessions={appSessions}
           client={client}
           instanceId={instanceId}
+          runtimeFilesSupported={supportsDirectoryRuntimeFiles(instanceCapabilities)}
           bottomInset={composerOverlayHeight}
           contentLoading={initialTurnLoading}
           keyboardViewportRevision={keyboardViewportRevision}

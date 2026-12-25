@@ -1,4 +1,4 @@
-import { useCallback, useContext } from 'react';
+import { useCallback, useContext, useEffect } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 import type { ControlPlaneClient } from '@task-handoff/control-plane-client';
 import type { AiSessionConversationAttachment } from '@task-handoff/protocol/ai-sessions';
@@ -8,10 +8,22 @@ import { formatMobileAttachmentBytes } from './attachments';
 import { useMobileTheme } from '../components/theme';
 import { Icon } from '../components/Icon';
 import { useI18n } from '../i18n';
-import { SessionMediaContext, useRemoteSessionImage } from './session-media';
+import { forgetAttachmentImage, SessionMediaContext, useRemoteSessionImage } from './session-media';
+
+function attachmentKey(instanceId: string, sessionId: string, messageId: string, attachmentId: string) {
+  return JSON.stringify([instanceId, sessionId, messageId, attachmentId]);
+}
 
 export function MessageAttachments({ messageId, attachments }: { messageId: string; attachments: readonly AiSessionConversationAttachment[] }) {
   const scope = useContext(SessionMediaContext);
+  useEffect(() => {
+    if (!scope?.client) return;
+    for (const attachment of attachments) {
+      if (attachment.contentState !== 'available') {
+        forgetAttachmentImage({ client: scope.client, key: attachmentKey(scope.instanceId, scope.sessionId, messageId, attachment.id) });
+      }
+    }
+  }, [attachments, messageId, scope]);
   const { colors } = useMobileTheme();
   const { t, locale } = useI18n();
   return <View style={styles.list}>{attachments.map((attachment) => attachment.kind === 'image' && attachment.contentState === 'available' && scope?.client
@@ -27,8 +39,8 @@ function RemoteImage({ attachment, client, instanceId, sessionId, messageId }: {
   const { t } = useI18n();
   const attachmentId = attachment.id;
   const load = useCallback((signal: AbortSignal) => client.aiSessions.attachmentContent(instanceId, sessionId, messageId, attachmentId, signal), [client, instanceId, sessionId, messageId, attachmentId]);
-  const state = useRemoteSessionImage(load, attachment.mime);
-  if (state.uri) return <AttachmentImage name={attachment.name} uri={state.uri} />;
+  const state = useRemoteSessionImage(load, attachment.mime, { client, key: attachmentKey(instanceId, sessionId, messageId, attachmentId) });
+  if (state.uri) return <AttachmentImage name={attachment.name} uri={state.uri} onRetryLoad={state.retry} />;
   return <Pressable accessibilityLabel={state.failed ? t('common.retry') : t('common.loading')} accessibilityRole="button" disabled={!state.failed} onPress={state.retry} style={({ pressed }) => [styles.placeholder, { borderColor: colors.border, backgroundColor: colors.surface }, pressed && { opacity: 0.65 }]}>
     {state.failed ? <Text style={[styles.meta, { color: colors.error }]}>{t('common.retry')}</Text> : <ActivityIndicator color={colors.primary} />}
   </Pressable>;

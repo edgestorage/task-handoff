@@ -15,7 +15,7 @@ function decodePath(value: string) {
   }
 }
 
-function normalizeRelativePath(value: string) {
+export function normalizeRepositoryRelativePath(value: string) {
   const segments: string[] = [];
   for (const segment of value.replaceAll("\\", "/").split("/")) {
     if (!segment || segment === ".") continue;
@@ -142,7 +142,7 @@ export function repositoryFileLocation(href: string, context: RepositoryContext)
     path = [context.cwdRelativePath, path].filter(Boolean).join("/");
   }
 
-  const normalizedPath = normalizeRelativePath(path);
+  const normalizedPath = normalizeRepositoryRelativePath(path);
   if (!normalizedPath) return undefined;
   return { ...position, path: normalizedPath };
 }

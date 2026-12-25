@@ -1,8 +1,9 @@
-import { AI_SESSION_MAX_MESSAGE_ATTACHMENTS, AiSessionMessageAttachmentRefSchema, isAiSessionInlineImageMime } from "@task-handoff/protocol/ai-sessions";
+import { AI_SESSION_MAX_MESSAGE_ATTACHMENTS } from "@task-handoff/protocol/ai-sessions";
+import { appendRepositoryPath, canAttachRuntimeFile, isAbsoluteRuntimePath, runtimeFileAttachment } from "@task-handoff/control-plane-client";
 import { nextTick, onScopeDispose, shallowRef, type InjectionKey } from "vue";
 import type { AiSessionComposerAttachment } from "../../components/ai-session/AiSessionComposer.vue";
 import { createBrowserUuid } from "../../lib/random-id.ts";
-import { isAbsoluteRuntimePath, runtimePathWithin } from "./instance-detail/runtimeFilePath.ts";
+export { canAttachRuntimeFile };
 
 type ComposerTarget = { instanceId: string; sessionId: string };
 type ComposerInput = ComposerTarget & { path: string; attachment?: AiSessionComposerAttachment };
@@ -43,24 +44,9 @@ export function createRepositoryComposer(
   return { pending, deliver, findSession };
 }
 
-export function canAttachRuntimeFile(cwd: string | undefined, path: string) {
-  return !!cwd && isAbsoluteRuntimePath(path) && runtimePathWithin(cwd, path)
-    && !path.split(/[\\/]/).includes("..") && path.trim() === path;
-}
-
 export function runtimeAttachment(file: { path: string; name: string; size?: number }, previewUrl?: string): AiSessionComposerAttachment | undefined {
-  if (!file.size) return;
-  const extension = file.name.split(".").at(-1)?.toLowerCase();
-  const imageMime = `image/${extension === "jpg" ? "jpeg" : extension}`;
-  const image = isAiSessionInlineImageMime(imageMime);
-  const attachment: AiSessionComposerAttachment = {
-    id: `local_${createBrowserUuid()}`,
-    kind: image ? "image" : "file", name: file.name, size: file.size,
-    mime: image ? imageMime : "application/octet-stream",
-    source: { type: "runtime-path", path: file.path },
-    ...(image && previewUrl ? { previewUrl } : {}),
-  };
-  return AiSessionMessageAttachmentRefSchema.safeParse(attachment).success ? attachment : undefined;
+  const attachment = runtimeFileAttachment(file, `local_${createBrowserUuid()}`);
+  return attachment?.kind === "image" && previewUrl ? { ...attachment, previewUrl } : attachment;
 }
 
 export function appendRepositoryInput(input: ComposerInput, current: ComposerTarget & {
@@ -68,7 +54,7 @@ export function appendRepositoryInput(input: ComposerInput, current: ComposerTar
 }) {
   if (input.instanceId !== current.instanceId || input.sessionId !== current.sessionId) return { error: "sessions.composer.aiSessionUnavailable" };
   if (current.busy) return { error: "repository.fileManager.composerBusy" };
-  if (!input.attachment) return { text: `${current.text}${current.text && !current.text.endsWith("\n") ? "\n" : ""}${input.path}` };
+  if (!input.attachment) return { text: appendRepositoryPath(current.text, input.path) };
   const source = input.attachment.source;
   if (source.type !== "runtime-path" || source.path !== input.path || !canAttachRuntimeFile(current.cwd, input.path)) return { error: "repository.fileManager.outsideWorkspace" };
   if (current.attachments.some((item) => item.source.type === "runtime-path" && item.source.path === input.path)) return { error: "repository.fileManager.alreadyAttached" };

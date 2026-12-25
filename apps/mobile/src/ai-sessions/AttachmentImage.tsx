@@ -10,26 +10,30 @@ import { useI18n } from '../i18n';
 import { ImagePreviewControls } from './ImagePreviewControls';
 import { constrainImagePreview, fitImagePreview, IMAGE_PREVIEW_MAX_SCALE, IMAGE_PREVIEW_MIN_SCALE, imagePreviewScale, pinchImagePreview, type ImagePreviewSize, type ImagePreviewTransform } from './image-preview-transform';
 
-type AttachmentImageProps = { uri: string; name: string; compact?: boolean };
+type AttachmentImageProps = { uri: string; name: string; compact?: boolean; inline?: boolean; onRetryLoad?(): void };
 
 /** A local URI is shared by the thumbnail and modal; authenticated content is loaded by the owner. */
 export function AttachmentImage(props: AttachmentImageProps) {
   return <LocalAttachmentImage key={props.uri} {...props} />;
 }
 
-function LocalAttachmentImage({ uri, name, compact }: AttachmentImageProps) {
+function LocalAttachmentImage({ uri, name, compact, inline, onRetryLoad }: AttachmentImageProps) {
   const { colors } = useMobileTheme();
   const { t } = useI18n();
   const [open, setOpen] = useState(false);
   const [failed, setFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
+  const [aspectRatio, setAspectRatio] = useState(1);
   return <>
     <Pressable accessibilityLabel={t(failed ? 'common.retry' : 'attachments.previewImage', { name })} accessibilityRole="button" onPress={() => {
-      if (failed) { setFailed(false); setAttempt((value) => value + 1); }
+      if (failed && onRetryLoad) onRetryLoad();
+      else if (failed) { setFailed(false); setAttempt((value) => value + 1); }
       else setOpen(true);
-    }} style={({ pressed }) => [styles.thumbnail, compact && styles.compactThumbnail, { backgroundColor: colors.surface, borderColor: colors.border }, pressed && styles.pressed]}>
+    }} style={({ pressed }) => [styles.thumbnail, compact && styles.compactThumbnail, inline && styles.inlineImage, inline && { aspectRatio }, { backgroundColor: colors.surface, borderColor: colors.border }, pressed && styles.pressed]}>
       {failed ? <Text style={[styles.meta, { color: colors.error }]}>{t('common.retry')}</Text>
-        : <Image accessibilityLabel={name} testID="attachment-image-thumbnail" key={`${uri}:${attempt}`} onError={() => setFailed(true)} resizeMode="cover" source={{ uri }} style={styles.image} />}
+        : <Image accessibilityLabel={name} testID="attachment-image-thumbnail" key={`${uri}:${attempt}`} onError={() => setFailed(true)} onLoad={inline ? ({ nativeEvent: { source } }) => {
+          if (source.width > 0 && source.height > 0) setAspectRatio(source.width / source.height);
+        } : undefined} resizeMode={inline ? 'contain' : 'cover'} source={{ uri }} style={styles.image} />}
     </Pressable>
     {open ? <ImagePreview name={name} onClose={() => setOpen(false)} uri={uri} /> : null}
   </>;
@@ -147,6 +151,7 @@ function ImagePreviewContent({ uri, name, onClose, onRetryLoad, width, height }:
 const styles = StyleSheet.create({
   thumbnail: { width: 64, height: 64, borderRadius: 10, borderWidth: StyleSheet.hairlineWidth, overflow: 'hidden', alignItems: 'center', justifyContent: 'center' },
   compactThumbnail: { width: 48, height: 48, borderRadius: 8 },
+  inlineImage: { width: '100%', height: 'auto', maxHeight: 480, minHeight: 44, borderRadius: 8 },
   image: { width: '100%', height: '100%' },
   preview: { flex: 1 },
   toolbar: { height: 60, flexDirection: 'row', alignItems: 'center', paddingLeft: 16 },

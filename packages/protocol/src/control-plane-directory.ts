@@ -52,6 +52,10 @@ export const ControlPlaneInstanceDirectoryCapabilitiesSchema = z.object({
   aiSessionConversationAttachments: ControlPlaneDirectoryConversationAttachmentCapabilitiesSchema.optional(),
   aiSessionProviders: AiSessionProviderCapabilitiesSchema.optional(),
   browserTunnel: z.boolean().optional(),
+  runtimeFiles: z.preprocess((value) => typeof value === 'boolean' ? value : undefined, z.boolean().optional()),
+  runtimeFileDrives: z.preprocess((value) => typeof value === 'boolean' ? value : undefined, z.boolean().optional()),
+  repositoryPathSearch: z.preprocess((value) => typeof value === 'boolean' ? value : undefined, z.boolean().optional()),
+  repositoryFileContent: z.preprocess((value) => typeof value === 'boolean' ? value : undefined, z.boolean().optional()),
   embeddedBrowserChannel: z.unknown().transform(normalizeEmbeddedBrowserChannelCapabilities).optional(),
   // Compatibility for v0.0.35: older directory producers omit this additive
   // projection, so the AI Session queue pause control normalizes to unsupported.
@@ -144,6 +148,24 @@ export function directoryBrowserChannel(capabilities: unknown) {
 export function supportsDirectoryBrowserTunnel(capabilities: unknown) {
   const parsed = ControlPlaneInstanceDirectoryCapabilitiesSchema.safeParse(capabilities);
   return parsed.success && parsed.data.browserTunnel === true;
+}
+
+export function supportsDirectoryRuntimeFiles(capabilities: unknown) {
+  return directoryFileCapabilities(capabilities).runtimeFiles;
+}
+
+export function directoryFileCapabilities(capabilities: unknown) {
+  const features = ControlPlaneInstanceDirectoryCapabilitiesSchema.safeParse(capabilities).data;
+  return {
+    runtimeFiles: features?.runtimeFiles === true,
+    runtimeFileDrives: features?.runtimeFiles === true && features.runtimeFileDrives === true,
+    repositoryFileContent: features?.repositoryFileContent === true,
+    repositoryPathSearch: features?.repositoryPathSearch === true,
+  };
+}
+
+export function supportsDirectoryRepositoryFileContent(capabilities: unknown) {
+  return directoryFileCapabilities(capabilities).repositoryFileContent;
 }
 
 export function supportsDirectoryAiSessionQueuePause(capabilities: unknown) {

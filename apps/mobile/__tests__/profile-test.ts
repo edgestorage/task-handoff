@@ -178,6 +178,7 @@ describe('MobileControlPlaneProfile', () => {
     await store.put(first);
     await store.put(second);
     await store.setActive(first);
+    expect(onProfileChanged.mock.calls).toEqual([[first], [second], [first]]);
     expect((await store.active())?.identity.controlPlaneId).toBe('cp_01');
     await store.remove(first);
     expect(await sessionStorage.get(first.access.secureSessionKey)).toBeUndefined();

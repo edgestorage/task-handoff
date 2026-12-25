@@ -733,7 +733,7 @@ type DirectClient = ReturnType<typeof createMobileControlPlaneClient>;
 
 export type MobileControlPlaneRuntimeDependencies = {
   activeProfile(): Promise<MobileControlPlaneProfile | undefined>;
-  subscribeProfiles(listener: () => void): () => void;
+  subscribeProfiles(listener: (activatedProfile?: MobileControlPlaneProfile) => void): () => void;
   createClient(profile: MobileControlPlaneProfile): DirectClient;
   subscribeLifecycle: typeof subscribeToAppLifecycle;
   subscribeNetwork: typeof subscribeToNetworkState;
@@ -788,10 +788,10 @@ export function MobileControlPlaneRuntimeProvider({
     let carPlayConnected = false;
     let unsubscribeCoordinator: (() => void) | undefined;
     const applyEnvironment = () => coordinator?.setEnvironment({ foreground, connected, carPlayConnected });
-    const activate = async () => {
+    const activate = async (activatedProfile?: MobileControlPlaneProfile) => {
       const currentActivation = ++activation;
       diagnosticLog.info('runtime.activation.start', { activation: currentActivation });
-      const profile = await traceDiagnosticTask('runtime.activation.profile.load', { activation: currentActivation }, () => dependencies.activeProfile());
+      const profile = activatedProfile ?? await traceDiagnosticTask('runtime.activation.profile.load', { activation: currentActivation }, () => dependencies.activeProfile());
       if (!live || currentActivation !== activation) return;
       diagnosticLog.info('runtime.activation.profile', {
         activation: currentActivation,
@@ -814,7 +814,7 @@ export function MobileControlPlaneRuntimeProvider({
       applyEnvironment();
       setActive({ direct, profile, coordinator });
     };
-    const unsubscribeProfiles = dependencies.subscribeProfiles(() => { void activate(); });
+    const unsubscribeProfiles = dependencies.subscribeProfiles((profile) => { void activate(profile); });
     const unsubscribeLifecycle = dependencies.subscribeLifecycle((phase) => { foreground = phase === 'active'; applyEnvironment(); });
     const unsubscribeNetwork = dependencies.subscribeNetwork((network) => { connected = network.connected; applyEnvironment(); });
     const unsubscribeCarPlay = dependencies.subscribeCarPlay((value) => { carPlayConnected = value; applyEnvironment(); });

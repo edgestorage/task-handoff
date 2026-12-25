@@ -1,7 +1,18 @@
+import 'react-native-gesture-handler/jestSetup';
 import { act, fireEvent, render, waitFor, within } from '@testing-library/react-native';
+import { SafeAreaInsetsContext } from 'react-native-safe-area-context';
 import type { ControlPlaneClient } from '@task-handoff/control-plane-client';
 import type { RepositoryChanges, RepositoryContext, RepositoryDiff } from '@task-handoff/protocol/repository';
 import { RepositoryResourceView } from '../src/repository/RepositoryResourceView';
+
+const mockWriteImage = jest.fn();
+const mockDeleteImage = jest.fn();
+jest.mock('../src/components/MenuView', () => ({ MenuView: 'MockMenu' }));
+jest.mock('expo-file-system', () => ({
+  File: jest.fn().mockImplementation((_: unknown, name: string) => ({ uri: `file:///cache/${name.startsWith('session-image-') ? 'logo.png' : name}`, create: jest.fn(), write: mockWriteImage, delete: mockDeleteImage })),
+  Directory: jest.fn().mockImplementation(() => ({ uri: 'file:///cache/', exists: true, create: jest.fn(), delete: mockDeleteImage })),
+  Paths: { cache: 'file:///cache/' },
+}));
 
 const target = { instanceId: 'instance_1', sessionKind: 'ai-session' as const, sessionId: 'session_1' };
 const listing = { path: '', snapshotId: 'snapshot_1', entries: [{ name: 'file.ts', path: 'file.ts', kind: 'file', traversable: false, editable: true }] };
@@ -11,6 +22,66 @@ function deferred<T>() {
   const promise = new Promise<T>((done) => { resolve = done; });
   return { promise, resolve };
 }
+
+test.each([['sample.pdf', 'application/pdf', 'document.pdf'], ['sample.mp4', 'video/mp4', 'player.html'], ['sample.wav', 'audio/wav', 'player.html']])('opens %s using authenticated bytes and a private local viewer', async (name, contentType, local) => {
+  const runtimeFileContent = jest.fn().mockResolvedValue({ body: new Uint8Array([1, 2]), contentType });
+  const client = { repository: { runtimeFileContent } } as unknown as ControlPlaneClient;
+  const screen = await render(<RepositoryResourceView active client={client} fileRequest={{ href: `/tmp/${name}`, id: 1 }} page="files" ready runtimeFiles target={target} workspaceIdentity={name} />);
+  const preview = await screen.findByTestId('repository-media-preview');
+  expect(preview.props.source.uri).toBe(`file:///cache/${local}`);
+  expect(preview.props.onShouldStartLoadWithRequest({ url: 'file:///another/path' })).toBe(false);
+  expect(runtimeFileContent).toHaveBeenCalledWith(target, `/tmp/${name}`, { signal: expect.any(AbortSignal), previewBytes: 32 * 1024 * 1024 });
+  await screen.unmount();
+  expect(runtimeFileContent.mock.calls[0][2].signal.aborted).toBe(true);
+});
+
+test('directory search uses the active directory, shows truncated results and opens the authoritative path', async () => {
+  const runtimeDirectory = jest.fn().mockResolvedValue({ ...listing, path: '/root' });
+  const runtimeFile = jest.fn().mockResolvedValue({ path: '/root/docs/a.txt', content: 'inside' });
+  const searchRuntimeFiles = jest.fn().mockResolvedValue({ entries: [{ name: 'a.txt', path: '/root/docs/a.txt', kind: 'file' }], truncated: true });
+  const client = { repository: { runtimeDirectory, runtimeFile, searchRuntimeFiles } } as unknown as ControlPlaneClient;
+  const screen = await render(<RepositoryResourceView active client={client} page="files" ready runtimeFiles repositoryPathSearch runtimeRoot="/root" target={target} workspaceIdentity="search-root" />);
+  await fireEvent.changeText(await screen.findByLabelText('Search files and folders'), 'a.txt');
+  await fireEvent.press(await screen.findByText('a.txt'));
+  expect(searchRuntimeFiles).toHaveBeenCalledWith(target, '/root', 'a.txt', 100, { signal: expect.any(AbortSignal) });
+  expect(runtimeFile).toHaveBeenCalledWith(target, '/root/docs/a.txt', { signal: expect.any(AbortSignal) });
+  await fireEvent.press(screen.getByLabelText('Back to list'));
+  expect(runtimeDirectory).toHaveBeenLastCalledWith(target, '/root/docs', { signal: expect.any(AbortSignal) });
+});
+
+test('creating and renaming a file uses snapshots, deletion waits for confirmation and stale versions are not retried', async () => {
+  const runtimeDirectory = jest.fn().mockResolvedValue({ path: '/root', snapshotId: 'snapshot_a', entries: ['a.txt', 'b.txt'].map((name) => ({ name, path: `/root/${name}`, kind: 'file', editable: true, traversable: false })) });
+  const runtimeFile = jest.fn(async (_target, path) => ({ path, version: `v:${path}`, content: 'test' }));
+  const createRuntimeFile = jest.fn().mockResolvedValue({ file: { path: '/root/a.txt' } });
+  const renameRuntimeFile = jest.fn().mockResolvedValue({ file: { path: '/root/b.txt' } });
+  const deleteRuntimeFile = jest.fn().mockRejectedValue({ code: 'RUNTIME_FILES_FILE_STALE' });
+  const client = { repository: { runtimeDirectory, runtimeFile, createRuntimeFile, renameRuntimeFile, deleteRuntimeFile } } as unknown as ControlPlaneClient;
+  const screen = await render(<RepositoryResourceView active client={client} page="files" ready runtimeFiles runtimeRoot="/root" target={target} workspaceIdentity="menu-mutation" />);
+  const choose = async (event: string) => {
+    const menu = screen.getByTestId('repository-action-menu');
+    expect(menu.props.actions).toContainEqual(expect.objectContaining({ id: event }));
+    await fireEvent(menu, 'pressAction', { nativeEvent: { event } });
+  };
+  await screen.findByText('a.txt');
+  await choose('create');
+  await fireEvent.changeText(screen.getByLabelText('File name'), '../escape');
+  expect(screen.getByTestId('repository-confirm')).toBeDisabled();
+  await fireEvent.changeText(screen.getByLabelText('File name'), 'a.txt');
+  await fireEvent.press(screen.getByTestId('repository-confirm'));
+  expect(createRuntimeFile).toHaveBeenCalledWith(target, { path: '/root/a.txt', content: '', expectedSnapshotId: 'snapshot_a' }, expect.anything());
+  await screen.findByTestId('repository-source-preview');
+  await choose('rename');
+  await fireEvent.changeText(screen.getByLabelText('File name'), 'b.txt');
+  await fireEvent.press(screen.getByTestId('repository-confirm'));
+  expect(renameRuntimeFile).toHaveBeenCalledWith(target, { path: '/root/a.txt', destination: '/root/b.txt', expectedVersion: 'v:/root/a.txt', expectedSnapshotId: 'snapshot_a' }, expect.anything());
+  await screen.findByText('/root/b.txt');
+  await choose('delete');
+  expect(deleteRuntimeFile).not.toHaveBeenCalled();
+  await fireEvent.press(screen.getByTestId('repository-confirm'));
+  expect(await screen.findByText(/file or folder has changed/)).toBeTruthy();
+  expect(deleteRuntimeFile).toHaveBeenCalledTimes(1);
+  expect(deleteRuntimeFile).toHaveBeenCalledWith(target, { path: '/root/b.txt', expectedVersion: 'v:/root/b.txt', expectedSnapshotId: 'snapshot_a', confirm: true }, expect.anything());
+});
 
 test('a late response from an old session cannot overwrite the current repository', async () => {
   const old = deferred<typeof listing>();
@@ -39,6 +110,109 @@ test('file navigation stays within the resource and uses explicit reads without 
   await fireEvent.press(screen.getByLabelText(/Back to list|返回列表/));
   await waitFor(() => expect(screen.getByText('file.ts')).toBeTruthy());
   expect(directory).toHaveBeenCalledTimes(2);
+});
+
+test.each([true, false])('clicking a raster image skips the text reader and releases the preview on back (runtime: %s)', async (runtimeFiles) => {
+  const path = runtimeFiles ? '/project/build/logo #1.PNG' : 'build/logo #1.PNG';
+  const directory = jest.fn().mockResolvedValue({ ...listing, entries: [{ ...listing.entries[0], name: 'logo #1.PNG', path }] });
+  const text = jest.fn().mockRejectedValue({ code: 'RUNTIME_FILES_FILE_BINARY' });
+  const bytes = new Uint8Array([137, 80, 78, 71]);
+  const binary = jest.fn().mockResolvedValue({ body: bytes, contentType: 'image/png' });
+  const client = { repository: { directory, runtimeDirectory: directory, runtimeFile: text, file: text, ...(runtimeFiles ? { runtimeFileContent: binary } : { fileContent: binary }) } } as unknown as ControlPlaneClient;
+  const screen = await render(<SafeAreaInsetsContext.Provider value={{ top: 0, bottom: 0, left: 0, right: 0 }}>
+    <RepositoryResourceView active client={client} page="files" ready runtimeFiles={runtimeFiles} repositoryFileContent={!runtimeFiles} runtimeRoot="/project" target={target} workspaceIdentity={`raster-${runtimeFiles}`} />
+  </SafeAreaInsetsContext.Provider>);
+  await fireEvent.press(await screen.findByText('logo #1.PNG'));
+  expect(await screen.findByTestId('repository-image-preview')).toBeTruthy();
+  expect(screen.getByTestId('attachment-image-thumbnail').props.source.uri).toBe('file:///cache/logo.png');
+  await fireEvent.press(screen.getByTestId('attachment-image-thumbnail'));
+  expect(screen.getByTestId('attachment-image-preview').props.source.uri).toBe('file:///cache/logo.png');
+  await fireEvent(screen.getByTestId('attachment-image-preview'), 'accessibilityEscape');
+  expect(screen.queryByTestId('attachment-image-preview')).toBeNull();
+  expect(binary).toHaveBeenCalledTimes(1);
+  expect(binary).toHaveBeenCalledWith(target, path, { signal: expect.any(AbortSignal) });
+  expect(mockWriteImage).toHaveBeenCalledWith(bytes);
+  expect(text).not.toHaveBeenCalled();
+  const signal = binary.mock.calls[0][2].signal as AbortSignal;
+  await fireEvent.press(screen.getByLabelText(/Back to list|返回列表/));
+  expect(signal.aborted).toBe(true);
+  expect(mockDeleteImage).toHaveBeenCalled();
+  expect(await screen.findByText('logo #1.PNG')).toBeTruthy();
+});
+
+test('a session image link retries an invalid binary response without invoking the text editor', async () => {
+  const runtimeFileContent = jest.fn().mockResolvedValueOnce({ body: new Uint8Array(), contentType: 'text/html' })
+    .mockResolvedValueOnce({ body: new Uint8Array([137]), contentType: 'image/png' });
+  const client = { repository: { runtimeFileContent } } as unknown as ControlPlaneClient;
+  const screen = await render(<RepositoryResourceView active client={client} page="files" ready runtimeFiles fileRequest={{ href: '/tmp/a%20b.png', id: 1 }} target={target} workspaceIdentity="image-link-retry" />);
+  await fireEvent.press(await screen.findByText('Retry'));
+  expect(await screen.findByTestId('repository-image-preview')).toBeTruthy();
+  expect(runtimeFileContent).toHaveBeenCalledTimes(2);
+  expect(runtimeFileContent).toHaveBeenLastCalledWith(target, '/tmp/a b.png', { signal: expect.any(AbortSignal) });
+});
+
+test('v0.0.81 directories without either raw file capability do not send image requests', async () => {
+  const directory = jest.fn().mockResolvedValue({ ...listing, entries: [{ ...listing.entries[0], name: 'icon.png', path: 'icon.png' }] });
+  const read = jest.fn();
+  const client = { repository: { directory, file: read, fileContent: read, runtimeFileContent: read } } as unknown as ControlPlaneClient;
+  const screen = await render(<RepositoryResourceView active client={client} page="files" ready target={target} workspaceIdentity="old-image-link" />);
+  await fireEvent.press(await screen.findByText('icon.png'));
+  expect(screen.getByText('Image preview is unavailable on this connection.')).toBeTruthy();
+  expect(read).not.toHaveBeenCalled();
+});
+
+test.each([['table.csv', 'Name,City\r\nSara,"Paris, FR"', 'Paris, FR'], ['data.tsv', 'Name\tCity\nSam\tTokyo', 'Tokyo']])('renders cells and switches to the original %s', async (name, content, cell) => {
+  const runtimeFile = jest.fn().mockResolvedValue({ path: `/tmp/${name}`, content });
+  const client = { repository: { runtimeFile } } as unknown as ControlPlaneClient;
+  const screen = await render(<RepositoryResourceView active client={client} fileRequest={{ href: `/tmp/${name}`, id: 1 }} page="files" ready runtimeFiles target={target} workspaceIdentity={name} />);
+  expect(await screen.findByText(cell)).toBeTruthy();
+  await fireEvent.press(screen.getByText('Source'));
+  expect(screen.getByTestId('repository-source-preview')).toBeTruthy();
+  expect(runtimeFile).toHaveBeenCalledTimes(1);
+});
+
+test('HTML previews have no script or local file access and cannot navigate out', async () => {
+  const runtimeFile = jest.fn().mockResolvedValue({ path: '/tmp/a.html', content: '<script>alert(1)</script><h1>Report</h1>' });
+  const client = { repository: { runtimeFile } } as unknown as ControlPlaneClient;
+  const screen = await render(<RepositoryResourceView active client={client} fileRequest={{ href: '/tmp/a.html', id: 1 }} page="files" ready runtimeFiles target={target} workspaceIdentity="html" />);
+  const preview = await screen.findByTestId('repository-html-preview');
+  expect(preview.props.javaScriptEnabled).toBe(false);
+  expect(preview.props.allowFileAccess).toBe(false);
+  expect(preview.props.source.html).toContain("default-src 'none'");
+  expect(preview.props.onShouldStartLoadWithRequest({ url: 'https://example.com' })).toBe(false);
+});
+
+test('Markdown images resolve against the file directory without escaping a repository', async () => {
+  const file = jest.fn().mockResolvedValue({ path: 'docs/index.md', content: '![Logo](../art/logo.png)\n\n![Secret](../../secret.png)' });
+  const fileContent = jest.fn().mockResolvedValue({ body: new Uint8Array([1]), contentType: 'image/png' });
+  const client = { repository: { file, fileContent, context: jest.fn().mockResolvedValue({ cwdRelativePath: '' }) } } as unknown as ControlPlaneClient;
+  const screen = await render(<RepositoryResourceView active client={client} page="files" ready repositoryFileContent fileRequest={{ href: 'docs/index.md', id: 1 }} target={target} workspaceIdentity="document-images" />);
+  await screen.findByTestId('attachment-image-thumbnail');
+  expect(fileContent).toHaveBeenCalledTimes(1);
+  expect(fileContent).toHaveBeenCalledWith(target, 'art/logo.png', { signal: expect.any(AbortSignal) });
+});
+
+test('SVG links open a native preview and switch to source without refetching', async () => {
+  const content = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><defs><linearGradient id="silver"><stop offset="0" stop-color="#ddd" /></linearGradient></defs><path testID="logo-path" fill="url(#silver)" d="M0 0H100V100Z"/></svg>';
+  const runtimeFile = jest.fn().mockResolvedValue({ path: '/project/icon.svg', content });
+  const client = { repository: { runtimeFile } } as unknown as ControlPlaneClient;
+  const screen = await render(<RepositoryResourceView active client={client} fileRequest={{ href: '/project/icon.svg', id: 1 }} page="files" ready runtimeFiles target={target} workspaceIdentity="svg-view" />);
+  expect(await screen.findByTestId('repository-svg-preview')).toBeTruthy();
+  expect(screen.getByTestId('logo-path').props.d).toBe('M0 0H100V100Z');
+  await fireEvent.press(screen.getByText('Source'));
+  expect(screen.getByTestId('repository-source-preview')).toBeTruthy();
+  await fireEvent.press(screen.getByText('Preview'));
+  expect(screen.getByTestId('repository-svg-preview')).toBeTruthy();
+  expect(runtimeFile).toHaveBeenCalledTimes(1);
+});
+
+test('SVG files cannot fetch external resources and the source remains readable', async () => {
+  const runtimeFile = jest.fn().mockResolvedValue({ path: '/tmp/external.svg', content: '<svg><image href="https://example.com/tracker.png"/></svg>' });
+  const client = { repository: { runtimeFile } } as unknown as ControlPlaneClient;
+  const screen = await render(<RepositoryResourceView active client={client} fileRequest={{ href: '/tmp/external.svg', id: 1 }} page="files" ready runtimeFiles target={target} workspaceIdentity="external-svg" />);
+  expect(await screen.findByText('Could not load the image.')).toBeTruthy();
+  await fireEvent.press(screen.getByText('Source'));
+  expect(screen.getByTestId('repository-source-preview')).toBeTruthy();
 });
 
 test('runtime-capable file browsing starts at the session cwd and keeps absolute paths', async () => {
@@ -212,7 +386,7 @@ test('changes review renders web-style summary, scope filters, file cards and un
   expect(screen.getByText('project · main')).toBeTruthy();
   expect(screen.getByText(/Working tree · Modified/)).toBeTruthy();
   await waitFor(() => expect(repositoryDiff).toHaveBeenCalledWith(target, expect.objectContaining({ includeContext: true, path: 'src/live.ts', scope: 'unstaged' }), expect.objectContaining({ signal: expect.anything() })));
-  const liveCard = screen.getByTestId('repository-change-unstaged:src/live.ts');
+  expect(screen.getByTestId('repository-change-unstaged:src/live.ts')).toBeTruthy();
   const liveBody = screen.getByTestId('repository-change-body-unstaged:src/live.ts');
   await waitFor(() => expect(within(liveBody).getByTestId('repository-diff-addition')).toBeTruthy());
   expect(within(liveBody).getByText(/const value = 2/)).toBeTruthy();

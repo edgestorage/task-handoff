@@ -8,6 +8,8 @@ import { isAiSessionRetryActivity, type AiSessionTimelineActivity, type AiSessio
 import type { SessionTriggerView } from '@task-handoff/protocol/triggers';
 
 import { MarkdownContent } from '../components/MarkdownContent';
+import { MarkdownImageContext } from '../components/markdown-image';
+import { SessionMarkdownImage } from './SessionMarkdownImage';
 import { Icon } from '../components/Icon';
 import { EmptyState } from '../components/EmptyState';
 import { LoadingState } from '../components/LoadingState';
@@ -155,6 +157,7 @@ const ResourceMentionNavigationContext = createContext<ResourceMentionNavigation
 export function SessionDetail({
   client,
   instanceId,
+  runtimeFilesSupported = false,
   session,
   sessionTriggers = [],
   messages,
@@ -204,6 +207,7 @@ export function SessionDetail({
 }: {
   client?: ControlPlaneClient;
   instanceId?: string;
+  runtimeFilesSupported?: boolean;
   session?: ControlPlaneAiSessionSummary;
   sessionTriggers?: readonly SessionTriggerView[];
   messages: readonly MobileStreamingMessage[];
@@ -591,6 +595,7 @@ export function SessionDetail({
     <SessionDisclosureProvider scope={`${instanceId ?? ''}\u0000${session.id}`}>
     <ResourceMentionNavigationContext.Provider value={resourceMentionNavigation}>
     <SessionMediaContext.Provider value={instanceId && session ? { client, instanceId, sessionId: session.id } : undefined}>
+    <MarkdownImageContext.Provider value={runtimeFilesSupported && client && instanceId && session ? SessionMarkdownImage : undefined}>
     <Profiler id="detail" onRender={recordDetailRender}>
       <>
         {selectedMode === 'conversation' ? <LegendList
@@ -691,6 +696,7 @@ export function SessionDetail({
         ) : null}
       </>
     </Profiler>
+    </MarkdownImageContext.Provider>
     </SessionMediaContext.Provider>
     </ResourceMentionNavigationContext.Provider>
     </SessionDisclosureProvider>

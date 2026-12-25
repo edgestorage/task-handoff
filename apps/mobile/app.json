@@ -64,7 +64,7 @@
     "android": {
       "package": "com.taskhandoff.mobile.dev",
       "adaptiveIcon": {
-        "backgroundColor": "#000000",
+        "backgroundImage": "./assets/android-icon-background.png",
         "foregroundImage": "./assets/android-icon-foreground.png",
         "monochromeImage": "./assets/android-icon-monochrome.png"
       },

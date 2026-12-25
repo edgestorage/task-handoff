@@ -25,6 +25,7 @@ import { subscribeToAppLifecycle } from '../platform/lifecycle';
 import { subscribeToNetworkState } from '../platform/network';
 import { MobileAiSessionActionCoordinator } from './actions';
 import { MobileAiSessionController } from './controller';
+import { clearAttachmentImages } from './session-media';
 import { mobileAiSessionStore, type MobileAiSessionViewState } from './store';
 
 type ActiveAiSessions = {
@@ -74,6 +75,10 @@ export function ActiveAiSessionsProvider({ children, dependencies }: { children:
 
 function ActiveAiSessionsBoundary({ children }: { children: ReactNode }) {
   const runtime = useMobileControlPlaneRuntime();
+  useEffect(() => {
+    const client = runtime.api;
+    if (client) return () => clearAttachmentImages(client);
+  }, [runtime.api]);
   const controller = useMemo(() => runtime.controlPlaneId && runtime.api && runtime.transport
     ? new MobileAiSessionController(runtime.controlPlaneId, runtime.api, runtime.transport, mobileAiSessionStore)
     : undefined, [runtime.api, runtime.controlPlaneId, runtime.transport]);

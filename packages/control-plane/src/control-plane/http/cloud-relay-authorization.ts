@@ -267,6 +267,9 @@ function instanceProxyRoute(path: string) {
 }
 
 function instanceProxyAuthorization(method: string, instanceId: string, apiPath: string): { action: ControlPlaneAction; resource: ControlPlaneResource } | undefined {
+  if (/^\/api\/(?:ai-sessions|apps\/sessions)\/[^/]+\/repository\/files\/content$/.test(apiPath)) {
+    return method === "GET" || method === "HEAD" ? repositoryAuthorization(method, instanceId) : undefined;
+  }
   // The instance proxy is an authenticated transport boundary, not a blanket
   // permission grant. Route the inner API path through the same resource model
   // so a relayed role can use exactly the operations granted to a local user.

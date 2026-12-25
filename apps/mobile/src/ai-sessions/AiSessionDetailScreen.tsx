@@ -9,7 +9,7 @@ import { clearRepositoryViewProfile } from '../repository/view-memory';
 import { SessionResourceLayout } from './SessionResourceLayout';
 import { SessionResourcePanel } from './SessionResourcePanel';
 import { mobileResourceWorkspaceStore, openRepositoryFileResource, resourceContextKey, sessionResourceTopInset } from './resource-workspace-model';
-import { SessionWorkspace } from './SessionWorkspace';
+import { SessionWorkspace, type RepositoryComposer } from './SessionWorkspace';
 import { latestAiSessionMessage, sessionActivityText, type SessionDetailMode } from './SessionDetail';
 import { getAiSessionViewPreferences, subscribeAiSessionViewPreferences, updateAiSessionViewPreferences } from './session-view-preferences';
 import { workspaceLabel } from './InboxModel';
@@ -81,6 +81,7 @@ export function AiSessionDetailScreen({
   const resourceExpanded = Boolean(resourceState.expanded && mobileResourceWorkspaceStore.isCurrentContext(contextKey));
   const fraction = resourceState.fraction ?? 0.4;
   const resourceButton = useRef<View>(null);
+  const repositoryComposer = useRef<RepositoryComposer>(null);
   const headerHeight = useHeaderHeight();
   const previousProfile = useRef(controlPlaneId);
   useEffect(() => {
@@ -433,6 +434,7 @@ export function AiSessionDetailScreen({
       : { headerRight: embeddedHeaderRight, title });
   }, [embeddedHeader, embeddedHeaderRight, embeddedHeaderRightItems, fullScreenGestureEnabled, headerMenuKey, navigation, title]);
   const workspace = <SessionWorkspace
+    repositoryComposerRef={repositoryComposer}
     directory={directories.controlPlaneId === controlPlaneId ? directories.state : undefined}
     onOpenInstance={(targetId) => router.push({ pathname: '/instances/[instanceId]', params: { instanceId: targetId } })}
     actions={actions}
@@ -503,6 +505,11 @@ export function AiSessionDetailScreen({
     {embeddedHeader ? null : <PaneHeaderRestore pane={pane} />}
     <SessionResourceLayout activity={resourceActivity?.text || resourceActivity?.lastMessage ? resourceActivity : undefined} topInset={sessionResourceTopInset(Platform.OS, headerHeight)} expanded={resourceExpanded} fraction={fraction} onClose={closeResources} onFractionChange={changeFraction}
       panel={<SessionResourcePanel key={contextKey} contextKey={contextKey} controlPlaneId={controlPlaneId || ''} expanded={resourceExpanded}
+        onCompose={(input) => {
+          if (!mobileResourceWorkspaceStore.isCurrentContext(contextKey) || !repositoryComposer.current?.(input)) return false;
+          closeResources();
+          return true;
+        }}
         instance={instance} instanceId={instanceId} sessionId={sessionId} session={session} syncReady={sessionView.syncPhase === 'ready'}
         onOpenRemoteDesktop={openRemoteDesktopDetails}
         onFractionChange={changeFraction} />}

@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from 'react';
+import { memo, useCallback, useContext, useEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from 'react';
 import { AccessibilityInfo, Animated, Dimensions, Easing, PixelRatio, Platform, Pressable, ScrollView, StyleSheet, Text, UIManager, View, type GestureResponderEvent, type TextStyle } from 'react-native';
 import { UITextView as SelectableText } from '@bsky.app/react-native-uitextview';
 import * as Clipboard from 'expo-clipboard';
@@ -13,6 +13,7 @@ import { splitGraphemes } from './graphemes';
 import { type FloatingMenuAnchor } from './menu/FloatingMenu';
 import { MarkdownLinkMenu } from './MarkdownLinkMenu';
 import { mobileMarkdownLinkTarget } from './markdown-link-target';
+import { MarkdownImageContext, markdownImagePath } from './markdown-image';
 import { useMobileTheme, type MobileThemeColors } from './theme';
 import { mobileWebMetric, mobileWebType } from './mobile-web-typography';
 import { useStreamingMarkdown } from './useStreamingMarkdown';
@@ -27,6 +28,8 @@ const markdownParser = MarkdownIt({
   linkify: false,
   typographer: true,
 });
+const validateLink = markdownParser.validateLink;
+markdownParser.validateLink = (url: string) => validateLink(url) || (/^file:\/\//i.test(url) && Boolean(markdownImagePath(url)));
 const codeHighlighter = createLowlight(common);
 const TABLE_FIRST_COLUMN_WIDTH = 148;
 const TABLE_COLUMN_WIDTH = 112;
@@ -142,6 +145,7 @@ export function hasUnclosedMarkdownFence(markdown: string) {
 }
 
 type MarkdownToken = {
+  attrGet(name: string): string | null;
   block?: boolean;
   children?: MarkdownToken[] | null;
   content?: string;
@@ -150,6 +154,32 @@ type MarkdownToken = {
   nesting?: number;
   type: string;
 };
+
+export function markdownImageBlocks(markdown: string) {
+  if (!markdown.includes('![')) return undefined;
+  const source = sanitizeMarkdown(markdown);
+  const environment: { references?: unknown } = {};
+  const tokens = markdownParser.parse(source, environment) as MarkdownToken[];
+  const blocks: { source: string; images: boolean }[] = [];
+  const lines = source.split('\n');
+  let start = 0;
+  let topLevel: MarkdownToken | undefined;
+  for (const token of tokens) {
+    if (token.level === 0 && token.map) topLevel = token;
+    if (!token.children?.some((child) => child.type === 'image' && markdownImagePath(child.attrGet('src') ?? ''))) continue;
+    if (!topLevel?.map || environment.references) return [{ source, images: true }];
+    const [first, end] = topLevel.map;
+    if (first < start) continue;
+    const text = lines.slice(start, first).join('\n').trimEnd();
+    if (text) blocks.push({ source: text, images: false });
+    blocks.push({ source: lines.slice(first, end).join('\n'), images: true });
+    start = end;
+  }
+  if (!blocks.length) return undefined;
+  const tail = lines.slice(start).join('\n');
+  if (tail.trim()) blocks.push({ source: tail, images: false });
+  return blocks;
+}
 
 type MarkdownInlineSlot = { start: number; end: number };
 type MarkdownInlineSlotRenderer = { ranges: readonly MarkdownInlineSlot[]; render(index: number): ReactNode };
@@ -290,6 +320,7 @@ export function SafeMarkdown({
   const { colors } = useMobileTheme();
   const { t } = useI18n();
   const styles = useMemo(() => markdownStyles(colors, compact), [colors, compact]);
+  const RuntimeImage = useContext(MarkdownImageContext);
   const reducedMotion = useReduceMotion(Boolean(streamKey));
   const preparedSlots = useMemo(() => !streaming && inlineSlots ? prepareInlineSlots(children, inlineSlots.ranges) : undefined, [children, inlineSlots, streaming]);
   const source = preparedSlots?.source ?? sanitizeMarkdown(children);
@@ -335,6 +366,15 @@ export function SafeMarkdown({
   }, []);
   const rules = useMemo(() => {
     const base = createRules(paced.revealEnabled, reducedMotion, trimEnd, deferFinalCodeHighlight, nativeSelectable, openLinkMenu, t('sessions.linkActions.hint'), colors.background, streamKey, textStreamState);
+    base.image = (node, children, parents, ruleStyles, ...args) => {
+      const source = node.attributes.src ?? '';
+      const path = markdownImagePath(source);
+      if (path && RuntimeImage && parents[0]?.type === 'paragraph') {
+        return <RuntimeImage key={node.key} name={node.content || path.split('/').pop() || path} path={path} />;
+      }
+      if (/^(?:https?:\/\/|data:image\/(?:png|gif|jpeg);base64,)/.test(source)) return renderRules.image(node, children, parents, ruleStyles, ...args);
+      return <Text key={node.key} style={styles.text}>{node.content}</Text>;
+    };
     if (!inlineSlots || !preparedSlots) return base;
     const renderText: RenderRules[string] = (node, children, parents, styles, ...args) => {
       const parts = node.content.split(preparedSlots.pattern);
@@ -342,7 +382,7 @@ export function SafeMarkdown({
       return <Text key={node.key}>{parts.map((part, index) => index % 2 ? inlineSlots.render(Number(part)) : part)}</Text>;
     };
     return { ...base, text: renderText };
-  }, [colors.background, deferFinalCodeHighlight, inlineSlots, nativeSelectable, openLinkMenu, paced.revealEnabled, preparedSlots, reducedMotion, streamKey, t, textStreamState, trimEnd]);
+  }, [RuntimeImage, colors.background, deferFinalCodeHighlight, inlineSlots, nativeSelectable, openLinkMenu, paced.revealEnabled, preparedSlots, reducedMotion, streamKey, styles, t, textStreamState, trimEnd]);
   const renderer = useMemo(() => new AstRenderer(
     { ...renderRules, ...rules },
     styles,
@@ -630,7 +670,7 @@ function createRules(
       </MarkdownText>
     ),
   };
-  if (trimEnd) rules.paragraph = (node, children, parentNodes, styles) => trimEndParagraph(node, children, parentNodes, styles, nativeSelectable);
+  rules.paragraph = (node, children, _parentNodes, styles) => renderParagraph(node, children, styles, nativeSelectable, trimEnd);
   return rules as unknown as RenderRules;
 }
 
@@ -653,9 +693,6 @@ function createFlowRules(nativeSelectable: boolean, onLinkLongPress: (raw: strin
   heading4: (node, children, parentNodes, styles) => renderHeading(node, children, parentNodes, styles, 'heading4'),
   heading5: (node, children, parentNodes, styles) => renderHeading(node, children, parentNodes, styles, 'heading5'),
   heading6: (node, children, parentNodes, styles) => renderHeading(node, children, parentNodes, styles, 'heading6'),
-  paragraph: (node, children, _parentNodes, styles) => (
-    <MarkdownText key={node.key} nativeSelectable={nativeSelectable} style={styles.paragraph} testID="markdown-selectable-text">{children}</MarkdownText>
-  ),
   textgroup: (node, children, _parentNodes, styles) => (
     <MarkdownText key={node.key} nativeSelectable={nativeSelectable} style={styles.text}>{children}</MarkdownText>
   ),
@@ -856,9 +893,12 @@ function renderTableCell(
   );
 }
 
-function trimEndParagraph(node: ASTNode, children: ReactNode[], _parentNodes: ASTNode[], styles: SafeMarkdownStyles, nativeSelectable: boolean) {
-  const isFinalTopLevelParagraph = node.attributes.__safeTopLevelLast === 'true';
-  return <MarkdownText key={node.key} nativeSelectable={nativeSelectable} style={[styles.paragraph, isFinalTopLevelParagraph && styles.flushEnd]} testID="markdown-selectable-text">{children}</MarkdownText>;
+function renderParagraph(node: ASTNode, children: ReactNode[], styles: SafeMarkdownStyles, nativeSelectable: boolean, trimEnd: boolean) {
+  const flush = trimEnd && node.attributes.__safeTopLevelLast === 'true';
+  if (node.children.some((child) => child.type === 'image')) {
+    return <View key={node.key} style={[styles.imageParagraph, flush && styles.flushEnd]}>{children}</View>;
+  }
+  return <MarkdownText key={node.key} nativeSelectable={nativeSelectable} style={[styles.paragraph, flush && styles.flushEnd]} testID="markdown-selectable-text">{children}</MarkdownText>;
 }
 
 function renderHeading(
@@ -952,7 +992,8 @@ function markdownStyles(colors: MobileThemeColors, compact: boolean) {
     tableLastColumn: { borderRightWidth: 0 },
     tableLastRow: { borderBottomWidth: 0 },
     tableStripeRow: { backgroundColor: colors.tableStripe },
-    image: { borderRadius: 8 },
+    imageParagraph: { alignSelf: 'stretch', marginBottom: compact ? 4 : mobileWebMetric(14 * 0.6), gap: 6 },
+    image: { borderRadius: 8, width: '100%', height: 200, resizeMode: 'contain' },
     hardbreak: { height: 1, width: '100%' },
     softbreak: {},
     inline: {},

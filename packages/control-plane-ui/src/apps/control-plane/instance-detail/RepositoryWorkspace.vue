@@ -114,7 +114,7 @@
         <span class="repository-workspace-head-actions">
           <Button v-if="!currentFilePath" variant="ghost" size="icon" class="repository-workspace-toolbar-button" :disabled="refreshing || loadingWorkspace || Boolean(loadingDirectoryPath)" :title="t('repository.common.refresh')" :aria-label="t('repository.common.refresh')" @click="refreshBrowser"><RefreshCw :class="{ 'repository-workspace-spin': refreshing }" :size="14" /></Button>
           <Button v-else variant="ghost" size="icon" class="repository-workspace-toolbar-button" :title="t('repository.workspace.closeFile', { path: currentFilePath })" :aria-label="t('repository.workspace.closeFile', { path: currentFilePath })" @click="closePreview"><X :size="15" /></Button>
-          <ToggleGroup v-if="activeTabIsMarkdown && !openingFilePath && !fileOpenError" type="single" :model-value="markdownView" size="xs" :aria-label="t('repository.workspace.markdownView')" @update:model-value="setMarkdownView">
+          <ToggleGroup v-if="activeTabHasPreview && !openingFilePath && !fileOpenError" type="single" :model-value="fileView" size="xs" :aria-label="t('repository.workspace.fileView')" @update:model-value="setFileView">
             <ToggleGroupItem value="preview">{{ t("repository.workspace.preview") }}</ToggleGroupItem>
             <ToggleGroupItem value="source">{{ t("repository.workspace.source") }}</ToggleGroupItem>
           </ToggleGroup>
@@ -174,7 +174,8 @@
             <div class="repository-workspace-editor-body">
               <RepositoryMediaPreview v-if="activeTab.kind === 'media'" :key="activeTab.path" :kind="activeTab.previewKind" :path="activeTab.path" :src="runtimeFileContentUrl(target, activeTab.path)" />
               <template v-else>
-                <RepositoryMarkdownPreview v-if="activeTabIsMarkdown && markdownView === 'preview'" :content="activeTab.content" :context="context" :path="activeTab.path" path-model="runtime" :target="target" :file-content-supported="fileContentSupported" @open-file="openFile" />
+                <RepositoryMarkdownPreview v-if="repositoryPreviewKind(activeTab.path) === 'markdown' && fileView === 'preview'" :content="activeTab.content" :context="context" :path="activeTab.path" path-model="runtime" :target="target" :file-content-supported="fileContentSupported" @open-file="openFile" />
+                <RepositoryDocumentPreview v-else-if="activeTabHasPreview && fileView === 'preview'" :key="activeTab.path" :path="activeTab.path" :content="activeTab.content" />
                 <RepositoryFilePreview :content="activeTab.content" :line="activeTab.line" :path="activeTab.path" v-else />
               </template>
             </div>
@@ -313,6 +314,7 @@ import { canOpenDesktopLocalPath, canRevealDesktopLocalPath, openDesktopLocalPat
 import { showControlPlaneToast } from "../useControlPlaneToasts";
 import RepositoryErrorNotice from "./RepositoryErrorNotice.vue";
 import RepositoryFilePicker from "./RepositoryFilePicker.vue";
+import RepositoryDocumentPreview from "./RepositoryDocumentPreview.vue";
 import RepositoryFilePreview from "./RepositoryFilePreview.vue";
 import RepositoryFileSearchToolbar from "./RepositoryFileSearchToolbar.vue";
 import type { RepositoryFileTreeNode } from "./RepositoryFileTree.vue";
@@ -322,7 +324,7 @@ import RepositoryWorkspaceFileList from "./RepositoryWorkspaceFileList.vue";
 import RepositoryViewMenu from "./RepositoryViewMenu.vue";
 import RepositoryPreviewLayout from "./RepositoryPreviewLayout.vue";
 import { defaultExplorerView, explorerChanges, relativeExplorerPath, visibleEntries } from "./fileExplorer";
-import { isRepositoryMediaPath, repositoryMediaKind, type RepositoryMediaKind } from "./repositoryPreview";
+import { hasRepositorySourceView, repositoryPreviewKind, isRepositoryMediaPath, repositoryMediaKind, type RepositoryMediaKind } from "./repositoryPreview";
 import { isRuntimeFileUnsupportedError, joinRuntimePath, normalizeRuntimePath, parentRuntimePath, runtimeFileLocation, runtimePathWithin } from "./runtimeFilePath";
 import { useWorkbenchOpenFiles } from "../workbenchSearch";
 import { canAttachRuntimeFile, repositoryComposerKey, runtimeAttachment } from "../repositoryComposer";
@@ -455,15 +457,15 @@ const deleteTarget = ref<FileTab>();
 const deleteError = ref<unknown>();
 const fileActionPending = ref(false);
 const activeTab = computed(() => tabs.value.find((tab) => tab.id === activeTabId.value));
-const activeTabIsMarkdown = computed(() => activeTab.value?.kind === "file" && /\.(md|markdown)$/i.test(activeTab.value.path));
-const markdownView = ref<"preview" | "source">("preview");
+const activeTabHasPreview = computed(() => activeTab.value?.kind === "file" && hasRepositorySourceView(activeTab.value.path));
+const fileView = ref<"preview" | "source">("preview");
 
-function setMarkdownView(value: unknown) {
-  if (value === "preview" || value === "source") markdownView.value = value;
+function setFileView(value: unknown) {
+  if (value === "preview" || value === "source") fileView.value = value;
 }
 
 watch(() => [activeTab.value?.path, activeTab.value?.line], () => {
-  markdownView.value = activeTab.value?.line ? "source" : "preview";
+  fileView.value = activeTab.value?.line ? "source" : "preview";
 });
 const currentFilePath = computed(() => openingFilePath.value || activeTab.value?.path || fileOpenError.value?.path || "");
 const currentDirectoryPath = computed(() => currentFilePath.value ? parentPath(currentFilePath.value) : pickerRootPath.value || runtimeRoot.value);
@@ -1163,7 +1165,7 @@ function selectTab(id: string, revision = ++fileOpenRevision) {
   fileOpenError.value = undefined;
   openingFilePath.value = undefined;
   activeTabId.value = id;
-  markdownView.value = activeTab.value?.line ? "source" : "preview";
+  fileView.value = activeTab.value?.line ? "source" : "preview";
 }
 
 watch(

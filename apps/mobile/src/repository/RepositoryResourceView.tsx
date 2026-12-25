@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, FlatList, Pressable, StyleSheet, Text, View } from 'react-native';
-import { isRuntimeFileUnsupportedError, normalizeRuntimePath, repositoryFileLocation, type ControlPlaneClient, type RepositorySessionTarget } from '@task-handoff/control-plane-client';
+import { defaultExplorerView, hasRepositorySourceView, isRepositoryMediaPath, isRuntimeFileUnsupportedError, normalizeRuntimePath, parentRuntimePath, repositoryFileLocation, repositoryPreviewKind, runtimeFileLocation, type ControlPlaneClient, type RepositorySessionTarget } from '@task-handoff/control-plane-client';
 import type { RepositoryChanges, RepositoryContext, RepositoryDirectoryListing, RepositoryFileContent, RepositoryWorktrees } from '@task-handoff/protocol/repository';
 import type { RuntimeFileContent, RuntimeFileDirectoryListing } from '@task-handoff/protocol/runtime-files';
 
@@ -10,10 +10,16 @@ import { useMobileToast } from '../components/MobileToast';
 import { useMobileTheme } from '../components/theme';
 import { useI18n } from '../i18n';
 import { RepositoryChangesReview } from './RepositoryChangesReview';
-import { RepositoryFilePreview, isRepositoryMarkdownPath, type RepositoryMarkdownView } from './RepositoryFilePreview';
+import { RepositoryFilePreview, type RepositoryFileView } from './RepositoryFilePreview';
+import { RepositoryDirectory } from './RepositoryDirectory';
+import { RepositoryActions } from './RepositoryActions';
+import { RepositoryDocumentContext, RepositoryImagePreview, RepositoryMarkdownImage } from './RepositoryImagePreview';
+import { MarkdownImageContext } from '../components/markdown-image';
+import { RepositoryMediaPreview } from './RepositoryMediaPreview';
 import { repositoryFailureCopy, repositoryFailureKind } from './repositoryError';
 import { repositoryViewMemory, updateRepositoryViewNavigation } from './view-memory';
 import type { RepositoryResourcePage } from '../ai-sessions/resource-workspace-model';
+import type { RepositoryComposer } from '../ai-sessions/SessionWorkspace';
 
 type RepositoryRead =
   | { kind: 'directory'; data: RepositoryDirectoryListing | RuntimeFileDirectoryListing }
@@ -21,65 +27,21 @@ type RepositoryRead =
   | { kind: 'changes'; context?: RepositoryContext; data: RepositoryChanges }
   | { kind: 'worktrees'; data: RepositoryWorktrees };
 
-function runtimeFileLocation(href: string, base: string) {
-  let path = href.trim();
-  if (!path) return undefined;
-  const fragment = /#L(\d+)(?:C(\d+))?(?:-L?\d+(?:C\d+)?)?$/i.exec(path);
-  const suffix = fragment ? undefined : /:(\d+)(?::(\d+))?$/.exec(path);
-  const line = fragment ? Number(fragment[1]) : suffix ? Number(suffix[1]) : undefined;
-  const column = fragment?.[2] ? Number(fragment[2]) : suffix?.[2] ? Number(suffix[2]) : undefined;
-  if (fragment) path = path.slice(0, fragment.index);
-  else if (suffix) path = path.slice(0, suffix.index);
-  if (/^file:\/\//i.test(path)) {
-    try {
-      const url = new URL(path);
-      path = url.hostname ? `//${url.hostname}${url.pathname}` : url.pathname;
-    } catch {
-      return undefined;
-    }
-  } else {
-    path = path.split(/[?#]/, 1)[0] || '';
-  }
-  try { path = decodeURIComponent(path); } catch {}
-  path = normalizeRuntimePath(path);
-  if (!path) return undefined;
-  const absolute = path.startsWith('/') || /^[a-z]:\//i.test(path);
-  const joined = absolute ? path : `${normalizeRuntimePath(base).replace(/\/+$/, '')}/${path}`;
-  return { ...(line ? { line } : {}), ...(column ? { column } : {}), path: joined };
-}
-
 function directoriesForFile(path: string, runtimePath = false) {
-  if (runtimePath) {
-    const normalized = normalizeRuntimePath(path);
-    const root = normalized.startsWith('//') ? '//' : /^[a-zA-Z]:\//.test(normalized) ? normalized.slice(0, 3) : '/';
-    const parts = normalized.slice(root.length).split('/').filter(Boolean);
-    const directories = [root];
-    let current = root.endsWith('/') ? root.slice(0, -1) : root;
-    for (const part of parts.slice(0, -1)) {
-      current = `${current}/${part}`;
-      directories.push(current);
-    }
-    return directories;
-  }
+  if (runtimePath) return runtimeDirectoryAncestors(parentRuntimePath(path));
   let current = '';
-  return ['', ...path.split('/').slice(0, -1).map((segment) => current = current ? `${current}/${segment}` : segment)];
+  return ['', ...path.split('/').slice(0, -1).map((segment) => current = current ? (current + '/' + segment) : segment)];
 }
 
 function runtimeDirectoryAncestors(path: string) {
-  const normalized = normalizeRuntimePath(path);
-  const root = normalized.startsWith('//') ? '//' : /^[a-zA-Z]:\//.test(normalized) ? normalized.slice(0, 3) : '/';
-  const parts = normalized.slice(root.length).split('/').filter(Boolean);
-  const directories = [root];
-  let current = root.endsWith('/') ? root.slice(0, -1) : root;
-  for (const part of parts) {
-    current = `${current}/${part}`;
-    directories.push(current);
-  }
+  const directories = [normalizeRuntimePath(path)];
+  for (let parent = parentRuntimePath(directories[0]); parent !== directories[0]; parent = parentRuntimePath(parent)) directories.unshift(parent);
   return directories;
 }
 
 /** Explicit, abortable reads. The repository protocol currently has no change-event stream. */
-export function RepositoryResourceView({ active, client, cwdFolderId, fileRequest, onOpenBuiltinBrowser, onOpenFile, onOpenFiles, page, ready, refreshToken = 0, runtimeFiles = false, runtimeRoot = '', target, workspaceIdentity }: {
+export function RepositoryResourceView({ active, client, cwdFolderId, fileRequest, onCompose, onOpenBuiltinBrowser, onOpenFile, onOpenFiles, page, ready, refreshToken = 0, repositoryFileContent = false, repositoryPathSearch = false, runtimeFileDrives = false, runtimeFiles = false, runtimeRoot = '', target, workspaceIdentity }: {
+  onCompose?: RepositoryComposer;
   active: boolean;
   client?: ControlPlaneClient;
   cwdFolderId?: string;
@@ -90,6 +52,9 @@ export function RepositoryResourceView({ active, client, cwdFolderId, fileReques
   page: RepositoryResourcePage;
   ready: boolean;
   refreshToken?: number;
+  repositoryFileContent?: boolean;
+  repositoryPathSearch?: boolean;
+  runtimeFileDrives?: boolean;
   runtimeFiles?: boolean;
   runtimeRoot?: string;
   target: RepositorySessionTarget;
@@ -99,9 +64,9 @@ export function RepositoryResourceView({ active, client, cwdFolderId, fileReques
   const { t } = useI18n();
   const toast = useMobileToast();
   const runtimeFileMode = runtimeFiles && page === 'files';
-  const initialDirectories = runtimeFileMode ? runtimeDirectoryAncestors(runtimeRoot || '/') : [''];
+  const [view, setView] = useState(defaultExplorerView);
   const memoryKey = JSON.stringify([workspaceIdentity, page, runtimeFileMode ? 'runtime' : 'repository', runtimeFileMode ? runtimeRoot : '']);
-  const memory = useMemo(() => repositoryViewMemory(memoryKey, initialDirectories), [memoryKey]);
+  const memory = useMemo(() => repositoryViewMemory(memoryKey, runtimeFileMode ? runtimeDirectoryAncestors(runtimeRoot || '/') : ['']), [memoryKey, runtimeFileMode, runtimeRoot]);
   const [navigationState, setNavigationState] = useState({ memory, value: memory.navigation });
   const navigation = navigationState.memory === memory ? navigationState.value : memory.navigation;
   const { directories, fileLine, filePath } = navigation;
@@ -112,9 +77,10 @@ export function RepositoryResourceView({ active, client, cwdFolderId, fileReques
   const [refresh, setRefresh] = useState(0);
   const [handledFileRequest, setHandledFileRequest] = useState<number>();
   const fileViewKey = filePath ? `${filePath}\0${fileLine ?? ''}` : '';
-  const [markdownViewState, setMarkdownViewState] = useState<{ key: string; value: RepositoryMarkdownView }>({ key: fileViewKey, value: 'preview' });
-  const markdownView = markdownViewState.key === fileViewKey ? markdownViewState.value : (fileLine ? 'source' : 'preview');
-  const setMarkdownView = useCallback((value: RepositoryMarkdownView) => setMarkdownViewState({ key: fileViewKey, value }), [fileViewKey]);
+  const previewKind = repositoryPreviewKind(filePath ?? '');
+  const mediaPath = page === 'files' && filePath && isRepositoryMediaPath(filePath) ? filePath : undefined;
+  const [fileViewState, setFileViewState] = useState<{ key: string; value: RepositoryFileView }>();
+  const fileView = fileViewState?.key === fileViewKey ? fileViewState.value : (fileLine ? 'source' : 'preview');
   const [result, setResult] = useState<{ key: string; value?: RepositoryRead; error?: { cause: unknown } }>();
   const scrollTo = useRef<((options: { offset: number; animated: boolean }) => void) | undefined>(undefined);
   const offsets = memory.offsets;
@@ -175,7 +141,7 @@ export function RepositoryResourceView({ active, client, cwdFolderId, fileReques
   }, [active, client, navigate, path, pendingFileRequest, ready, runtimeFileMode, runtimeRoot, t, target, toast]);
 
   useEffect(() => {
-    if (!active || !ready || !client || pendingFileRequest) return;
+    if (!active || !ready || !client || pendingFileRequest || mediaPath) return;
     const abort = new AbortController();
     const generation = ++request.current;
     const read = async (): Promise<RepositoryRead> => {
@@ -225,7 +191,7 @@ export function RepositoryResourceView({ active, client, cwdFolderId, fileReques
     });
     return () => abort.abort();
   // Keys encode the complete request target. A new workspace is mounted with a new identity by the owner.
-  }, [active, client, cwdFolderId, filePath, key, page, path, pendingFileRequest, ready, runtimeFileMode, target]);
+  }, [active, client, cwdFolderId, filePath, mediaPath, key, navigate, page, path, pendingFileRequest, ready, runtimeFileMode, target]);
 
   const goBack = useCallback(() => {
     if (filePath) { navigate((current) => ({ ...current, fileLine: undefined, filePath: undefined })); return true; }
@@ -276,26 +242,42 @@ export function RepositoryResourceView({ active, client, cwdFolderId, fileReques
     target={target}
   />;
 
-  const isMarkdown = Boolean(filePath && isRepositoryMarkdownPath(filePath));
+  const hasSourceView = Boolean(filePath && hasRepositorySourceView(filePath));
+  const MediaPreview = previewKind === 'image' ? RepositoryImagePreview : RepositoryMediaPreview;
+  const document = client && filePath && (runtimeFileMode || repositoryFileContent) ? { client, path: filePath, runtimeFiles: runtimeFileMode, target } : undefined;
+  const readCode = (failure?.cause as { code?: string })?.code;
+  const unsupported = readCode === 'RUNTIME_FILES_FILE_BINARY' || readCode === 'REPOSITORY_FILE_BINARY' || readCode === 'RUNTIME_FILES_FILE_TOO_LARGE' || readCode === 'REPOSITORY_FILE_TOO_LARGE';
   return <View style={styles.root}>
     <View style={[styles.toolbar, { borderBottomColor: colors.border, backgroundColor: colors.surface }]}>
       {backAvailable ? <Pressable accessibilityLabel={t('sessionResources.back')} accessibilityRole="button" onPress={goBack} style={styles.button}><Icon name="chevron-back" color={colors.primary} /></Pressable> : null}
       <Text accessibilityLabel={label} numberOfLines={1} style={[styles.path, { color: colors.text }]}>{label}</Text>
-      {isMarkdown ? <View accessibilityLabel={t('sessionResources.markdownView')} style={[styles.markdownToggle, { backgroundColor: colors.surfaceInset, borderColor: colors.workbenchCardBorder }]}>
+      {hasSourceView ? <View accessibilityLabel={t('sessionResources.fileView')} style={[styles.markdownToggle, { backgroundColor: colors.surfaceInset, borderColor: colors.workbenchCardBorder }]}>
         {(['preview', 'source'] as const).map((mode) => {
-          const selected = markdownView === mode;
-          return <Pressable accessibilityRole="tab" accessibilityState={{ selected }} key={mode} onPress={() => setMarkdownView(mode)} style={[styles.markdownOption, selected && { backgroundColor: colors.surface }]}><Text style={[styles.markdownOptionText, { color: selected ? colors.text : colors.textMuted }]}>{t(`sessionResources.markdown.${mode}`)}</Text></Pressable>;
+          const selected = fileView === mode;
+          return <Pressable accessibilityRole="tab" accessibilityState={{ selected }} key={mode} onPress={() => setFileViewState({ key: fileViewKey, value: mode })} style={[styles.markdownOption, selected && { backgroundColor: colors.surface }]}><Text style={[styles.markdownOptionText, { color: selected ? colors.text : colors.textMuted }]}>{t(`sessionResources.markdown.${mode}`)}</Text></Pressable>;
         })}
-      </View> : <View accessible accessibilityLabel={t('sessionResources.snapshot')} style={[styles.readOnlyBadge, { backgroundColor: colors.surfaceInset }]}>
+      </View> : !runtimeFileMode ? <View accessible accessibilityLabel={t('sessionResources.snapshot')} style={[styles.readOnlyBadge, { backgroundColor: colors.surfaceInset }]}>
         <Icon color={colors.textMuted} name="lock-closed-outline" size={12} />
         <Text style={[styles.readOnlyText, { color: colors.textMuted }]}>{t('sessionResources.snapshotBadge')}</Text>
-      </View>}
+      </View> : null}
+      {page === 'files' && active && ready && client && !pendingFileRequest && <RepositoryActions key={key} client={client} target={target} runtime={runtimeFileMode}
+        onCompose={onCompose} cwd={runtimeRoot}
+        directory={value?.kind === 'directory' ? value.data : undefined} file={value?.kind === 'file' ? value.data : undefined}
+        path={value?.kind === 'file' || value?.kind === 'directory' ? value.data.path : filePath ?? path} download={Boolean(filePath && (runtimeFileMode || repositoryFileContent))}
+        onChanged={(next) => {
+          navigate((current) => ({ ...current, directories: next ? directoriesForFile(next, true) : current.directories, fileLine: undefined, filePath: next }));
+          setRefresh((current) => current + 1);
+        }} />}
       <Pressable accessibilityLabel={t('sessionResources.refresh')} accessibilityRole="button" disabled={!ready} onPress={() => setRefresh((current) => current + 1)} style={styles.button}><Icon name="refresh" color={ready ? colors.primary : colors.textMuted} /></Pressable>
     </View>
     {!ready ? <View style={styles.state}>
       <View style={[styles.stateIcon, { backgroundColor: colors.surfaceInset }]}><Icon color={colors.textMuted} name="cloud-offline-outline" size={24} /></View>
       <Text style={[styles.stateDetail, { color: colors.textMuted }]}>{t('sessionResources.unavailable')}</Text>
     </View>
+      : unsupported || (mediaPath && !runtimeFileMode && !repositoryFileContent) ? <View style={styles.state}>
+        <Text style={[styles.stateDetail, { color: colors.textMuted }]}>{t(previewKind === 'image' ? 'sessionResources.imagePreviewUnavailable' : 'fileManager.unavailable')}</Text>
+      </View>
+      : mediaPath && active && client && !pendingFileRequest ? <MediaPreview key={key} client={client} target={target} runtimeFiles={runtimeFileMode} path={mediaPath} />
       : failurePresentation ? <View style={styles.state} testID="repository-error">
         <View style={[styles.stateIcon, { backgroundColor: colors.errorSoft }]}><Icon color={colors.error} name={failurePresentation.icon} size={24} /></View>
         <Text style={[styles.stateTitle, { color: colors.text }]}>{failurePresentation.title}</Text>
@@ -303,22 +285,24 @@ export function RepositoryResourceView({ active, client, cwdFolderId, fileReques
         <Pressable accessibilityRole="button" onPress={() => setRefresh((current) => current + 1)} style={({ pressed }) => [styles.retryButton, { backgroundColor: colors.primaryButton }, pressed && styles.pressed]}><Text style={styles.retryText}>{t('common.retry')}</Text></Pressable>
       </View>
         : !value ? <ActivityIndicator style={styles.loading} />
-          : value.kind === 'file' ? <RepositoryFilePreview
+          : value.kind === 'file' ? <RepositoryDocumentContext.Provider value={document}><MarkdownImageContext.Provider value={document ? RepositoryMarkdownImage : undefined}><RepositoryFilePreview
+            key={fileViewKey}
             colors={colors}
             content={value.data.content}
             line={fileLine}
-            markdownView={markdownView}
+            fileView={fileView}
             onOpenBuiltinBrowser={onOpenBuiltinBrowser}
             onOpenFile={openLinkedFile}
             path={value.data.path}
-          />
-            : value.kind === 'directory' ? <FlatList
-              key={navigationKey} ref={(list) => { scrollTo.current = list ? (options) => list.scrollToOffset(options) : undefined; }} data={value.data.entries} keyExtractor={(item) => item.path}
-              onScroll={(event) => offsets.set(navigationKey, event.nativeEvent.contentOffset.y)} onContentSizeChange={restorePosition}
-              ListEmptyComponent={<Text style={[styles.message, { color: colors.textMuted }]}>{t('sessionResources.emptyDirectory')}</Text>}
-              renderItem={({ item }) => row(item.name, item.kind === 'directory' ? undefined : item.kind, item.traversable ? 'folder-outline' : 'document-text-outline', item.traversable
-                ? () => navigate((current) => ({ ...current, directories: [...current.directories, item.path], fileLine: undefined, filePath: undefined }))
-                : () => navigate((current) => ({ ...current, fileLine: undefined, filePath: item.path })))}
+          /></MarkdownImageContext.Provider></RepositoryDocumentContext.Provider>
+            : value.kind === 'directory' && client ? <RepositoryDirectory
+              key={navigationKey} active={active} client={client} target={target} listing={value.data} view={view} onView={setView}
+              search={runtimeFileMode && repositoryPathSearch} drives={runtimeFileMode && runtimeFileDrives}
+              scrollToRef={scrollTo} onScroll={(offset) => offsets.set(navigationKey, offset)} onContentSizeChange={restorePosition}
+              onOpen={(entryPath, directory) => navigate(() => ({
+                directories: directory ? (runtimeFileMode ? runtimeDirectoryAncestors(entryPath) : [...directories, entryPath]) : directoriesForFile(entryPath, runtimeFileMode),
+                filePath: directory ? undefined : entryPath,
+              }))}
             />
               : value.kind === 'worktrees' ? <FlatList data={value.data.items} keyExtractor={(item) => item.id}
                 ListHeaderComponent={<View style={[styles.inlineNotice, { borderBottomColor: colors.border }]}><Icon color={colors.textMuted} name="information-circle-outline" size={14} /><Text style={[styles.inlineNoticeText, { color: colors.textMuted }]}>{t('sessionResources.worktreeReadOnly')}</Text></View>}

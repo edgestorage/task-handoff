@@ -1,9 +1,17 @@
 import { act, fireEvent, screen, waitFor } from '@testing-library/react-native';
 import { router, Stack } from 'expo-router';
 import { renderRouter } from 'expo-router/testing-library';
+import { useEffect } from 'react';
 import { View } from 'react-native';
 
 import CloudControlPlanesScreen from '../app/cloud-control-planes';
+import { MobileSessionRecovery } from '../src/control-plane/MobileSessionRecovery';
+import { MobileControlPlaneProfileStore } from '../src/control-plane/profile-store';
+import {
+  MobileControlPlaneRuntimeProvider,
+  useMobileControlPlaneRuntime,
+  type MobileControlPlaneRuntimeDependencies,
+} from '../src/control-plane/use-mobile-control-plane-runtime';
 import {
   mobileProfileStore,
   reconcileCloudControlPlaneProfiles,
@@ -15,7 +23,9 @@ jest.mock('../src/control-plane/runtime', () => ({
   reconcileCloudControlPlaneProfiles: jest.fn(),
   restoreActiveCloudAccountSession: jest.fn(),
 }));
-jest.mock('../src/platform/build-variant', () => ({ isMobileFeatureEnabled: () => true }));
+jest.mock('../src/platform/build-variant', () => ({
+  ...jest.requireActual('../src/platform/build-variant'), isMobileFeatureEnabled: () => true,
+}));
 
 const mockList = jest.fn();
 const mockPut = jest.mocked(mobileProfileStore.put);
@@ -47,22 +57,85 @@ beforeEach(() => {
 
 afterEach(() => jest.useRealTimers());
 
-async function renderDirectory(initialUrl = '/cloud-control-planes') {
+function RecoveryDomain() {
+  const { coordinator } = useMobileControlPlaneRuntime();
+  useEffect(() => coordinator?.register({
+    key: 'directory', topics: [], start: async () => undefined, stop: jest.fn(), onEvent: jest.fn(),
+  }), [coordinator]);
+  return <MobileSessionRecovery />;
+}
+
+async function renderDirectory(initialUrl = '/cloud-control-planes', dependencies?: MobileControlPlaneRuntimeDependencies) {
   await act(async () => {
     renderRouter({
-      _layout: () => <Stack />,
+      _layout: () => dependencies ? (
+        <MobileControlPlaneRuntimeProvider dependencies={dependencies}>
+          <RecoveryDomain />
+          <Stack />
+        </MobileControlPlaneRuntimeProvider>
+      ) : <Stack />,
       '(tabs)/_layout': () => <Stack />,
       '(tabs)/(main)/_layout': () => <Stack />,
       '(tabs)/(main)/inbox/_layout': () => <Stack />,
       '(tabs)/(main)/inbox/index': () => <View testID="fixture-inbox" />,
       '(tabs)/(main)/instances/index': () => null,
       profiles: () => null,
+      'control-planes/add': () => <View testID="fixture-enrollment" />,
+      'cloud-account': () => <View testID="fixture-sign-in" />,
       'cloud-account-security': () => null,
       'cloud-control-planes': CloudControlPlanesScreen,
     }, { initialUrl });
   });
   return screen;
 }
+
+test('first cloud selection replaces an expired direct session before the workspace opens', async () => {
+  const values = new Map<string, string>();
+  const store = new MobileControlPlaneProfileStore({
+    available: async () => true,
+    get: async (key) => values.get(key),
+    set: async (key, value) => { values.set(key, value); },
+    remove: async (key) => { values.delete(key); },
+  });
+  await store.put({
+    version: 1,
+    identity: { controlPlaneId: owner.controlPlaneId, publicKeyFingerprint: fingerprint },
+    access: { kind: 'direct', origin: 'https://control.example.com', secureSessionKey: 'session.direct' },
+    capabilities: { authentication: 'required', aiSessions: true, nodes: true, instanceBoard: true, triggers: true },
+    createdAt: '2026-09-09T00:00:00.000Z', updatedAt: '2026-09-09T00:00:00.000Z',
+  });
+  mockPut.mockImplementation((profile) => store.put(profile));
+  const activeProfile = jest.fn(() => store.active());
+  const screen = await renderDirectory('/inbox', {
+    activeProfile,
+    subscribeProfiles: (listener) => store.subscribe(listener),
+    createClient: (profile) => ({
+      api: { auth: {
+        renewMobileSession: jest.fn().mockRejectedValue({ status: 401 }),
+        session: async () => ({ authenticated: profile.access.kind === 'cloud-relay' }),
+      } },
+      transport: { revalidate: jest.fn(), connectEvents: () => ({ close: jest.fn() }) },
+    }) as unknown as ReturnType<MobileControlPlaneRuntimeDependencies['createClient']>,
+    subscribeLifecycle: (listener) => { listener('active'); return () => undefined; },
+    subscribeNetwork: () => () => undefined,
+    subscribeCarPlay: () => () => undefined,
+    carPlayConnected: async () => false,
+  });
+  await screen.findByTestId('fixture-enrollment');
+  await act(() => router.push('/cloud-account'));
+  expect(screen.getByTestId('fixture-sign-in')).toBeTruthy();
+  await act(() => router.replace('/cloud-control-planes'));
+  let resumeRead!: () => void;
+  const pendingRead = new Promise<void>((resolve) => { resumeRead = resolve; });
+  activeProfile.mockImplementation(() => pendingRead.then(() => store.active()));
+  await fireEvent.press(await screen.findByLabelText('Open Owner Studio'));
+  expect((await store.active())?.access.kind).toBe('cloud-relay');
+  expect(screen.getByTestId('fixture-inbox')).toBeTruthy();
+  await act(async () => { resumeRead(); });
+  expect(screen.getByTestId('fixture-inbox')).toBeTruthy();
+  expect(router.canGoBack()).toBe(false);
+  expect(mockPut).toHaveBeenCalledTimes(1);
+});
 
 test('shared and owned Control Planes share the existing list, connection profile and direct open action', async () => {
   const screen = await renderDirectory();

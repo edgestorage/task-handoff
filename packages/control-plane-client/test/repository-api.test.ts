@@ -6,6 +6,34 @@ import type { ControlPlaneClientTransport } from "../src/transport.ts";
 
 const oid = "a".repeat(40);
 
+test('repository image bytes use the repository-relative content route', async () => {
+  const { signal } = new AbortController();
+  const client = createControlPlaneClient({
+    async request() { throw new Error('unexpected text read'); },
+    async requestBinary(route, init) {
+      assert.equal(route, '/instances/inst/api/ai-sessions/session/repository/files/content?path=assets%2Flogo+%231.png');
+      assert.equal(init?.signal, signal);
+      return { body: new Uint8Array([137, 80]), contentType: 'image/png' };
+    },
+  });
+  const image = await client.repository.fileContent({ instanceId: 'inst', sessionKind: 'ai-session', sessionId: 'session' }, 'assets/logo #1.png', { signal });
+  assert.equal(image.contentType, 'image/png');
+});
+
+test('runtime file content uses the authenticated session binary transport', async () => {
+  const { signal } = new AbortController();
+  const image = { body: new Uint8Array([137, 80, 78, 71]), contentType: 'image/png' };
+  const client = createControlPlaneClient({
+    async request() { throw new Error('unexpected JSON request'); },
+    async requestBinary(route, init) {
+      assert.equal(route, '/instances/inst%2Fone/api/ai-sessions/s%201/runtime-files/content?path=%2Ftmp%2Flogo+%23%25.png');
+      assert.equal(init?.signal, signal);
+      return image;
+    },
+  });
+  assert.equal(await client.repository.runtimeFileContent({ instanceId: 'inst/one', sessionId: 's 1', sessionKind: 'ai-session' }, '/tmp/logo #%.png', { signal }), image);
+});
+
 function worktree(overrides: Record<string, unknown> = {}) {
   return {
     id: "worktree_one",
@@ -68,6 +96,28 @@ function fixture(handler: (path: string, init?: RequestInit) => unknown) {
 
 const target: RepositoryWorkspaceTarget = { instanceId: "instance one", cwdFolderId: "folder/one" };
 const legacySession: RepositorySessionTarget = { instanceId: "instance one", sessionKind: "ai-session", sessionId: "session one" };
+
+test('bounded media reads detect a sentinel byte without truncating explicit downloads', async () => {
+  const requests: RequestInit[] = [];
+  const client = createControlPlaneClient({
+    async request() { throw new Error('Unexpected text request'); },
+    async requestBinary(_url, init) { requests.push(init!); return { body: new Uint8Array(4), contentType: 'video/mp4' }; },
+  });
+  await assert.rejects(client.repository.runtimeFileContent(legacySession, '/clip.mp4', { previewBytes: 3 }), { code: 'FILE_PREVIEW_TOO_LARGE' });
+  assert.equal(new Headers(requests[0]?.headers).get('range'), 'bytes=0-3');
+  assert.equal((await client.repository.fileContent(legacySession, 'clip.mp4', { previewBytes: 4 })).body.byteLength, 4);
+  await client.repository.runtimeFileContent(legacySession, '/clip.mp4');
+  assert.equal(requests[2]?.headers, undefined);
+});
+
+test('runtime path search encodes the directory, query and cancellation signal and normalizes Windows paths', async () => {
+  const { api, requests } = fixture(() => ({ entries: [{ name: 'a+b', path: 'C:\\my files\\a+b', kind: 'file', future: 1 }], truncated: true }));
+  const signal = new AbortController().signal;
+  const result = await api.searchRuntimeFiles(legacySession, 'C:/my files', 'a+b', 100, { signal });
+  assert.equal(requests[0]?.init?.signal, signal);
+  assert.match(requests[0]!.path, /runtime-files\/files\/search\?path=C%3A%2Fmy\+files&query=a%2Bb&limit=100$/);
+  assert.deepEqual(result, { entries: [{ name: 'a+b', path: 'C:/my files/a+b', kind: 'file' }], truncated: true });
+});
 
 test("runtime file unsupported errors are recognized without depending on an error class", () => {
   assert.equal(isRuntimeFileUnsupportedError({ code: "RUNTIME_FILES_UNSUPPORTED" }), true);

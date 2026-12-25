@@ -871,18 +871,34 @@ test("Markdown defaults to rendered preview and source-line requests always sele
   const { state, calls } = await workspace(t);
   await state.openFile({ path: runtimePath("README.md") });
   await tick();
-  assert.equal(state.activeTabIsMarkdown.value, true);
-  assert.equal(state.markdownView.value, "preview");
-  state.setMarkdownView("source");
-  assert.equal(state.markdownView.value, "source");
+  assert.equal(state.activeTabHasPreview.value, true);
+  assert.equal(state.fileView.value, "preview");
+  state.setFileView("source");
+  assert.equal(state.fileView.value, "source");
   await state.openFile({ path: runtimePath("README.md"), line: 2 });
   await tick();
-  state.setMarkdownView("preview");
+  state.setFileView("preview");
   await state.openFile({ path: runtimePath("README.md"), line: 2 });
-  assert.equal(state.markdownView.value, "source");
+  assert.equal(state.fileView.value, "source");
   assert.equal(calls.filter(([type]) => type === "text").length, 1);
   await state.openFile({ path: runtimePath("index.ts") });
-  assert.equal(state.activeTabIsMarkdown.value, false);
+  assert.equal(state.activeTabHasPreview.value, false);
+});
+
+test('structured documents and SVG default to preview but reuse the source for line jumps', async (t) => {
+  const { state, calls } = await workspace(t);
+  const documents = ['logo.svg', 'rows.csv', 'table.tsv', 'report.htm', 'events.ndjson', 'settings.json'];
+  for (const name of documents) {
+    const path = runtimePath(name);
+    await state.openFile({ path });
+    await tick();
+    assert.equal(state.activeTabHasPreview.value, true);
+    assert.equal(state.fileView.value, 'preview');
+    await state.openFile({ path, line: 2 });
+    assert.equal(state.fileView.value, 'source');
+  }
+  assert.equal(calls.filter(([kind]) => kind === 'text').length, documents.length);
+  assert.equal(calls.some(([kind]) => kind === 'raw'), false);
 });
 
 test("media uses raw metadata instead of the text reader and chooses a viewer from the authoritative MIME", async (t) => {

@@ -171,6 +171,9 @@ test("instance proxy repository routes follow the resolved role for owner and sh
     "/instances/instance_a/api/ai-sessions/session_a/repository/context",
     "/instances/instance_a/api/ai-sessions/session_a/repository/directories?path=src",
     "/instances/instance_a/api/ai-sessions/session_a/repository/files?path=src%2Findex.ts",
+    "/instances/instance_a/api/ai-sessions/session_a/repository/files/content?path=icon.png",
+    "/instances/instance_a/api/apps/sessions/app_a/repository/files/content?path=icon.png",
+    "/instances/instance_a/api/ai-sessions/session_a/runtime-files/content?path=%2Ftmp%2Ficon.png",
     "/instances/instance_a/api/ai-sessions/session_a/repository/changes",
     "/instances/instance_a/api/ai-sessions/session_a/repository/diff?path=src%2Findex.ts&scope=unstaged",
     "/instances/instance_a/api/ai-sessions/session_a/repository/worktrees",
@@ -191,6 +194,7 @@ test("instance proxy repository routes follow the resolved role for owner and sh
     }
   }
 
+  assert.equal(cloudRelayRouteReachable("POST", "/instances/instance_a/api/ai-sessions/session_a/repository/files/content"), false);
   const mutation = "/instances/instance_a/api/ai-sessions/session_a/repository/worktrees";
   assert.deepEqual(routeAuthorization("POST", mutation), { action: "update", resource: { type: "repository", instanceId: "instance_a" } });
   assert.deepEqual(routeAuthorization("GET", "/api/controlled-instances/instance_a/repository/worktrees?cwdFolderId=folder_a"), { action: "read", resource: { type: "repository", instanceId: "instance_a" } });

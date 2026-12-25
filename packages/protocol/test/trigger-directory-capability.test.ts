@@ -3,8 +3,11 @@ import test from "node:test";
 import {
   ControlPlaneInstanceDirectoryCapabilitiesSchema,
   directoryTriggerCapabilities,
+  directoryFileCapabilities,
   projectControlPlaneDirectoryCapabilities,
   supportsDirectoryBrowserTunnel,
+  supportsDirectoryRepositoryFileContent,
+  supportsDirectoryRuntimeFiles,
 } from "../src/control-plane-directory.ts";
 import { ControlledInstanceFeatureCapabilitiesSchema } from "../src/control-plane.ts";
 
@@ -32,12 +35,8 @@ const INTERNAL_ONLY_INSTANCE_CAPABILITIES = new Set([
   "modelRelay",
   "nodeAgentConnectionUpdate",
   "privateModelCatalog",
-  "repositoryFileContent",
-  "repositoryPathSearch",
   "repositoryWorktreeMoveToMain",
   "repositoryStageHunk",
-  "runtimeFileDrives",
-  "runtimeFiles",
   "screenshots",
   "thMiniAppDebug",
   "tty",
@@ -49,6 +48,14 @@ test("every controlled-instance capability has an explicit directory exposure de
     .filter((key) => !directoryCapabilities.has(key) && !INTERNAL_ONLY_INSTANCE_CAPABILITIES.has(key));
 
   assert.deepEqual(undecided, []);
+});
+
+test("directory exposes search and drive capabilities independently, absent on v0.0.81", () => {
+  const capabilities = { runtimeFiles: true, runtimeFileDrives: true, repositoryPathSearch: true, repositoryFileContent: false };
+  assert.deepEqual(directoryFileCapabilities(projectControlPlaneDirectoryCapabilities(capabilities)), capabilities);
+  assert.equal(directoryFileCapabilities({ runtimeFileDrives: true }).runtimeFileDrives, false);
+  assert.equal(directoryFileCapabilities({ repositoryPathSearch: 'true', runtimeFiles: true }).runtimeFiles, true);
+  assert.equal(directoryFileCapabilities({}).repositoryPathSearch, false);
 });
 
 test("directory trigger capabilities normalize the additive session trigger projection", () => {
@@ -97,4 +104,22 @@ test("directory capability projection forwards every directory capability automa
 
   assert.equal(projected.browserTunnel, true);
   assert.equal(projected.triggers?.sessionTriggers, true);
+});
+
+test("runtime files follow the instance projection and remain disabled for v0.0.81 directories", () => {
+  for (const runtimeFiles of [true, false, undefined, 'true']) {
+    const projected = projectControlPlaneDirectoryCapabilities({ browserTunnel: true, runtimeFiles });
+    assert.equal(supportsDirectoryRuntimeFiles(projected), runtimeFiles === true);
+    assert.equal(supportsDirectoryBrowserTunnel(projected), true);
+  }
+  assert.equal(supportsDirectoryRuntimeFiles({ aiSessionTimeline: {}, future: true }), false);
+});
+
+test("repository content is independent of runtime files and absent on v0.0.81 directories", () => {
+  const projected = projectControlPlaneDirectoryCapabilities({ repositoryFileContent: true, runtimeFiles: false });
+  assert.equal(supportsDirectoryRepositoryFileContent(projected), true);
+  assert.equal(supportsDirectoryRuntimeFiles(projected), false);
+  assert.equal(supportsDirectoryRepositoryFileContent({ aiSessionTimeline: {} }), false);
+  assert.equal(supportsDirectoryRepositoryFileContent({ repositoryFileContent: 'true' }), false);
+  assert.equal(supportsDirectoryRuntimeFiles({ runtimeFiles: true, repositoryFileContent: 'true' }), true);
 });

@@ -59,7 +59,7 @@
           </template>
         </div>
         <span class="repository-workspace-head-actions">
-          <ToggleGroup v-if="activeTabIsMarkdown && !openingFilePath && !fileOpenError" type="single" :model-value="markdownView" size="xs" :aria-label="t('repository.workspace.markdownView')" @update:model-value="setMarkdownView">
+          <ToggleGroup v-if="activeTabHasPreview && !openingFilePath && !fileOpenError" type="single" :model-value="fileView" size="xs" :aria-label="t('repository.workspace.fileView')" @update:model-value="setFileView">
             <ToggleGroupItem value="preview">{{ t("repository.workspace.preview") }}</ToggleGroupItem>
             <ToggleGroupItem value="source">{{ t("repository.workspace.source") }}</ToggleGroupItem>
           </ToggleGroup>
@@ -98,7 +98,8 @@
             <div class="repository-workspace-editor-body">
               <RepositoryMediaPreview v-if="activeTab.kind === 'media'" :key="activeTab.path" :kind="activeTab.previewKind" :path="activeTab.path" :src="repositoryFileContentUrl(target, activeTab.path)" />
               <template v-else>
-                <RepositoryMarkdownPreview v-if="activeTabIsMarkdown && markdownView === 'preview'" :content="activeTab.content" :context="context" :path="activeTab.path" :target="target" :file-content-supported="fileContentSupported" @open-file="openFile" />
+                <RepositoryMarkdownPreview v-if="repositoryPreviewKind(activeTab.path) === 'markdown' && fileView === 'preview'" :content="activeTab.content" :context="context" :path="activeTab.path" :target="target" :file-content-supported="fileContentSupported" @open-file="openFile" />
+                <RepositoryDocumentPreview v-else-if="activeTabHasPreview && fileView === 'preview'" :key="activeTab.path" :path="activeTab.path" :content="activeTab.content" />
                 <RepositoryFilePreview :content="activeTab.content" :line="activeTab.line" :path="activeTab.path" v-else />
               </template>
             </div>
@@ -196,6 +197,7 @@ import { ScrollArea } from "../../../components/ui/scroll-area";
 import { ToggleGroup, ToggleGroupItem } from "../../../components/ui/toggle-group";
 import RepositoryErrorNotice from "./RepositoryErrorNotice.vue";
 import RepositoryFilePicker from "./RepositoryFilePicker.vue";
+import RepositoryDocumentPreview from "./RepositoryDocumentPreview.vue";
 import RepositoryFilePreview from "./RepositoryFilePreview.vue";
 import RepositoryFileSearchToolbar from "./RepositoryFileSearchToolbar.vue";
 import type { RepositoryFileTreeNode } from "./RepositoryFileTree.vue";
@@ -204,7 +206,7 @@ import RepositoryMediaPreview from "./RepositoryMediaPreview.vue";
 import RepositoryWorkspaceFileList from "./RepositoryWorkspaceFileList.vue";
 import { useWorkbenchOpenFiles } from "../workbenchSearch";
 import { repositoryFileLocation } from "./repositoryFilePath";
-import { isRepositoryMediaPath, repositoryMediaKind, type RepositoryMediaKind } from "./repositoryPreview";
+import { hasRepositorySourceView, repositoryPreviewKind, isRepositoryMediaPath, repositoryMediaKind, type RepositoryMediaKind } from "./repositoryPreview";
 
 type FileTab = RepositoryFileContent & {
   id: string;
@@ -286,15 +288,15 @@ const deleteTarget = ref<FileTab>();
 const deleteError = ref<unknown>();
 const fileActionPending = ref(false);
 const activeTab = computed(() => tabs.value.find((tab) => tab.id === activeTabId.value));
-const activeTabIsMarkdown = computed(() => activeTab.value?.kind === "file" && /\.(md|markdown)$/i.test(activeTab.value.path));
-const markdownView = ref<"preview" | "source">("preview");
+const activeTabHasPreview = computed(() => activeTab.value?.kind === "file" && hasRepositorySourceView(activeTab.value.path));
+const fileView = ref<"preview" | "source">("preview");
 
-function setMarkdownView(value: unknown) {
-  if (value === "preview" || value === "source") markdownView.value = value;
+function setFileView(value: unknown) {
+  if (value === "preview" || value === "source") fileView.value = value;
 }
 
 watch(() => [activeTab.value?.path, activeTab.value?.line], () => {
-  markdownView.value = activeTab.value?.line ? "source" : "preview";
+  fileView.value = activeTab.value?.line ? "source" : "preview";
 });
 const currentFilePath = computed(() => openingFilePath.value || activeTab.value?.path || fileOpenError.value?.path || "");
 const selectedPath = ref("");
@@ -673,7 +675,7 @@ function selectTab(id: string, revision = ++fileOpenRevision) {
   fileOpenError.value = undefined;
   openingFilePath.value = undefined;
   activeTabId.value = id;
-  markdownView.value = activeTab.value?.line ? "source" : "preview";
+  fileView.value = activeTab.value?.line ? "source" : "preview";
 }
 
 watch(

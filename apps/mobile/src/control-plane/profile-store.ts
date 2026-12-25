@@ -3,7 +3,7 @@ import { MobileControlPlaneProfileSchema, parseStoredMobileControlPlaneProfile, 
 
 const PROFILE_INDEX_KEY = 'profiles.index';
 const ACTIVE_PROFILE_KEY = 'profiles.active';
-type Listener = () => void;
+type Listener = (activatedProfile?: MobileControlPlaneProfile) => void;
 
 function profileStorageKey(profile: Pick<MobileControlPlaneProfile, 'identity' | 'access'>) {
   const bytes = new TextEncoder().encode(profile.identity.controlPlaneId);
@@ -62,7 +62,8 @@ export class MobileControlPlaneProfileStore {
     const existingEntries = entries.filter((entry) => sameMobileControlPlaneProfileIdentity(entry.profile, parsed));
     const existing = existingEntries[0]?.profile;
     const key = profileStorageKey(parsed);
-    await this.storage.set(key, JSON.stringify(existing ? { ...parsed, createdAt: existing.createdAt } : parsed));
+    const stored = existing ? { ...parsed, createdAt: existing.createdAt } : parsed;
+    await this.storage.set(key, JSON.stringify(stored));
     const index = await this.index();
     const existingKeys = new Set(existingEntries.map((entry) => entry.key));
     const nextIndex = [...index.filter((candidate) => !existingKeys.has(candidate)), key];
@@ -70,8 +71,7 @@ export class MobileControlPlaneProfileStore {
     // Early Relay builds used the same undifferentiated key shape as Direct.
     for (const entry of existingEntries) if (entry.key !== key) await this.storage.remove(entry.key);
     await this.storage.set(ACTIVE_PROFILE_KEY, key);
-    const stored = existing ? { ...parsed, createdAt: existing.createdAt } : parsed;
-    this.emit();
+    this.emit(stored);
     return stored;
   }
 
@@ -92,7 +92,7 @@ export class MobileControlPlaneProfileStore {
     const stored = (await this.entries()).find((entry) => sameMobileControlPlaneProfileIdentity(entry.profile, parsed));
     if (!stored) throw new Error('Control Plane profile is not stored on this device.');
     await this.storage.set(ACTIVE_PROFILE_KEY, stored.key);
-    this.emit();
+    this.emit(stored.profile);
     return stored.profile;
   }
 
@@ -146,7 +146,7 @@ export class MobileControlPlaneProfileStore {
     }
   }
 
-  private emit() {
-    for (const listener of this.listeners) listener();
+  private emit(activatedProfile?: MobileControlPlaneProfile) {
+    for (const listener of this.listeners) listener(activatedProfile);
   }
 }

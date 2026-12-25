@@ -15,12 +15,14 @@ import { MessageAttachments } from '../src/ai-sessions/MessageAttachments';
 import { TimelineActivityGroup } from '../src/ai-sessions/TimelineActivityGroup';
 import { conversationDetailItems, detailItems, SessionDetail } from '../src/ai-sessions/SessionDetail';
 import { uploadMobileAttachment, uploadingMobileAttachment } from '../src/ai-sessions/attachments';
-import { SessionMediaContext } from '../src/ai-sessions/session-media';
+import { clearAttachmentImages, SessionMediaContext } from '../src/ai-sessions/session-media';
+import { markdownImageBlocks } from '../src/components/SafeMarkdown';
 import { updateAiSessionViewPreferences } from '../src/ai-sessions/session-view-preferences';
 
 const mockCreate = jest.fn();
 const mockWrite = jest.fn();
 const mockDelete = jest.fn();
+let mockFileExists = true;
 jest.mock('@expo/ui/swift-ui', () => {
   const { createElement } = jest.requireActual<typeof import('react')>('react');
   const { Pressable, View } = jest.requireActual<typeof import('react-native')>('react-native');
@@ -35,13 +37,14 @@ jest.mock('@expo/ui/swift-ui', () => {
   };
 });
 jest.mock('expo-file-system', () => ({
-  File: jest.fn().mockImplementation(() => ({ uri: 'file:///cache/preview.png', create: mockCreate, write: mockWrite, delete: mockDelete })),
+  Directory: jest.fn().mockImplementation(() => ({ exists: false, create: jest.fn(), delete: jest.fn() })),
+  File: jest.fn().mockImplementation(() => ({ get exists() { return mockFileExists; }, uri: 'file:///cache/preview.png', create: mockCreate, write: mockWrite, delete: mockDelete })),
   Paths: { cache: 'file:///cache/' },
 }));
 
 const photo = { id: 'att/photo', kind: 'image' as const, name: 'photo.png', mime: 'image/png', size: 20, contentState: 'available' as const };
 const insets = { top: 40, bottom: 34, left: 0, right: 0 };
-beforeEach(() => jest.clearAllMocks());
+beforeEach(() => { jest.clearAllMocks(); mockFileExists = true; });
 afterEach(() => updateAiSessionViewPreferences({ toolActivityExpanded: false }));
 
 async function openLoadedPreview() {
@@ -242,16 +245,24 @@ test('image load failure can retry before enabling gestures', async () => {
   expect(getByGestureTestId('attachment-image-pinch').config.enabled).toBe(true);
 });
 
-test('remote content uses authoritative message identity, retries failures and releases its cache copy', async () => {
+test('remote content retries failures and reuses the cached file after returning to the conversation', async () => {
   const attachmentContent = jest.fn().mockRejectedValueOnce(new Error('offline')).mockResolvedValue({ body: new Uint8Array([1, 2, 3]) });
   const client = { aiSessions: { attachmentContent } } as unknown as ControlPlaneClient;
-  const screen = await render(<SessionMediaContext.Provider value={{ client, instanceId: 'instance/1', sessionId: 'session/1' }}><MessageAttachments messageId="message/1" attachments={[photo]} /></SessionMediaContext.Provider>);
+  const conversation = <SessionMediaContext.Provider value={{ client, instanceId: 'instance/1', sessionId: 'session/1' }}><MessageAttachments messageId="message/1" attachments={[photo]} /></SessionMediaContext.Provider>;
+  const screen = await render(conversation);
   await waitFor(() => expect(screen.getByRole('button', { name: 'Retry' })).toBeTruthy());
   await fireEvent.press(screen.getByRole('button', { name: 'Retry' }));
   await waitFor(() => expect(screen.getByRole('button', { name: 'Preview photo.png' })).toBeTruthy());
   expect(attachmentContent).toHaveBeenLastCalledWith('instance/1', 'session/1', 'message/1', 'att/photo', expect.any(AbortSignal));
   expect(mockWrite).toHaveBeenCalledWith(new Uint8Array([1, 2, 3]));
   await screen.unmount();
+  const reopened = await render(conversation);
+  expect(reopened.getByRole('button', { name: 'Preview photo.png' })).toBeTruthy();
+  expect(attachmentContent).toHaveBeenCalledTimes(2);
+  expect(mockWrite).toHaveBeenCalledTimes(1);
+  await reopened.unmount();
+  expect(mockDelete).not.toHaveBeenCalled();
+  clearAttachmentImages(client);
   expect(mockDelete).toHaveBeenCalledTimes(1);
 });
 
@@ -264,6 +275,76 @@ test('an unmounted remote image never materializes a late response', async () =>
   resolve({ body: new Uint8Array([1]) });
   await Promise.resolve();
   expect(mockCreate).not.toHaveBeenCalled();
+});
+
+test('two consumers share one attachment request and only the last release can cancel it', async () => {
+  let resolve!: (value: { body: Uint8Array }) => void;
+  const attachmentContent = jest.fn().mockImplementation(() => new Promise((done) => { resolve = done; }));
+  const client = { aiSessions: { attachmentContent } } as unknown as ControlPlaneClient;
+  const message = <SessionMediaContext.Provider value={{ client, instanceId: 'i', sessionId: 's' }}><MessageAttachments messageId="m" attachments={[photo]} /></SessionMediaContext.Provider>;
+  const first = await render(message);
+  const second = await render(message);
+  expect(attachmentContent).toHaveBeenCalledTimes(1);
+  await first.unmount();
+  expect(attachmentContent.mock.calls[0][4].aborted).toBe(false);
+  await act(async () => resolve({ body: new Uint8Array([1]) }));
+  expect(second.getByTestId('attachment-image-thumbnail')).toBeTruthy();
+  expect(mockWrite).toHaveBeenCalledTimes(1);
+  await second.unmount();
+  clearAttachmentImages(client);
+});
+
+test('attachment cache is scoped by client and session and discarded on expiry or OS eviction', async () => {
+  const attachmentContent = jest.fn().mockResolvedValue({ body: new Uint8Array([1]) });
+  const first = { aiSessions: { attachmentContent } } as unknown as ControlPlaneClient;
+  const second = { aiSessions: { attachmentContent } } as unknown as ControlPlaneClient;
+  const message = (client: ControlPlaneClient, sessionId: string, contentState: 'available' | 'expired' = 'available') => (
+    <SessionMediaContext.Provider value={{ client, instanceId: 'i', sessionId }}><MessageAttachments messageId="m" attachments={[{ ...photo, contentState }]} /></SessionMediaContext.Provider>
+  );
+  const screen = await render(message(first, 's'));
+  await screen.rerender(message(second, 's'));
+  await screen.rerender(message(first, 'other'));
+  await screen.rerender(message(first, 's'));
+  expect(attachmentContent).toHaveBeenCalledTimes(3);
+  await screen.rerender(message(first, 's', 'expired'));
+  expect(screen.queryByTestId('attachment-image-thumbnail')).toBeNull();
+  expect(mockDelete).toHaveBeenCalledTimes(1);
+  await screen.rerender(message(first, 's'));
+  expect(attachmentContent).toHaveBeenCalledTimes(4);
+  await screen.unmount();
+  mockFileExists = false;
+  const reopened = await render(message(first, 's'));
+  expect(attachmentContent).toHaveBeenCalledTimes(5);
+  await reopened.unmount();
+  clearAttachmentImages(first);
+  clearAttachmentImages(second);
+});
+
+test('an oversized attachment is released without evicting a smaller cached image', async () => {
+  const attachmentContent = jest.fn().mockResolvedValueOnce({ body: new Uint8Array([1]) }).mockResolvedValueOnce({ body: { byteLength: 65 * 1024 * 1024 } });
+  const client = { aiSessions: { attachmentContent } } as unknown as ControlPlaneClient;
+  const message = (messageId: string) => <SessionMediaContext.Provider value={{ client, instanceId: 'i', sessionId: 's' }}><MessageAttachments messageId={messageId} attachments={[photo]} /></SessionMediaContext.Provider>;
+  const screen = await render(message('small'));
+  await screen.rerender(message('large'));
+  expect(mockDelete).not.toHaveBeenCalled();
+  await screen.rerender(message('small'));
+  expect(mockDelete).toHaveBeenCalledTimes(1);
+  expect(attachmentContent).toHaveBeenCalledTimes(2);
+  await screen.unmount();
+  clearAttachmentImages(client);
+});
+
+test('a thumbnail decode failure can replace the cached file on retry', async () => {
+  const attachmentContent = jest.fn().mockResolvedValue({ body: new Uint8Array([1]) });
+  const client = { aiSessions: { attachmentContent } } as unknown as ControlPlaneClient;
+  const screen = await render(<SessionMediaContext.Provider value={{ client, instanceId: 'i', sessionId: 's' }}><MessageAttachments messageId="m" attachments={[photo]} /></SessionMediaContext.Provider>);
+  await fireEvent(screen.getByTestId('attachment-image-thumbnail'), 'error');
+  await fireEvent.press(screen.getByRole('button', { name: 'Retry' }));
+  expect(attachmentContent).toHaveBeenCalledTimes(2);
+  expect(mockDelete).toHaveBeenCalledTimes(1);
+  expect(screen.getByTestId('attachment-image-thumbnail')).toBeTruthy();
+  await screen.unmount();
+  clearAttachmentImages(client);
 });
 
 test('missing and expired images remain visible without trying to fetch unavailable content', async () => {
@@ -310,6 +391,58 @@ test('turn body messages show attachments without loading process history in bot
       expect(items.flatMap((entry) => entry.history ?? []).filter((entry) => entry.role === 'user')).toEqual([]);
     }
   }
+});
+
+const logoMessage = '**移动端 Logo**\n\n![移动端 Logo](/Users/example/project/apps/mobile/assets/icon.png)\n\n**桌面端 Logo**\n\n![桌面端 Logo](/Users/example/project/build/icon.png)\n\n[SVG](build/icon-inverted.svg)';
+
+function imageSession(lastMessage: string) {
+  const summary = ControlPlaneAiSessionSummarySchema.parse({ id: 'session', agent: 'codex', status: 'idle', startedAt: '2026-11-07T00:00:00Z', updatedAt: '2026-11-07T00:00:01Z' });
+  return { ...summary, turns: [AiSessionTurnSchema.parse({ id: 'turn', status: 'completed', startedAt: summary.startedAt, lastMessage })] };
+}
+
+test('native Markdown keeps text and code native and separates real image blocks only', () => {
+  expect(markdownImageBlocks(logoMessage)?.map((block) => block.images)).toEqual([false, true, false, true, false]);
+  expect(markdownImageBlocks('`![not an image](/tmp/image.png)`\n\n```md\n![code](/tmp/image.png)\n```')).toBeUndefined();
+  expect(markdownImageBlocks('![image][ref]\n\n[ref]: ./image.png')).toEqual([{ source: '![image][ref]\n\n[ref]: ./image.png', images: true }]);
+});
+
+test.each(['turn', 'conversation'] as const)('loads both Markdown logos from the correct session and opens the preview in %s mode', async (mode) => {
+  const requestBinary = jest.fn().mockResolvedValue({ contentType: 'image/png', body: new Uint8Array([137, 80, 78, 71]) });
+  const client = createControlPlaneClient({ request: jest.fn(), requestBinary });
+  const screen = await render(<SafeAreaInsetsContext.Provider value={insets}><SessionDetail client={client} instanceId="instance" messages={[]} mode={mode} runtimeFilesSupported session={imageSession(logoMessage)} /></SafeAreaInsetsContext.Provider>);
+  if (mode === 'conversation') {
+    await fireEvent(screen.getByTestId('session-detail-scroll'), 'layout', { nativeEvent: { layout: { height: 844, width: 390 } } });
+    for (const row of screen.getAllByTestId(/^session-detail-item-/)) {
+      await fireEvent(row, 'layout', { nativeEvent: { layout: { height: 400, width: 390, x: 0, y: 0 } } });
+    }
+  }
+  await waitFor(() => expect(screen.getAllByTestId('attachment-image-thumbnail')).toHaveLength(2));
+  expect(requestBinary.mock.calls.map(([route]) => route)).toEqual([
+    '/instances/instance/api/ai-sessions/session/runtime-files/content?path=%2FUsers%2Fexample%2Fproject%2Fapps%2Fmobile%2Fassets%2Ficon.png',
+    '/instances/instance/api/ai-sessions/session/runtime-files/content?path=%2FUsers%2Fexample%2Fproject%2Fbuild%2Ficon.png',
+  ]);
+  expect(screen.getByLabelText('移动端 Logo').props.resizeMode).toBe('contain');
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Preview 桌面端 Logo' })).toBeVisible());
+  await fireEvent.press(screen.getByRole('button', { name: 'Preview 桌面端 Logo' }));
+  expect(screen.getByTestId('attachment-image-preview').props.source.uri).toBe('file:///cache/preview.png');
+  await screen.unmount();
+  expect(mockDelete).toHaveBeenCalledTimes(2);
+});
+
+test('runtime images require capability, reject non-images and retry with the decoded path', async () => {
+  const runtimeFileContent = jest.fn().mockResolvedValueOnce({ contentType: 'text/html', body: new Uint8Array() }).mockResolvedValue({ contentType: 'image/png', body: new Uint8Array([1]) });
+  const client = { repository: { runtimeFileContent } } as unknown as ControlPlaneClient;
+  const session = imageSession('![diagram](./a%20b.png)\n\n`![code](/file.png)`\n\n![bad](custom://other)');
+  const screen = await render(<SessionDetail client={client} instanceId="instance" messages={[]} session={session} />);
+  expect(runtimeFileContent).not.toHaveBeenCalled();
+  await screen.rerender(<SessionDetail client={client} instanceId="instance" messages={[]} runtimeFilesSupported session={session} />);
+  await waitFor(() => expect(screen.getByText('diagram · Retry')).toBeTruthy());
+  expect(mockWrite).not.toHaveBeenCalled();
+  await fireEvent.press(screen.getByText('diagram · Retry'));
+  await waitFor(() => expect(screen.getByTestId('attachment-image-thumbnail')).toBeTruthy());
+  expect(runtimeFileContent).toHaveBeenCalledTimes(2);
+  expect(runtimeFileContent).toHaveBeenCalledWith({ instanceId: 'instance', sessionId: 'session', sessionKind: 'ai-session' }, './a b.png', { signal: expect.any(AbortSignal) });
+  await screen.unmount();
 });
 
 test('renders turn-body images and files above the prompt without requesting history', async () => {

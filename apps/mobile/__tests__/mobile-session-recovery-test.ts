@@ -19,6 +19,14 @@ test('an expired direct session routes to in-place reauthentication', () => {
   expect(mobileSessionRecoveryRoute('session-expired', profile, '/control-planes/add')).toBeUndefined();
 });
 
+test('an expired direct session does not interrupt switching to a Thandoff account', () => {
+  const routes = ['/control-planes/add', '/cloud-account', '/cloud-account-totp', '/cloud-control-planes', '/cloud-account-security'];
+  for (const pathname of routes) {
+    expect(mobileSessionRecoveryRoute('session-expired', profile, pathname)).toBeUndefined();
+  }
+  expect(mobileSessionRecoveryRoute('session-expired', profile, '/inbox')?.params.reauthenticate).toBe(profile.identity.controlPlaneId);
+});
+
 test('a revoked account session offers the account sign-in route without trapping the login screen', () => {
   expect(cloudAccountReauthenticationRoute('/inbox')).toEqual({
     pathname: '/cloud-account',
@@ -26,4 +34,6 @@ test('a revoked account session offers the account sign-in route without trappin
   });
   expect(cloudAccountReauthenticationRoute('/cloud-account')).toBeUndefined();
   expect(cloudAccountReauthenticationRoute('/cloud-account-totp')).toBeUndefined();
+  expect(cloudAccountReauthenticationRoute('/cloud-control-planes')?.pathname).toBe('/cloud-account');
+  expect(cloudAccountReauthenticationRoute('/cloud-account-security')?.pathname).toBe('/cloud-account');
 });

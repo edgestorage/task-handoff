@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useContext, useMemo, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { requireNativeView, requireOptionalNativeModule } from 'expo';
 
@@ -9,7 +9,8 @@ import { mobileMarkdownLinkTarget } from './markdown-link-target';
 import { MarkdownLinkMenu } from './MarkdownLinkMenu';
 import type { MarkdownContentProps } from './MarkdownContent.types';
 import type { FloatingMenuAnchor } from './menu/FloatingMenu';
-import { SafeMarkdown } from './SafeMarkdown';
+import { markdownImageBlocks, SafeMarkdown } from './SafeMarkdown';
+import { MarkdownImageContext } from './markdown-image';
 import { useMobileTheme } from './theme';
 
 const nativeMarkdownAvailable = requireOptionalNativeModule('TaskHandoffMarkdown') !== null;
@@ -18,6 +19,20 @@ const NativeMarkdownView = nativeMarkdownAvailable
   : undefined;
 
 export function MarkdownContent(props: MarkdownContentProps) {
+  const RuntimeImage = useContext(MarkdownImageContext);
+  const blocks = useMemo(() => NativeMarkdownView && RuntimeImage && props.nativeSelectable !== false
+    ? markdownImageBlocks(props.children) : undefined, [RuntimeImage, props.children, props.nativeSelectable]);
+  if (!blocks) return <MarkdownBlock {...props} />;
+  return <View style={styles.root}>{blocks.map((block, index) => <MarkdownBlock
+    {...props}
+    key={index}
+    nativeSelectable={!block.images}
+    streamKey={props.streamKey && `${props.streamKey}:${index}`}
+    trimEnd={index === blocks.length - 1 && props.trimEnd}
+  >{block.source}</MarkdownBlock>)}</View>;
+}
+
+function MarkdownBlock(props: MarkdownContentProps) {
   const { colors } = useMobileTheme();
   const { t } = useI18n();
   const openFile = props.onOpenFile;

@@ -1,4 +1,5 @@
-import { useEffect, useReducer } from 'react';
+import { createRef, useEffect, useReducer } from 'react';
+import type { RepositoryComposer } from '../src/ai-sessions/SessionWorkspace';
 import { act, fireEvent, render, waitFor, within } from '@testing-library/react-native';
 import * as Clipboard from 'expo-clipboard';
 import { File } from 'expo-file-system';
@@ -3436,6 +3437,23 @@ test('offline detail keeps cached content visible but disables authoritative act
   screen.getByText('Ask for approval');
   screen.getByText('provider unavailable');
   await screen.unmount();
+});
+
+test('file manager inserts paths into the matching draft and rejects duplicate or out-of-workspace attachments', async () => {
+  const ref = createRef<RepositoryComposer>();
+  const screen = await render(<SafeAreaInsetsContext.Provider value={{ top: 0, left: 0, right: 0, bottom: 0 }}>
+    <SessionWorkspace repositoryComposerRef={ref} controlPlaneId="cp" instanceId="instance" messages={[]} session={{ ...session, cwd: '/work' }} />
+  </SafeAreaInsetsContext.Provider>);
+  const input = { instanceId: 'instance', sessionId: session.id, path: '/work/notes.txt' };
+  const file = { name: 'notes.txt', size: 15 };
+  await fireEvent.changeText(screen.getByTestId('session-message-input'), 'original  ');
+  expect(ref.current?.({ ...input, sessionId: 'different' })).toBe(false);
+  expect(ref.current?.({ ...input, file, path: '/outside/notes.txt' })).toBe(false);
+  await act(async () => { expect(ref.current?.(input)).toBe(true); });
+  expect(screen.getByTestId('session-message-input').props.value).toBe('original  \n/work/notes.txt');
+  await act(async () => { expect(ref.current?.({ ...input, file })).toBe(true); });
+  expect(ref.current?.({ ...input, file })).toBe(false);
+  expect(screen.getByTestId('composer-attachments')).toBeTruthy();
 });
 
 test('queued messages expose edit controls and a drag handle that reorders with the authoritative revision', async () => {
