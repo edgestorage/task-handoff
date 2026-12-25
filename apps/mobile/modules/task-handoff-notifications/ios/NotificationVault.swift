@@ -3,6 +3,10 @@ import Security
 import CryptoKit
 
 enum NotificationVault {
+  struct ReadFailure: Error {
+    let status: OSStatus
+  }
+
   struct Entry: Codable {
     let grant: NotificationGrant
     let alias: String
@@ -34,11 +38,17 @@ enum NotificationVault {
   }
 
   static func data(_ name: String) throws -> Data {
+    guard let bytes = try existingData(name) else { throw NotificationFailure.unavailable }
+    return bytes
+  }
+
+  static func existingData(_ name: String) throws -> Data? {
     var request = try query(name)
     request[kSecReturnData as String] = true
     var result: CFTypeRef?
-    guard SecItemCopyMatching(request as CFDictionary, &result) == errSecSuccess, let bytes = result as? Data
-      else { throw NotificationFailure.unavailable }
+    let status = SecItemCopyMatching(request as CFDictionary, &result)
+    if status == errSecItemNotFound { return nil }
+    guard status == errSecSuccess, let bytes = result as? Data else { throw ReadFailure(status: status) }
     return bytes
   }
 

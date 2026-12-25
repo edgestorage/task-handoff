@@ -48,6 +48,7 @@ test("database setup uses canonical ordered cp-prefixed migrations per dialect",
       "0019_notification_reads",
       "0020_notification_push",
       "0021_live_activities",
+      "0022_notification_cursors",
     ]);
     assert.doesNotMatch(migrations[0]!.sql, /control_plane_/);
     assert.match(migrations[0]!.sql, /CREATE TABLE cp_user_access_grants/);
@@ -271,8 +272,10 @@ test("fresh user store defaults to SQLite and initializes canonical system roles
         "cp_nodes",
         "cp_notification_grants",
         "cp_notification_outbox",
+        "cp_notification_read_cursors",
         "cp_notification_reads",
         "cp_notification_revisions",
+        "cp_notification_sparse_reads",
         "cp_roles",
         "cp_session_trigger_presence",
         "cp_thctl_instance_approvals",

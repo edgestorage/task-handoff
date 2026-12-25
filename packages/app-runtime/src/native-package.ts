@@ -9,6 +9,7 @@ const NPM_INTEGRITY = /^sha(256|512)-([A-Za-z0-9+/]+={0,2})$/;
 const MAX_NATIVE_MANIFEST_FILES = 100_000;
 
 export type NativeAppManifest = {
+  pinned?: boolean;
   schemaVersion: 1;
   appId: string;
   version: string;

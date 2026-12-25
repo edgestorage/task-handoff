@@ -201,6 +201,8 @@ pub struct FeatureCapabilities {
     pub model_relay: ModelRelayCapabilities,
     pub managed_model_environment: ManagedModelEnvironmentCapabilities,
     pub app_install_environment: ControlledInstanceAppInstallEnvironmentCapabilities,
+    #[serde(default, deserialize_with = "deserialize_true_only_capability")]
+    pub app_version_selection: bool,
     pub ai_session_timeline: AiSessionTimelineCapabilities,
     pub ai_session_conversation_attachments: AiSessionConversationAttachmentCapabilities,
     pub ai_session_providers: Vec<AiSessionProviderCapability>,

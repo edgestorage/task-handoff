@@ -421,6 +421,115 @@ pub fn validate_known_timeline_items(
     Ok(())
 }
 
+const ACTIVITY_OUTPUT_MAX_BYTES: usize = 1024;
+
+pub(crate) fn bounded_activity_output(
+    mut output: Option<String>,
+    activity_kind: &str,
+) -> (Option<String>, bool) {
+    let Some(value) = output
+        .as_mut()
+        .filter(|value| value.len() > ACTIVITY_OUTPUT_MAX_BYTES)
+    else {
+        return (output, false);
+    };
+    if activity_kind == "fileChange" {
+        if let Some(preview) = file_change_preview(value) {
+            return (Some(preview), true);
+        }
+    }
+    value.truncate(value.floor_char_boundary(ACTIVITY_OUTPUT_MAX_BYTES));
+    value.shrink_to_fit();
+    (output, true)
+}
+
+fn file_change_preview(value: &str) -> Option<String> {
+    let changes: Vec<Value> = serde_json::from_str(value).ok()?;
+    changes.first()?.get("path")?.as_str()?;
+    let mut entries = Vec::new();
+    let mut remaining = ACTIVITY_OUTPUT_MAX_BYTES - 2;
+    for mut change in changes {
+        if !entries.is_empty() {
+            if remaining == 0 {
+                break;
+            }
+            remaining -= 1;
+        }
+        let entry = serde_json::to_string(&change).ok()?;
+        if entry.len() <= remaining {
+            remaining -= entry.len();
+            entries.push(entry);
+            continue;
+        }
+        let Some(Value::String(diff)) = change.get_mut("diff").map(Value::take) else {
+            break;
+        };
+        change["diff"] = Value::String(String::new());
+        let Some(mut budget) = remaining.checked_sub(serde_json::to_string(&change).ok()?.len())
+        else {
+            break;
+        };
+        let mut end = 0;
+        for character in diff.chars() {
+            let size = serde_json::to_string(&character).ok()?.len() - 2;
+            if size > budget {
+                break;
+            }
+            budget -= size;
+            end += character.len_utf8();
+        }
+        change["diff"] = Value::String(diff[..end].to_owned());
+        entries.push(serde_json::to_string(&change).ok()?);
+        break;
+    }
+    Some(format!("[{}]", entries.join(",")))
+}
+
+#[derive(Debug, Clone, Default)]
+pub(crate) struct ActivityOutputStream {
+    value: String,
+    truncated: bool,
+}
+
+pub(crate) enum ActivityOutputUpdate {
+    Delta,
+    Replacement(String),
+    Ignored,
+}
+
+impl ActivityOutputStream {
+    pub(crate) fn new(initial: &str) -> Self {
+        Self {
+            value: initial[..initial.floor_char_boundary(ACTIVITY_OUTPUT_MAX_BYTES)].to_owned(),
+            truncated: initial.len() > ACTIVITY_OUTPUT_MAX_BYTES,
+        }
+    }
+
+    pub(crate) fn preview_ahead_of(&self, snapshot: &Self) -> Option<(String, bool)> {
+        (!snapshot.truncated
+            && self.value.starts_with(&snapshot.value)
+            && (self.truncated || self.value != snapshot.value))
+            .then(|| (self.value.clone(), self.truncated))
+    }
+
+    pub(crate) fn append(&mut self, delta: &str) -> ActivityOutputUpdate {
+        if self.truncated {
+            return ActivityOutputUpdate::Ignored;
+        }
+        if self.value.len() + delta.len() <= ACTIVITY_OUTPUT_MAX_BYTES {
+            self.value.push_str(delta);
+            return ActivityOutputUpdate::Delta;
+        }
+        self.truncated = true;
+        let overflow = delta.ceil_char_boundary(ACTIVITY_OUTPUT_MAX_BYTES + 1 - self.value.len());
+        self.value.push_str(&delta[..overflow]);
+        let replacement = self.value.clone();
+        self.value
+            .truncate(self.value.floor_char_boundary(ACTIVITY_OUTPUT_MAX_BYTES));
+        ActivityOutputUpdate::Replacement(replacement)
+    }
+}
+
 fn sanitize_item(mut item: AiSessionTimelineItem) -> Option<AiSessionTimelineItem> {
     match &mut item {
         AiSessionTimelineItem::UserMessage {
@@ -452,6 +561,7 @@ fn sanitize_item(mut item: AiSessionTimelineItem) -> Option<AiSessionTimelineIte
             summary,
             input,
             output,
+            output_truncated,
             paths,
             ..
         } => {
@@ -474,6 +584,9 @@ fn sanitize_item(mut item: AiSessionTimelineItem) -> Option<AiSessionTimelineIte
             {
                 return None;
             }
+            let (preview, truncated) = bounded_activity_output(output.take(), activity_kind);
+            *output = preview;
+            *output_truncated |= truncated;
             if let Some(paths) = paths {
                 if paths.len() > 500 {
                     return None;
@@ -567,6 +680,7 @@ mod tests {
             summary: None,
             input: None,
             output: None,
+            output_truncated: false,
             paths: None,
             exit_code: None,
             duration_ms: None,
@@ -623,6 +737,49 @@ mod tests {
         assert_eq!(window.items[0].id(), "tail-5");
         assert_eq!(window.total, 55);
         assert!(window.truncated);
+    }
+
+    #[test]
+    fn file_change_output_keeps_a_parseable_diff_within_budget() {
+        let changes = serde_json::json!([
+            {"path": "small.ts", "diff": "+ok"},
+            {"path": "large.ts", "diff": "+中🙂\"\\\n".repeat(1200)}
+        ]);
+        let (preview, truncated) = bounded_activity_output(Some(changes.to_string()), "fileChange");
+        let preview = preview.unwrap();
+        assert!(truncated && preview.len() <= ACTIVITY_OUTPUT_MAX_BYTES);
+        let parsed: Value = serde_json::from_str(&preview).unwrap();
+        assert_eq!(parsed[0], changes[0]);
+        assert_eq!(parsed[1]["path"], "large.ts");
+        assert!(parsed[1]["diff"].as_str().unwrap().contains("中🙂"));
+    }
+
+    #[test]
+    fn timeline_store_bounds_legacy_activity_output_on_read() {
+        let root = tempfile::tempdir().expect("tempdir");
+        let store = AiSessionTimelineStore::from_directory(root.path().to_path_buf());
+        let mut legacy = activity("call-1", "turn-1");
+        let AiSessionTimelineItem::Activity { output, .. } = &mut legacy else {
+            unreachable!();
+        };
+        *output = Some("中".repeat(2000));
+        store
+            .write_items("thread-1", vec![legacy])
+            .expect("fixture");
+        let items = store.items("thread-1");
+        let [AiSessionTimelineItem::Activity {
+            output: Some(output),
+            output_truncated: true,
+            ..
+        }] = items.as_slice()
+        else {
+            panic!("expected activity");
+        };
+        assert_eq!(output, &"中".repeat(341));
+        store
+            .replace_items("thread-1", items.clone())
+            .expect("replace");
+        assert_eq!(store.items("thread-1"), items);
     }
 
     #[test]
@@ -774,6 +931,7 @@ mod tests {
                     summary: None,
                     input: None,
                     output: None,
+                    output_truncated: false,
                     paths: None,
                     exit_code: None,
                     duration_ms: None,
@@ -838,6 +996,7 @@ mod tests {
             summary: Some("😀".repeat(4_000)),
             input: None,
             output: None,
+            output_truncated: false,
             paths: None,
             exit_code: None,
             duration_ms: None,
@@ -853,6 +1012,7 @@ mod tests {
             summary: Some("😀".repeat(4_000)),
             input: None,
             output: None,
+            output_truncated: false,
             paths: None,
             exit_code: None,
             duration_ms: None,

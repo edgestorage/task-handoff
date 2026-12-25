@@ -425,6 +425,19 @@ CREATE TABLE cp_notification_reads (
   PRIMARY KEY(user_id, node_id, instance_id, notification_id)
 );`;
 
+const notificationCursors = `
+CREATE TABLE cp_notification_read_cursors (
+  user_id TEXT NOT NULL, node_id TEXT NOT NULL, instance_id TEXT NOT NULL,
+  through_revision BIGINT NOT NULL CHECK(through_revision >= 0),
+  PRIMARY KEY(user_id, node_id, instance_id)
+);
+CREATE TABLE cp_notification_sparse_reads (
+  user_id TEXT NOT NULL, node_id TEXT NOT NULL, instance_id TEXT NOT NULL,
+  revision BIGINT NOT NULL CHECK(revision > 0),
+  PRIMARY KEY(user_id, node_id, instance_id, revision)
+);
+CREATE INDEX cp_notification_sparse_expiry ON cp_notification_sparse_reads(node_id, instance_id, revision);`;
+
 export const sqliteMigrations = [
   migration("0001_user_access", sqliteInitial),
   migration("0002_p0_persistence", sqliteP0Persistence),
@@ -580,6 +593,7 @@ CREATE INDEX cp_thctl_instance_approvals_user_idx ON cp_thctl_instance_approvals
   migration("0019_notification_reads", notificationReads),
   migration("0020_notification_push", notificationPush),
   migration("0021_live_activities", liveActivities),
+  migration("0022_notification_cursors", notificationCursors),
 ];
 export const postgresqlMigrations = [
   migration("0001_user_access", postgresqlInitial),
@@ -694,4 +708,5 @@ CREATE INDEX cp_thctl_instance_approvals_user_idx ON cp_thctl_instance_approvals
   migration("0019_notification_reads", notificationReads),
   migration("0020_notification_push", notificationPush),
   migration("0021_live_activities", liveActivities),
+  migration("0022_notification_cursors", notificationCursors),
 ];

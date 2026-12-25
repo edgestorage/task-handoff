@@ -28,7 +28,7 @@ module.exports = function withTaskHandoffNotifications(config) {
       const bundle = fs.readFileSync(entry, 'utf8');
       if (!bundle.includes('WidgetLiveActivity()')) throw new Error('Expo Live Activity entry not found');
       const shared = path.join(next.modRequest.projectRoot, 'modules/task-handoff-notifications/ios');
-      const files = ['NotificationEnvelope.swift', 'NotificationVault.swift', 'ActivityPreview.swift'].map((file) => path.join(shared, file));
+      const files = ['NotificationEnvelope.swift', 'ActivityPreview.swift'].map((file) => path.join(shared, file));
       files.push(path.join(__dirname, 'notifications/TaskHandoffLiveActivity.swift'));
       fs.writeFileSync(entry, [bundle.replace('WidgetLiveActivity()', 'TaskHandoffLiveActivity()'),
         ...files.map((file) => fs.readFileSync(file, 'utf8'))].join('\n'));

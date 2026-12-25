@@ -5,7 +5,8 @@ import { notificationProfiles } from '../src/notifications/navigation';
 
 const mockStore = new Map<string, string>();
 const mockNative = {
-  activityRegistration: jest.fn(async () => ({ token: 'abcdef012345', tokenKey: 't'.repeat(43), previewX: 'x'.repeat(43), previewY: 'y'.repeat(43) })),
+  activityRegistration: jest.fn(async (_reuse: boolean): Promise<Record<string, string> | null> => ({
+    token: 'abcdef012345', tokenKey: 't'.repeat(43), previewX: 'x'.repeat(43), previewY: 'y'.repeat(43) })),
   configureActivity: jest.fn(async (_json: string | null) => undefined),
   configured: true, token: jest.fn(async () => 'private-push-token'),
   tokenVersion: jest.fn(async () => 'first'),
@@ -73,6 +74,59 @@ test('activity tracking is independent of alert permission and never leaks the s
   await devices.selectNotificationProfile(profile('elsewhere'));
   expect(mockNative.configureActivity).toHaveBeenLastCalledWith(null);
   expect(mockFetch.mock.calls[1][0]).toMatch(/activity\/revoke$/);
+});
+
+test('a missing widget grant retires the old subscription before preparing a fresh preview key', async () => {
+  const { api, request } = controlPlane();
+  const direct = profile('home');
+  direct.identity.publicKeyFingerprint = `sha256:${'A'.repeat(43)}`;
+  const sync = () => devices.syncActivitySubscription(api, direct, { kind: 'summary' }, 'zh', () => true);
+  await sync();
+  mockNative.activityRegistration.mockResolvedValueOnce(null).mockResolvedValueOnce({
+    token: 'abcdef012345', tokenKey: 't'.repeat(43), previewX: 'z'.repeat(43), previewY: 'w'.repeat(43),
+  });
+  await sync();
+  expect(mockNative.activityRegistration.mock.calls).toEqual([[false], [true], [false]]);
+  expect(mockNative.configureActivity.mock.calls[1]).toEqual([null]);
+  expect(mockNative.configureActivity.mock.invocationCallOrder[1]).toBeLessThan(mockNative.activityRegistration.mock.invocationCallOrder[2]);
+  expect(request.mock.calls[3][0].device).toMatchObject({ action: 'activity-prepare', previewKey: { x: 'z'.repeat(43) } });
+});
+
+test('a gateway registration is not reusable until the control plane confirms activation', async () => {
+  const { api, request } = controlPlane();
+  const direct = profile('home');
+  direct.identity.publicKeyFingerprint = `sha256:${'A'.repeat(43)}`;
+  const original = request.getMockImplementation()!;
+  let savedAtActivation: unknown;
+  request.mockImplementation(async (input) => {
+    if (input.device.action === 'activity-activate') savedAtActivation = mockStore.get('activity');
+    return original(input);
+  });
+  const sync = () => devices.syncActivitySubscription(api, direct, { kind: 'summary' }, 'zh', () => true);
+  await sync();
+  expect(savedAtActivation).toBeUndefined();
+  const legacy = JSON.parse(mockStore.get('activity')!);
+  delete legacy.activated;
+  mockStore.set('activity', JSON.stringify(legacy));
+  await sync();
+  await sync();
+  expect(request.mock.calls.map(([input]) => input.device.action)).toEqual([
+    'activity-prepare', 'activity-activate', 'activity-revoke', 'activity-prepare', 'activity-activate',
+  ]);
+  expect(JSON.parse(mockStore.get('activity')!).grant.grantRevision).toBe(2);
+});
+
+test('interrupted activation is retired and retried with a fresh offer', async () => {
+  const { api, request } = controlPlane();
+  const direct = profile('home');
+  direct.identity.publicKeyFingerprint = `sha256:${'A'.repeat(43)}`;
+  const sync = () => devices.syncActivitySubscription(api, direct, { kind: 'summary' }, 'zh', () => true);
+  request.mockImplementationOnce(request.getMockImplementation()!).mockRejectedValueOnce(new Error('Connection lost'));
+  await expect(sync()).rejects.toThrow('Connection lost');
+  expect(mockStore.get('activity')).toBe('null');
+  expect(mockFetch.mock.calls.at(-1)?.[0]).toMatch(/activity\/revoke$/);
+  await sync();
+  expect(JSON.parse(mockStore.get('activity')!)).toMatchObject({ activated: true, grant: { grantRevision: 2 } });
 });
 
 test('direct push never requests cloud login and replaces the old key without leaking the OS token', async () => {

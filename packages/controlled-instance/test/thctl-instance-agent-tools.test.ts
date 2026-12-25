@@ -14,6 +14,22 @@ function fixture() {
   };
 }
 
+test("the default wait returns pending after one minute without expiring the approval", async (context) => {
+  context.mock.timers.enable({ apis: ["Date", "setTimeout"], now: 1_800_000_000_000 });
+  const connections = new ThctlInstanceConnectionService({ instanceId: "instance_one" });
+  const tools = new ThctlInstanceAgentTools({ connections });
+  const result = tools.connection("session_one");
+  const request = connections.snapshotFor("cp_one").pendingRequests[0];
+  context.mock.timers.tick(59_999);
+  const nextTurn = new Promise<string>((resolve) => setImmediate(resolve, "waiting"));
+  assert.equal(await Promise.race([result, nextTurn]), "waiting");
+  context.mock.timers.tick(1);
+  const output = await result;
+  assert.equal(output.status, "pending");
+  assert.equal(output.requestRef, request.requestRef);
+  assert.equal(Date.parse(request.expiresAt) - Date.now(), 4 * 60_000);
+});
+
 test("connection requests wait for instance events and return the instance-wide connection list", async () => {
   const { connections, tools } = fixture();
   const pending = tools.connection("session_one");

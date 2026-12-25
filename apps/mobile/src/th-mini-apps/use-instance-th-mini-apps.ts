@@ -64,6 +64,7 @@ export function useInstanceThMiniApps(instanceId: string, scope: string, enabled
     }
     return runtime.coordinator.register({
       key: `th-mini-apps:${runtime.controlPlaneId ?? 'none'}:${instanceId}:${scope}`,
+      scope: 'page',
       topics: ['th-mini-apps'],
       snapshotTopics: ['th-mini-apps'],
       start: (signal) => load(signal),

@@ -146,6 +146,7 @@ fn seed_managed_codex(managed_app_root: &FsPath) {
     std::fs::set_permissions(&launcher, std::fs::Permissions::from_mode(0o755))
         .expect("codex launcher permissions");
     let manifest = NativeAppManifest {
+        pinned: false,
         schema_version: 1,
         app_id: APP_ID.to_string(),
         version,
@@ -217,7 +218,7 @@ async fn terminal_app_management_event_wakes_real_heartbeat_with_updated_invento
         .request(
             APP_ID,
             AppManagementOperation::Uninstall,
-            AppManagementOperationRequest { request_id: None },
+            AppManagementOperationRequest::default(),
         )
         .await
         .expect("uninstall request");

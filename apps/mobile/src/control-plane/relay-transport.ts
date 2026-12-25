@@ -217,6 +217,7 @@ export class RelayControlPlaneTransport implements MobileControlPlaneTransport {
   private remoteDesktopSupport?: Promise<boolean>;
   private channel?: Promise<EncryptedRelayChannel>;
   private channelValue?: EncryptedRelayChannel;
+  private readonly readyListeners = new Set<() => void>();
   private session?: ActiveRelaySession;
   private leaseTimer?: ReturnType<typeof setTimeout>;
   private rekeyTimer?: ReturnType<typeof setTimeout>;
@@ -713,6 +714,11 @@ export class RelayControlPlaneTransport implements MobileControlPlaneTransport {
     });
   }
 
+  subscribeReady(listener: () => void) {
+    this.readyListeners.add(listener);
+    return () => { this.readyListeners.delete(listener); };
+  }
+
   async revalidate(signal?: AbortSignal) {
     // This is an intentional transport refresh, not evidence that the device
     // changed networks. Existing subscribers reconnect through their runtime
@@ -749,7 +755,11 @@ export class RelayControlPlaneTransport implements MobileControlPlaneTransport {
     });
     this.channel = pending;
     void pending.then(
-      () => this.finishAttempt(attempt),
+      (channel) => {
+        this.finishAttempt(attempt);
+        if (this.channelValue !== channel) return;
+        for (const listener of [...this.readyListeners]) listener();
+      },
       () => this.finishAttempt(attempt),
     );
     return pending;

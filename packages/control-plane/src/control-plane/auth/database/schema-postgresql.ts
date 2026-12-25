@@ -241,6 +241,17 @@ export const notificationOutbox = pgTable("cp_notification_outbox", {
   attempts: integer("attempts").notNull(),
 }, (table) => [primaryKey({ columns: [table.grantRevision, table.notificationId] }), index("cp_notification_due").on(table.dueAt)]);
 
+export const notificationReadCursors = pgTable("cp_notification_read_cursors", {
+  userId: text("user_id").notNull(), nodeId: text("node_id").notNull(), instanceId: text("instance_id").notNull(),
+  throughRevision: bigint("through_revision", { mode: "number" }).notNull(),
+}, (table) => [primaryKey({ columns: [table.userId, table.nodeId, table.instanceId] })]);
+
+export const notificationSparseReads = pgTable("cp_notification_sparse_reads", {
+  userId: text("user_id").notNull(), nodeId: text("node_id").notNull(), instanceId: text("instance_id").notNull(),
+  revision: bigint("revision", { mode: "number" }).notNull(),
+}, (table) => [primaryKey({ columns: [table.userId, table.nodeId, table.instanceId, table.revision] }),
+  index("cp_notification_sparse_expiry").on(table.nodeId, table.instanceId, table.revision)]);
+
 export const notificationReads = pgTable("cp_notification_reads", {
   userId: text("user_id").notNull(),
   nodeId: text("node_id").notNull(),

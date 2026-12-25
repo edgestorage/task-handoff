@@ -36,6 +36,6 @@ export function retryableAppTask(snapshot: AppManagementSnapshot, job: AppManage
   if (snapshot.activeJobs.some((active) => active.appId === job.appId)) return undefined;
   const app = snapshot.apps.find((candidate) => candidate.id === job.appId);
   const allowed = job.operation === "install" ? app?.canInstall
-    : job.operation === "update" ? app?.canUpdate : app?.canUninstall;
+    : job.operation === "update" ? app?.canUpdate || (job.targetVersion && app?.targetVersion && app.canUninstall) : app?.canUninstall;
   return allowed ? app : undefined;
 }

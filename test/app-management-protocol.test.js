@@ -7,6 +7,7 @@ const {
   AppManagementOperationRequestSchema,
   AppManagementSnapshotSchema,
   AppManagementUpdateCheckResponseSchema,
+  supportsControlledInstanceAppVersionSelection,
 } = require("../packages/protocol/src/control-plane.ts");
 
 const now = "2026-07-16T00:00:00.000Z";
@@ -34,6 +35,19 @@ test("app management schemas accept authoritative snapshots, jobs, and events", 
   assert.deepEqual(AppManagementEventSchema.parse({ type: "app-management", streamId: "appstream_1", sequence: 1, observedAt: now, job }), {
     type: "app-management", streamId: "appstream_1", sequence: 1, observedAt: now, job,
   });
+});
+
+test("v0.0.81 missing version capability keeps legacy requests and projections usable", () => {
+  assert.equal(supportsControlledInstanceAppVersionSelection({ features: {} }), false);
+  assert.equal(supportsControlledInstanceAppVersionSelection({ features: { appVersionSelection: true } }), true);
+  assert.equal(supportsControlledInstanceAppVersionSelection({ features: { appVersionSelection: "true" } }), false);
+  assert.deepEqual(AppManagementOperationRequestSchema.parse({}), {});
+  for (const targetVersion of ["latest", "1.2.3", "0.2.1-rc.3"]) {
+    assert.deepEqual(AppManagementOperationRequestSchema.parse({ targetVersion, future: true }), { targetVersion });
+  }
+  for (const targetVersion of ["", "*", "^1.2.3", "1.2", "file:cli", "1.2.3 --force", null]) {
+    assert.equal(AppManagementOperationRequestSchema.safeParse({ targetVersion }).success, false);
+  }
 });
 
 test("app management operation input strips arbitrary install content", () => {

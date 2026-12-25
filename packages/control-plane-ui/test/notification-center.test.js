@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { useNotificationCenter } from "../src/apps/control-plane/notifications/useNotificationCenter.ts";
-import { NotificationChangedEvent } from "@task-handoff/protocol/node-notifications";
+import { NotificationChangedEvent, NotificationExpiredEvent } from "@task-handoff/protocol/node-notifications";
 import { NotificationReadChangedEvent } from "@task-handoff/protocol/notification-center";
 import { COMPACT_EVENT_ENVELOPE_VERSION, normalizeEventEnvelope } from "@task-handoff/protocol/events";
 import { ControlPlaneEventBus } from "../../control-plane/src/control-plane/events/bus.ts";
@@ -16,6 +16,77 @@ function hint(revision) {
   return { type: NotificationChangedEvent, scope, payload: { revision, notificationId: `ntf${revision}` } };
 }
 const flush = () => new Promise((resolve) => setImmediate(resolve));
+
+test("expiry clears cached notifications at the same revision without presenting a new alert", async () => {
+  const center = useNotificationCenter({ notifications: async ({ instanceId }) => {
+    if (!instanceId) return page(2, [2, 1]);
+    return { shards: [{ ...page(2, [], false, 2).shards[0], expiredThrough: 2 }], unavailable: [] };
+  } });
+  await center.recover();
+  center.applyEvent({ type: NotificationExpiredEvent, scope, payload: { expiredThrough: 2 } });
+  await flush();
+  assert.deepEqual(center.items.value, []);
+  assert.equal(center.unread.value, 0);
+  assert.deepEqual(center.banners.value, []);
+});
+
+test("a remote read-all fills the last unread gap even when its boundary was already read", async () => {
+  const snapshot = page(2, [2, 1], false, 1);
+  for (const item of snapshot.shards[0].items) item.read = item.revision === 2;
+  const center = useNotificationCenter({ notifications: async () => snapshot });
+  await center.recover();
+  center.applyEvent({ type: NotificationReadChangedEvent, scope, payload: { notificationId: "ntf2", readRevision: 2, throughRevision: 2 } });
+  await flush();
+  assert.ok(center.items.value.every((item) => item.read));
+  assert.equal(center.unread.value, 0);
+});
+
+test("only confirmed live unread items reach the desktop and a bridge failure falls back to one banner", async () => {
+  const presented = [];
+  const center = useNotificationCenter({ notifications: async ({ instanceId, after }) => {
+    if (!instanceId) return page(1, [1]);
+    if (after === undefined) return page(5, [5, 4, 3, 2, 1], false, 2);
+    return page(5, [2, 3, 4, 5], false, 2);
+  } }, async (item) => {
+    presented.push(item);
+    if (item.revision === 5) throw new Error("IPC failed");
+    return true;
+  });
+  await center.recover();
+  center.applyEvent(hint(2));
+  center.applyEvent({ ...hint(3), replay: true });
+  center.applyEvent(hint(4));
+  center.applyEvent(hint(4));
+  center.applyEvent(hint(5));
+  await flush();
+  assert.deepEqual(presented.map((item) => item.id), ["ntf4", "ntf5"]);
+  assert.deepEqual(center.banners.value.map((item) => item.id), ["ntf5"]);
+  assert.equal(center.failed.value, false);
+  assert.deepEqual(center.resolve({ ...scope, id: "ntf4", revision: 4 }), presented[0]);
+  assert.equal(center.resolve({ ...presented[0], nodeId: "another" }), undefined);
+  center.reset();
+  assert.equal(center.resolve(presented[0]), undefined);
+});
+
+test("an expanded background inbox can notify, but a late IPC response cannot restore stale banners", async () => {
+  const pending = Promise.withResolvers();
+  const revisions = [];
+  const center = useNotificationCenter({ notifications: async ({ after }) => after === undefined ? page(1, [1]) : page(3, [2, 3]) },
+    async ({ revision }) => { revisions.push(revision); return revision === 2 ? false : pending.promise; });
+  await center.recover();
+  center.setExpanded(true);
+  center.applyEvent(hint(2));
+  await flush();
+  assert.deepEqual(center.banners.value, []);
+  center.setExpanded(false);
+  center.applyEvent(hint(3));
+  await flush();
+  center.reset();
+  pending.resolve(false);
+  await flush();
+  assert.deepEqual(revisions, [2, 3]);
+  assert.deepEqual(center.banners.value, []);
+});
 
 test("mark all uses the click-time boundary, includes unloaded history and leaves new arrivals unread", async () => {
   const pending = Promise.withResolvers();

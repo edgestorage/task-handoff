@@ -19,14 +19,23 @@ private struct ActivitySections {
     id = context.activityID
     let state = context.state
     var props = (try? JSONSerialization.jsonObject(with: Data(state.props.utf8)) as? [String: Any]) ?? [:]
-    if props["preview"] != nil, let preview = try? ActivityPreview.open(props) {
+    if props["generation"] != nil {
+      props["detail"] = ""
+      props["message"] = ""
+    }
+    if props["generation"] != nil || props["preview"] != nil, let preview = ActivityPreview.resolve(props, source: .widget) {
       if !preview.title.isEmpty { props["title"] = preview.title }
       if !preview.message.isEmpty { props["message"] = preview.message }
     }
     props.removeValue(forKey: "preview")
     props.removeValue(forKey: "previewProof")
     let layout = WidgetsStorage.getString(forKey: "__expo_widgets_live_activity_\(state.name)_layout") ?? ""
-    nodes = evaluateLayout(layout: layout, props: props, environment: [:])
+    var environment: [String: Any] = [:]
+    if #available(iOSApplicationExtension 16.2, *), context.isStale {
+      environment["isStale"] = true
+      props["statusLabel"] = Locale.current.language.languageCode?.identifier == "zh" ? "上次状态" : "Last known status"
+    }
+    nodes = evaluateLayout(layout: layout, props: props, environment: environment)
   }
 
   @ViewBuilder func view(_ name: String) -> some View {

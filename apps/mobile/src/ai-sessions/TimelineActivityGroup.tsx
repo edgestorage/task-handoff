@@ -118,9 +118,9 @@ function TimelineActivity({ activity }: { activity: AiSessionTimelineActivity })
       : <View style={styles.activityHeader}>{content}</View>}
     <AnimatedDisclosure expanded={expanded} spacing={mobileWebMetric(7)}><View style={[styles.details, { borderTopColor: colors.border }]}>
       {activity.activityKind === 'commandExecution'
-        ? <TimelineCommandResult command={activity.input} exitCode={activity.exitCode} output={activity.output} />
+        ? <TimelineCommandResult command={activity.input} exitCode={activity.exitCode} output={activity.output} outputTruncated={activity.outputTruncated} />
         : isFileChange ? <TimelineFileChanges activity={activity} />
-          : <TimelineTextResult title={title} input={input} output={activity.output} exitCode={activity.exitCode} />}
+          : <TimelineTextResult title={title} input={input} output={activity.output} outputTruncated={activity.outputTruncated} exitCode={activity.exitCode} />}
     </View></AnimatedDisclosure>
   </View>;
 }
@@ -146,14 +146,14 @@ function TimelineImagePreview({ client, instanceId, sessionId, turnId, activityI
   return <ImagePreview name={name} onClose={onClose} onRetryLoad={failed ? retry : undefined} uri={uri} />;
 }
 
-function TimelineCommandResult({ command, exitCode, output }: { command?: string; exitCode?: number; output?: string }) {
+function TimelineCommandResult({ command, exitCode, output, outputTruncated }: { command?: string; exitCode?: number; output?: string; outputTruncated?: boolean }) {
   const { colors } = useMobileTheme();
   const { t } = useI18n();
   const commandLine = command ? `$ ${command}` : '';
   const outputText = output || '';
   const content = [commandLine, outputText].filter(Boolean).join('\n');
   return <TimelineResultCard>
-    <TimelineResultHeader title={t('sessions.timelineCommandShell')} exitCode={exitCode === 0 ? undefined : exitCode} content={content} copyLabel={t('sessions.timelineCopyOutput')} />
+    <TimelineResultHeader title={t('sessions.timelineCommandShell')} outputTruncated={outputTruncated} exitCode={exitCode === 0 ? undefined : exitCode} content={content} copyLabel={t('sessions.timelineCopyOutput')} />
     {content
       ? <TimelineResultText content={content} testID="timeline-command-result">
         {commandLine ? <Text testID="timeline-command-input" style={{ color: colors.textMuted }}>{commandLine}</Text> : null}
@@ -168,13 +168,14 @@ function TimelineResultCard({ children }: { children: ReactNode }) {
   return <View style={[styles.resultCard, { backgroundColor: colors.surface, borderColor: colors.border }]}>{children}</View>;
 }
 
-function TimelineResultHeader({ title, exitCode, content, copyLabel, touchSized }: {
-  title: string; exitCode?: number; content: string; copyLabel: string; touchSized?: boolean;
+function TimelineResultHeader({ title, outputTruncated, exitCode, content, copyLabel, touchSized }: {
+  title: string; outputTruncated?: boolean; exitCode?: number; content: string; copyLabel: string; touchSized?: boolean;
 }) {
   const { colors } = useMobileTheme();
   const { t } = useI18n();
   return <View style={[styles.resultHeader, { borderBottomColor: colors.border }]}>
     <Text numberOfLines={2} style={[styles.resultHeaderText, styles.resultTitle, { color: colors.textMuted }]}>{title}</Text>
+    {outputTruncated ? <Text style={[styles.resultHeaderText, { color: colors.noticeText }]}>{t('sessions.timelineOutputTruncated')}</Text> : null}
     {exitCode !== undefined ? <Text style={[styles.resultHeaderText, { color: exitCode === 0 ? colors.textMuted : colors.error }]}>{t('sessions.timelineExitCode', { code: exitCode })}</Text> : null}
     {content ? <TimelineCopyButton content={content} label={copyLabel} touchSized={touchSized} /> : null}
   </View>;
@@ -197,10 +198,11 @@ function TimelineFileChanges({ activity }: { activity: AiSessionTimelineActivity
   const changes = useMemo(() => aiSessionFileChanges(activity), [activity]);
   const { t } = useI18n();
   if (!changes.length && (activity.input || activity.output || activity.exitCode !== undefined)) {
-    return <TimelineTextResult title={activityLabel(activity, t)} input={activity.input} output={activity.output} exitCode={activity.exitCode} />;
+    return <TimelineTextResult title={activityLabel(activity, t)} input={activity.input} output={activity.output} outputTruncated={activity.outputTruncated} exitCode={activity.exitCode} />;
   }
   const files: AiSessionFileChange[] = changes.length ? changes : (activity.paths ?? []).map((path) => ({ path, diff: '' }));
   return <TimelineResultCard>
+    {activity.outputTruncated ? <TimelineResultHeader title={activityLabel(activity, t)} outputTruncated content="" copyLabel="" /> : null}
     {files.map((change, index) => <TimelineFileChange
       change={change}
       disclosureKey={`timeline-file-change:${activity.turnId}:${activity.id}:${change.path}:${change.movePath ?? ''}`}
@@ -264,14 +266,14 @@ function TimelineCopyButton({ content, label, touchSized }: { content: string; l
   </Pressable>;
 }
 
-function TimelineTextResult({ title, input, output, exitCode }: { title: string; input?: string; output?: string; exitCode?: number }) {
+function TimelineTextResult({ title, input, output, outputTruncated, exitCode }: { title: string; input?: string; output?: string; outputTruncated?: boolean; exitCode?: number }) {
   const { colors } = useMobileTheme();
   const { t } = useI18n();
   const content = [input, output].filter(Boolean).join('\n\n');
   const inputLabel = t('sessions.timelineInput');
   const outputLabel = t('sessions.timelineOutput');
   return <TimelineResultCard>
-    <TimelineResultHeader title={title} exitCode={exitCode} content={content} copyLabel={t('sessions.timelineCopyDetails')} touchSized />
+    <TimelineResultHeader title={title} outputTruncated={outputTruncated} exitCode={exitCode} content={content} copyLabel={t('sessions.timelineCopyDetails')} touchSized />
     {input && output ? <TimelineResultText content={`${inputLabel}\n${input}\n\n${outputLabel}\n${output}`} testID="timeline-text-result">
       <Text style={{ color: colors.textMuted }}>{inputLabel}</Text>{'\n'}<Text>{input}</Text>{'\n\n'}
       <Text style={{ color: colors.textMuted }}>{outputLabel}</Text>{'\n'}<Text>{output}</Text>
@@ -338,7 +340,7 @@ const styles = StyleSheet.create({
   activityStatus: { fontSize: mobileWebType.body, lineHeight: mobileWebType.bodyLine, marginLeft: 'auto' },
   details: { borderTopWidth: StyleSheet.hairlineWidth, gap: mobileWebMetric(8), paddingTop: mobileWebMetric(7) },
   resultCard: { borderRadius: 8, borderWidth: StyleSheet.hairlineWidth, minWidth: 0, overflow: 'hidden' },
-  resultHeader: { alignItems: 'center', borderBottomWidth: StyleSheet.hairlineWidth, flexDirection: 'row', gap: mobileWebMetric(6), minHeight: mobileWebMetric(30), paddingLeft: mobileWebMetric(10), paddingRight: mobileWebMetric(6) },
+  resultHeader: { alignItems: 'center', borderBottomWidth: StyleSheet.hairlineWidth, flexDirection: 'row', flexWrap: 'wrap', gap: mobileWebMetric(6), minHeight: mobileWebMetric(30), paddingLeft: mobileWebMetric(10), paddingRight: mobileWebMetric(6) },
   resultHeaderText: { fontSize: mobileWebType.small, lineHeight: mobileWebType.smallLine },
   resultTitle: { flexShrink: 1, minWidth: 0 },
   resultCopy: { alignItems: 'center', borderRadius: mobileWebMetric(4), height: mobileWebMetric(24), justifyContent: 'center', marginLeft: 'auto', width: mobileWebMetric(24) },

@@ -8,6 +8,7 @@ const panel = fs.readFileSync(new URL("../src/apps/control-plane/instance-detail
 const result = fs.readFileSync(new URL("../src/components/ai-session/AiSessionResult.vue", import.meta.url), "utf8");
 const conversation = fs.readFileSync(new URL("../src/components/ai-session/AiSessionConversationContent.vue", import.meta.url), "utf8");
 const message = fs.readFileSync(new URL("../src/components/ai-session/AiSessionStreamingMarkdown.vue", import.meta.url), "utf8");
+const playback = fs.readFileSync(new URL("../src/components/ai-session/useMarkdownPlayback.ts", import.meta.url), "utf8");
 const timeline = fs.readFileSync(new URL("../src/components/ai-session/AiSessionTimelineView.vue", import.meta.url), "utf8");
 const animatedText = fs.readFileSync(new URL("../src/components/ai-session/AiSessionAnimatedTextNode.vue", import.meta.url), "utf8");
 const codeBlock = fs.readFileSync(new URL("../src/components/ai-session/AiSessionCodeBlock.vue", import.meta.url), "utf8");
@@ -74,13 +75,12 @@ test("detail exposes an intent-aware shadcn return-to-latest control", () => {
 });
 
 test("streaming Markdown uses markstream pacing with independent character reveal", () => {
-  assert.match(message, /useSmoothMarkdownStream/);
-  assert.match(message, /const pacing = useSmoothMarkdownStream\(\{/);
-  assert.match(message, /minCharsPerSecond: 30/);
-  assert.match(message, /maxCharsPerSecond: 240/);
-  assert.match(message, /maxCommitFps: 30/);
-  assert.match(message, /maxCharsPerCommit: 12/);
-  assert.match(message, /pacing\.enqueue\(content\.slice\(previousReceivedContent\.length\)\)/);
+  assert.match(message, /useMarkdownPlayback\(sourceKey, receivedContent, sourceStreaming\)/);
+  assert.match(playback, /const pacing = useSmoothMarkdownStream\(\{/);
+  assert.match(playback, /minCharsPerSecond: 30/);
+  assert.match(playback, /maxCharsPerSecond: 240/);
+  assert.match(playback, /maxCommitFps: 30/);
+  assert.match(playback, /maxCharsPerCommit: 12/);
   assert.match(message, /:smooth-streaming="false"/);
   assert.match(message, /:typewriter="false"/);
   assert.match(message, /:final="isFinal"/);

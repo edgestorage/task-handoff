@@ -3,11 +3,13 @@ import type {
   ThctlInstanceConnectionToolOutput,
 } from "@task-handoff/protocol/thctl-instance-agent-tools";
 import type { ThctlInstanceConnectionService } from "./thctl-instance-connection-service.ts";
+import type { InternalSessionTriggers } from "../triggers/internal-session-triggers.ts";
 
-const DEFAULT_CONNECTION_WAIT_MS = 15_000;
+const DEFAULT_CONNECTION_WAIT_MS = 60_000;
 
 type Options = {
   connections: ThctlInstanceConnectionService;
+  triggers?: InternalSessionTriggers;
   now?: () => number;
   connectionWaitMs?: number;
 };
@@ -22,9 +24,11 @@ export class ThctlInstanceAgentTools {
   private readonly connections: ThctlInstanceConnectionService;
   private readonly now: () => number;
   private readonly connectionWaitMs: number;
+  private readonly triggers?: InternalSessionTriggers;
 
   constructor(options: Options) {
     this.connections = options.connections;
+    this.triggers = options.triggers;
     this.now = options.now || Date.now;
     this.connectionWaitMs = options.connectionWaitMs ?? DEFAULT_CONNECTION_WAIT_MS;
   }
@@ -34,6 +38,28 @@ export class ThctlInstanceAgentTools {
     input: ThctlInstanceConnectionToolInput = {},
     signal?: AbortSignal,
   ): Promise<ThctlInstanceConnectionToolOutput> {
+    const continuation = this.triggers?.begin(requesterSessionId);
+    let armed = false;
+    try {
+      const waiting = this.connections.authorizedConnections().length === 0;
+      const output = await this.request(requesterSessionId, input, signal);
+      const requestRef = output.requestRef;
+      if (continuation && waiting && !signal?.aborted && requestRef && (output.status === "pending"
+        || (output.status === "granted" && !output.connections.some((entry) => entry.state === "connected")))) {
+        armed = continuation.arm(
+          () => this.connections.continuationState(requestRef, requesterSessionId),
+          "THCTL",
+          "The approved thctl connection is ready. Continue the task that was waiting for this authorization. Do not replay completed operations.",
+        );
+        if (armed) output.message = "End this turn and tell the user you are waiting for the thctl connection. This session will resume automatically once approved and connected. Do not poll or request access again.";
+      }
+      return output;
+    } finally {
+      if (!armed) continuation?.cancel();
+    }
+  }
+
+  private async request(requesterSessionId: string, input: ThctlInstanceConnectionToolInput, signal?: AbortSignal) {
     if (this.connections.authorizedConnections().length > 0) {
       return this.connectionOutput(requesterSessionId);
     }

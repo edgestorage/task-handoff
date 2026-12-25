@@ -46,8 +46,9 @@ function fixture(context: TestContext, legacy = false) {
   };
 }
 
-test("v0.0.79 upgrade, offline acceptance, durable replay and conflicting invocation", async (context) => {
+test("v0.0.79 and v0.0.81 upgrade, offline acceptance, durable replay and conflicting invocation", async (context) => {
   const { store, restart } = fixture(context, true);
+  assert.deepEqual(store.policy(), { enabled: true, sessionCompletion: false, revision: 1 });
   const first = store.accept(source, message);
   assert.equal(first.created, true);
   assert.equal(first.notification.revision, 1);
@@ -57,6 +58,22 @@ test("v0.0.79 upgrade, offline acceptance, durable replay and conflicting invoca
   assert.deepEqual(reopened.accept(source, message), { ...first, created: false });
   assert.throws(() => reopened.accept(source, { ...message, title: "Changed" }), { code: "NOTIFICATION_INVOCATION_CONFLICT" });
   assert.deepEqual(reopened.page(source).items, [first.notification]);
+});
+
+test("completion policy and per-turn dedup survive restart without consuming agent quota or accepting spoofed origins", async (context) => {
+  const { store, restart } = fixture(context);
+  const complete = (target: NodeNotificationStore, title: string) => target.acceptCompletion(source.instanceId, source.sessionId, "turn", title);
+  assert.equal(complete(store, "Before"), undefined);
+  store.updatePolicy({ enabled: true, sessionCompletion: true, expectedRevision: 1 });
+  const first = complete(store, "Original")!;
+  const reopened = await restart();
+  assert.equal(reopened.policy().sessionCompletion, true);
+  assert.deepEqual(complete(reopened, "Renamed"), { ...first, created: false });
+  const agent = reopened.accept({ ...source, invocationId: "\nsession-completion:turn" }, { ...message, sessionCompletion: true },
+    { windowMs: 500, perNode: 1, perSession: 1 });
+  assert.equal(agent.created, true);
+  assert.equal(agent.notification.sessionCompletion, undefined);
+  assert.equal(reopened.page(source).revision, 2);
 });
 
 test("per-instance paging and catch-up are revision ordered even for identical timestamps", (context) => {
@@ -72,6 +89,44 @@ test("per-instance paging and catch-up are revision ordered even for identical t
   assert.deepEqual(store.page({ ...source, after: 1 }).items.map((item) => item.revision), [2, 3]);
   assert.throws(() => store.page({ ...source, after: 1, before: 2 }));
   assert.deepEqual(store.page({ instanceId: "empty" }), { items: [], revision: 0, hasMore: false });
+});
+
+test("retention evicts only the oldest prefix per instance and never reuses expired revisions", async (context) => {
+  const { store, advance, restart } = fixture(context);
+  const events: [string, number][] = [];
+  const stop = store.watchExpiry((...event) => events.push(event));
+  store.accept({ ...source, instanceId: "other" }, message);
+  for (let index = 1; index <= 1001; index++) store.accept({ ...source, invocationId: `call${index}` }, message);
+  assert.deepEqual(events, [[source.instanceId, 1]]);
+  assert.equal(store.page({ ...source, after: 0 }).items[0].revision, 2);
+  assert.equal(store.page({ ...source, before: 2 }).items.length, 0);
+  assert.equal(store.page({ instanceId: "other" }).items.length, 1);
+  advance(72 * 3_600_000 - 1);
+  assert.equal(store.page(source).items.length, 50);
+  advance(1);
+  assert.deepEqual(store.page(source), { revision: 1001, expiredThrough: 1001, items: [], hasMore: false });
+  assert.ok(events.some(([instanceId, boundary]) => instanceId === source.instanceId && boundary === 1001));
+  stop();
+  const reopened = await restart();
+  assert.equal(reopened.accept(source, message).notification.revision, 1002);
+  advance(72 * 3_600_000);
+  assert.equal((await restart()).page(source).expiredThrough, 1002);
+});
+
+test("idle inbox schedules expiry at 72 hours without a page request or a new notification", (context) => {
+  const { store, advance } = fixture(context);
+  context.mock.timers.enable({ apis: ["setTimeout"] });
+  const events: unknown[] = [];
+  const stop = store.watchExpiry((...event) => events.push(event));
+  store.accept(source, message);
+  const beforeExpiry = 72 * 3_600_000 - 1;
+  advance(beforeExpiry);
+  context.mock.timers.tick(beforeExpiry);
+  assert.deepEqual(events, []);
+  advance(1);
+  context.mock.timers.tick(1);
+  assert.deepEqual(events, [[source.instanceId, 1]]);
+  stop();
 });
 
 test("offline node service publishes only a revision hint and charges quotas only for new calls", (context) => {

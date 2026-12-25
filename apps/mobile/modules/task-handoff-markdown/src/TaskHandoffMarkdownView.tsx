@@ -32,6 +32,7 @@ export type TaskHandoffMarkdownViewProps = ViewProps & {
   compact?: boolean;
   labels: TaskHandoffMarkdownLabels;
   markdown: string;
+  playbackActive?: boolean;
   streamKey?: string;
   streaming?: boolean;
   theme: TaskHandoffMarkdownTheme;

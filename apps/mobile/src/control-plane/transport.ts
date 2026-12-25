@@ -127,6 +127,7 @@ export interface MobileControlPlaneTransport extends ControlPlaneClientTransport
   requestBinary(path: string, init?: RequestInit): Promise<{ body: Uint8Array; filename?: string; contentType?: string }>;
   /** Recreates the transport connection for a new runtime epoch. */
   revalidate?(signal?: AbortSignal): Promise<void>;
+  subscribeReady?(listener: () => void): () => void;
   /** Drops live transport state while the app is not allowed to stay connected. */
   suspend?(): void;
   /** Marks the next relay handshake as an explicit retry after a terminal trust result. */

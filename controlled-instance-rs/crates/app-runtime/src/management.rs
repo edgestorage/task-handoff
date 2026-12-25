@@ -14,8 +14,8 @@ use controlled_instance_protocol::{
     mint_entity_id, AppManagementCommand, AppManagementError, AppManagementEvent, AppManagementJob,
     AppManagementJobState, AppManagementOperation, AppManagementOperationRequest,
     AppManagementSnapshot, FinalComputerCapabilities, ManagedAppActionReason,
-    ManagedAppActionReasonCode, ManagedAppManagementSource, ManagedAppProjection,
-    ManagedAppUpdateCheck, ManagedAppUpdateState,
+    ManagedAppActionReasonCode, ManagedAppManagementSource, ManagedAppUpdateCheck,
+    ManagedAppUpdateState,
 };
 use futures_util::future::join_all;
 use serde::{Deserialize, Serialize};
@@ -28,9 +28,12 @@ use crate::{
     detect_managed_app_recipe_target,
     install_environment::{AppInstallEnvironmentManager, AppInstallExecutionPolicy},
     managed::detect_managed_app_with_managed_root_for_target_and_env,
-    managed_app_projection, resolve_registry_native_package, select_install_recipe,
-    AppRecipeExecutionContext, AppRecipeExecutionError, AppRecipeExecutor, AppRecipeRunner,
-    AppUpdateCheckResult, AppUpdateChecker, InstallRecipe, ManagedAppDefinition,
+    managed_app_projection,
+    registry_native_package::{
+        allowed_version, installed_selection, resolve_app_recipe, version_minimum,
+    },
+    select_install_recipe, AppRecipeExecutionContext, AppRecipeExecutionError, AppRecipeExecutor,
+    AppRecipeRunner, AppUpdateCheckResult, AppUpdateChecker, InstallRecipe, ManagedAppDefinition,
     ManagedAppDetectionResult, ManagedAppOwnershipContext,
 };
 
@@ -40,8 +43,9 @@ const ACTIVE_STATES: [AppManagementJobState; 2] = [
 ];
 const JOB_LOG_LIMIT: usize = 32_768;
 const JOB_PROGRESS_PERSIST_INTERVAL: Duration = Duration::from_millis(250);
-const JOB_FIELDS: [&str; 16] = [
+const JOB_FIELDS: [&str; 17] = [
     "id",
+    "targetVersion",
     "requestId",
     "installSourceRevision",
     "appId",
@@ -503,6 +507,10 @@ impl AppManagementManager {
             managed_app_projection(&definition, &detection, &capabilities, Some(source));
         if selected.recipe.is_none()
             || projection.can_update != Some(true)
+            || selected.recipe.as_ref().is_some_and(|recipe| {
+                installed_selection(&self.install_base_dir, app_id, recipe)
+                    .is_some_and(|(_, pinned)| pinned)
+            })
             || state
                 .jobs
                 .values()
@@ -597,8 +605,10 @@ impl AppManagementManager {
         let selected_recipe = &target.recipe;
         let capabilities = &target.capabilities;
         let registry = target.registry.as_deref();
-        let outcome = if matches!(selected_recipe, InstallRecipe::RegistryNativePackage { .. }) {
-            match resolve_registry_native_package(selected_recipe, capabilities, registry).await {
+        let outcome =
+            match resolve_app_recipe(app_id, selected_recipe, capabilities, registry, "latest")
+                .await
+            {
                 Ok(recipe) => {
                     self.update_checker
                         .check_with_install_root(
@@ -612,16 +622,7 @@ impl AppManagementManager {
                     controlled_instance_protocol::ManagedAppUpdateStatus::Unknown,
                 )
                 .reason(error.to_string()),
-            }
-        } else {
-            self.update_checker
-                .check_with_install_root(
-                    selected_recipe,
-                    capabilities,
-                    Some((app_id, &self.install_base_dir)),
-                )
-                .await
-        };
+            };
         if !self
             .update_target(app_id)
             .is_ok_and(|current| current == *target)
@@ -757,7 +758,10 @@ impl AppManagementManager {
                 .values()
                 .find(|job| job.request_id.as_deref() == Some(request_id))
             {
-                if prior.app_id == app_id && prior.operation == operation {
+                if prior.app_id == app_id
+                    && prior.operation == operation
+                    && prior.target_version == input.target_version
+                {
                     return Ok(prior.clone());
                 }
                 return Err(AppManagementRequestError::new(
@@ -777,7 +781,7 @@ impl AppManagementManager {
             .values()
             .find(|job| job.app_id == app_id && ACTIVE_STATES.contains(&job.state))
         {
-            if active.operation == operation {
+            if active.operation == operation && active.target_version == input.target_version {
                 return Ok(active.clone());
             }
             return Err(AppManagementRequestError::new(
@@ -861,6 +865,31 @@ impl AppManagementManager {
             )
             .details(json!({ "reason": reason })));
         }
+        let recipe = operation_recipe.expect("checked recipe");
+        let minimum = version_minimum(app_id, &recipe);
+        if let Some(target) = input.target_version.as_deref() {
+            if operation == AppManagementOperation::Uninstall
+                || minimum.is_none_or(|floor| target != "latest" && !allowed_version(target, floor))
+            {
+                return Err(AppManagementRequestError::new(
+                    "app_version_invalid",
+                    minimum.map_or_else(
+                        || "Version selection is unavailable.".to_owned(),
+                        |floor| format!("Expected latest or an exact version >= {floor}."),
+                    ),
+                    400,
+                ));
+            }
+        } else if operation == AppManagementOperation::Update
+            && installed_selection(&self.install_base_dir, app_id, &recipe)
+                .is_some_and(|(_, pinned)| pinned)
+        {
+            return Err(AppManagementRequestError::new(
+                "app_version_pinned",
+                "An explicit version selection is required for this app.",
+                409,
+            ));
+        }
         let timestamp = now();
         let install_policy = self
             .install_environment
@@ -868,6 +897,7 @@ impl AppManagementManager {
             .map(AppInstallEnvironmentManager::create_execution_policy);
         let job = AppManagementJob {
             id: mint_entity_id("appjob"),
+            target_version: input.target_version,
             request_id,
             install_source_revision: install_policy.as_ref().map(|policy| policy.revision),
             app_id: app_id.to_string(),
@@ -902,7 +932,6 @@ impl AppManagementManager {
         drop(state);
         let manager = self.clone();
         let job_id = job.id.clone();
-        let recipe = operation_recipe.expect("checked recipe");
         let operation = job.operation;
         tokio::spawn(async move {
             manager
@@ -988,7 +1017,13 @@ impl AppManagementManager {
         }) {
             self.emit(Some(&job), true);
         }
+        let target_version = self
+            .get_job(&job_id)
+            .expect("running job")
+            .target_version
+            .unwrap_or_else(|| "latest".to_owned());
         let context = AppRecipeExecutionContext {
+            pinned: target_version != "latest",
             app_id: definition.launcher.id.clone(),
             capabilities: self.lock().capabilities.clone(),
             on_phase: Some({
@@ -1061,21 +1096,21 @@ impl AppManagementManager {
                 "The app has running sessions and cannot be changed.",
                 true,
             ))
-        } else if operation != AppManagementOperation::Uninstall
-            && matches!(recipe, InstallRecipe::RegistryNativePackage { .. })
-        {
+        } else if operation != AppManagementOperation::Uninstall {
             let registry = install_policy
                 .as_ref()
                 .and_then(|policy| policy.effective.npm_registry.as_deref());
-            resolve_registry_native_package(&recipe, &context.capabilities, registry)
-                .await
-                .map_err(|error| {
-                    AppRecipeExecutionError::new(
-                        "npm_registry_unavailable",
-                        error.to_string(),
-                        true,
-                    )
-                })
+            resolve_app_recipe(
+                &definition.launcher.id,
+                &recipe,
+                &context.capabilities,
+                registry,
+                &target_version,
+            )
+            .await
+            .map_err(|error| {
+                AppRecipeExecutionError::new("npm_registry_unavailable", error.to_string(), true)
+            })
         } else {
             Ok(recipe)
         };
@@ -1378,16 +1413,28 @@ fn snapshot_locked(
             let selected = select_install_recipe(definition, &state.capabilities);
             let cached = state.ownership.get(&definition.launcher.id);
             let source = management_source(&detection, &selected.recipe, cached, &fingerprint);
-            let projection =
+            let mut projection =
                 managed_app_projection(definition, &detection, &state.capabilities, Some(source));
-            let mut projection = if let Some(check) = state.update_checks.get(&projection.id) {
-                ManagedAppProjection {
-                    update_check: Some(check.clone()),
-                    ..projection
+            if let Some(recipe) = selected.recipe.as_ref().filter(|recipe| {
+                (projection.can_install || projection.can_update == Some(true))
+                    && version_minimum(&projection.id, recipe).is_some()
+            }) {
+                projection.target_version = Some("latest".to_owned());
+                if projection.can_update == Some(true) {
+                    if let Some((version, pinned)) =
+                        installed_selection(install_base_dir, &projection.id, recipe)
+                    {
+                        projection.version = Some(version.clone());
+                        if pinned {
+                            projection.target_version = Some(version);
+                            projection.can_update = Some(false);
+                        }
+                    }
                 }
-            } else {
-                projection
-            };
+            }
+            if projection.can_update == Some(true) {
+                projection.update_check = state.update_checks.get(&projection.id).cloned();
+            }
             if let Some(active) = active_by_app.get(projection.id.as_str()) {
                 projection.can_install = false;
                 projection.can_uninstall = false;
@@ -1748,6 +1795,7 @@ mod tests {
         let job = AppManagementJob {
             id: "appjob_0000000000000".to_string(),
             request_id: None,
+            target_version: None,
             install_source_revision: None,
             app_id: "codex".to_string(),
             operation: AppManagementOperation::Install,
@@ -2032,7 +2080,7 @@ mod tests {
             .request(
                 "tool",
                 AppManagementOperation::Install,
-                AppManagementOperationRequest { request_id: None },
+                AppManagementOperationRequest::default(),
             )
             .await
             .expect("terminal lifecycle request");
@@ -2300,11 +2348,7 @@ mod tests {
         job_ids: &mut Vec<String>,
     ) -> Value {
         let queued = manager
-            .request(
-                "tool",
-                operation,
-                AppManagementOperationRequest { request_id: None },
-            )
+            .request("tool", operation, AppManagementOperationRequest::default())
             .await
             .expect("archive lifecycle request");
         let terminal = wait_for_terminal(manager, &queued.id).await;
@@ -2377,7 +2421,7 @@ mod tests {
             .request(
                 "tool",
                 AppManagementOperation::Install,
-                AppManagementOperationRequest { request_id: None },
+                AppManagementOperationRequest::default(),
             )
             .await
             .expect("first request");
@@ -2395,7 +2439,7 @@ mod tests {
             .request(
                 "tool",
                 AppManagementOperation::Install,
-                AppManagementOperationRequest { request_id: None },
+                AppManagementOperationRequest::default(),
             )
             .await
             .expect("retry request");
@@ -2604,7 +2648,7 @@ mod tests {
             .request(
                 "tool",
                 AppManagementOperation::Update,
-                AppManagementOperationRequest { request_id: None },
+                AppManagementOperationRequest::default(),
             )
             .await
             .expect("first update");
@@ -2625,7 +2669,7 @@ mod tests {
             .request(
                 "tool",
                 AppManagementOperation::Update,
-                AppManagementOperationRequest { request_id: None },
+                AppManagementOperationRequest::default(),
             )
             .await
             .expect("retry update");
@@ -2907,7 +2951,7 @@ mod tests {
             .request(
                 "tool",
                 AppManagementOperation::Uninstall,
-                AppManagementOperationRequest { request_id: None },
+                AppManagementOperationRequest::default(),
             )
             .await
             .unwrap();
@@ -2932,6 +2976,7 @@ mod tests {
         let mut job = AppManagementJob {
             id: "appjob_0000000000000".to_string(),
             request_id: None,
+            target_version: None,
             install_source_revision: None,
             app_id: "terminal-tty".to_string(),
             operation: AppManagementOperation::Install,
@@ -3088,6 +3133,67 @@ mod tests {
             Some(1)
         );
         assert_eq!(events.lock().expect("events").len(), 1);
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[tokio::test]
+    async fn version_selection_recovers_from_installed_manifest_and_blocks_implicit_updates() {
+        use std::os::unix::fs::PermissionsExt;
+        let temporary = tempfile::tempdir().unwrap();
+        let install = temporary.path().join("apps");
+        let root = install.join("node-package/gemini");
+        let launcher = root.join("node_modules/.bin/gemini");
+        std::fs::create_dir_all(launcher.parent().unwrap()).unwrap();
+        std::fs::write(&launcher, "#!/bin/sh\necho 0.65.0\n").unwrap();
+        std::fs::set_permissions(&launcher, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let manifest_path = root.join("managed-app.json");
+        let mut manifest = json!({"appId":"gemini", "packages":{"@google/gemini-cli":"0.65.0"}});
+        let manager =
+            AppManagementManager::new(temporary.path().join("state"), &install, Vec::new, |_| {});
+        manager.lock().capabilities.installers =
+            vec![controlled_instance_protocol::AppInstaller::Npm];
+        std::fs::write(&manifest_path, manifest.to_string()).unwrap();
+        let app = |snapshot: AppManagementSnapshot| {
+            snapshot
+                .apps
+                .into_iter()
+                .find(|item| item.id == "gemini")
+                .unwrap()
+        };
+        let legacy = app(manager.refresh_snapshot(false).await);
+        assert_eq!(
+            legacy.target_version.as_deref(),
+            Some("latest"),
+            "{legacy:?}, root={root:?}"
+        );
+        manifest["pinned"] = json!(true);
+        std::fs::write(&manifest_path, manifest.to_string()).unwrap();
+        let pinned = app(manager.snapshot());
+        assert_eq!(pinned.target_version.as_deref(), Some("0.65.0"));
+        assert_eq!(pinned.can_update, Some(false));
+        assert!(pinned.update_check.is_none());
+        assert_eq!(
+            manager.check_for_update("gemini").await.unwrap_err().code,
+            "app_operation_unavailable"
+        );
+        for (target_version, code) in [
+            (None, "app_version_pinned"),
+            (Some("0.64.9"), "app_version_invalid"),
+        ] {
+            let input = AppManagementOperationRequest {
+                request_id: None,
+                target_version: target_version.map(str::to_owned),
+            };
+            assert_eq!(
+                manager
+                    .request("gemini", AppManagementOperation::Update, input)
+                    .await
+                    .unwrap_err()
+                    .code,
+                code
+            );
+        }
+        assert!(manager.snapshot().active_jobs.is_empty());
     }
 
     #[cfg(any(target_os = "linux", target_os = "macos"))]

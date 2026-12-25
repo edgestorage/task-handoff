@@ -81,6 +81,17 @@ export const settings = {
     "bindingUnavailable": "此服务端没有返回结构化绑定码，请升级控制面后再使用 Kubernetes 接入。",
     "connectionCode": "一次性接入码"
 },
+  desktopStun: {
+    title: "STUN 服务器",
+    description: "启用的服务器会看到连接端的公网 IP 地址，不会转发桌面画面。",
+    example: "stun:stun.example.com:3478",
+    builtIns: "内置服务器",
+    custom: "自定义服务器",
+    remove: "删除 {url}",
+    invalid: "请输入有效的 STUN 地址，例如 stun:stun.example.com:3478。",
+    duplicate: "该地址已在服务器列表中。",
+    limit: "最多可添加 {limit} 个自定义服务器。",
+  },
   desktopTurn: {
     "navigation": "远程桌面",
     "title": "自定义 TURN",
@@ -97,10 +108,10 @@ export const settings = {
     "keepSecret": "已配置，留空保留",
     "secretHint": "凭证加密保存，仅向会话参与端下发。",
     "sharedSecretHint": "共享密钥仅保存在控制面板，连接时签发临时凭证。本机和 TURN 服务器需保持时间同步。",
-    "loadFailed": "无法加载 TURN 配置。若版本不支持，请更新控制面板。",
+    "loadFailed": "无法加载远程桌面配置。若版本不支持，请更新控制面板。",
     "invalid": "请检查 TURN 地址，并填写所需认证信息。",
     "saved": "已保存，新建连接和凭证续期将使用此配置。",
-    "saveFailed": "无法保存 TURN 配置。",
+    "saveFailed": "无法保存远程桌面配置。",
     "conflict": "配置已在其他位置更新，请取消编辑以加载最新配置后再保存。"
 },
 

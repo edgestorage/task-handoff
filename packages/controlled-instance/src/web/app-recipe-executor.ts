@@ -75,6 +75,7 @@ export type AppRecipeCommandHooks = {
 };
 
 export type AppRecipeExecutionContext = {
+  pinned?: boolean;
   appId: string;
   capabilities: FinalComputerCapabilities;
   onPhase?: (phase: string, progress?: AppManagementProgress) => void;
@@ -644,8 +645,9 @@ function pathInsideRoot(candidate: string, root: string) {
   return relative === "" || (!relative.startsWith("..") && !path.isAbsolute(relative));
 }
 
-function writeManagedNodePackageManifest(staging: string, appId: string, recipe: NodePackageInstallRecipe) {
+function writeManagedNodePackageManifest(staging: string, appId: string, recipe: NodePackageInstallRecipe, pinned?: boolean) {
   fs.writeFileSync(path.join(staging, "managed-app.json"), `${JSON.stringify({
+    ...(pinned ? { pinned } : {}),
     appId,
     packages: Object.fromEntries(recipe.packages.map((packageName) => [packageName, recipe.version])),
     source: "npm",
@@ -832,8 +834,9 @@ function verifyNativePackage(staging: string, recipe: NativePackageInstallRecipe
   return candidate;
 }
 
-function writeNativePackageManifest(staging: string, installRoot: string, appId: string, recipe: NativePackageInstallRecipe, files: string[]) {
+function writeNativePackageManifest(staging: string, installRoot: string, appId: string, recipe: NativePackageInstallRecipe, files: string[], pinned?: boolean) {
   const manifest: NativeAppManifest = {
+    ...(pinned ? { pinned } : {}),
     schemaVersion: 1,
     appId,
     version: recipe.version,
@@ -898,7 +901,7 @@ async function executeNativePackage(
     const verify = await options.commandRunner(verifyCommand, { onOutput: context.onOutput });
     if (verify.exitCode !== 0) throw new AppRecipeExecutionError("postcondition_failed", bounded(verify.stderr) || "The native package launcher failed its version check.");
     const files = [...new Set([...walkOwnedFiles(extracted), "managed-app.json"])];
-    writeNativePackageManifest(extracted, target, context.appId, recipe, files);
+    writeNativePackageManifest(extracted, target, context.appId, recipe, files, context.pinned);
     fs.rmSync(artifact, { force: true });
     replaceNativePackage(options.installBaseDir, context.appId, extracted);
     return { log: bounded(verify.stdout || verify.stderr) };
@@ -998,7 +1001,7 @@ export function createAppRecipeExecutor(options: AppRecipeExecutorOptions) {
               throw new AppRecipeExecutionError("package_manager_failed", bounded(result.stderr) || "The Node package manager failed.", true);
             }
             verifyManagedNodePackage(staging, recipe, context.appId);
-            writeManagedNodePackageManifest(staging, context.appId, recipe);
+            writeManagedNodePackageManifest(staging, context.appId, recipe, context.pinned);
             replaceManagedNodePackage(resolved.installBaseDir, context.appId, staging);
             return { log: bounded(result.stdout || result.stderr) };
           }

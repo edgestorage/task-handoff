@@ -242,6 +242,7 @@ export class ControlPlaneUpdateCenter {
     const active = new Map(snapshot.activeJobs.map((job) => [job.appId, job]));
     const recent = new Map([...snapshot.recentJobs].reverse().filter((job) => job.operation === "update").map((job) => [job.appId, job]));
     for (const app of snapshot.apps) {
+      if (app.targetVersion && app.targetVersion !== "latest") continue;
       const job = active.get(app.id) || recent.get(app.id);
       if (app.state === "not-installed" && !job) continue;
       if (app.managementSource !== "recipe" && !job) continue;

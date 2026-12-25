@@ -16,7 +16,7 @@ const STORY_REFRESH_DEBOUNCE_MS = 100;
 
 export function useStoryEvents(
   refresh: (signal: AbortSignal) => Promise<unknown>,
-  { storyId, nodeId, acceptsEvent }: { storyId?: string; nodeId?: string; acceptsEvent?: (event: MobileControlPlaneEvent) => boolean },
+  { storyId, nodeId, enabled = true, acceptsEvent }: { storyId?: string; nodeId?: string; enabled?: boolean; acceptsEvent?: (event: MobileControlPlaneEvent) => boolean },
 ) {
   const runtime = useOptionalMobileControlPlaneRuntime();
   const domainId = useId();
@@ -30,6 +30,7 @@ export function useStoryEvents(
   }, [acceptsEvent]);
 
   useEffect(() => {
+    if (!enabled) return;
     let stopped = false;
     const nodeRecovery = new StoryNodeRecovery();
     let refreshTimer: ReturnType<typeof setTimeout> | undefined;
@@ -86,6 +87,7 @@ export function useStoryEvents(
     }
     return runtime.coordinator.register({
       key: `stories:${domainId}`,
+      scope: 'page',
       topics: storyId && nodeId ? ['stories', 'node.state'] : ['stories'],
       start: () => {
         stopped = false;
@@ -98,7 +100,7 @@ export function useStoryEvents(
       },
       onConnectionError: () => undefined,
     });
-  }, [domainId, nodeId, runtime?.coordinator, storyId]);
+  }, [domainId, enabled, nodeId, runtime?.coordinator, storyId]);
 }
 
 function storyEventStoryId(event: MobileControlPlaneEvent) {

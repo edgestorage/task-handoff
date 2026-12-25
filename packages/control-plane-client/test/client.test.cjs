@@ -963,6 +963,18 @@ test("shared AI Session client inspects either a node folder or the instance run
   assert.deepEqual(JSON.parse(requests[2].init.body), { cwdFolderId: "folder/1", branch: "feature/direct" });
 });
 
+test("managed workspace mode takes precedence over the local-folder snapshot source", async () => {
+  const api = createControlPlaneClient({
+    async request(_path, schema) {
+      return schema.parse({ data: {
+        source: { type: "local-folder", path: "/workspace" },
+        workspace: { mode: "persistent-volume" },
+      } });
+    },
+  });
+  assert.deepEqual(await api.resources.instanceWorkspaceSource("managed"), { type: "managed" });
+});
+
 test("shared resource client reads the instance workspace source used for default project selection", async () => {
   const requests = [];
   const transport = {

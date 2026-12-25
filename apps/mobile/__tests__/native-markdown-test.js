@@ -1,4 +1,5 @@
 const fs = require('node:fs');
+const { execFileSync } = require('node:child_process');
 const path = require('node:path');
 
 const mobileRoot = path.resolve(__dirname, '..');
@@ -373,10 +374,28 @@ test('native Markdown coalesces render work and appends revealed ranges', () => 
   expect(swiftSource).not.toContain('contexts[..<index].last');
 });
 
-test('native Markdown preserves the character fade while reconciling streamed text', () => {
+test('native Markdown separates stable blocks without adding a temporary newline to the live tail', () => {
+  expect(swiftSource).toMatch(/renderChunk\(\s*block\.source,\s*configuration: configuration,\s*trimEnd: false,/);
+  expect(swiftSource).toMatch(/renderChunk\(\s*state\.tailSource,\s*configuration: configuration,\s*trimEnd: true,/);
+});
+
+test('native Markdown seeds restored views and stops playback off screen', () => {
+  expect(swiftSource).toContain('private var snapshotRequired = true');
+  expect(swiftSource).toContain('snapshotRequired || streamChanged || !playbackActive || window == nil');
+  expect(swiftSource).not.toContain('shortFirstChunk');
+  expect(swiftSource).toMatch(/if window == nil \{\s*suspendPlayback\(\)/);
+  expect(nativeModuleSource).toContain('view.setPlaybackActive(active)');
+  expect(markdownContentSource).toContain('playbackActive={playbackActive}');
+});
+
+test('native Markdown batches append and fade edits and keeps fades during reconciliation', () => {
   expect(swiftSource).toContain('private func visibleTailNeedsReconcile(with rendered: NSAttributedString)');
-  expect(swiftSource).toContain('let needsVisibleTailReconcile = visibleTailNeedsReconcile(with: rendered.attributed)');
+  expect(swiftSource).toContain('visibleTailNeedsReconcile(with: rendered.attributed)');
   expect(swiftSource).toContain('if needsVisibleTailReconcile {');
+  expect(swiftSource).toMatch(/textView\.textStorage\.beginEditing\(\)\s*edit\(\)\s*textView\.textStorage\.endEditing\(\)/);
+  const frame = swiftSource.slice(swiftSource.indexOf('@objc private func revealFrame()'), swiftSource.indexOf('private func reconcileVisibleTail()'));
+  expect(frame).toMatch(/editVisibleStorage \{[\s\S]*appendVisibleRange\(frame.range\)[\s\S]*updateFadeSpans\(at: now\)\s*\}/);
+  expect(frame).not.toContain('updateFadeSpans(at: .infinity)');
   const reconcile = swiftSource.slice(
     swiftSource.indexOf('private func reconcileVisibleTail()'),
     swiftSource.indexOf('private func replaceVisibleStorage()'),
@@ -384,6 +403,13 @@ test('native Markdown preserves the character fade while reconciling streamed te
   expect(reconcile).toContain('updateFadeSpans(at: CACurrentMediaTime())');
   expect(reconcile).not.toContain('fadeSpans.removeAll()');
 });
+
+const swiftTest = process.platform === 'darwin' ? test : test.skip;
+swiftTest('native reveal paces graphemes, catches up and drains recorded deltas', () => {
+  const checks = fs.readFileSync(path.join(__dirname, 'markdown-reveal.swift'), 'utf8');
+  const fixture = path.resolve(mobileRoot, '../../test/fixtures/ai-session/codex-markdown-stream.real.jsonl');
+  execFileSync('swift', ['-', fixture], { input: `${streamingSource}\n${checks}`, timeout: 30000 });
+}, 35000);
 
 test('native block quotes draw one continuous bar with SafeMarkdown indentation', () => {
   expect(swiftSource).not.toContain('▏');

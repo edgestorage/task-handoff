@@ -10,11 +10,13 @@ import { ActivityScopeSchema, notificationDeviceInput, type ActivityScope, type 
 import type { MobileControlPlaneProfile } from '../control-plane/profile';
 import { mobileCloudDiscovery } from '../cloud-discovery';
 import { defaultCloudFetch } from '../cloud-discovery/transport';
+import { diagnosticLog } from '../observability/diagnostic-logs';
 import { ExpoSecureValueStore } from '../platform/secure-storage';
 
 export type OpenedNotification = { senderPublicKey: string; grantRevision: string; instanceId: string; sessionId: string; id: string };
 type NativePush = {
-  activityRegistration?(): Promise<{ token: string; tokenKey: string; previewX?: string; previewY?: string } | null>;
+  setActivityDiagnostics?(enabled: boolean): void;
+  activityRegistration?(reuse: boolean): Promise<{ token: string; tokenKey: string; previewX?: string; previewY?: string } | null>;
   configureActivity?(grant: string | null): Promise<void>;
   configured: boolean;
   token(): Promise<string>;
@@ -176,6 +178,7 @@ export function removeSubscriptions(profile?: MobileControlPlaneProfile, disable
 }
 
 const activitySchema = z.object({ profile: z.string(), cloud: z.boolean(), origin: z.url(), grant: ActivityGrantSchema,
+  activated: z.literal(true).optional(),
   target: ActivityScopeSchema, language: z.enum(['zh', 'en']), tokenKey: z.string(), previewX: z.string().optional() });
 type ActivityEntry = z.infer<typeof activitySchema>;
 
@@ -219,15 +222,20 @@ export function syncActivitySubscription(api: ControlPlaneClient | undefined, pr
     if (!nativePush?.configured || !nativePush.activityRegistration || !nativePush.configureActivity || !current()) return;
     const old = await savedActivity();
     const same = old?.profile === profileKey(profile);
-    const registration = target && api ? await nativePush.activityRegistration() : undefined;
-    if (!current()) return;
-    if (old && same && registration && old.language === language && old.tokenKey === registration.tokenKey && old.previewX === registration.previewX
+    if (old?.activated && same && target && api && old.language === language
       && JSON.stringify(old.target) === JSON.stringify(ActivityScopeSchema.parse(target)) && Date.parse(old.grant.expiresAt) > Date.now() + 60_000) {
-      await nativePush.configureActivity(JSON.stringify({ ...old.grant, origin: old.origin }));
-      return old.grant.expiresAt;
+      const existing = await nativePush.activityRegistration(true);
+      if (!current()) return;
+      if (existing && old.tokenKey === existing.tokenKey && old.previewX === existing.previewX) {
+        await nativePush.configureActivity(JSON.stringify({ ...old.grant, origin: old.origin }));
+        return old.grant.expiresAt;
+      }
     }
+    if (!current()) return;
     if (old) await retireActivity(old, same ? api : undefined);
-    if (!registration || !api || !target || !current()) return;
+    if (!api || !target || !current()) return;
+    const registration = await nativePush.activityRegistration(false);
+    if (!registration || !current()) return;
     const key = await signer();
     const { token, tokenKey, previewX, previewY } = registration;
     const offer = await api.aiSessions.notificationDevice({ scope: 'control-plane', device: {
@@ -243,13 +251,17 @@ export function syncActivitySubscription(api: ControlPlaneClient | undefined, pr
     const { origin } = offer;
     const input = { ...grant, token, tokenKey, language };
     const entry = { profile: profileKey(profile), cloud: profile.access.kind !== 'direct', origin, grant, target, language, tokenKey, previewX };
+    const context = { revision: grant.grantRevision, scope: target.kind };
+    diagnosticLog.info('activity.subscription.prepared', context);
     await gateway(origin, 'activity/register', { ...input, signature: key.sign(activityRegistrationInput(input)) });
+    diagnosticLog.info('activity.subscription.registered', context);
     try {
       if (!current()) throw new Error('Activity selection changed');
       await nativePush.configureActivity(JSON.stringify({ ...grant, origin }));
-      await store.set('activity', JSON.stringify(entry));
       const result = await activityCommand(api, entry, 'activity-activate');
       if (result.status !== 'active' || !current()) throw new Error('Activity activation failed');
+      await store.set('activity', JSON.stringify({ ...entry, activated: true }));
+      diagnosticLog.info('activity.subscription.activated', context);
       return grant.expiresAt;
     } catch (error) {
       await retireActivity(entry, api);

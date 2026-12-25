@@ -1332,7 +1332,8 @@ import type { Item as ActionInboxItem } from "./action-inbox/ActionInbox.vue";
 import ActionInboxTrigger from "./action-inbox/ActionInboxTrigger.vue";
 import NotificationCenter from "./notifications/NotificationCenter.vue";
 import { useNotificationCenter, type CenterItem } from "./notifications/useNotificationCenter";
-import { nodeAgentCapabilitiesFromPublicNode, supportsNodeNotifications } from "@task-handoff/protocol/node-agent-capabilities";
+import { useDesktopNotifications, type DesktopNotificationBridge } from "./notifications/useDesktopNotifications";
+import { nodeAgentCapabilitiesFromPublicNode, supportsNodeNotifications, supportsSessionCompletionNotifications } from "@task-handoff/protocol/node-agent-capabilities";
 import { aiSessionApprovalItems, type AiSessionApprovalDecision } from "./action-inbox/aiSessionApprovals";
 import { mergeActionInboxItems } from "./action-inbox/items";
 import { applyStoryDecisionUpdate, isStoryDecisionResumePending, storyDecisionItemsOutsideSessionDisplay, type StoryDecisionList } from "./action-inbox/storyDecisionItems";
@@ -1438,6 +1439,7 @@ import { aiSessionMentionInstancesKey } from "../../components/ai-session/useAiS
 type ProjectFolderSelection = string | { path: string; ownerNodeId?: string };
 
 type DesktopBridge = {
+  notifications?: DesktopNotificationBridge;
   chooseProjectFolder?: () => Promise<ProjectFolderSelection | undefined>;
   openAppWindow?: (url: string) => Promise<{ ok: boolean }>;
   openControlPlaneWindow?: (url: string) => Promise<{ ok: boolean }>;
@@ -2811,7 +2813,6 @@ async function recoverThMiniAppDebugRequests() {
   await thMiniAppDebugRequests.recover();
 }
 
-const notificationCenter = useNotificationCenter(sharedControlPlaneClient.aiSessions);
 const notificationNodes = computed(() => (nodes.data.value ?? []).filter((node) =>
   supportsNodeNotifications(nodeAgentCapabilitiesFromPublicNode(node.capabilities))));
 const notificationAccess = computed(() => {
@@ -2820,9 +2821,28 @@ const notificationAccess = computed(() => {
   if (access.permissionIds.includes("nodes:read") && !notificationNodes.value.length) return "";
   return currentAccessEpoch(access);
 });
+const desktopNotifications = useDesktopNotifications(
+  desktopBridge?.notifications, notificationAccess, computed(() => currentAccess.data.value?.userId),
+  (completion) => t(completion ? "navigation.notifications.completed" : "navigation.notifications.systemSummary"),
+  (target) => {
+    const item = notificationCenter.resolve(target);
+    if (!item) {
+      notificationCenter.setExpanded(true);
+      return;
+    }
+    notificationCenter.dismiss(item);
+    void notificationCenter.read(item);
+    openNotification(item);
+  },
+);
+const notificationCenter = useNotificationCenter(sharedControlPlaneClient.aiSessions, desktopNotifications?.present);
 const notificationProps = computed(() => ({
   center: notificationCenter,
-  nodes: notificationNodes.value,
+  desktop: desktopNotifications,
+  nodes: notificationNodes.value.map((node) => ({
+    id: node.id, name: node.name,
+    supportsCompletion: supportsSessionCompletionNotifications(nodeAgentCapabilitiesFromPublicNode(node.capabilities)),
+  })),
   manage: notificationNodes.value.length > 0 && currentAccess.data.value?.permissionIds.includes("secrets:manage") === true,
   sources: boardInstancesWithAiSessions.value.map((instance) => ({
     id: instance.id, name: instanceDisplayName(instance),
@@ -4118,19 +4138,18 @@ function recoverInstanceAppManagement(instanceId: string) {
   return instanceAppManagement.recover(instanceId);
 }
 
-async function manageInstanceApp(instanceId: string, appId: string, operation: AppManagementOperation) {
+async function manageInstanceApp(instanceId: string, appId: string, operation: AppManagementOperation, targetVersion?: string) {
   const requestId = `appop_${Date.now().toString(36)}_${Math.random().toString(16).slice(2)}`;
   const response = operation === "install"
-    ? await installInstanceApp(instanceId, appId, requestId)
+    ? await installInstanceApp(instanceId, appId, requestId, targetVersion)
     : operation === "update"
-      ? await updateInstanceApp(instanceId, appId, requestId)
+      ? await updateInstanceApp(instanceId, appId, requestId, targetVersion)
       : await uninstallInstanceApp(instanceId, appId, requestId);
   instanceAppManagement.applyJob(instanceId, response.job);
 }
 
 async function runInstanceAppUpdateCheck(instanceId: string, appId: string) {
-  const response = await checkInstanceAppUpdate(instanceId, appId);
-  instanceAppManagement.applyUpdateCheck(instanceId, response.check);
+  await checkInstanceAppUpdate(instanceId, appId);
 }
 
 function openInstanceSettings(instanceId: string, section: "general" | "ai" | "browser" | "codex" | "models" | "subscriptions" | "git-credentials" | "remote-desktop" | "apps" | "th-mini-apps" = "general") {

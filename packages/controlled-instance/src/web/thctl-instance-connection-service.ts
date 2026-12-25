@@ -18,6 +18,7 @@ import {
 
 export const THCTL_INSTANCE_CONNECTION_REQUEST_TTL_MS = 5 * 60_000;
 const MAX_CONNECTIONS = 32;
+const CONTINUATION_AFTER_APPROVAL_MS = 60_000;
 
 export type ThctlConnectionChannelSocket = {
   send(data: string | Uint8Array): void;
@@ -41,6 +42,7 @@ export class ThctlInstanceConnectionError extends Error {
 
 type DecisionRecord = {
   decision: "approve" | "deny";
+  authorizationRevision?: number;
   decidedAt: string;
   revision: number;
 };
@@ -284,6 +286,24 @@ export class ThctlInstanceConnectionService {
         decision: decision.decision,
       })),
     };
+  }
+
+  continuationState(requestRef: string, sessionId: string) {
+    this.expire();
+    const record = this.requests.get(requestRef);
+    if (!record?.waiters.has(sessionId)) return;
+    if (record.state === "pending") return { ready: false, remainingMs: record.expiresAtMs - this.now() };
+    const [decision] = record.decisions.entries();
+    if (!decision) return;
+    const [caller, approval] = decision;
+    const remainingMs = Date.parse(approval.decidedAt) + CONTINUATION_AFTER_APPROVAL_MS - this.now();
+    if (approval.decision !== "approve" || remainingMs <= 0) return;
+    const authorization = this.authorizations.get(caller);
+    if (!authorization || authorization.authorizationRevision !== approval.authorizationRevision) return;
+    const available = [...this.authorizations.values()].filter((entry) => entry.connection.state === "connected"
+      && entry.socket && (entry.socket.readyState === undefined || entry.socket.readyState === 1));
+    const selected = this.defaultControlPlaneIdValue ?? (available.length === 1 ? available[0].controlPlaneId : undefined);
+    return { ready: selected === caller && available.includes(authorization), remainingMs };
   }
 
   latestRequestForSession(requesterSessionId: string): ThctlInstanceConnectionRequestOutcome | undefined {
@@ -601,6 +621,7 @@ export class ThctlInstanceConnectionService {
     record.view = { ...record.view, revision: record.view.revision + 1 };
     record.decisions.set(controlPlaneId, {
       decision,
+      authorizationRevision: this.authorizations.get(controlPlaneId)?.authorizationRevision,
       decidedAt: rfc3339(now),
       revision: record.view.revision,
     });

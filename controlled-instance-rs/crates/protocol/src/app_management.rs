@@ -305,6 +305,8 @@ pub struct ManagedAppUpdateCheck {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct ManagedAppProjection {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub target_version: Option<String>,
     pub id: String,
     pub name: String,
     pub kind: AppKind,
@@ -386,6 +388,8 @@ pub struct AppManagementError {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct AppManagementJob {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub target_version: Option<String>,
     pub id: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub request_id: Option<String>,
@@ -428,9 +432,11 @@ pub struct AppManagementSnapshot {
     pub observed_at: String,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
 pub struct AppManagementOperationRequest {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target_version: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub request_id: Option<String>,
 }
@@ -456,6 +462,7 @@ mod tests {
     #[test]
     fn app_management_wire_models_keep_the_node_discriminators() {
         let job = AppManagementJob {
+            target_version: None,
             id: "appjob_0000000000000".to_string(),
             request_id: None,
             install_source_revision: None,
@@ -479,6 +486,7 @@ mod tests {
         assert!(value.get("requestId").is_none());
 
         let projection = ManagedAppProjection {
+            target_version: None,
             id: "terminal-gui".to_string(),
             name: "GUI Terminal".to_string(),
             kind: AppKind::Gui,

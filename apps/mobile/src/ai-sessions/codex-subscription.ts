@@ -58,6 +58,7 @@ function createSubscription(coordinator: Coordinator, api: SubscriptionApi, key:
     publish({ loading: true });
   }
   const domain: MobileControlPlaneDomain = {
+    scope: 'page',
     key, topics: notifications ? [AgentSubscriptionEventTopic] : [],
     async start(signal) {
       const source = new AgentSubscriptionSharedStore(api, () => {

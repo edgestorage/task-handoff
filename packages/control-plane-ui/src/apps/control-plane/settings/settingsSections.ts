@@ -56,7 +56,7 @@ export function buildSettingsSections(t: (key: string) => string, access: Settin
       label: t("settings.directory.integrations"),
       items: [
         { id: "chat", label: t("settings.chat"), icon: MessagesSquare, keywords: t("settings.chatBridge.pageDescription") },
-        ...(access.manageSettings ? [{ id: "remote-desktop" as const, label: t("settings.desktopTurn.navigation"), icon: Monitor, keywords: "TURN WebRTC" }] : []),
+        ...(access.manageSettings ? [{ id: "remote-desktop" as const, label: t("settings.desktopTurn.navigation"), icon: Monitor, keywords: "STUN TURN WebRTC" }] : []),
       ],
     },
     ...(access.manageSettings && isFeatureEnabled("officialAccount") ? [{

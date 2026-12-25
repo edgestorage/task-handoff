@@ -5,9 +5,9 @@ import { JSDOM } from "jsdom";
 import ts from "typescript";
 import { compileScript, parse } from "vue/compiler-sfc";
 
-const dom = new JSDOM('<div id="app"></div><button id="outside">Outside</button>', { pretendToBeVisual: true });
+const dom = new JSDOM('<div id="app"></div><button id="outside">Outside</button>', { pretendToBeVisual: true, url: "https://desktop.example" });
 const { window } = dom;
-for (const key of ["window", "document", "Document", "DocumentFragment", "ShadowRoot", "Node", "NodeFilter", "Element",
+for (const key of ["window", "document", "Document", "DocumentFragment", "ShadowRoot", "Node", "NodeFilter", "Element", "Storage", "StorageEvent",
   "HTMLElement", "HTMLInputElement", "SVGElement", "MutationObserver", "CustomEvent", "Event", "FocusEvent", "MouseEvent", "KeyboardEvent"]) {
   globalThis[key] = window[key];
 }
@@ -18,6 +18,7 @@ after(() => window.close());
 const vue = await import("vue");
 const reka = await import("reka-ui");
 const { useNotificationCenter } = await import("../src/apps/control-plane/notifications/useNotificationCenter.ts");
+const { useDesktopNotifications } = await import("../src/apps/control-plane/notifications/useDesktopNotifications.ts");
 const modules = {
   vue, "reka-ui": reka, "@vueuse/core": await import("@vueuse/core"), "@lucide/vue": await import("@lucide/vue"),
   "vue-i18n": { useI18n: () => ({ t: (key) => key, locale: vue.ref("en-US") }) },
@@ -42,6 +43,59 @@ function compile(name) {
 modules["./NotificationPolicy.vue"] = compile("NotificationPolicy");
 modules["./NotificationRow.vue"] = compile("NotificationRow");
 const exports = compile("NotificationCenter");
+
+test("desktop preferences are personal, hide previews by default and reject clicks from a previous account", async (context) => {
+  const user = vue.ref("first");
+  const access = vue.computed(() => `${user.value}:1`);
+  const sent = [];
+  const opened = [];
+  let click;
+  let desktop;
+  const bridge = {
+    show: async (input) => { sent.push(input); return true; },
+    clear: context.mock.fn(),
+    onOpen(listener) { click = listener; return () => { click = undefined; }; },
+  };
+  const center = useNotificationCenter({});
+  const app = vue.createApp({ setup() {
+    desktop = useDesktopNotifications(bridge, access, user, () => "New notification", (target) => opened.push(target));
+    return () => vue.h(exports.default, { center, desktop, nodes: [], sources: [], manage: false });
+  } });
+  app.mount("#app");
+  context.after(() => app.unmount());
+  const item = { nodeId: "node", instanceId: "instance", id: "notification", revision: 2,
+    title: "Private title", message: "Private body", sessionId: "private-session" };
+  assert.equal(await desktop.present(item), true);
+  assert.equal(sent[0].body, "New notification");
+  assert.doesNotMatch(JSON.stringify(sent[0]), /private/i);
+  click(sent[0].target);
+  assert.equal(opened.length, 1);
+  const flush = () => new Promise((resolve) => setImmediate(resolve));
+  document.querySelector(".notification-trigger").click();
+  await flush();
+  document.querySelector(".notification-panel header button[aria-label='navigation.notifications.settings']").click();
+  await flush();
+  const [enabled, preview] = document.querySelectorAll('.preference [role="switch"]');
+  assert.equal(enabled.getAttribute("aria-checked"), "true");
+  assert.equal(preview.getAttribute("aria-checked"), "false");
+  preview.click();
+  await flush();
+  await desktop.present(item);
+  assert.equal(sent[1].title, item.title);
+  assert.equal(sent[1].body, item.message);
+  user.value = "second";
+  click(sent[1].target);
+  assert.equal(opened.length, 1);
+  assert.equal(desktop.preview.value, false);
+  user.value = "first";
+  assert.equal(desktop.preview.value, true);
+  enabled.click();
+  await flush();
+  assert.equal(preview.disabled, true);
+  assert.equal(await desktop.present(item), false);
+  assert.equal(sent.length, 2);
+  assert.ok(bridge.clear.mock.callCount() > 0);
+});
 
 test("only overflowing messages expand, without opening or reading the notification", async (context) => {
   const original = window.ResizeObserver;
@@ -75,6 +129,33 @@ test("only overflowing messages expand, without opening or reading the notificat
   assert.ok(message.classList.contains("collapsed"));
   assert.ok(document.querySelector(".unread-label"));
   assert.equal(opened.mock.callCount(), 0);
+});
+
+test("completion is independently switchable on upgraded nodes and absent on legacy nodes", async (context) => {
+  const api = modules["../../../api/sharedClient"].sharedControlPlaneClient.nodeAdmin;
+  const updates = [];
+  api.getNotificationPolicy = async (id) => ({ enabled: false, revision: 3, ...(id === "new" ? { sessionCompletion: false } : {}) });
+  api.updateNotificationPolicy = async (id, input) => {
+    updates.push([id, input]);
+    return { enabled: input.enabled, sessionCompletion: true, revision: input.expectedRevision + 1 };
+  };
+  const nodes = [{ id: "new", name: "Current", supportsCompletion: true }, { id: "old", name: "Old" }];
+  const app = vue.createApp({ render: () => vue.h("ul", nodes.map((node) => vue.h(modules["./NotificationPolicy.vue"].default, { node }))) });
+  app.mount("#app");
+  context.after(() => app.unmount());
+  const flush = () => new Promise((resolve) => setImmediate(resolve));
+  await flush();
+  const switches = document.querySelectorAll('.policy [role="switch"]');
+  assert.equal(switches.length, 3);
+  switches[1].click();
+  await flush();
+  assert.equal(switches[0].getAttribute("aria-checked"), "false");
+  assert.equal(switches[1].getAttribute("aria-checked"), "true");
+  switches[0].click();
+  await flush();
+  assert.deepEqual(updates, [["new", { enabled: false, sessionCompletion: true, expectedRevision: 3 }],
+    ["new", { enabled: true, expectedRevision: 4 }]]);
+  assert.equal(switches[1].getAttribute("aria-checked"), "true");
 });
 
 test("node switches work independently, recover conflicts and disappear when management is revoked", async (context) => {

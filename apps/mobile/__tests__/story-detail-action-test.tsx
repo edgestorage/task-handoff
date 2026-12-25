@@ -250,6 +250,7 @@ test('a failed Story detail recovers on its owner node event without reopening t
   mockSessions.mockReturnValue({ instances: [] } as unknown as ReturnType<typeof useActiveAiSessionsSnapshot>);
 
   const screen = await render(<StoryDetail nodeId={story.ownerNodeId} onOpenSession={jest.fn()} storyId={story.id} />);
+  expect(domain.scope).toBe('page');
   await act(async () => { await domain.start(new AbortController().signal); });
   expect(screen.getByText('Node unavailable')).toBeTruthy();
 

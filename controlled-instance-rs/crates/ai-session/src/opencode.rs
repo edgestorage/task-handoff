@@ -532,6 +532,7 @@ struct OpenCodeProjection {
     current_tool: Option<Value>,
     active_tool_count: u64,
     part_turns: HashMap<String, (String, String, String)>,
+    reasoning_outputs: HashMap<String, crate::timeline::ActivityOutputStream>,
     message_turns: HashMap<String, String>,
     assistant_message_ids: HashSet<String>,
 }
@@ -999,13 +1000,11 @@ impl OpenCodeSessionProvider {
         else {
             return false;
         };
-        let projection = self
+        let projections = self
             .projections
             .read()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .get(provider_session_id)
-            .cloned();
-        let Some(projection) = projection else {
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let Some(projection) = projections.get(provider_session_id) else {
             return false;
         };
         let Some((turn_id, part_message_id, part_type)) = projection.part_turns.get(&part_id)
@@ -1016,28 +1015,13 @@ impl OpenCodeSessionProvider {
         {
             return false;
         }
-        match part_type.as_str() {
-            "text" => {
-                let _ = self.events.send(ProviderEvent::AgentMessageDelta {
-                    provider_session_id: provider_session_id.to_string(),
-                    turn_id: turn_id.clone(),
-                    item_id: part_id,
-                    delta,
-                });
-                true
-            }
-            "reasoning" => {
-                let _ = self.events.send(ProviderEvent::TimelineItemDelta {
-                    provider_session_id: provider_session_id.to_string(),
-                    turn_id: turn_id.clone(),
-                    item_id: part_id,
-                    field: "output".to_string(),
-                    delta,
-                });
-                true
-            }
-            _ => false,
+        if !matches!(part_type.as_str(), "text" | "reasoning") {
+            return false;
         }
+        let (turn_id, part_type) = (turn_id.clone(), part_type.clone());
+        drop(projections);
+        self.emit_part_delta(provider_session_id, &turn_id, &part_id, &part_type, &delta);
+        true
     }
 
     fn buffer_pending_part_delta(
@@ -1125,6 +1109,41 @@ impl OpenCodeSessionProvider {
                 });
             }
             "reasoning" => {
+                use crate::timeline::ActivityOutputUpdate;
+                let mut projections = self
+                    .projections
+                    .write()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                let Some(projection) = projections.get_mut(provider_session_id) else {
+                    return;
+                };
+                match projection
+                    .reasoning_outputs
+                    .entry(item_id.to_string())
+                    .or_default()
+                    .append(delta)
+                {
+                    ActivityOutputUpdate::Ignored => return,
+                    ActivityOutputUpdate::Replacement(output) => {
+                        let _ = self.events.send(ProviderEvent::TimelineItem {
+                            provider_session_id: provider_session_id.to_string(),
+                            item: activity(
+                                item_id.to_string(),
+                                turn_id,
+                                "reasoning",
+                                "Reasoning",
+                                Some(AiSessionTimelineActivityStatus::Running),
+                                None,
+                                Some(output),
+                                None,
+                                None,
+                                None,
+                            ),
+                        });
+                        return;
+                    }
+                    ActivityOutputUpdate::Delta => {}
+                }
                 let _ = self.events.send(ProviderEvent::TimelineItemDelta {
                     provider_session_id: provider_session_id.to_string(),
                     turn_id: turn_id.to_string(),
@@ -1205,6 +1224,11 @@ impl OpenCodeSessionProvider {
                 .map(|(turn_id, _, _)| turn_id.clone())
                 .or_else(|| projection.message_turns.get(&message_id).cloned());
             if let Some(turn_id) = turn_id.as_ref() {
+                if part_type == "reasoning" {
+                    projection
+                        .reasoning_outputs
+                        .insert(part_id.clone(), reasoning_output(part.get("text")));
+                }
                 projection.part_turns.insert(
                     part_id.clone(),
                     (turn_id.clone(), message_id.clone(), part_type.clone()),
@@ -1596,10 +1620,14 @@ impl OpenCodeSessionProvider {
                 }
             }
         }
-        self.projections
+        let mut projections = self
+            .projections
             .write()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .insert(provider_session_id.to_string(), projection.clone());
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some(previous) = projections.get(provider_session_id) {
+            reconcile_reasoning(&mut projection, previous);
+        }
+        projections.insert(provider_session_id.to_string(), projection.clone());
         Ok(projection)
     }
 
@@ -3178,6 +3206,7 @@ fn project_session(input: OpenCodeProjectionInput<'_>) -> OpenCodeProjection {
     let mut timeline = Vec::new();
     let mut turns = Vec::new();
     let mut part_turns = HashMap::new();
+    let mut reasoning_outputs = HashMap::new();
     let mut message_turns = HashMap::new();
     let mut assistant_message_ids = HashSet::new();
     let mut last_turn_id = None;
@@ -3252,6 +3281,10 @@ fn project_session(input: OpenCodeProjectionInput<'_>) -> OpenCodeProjection {
             assistant_message_ids.insert(message_id.to_string());
             for part in message_parts(assistant) {
                 if let Some(part_id) = part.get("id").and_then(Value::as_str) {
+                    if part_type(part) == Some("reasoning") {
+                        reasoning_outputs
+                            .insert(part_id.to_string(), reasoning_output(part.get("text")));
+                    }
                     part_turns.insert(
                         part_id.to_string(),
                         (
@@ -3454,9 +3487,46 @@ fn project_session(input: OpenCodeProjectionInput<'_>) -> OpenCodeProjection {
             .filter(|part| project_current_tool(part).is_some())
             .count() as u64,
         part_turns,
+        reasoning_outputs,
         message_turns,
         assistant_message_ids,
     }
+}
+
+fn reconcile_reasoning(projection: &mut OpenCodeProjection, previous: &OpenCodeProjection) {
+    for item in &mut projection.timeline {
+        let AiSessionTimelineItem::Activity {
+            id,
+            activity_kind,
+            output,
+            output_truncated,
+            status: Some(AiSessionTimelineActivityStatus::Running),
+            ..
+        } = item
+        else {
+            continue;
+        };
+        if activity_kind != "reasoning"
+            || projection.part_turns.get(id) != previous.part_turns.get(id)
+        {
+            continue;
+        }
+        let (Some(current), Some(live)) = (
+            projection.reasoning_outputs.get_mut(id),
+            previous.reasoning_outputs.get(id),
+        ) else {
+            continue;
+        };
+        if let Some((preview, truncated)) = live.preview_ahead_of(current) {
+            *current = live.clone();
+            *output = Some(preview);
+            *output_truncated = truncated;
+        }
+    }
+}
+
+fn reasoning_output(text: Option<&Value>) -> crate::timeline::ActivityOutputStream {
+    crate::timeline::ActivityOutputStream::new(text.and_then(Value::as_str).unwrap_or_default())
 }
 
 fn project_part(part: &Value, turn_id: &str) -> Option<AiSessionTimelineItem> {
@@ -3882,12 +3952,23 @@ fn project_tool(
     state: Option<&Map<String, Value>>,
 ) -> AiSessionTimelineItem {
     let descriptor = tool_descriptor(tool, state);
-    let state = state.cloned().unwrap_or_default();
-    let metadata = state
-        .get("metadata")
-        .and_then(Value::as_object)
-        .cloned()
-        .unwrap_or_default();
+    let empty = Map::new();
+    let state = state.unwrap_or(&empty);
+    let raw_output = state
+        .get("output")
+        .and_then(Value::as_str)
+        .or_else(|| state.get("error").and_then(Value::as_str))
+        .or_else(|| {
+            state
+                .get("metadata")?
+                .get("output")?
+                .as_str()
+                .filter(|text| !text.is_empty())
+        });
+    let (output, output_truncated) = crate::timeline::bounded_activity_output(
+        raw_output.map(str::to_owned),
+        &descriptor.activity_kind,
+    );
     let failed_exit = descriptor.activity_kind == "commandExecution"
         && descriptor.exit_code.is_some_and(|exit| exit != 0);
     let status = match (state.get("status").and_then(Value::as_str), failed_exit) {
@@ -3912,23 +3993,8 @@ fn project_tool(
         status: Some(status),
         summary: descriptor.summary,
         input: descriptor.input,
-        output: state
-            .get("output")
-            .and_then(Value::as_str)
-            .map(ToString::to_string)
-            .or_else(|| {
-                state
-                    .get("error")
-                    .and_then(Value::as_str)
-                    .map(ToString::to_string)
-            })
-            .or_else(|| {
-                metadata
-                    .get("output")
-                    .and_then(Value::as_str)
-                    .filter(|text| !text.is_empty())
-                    .map(ToString::to_string)
-            }),
+        output,
+        output_truncated,
         paths: descriptor.paths,
         exit_code: descriptor.exit_code,
         duration_ms,
@@ -3948,6 +4014,7 @@ fn activity(
     paths: Option<Vec<String>>,
     exit_code: Option<i64>,
 ) -> AiSessionTimelineItem {
+    let (output, output_truncated) = crate::timeline::bounded_activity_output(output, kind);
     AiSessionTimelineItem::Activity {
         id,
         turn_id: turn_id.to_string(),
@@ -3957,6 +4024,7 @@ fn activity(
         summary,
         input,
         output,
+        output_truncated,
         paths,
         exit_code,
         duration_ms: None,
@@ -5564,6 +5632,65 @@ mod tests {
         assert!(
             matches!(&emitted[0], ProviderEvent::AgentMessageDelta { delta, .. } if delta == &expected)
         );
+    }
+
+    #[tokio::test]
+    async fn stale_snapshot_does_not_reopen_truncated_reasoning_output() {
+        let mut stale = running_projection();
+        stale
+            .part_turns
+            .insert("r1".into(), ("u1".into(), "a1".into(), "reasoning".into()));
+        stale
+            .reasoning_outputs
+            .insert("r1".into(), Default::default());
+        stale.timeline.push(
+            project_part(&json!({"id": "r1", "type": "reasoning", "text": ""}), "u1").unwrap(),
+        );
+        let mut live = stale.clone();
+        live.reasoning_outputs
+            .get_mut("r1")
+            .unwrap()
+            .append(&"a".repeat(1025));
+        reconcile_reasoning(&mut stale, &live);
+        assert!(
+            matches!(stale.timeline.last(), Some(AiSessionTimelineItem::Activity {
+            output: Some(output), output_truncated: true, ..
+        }) if output == &"a".repeat(1024))
+        );
+        let (provider, mut events) = live_provider(stale);
+        provider.emit_part_delta("s1", "u1", "r1", "reasoning", &"b".repeat(1024));
+        assert!(drain_events(&mut events).is_empty());
+    }
+
+    #[tokio::test]
+    async fn reasoning_output_is_replaced_once_on_overflow() {
+        let mut projection = running_projection();
+        projection
+            .part_turns
+            .insert("r1".into(), ("u1".into(), "a1".into(), "reasoning".into()));
+        projection.reasoning_outputs.insert(
+            "r1".into(),
+            crate::timeline::ActivityOutputStream::new(&"a".repeat(1020)),
+        );
+        let (provider, mut events) = live_provider(projection);
+        for delta in ["🙂", "b", "more"] {
+            provider.emit_part_delta("s1", "u1", "r1", "reasoning", delta);
+        }
+        let events = drain_events(&mut events);
+        let [ProviderEvent::TimelineItemDelta { delta, .. }, ProviderEvent::TimelineItem {
+            item:
+                AiSessionTimelineItem::Activity {
+                    output: Some(output),
+                    output_truncated: true,
+                    ..
+                },
+            ..
+        }] = events.as_slice()
+        else {
+            panic!("expected one delta and one truncated replacement");
+        };
+        assert_eq!(delta, "🙂");
+        assert_eq!(output, &format!("{}🙂", "a".repeat(1020)));
     }
 
     #[tokio::test]

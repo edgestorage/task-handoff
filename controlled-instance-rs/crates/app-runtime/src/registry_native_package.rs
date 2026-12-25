@@ -1,8 +1,9 @@
-use std::{fmt, time::Duration};
+use std::{collections::HashMap, fmt, path::Path, sync::LazyLock, time::Duration};
 
 use controlled_instance_protocol::{
     FinalComputerArch, FinalComputerCapabilities, FinalComputerPlatform,
 };
+use semver::Version;
 use serde_json::Value;
 
 use crate::{
@@ -49,6 +50,7 @@ fn platform_name(platform: FinalComputerPlatform) -> Option<&'static str> {
     match platform {
         FinalComputerPlatform::Linux => Some("linux"),
         FinalComputerPlatform::Darwin => Some("darwin"),
+        FinalComputerPlatform::Win32 => Some("win32"),
         _ => None,
     }
 }
@@ -403,23 +405,7 @@ pub async fn resolve_registry_native_package(
         )));
     }
     let package = package_name(package_prefix, capabilities.platform, capabilities.arch)?;
-    let client = reqwest::Client::builder()
-        .timeout(DEFAULT_TIMEOUT)
-        .redirect(reqwest::redirect::Policy::custom(|attempt| {
-            if registry_redirect_allowed(attempt.url(), attempt.previous().len()) {
-                attempt.follow()
-            } else {
-                attempt.error(std::io::Error::other(
-                    "npm registry redirects must use HTTPS without credentials, query strings, or fragments and stay within the limit",
-                ))
-            }
-        }))
-        .build()
-        .map_err(|error| {
-            RegistryNativePackageError::new(format!(
-                "Registry client initialization failed: {error}"
-            ))
-        })?;
+    let client = registry_client()?;
     let mut failures = Vec::new();
     for registry in registry_candidates(primary_registry) {
         match registry_package(&client, &registry, &package, dist_tag).await {
@@ -446,9 +432,243 @@ pub async fn resolve_registry_native_package(
     )))
 }
 
+fn registry_client() -> Result<reqwest::Client, RegistryNativePackageError> {
+    reqwest::Client::builder()
+        .timeout(DEFAULT_TIMEOUT)
+        .redirect(reqwest::redirect::Policy::custom(|attempt| {
+            if registry_redirect_allowed(attempt.url(), attempt.previous().len()) {
+                attempt.follow()
+            } else {
+                attempt.error(std::io::Error::other(
+                    "npm registry redirects must use HTTPS without credentials, query strings, or fragments and stay within the limit",
+                ))
+            }
+        }))
+        .build()
+        .map_err(|error| {
+            RegistryNativePackageError::new(format!(
+                "Registry client initialization failed: {error}"
+            ))
+        })
+}
+
+pub(crate) fn version_minimum(app_id: &str, recipe: &InstallRecipe) -> Option<&'static str> {
+    static MINIMUMS: LazyLock<HashMap<String, String>> = LazyLock::new(|| {
+        serde_json::from_str(include_str!("../../../../shared/managed-app-minimums.json"))
+            .expect("managed app minimums")
+    });
+    if !matches!(
+        recipe,
+        InstallRecipe::NativePackage { .. } | InstallRecipe::RegistryNativePackage { .. }
+    ) && !(recipe.is_managed_node_package() && recipe.packages().len() == 1)
+    {
+        return None;
+    }
+    let platform_minimum = match recipe.platforms() {
+        [platform] => {
+            platform_name(*platform).and_then(|name| MINIMUMS.get(&format!("{app_id}:{name}")))
+        }
+        _ => None,
+    };
+    platform_minimum
+        .or_else(|| MINIMUMS.get(app_id))
+        .map(String::as_str)
+}
+
+pub(crate) fn allowed_version(value: &str, minimum: &str) -> bool {
+    value.len() <= 120
+        && Version::parse(value).is_ok_and(|version| {
+            version.build.is_empty() && Version::parse(minimum).is_ok_and(|floor| version >= floor)
+        })
+}
+
+pub(crate) fn installed_selection(
+    root: &Path,
+    app_id: &str,
+    recipe: &InstallRecipe,
+) -> Option<(String, bool)> {
+    version_minimum(app_id, recipe)?;
+    if recipe.is_managed_node_package() {
+        let path = root
+            .join("node-package")
+            .join(app_id)
+            .join("managed-app.json");
+        let manifest: Value = serde_json::from_slice(&std::fs::read(path).ok()?).ok()?;
+        if manifest["appId"] != app_id {
+            return None;
+        }
+        let version = manifest["packages"]
+            .get(recipe.packages().first()?)?
+            .as_str()?;
+        return Some((version.to_owned(), manifest["pinned"] == true));
+    }
+    let manifest = crate::native_package::read_native_app_manifest(root, app_id)?;
+    Some((manifest.version, manifest.pinned))
+}
+
+async fn version_metadata(
+    client: &reqwest::Client,
+    base: &str,
+    target: &str,
+) -> Result<Value, RegistryNativePackageError> {
+    client
+        .get(format!("{base}/{target}"))
+        .send()
+        .await
+        .and_then(reqwest::Response::error_for_status)
+        .map_err(|error| RegistryNativePackageError::new(error.to_string()))?
+        .json()
+        .await
+        .map_err(|error| RegistryNativePackageError::new(error.to_string()))
+}
+
+pub(crate) async fn resolve_app_recipe(
+    app_id: &str,
+    recipe: &InstallRecipe,
+    capabilities: &FinalComputerCapabilities,
+    primary: Option<&str>,
+    target: &str,
+) -> Result<InstallRecipe, RegistryNativePackageError> {
+    let minimum = version_minimum(app_id, recipe);
+    if matches!(recipe, InstallRecipe::RegistryNativePackage { .. }) && target == "latest" {
+        let resolved = resolve_registry_native_package(recipe, capabilities, primary).await?;
+        if minimum
+            .is_some_and(|floor| !allowed_version(resolved.version().unwrap_or_default(), floor))
+        {
+            return Err(RegistryNativePackageError::new(
+                "Latest version is below the supported minimum.",
+            ));
+        }
+        return Ok(resolved);
+    }
+    let Some(minimum) = minimum else {
+        return Ok(recipe.clone());
+    };
+    let (package, suffix) = match recipe {
+        InstallRecipe::NativePackage {
+            package,
+            package_version,
+            version,
+            ..
+        } => (
+            package.clone(),
+            package_version.strip_prefix(version).unwrap_or_default(),
+        ),
+        InstallRecipe::RegistryNativePackage { package_prefix, .. } => (
+            package_name(package_prefix, capabilities.platform, capabilities.arch)?,
+            "",
+        ),
+        InstallRecipe::NodePackage { packages, .. } => (packages[0].clone(), ""),
+        _ => unreachable!(),
+    };
+    let client = registry_client()?;
+    let mut failures = Vec::new();
+    for registry in registry_candidates(primary) {
+        let base = format!("{registry}/{}", encoded_package_name(&package));
+        let result = async {
+            let latest = if target == "latest" {
+                Some(version_metadata(&client, &base, target).await?)
+            } else {
+                None
+            };
+            let version = match &latest {
+                Some(metadata) => exact_version(metadata, &package)?,
+                None => target.to_string(),
+            };
+            if !allowed_version(&version, minimum) {
+                return Err(RegistryNativePackageError::new(format!(
+                    "Expected {package} version >= {minimum}."
+                )));
+            }
+            let artifact = format!("{version}{suffix}");
+            let metadata = match latest {
+                Some(value) if suffix.is_empty() => value,
+                _ => version_metadata(&client, &base, &artifact).await?,
+            };
+            let exact = parse_resolved_manifest(&metadata, &package, &artifact)?;
+            let mut resolved = recipe.clone();
+            match &mut resolved {
+                InstallRecipe::NodePackage {
+                    version: selected, ..
+                } => *selected = Some(version),
+                InstallRecipe::NativePackage {
+                    package_version,
+                    version: selected,
+                    integrity,
+                    tarball_url,
+                    ..
+                } => {
+                    if *package_version == artifact && *integrity != exact.integrity {
+                        return Err(RegistryNativePackageError::new(
+                            "Package integrity differs from the built-in recipe.",
+                        ));
+                    }
+                    *package_version = artifact;
+                    *selected = version;
+                    *integrity = exact.integrity;
+                    *tarball_url = Some(exact.tarball_url);
+                }
+                InstallRecipe::RegistryNativePackage {
+                    platforms,
+                    arches,
+                    privilege,
+                    libc,
+                    launch_path,
+                    ..
+                } => {
+                    resolved = InstallRecipe::NativePackage {
+                        platforms: platforms.clone(),
+                        arches: arches.clone(),
+                        privilege: *privilege,
+                        libc: *libc,
+                        package: package.clone(),
+                        package_version: artifact,
+                        version,
+                        integrity: exact.integrity,
+                        launch_path: launch_path.clone(),
+                        tarball_url: Some(exact.tarball_url),
+                    };
+                }
+                _ => unreachable!(),
+            }
+            Ok(resolved)
+        }
+        .await;
+        match result {
+            Ok(resolved) => return Ok(resolved),
+            Err(error) => failures.push(error.to_string()),
+        }
+    }
+    Err(RegistryNativePackageError::new(
+        format!("Cannot resolve {package}@{target}: {}", failures.join("; "))
+            .chars()
+            .take(500)
+            .collect::<String>(),
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn version_minimum_is_inclusive_and_compares_prereleases_numerically() {
+        assert!(allowed_version("0.164.0", "0.164.0"));
+        assert!(!allowed_version("0.164.0-rc.1", "0.164.0"));
+        assert!(allowed_version("0.2.1-rc.10", "0.2.1-rc.3"));
+        assert!(!allowed_version("0.2.1-rc.2", "0.2.1-rc.3"));
+        assert!(!allowed_version("^1.2.3", "1.2.3"));
+        let desktop = crate::remote_desktop::definition();
+        let windows = desktop
+            .recipes
+            .iter()
+            .find(|recipe| recipe.platforms() == [FinalComputerPlatform::Win32])
+            .unwrap();
+        assert_eq!(
+            version_minimum(&desktop.launcher.id, windows),
+            Some("0.0.55")
+        );
+    }
     use base64::Engine as _;
 
     #[test]

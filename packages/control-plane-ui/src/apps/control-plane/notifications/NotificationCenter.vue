@@ -7,22 +7,26 @@ import { Bell, CheckCheck, CircleAlert, CircleCheck, Info, Settings2, TriangleAl
 import { Button } from "../../../components/ui/button";
 import { Popover, PopoverAnchor, PopoverContent, PopoverTrigger } from "../../../components/ui/popover";
 import { ScrollArea } from "../../../components/ui/scroll-area";
+import { Switch } from "../../../components/ui/switch";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "../../../components/ui/tooltip";
 import { notificationBounds, visibleToastBounds } from "../../../components/ui/sonner/toastRegion";
 import NotificationPolicy from "./NotificationPolicy.vue";
 import NotificationRow from "./NotificationRow.vue";
 import type { CenterItem, useNotificationCenter } from "./useNotificationCenter";
+import type { useDesktopNotifications } from "./useDesktopNotifications";
 
 const props = defineProps<{
   center: ReturnType<typeof useNotificationCenter>;
-  nodes: { id: string; name: string }[];
+  desktop?: ReturnType<typeof useDesktopNotifications>;
+  nodes: { id: string; name: string; supportsCompletion?: boolean }[];
   sources: { id: string; name: string }[];
   manage: boolean;
 }>();
 const emit = defineEmits<{ open: [item: CenterItem]; retry: [] }>();
 const { t, locale } = useI18n();
 const settings = ref(false);
-watch(() => props.manage, (manage) => { if (!manage) settings.value = false; });
+const hasSettings = computed(() => props.manage || Boolean(props.desktop));
+watch(hasSettings, (available) => { if (!available) settings.value = false; });
 const stack = ref<HTMLElement>();
 const panel = ref<HTMLElement>();
 const { height } = useWindowSize();
@@ -75,7 +79,7 @@ function toggle(value: boolean) {
           <component :is="icons[item.level]" :size="16" :data-level="item.level" aria-hidden="true" />
           <span class="content">
             <span class="sr-only">{{ t(`navigation.notifications.${item.level}`) }}</span>
-            <span class="title">{{ item.title }}</span>
+            <span class="title">{{ item.sessionCompletion ? t('navigation.notifications.completed') : item.title }}</span>
             <span class="message">{{ item.message }}</span>
             <span class="meta">{{ sourceNames.get(item.instanceId) || item.instanceId }}</span>
           </span>
@@ -109,13 +113,26 @@ function toggle(value: boolean) {
         <Button v-if="!settings" class="read-all" variant="ghost" size="sm" :disabled="!center.unread.value || center.loading.value" @click="center.readAll()">
           <CheckCheck aria-hidden="true" />{{ t('navigation.notifications.readAll') }}
         </Button>
-        <Button v-if="!settings && manage" size="icon" variant="ghost" :title="t('navigation.notifications.settings')" :aria-label="t('navigation.notifications.settings')" @click="settings = true"><Settings2 /></Button>
+        <Button v-if="!settings && hasSettings" size="icon" variant="ghost" :title="t('navigation.notifications.settings')" :aria-label="t('navigation.notifications.settings')" @click="settings = true"><Settings2 /></Button>
         <Button size="icon" variant="ghost" :title="t('common.actions.close')" :aria-label="t('common.actions.close')" @click="toggle(false)"><X /></Button>
       </header>
       <ScrollArea class="notification-scroll" :horizontal="false">
-        <ul v-if="settings && manage">
-          <NotificationPolicy v-for="node in nodes" :key="node.id" :node="node" :version="center.policyVersions.value[node.id]" />
-        </ul>
+        <template v-if="settings && hasSettings">
+          <template v-if="desktop">
+            <label class="preference">{{ t('navigation.notifications.system') }}
+              <Switch v-model="desktop.enabled.value" :aria-label="t('navigation.notifications.system')" />
+            </label>
+            <label class="preference">{{ t('navigation.notifications.preview') }}
+              <Switch v-model="desktop.preview.value" :disabled="!desktop.enabled.value" :aria-label="t('navigation.notifications.preview')" />
+            </label>
+          </template>
+          <template v-if="manage">
+            <h3>{{ t('navigation.notifications.nodes') }}</h3>
+            <ul>
+              <NotificationPolicy v-for="node in nodes" :key="node.id" :node="node" :version="center.policyVersions.value[node.id]" />
+            </ul>
+          </template>
+        </template>
         <template v-else>
           <p v-if="center.readAllFailed.value && center.unread.value" class="status" role="alert">{{ t('navigation.notifications.readAllFailed') }}</p>
           <div v-if="center.failed.value || center.partial.value" class="status" role="alert">
@@ -156,6 +173,9 @@ function toggle(value: boolean) {
 header, .status, .meta { display: flex; align-items: center; gap: 8px; }
 header { flex: none; padding: 6px 8px 6px 12px; min-height: 42px; gap: 4px; border-bottom: 1px solid var(--line); }
 h2 { flex: 1; min-width: 0; font-weight: 500; overflow-wrap: anywhere; }
+h3 { padding: 10px 14px 4px; color: var(--text-muted); font-size: 12px; }
+.preference { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 46px; padding: 8px 14px; }
+.preference + h3 { border-top: 1px solid var(--line); }
 header button { color: var(--text-muted); }
 header button:hover { color: var(--text-strong); }
 header button:not(.read-all) { width: 28px; height: 28px; }

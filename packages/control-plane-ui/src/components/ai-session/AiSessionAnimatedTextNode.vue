@@ -145,6 +145,10 @@ watch(
   { immediate: true },
 );
 
+if (coordinator) watch(coordinator.enabled, (enabled) => {
+  if (!enabled) settlePendingSegments();
+});
+
 onBeforeUnmount(clearPendingSegments);
 </script>
 

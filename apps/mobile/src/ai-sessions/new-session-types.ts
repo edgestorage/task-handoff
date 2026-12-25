@@ -2,7 +2,7 @@ import type { ReactNode } from 'react';
 import type { AiSessionMentionSpan, AiSessionModelSelection, AiSessionPermissionMode, AiSessionReasoningEffort } from '@task-handoff/protocol/ai-sessions';
 import type { RepositoryAiSessionWorkspace } from '@task-handoff/protocol/repository';
 import type { ControlPlaneInstanceDirectoryEntry, ControlPlaneNodeDirectoryEntry } from '@task-handoff/protocol/control-plane-directory';
-import { controlPlaneLocalFolderDisplayName, latestStorySessionForCreation, type ControlPlaneAiSessions, type ControlPlaneNodeLocalFolder } from '@task-handoff/control-plane-client';
+import { controlPlaneLocalFolderDisplayName, latestStorySessionForCreation, relativeNodePathSegments, type ControlPlaneAiSessions, type ControlPlaneNodeLocalFolder } from '@task-handoff/control-plane-client';
 import type { MobileModelGroup } from './model-selection';
 import { storyTreeSessionForest } from '../stories/story-tree-model';
 import type { ComposerAttachment } from './ComposerAttachments';
@@ -14,6 +14,7 @@ export const INSTANCE_WORKSPACE_FOLDER_ID = "__instance_workspace__";
 export type AiSessionFolderOption = {
   id: string;
   cwdFolderId?: string;
+  origin?: ControlPlaneNodeLocalFolder['origin'];
   name: string;
   path: string;
 };
@@ -137,7 +138,7 @@ export function initialAiSessionFolderId(
   const workspacePath = normalizeFolderPath(input.workspacePath);
   if (!sourcePath || !workspacePath) return undefined;
   return options.find((folder) => {
-    const relativePath = relativeFolderPath(sourcePath, folder.path);
+    const relativePath = relativeNodePathSegments(sourcePath, folder.path)?.join('/');
     if (relativePath === undefined) return false;
     return normalizeFolderPath([workspacePath, relativePath].filter(Boolean).join('/')) === cwd;
   })?.id;
@@ -146,11 +147,11 @@ export function initialAiSessionFolderId(
 export function aiSessionFolderOptions(
   source: InstanceWorkspaceSource | undefined,
   workspacePath: string | undefined,
-  folders: readonly Pick<ControlPlaneNodeLocalFolder, 'id' | 'name' | 'path' | 'localizedNames'>[],
+  folders: readonly Pick<ControlPlaneNodeLocalFolder, 'id' | 'name' | 'path' | 'localizedNames' | 'origin'>[],
   locale?: string,
 ): AiSessionFolderOption[] {
   if (source?.type === 'local-folder') {
-    return folders.map((folder) => ({ id: folder.id, path: folder.path, name: controlPlaneLocalFolderDisplayName(folder, locale), cwdFolderId: folder.id }));
+    return folders.map((folder) => ({ id: folder.id, path: folder.path, name: controlPlaneLocalFolderDisplayName(folder, locale), cwdFolderId: folder.id, origin: folder.origin }));
   }
   const path = workspacePath?.trim();
   return path ? [{ id: INSTANCE_WORKSPACE_FOLDER_ID, name: folderPathName(path), path }] : [];
@@ -160,18 +161,6 @@ function normalizeFolderPath(value: string | undefined) {
   const path = value?.trim().replaceAll('\\', '/') || '';
   if (!path || /^\/+$/u.test(path) || /^[A-Za-z]:[\\/]*$/u.test(path)) return path;
   return path.replace(/\/+$/u, '');
-}
-
-function relativeFolderPath(root: string, candidate: string) {
-  const normalizedRoot = normalizeFolderPath(root);
-  const normalizedCandidate = normalizeFolderPath(candidate);
-  const windows = /^[A-Za-z]:\//u.test(normalizedRoot);
-  const comparableRoot = windows ? normalizedRoot.toLowerCase() : normalizedRoot;
-  const comparableCandidate = windows ? normalizedCandidate.toLowerCase() : normalizedCandidate;
-  if (comparableCandidate === comparableRoot) return '';
-  return comparableCandidate.startsWith(`${comparableRoot}/`)
-    ? normalizedCandidate.slice(normalizedRoot.length + 1)
-    : undefined;
 }
 
 function folderPathName(value: string) {

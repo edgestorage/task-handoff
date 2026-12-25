@@ -898,4 +898,13 @@ UPDATE na_notification_deliveries SET state = 'revoked' WHERE state IN ('waiting
   migration("0039_enable_unconfigured_notifications", `
 UPDATE na_notification_policy SET enabled = 1, revision = 1 WHERE enabled = 0 AND revision = 0;
 `),
+  migration("0040_session_completion_notifications", `
+ALTER TABLE na_notification_policy ADD COLUMN session_completion INTEGER NOT NULL DEFAULT 0 CHECK(session_completion IN (0, 1));
+`),
+  migration("0041_notification_retention", `
+CREATE TABLE na_notification_retention (
+  instance_id TEXT PRIMARY KEY NOT NULL,
+  expired_through INTEGER NOT NULL CHECK(expired_through > 0)
+);
+`),
 ] as const;

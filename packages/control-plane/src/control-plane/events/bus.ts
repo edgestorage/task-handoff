@@ -3,7 +3,7 @@ import { AiSessionEventTopic, AiSessionEventType, AiSessionMessageDeltaEventSche
 import { AiSessionConsumerHierarchyCapabilitiesSchema, type AiSessionConsumerHierarchyCapabilities } from "@task-handoff/protocol/ai-session-provider-capabilities";
 import type { ControlPlanePermissionId } from "@task-handoff/protocol/control-plane-access";
 import { OPERATION_APPROVAL_PERMISSION } from "@task-handoff/protocol/operation-approvals";
-import { NotificationChangedEvent, NotificationPolicyChangedEvent } from "@task-handoff/protocol/node-notifications";
+import { NotificationChangedEvent, NotificationExpiredEvent, NotificationPolicyChangedEvent } from "@task-handoff/protocol/node-notifications";
 import { NotificationReadChangedEvent } from "@task-handoff/protocol/notification-center";
 
 export type ControlPlaneEvent<T = unknown> = {
@@ -438,7 +438,7 @@ const NODE_DERIVED_EVENT_TOPICS = new Set([
 
 function authorizedEvent(client: EventSocket, event: EventEnvelope) {
   const authorization = client.authorization;
-  if ((event.type === NotificationChangedEvent || event.type === NotificationReadChangedEvent)
+  if ((event.type === NotificationChangedEvent || event.type === NotificationExpiredEvent || event.type === NotificationReadChangedEvent)
     && (!event.scope?.instanceId || !authorization?.permissionIds.includes("ai-sessions:read"))) return false;
   if (event.type === NotificationPolicyChangedEvent && (!event.scope?.nodeId || !authorization?.permissionIds.includes("secrets:manage"))) return false;
   if (event.type === "thctl.instance-connections.changed"

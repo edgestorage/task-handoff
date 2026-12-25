@@ -188,6 +188,7 @@ export const sessions = {
     fileDiff: "File diff for {path}",
     noFileDiff: "No textual diff is available",
     commandShell: "Shell",
+    outputTruncated: "Output truncated",
     copyOutput: "Copy output",
     copyDetails: "Copy details",
     noCommandOutput: "No output",

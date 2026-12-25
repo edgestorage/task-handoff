@@ -36,7 +36,6 @@ export function registerRemoteDesktopRoutes(options: {
   diagnosticLogger?: { info?: (data: unknown, message: string) => void };
 }) {
   const { app, service } = options;
-  const turn = options.turn ?? service.desktopTurn;
   const allowInsecurePrivateNetwork = ["1", "true", "yes", "on"].includes(String(process.env.TASK_HANDOFF_DESKTOP_ALLOW_INSECURE_PRIVATE_NETWORK || "").trim().toLowerCase());
   const fallbackCapacity = {
     maxSessions: positiveInteger(process.env.TASK_HANDOFF_DESKTOP_FALLBACK_MAX_SESSIONS, 8),
@@ -47,7 +46,7 @@ export function registerRemoteDesktopRoutes(options: {
     attach: (id, socket) => service.desktopAttach(id, socket),
     fallback: (id, role, socket, headers) => service.desktopFallback(id, role, socket, headers),
     fallbackCapacity,
-    renewAuthorization: options.renewAuthorization, issueIce: () => turn.issue(),
+    renewAuthorization: options.renewAuthorization, issueIce: () => service.desktopTurn.issueIce(undefined, options.turn),
     watch: (principal, close) => {
       const actor = principal.actor;
       if (actor.type === "user") return options.authorizationConnections.track({ userId: actor.userId, authorizationRevision: actor.authorizationRevision }, close);
@@ -104,11 +103,12 @@ export function registerRemoteDesktopRoutes(options: {
     const input = ControlPlaneDesktopCreateSchema.parse(request.body);
     // Docker bridge has no browser-reachable UDP publication. Never quietly
     // launch a Docker viewer with an empty/unhealthy TURN configuration.
-    const issueIce = () => input.turnSource === "none" ? { iceServers: [], iceCredentialsExpiresAt: null } : turn.issue();
+    const issueIce = () => service.desktopTurn.issueIce(input.turnSource, options.turn);
     const ice = issueIce();
     // Docker normally needs TURN, but an explicit WS fallback is a safe relay
     // path when the component advertises it. WebRTC is still attempted first.
-    if (capability.runtimeKind === "docker" && !ice.iceServers.length && !capability.fallback.available) throw failure("REMOTE_DESKTOP_TURN_REQUIRED");
+    const hasTurn = ice.iceServers.some(server => server.urls.some(url => /^turns?:/i.test(url)));
+    if (capability.runtimeKind === "docker" && !hasTurn && !capability.fallback.available) throw failure("REMOTE_DESKTOP_TURN_REQUIRED");
     const viewer = takeover ? String((request.params as any).sessionId) : undefined;
     const data = await access.mutate(principal, instance.id, input.requestId, { type: takeover ? "takeover" : "create", ...input, viewer }, async () => {
       const created = await access.create(principal, instance.id, instance.nodeId, input.requestId, input.selection, viewer, ice, issueIce);

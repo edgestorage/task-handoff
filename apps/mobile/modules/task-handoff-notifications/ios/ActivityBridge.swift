@@ -22,6 +22,7 @@ actor ActivityBridge {
   private let grantName = "activity.grant"
   private let keyName = "activity.signing"
   private let sequenceName = "activity.sequence"
+  private var pendingPreview: P256.KeyAgreement.PrivateKey?
   private var observing = Set<String>()
   private var uploads: Task<Void, Never>?
   private let session: URLSession = {
@@ -33,7 +34,7 @@ actor ActivityBridge {
   }()
 
   private func key() throws -> Curve25519.Signing.PrivateKey {
-    if let bytes = try? NotificationVault.data(keyName) { return try Curve25519.Signing.PrivateKey(rawRepresentation: bytes) }
+    if let bytes = try NotificationVault.existingData(keyName) { return try Curve25519.Signing.PrivateKey(rawRepresentation: bytes) }
     let key = Curve25519.Signing.PrivateKey()
     try NotificationVault.put(keyName, key.rawRepresentation)
     return key
@@ -44,10 +45,22 @@ actor ActivityBridge {
     return try? JSONDecoder().decode(ActivityRegistration.self, from: data)
   }
 
-  func registration() throws -> [String: String]? {
+  func registration(reuse: Bool) throws -> [String: String]? {
+    pendingPreview = nil
     guard ActivityAuthorizationInfo().areActivitiesEnabled, let token = Live.pushToStartToken else { return nil }
+    if ActivityPreview.diagnosticsEnabled {
+      for activity in Live.activities { diagnose(activity.content.state) }
+    }
     var registration = ["token": hex(token), "tokenKey": try key().publicKey.rawRepresentation.notificationBase64]
-    if let preview = try? ActivityPreview.key(create: true) {
+    if Bundle.main.object(forInfoDictionaryKey: "ExpoWidgetsAppGroupIdentifier") != nil {
+      let preview: P256.KeyAgreement.PrivateKey
+      if reuse {
+        guard let record = try ActivityPreviewStore.shared().load(), record.grant == current() else { return nil }
+        preview = record.key
+      } else {
+        preview = P256.KeyAgreement.PrivateKey()
+        pendingPreview = preview
+      }
       let bytes = preview.publicKey.x963Representation
       registration["previewX"] = bytes[1...32].notificationBase64
       registration["previewY"] = bytes[33...64].notificationBase64
@@ -57,9 +70,17 @@ actor ActivityBridge {
 
   func configure(_ json: String?) async throws {
     let next = try json.map { try JSONDecoder().decode(ActivityRegistration.self, from: Data($0.utf8)) }
-    guard current() != next else { return }
-    if Bundle.main.object(forInfoDictionaryKey: "ExpoWidgetsAppGroupIdentifier") != nil {
-      try NotificationVault.remove(ActivityPreview.grantName)
+    let store = Bundle.main.object(forInfoDictionaryKey: "ExpoWidgetsAppGroupIdentifier") != nil ? try ActivityPreviewStore.shared() : nil
+    let preview = pendingPreview
+    pendingPreview = nil
+    if let next, current() == next {
+      if let store, try store.load()?.grant != next { throw ActivityPreview.Failure.grant }
+      return
+    }
+    try store?.remove()
+    if store != nil {
+      try NotificationVault.remove("activity.preview.grant")
+      try NotificationVault.remove("activity.preview.key")
     }
     try NotificationVault.remove(grantName)
     for activity in Live.activities where activity.content.state.name == "TaskStatusActivity" {
@@ -68,10 +89,10 @@ actor ActivityBridge {
     if let next {
       guard let url = URL(string: next.origin), url.scheme == "https", url.host != nil, url.user == nil,
         url.password == nil, url.path.isEmpty, url.query == nil, url.fragment == nil else { throw NotificationFailure.invalid }
-      let bytes = try JSONEncoder().encode(next)
-      try NotificationVault.put(grantName, bytes)
-      if (try? ActivityPreview.key(create: false)) != nil {
-        try NotificationVault.put(ActivityPreview.grantName, bytes)
+      try NotificationVault.put(grantName, JSONEncoder().encode(next))
+      if let store {
+        guard let preview else { throw ActivityPreview.Failure.key }
+        try store.save(next, key: preview)
       }
     }
   }
@@ -92,6 +113,13 @@ actor ActivityBridge {
     }
   }
 
+  private func diagnose(_ state: LiveActivityAttributes.ContentState) {
+    guard ActivityPreview.diagnosticsEnabled, state.name == "TaskStatusActivity",
+      let props = try? JSONSerialization.jsonObject(with: Data(state.props.utf8)) as? [String: Any],
+      props["generation"] != nil else { return }
+    _ = ActivityPreview.resolve(props, source: .app)
+  }
+
   private func watch(_ activity: Live) {
     let content = activity.content.state
     guard content.name == "TaskStatusActivity", let props = try? JSONSerialization.jsonObject(with: Data(content.props.utf8)) as? [String: Any],
@@ -101,6 +129,10 @@ actor ActivityBridge {
       observing.remove(activity.id)
       return
     }
+    let diagnostics = ActivityPreview.diagnosticsEnabled ? Task {
+      diagnose(content)
+      for await update in activity.contentUpdates { diagnose(update.state) }
+    } : nil
     let tokens = Task {
       var last = activity.pushToken
       if let last { enqueue(generation, last) }
@@ -116,6 +148,7 @@ actor ActivityBridge {
           break
         }
       }
+      diagnostics?.cancel()
       tokens.cancel()
       observing.remove(activity.id)
     }

@@ -189,6 +189,7 @@ pub struct AppRecipeHooks {
 
 #[derive(Clone)]
 pub struct AppRecipeExecutionContext {
+    pub pinned: bool,
     pub app_id: String,
     pub capabilities: FinalComputerCapabilities,
     pub on_phase: Option<RecipePhaseHook>,
@@ -700,6 +701,7 @@ impl AppRecipeExecutor {
                     &context.app_id,
                     packages,
                     pinned_version,
+                    context.pinned,
                 ) {
                     let _ = fs::remove_dir_all(&staging);
                     return Err(error);
@@ -916,6 +918,7 @@ impl AppRecipeExecutor {
                 &extracted,
                 &target,
                 &context.app_id,
+                context.pinned,
                 package,
                 package_version,
                 version,
@@ -1559,6 +1562,7 @@ fn write_native_package_manifest(
     staging: &Path,
     install_root: &Path,
     app_id: &str,
+    pinned: bool,
     package: &str,
     package_version: &str,
     version: &str,
@@ -1581,6 +1585,7 @@ fn write_native_package_manifest(
         }
     };
     let manifest = NativeAppManifest {
+        pinned,
         schema_version: 1,
         app_id: app_id.to_string(),
         version: version.to_string(),
@@ -2192,17 +2197,21 @@ fn write_managed_node_package_manifest(
     app_id: &str,
     packages: &[String],
     version: &str,
+    pinned: bool,
 ) -> Result<(), AppRecipeExecutionError> {
     let packages = packages
         .iter()
         .map(|package| (package.clone(), Value::String(version.to_string())))
         .collect::<serde_json::Map<_, _>>();
-    let manifest = json!({
+    let mut manifest = json!({
         "appId": app_id,
         "packages": packages,
         "source": "npm",
         "installedAt": chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
     });
+    if pinned {
+        manifest["pinned"] = json!(true);
+    }
     fs::write(
         staging.join("managed-app.json"),
         format!(
@@ -2999,6 +3008,7 @@ mod tests {
         let mut executor = AppRecipeExecutor::new(&base, &state);
         let capabilities = crate::detect_final_computer_capabilities_sync();
         let context = AppRecipeExecutionContext {
+            pinned: false,
             app_id: "tool".into(),
             capabilities: capabilities.clone(),
             on_phase: None,
@@ -3219,6 +3229,7 @@ mod tests {
             tarball_url: None,
         };
         let context = AppRecipeExecutionContext {
+            pinned: false,
             app_id: "native-tool".to_string(),
             capabilities: FinalComputerCapabilities {
                 platform: FinalComputerPlatform::Linux,
@@ -3541,6 +3552,7 @@ echo installed
         output: Option<Arc<dyn Fn(&str, &str) + Send + Sync>>,
     ) -> AppRecipeExecutionContext {
         AppRecipeExecutionContext {
+            pinned: false,
             app_id: "codex".into(),
             capabilities: FinalComputerCapabilities {
                 platform: FinalComputerPlatform::Linux,

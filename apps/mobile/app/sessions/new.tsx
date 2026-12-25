@@ -6,7 +6,7 @@ import { View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AI_SESSION_DEFAULT_REASONING_EFFORT, aiSessionMessageForMentionSpans, type AiSessionMentionSpan, type AiSessionModelSelection, type AiSessionPermissionMode, type AiSessionReasoningEffort } from '@task-handoff/protocol/ai-sessions';
 import { supportsAiSessionComposerMentionKind, normalizeAiSessionReasoningEffortCapabilities } from '@task-handoff/protocol/ai-session-provider-capabilities';
-import { aiSessionMessageText, type AiSessionCatalogModelEntity, type ControlPlaneClient } from '@task-handoff/control-plane-client';
+import { aiSessionMessageText, selectableLocalFolders, type AiSessionCatalogModelEntity, type ControlPlaneClient } from '@task-handoff/control-plane-client';
 import { directoryAiSessionComposerMentionCapabilities, directoryAiSessionProviderCapability, supportsDirectoryAiSessionAttachmentOnlyMessages, supportsDirectoryAiSessionCreationMentions, supportsDirectoryAiSessionMessageMentions } from '@task-handoff/protocol/control-plane-directory';
 
 import { NewSessionForm } from '../../src/ai-sessions/NewSessionForm';
@@ -17,6 +17,7 @@ import { createMobileAiSession, lifecycleGuidance } from '../../src/ai-sessions/
 import { aiSessionCreationPreferencesFor, getAiSessionCreationPreferences, rememberAiSessionCreationPreferences, subscribeAiSessionCreationPreferences } from '../../src/ai-sessions/creation-preferences';
 import { resolveAiSessionCreationModelSelection } from '../../src/ai-sessions/model-selection';
 import { useSessionModelGroups } from '../../src/ai-sessions/use-session-model-groups';
+import { useStorySessionFolders } from '../../src/ai-sessions/use-story-session-folders';
 import { mobilePastedImage, mobilePastedText, uploadMobileAttachment, usableUploadRefs, validateMobileLocalFile, type MobilePendingAttachment } from '../../src/ai-sessions/attachments';
 import { isCameraPermissionDeniedError, pickCamera, pickDocument, pickImage, type MobileLocalFile } from '../../src/platform/file-picker';
 import { createMobileControlPlaneClient } from '../../src/control-plane/client';
@@ -65,7 +66,7 @@ export default function NewAiSessionRoute() {
   const [modelEntities, setModelEntities] = useState<AiSessionCatalogModelEntity[]>([]);
   const [modelSelectionDraft, setModelSelectionDraft] = useState<{ instanceId: string; agent: string; value: AiSessionModelSelection }>();
   const [reasoningSelection, setReasoningSelection] = useState<{ instanceId: string; agent: string; value: AiSessionReasoningEffort }>();
-  const [folderState, setFolderState] = useState<{ nodeId: string; folders: AiSessionFolderOption[] }>({ nodeId: '', folders: [] });
+  const [folderState, setFolderState] = useState<{ controlPlaneId?: string; instanceId: string; folders: AiSessionFolderOption[] }>();
   const [workspaceState, setWorkspaceState] = useState<AiSessionWorkspaceSelectionState>({ mode: 'current-folder' });
   const [worktreeDialogOpen, setWorktreeDialogOpen] = useState(false);
   const [creatingWorktree, setCreatingWorktree] = useState(false);
@@ -100,7 +101,11 @@ export default function NewAiSessionRoute() {
     ? selection.agent!
     : selectedInstance?.availableAgents[0]?.id ?? '';
   const folderId = selection.instanceId === selectedInstanceId ? selection.folderId : undefined;
-  const folders = folderState.nodeId === selectedInstance?.nodeId ? folderState.folders : [];
+  const folders = folderState?.instanceId === selectedInstanceId && folderState.controlPlaneId === controlPlaneId ? folderState.folders : [];
+  const creationStory = requestedStoryId
+    ? storyListState.stories.find((story) => story.id === requestedStoryId && story.ownerNodeId === selectedInstance?.nodeId)
+    : undefined;
+  const pickerFolders = useStorySessionFolders(folders, creationStory);
   const selectedFolder = folders.find((folder) => folder.id === folderId);
   const selectedCwdFolderId = selectedFolder?.cwdFolderId;
   const maxFileAttachmentBytes = selectedInstance?.config.aiSessionMaxFileAttachmentBytes;
@@ -132,15 +137,18 @@ export default function NewAiSessionRoute() {
     if (!nodeId) return;
     const abort = new AbortController();
     void mobileProfileStore.active().then(async (profile) => {
-      if (!profile || abort.signal.aborted) return;
+      if (!profile || profile.identity.controlPlaneId !== controlPlaneId || abort.signal.aborted) return;
       const api = createMobileControlPlaneClient(profile, mobileSecureStore).api;
       const [nextFolders, source] = await Promise.all([
         api.resources.nodeLocalFolders(nodeId, abort.signal),
         api.resources.instanceWorkspaceSource(selectedInstanceId, abort.signal).catch(() => undefined),
       ]);
       if (abort.signal.aborted) return;
-      const folderOptions = aiSessionFolderOptions(source, selectedInstance?.workspace.path, nextFolders, locale);
-      const defaultFolderId = defaultAiSessionFolderId(source, selectedInstance?.workspace.path, nextFolders);
+      const selectable = source?.type === 'local-folder'
+        ? selectableLocalFolders(nextFolders, selectedInstance.runtime.type === 'local', source.path)
+        : [];
+      const folderOptions = aiSessionFolderOptions(source, selectedInstance.workspace.path, selectable, locale);
+      const defaultFolderId = defaultAiSessionFolderId(source, selectedInstance.workspace.path, selectable);
       const requestedFolderId = useRequestedDefaults && selectedInstanceId === requestedInstanceId
         ? initialAiSessionFolderId(folderOptions, {
           cwd: requestedCwd,
@@ -150,7 +158,7 @@ export default function NewAiSessionRoute() {
           workspacePath: selectedInstance?.workspace.path,
         })
         : undefined;
-      setFolderState({ nodeId, folders: folderOptions });
+      setFolderState({ controlPlaneId, instanceId: selectedInstanceId, folders: folderOptions });
       setSelection((current) => {
         const sameInstance = current.instanceId === selectedInstanceId;
         const selectedFolderId = sameInstance && folderOptions.some((folder) => folder.id === current.folderId)
@@ -163,10 +171,10 @@ export default function NewAiSessionRoute() {
         };
       });
     }).catch(() => {
-      if (!abort.signal.aborted) setFolderState({ nodeId, folders: [] });
+      if (!abort.signal.aborted) setFolderState(undefined);
     });
     return () => abort.abort();
-  }, [requestedCwd, requestedCwdFolderId, requestedInstanceId, selectedInstance?.nodeId, selectedInstance?.runtime.type, selectedInstance?.workspace.path, selectedInstanceId, useRequestedDefaults]);
+  }, [controlPlaneId, locale, requestedCwd, requestedCwdFolderId, requestedInstanceId, selectedInstance?.nodeId, selectedInstance?.runtime.type, selectedInstance?.workspace.path, selectedInstanceId, useRequestedDefaults]);
 
   useEffect(() => {
     const abort = new AbortController();
@@ -395,7 +403,7 @@ export default function NewAiSessionRoute() {
     instances={state.instances}
     nodes={state.nodes}
     selectedInstance={selectedInstance}
-    folders={folders}
+    folders={pickerFolders}
     selectedInstanceId={selectedInstanceId}
     selectedAgent={agent}
     selectedFolderId={folderId}

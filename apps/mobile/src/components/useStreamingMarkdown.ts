@@ -1,6 +1,8 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { createContext, useCallback, useContext, useLayoutEffect, useRef, useState } from 'react';
 
 import { splitGraphemes } from './graphemes';
+
+export const MarkdownPlaybackContext = createContext(true);
 
 const MIN_CHARS_PER_SECOND = 30;
 const MAX_CHARS_PER_SECOND = 240;
@@ -28,6 +30,8 @@ export function nextStreamingMarkdownCommit(visible: string, target: string) {
 }
 
 export function useStreamingMarkdown(source: string, streaming: boolean, sourceKey?: string) {
+  const active = useContext(MarkdownPlaybackContext);
+  const wasActiveRef = useRef(active);
   const [visible, setVisible] = useState(source);
   const [revealEnabled, setRevealEnabled] = useState(false);
   const visibleRef = useRef(source);
@@ -37,8 +41,6 @@ export function useStreamingMarkdown(source: string, streaming: boolean, sourceK
   const graphemeQueueRef = useRef<string[]>([]);
   const graphemeCursorRef = useRef(0);
   const timerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  const generationRef = useRef(0);
-  const scheduleRef = useRef<() => void>(() => undefined);
 
   const stopTimer = useCallback(() => {
     if (timerRef.current !== undefined) clearTimeout(timerRef.current);
@@ -58,7 +60,7 @@ export function useStreamingMarkdown(source: string, streaming: boolean, sourceK
     graphemeCursorRef.current = 0;
   }, []);
 
-  const schedule = useCallback(() => {
+  const schedule = useCallback(function scheduleNext() {
     if (
       timerRef.current !== undefined
       || graphemeCursorRef.current >= graphemeQueueRef.current.length
@@ -73,66 +75,37 @@ export function useStreamingMarkdown(source: string, streaming: boolean, sourceK
       graphemeCursorRef.current = nextCursor;
       const next = visibleRef.current + addition;
       publish(next);
-      scheduleRef.current();
+      scheduleNext();
     }, COMMIT_INTERVAL_MS);
   }, [publish]);
 
-  useEffect(() => {
-    scheduleRef.current = schedule;
-  }, [schedule]);
-
-  useEffect(() => {
+  useLayoutEffect(() => {
     const keyChanged = sourceKeyRef.current !== sourceKey;
-    if (keyChanged) {
-      const generation = ++generationRef.current;
-      stopTimer();
-      sourceKeyRef.current = sourceKey;
-      sourceRef.current = source;
-      graphemeQueueRef.current = [];
-      graphemeCursorRef.current = 0;
-      wasStreamingRef.current = streaming;
-      setRevealEnabled(false);
-      publish(source);
-      queueMicrotask(() => {
-        if (generationRef.current === generation) setRevealEnabled(true);
-      });
-      return;
-    }
-
+    const wasActive = wasActiveRef.current;
     const previousSource = sourceRef.current;
     const wasStreaming = wasStreamingRef.current;
+    wasActiveRef.current = active;
+    sourceKeyRef.current = sourceKey;
     sourceRef.current = source;
     wasStreamingRef.current = streaming;
 
-    if (!streaming && !wasStreaming) {
-      stopTimer();
-      graphemeQueueRef.current = [];
-      graphemeCursorRef.current = 0;
-      publish(source);
-      return;
-    }
-
-    if (!source.startsWith(previousSource) || !source.startsWith(visibleRef.current)) {
-      const generation = ++generationRef.current;
+    if (!active || !wasActive || keyChanged || !wasStreaming
+      || !source.startsWith(previousSource) || !source.startsWith(visibleRef.current)
+      || source.length - visibleRef.current.length > (streaming ? 120 : 48)) {
       stopTimer();
       graphemeQueueRef.current = [];
       graphemeCursorRef.current = 0;
       setRevealEnabled(false);
       publish(source);
-      queueMicrotask(() => {
-        if (generationRef.current === generation) setRevealEnabled(true);
-      });
       return;
     }
 
+    setRevealEnabled(true);
     rebuildQueue(source);
     schedule();
-  }, [publish, rebuildQueue, schedule, source, sourceKey, stopTimer, streaming]);
+  }, [active, publish, rebuildQueue, schedule, source, sourceKey, stopTimer, streaming]);
 
-  useEffect(() => () => {
-    generationRef.current += 1;
-    stopTimer();
-  }, [stopTimer]);
+  useLayoutEffect(() => stopTimer, [stopTimer]);
 
-  return { revealEnabled: Boolean(sourceKey) && revealEnabled, visible };
+  return { revealEnabled: active && Boolean(sourceKey) && revealEnabled, visible };
 }

@@ -422,6 +422,13 @@ jobs:
           fi
           for app_path in "$@"; do
             codesign --verify --deep --strict --verbose=2 "$app_path"
+            for target in darwin-arm64 darwin-x64; do
+              helper="$app_path/Contents/Resources/app.asar.unpacked/node_modules/node-pty/prebuilds/$target/spawn-helper"
+              if [[ ! -f "$helper" || ! -x "$helper" ]]; then
+                echo "::error::Missing or non-executable node-pty spawn helper: $helper"
+                exit 1
+              fi
+            done
             entitlements="$(codesign -d --entitlements :- "$app_path" 2>/dev/null)"
             if [[ "$entitlements" != *"<string>M75UTP47ZL.com.taskhandoff.desktop.webauthn</string>"* ]]; then
               echo "::error::Signed TaskHandoff.app is missing the WebAuthn keychain-access-groups entitlement"

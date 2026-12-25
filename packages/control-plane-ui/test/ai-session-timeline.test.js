@@ -1370,6 +1370,10 @@ test("command and ordinary activity details share the Shell card while diff and 
   assert.match(group, /v-else-if="activity.activityKind === 'reasoning' && activity.output"[\s\S]*<MarkdownContent :content="activity.output"/);
   assert.match(group, /<AiSessionActivityResult v-else[^>]*:shell="isCommandActivity\(activity\)"[^>]*:input="aiSessionActivityDetailInput\(activity\)"/);
   assert.match(result, /<ScrollArea v-if="content"/);
+  assert.match(group, /:output-truncated="activity.outputTruncated"/);
+  assert.match(result, /<header[^>]*>[^]*?commandShell[^]*?v-if="outputTruncated"[^]*?sessions.timeline.outputTruncated[^]*?<\/header>/);
+  assert.match(result, /\.ai-session-activity-result-truncated \{[^}]*var\(--status-warning\)/);
+  assert.doesNotMatch(result.split("</header>")[1].split("</template>")[0], /outputTruncated/);
   assert.match(result, /\.ai-session-activity-result \{[^}]*border: 1px solid var\(--line-subtle\)/);
   assert.match(result, /sessions.timeline.input[\s\S]*<code>\{\{ inputText \}\}[\s\S]*sessions.timeline.output[\s\S]*<code>\{\{ output \}\}/);
   assert.match(result, /\.ai-session-activity-result pre\.ai-session-activity-result-command \{ color: var\(--text-muted\); \}/);

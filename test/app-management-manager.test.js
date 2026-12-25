@@ -21,6 +21,7 @@ const { AppRecipeExecutionError, createAppRecipeExecutor } = require("../package
 const { AppInstallEnvironmentManager, MANAGED_NODE_VERSION } = require("../packages/controlled-instance/src/web/app-install-environment.ts");
 const { createWebApp } = require("../packages/controlled-instance/src/web/server.ts");
 const { AppProcessStopTimeoutError } = require("../packages/app-runtime/src/runtime.ts");
+const { resolveManagedVersion, managedVersionMinimum, allowedManagedVersion } = require("../packages/app-runtime/src/registry-native-package.ts");
 
 const capabilities = { platform: "linux", arch: "x64", installers: ["apt"], privilege: "root" };
 function app(id = "tool") {
@@ -34,6 +35,81 @@ function stateDirs(prefix) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
   return { stateDir: path.join(root, "state"), installBaseDir: path.join(root, "apps") };
 }
+
+test("managed versions resolve the exact platform artifact and enforce the October baseline", async () => {
+  const recipe = { type: "native-package", package: "@openai/codex", version: "0.165.0", packageVersion: "0.165.0-linux-x64", launchPath: "vendor/bin/codex", platforms: ["linux"] };
+  const minimum = managedVersionMinimum("codex", recipe);
+  assert.equal(minimum, "0.164.0");
+  assert.equal(managedVersionMinimum("remote-desktop", { type: "registry-native-package", platforms: ["win32"] }), "0.0.55");
+  assert.equal(allowedManagedVersion("0.164.0-rc.1", minimum), false);
+  assert.equal(allowedManagedVersion("0.2.1-rc.10", "0.2.1-rc.3"), true);
+  const requested = [];
+  const integrity = `sha512-${Buffer.alloc(64, 1).toString("base64")}`;
+  const options = { fetch: async (url) => {
+    const selector = url.split("/").pop();
+    requested.push(selector);
+    return Response.json({ name: recipe.package, version: selector === "latest" ? "0.180.0" : selector, dist: { integrity, tarball: "https://registry.example.test/cli.tgz" } });
+  } };
+  const latest = await resolveManagedVersion(recipe, capabilities, "latest", minimum, options);
+  assert.equal(latest.version, "0.180.0");
+  assert.equal(latest.packageVersion, "0.180.0-linux-x64");
+  assert.equal(latest.integrity, integrity);
+  const pinned = await resolveManagedVersion(recipe, capabilities, minimum, minimum, options);
+  assert.equal(pinned.packageVersion, "0.164.0-linux-x64");
+  assert.deepEqual(requested, ["latest", "0.180.0-linux-x64", "0.164.0-linux-x64"]);
+  await assert.rejects(resolveManagedVersion(recipe, capabilities, "0.163.0", minimum, options), /0\.164\.0/);
+});
+
+test("pinning survives restart and failed switches, and only latest publishes update reminders", async (context) => {
+  const dirs = stateDirs("managed-selection-");
+  context.after(() => fs.rmSync(path.dirname(dirs.stateDir), { recursive: true, force: true }));
+  const root = path.join(dirs.installBaseDir, "node-package", "gemini");
+  const manifest = path.join(root, "managed-app.json");
+  const definition = app("gemini");
+  definition.distribution.recipes = [{ type: "node-package", platforms: ["linux"], installer: "npm", packages: ["@google/gemini-cli"], managed: true, version: "0.71.1", privilege: "user" }];
+  const calls = [];
+  const events = [];
+  const options = {
+    ...dirs, definitions: () => [definition], capabilities: () => ({ ...capabilities, installers: ["npm"] }),
+    detection: () => ({ state: fs.existsSync(manifest) ? "installed" : "not-installed", executablePaths: [] }),
+    managementSource: async () => "recipe", publish: (event) => events.push(event),
+    resolveVersion: async (recipe, _capabilities, target) => {
+      calls.push(target);
+      if (target === "0.99.0") throw new Error("unavailable");
+      return { ...recipe, version: target === "latest" ? "0.74.1" : target };
+    },
+    execute: async (_operation, recipe, execution) => {
+      fs.mkdirSync(root, { recursive: true });
+      fs.writeFileSync(manifest, JSON.stringify({ appId: execution.appId, pinned: execution.pinned, packages: { [recipe.packages[0]]: recipe.version } }));
+    },
+  };
+  const first = new AppManagementManager(options);
+  assert.equal(first.snapshot().apps[0].targetVersion, "latest");
+  assert.throws(() => first.request("gemini", "install", "low", "0.64.9"), { code: "app_version_invalid" });
+  first.request("gemini", "install", "pin", "0.65.0");
+  assert.throws(() => first.request("gemini", "install", "pin", "latest"), { code: "app_request_id_conflict" });
+  assert.throws(() => first.request("gemini", "install", "next", "latest"), { code: "app_operation_conflict" });
+  await first.waitForIdle();
+  assert.equal(events.at(-1).snapshot.apps[0].targetVersion, "0.65.0");
+  const manager = new AppManagementManager(options);
+  await manager.checkManagedAppUpdates();
+  assert.deepEqual(calls, ["0.65.0"]);
+  assert.equal(manager.snapshot().recentJobs[0].targetVersion, "0.65.0");
+  assert.equal(manager.snapshot().apps[0].canUpdate, false);
+  await assert.rejects(manager.checkForUpdate("gemini"), { code: "app_operation_unavailable" });
+  assert.throws(() => manager.request("gemini", "update"), { code: "app_version_pinned" });
+  const failed = manager.request("gemini", "update", "fail", "0.99.0");
+  await manager.waitForIdle();
+  assert.equal(manager.getJob(failed.id).state, "failed");
+  assert.equal(manager.snapshot().apps[0].targetVersion, "0.65.0");
+  manager.request("gemini", "update", "follow", "latest");
+  await manager.waitForIdle();
+  assert.equal(manager.snapshot().apps[0].targetVersion, "latest");
+  assert.equal((await manager.checkForUpdate("gemini")).status, "up-to-date");
+  fs.writeFileSync(manifest, JSON.stringify({ appId: "gemini", packages: { "@google/gemini-cli": "0.65.0" } }));
+  await manager.checkManagedAppUpdates();
+  assert.equal(events.at(-1).snapshot.apps[0].updateCheck.status, "update-available");
+});
 
 test("jobs are persisted before execution and finish only after authoritative detection", async () => {
   const dirs = stateDirs("task-handoff-app-manager-");

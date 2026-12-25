@@ -215,6 +215,7 @@ function defaultControlledInstanceFeatures() {
     modelRelay: emptyModelRelayCapabilities(),
     managedModelEnvironment: emptyManagedModelEnvironmentCapabilities(),
     appInstallEnvironment: emptyAppInstallEnvironmentCapabilities(),
+    appVersionSelection: false,
     aiSessionSendIdempotency: false,
     aiSessionMessageMentions: false,
     aiSessionResourceMentions: false,
@@ -449,6 +450,7 @@ export const ControlledInstanceFeatureCapabilitiesSchema = z.object({
   remoteDesktop: z.preprocess((value) => value === undefined ? undefined : normalizeRemoteDesktopCapabilities(value), RemoteDesktopCapabilitiesSchema.optional()),
   // Additive capability: absence disables only instance-owned install source settings.
   appInstallEnvironment: ControlledInstanceAppInstallEnvironmentCapabilitiesSchema.optional(),
+  appVersionSelection: z.boolean().optional(),
   // Additive capability: absence disables only Agent browser control.
   embeddedBrowserChannel: EmbeddedBrowserChannelCapabilitiesSchema.optional(),
   // Additive capability: absence disables only managed thctl instance connections.
@@ -523,6 +525,7 @@ type NormalizedControlledInstanceCapabilities = ControlledInstanceCapabilities &
     modelRelay: ControlledInstanceModelRelayCapabilities;
     managedModelEnvironment: ControlledInstanceManagedModelEnvironmentCapabilities;
     appInstallEnvironment: ControlledInstanceAppInstallEnvironmentCapabilities;
+    appVersionSelection: boolean;
     instanceShell: InstanceShellCapabilities;
     remoteDesktop: RemoteDesktopCapabilities;
     embeddedBrowserChannel: EmbeddedBrowserChannelCapabilities;
@@ -573,6 +576,7 @@ export function normalizeControlledInstanceCapabilities(capabilities: unknown): 
     "aiSessionMessageMentions",
     "aiSessionResourceMentions",
     "appSessionTerminalInput",
+    "appVersionSelection",
     "aiSessionBrowserTargetMentions",
     "aiSessionQueuePause",
     "aiSessionAttachmentOnlyMessages",
@@ -744,6 +748,10 @@ export function supportsControlledInstanceCodexManagedSettings(capabilities: unk
 
 export function supportsControlledInstanceNodeAgentConnectionUpdate(capabilities: unknown) {
   return normalizeControlledInstanceCapabilities(capabilities).features.nodeAgentConnectionUpdate;
+}
+
+export function supportsControlledInstanceAppVersionSelection(capabilities: unknown) {
+  return normalizeControlledInstanceCapabilities(capabilities).features.appVersionSelection;
 }
 
 export function controlledInstanceAppInstallEnvironmentCapabilities(capabilities: unknown) {
@@ -1278,7 +1286,9 @@ export const ManagedAppUpdateStateSchema = z.object({
   reason: TrimmedTextSchema.max(500).optional(),
 });
 export const ManagedAppUpdateCheckSchema = ManagedAppUpdateStateSchema.extend({ appId: IdSchema });
+export const ManagedAppVersionTargetSchema = NonEmptyTrimmedTextSchema.max(120).regex(/^(?:latest|\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)$/);
 export const ManagedAppProjectionSchema = z.object({
+  targetVersion: ManagedAppVersionTargetSchema.optional(),
   id: IdSchema,
   name: NonEmptyTrimmedTextSchema.max(120),
   kind: z.enum(["tty", "gui", "web"]),
@@ -1319,6 +1329,7 @@ export const AppManagementErrorSchema = z.object({
   sessionIds: z.array(IdSchema).max(64).optional(),
 });
 export const AppManagementJobSchema = z.object({
+  targetVersion: ManagedAppVersionTargetSchema.optional(),
   id: IdSchema,
   requestId: IdSchema.optional(),
   // Frozen when the job is accepted so a queued install cannot silently use
@@ -1351,6 +1362,7 @@ export const AppManagementSnapshotSchema = z.object({
   observedAt: TimestampSchema,
 });
 export const AppManagementOperationRequestSchema = z.object({
+  targetVersion: ManagedAppVersionTargetSchema.optional(),
   requestId: IdSchema.optional(),
 });
 export const AppManagementJobResponseSchema = z.object({

@@ -23,10 +23,16 @@ async function buildServerArchive(appOutDir, options = {}) {
   await createPackageWithOptions(source, path.join(resources, "app.asar"), { unpack: options.unpack });
 }
 
-test("afterPack forces node-pty to use its prebuild without doubling app.asar.unpacked", () => {
+test("afterPack prepares executable macOS node-pty helpers without doubling app.asar.unpacked", (contextTest) => {
   const appOutDir = fs.mkdtempSync(path.join(os.tmpdir(), "task-handoff-after-pack-"));
+  contextTest.after(() => fs.rmSync(appOutDir, { recursive: true, force: true }));
   const nodePtyRoot = path.join(appOutDir, "TaskHandoff.app", "Contents", "Resources", "app.asar.unpacked", "node_modules", "node-pty");
   const libDir = path.join(nodePtyRoot, "lib");
+  const helpers = ["darwin-arm64", "darwin-x64"].map((target) => path.join(nodePtyRoot, "prebuilds", target, "spawn-helper"));
+  for (const helper of helpers) {
+    fs.mkdirSync(path.dirname(helper), { recursive: true });
+    fs.writeFileSync(helper, "helper", { mode: 0o644 });
+  }
   fs.mkdirSync(path.join(nodePtyRoot, "build", "Release"), { recursive: true });
   fs.mkdirSync(libDir, { recursive: true });
   fs.writeFileSync(path.join(nodePtyRoot, "build", "Release", "pty.node"), "rebuilt");
@@ -41,10 +47,15 @@ test("afterPack forces node-pty to use its prebuild without doubling app.asar.un
     packager: { appInfo: { productFilename: "TaskHandoff" } },
   };
   normalizeNodePtyRuntime(context);
+  for (const helper of helpers) {
+    if (process.platform !== "win32") assert.equal(fs.statSync(helper).mode & 0o777, 0o755);
+  }
   normalizeNodePtyRuntime(context);
 
   assert.equal(fs.existsSync(path.join(nodePtyRoot, "build")), false);
   assert.match(fs.readFileSync(path.join(libDir, "unixTerminal.js"), "utf8"), /app\\\.asar\(\?!\\\.unpacked\)/);
+  fs.unlinkSync(helpers[0]);
+  assert.throws(() => normalizeNodePtyRuntime(context), /darwin-arm64.*spawn-helper/);
 });
 
 test("afterPack rejects missing and unintentionally unpacked archive entries", async (contextTest) => {

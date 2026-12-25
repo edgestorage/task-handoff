@@ -187,6 +187,7 @@ export class StoryAgentToolBridge {
                 await this.thctlInstanceTools().connection(
                   session.id,
                   THCTL_INSTANCE_AGENT_TOOL_SCHEMAS.thctl_instance_connection.input.parse(input.arguments ?? {}),
+                  request.signal,
                 ),
               )
               : isThMiniAppAgentToolName(input.tool)

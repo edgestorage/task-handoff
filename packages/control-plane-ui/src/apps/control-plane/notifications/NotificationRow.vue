@@ -30,7 +30,7 @@ useResizeObserver(message, () => {
         <Badge v-if="!item.read" variant="secondary" class="unread-label">{{ t('navigation.notifications.unread') }}</Badge>
         <time :datetime="item.createdAt" :title="fullTime">{{ timestamp }}</time>
       </span>
-      <span class="title">{{ item.title }}</span>
+      <span class="title">{{ item.sessionCompletion ? t('navigation.notifications.completed') : item.title }}</span>
       <span :id="messageId" ref="message" class="message" :class="{ collapsed: !expanded }">{{ item.message }}</span>
     </button>
     <Button v-if="truncated" variant="ghost" size="sm" class="details-toggle" :aria-expanded="expanded"

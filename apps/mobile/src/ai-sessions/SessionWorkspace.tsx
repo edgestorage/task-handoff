@@ -7,6 +7,8 @@ import { CircleHelp, CornerDownRight, GripVertical, Pause, Pencil, Play, RotateC
 import { Alert, FlatList, Keyboard, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import Animated, { Easing, interpolate, ReduceMotion, useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { MarkdownPlaybackContext } from '../components/useStreamingMarkdown';
+import { subscribeToAppLifecycle } from '../platform/lifecycle';
 import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
 import { aiSessionCommandRequiresIdle, aiSessionMessageText, canInterruptAiSession, isAiSessionApprovalPending, parseAiSessionCommand, type ControlPlaneAiSessionSummary, type ControlPlaneClient } from '@task-handoff/control-plane-client';
 import type { MobileModelGroup } from './model-selection';
@@ -169,6 +171,8 @@ export function SessionWorkspace({
 }) {
   const insets = useSafeAreaInsets();
   const composerBottomInset = Math.max(insets.bottom, 8);
+  const [appActive, setAppActive] = useState(true);
+  useEffect(() => subscribeToAppLifecycle((phase) => setAppActive(phase === 'active')), []);
   const { colors } = useMobileTheme();
   const { t } = useI18n();
   const adaptive = useAdaptiveContentLayout(ADAPTIVE_READING_MAX_WIDTH);
@@ -1188,6 +1192,7 @@ export function SessionWorkspace({
     <View style={[styles.fill, { backgroundColor: colors.background }]} testID="session-workspace-background">
       <KeyboardAvoidingView behavior={sessionKeyboardAvoidingBehavior(Platform.OS)} style={[styles.fill, { backgroundColor: colors.background }]} testID="session-workspace">
       <View onTouchStart={dismissKeyboard} style={[styles.fill, { backgroundColor: colors.background }]} testID="session-content">
+        <MarkdownPlaybackContext.Provider value={focused && appActive}>
         <SessionDetail
           aiSessions={aiSessions}
           appSessions={appSessions}
@@ -1244,6 +1249,7 @@ export function SessionWorkspace({
           contentError={loadError}
           workspaceName={workspaceName}
         />
+        </MarkdownPlaybackContext.Provider>
       </View>
       <>
         <Animated.View pointerEvents="none" style={[styles.composerBackdrop, overlayInsetStyle, { height: 16 }, composerFadeBackdropStyle]} testID="session-composer-fade-backdrop">

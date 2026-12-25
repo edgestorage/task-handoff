@@ -129,10 +129,35 @@ async fn invoke_for_session(
                     "The thctl_instance_connection arguments are invalid: {error}"
                 ))
             })?;
-        Ok(state
+        let pending = state.internal_triggers.begin(session);
+        let waiting = state
+            .thctl_instance_connections
+            .authorized_connections()
+            .is_empty();
+        let mut output = state
             .thctl_instance_agent_tools
             .connection(&session.id, input)
-            .await)
+            .await;
+        let connected = output["connections"].as_array().is_some_and(|connections| {
+            connections
+                .iter()
+                .any(|entry| entry["state"] == "connected")
+        });
+        if waiting
+            && !state.is_draining()
+            && (output["status"] == "pending" || (output["status"] == "granted" && !connected))
+        {
+            if let (Some(pending), Some(request_ref)) = (pending, output["requestRef"].as_str()) {
+                if pending.arm_thctl(
+                    state.ai_session_controller.clone(),
+                    state.thctl_instance_connections.clone(),
+                    request_ref.to_string(),
+                ) {
+                    output["message"] = Value::String("End this turn and tell the user you are waiting for the thctl connection. This session will resume automatically once approved and connected. Do not poll or request access again.".to_string());
+                }
+            }
+        }
+        Ok(output)
     } else if tool == AiSessionAgentToolName::AgentRun {
         let request_id = invocation_request_id(provider, provider_session_id, call_id);
         let member = state

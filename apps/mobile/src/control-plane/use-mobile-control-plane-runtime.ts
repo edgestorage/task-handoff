@@ -55,6 +55,7 @@ export type MobileControlPlaneRuntimePhase =
 
 export type MobileControlPlaneDomain = {
   key: string;
+  scope?: 'shared' | 'page';
   topics: readonly string[];
   /** Snapshot responsibility is separate from event subscription scope. */
   snapshotTopics?: readonly string[];
@@ -83,6 +84,11 @@ export const MOBILE_BACKGROUND_CONNECTION_GRACE_MS = 30_000;
 
 export class MobileControlPlaneConnectionCoordinator {
   currentCapabilities: ControlPlanePublicCapabilities;
+  private identityVerified = false;
+
+  get liveActivityCapability() {
+    return this.identityVerified ? supportsControlPlaneLiveActivities(this.currentCapabilities) : undefined;
+  }
   private readonly domains = new Map<string, MobileControlPlaneDomain>();
   private readonly listeners = new Set<() => void>();
   private readonly transientDemands = new Map<symbol, AiSessionTransientSubscription>();
@@ -90,7 +96,7 @@ export class MobileControlPlaneConnectionCoordinator {
   private readonly syncedDomains = new Set<MobileControlPlaneDomain>();
   private connection?: MobileControlPlaneEventConnection;
   private abortController?: AbortController;
-  private reconnectTimer?: ReturnType<typeof setTimeout>;
+  private reconnect?: { timer: ReturnType<typeof setTimeout>; interruptible: boolean; unsubscribe?: () => void };
   private mobileSessionRenewalTimer?: ReturnType<typeof setTimeout>;
   private connectTimer?: ReturnType<typeof setTimeout>;
   private stableTimer?: ReturnType<typeof setTimeout>;
@@ -187,6 +193,7 @@ export class MobileControlPlaneConnectionCoordinator {
 
   stop() {
     this.desiredSignature = '';
+    this.reconnectBackoff.reset();
     this.syncedDomains.clear();
     this.domainSyncPending = false;
     this.controlPlaneClosed = false;
@@ -266,16 +273,19 @@ export class MobileControlPlaneConnectionCoordinator {
 
   private resumeForeground() {
     const startedAt = this.backgroundGraceStartedAt;
+    if (this.foreground && startedAt === undefined) return;
     const graceExpired = startedAt !== undefined
       && Date.now() - startedAt >= MOBILE_BACKGROUND_CONNECTION_GRACE_MS;
     this.clearBackgroundGrace();
     this.foreground = true;
-    if (!graceExpired) return;
-    diagnosticLog.info('runtime.background_grace.expired_while_suspended', {
-      graceMs: MOBILE_BACKGROUND_CONNECTION_GRACE_MS,
-      elapsedMs: Date.now() - startedAt,
-    });
-    this.queueReconcile('environment', true);
+    this.reconnectBackoff.reset();
+    if (graceExpired) {
+      diagnosticLog.info('runtime.background_grace.expired_while_suspended', {
+        graceMs: MOBILE_BACKGROUND_CONNECTION_GRACE_MS,
+        elapsedMs: Date.now() - startedAt,
+      });
+    }
+    if (this.reconnect?.interruptible ?? graceExpired) this.queueReconcile('environment', true);
   }
 
   private clearBackgroundGrace() {
@@ -284,7 +294,7 @@ export class MobileControlPlaneConnectionCoordinator {
     this.backgroundGraceStartedAt = undefined;
   }
 
-  private reconcile(force = false, mode: 'domains' | 'environment' = 'environment') {
+  private reconcile(force = false, mode: 'domains' | 'environment' | 'transport-ready' = 'environment') {
     const desired = this.desiredDomains();
     const signature = desired.map((domain) => domain.key).sort().join('\u0000');
     if (!force && signature === this.desiredSignature) return;
@@ -305,7 +315,7 @@ export class MobileControlPlaneConnectionCoordinator {
         return;
       }
     }
-    void this.restart(desired);
+    void this.restart(desired, mode === 'transport-ready');
   }
 
   private desiredDomains() {
@@ -314,13 +324,24 @@ export class MobileControlPlaneConnectionCoordinator {
       : [];
   }
 
-  private async startDomain(domain: MobileControlPlaneDomain, abortController: AbortController) {
-    await traceDiagnosticTask('runtime.domain.load', {
-      domainKey: domain.key, controlPlaneId: this.profile.identity.controlPlaneId,
-      connectionSequence: this.connectionSequence,
-    }, () => domain.start(abortController.signal), abortController.signal);
-    if (this.abortController !== abortController || abortController.signal.aborted
-      || this.domains.get(domain.key) !== domain || !this.activeDomains.includes(domain)) return;
+  private async startDomain(domain: MobileControlPlaneDomain, abortController: AbortController, mode: 'startup' | 'delta') {
+    const current = () => this.abortController === abortController && !abortController.signal.aborted
+      && this.domains.get(domain.key) === domain && this.activeDomains.includes(domain);
+    try {
+      await traceDiagnosticTask('runtime.domain.load', {
+        domainKey: domain.key, controlPlaneId: this.profile.identity.controlPlaneId,
+        connectionSequence: this.connectionSequence,
+      }, () => domain.start(abortController.signal), abortController.signal);
+    } catch (cause) {
+      if (!current()) return;
+      if (mode === 'startup' && (domain.scope !== 'page' || isMobileDeviceTrustError(cause)
+        || mobileControlPlaneClosedErrorCode(cause))) throw cause;
+      domain.onConnectionError?.(cause instanceof MobileControlPlaneTransportError ? cause : cause instanceof Error
+        ? new MobileControlPlaneTransportError('CONTROL_PLANE_DOMAIN_START_FAILED', cause.message, true)
+        : undefined);
+      return;
+    }
+    if (!current()) return;
     this.syncedDomains.add(domain);
     for (const listener of this.listeners) listener();
   }
@@ -338,7 +359,7 @@ export class MobileControlPlaneConnectionCoordinator {
     this.domainSyncPending = false;
     await Promise.all(desired.filter((domain) => !started.has(domain.key)).map(async (domain) => {
       started.add(domain.key);
-      await this.startDomain(domain, abortController);
+      await this.startDomain(domain, abortController, 'startup');
     }));
   }
 
@@ -359,21 +380,10 @@ export class MobileControlPlaneConnectionCoordinator {
     if (!abortController || abortController.signal.aborted) return;
     const topics = [...new Set(desired.flatMap((domain) => [...domain.topics]))].sort();
     this.connection?.updateTopics?.(topics);
-    await Promise.all(added.map(async (domain) => {
-      try {
-        await this.startDomain(domain, abortController);
-      } catch (cause) {
-        // A newly opened route must never tear down an otherwise healthy shared
-        // connection. Its cached view stays visible and its own retry policy owns
-        // the failed read.
-        domain.onConnectionError?.(cause instanceof Error
-          ? new MobileControlPlaneTransportError('CONTROL_PLANE_DOMAIN_START_FAILED', cause.message, true)
-          : undefined);
-      }
-    }));
+    await Promise.all(added.map((domain) => this.startDomain(domain, abortController, 'delta')));
   }
 
-  private async restart(desired: MobileControlPlaneDomain[]) {
+  private async restart(desired: MobileControlPlaneDomain[], transportReady: boolean) {
     const epoch = ++this.epoch;
     this.syncedDomains.clear();
     this.clearTimers();
@@ -423,8 +433,10 @@ export class MobileControlPlaneConnectionCoordinator {
         : { phase: this.controlPlaneClosed
           ? 'control-plane-closed'
           : this.reconnectBackoff.attempts ? 'reconnecting' : 'verifying' });
-      await traceDiagnosticTask('runtime.transport.revalidate', connectionContext,
-        () => this.revalidateTransport(abortController.signal), abortController.signal);
+      if (!transportReady) {
+        await traceDiagnosticTask('runtime.transport.revalidate', connectionContext,
+          () => this.revalidateTransport(abortController.signal), abortController.signal);
+      }
       diagnosticLog.info('runtime.transport.ready', { connectionId, durationMs: elapsedMs(), reconnectAttempts: this.reconnectBackoff.attempts });
       if (!this.live(epoch, abortController)) return;
       if (this.profile.access.kind === 'direct' && this.mobileSessionRenewalSupported) {
@@ -460,8 +472,10 @@ export class MobileControlPlaneConnectionCoordinator {
         ? payload.controlPlaneId === this.profile.identity.controlPlaneId
         : await verifyControlPlaneIdentity(payload, identity.data.signature).then(() => true, () => false));
       if (!this.live(epoch, abortController)) return;
+      this.identityVerified = !!matches;
       this.currentCapabilities = matches ? payload.capabilities : { ...this.profile.capabilities, notificationPush: false, liveActivities: false };
       diagnosticLog.info('runtime.identity.capabilities', { matched: !!matches,
+        liveActivities: this.liveActivityCapability,
         notificationPush: supportsControlPlaneNotificationPush(this.currentCapabilities) });
       this.publish(this.deviceTrustValue?.state === 'pending'
         ? { phase: 'approved-connecting', deviceTrust: this.deviceTrustValue }
@@ -552,7 +566,7 @@ export class MobileControlPlaneConnectionCoordinator {
   }
 
   private scheduleReconnect(epoch: number, abortController: AbortController, cause?: unknown) {
-    if (!this.live(epoch, abortController) || this.reconnectTimer) return;
+    if (!this.live(epoch, abortController) || this.reconnect) return;
     if (isMobileDeviceTrustError(cause)) {
       this.handleDeviceTrustOutcome(cause.outcome, epoch, abortController);
       return;
@@ -574,23 +588,38 @@ export class MobileControlPlaneConnectionCoordinator {
       ? { phase: 'control-plane-closed', error }
       : { phase: 'reconnecting', ...(error ? { error } : {}) });
     const backoff = this.reconnectBackoff.next();
-    const delay = Math.max(backoff.delay, idempotencyPendingError(cause) ? IDEMPOTENCY_PENDING_RECONNECT_DELAY_MS : 0);
+    const interruptible = !idempotencyPendingError(cause);
+    const delay = Math.max(backoff.delay, interruptible ? 0 : IDEMPOTENCY_PENDING_RECONNECT_DELAY_MS);
     diagnosticLog.warn('runtime.reconnect.scheduled', { attempt: backoff.attempt, delayMs: delay, errorPresent: Boolean(error) });
-    this.reconnectTimer = setTimeout(() => {
-      this.reconnectTimer = undefined;
+    const timer = setTimeout(() => {
       if (!this.live(epoch, abortController)) return;
       this.reconcile(true);
     }, delay);
+    this.reconnect = { timer, interruptible };
+    if (interruptible) {
+      this.reconnect.unsubscribe = this.transport.subscribeReady?.(() => {
+        if (!this.live(epoch, abortController) || this.reconnect?.timer !== timer || !this.connected
+          || !this.foreground || this.backgroundGraceTimer) return;
+        diagnosticLog.info('runtime.reconnect.transport_ready', { attempt: backoff.attempt });
+        this.reconcile(true, 'transport-ready');
+      });
+    }
+  }
+
+  private clearReconnect() {
+    if (!this.reconnect) return;
+    clearTimeout(this.reconnect.timer);
+    this.reconnect.unsubscribe?.();
+    this.reconnect = undefined;
   }
 
   private handleDeviceTrustOutcome(outcome: CloudClientTrustOutcome, epoch: number, abortController: AbortController) {
     if (!this.live(epoch, abortController)) return;
     this.clearConnectTimer();
     if (this.stableTimer) clearTimeout(this.stableTimer);
-    if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
+    this.clearReconnect();
     if (this.deviceTrustTimer) clearTimeout(this.deviceTrustTimer);
     this.stableTimer = undefined;
-    this.reconnectTimer = undefined;
     this.deviceTrustTimer = undefined;
     this.reconnectBackoff.reset();
     this.deviceTrustValue = outcome;
@@ -678,11 +707,10 @@ export class MobileControlPlaneConnectionCoordinator {
   }
 
   private clearTimers() {
-    if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
+    this.clearReconnect();
     if (this.stableTimer) clearTimeout(this.stableTimer);
     if (this.mobileSessionRenewalTimer) clearTimeout(this.mobileSessionRenewalTimer);
     if (this.deviceTrustTimer) clearTimeout(this.deviceTrustTimer);
-    this.reconnectTimer = undefined;
     this.stableTimer = undefined;
     this.mobileSessionRenewalTimer = undefined;
     this.deviceTrustTimer = undefined;
@@ -857,7 +885,7 @@ export function MobileControlPlaneRuntimeProvider({
     profile: active?.profile,
     retryDeviceTrust: () => active?.coordinator.retryDeviceTrust() ?? false,
     notificationCapability: supportsControlPlaneNotificationPush(active?.coordinator.currentCapabilities),
-    liveActivityCapability: supportsControlPlaneLiveActivities(active?.coordinator.currentCapabilities),
+    liveActivityCapability: active?.coordinator.liveActivityCapability,
     triggerCapability: (active?.coordinator.currentCapabilities.triggers ?? active?.direct.transport.currentCapabilities?.triggers ?? active?.profile.capabilities.triggers) === true,
     storyCapability: (active?.coordinator.currentCapabilities.stories ?? active?.direct.transport.currentCapabilities?.stories ?? active?.profile.capabilities.stories) === true,
     transport: active?.direct.transport,

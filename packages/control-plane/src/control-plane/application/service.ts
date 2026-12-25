@@ -32,6 +32,7 @@ import {
   supportsAiSessionNextInputSuggestionModelSelection,
   supportsAiSessionNextInputSuggestionReasoningEffort,
   supportsControlledInstanceCodexManagedSettings,
+  supportsControlledInstanceAppVersionSelection,
   supportsControlledInstanceThMiniAppAgentTools,
   supportsGitCredentialProxy,
   supportsNodeFolderPlaces,
@@ -3267,6 +3268,9 @@ export class ControlPlaneService {
 
   async requestInstanceAppOperation(instanceId: string, appId: string, operation: "install" | "uninstall" | "update", input: AppManagementOperationRequest = {}) {
     const instance = await this.requireControlledInstance(instanceId, true) as ControlledInstance;
+    if (input.targetVersion !== undefined && !supportsControlledInstanceAppVersionSelection(instance.capabilities)) {
+      throw Object.assign(new Error("This instance does not support app version selection."), { statusCode: 409, code: "INSTANCE_APP_VERSION_UNSUPPORTED" });
+    }
     return parseResponse(AppManagementJobResponseSchema, await this.instanceRequest(instance, `/apps/${encodeURIComponent(appId)}/${operation}`, {
       method: "POST",
       headers: { "content-type": "application/json" },

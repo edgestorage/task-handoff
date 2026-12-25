@@ -37,6 +37,7 @@
               <component :is="activityIcon(activity)" v-else class="ai-session-activity-kind-icon" :size="15" aria-hidden="true" />
               <span class="ai-session-activity-title">{{ activityLabel(activity) }}</span>
               <span v-if="activitySummary(activity)" class="ai-session-activity-summary" :title="activityHoverText(activity)">{{ activitySummary(activity) }}</span>
+              <span v-if="activity.outputTruncated && (activity.activityKind === 'reasoning' || fileChanges(activity).length)" class="ai-session-activity-truncated">{{ t("sessions.timeline.outputTruncated") }}</span>
               <small v-if="!isCommandActivity(activity) && visibleStatus(activity.status)">{{ statusLabel(activity.status!) }}</small>
               <ChevronRight v-if="activityIcon(activity)" class="ai-session-activity-disclosure-trailing" :size="15" aria-hidden="true" />
             </button>
@@ -56,7 +57,7 @@
                       <div><MarkdownContent :content="activity.output" :code-tools="markdownCodeTools" /></div>
                     </AiSessionSelectionMenu>
                   </template>
-                  <AiSessionActivityResult v-else :title="activityLabel(activity)" :shell="isCommandActivity(activity)" :input="aiSessionActivityDetailInput(activity)" :output="activity.output" :exit-code="activity.exitCode" />
+                  <AiSessionActivityResult v-else :title="activityLabel(activity)" :shell="isCommandActivity(activity)" :input="aiSessionActivityDetailInput(activity)" :output="activity.output" :output-truncated="activity.outputTruncated" :exit-code="activity.exitCode" />
                 </div>
               </div>
             </Transition>
@@ -314,6 +315,7 @@ function runtimePathBasename(path: string) {
 .ai-session-activity-item-head small + .ai-session-activity-disclosure-trailing { margin-left: 0; }
 .ai-session-activity-item-head[aria-expanded="true"] > .ai-session-activity-disclosure-trailing { transform: rotate(90deg); }
 .ai-session-activity-item-head > .ai-session-activity-summary::before { content: "\00b7"; margin-right: 5px; }
+.ai-session-activity-truncated { color: color-mix(in srgb, var(--status-warning) 74%, var(--text)); font-size: 12px; white-space: normal; }
 .ai-session-activity-item-head small {
   flex: 0 0 auto;
   margin-left: auto;

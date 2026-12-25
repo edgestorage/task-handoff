@@ -98,16 +98,20 @@ test("signed previews coalesce deltas but complete and advance unread sessions i
   if (process.platform === "darwin") {
     const mobile = fileURLToPath(new URL("../../../apps/mobile/", import.meta.url));
     const binary = join(root, "preview-check");
-    execFileSync("xcrun", ["swiftc", ...["NotificationEnvelope", "NotificationVault", "ActivityPreview"].map((name) =>
+    execFileSync("xcrun", ["swiftc", ...["NotificationEnvelope", "ActivityPreview"].map((name) =>
       join(mobile, `modules/task-handoff-notifications/ios/${name}.swift`)), join(mobile, "scripts/check-activity-preview.swift"), "-o", binary]);
     const input = calls.at(-1)!;
-    const props = { ...input.state, previewProof: input.signature, revision: input.revision };
-    const open = (value: typeof props, grantRevision = 1) => execFileSync(binary, [], { encoding: "utf8", input: JSON.stringify({
-      grant: { ...grant, origin, grantRevision }, props: JSON.stringify(value), secret: device.privateKey.export({ format: "jwk" }).d,
+    const props = { ...input.state, previewProof: input.signature, revision: input.revision, generation: "remote", title: "TaskHandoff" };
+    const open = (value: typeof props, grantRevision = 1, key = device.privateKey) => execFileSync(binary, [], { encoding: "utf8", input: JSON.stringify({
+      grant: { ...grant, origin, grantRevision }, props: JSON.stringify(value), secret: key.export({ format: "jwk" }).d,
     }) }).trim();
-    assert.equal(open(props), "private-final 部署完成");
-    assert.equal(open({ ...props, unreadCount: 3 }), "rejected");
-    assert.equal(open(props, 2), "rejected");
+    assert.equal(open(props), "private-new\nprivate-final 部署完成");
+    const running = calls.at(-2)!;
+    assert.equal(open({ ...running.state, generation: "remote", title: "TaskHandoff", revision: running.revision,
+      previewProof: running.signature }), "private-new\nprivate-latest");
+    assert.equal(open({ ...props, unreadCount: 3 }), "signature");
+    assert.equal(open(props, 2), "signature");
+    assert.equal(open(props, 1, generateKeyPairSync("ec", { namedCurve: "P-256" }).privateKey), "decryption");
   }
   sessions[1].unread = false;
   await delivery.refresh();

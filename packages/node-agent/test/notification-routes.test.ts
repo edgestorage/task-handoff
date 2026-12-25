@@ -2,7 +2,10 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import Fastify from "fastify";
 import { NotificationChangedEvent, NotificationPolicyChangedEvent } from "@task-handoff/protocol/node-notifications";
-import { registerNotificationRoutes } from "../src/notifications/routes.ts";
+import { createNodeNotifications, registerNotificationRoutes } from "../src/notifications/routes.ts";
+import { EventEmitter } from "node:events";
+import WebSocket from "ws";
+import { NodeAgentInstanceEventForwarder } from "../src/events.ts";
 import { NodeNotificationStore } from "../src/notifications/store.ts";
 import { createStoryDatabaseFixture } from "./story-database-fixture.ts";
 import { nodeAgentMigrations } from "../src/persistence/migrations.ts";
@@ -25,7 +28,7 @@ async function setup(context: import("node:test").TestContext) {
   const store = new NodeNotificationStore(fixture.database);
   const sessions = [{ id: session.sessionId, startedAt }];
   const events: unknown[] = [];
-  registerNotificationRoutes(app, {
+  const notifications = createNodeNotifications({
     store, sessions: () => sessions,
     authenticate(id, headers) {
       if (id !== session.instanceId || headers.authorization !== "Bearer valid") {
@@ -34,17 +37,18 @@ async function setup(context: import("node:test").TestContext) {
     },
     publish: (...event) => events.push(event),
   });
+  registerNotificationRoutes(app, notifications);
   context.after(async () => { await app.close(); await fixture.close(); });
   const send = (authorization = "Bearer valid") => app.inject({ method: "POST", url: sendPath, headers: { authorization }, payload });
   const patch = (expectedRevision: number, enabled: boolean, scope?: typeof session) => app.inject({
     method: "PATCH", url: settings, payload: { enabled, expectedRevision, session: scope },
   });
-  return { send, patch, sessions, store, app, events, database: fixture.database };
+  return { send, patch, sessions, store, app, events, database: fixture.database, service: notifications.service };
 }
 
 test("untouched nodes accept authenticated notifications by default and reject scoped writes", async (context) => {
   const { send, patch, app, events } = await setup(context);
-  assert.deepEqual((await app.inject(settings)).json().data, { enabled: true, revision: 1 });
+  assert.deepEqual((await app.inject(settings)).json().data, { enabled: true, sessionCompletion: false, revision: 1 });
   assert.equal((await patch(0, true, session)).statusCode, 400);
   assert.equal((await patch(0, false)).statusCode, 409);
   assert.equal((await patch(1, false, session)).statusCode, 400);
@@ -86,14 +90,83 @@ test("0037 restricted grants never migrate to node-wide consent or lose history"
   assert.equal((await patch(1, false)).statusCode, 200);
   const defaults = nodeAgentMigrations.find((migration) => migration.id === "0039_enable_unconfigured_notifications")!.sql;
   database.client.exec(defaults);
-  assert.deepEqual(store.policy(), { enabled: false, revision: 2 });
+  assert.deepEqual(store.policy(), { enabled: false, sessionCompletion: false, revision: 2 });
   assert.equal((await patch(2, true)).statusCode, 200);
   database.client.prepare("INSERT INTO na_notification_sessions VALUES (?, ?, ?)").run("inst", "session", startedAt);
   assert.equal((await send()).statusCode, 200);
   database.client.exec(nodeAgentMigrations.find((migration) => migration.id === "0038_node_only_notification_policy")!.sql);
   database.client.exec(defaults);
-  assert.deepEqual(store.policy(), { enabled: false, revision: 4 });
+  assert.deepEqual(store.policy(), { enabled: false, sessionCompletion: false, revision: 4 });
   assert.equal(database.client.prepare("SELECT * FROM na_notification_sessions").get(), undefined);
   assert.equal(store.page({ instanceId: "inst" }).items.length, 1);
   assert.equal((await send()).statusCode, 403);
+});
+
+test("authoritative live completion writes one notification per root turn, independent of agent permissions", async (context) => {
+  const { app, events, service, store, patch, send } = await setup(context);
+  const input = Object.assign(new EventEmitter(), { readyState: WebSocket.OPEN, send() {}, close() {} });
+  const instance = { id: "inst", registrationToken: "token", target: { api: "http://127.0.0.1:43123" } };
+  const forwarder = new NodeAgentInstanceEventForwarder({ listInstances: () => [instance] } as never, undefined, {
+    createSocket: () => input as unknown as WebSocket,
+    instanceEventDemand: { wants: () => true },
+    aiSessionChanged: (instanceId, before, current) => service.sessionChanged(instanceId, before, current),
+  });
+  context.after(() => forwarder.stop());
+  forwarder.start();
+  input.emit("open");
+  function publish(revision: number, status: string, turn: string, options: { snapshot?: boolean; replay?: boolean; lineage?: object } = {}) {
+    const current = { id: "session", agent: "codex", title: "Build check", startedAt, updatedAt: startedAt, status,
+      activeTurnId: status === "running" || status === "waiting" ? turn : undefined,
+      latestTurnRef: { id: turn, bodyRevision: String(revision) }, lineage: options.lineage, lastMessage: "Private response" };
+    const meta = { instanceId: "inst", streamId: "stream", revision, previousRevision: revision - 1,
+      traceId: `trace_${revision}`, generatedAt: startedAt, reason: "provider-event" };
+    input.emit("message", JSON.stringify({ v: 1, id: `event_${revision}`, seq: revision, topic: "ai.sessions", createdAt: startedAt,
+      type: options.snapshot ? "ai-session.snapshot" : "ai-session.patch", replay: options.replay,
+      payload: options.snapshot ? { meta, snapshot: { sessions: [current], updatedAt: startedAt } } : { meta, upserted: [current], removed: [] } }));
+  }
+  publish(1, "running", "first", { snapshot: true });
+  publish(2, "idle", "first");
+  assert.equal(forwarder.aiSessionSummary("inst", "session")?.status, "idle");
+  assert.equal(store.page(session).revision, 0);
+  const update = await app.inject({ method: "PATCH", url: settings, payload: { enabled: false, sessionCompletion: true, expectedRevision: 1 } });
+  assert.deepEqual(update.json().data, { enabled: false, sessionCompletion: true, revision: 2 });
+  assert.equal((await send()).statusCode, 403);
+  publish(3, "running", "second");
+  publish(4, "waiting", "second");
+  publish(5, "idle", "second");
+  publish(5, "idle", "second");
+  publish(6, "running", "second");
+  publish(7, "idle", "second");
+  publish(8, "running", "third");
+  publish(9, "idle", "third", { replay: true });
+  publish(10, "running", "fourth");
+  publish(11, "idle", "fourth", { snapshot: true });
+  publish(12, "running", "fifth");
+  publish(13, "failed", "fifth");
+  publish(14, "running", "sixth");
+  publish(16, "idle", "sixth");
+  assert.equal(forwarder.aiSessionSummary("inst", "session")?.status, "running");
+  const page = (await app.inject("/api/node-agent/instances/inst/notifications?after=0")).json().data;
+  assert.equal(page.revision, 1);
+  assert.equal(page.items[0].sessionCompletion, true);
+  assert.equal(page.items[0].message, "Build check");
+  assert.equal(page.items[0].sessionId, "session");
+  assert.doesNotMatch(JSON.stringify(page), /Private response|invocationId/);
+  assert.deepEqual(events.at(-1), [NotificationChangedEvent, { notificationId: page.items[0].id, revision: 1 }, "inst"]);
+  assert.deepEqual((await patch(2, true)).json().data, { enabled: true, sessionCompletion: true, revision: 3 });
+  publish(15, "idle", "sixth");
+  assert.equal(store.page(session).revision, 2);
+  for (const [revision, kind] of [[16, "subagent"], [18, "side-chat"]] as const) {
+    const lineage = { kind, parentProviderSessionId: "parent" };
+    publish(revision, "running", kind, { lineage });
+    publish(revision + 1, "idle", kind, { lineage });
+  }
+  assert.equal(forwarder.aiSessionSummary("inst", "session")?.lineage?.kind, "side-chat");
+  assert.equal(store.page(session).revision, 2);
+  await app.inject({ method: "PATCH", url: settings, payload: { enabled: true, sessionCompletion: false, expectedRevision: 3 } });
+  publish(20, "running", "seventh");
+  publish(21, "idle", "seventh");
+  assert.equal(store.page(session).revision, 2);
+  assert.equal((await send()).statusCode, 200);
+  assert.equal(store.page(session).revision, 3);
 });

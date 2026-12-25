@@ -529,8 +529,10 @@ export function SessionDetail({
   </View>;
   const hasRemoteDesktopEntry = Boolean(remoteDesktopTarget && onOpenRemoteDesktopPreview);
   const endedSessionTriggers = session.status === 'idle' && showsLatest ? sessionTriggers : [];
-  const listFooter = (!timelineVisible && showsLatest && activityText) || session.subAgents.length || endedSessionTriggers.length || hasRemoteDesktopEntry ? <View style={styles.footer}>
-    {!timelineVisible && showsLatest && activityText ? <View style={styles.tool}><ToolActivityText containerStyle={styles.toolText} numberOfLines={1} running={session.status === 'running'} textStyle={styles.currentActivityText}>{activityText}</ToolActivityText></View> : null}
+  const footerActivityText = !timelineVisible && showsLatest ? activityText : undefined;
+  const subAgentsFirst = !footerActivityText && session.subAgents.length > 0;
+  const listFooter = footerActivityText || session.subAgents.length || endedSessionTriggers.length || hasRemoteDesktopEntry ? <View style={[styles.footer, subAgentsFirst && styles.subAgentsFooter]}>
+    {footerActivityText ? <View style={styles.tool}><ToolActivityText containerStyle={styles.toolText} numberOfLines={1} running={session.status === 'running'} textStyle={styles.currentActivityText}>{footerActivityText}</ToolActivityText></View> : null}
     <SessionSubAgents agents={session.subAgents} instanceId={instanceId || ''} locale={locale} sessionId={session.id} />
     {endedSessionTriggers.length ? <SessionTriggerList locale={locale} triggers={endedSessionTriggers} /> : null}
     {remoteDesktopTarget && onOpenRemoteDesktopPreview ? <SessionRemoteDesktopEntry
@@ -1482,6 +1484,7 @@ const styles = StyleSheet.create({
   emptyTitle: { fontSize: 17, fontWeight: '700' },
   emptyText: { maxWidth: 260, textAlign: 'center' },
   footer: { gap: 18, marginTop: 6 },
+  subAgentsFooter: { marginTop: 18 },
   tool: { alignItems: 'center', flexDirection: 'row', gap: 8, minHeight: 24, paddingHorizontal: 2 },
   remoteDesktopEntry: { borderRadius: 14, borderWidth: StyleSheet.hairlineWidth, marginTop: mobileWebMetric(12), overflow: 'hidden' },
   remoteDesktopRow: { alignItems: 'center', flexDirection: 'row', minHeight: 64, paddingRight: 8 },

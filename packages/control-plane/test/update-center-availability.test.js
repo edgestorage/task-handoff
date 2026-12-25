@@ -39,8 +39,9 @@ function snapshot(sequence, apps) {
   };
 }
 
-function fixture(t) {
+function fixture(t, requestInstanceAppUpdateCheck) {
   const source = {
+    requestInstanceAppUpdateCheck,
     getSettings: () => ({ updateChannel: "stable" }),
     instanceAppManagement: () => new Promise(() => {}),
   };
@@ -50,6 +51,22 @@ function fixture(t) {
   center.observeInstance(owner, true);
   return center;
 }
+
+test("pinning removes the reminder and excludes the app from check all until latest is restored", async (context) => {
+  const checks = [];
+  const center = fixture(context, async (_, id) => checks.push(id));
+  const latest = { ...app("gemini", "0.74.1"), targetVersion: "latest" };
+  center.acceptAppSnapshot(owner, snapshot(1, [latest]));
+  assert.equal(center.summary(actor).available, 1);
+  center.acceptAppSnapshot(owner, snapshot(2, [{ ...latest, targetVersion: "0.65.0", canUpdate: false, updateCheck: undefined }]));
+  assert.equal(center.summary(actor).available, 0);
+  await center.checkAll(actor);
+  assert.deepEqual(checks, []);
+  center.acceptAppSnapshot(owner, snapshot(3, [latest]));
+  await center.checkAll(actor);
+  assert.deepEqual(checks, ["gemini"]);
+  assert.equal(center.summary(actor).available, 1);
+});
 
 test("availability revision advances only when a new available version is discovered", (t) => {
   const center = fixture(t);

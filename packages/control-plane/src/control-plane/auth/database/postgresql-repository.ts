@@ -548,7 +548,7 @@ function repositoryFor(db: any, close: () => Promise<void>, inTransaction = fals
       revisions: schema.triggerCatalogRevisions,
       changes: schema.triggerCatalogChanges,
     }),
-    notificationReads: notificationReadRepository(db, schema.notificationReads, "postgresql"),
+    notificationReads: notificationReadRepository(db, schema, "postgresql", inTransaction ? undefined : transaction),
     notificationPush: notificationPushRepository(db, schema),
     browserPolicy: {
       async get() {

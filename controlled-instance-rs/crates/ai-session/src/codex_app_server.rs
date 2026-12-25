@@ -5058,6 +5058,8 @@ fn project_codex_timeline_activity(
         "enteredReviewMode" | "exitedReviewMode" => summary = string_field(item, "review"),
         _ => {}
     }
+    let (output, output_truncated) =
+        crate::timeline::bounded_activity_output(output, &projected_kind);
     AiSessionTimelineItem::Activity {
         id: id.to_string(),
         turn_id: turn_id.to_string(),
@@ -5070,7 +5072,8 @@ fn project_codex_timeline_activity(
         },
         summary: bounded(summary, 4_000),
         input: bounded(input, 100_000),
-        output: bounded(output, 1_000_000),
+        output,
+        output_truncated,
         paths: paths.map(|mut values| {
             values.truncate(500);
             values
@@ -5311,6 +5314,7 @@ fn codex_timeline_semantic_identity(item: &AiSessionTimelineItem) -> String {
             summary,
             input,
             output,
+            output_truncated,
             paths,
             exit_code,
             ..
@@ -5322,6 +5326,7 @@ fn codex_timeline_semantic_identity(item: &AiSessionTimelineItem) -> String {
             summary,
             input,
             output,
+            output_truncated.then_some(true),
             paths,
             exit_code,
         ]))
@@ -8495,6 +8500,37 @@ mod tests {
             Some("second")
         );
         assert!(snapshots.iter().all(|snapshot| snapshot.fork_supported));
+    }
+
+    #[test]
+    fn codex_command_output_is_bounded_in_utf8_bytes() {
+        for (output, expected) in [
+            ("a".repeat(1024), "a".repeat(1024)),
+            ("a".repeat(1025), "a".repeat(1024)),
+            ("中".repeat(2000), "中".repeat(341)),
+            (
+                format!("a{}", "🙂".repeat(256)),
+                format!("a{}", "🙂".repeat(255)),
+            ),
+        ] {
+            let truncated = output != expected;
+            let item =
+                json!({"id": "call-1", "type": "commandExecution", "aggregatedOutput": output});
+            let live = project_codex_notification_timeline_item(&item, "turn-1", false);
+            let history = project_codex_timeline_item("call-1", "turn-1", &item);
+            for projected in [live, history] {
+                let Some(AiSessionTimelineItem::Activity {
+                    output,
+                    output_truncated,
+                    ..
+                }) = projected
+                else {
+                    panic!("expected command activity");
+                };
+                assert_eq!(output.as_deref(), Some(expected.as_str()));
+                assert_eq!(output_truncated, truncated);
+            }
+        }
     }
 
     #[test]

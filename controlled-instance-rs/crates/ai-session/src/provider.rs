@@ -697,7 +697,9 @@ impl TriggerDispatchGate {
         let staged =
             self.controller
                 .stage_message(&session, &input.message, input.message_id.as_deref())?;
-        self.controller
+        let previous_revision = self.controller.runtime.revision();
+        let result = self
+            .controller
             .start(
                 &session,
                 &input,
@@ -705,7 +707,9 @@ impl TriggerDispatchGate {
                 AttachmentFailurePolicy::Rollback,
                 true,
             )
-            .await
+            .await;
+        self.controller.notify_if_runtime_changed(previous_revision);
+        result
     }
 
     pub async fn steer(

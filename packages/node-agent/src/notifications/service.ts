@@ -1,4 +1,5 @@
 import type { SendNotificationResult } from "@task-handoff/protocol/notification-agent-tools";
+import { isAiSessionRootSession, type AiSessionSummary } from "@task-handoff/protocol/ai-sessions";
 import type { NodeNotificationStore, NotificationQuota, NotificationSource } from "./store.ts";
 
 type Scope = Pick<NotificationSource, "instanceId" | "sessionId">;
@@ -16,17 +17,27 @@ export class NodeNotificationService {
     this.options = options;
   }
 
+  sessionChanged(instanceId: string, previous: AiSessionSummary, current: AiSessionSummary) {
+    if (current.status !== "idle" || current.activeTurnId || current.error || !isAiSessionRootSession(current)
+      || (previous.status !== "running" && previous.status !== "waiting")) return;
+    const turnId = current.latestTurnRef?.id ?? current.turns?.at(-1)?.id ?? previous.activeTurnId;
+    if (!turnId || (previous.activeTurnId && previous.activeTurnId !== turnId)) return;
+    const result = this.options.store.acceptCompletion(instanceId, current.id, turnId, current.title?.trim() || current.agent);
+    if (result) this.publish(result);
+  }
+
+  private publish({ notification, created }: ReturnType<NodeNotificationStore["accept"]>) {
+    if (created) this.options.published({ instanceId: notification.instanceId, revision: notification.revision, notificationId: notification.id });
+    return notification.id;
+  }
+
   send(source: NotificationSource, input: unknown): SendNotificationResult {
-    const { authorize, store, quota, published } = this.options;
+    const { authorize, store, quota } = this.options;
     if (!authorize(source)) {
       throw Object.assign(new Error("This node does not allow notifications from this source."), {
         code: "NOTIFICATION_FORBIDDEN", statusCode: 403,
       });
     }
-    const { notification, created } = store.accept(source, input, quota);
-    if (created) {
-      published({ instanceId: notification.instanceId, revision: notification.revision, notificationId: notification.id });
-    }
-    return { status: "accepted", notificationId: notification.id };
+    return { status: "accepted", notificationId: this.publish(store.accept(source, input, quota)) };
   }
 }

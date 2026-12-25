@@ -35,6 +35,7 @@ import {
   supportsNodeModelRelayImagePruning,
   supportsNodeModelRelay,
   supportsNodeNotifications,
+  supportsSessionCompletionNotifications,
   supportsNodeModelRelayUnknownModelPolicy,
   nodeAgentCapabilitiesFromPublicNode,
   safeParseStoredControlledInstance,
@@ -298,9 +299,12 @@ export class ControlPlaneNodeAgentGateway {
     if (input.after !== undefined) query.set("after", String(input.after));
     if (input.before !== undefined) query.set("before", String(input.before));
     const page = await this.client.requestSchema(node, `/instances/${encodeURIComponent(instanceId)}/notifications?${query}`, NodeNotificationPageSchema);
-    const expected = input.after === undefined ? Math.min(page.revision, (input.before ?? Number.MAX_SAFE_INTEGER) - 1) : input.after + 1;
-    if (page.items.length > input.limit || page.items.some((item, index) => item.instanceId !== instanceId
-      || item.revision > page.revision || item.revision !== expected + (input.after === undefined ? -index : index))) {
+    const floor = page.expiredThrough ?? 0;
+    const expected = input.after === undefined ? Math.min(page.revision, (input.before ?? Number.MAX_SAFE_INTEGER) - 1) : Math.max(input.after, floor) + 1;
+    const available = Math.max(0, input.after === undefined ? expected - floor : page.revision - expected + 1);
+    if (floor > page.revision || page.items.length !== Math.min(available, input.limit) || page.hasMore !== (available > input.limit)
+      || page.items.some((item, index) => item.instanceId !== instanceId
+        || item.revision !== expected + (input.after === undefined ? -index : index))) {
       throw Object.assign(new Error("Invalid notification page scope or revision."), { statusCode: 502, code: "INVALID_NOTIFICATION_PAGE" });
     }
     return page;
@@ -313,6 +317,11 @@ export class ControlPlaneNodeAgentGateway {
 
   updateNotificationPolicy(node: Node, input: NotificationPolicyMutation) {
     this.requireNotificationCapability(node);
+    if (input.sessionCompletion !== undefined && !supportsSessionCompletionNotifications(nodeAgentCapabilitiesFromPublicNode(node.capabilities))) {
+      throw Object.assign(new Error("This node does not support session completion notifications."), {
+        statusCode: 409, code: "SESSION_COMPLETION_NOTIFICATIONS_UNSUPPORTED",
+      });
+    }
     return this.client.requestSchema(node, "/settings/notifications", NotificationPolicySchema, {
       method: "PATCH", headers: { "content-type": "application/json" },
       body: JSON.stringify(NotificationPolicyMutationSchema.parse(input)),

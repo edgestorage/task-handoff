@@ -15,8 +15,8 @@ export function createControlPlaneAppManagementApi(transport: ControlPlaneClient
   const requestData = async <T>(path: string, schema: z.ZodType<T>, init?: RequestInit) => (
     (await transport.request(path, DataSchema(schema), init)).data
   );
-  const requestOperation = (instanceId: string, appId: string, operation: "install" | "uninstall" | "update", requestId?: string) => {
-    const body = AppManagementOperationRequestSchema.parse(requestId ? { requestId } : {});
+  const requestOperation = (instanceId: string, appId: string, operation: "install" | "uninstall" | "update", requestId?: string, targetVersion?: string) => {
+    const body = AppManagementOperationRequestSchema.parse({ requestId, targetVersion });
     return requestData(`${base(instanceId)}/${encodeURIComponent(appId)}/${operation}`, AppManagementJobResponseSchema, {
       method: "POST",
       headers: { "content-type": "application/json" },
@@ -27,14 +27,14 @@ export function createControlPlaneAppManagementApi(transport: ControlPlaneClient
     management(instanceId: string, signal?: AbortSignal) {
       return requestData(`${base(instanceId)}/management`, AppManagementSnapshotSchema, { signal });
     },
-    install(instanceId: string, appId: string, requestId?: string) {
-      return requestOperation(instanceId, appId, "install", requestId);
+    install(instanceId: string, appId: string, requestId?: string, targetVersion?: string) {
+      return requestOperation(instanceId, appId, "install", requestId, targetVersion);
     },
     uninstall(instanceId: string, appId: string, requestId?: string) {
       return requestOperation(instanceId, appId, "uninstall", requestId);
     },
-    update(instanceId: string, appId: string, requestId?: string) {
-      return requestOperation(instanceId, appId, "update", requestId);
+    update(instanceId: string, appId: string, requestId?: string, targetVersion?: string) {
+      return requestOperation(instanceId, appId, "update", requestId, targetVersion);
     },
     updateCheck(instanceId: string, appId: string) {
       return requestData(`${base(instanceId)}/${encodeURIComponent(appId)}/update-check`, AppManagementUpdateCheckResponseSchema, {

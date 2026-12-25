@@ -1,29 +1,15 @@
+import { relativeNodePathSegments, selectableLocalFolders } from "@task-handoff/control-plane-client";
 import { isManagedWorkspace } from "@task-handoff/protocol/control-plane";
 import type { InstanceBoardItem, NodeLocalFolder } from "../../../api/types";
-import { isSameOrChildNodePath, nodeLocalFolderDisplayName, relativeNodePathSegments } from "../nodePath.ts";
+import { nodeLocalFolderDisplayName } from "../nodePath.ts";
+
+export { partitionInstanceCwdFolders } from "@task-handoff/control-plane-client";
 
 export function selectableInstanceCwdFolders(instance: InstanceBoardItem, folders: NodeLocalFolder[]) {
   if (isManagedWorkspace(instance)) return [];
-  const uniqueFolders = [...new Map(folders.map((folder) => [folder.id, folder])).values()];
   const localRuntime = instance.runtime?.type === "local" || instance.runtime?.kind === "local";
-  if (localRuntime) return uniqueFolders;
   const source = instance.source;
-  if (source.type !== "local-folder") return [];
-  return uniqueFolders.filter((folder) => isSameOrChildNodePath(folder.path, source.path));
-}
-
-export function partitionInstanceCwdFolders<T extends { id: string; origin?: "user" | "builtin" }>(
-  folders: T[],
-  pinnedIds: readonly string[] = [],
-) {
-  const pinnedById = new Map<string, T | undefined>(pinnedIds.map((id) => [id, undefined]));
-  const builtin: T[] = [];
-  const user: T[] = [];
-  for (const folder of folders) {
-    if (pinnedById.has(folder.id)) pinnedById.set(folder.id, folder);
-    else (folder.origin === "builtin" ? builtin : user).push(folder);
-  }
-  return { pinned: [...pinnedById.values()].filter((folder) => folder !== undefined), builtin, user };
+  return selectableLocalFolders(folders, localRuntime, source.type === "local-folder" ? source.path : undefined);
 }
 
 export function filterInstanceCwdFolders<T extends { name?: string; path: string; localizedNames?: Record<string, string> }>(

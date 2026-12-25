@@ -255,11 +255,6 @@ private struct NativeMarkdownBlockOverlay {
   let reuseSignature: String
 }
 
-private struct MarkdownFadeSpan {
-  let range: NSRange
-  let startedAt: CFTimeInterval
-}
-
 private extension NSAttributedString.Key {
   static let taskHandoffBlockQuote = NSAttributedString.Key("TaskHandoffMarkdownBlockQuote")
 }
@@ -308,12 +303,17 @@ final class TaskHandoffMarkdownView: ExpoView, UITextViewDelegate {
   private var renderInFlight = false
   private var renderRequested = false
   private var renderedStreamKey: String?
+  private var renderedStreaming = false
+  private var playbackActive = true
+  private var snapshotRequired = true
+  private var deferredRender: NativeMarkdownRenderedDocument?
   private var target = NSAttributedString()
   private var targetStableLength = 0
   private var visibleLength = 0
   private var appliedStableLength = 0
   private var appliedConfiguration: NativeMarkdownRenderConfiguration?
   private var fadeSpans: [MarkdownFadeSpan] = []
+  private var revealPacer = NativeMarkdownRevealPacer()
   private var revealTimer: CADisplayLink?
   private var applyingSelection = false
   private var selectionHolding = false
@@ -364,9 +364,32 @@ final class TaskHandoffMarkdownView: ExpoView, UITextViewDelegate {
   override func didMoveToWindow() {
     super.didMoveToWindow()
     if window == nil {
+      suspendPlayback()
       removeSelectionDismissTap()
     } else if textView.isFirstResponder || textView.selectedRange.length > 0 {
       installSelectionDismissTap()
+    }
+  }
+
+  func setPlaybackActive(_ active: Bool) {
+    guard playbackActive != active else { return }
+    playbackActive = active
+    if !active {
+      suspendPlayback()
+    } else if streaming || renderInFlight || deferredRender != nil {
+      snapshotRequired = true
+      scheduleRender()
+    }
+  }
+
+  private func suspendPlayback() {
+    if renderInFlight || deferredRender != nil { snapshotRequired = true }
+    guard revealTimer != nil || visibleLength < target.length else { return }
+    if selectionHolding {
+      stopRevealTimer()
+      snapshotRequired = true
+    } else {
+      showSnapshot()
     }
   }
 
@@ -438,6 +461,7 @@ final class TaskHandoffMarkdownView: ExpoView, UITextViewDelegate {
   }
 
   private func scheduleRender() {
+    deferredRender = nil
     renderGeneration += 1
     renderRequested = true
     startPendingRenderIfNeeded()
@@ -478,26 +502,28 @@ final class TaskHandoffMarkdownView: ExpoView, UITextViewDelegate {
   }
 
   private func accept(_ rendered: NativeMarkdownRenderedDocument) {
+    if selectionHolding {
+      deferredRender = rendered
+      return
+    }
     let streamChanged = renderedStreamKey != streamKey
     let styleChanged = appliedConfiguration != rendered.configuration
-    let needsVisibleTailReconcile = visibleTailNeedsReconcile(with: rendered.attributed)
+    let finishing = !streaming && (renderedStreaming || revealTimer != nil)
+    let reset = snapshotRequired || streamChanged || !playbackActive || window == nil
+      || (!renderedStreaming && !finishing)
+      || UIAccessibility.isReduceMotionEnabled
+      || !NativeMarkdownRevealPacer.canContinue(from: textView.textStorage.string, to: rendered.attributed.string)
+    snapshotRequired = false
+    if finishing || styleChanged { appliedStableLength = 0 }
+    let needsVisibleTailReconcile = !reset && visibleTailNeedsReconcile(with: rendered.attributed)
     renderedStreamKey = streamKey
+    renderedStreaming = streaming
     target = rendered.attributed
     targetStableLength = rendered.stableLength
     appliedConfiguration = rendered.configuration
 
-    if selectionHolding {
-      return
-    }
-    let currentlyVisible = textView.attributedText?.string ?? ""
-    if streamChanged || !streaming || styleChanged || !rendered.attributed.string.hasPrefix(currentlyVisible) {
-      visibleLength = rendered.attributed.length
-      appliedStableLength = min(targetStableLength, visibleLength)
-      fadeSpans.removeAll()
-      replaceVisibleStorage()
-      stopRevealTimer()
-      scheduleMeasuredHeightUpdate()
-      scheduleBlockOverlaySync()
+    if reset {
+      showSnapshot()
       return
     }
 
@@ -507,6 +533,17 @@ final class TaskHandoffMarkdownView: ExpoView, UITextViewDelegate {
     }
     appliedStableLength = min(targetStableLength, visibleLength)
     startRevealTimerIfNeeded()
+  }
+
+  private func showSnapshot() {
+    stopRevealTimer()
+    visibleLength = target.length
+    appliedStableLength = targetStableLength
+    fadeSpans.removeAll()
+    revealPacer = NativeMarkdownRevealPacer()
+    replaceVisibleStorage()
+    scheduleMeasuredHeightUpdate()
+    scheduleBlockOverlaySync()
   }
 
   private func visibleTailNeedsReconcile(with rendered: NSAttributedString) -> Bool {
@@ -539,18 +576,20 @@ final class TaskHandoffMarkdownView: ExpoView, UITextViewDelegate {
     }
 
     let now = CACurrentMediaTime()
-    if visibleLength < target.length {
-      let backlog = target.length - visibleLength
-      let step = min(8, max(1, Int(ceil(Double(backlog) / 30.0))))
-      let range = (target.string as NSString).rangeOfComposedCharacterSequences(
-        for: NSRange(location: visibleLength, length: min(step, backlog))
-      )
-      appendVisibleRange(range)
-      visibleLength = min(target.length, NSMaxRange(range))
-      appliedStableLength = min(targetStableLength, visibleLength)
-      fadeSpans.append(MarkdownFadeSpan(range: range, startedAt: now))
+    editVisibleStorage {
+      if visibleLength < target.length {
+        let frame = revealPacer.advance(
+          in: target.string as NSString, from: visibleLength, at: now, finishing: !renderedStreaming
+        )
+        if frame.range.length > 0 {
+          appendVisibleRange(frame.range)
+          visibleLength = NSMaxRange(frame.range)
+          appliedStableLength = min(targetStableLength, visibleLength)
+          fadeSpans.append(contentsOf: frame.fades)
+        }
+      }
+      updateFadeSpans(at: now)
     }
-    updateFadeSpans(at: now)
     if visibleLength >= target.length, fadeSpans.isEmpty {
       stopRevealTimer()
       scheduleMeasuredHeightUpdate()
@@ -561,34 +600,28 @@ final class TaskHandoffMarkdownView: ExpoView, UITextViewDelegate {
   private func reconcileVisibleTail() {
     let tailStart = min(appliedStableLength, visibleLength)
     guard tailStart < visibleLength, tailStart < target.length else { return }
-    replaceVisibleRange(NSRange(location: tailStart, length: visibleLength - tailStart))
-    updateFadeSpans(at: CACurrentMediaTime())
+    let range = NSRange(location: tailStart, length: visibleLength - tailStart)
+    editVisibleStorage {
+      textView.textStorage.replaceCharacters(in: range, with: target.attributedSubstring(from: range))
+      updateFadeSpans(at: CACurrentMediaTime())
+    }
+    scheduleMeasuredHeightUpdate()
+    scheduleBlockOverlaySync()
   }
 
   private func replaceVisibleStorage() {
-    let selected = textView.selectedRange
-    let length = min(visibleLength, target.length)
-    let next = target.attributedSubstring(from: NSRange(location: 0, length: length))
-    applyingSelection = true
-    textView.textStorage.setAttributedString(next)
-    if selected.location <= next.length {
-      textView.selectedRange = NSRange(location: selected.location, length: min(selected.length, next.length - selected.location))
+    editVisibleStorage {
+      textView.textStorage.setAttributedString(target)
     }
-    applyingSelection = false
   }
 
-  private func replaceVisibleRange(_ range: NSRange) {
-    guard range.location >= 0,
-          range.length >= 0,
-          NSMaxRange(range) <= visibleLength,
-          NSMaxRange(range) <= target.length else { return }
+  private func editVisibleStorage(_ edit: () -> Void) {
     let selected = textView.selectedRange
     applyingSelection = true
-    textView.textStorage.replaceCharacters(
-      in: range,
-      with: target.attributedSubstring(from: range)
-    )
-    if selected.location <= textView.textStorage.length {
+    textView.textStorage.beginEditing()
+    edit()
+    textView.textStorage.endEditing()
+    if selected != textView.selectedRange, selected.location <= textView.textStorage.length {
       textView.selectedRange = NSRange(
         location: selected.location,
         length: min(selected.length, textView.textStorage.length - selected.location)
@@ -598,21 +631,7 @@ final class TaskHandoffMarkdownView: ExpoView, UITextViewDelegate {
   }
 
   private func appendVisibleRange(_ range: NSRange) {
-    guard range.length > 0,
-          range.location >= 0,
-          NSMaxRange(range) <= target.length else { return }
-    let selected = textView.selectedRange
-    applyingSelection = true
-    textView.textStorage.beginEditing()
     textView.textStorage.append(target.attributedSubstring(from: range))
-    textView.textStorage.endEditing()
-    if selected.location <= textView.textStorage.length {
-      textView.selectedRange = NSRange(
-        location: selected.location,
-        length: min(selected.length, textView.textStorage.length - selected.location)
-      )
-    }
-    applyingSelection = false
     scheduleMeasuredHeightUpdate()
     scheduleBlockOverlaySync()
   }
@@ -622,7 +641,7 @@ final class TaskHandoffMarkdownView: ExpoView, UITextViewDelegate {
     var active: [MarkdownFadeSpan] = []
     active.reserveCapacity(fadeSpans.count)
     for span in fadeSpans {
-      let progress = max(0, min(1, (now - span.startedAt) / 0.16))
+      let opacity = span.opacity(at: now)
       let range = NSIntersectionRange(
         span.range,
         NSRange(location: 0, length: min(visibleLength, target.length))
@@ -632,12 +651,12 @@ final class TaskHandoffMarkdownView: ExpoView, UITextViewDelegate {
           guard let color = raw as? UIColor, NSMaxRange(colorRange) <= textView.textStorage.length else { return }
           textView.textStorage.addAttribute(
             .foregroundColor,
-            value: color.withAlphaComponent(CGFloat(progress)),
+            value: opacity == 1 ? color : color.withAlphaComponent(color.cgColor.alpha * opacity),
             range: colorRange
           )
         }
       }
-      if progress < 1 { active.append(span) }
+      if opacity < 1 { active.append(span) }
     }
     fadeSpans = active
   }
@@ -837,24 +856,19 @@ final class TaskHandoffMarkdownView: ExpoView, UITextViewDelegate {
 
   private func finishFadeSpans() {
     guard !fadeSpans.isEmpty else { return }
-    for span in fadeSpans {
-      let range = NSIntersectionRange(
-        span.range,
-        NSRange(location: 0, length: min(visibleLength, target.length))
-      )
-      guard range.length > 0 else { continue }
-      target.enumerateAttribute(.foregroundColor, in: range) { raw, colorRange, _ in
-        guard let color = raw as? UIColor, NSMaxRange(colorRange) <= textView.textStorage.length else { return }
-        textView.textStorage.addAttribute(.foregroundColor, value: color, range: colorRange)
-      }
-    }
-    fadeSpans.removeAll()
+    editVisibleStorage { updateFadeSpans(at: .infinity) }
   }
 
   private func resumeRevealAfterSelection() {
-    visibleLength = min(visibleLength, target.length)
-    reconcileVisibleTail()
-    appliedStableLength = min(targetStableLength, visibleLength)
+    if let deferredRender {
+      self.deferredRender = nil
+      accept(deferredRender)
+      return
+    }
+    if snapshotRequired || !playbackActive || window == nil {
+      showSnapshot()
+      return
+    }
     startRevealTimerIfNeeded()
   }
 
@@ -1087,6 +1101,7 @@ private final class NativeMarkdownRenderCache {
       let attributed = stableAttributed[block.id] ?? renderChunk(
         block.source,
         configuration: configuration,
+        trimEnd: false,
         streamKey: "\(streamKey):stable:\(block.id)"
       )
       stableAttributed[block.id] = attributed
@@ -1099,6 +1114,7 @@ private final class NativeMarkdownRenderCache {
       result.append(renderChunk(
         state.tailSource,
         configuration: configuration,
+        trimEnd: true,
         streamKey: "\(streamKey):tail:\(state.nextBlockId)"
       ))
     }
@@ -1113,6 +1129,7 @@ private final class NativeMarkdownRenderCache {
   private func renderChunk(
     _ source: String,
     configuration: NativeMarkdownRenderConfiguration,
+    trimEnd: Bool,
     streamKey: String
   ) -> NSAttributedString {
     NativeMarkdownRenderer.render(
@@ -1120,7 +1137,7 @@ private final class NativeMarkdownRenderCache {
       appearance: configuration.appearance,
       labels: configuration.labels,
       compact: configuration.compact,
-      trimEnd: false,
+      trimEnd: trimEnd,
       streamKey: streamKey,
       streaming: true,
       width: configuration.width

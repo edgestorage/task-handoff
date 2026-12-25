@@ -257,6 +257,8 @@ impl AcpToolSnapshot {
         command: Option<String>,
     ) -> AiSessionTimelineItem {
         let paths = normalize_paths(paths);
+        let (output, output_truncated) =
+            crate::timeline::bounded_activity_output(output, activity_kind);
         AiSessionTimelineItem::Activity {
             id: self.id.clone(),
             turn_id: self.turn_id.clone(),
@@ -265,7 +267,8 @@ impl AcpToolSnapshot {
             status: Some(activity_status(self.status)),
             summary: summary.and_then(|summary| clean_text(&summary, MAX_SUMMARY)),
             input: command.and_then(|command| non_empty_text(&command, MAX_INPUT)),
-            output: output.and_then(|output| non_empty_text(&output, MAX_OUTPUT)),
+            output,
+            output_truncated,
             paths: (!paths.is_empty()).then_some(paths),
             exit_code: output_exit_code(self.raw_output.as_ref()),
             duration_ms: None,
@@ -291,6 +294,21 @@ impl AcpToolSnapshot {
         raw_string(self.raw_input.as_ref(), FILE_KEYS)
             .or_else(|| location_paths(&self.locations).into_iter().next())
     }
+}
+
+#[test]
+fn acp_activity_output_is_bounded() {
+    let mut snapshot = AcpToolSnapshot::new("call-1".into(), "turn-1".into());
+    snapshot.raw_output = Some(Value::String("中".repeat(2000)));
+    let AiSessionTimelineItem::Activity {
+        output: Some(output),
+        output_truncated: true,
+        ..
+    } = snapshot.activity()
+    else {
+        panic!("expected tool output");
+    };
+    assert_eq!(output, "中".repeat(341));
 }
 
 fn is_list_tool(snapshot: &AcpToolSnapshot, kind: ToolKind) -> bool {

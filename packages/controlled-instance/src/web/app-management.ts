@@ -16,6 +16,10 @@ import {
 } from "@task-handoff/protocol/control-plane";
 import {
   builtinManagedAppDefinitions,
+  allowedManagedVersion,
+  managedVersionMinimum,
+  managedNodePackageRoot,
+  resolveManagedVersion,
   detectFinalComputerCapabilities,
   detectFinalComputerCapabilitiesAsync,
   detectManagedApp,
@@ -43,7 +47,7 @@ import { recoverArchiveTransactions } from "./archive-transaction";
 const ACTIVE_STATES = new Set<AppManagementJob["state"]>(["queued", "running"]);
 const JOB_LOG_LIMIT = 32_768;
 const JOB_PROGRESS_PERSIST_INTERVAL_MS = 250;
-const JOB_FIELDS = new Set(["id", "requestId", "installSourceRevision", "appId", "operation", "state", "phase", "progress", "command", "logTail", "logTruncated", "error", "requestedAt", "startedAt", "finishedAt", "updatedAt"]);
+const JOB_FIELDS = new Set(["id", "requestId", "targetVersion", "installSourceRevision", "appId", "operation", "state", "phase", "progress", "command", "logTail", "logTruncated", "error", "requestedAt", "startedAt", "finishedAt", "updatedAt"]);
 
 function progressReachedTotal(progress: AppManagementProgress | undefined) {
   return progress?.current !== undefined
@@ -217,6 +221,7 @@ export type AppManagementManagerOptions = {
   ownership?: (definition: ManagedAppDefinition, detection: ManagedAppDetectionResult, capabilities: FinalComputerCapabilities) => ManagedAppOwnershipResult | Promise<ManagedAppOwnershipResult>;
   execute?: (operation: AppManagementOperation, recipe: InstallRecipe, context: AppRecipeExecutionContext, policy?: AppInstallExecutionPolicy) => Promise<unknown>;
   updateCheck?: (recipe: InstallRecipe, context: AppUpdateCheckContext) => Promise<AppUpdateCheckResult>;
+  resolveVersion?: typeof resolveManagedVersion;
   resolveRegistryNativePackage?: typeof resolveRegistryNativePackage;
   stopAppRuntime?: (appId: string) => void | Promise<void>;
   sessions?: () => Array<{ id: string; appId: string; status: string }>;
@@ -239,6 +244,7 @@ export class AppManagementManager {
   private readonly ownership: NonNullable<AppManagementManagerOptions["ownership"]>;
   private readonly execute: AppManagementManagerOptions["execute"];
   private readonly updateCheck: NonNullable<AppManagementManagerOptions["updateCheck"]>;
+  private readonly resolveVersion: typeof resolveManagedVersion;
   private readonly resolveRegistryRecipe: NonNullable<AppManagementManagerOptions["resolveRegistryNativePackage"]>;
   private readonly stopAppRuntime: NonNullable<AppManagementManagerOptions["stopAppRuntime"]>;
   private readonly sessions: NonNullable<AppManagementManagerOptions["sessions"]>;
@@ -335,6 +341,7 @@ export class AppManagementManager {
       ...(options.installEnvironment ? { installEnvironment: options.installEnvironment } : {}),
     });
     this.resolveRegistryRecipe = options.resolveRegistryNativePackage || resolveRegistryNativePackage;
+    this.resolveVersion = options.resolveVersion || resolveManagedVersion;
     this.packageLifecycle = options.packageLifecycle;
     this.stopAppRuntime = options.stopAppRuntime || (() => undefined);
     this.sessions = options.sessions || (() => []);
@@ -343,6 +350,32 @@ export class AppManagementManager {
     this.onTerminal = options.onTerminal || (() => undefined);
     this.warn = options.warn || (() => undefined);
     this.recoverInterrupted();
+  }
+
+  private installedSelection(appId: string, recipe: InstallRecipe) {
+    if (recipe.type !== "node-package") {
+      const manifest = readNativeAppManifest(this.installBaseDir, appId);
+      return { pinned: manifest?.pinned === true, version: manifest?.version };
+    }
+    try {
+      const file = path.join(managedNodePackageRoot(this.installBaseDir, appId), "managed-app.json");
+      const manifest = JSON.parse(fs.readFileSync(file, "utf8"));
+      const version = manifest?.packages?.[recipe.packages[0]];
+      if (manifest?.appId === appId && typeof version === "string") return { pinned: manifest.pinned === true, version };
+    } catch {
+      return undefined;
+    }
+  }
+
+  private async resolveRecipe(appId: string, recipe: InstallRecipe, capabilities: FinalComputerCapabilities, registry?: string, target = "latest") {
+    const options = registry ? { registries: [registry] } : {};
+    const minimum = managedVersionMinimum(appId, recipe);
+    if (recipe.type === "registry-native-package" && target === "latest") {
+      const resolved = await this.resolveRegistryRecipe(recipe, capabilities, options);
+      if (minimum && !allowedManagedVersion(resolved.version, minimum)) throw new Error(`Expected version >= ${minimum}.`);
+      return resolved;
+    }
+    return minimum ? this.resolveVersion(recipe, capabilities, target, minimum, options) : recipe;
   }
 
   snapshot(): AppManagementSnapshot {
@@ -363,7 +396,13 @@ export class AppManagementManager {
             : cached?.fingerprint === fingerprint ? cached.source : "external";
         const projection = managedAppProjection(definition, detection, capabilities, source, target);
         const active = activeByApp.get(projection.id);
-        const check = this.updateChecks.get(projection.id);
+        if (selected && (projection.canInstall || projection.canUpdate) && managedVersionMinimum(projection.id, selected)) {
+          const installed = projection.canUpdate ? this.installedSelection(projection.id, selected) : undefined;
+          if (installed?.version) projection.version = installed.version;
+          projection.targetVersion = installed?.pinned && installed.version ? installed.version : "latest";
+          if (installed?.pinned) projection.canUpdate = false;
+        }
+        const check = projection.canUpdate ? this.updateChecks.get(projection.id) : undefined;
         const projected = check ? { ...projection, updateCheck: check } : projection;
         return active ? {
           ...projected,
@@ -422,7 +461,8 @@ export class AppManagementManager {
       : selected.recipe?.type === "bundled" ? "bundled"
         : cached?.fingerprint === fingerprint ? cached.source : "external";
     const projection = managedAppProjection(definition, detection, capabilities, source, target);
-    if (!selected.recipe || projection.canUpdate !== true || this.hasActiveOperation(appId)) {
+    if (!selected.recipe || projection.canUpdate !== true || this.hasActiveOperation(appId)
+      || (managedVersionMinimum(appId, selected.recipe) && this.installedSelection(appId, selected.recipe)?.pinned)) {
       throw new AppManagementRequestError("app_operation_unavailable", projection.updateReason?.message || "The requested app update check is unavailable.", 409, { reason: projection.updateReason });
     }
     const policy = this.installEnvironment?.createExecutionPolicy();
@@ -448,9 +488,7 @@ export class AppManagementManager {
     const { capabilities, recipe: selectedRecipe, registry } = target;
     let outcome: AppUpdateCheckResult;
     try {
-      const recipe = selectedRecipe.type === "registry-native-package"
-        ? await this.resolveRegistryRecipe(selectedRecipe, capabilities, registry ? { registries: [registry] } : {})
-        : selectedRecipe;
+      const recipe = await this.resolveRecipe(appId, selectedRecipe, capabilities, registry);
       outcome = await this.updateCheck(recipe, { appId, capabilities, installBaseDir: this.installBaseDir });
     } catch (error) {
       outcome = { status: "unknown", reason: error instanceof Error ? error.message : String(error) };
@@ -510,7 +548,7 @@ export class AppManagementManager {
     }
   }
 
-  request(appId: string, operation: AppManagementOperation, requestId?: string) {
+  request(appId: string, operation: AppManagementOperation, requestId?: string, targetVersion?: string) {
     if (!this.store.list().some((job) => ACTIVE_STATES.has(job.state))) recoverArchiveTransactions(this.stateDir, this.installBaseDir);
     if (fs.existsSync(path.join(this.stateDir,"manifests",`${appId}.json.transaction`))) throw new AppManagementRequestError("app_recovery_failed","The prior archive transaction could not be recovered.",409);
     const definition = this.definitions().find((entry) => entry.launcher.id === appId);
@@ -518,7 +556,7 @@ export class AppManagementManager {
     if (requestId) {
       const prior = this.store.list().find((job) => job.requestId === requestId);
       if (prior) {
-        if (prior.appId === appId && prior.operation === operation) return prior;
+        if (prior.appId === appId && prior.operation === operation && prior.targetVersion === targetVersion) return prior;
         throw new AppManagementRequestError("app_request_id_conflict", "The app management request id is already bound to a different operation.", 409, {
           jobId: prior.id,
           appId: prior.appId,
@@ -528,7 +566,7 @@ export class AppManagementManager {
     }
     const active = this.store.list().find((job) => job.appId === appId && ACTIVE_STATES.has(job.state));
     if (active) {
-      if (active.operation === operation) return active;
+      if (active.operation === operation && active.targetVersion === targetVersion) return active;
       throw new AppManagementRequestError("app_operation_conflict", "A conflicting app operation is already active.", 409, { activeJobId: active.id });
     }
     const runningSessions = operation !== "install"
@@ -557,6 +595,13 @@ export class AppManagementManager {
       const reason = availability.reason;
       throw new AppManagementRequestError("app_operation_unavailable", reason?.message || "The requested app operation is unavailable.", 409, { reason });
     }
+    const minimum = managedVersionMinimum(appId, operationRecipe);
+    if (targetVersion !== undefined && (operation === "uninstall" || !minimum || (targetVersion !== "latest" && !allowedManagedVersion(targetVersion, minimum)))) {
+      throw new AppManagementRequestError("app_version_invalid", minimum ? `Expected latest or an exact version >= ${minimum}.` : "Version selection is unavailable.", 400);
+    }
+    if (minimum && operation === "update" && !targetVersion && this.installedSelection(appId, operationRecipe)?.pinned) {
+      throw new AppManagementRequestError("app_version_pinned", "An explicit version selection is required for this app.", 409);
+    }
     const installPolicy = this.installEnvironment?.createExecutionPolicy();
     const timestamp = this.now();
     let job: AppManagementJob;
@@ -564,6 +609,7 @@ export class AppManagementManager {
       job = this.store.save({
         id: `appjob_${crypto.randomUUID().replaceAll("-", "")}`,
         ...(requestId ? { requestId } : {}),
+        ...(targetVersion ? { targetVersion } : {}),
         ...(installPolicy ? { installSourceRevision: installPolicy.revision } : {}),
         appId,
         operation,
@@ -666,10 +712,10 @@ export class AppManagementManager {
         if (active.length) throw new AppRecipeExecutionError("app_sessions_running", "The app has running sessions and cannot be changed.", true);
       }
       let executableRecipe = recipe;
-      if (job.operation !== "uninstall" && recipe.type === "registry-native-package") {
+      if (job.operation !== "uninstall") {
         try {
           const registry = installPolicy?.npmRegistry;
-          executableRecipe = await this.resolveRegistryRecipe(recipe, capabilities, registry ? { registries: [registry] } : {});
+          executableRecipe = await this.resolveRecipe(job.appId, recipe, capabilities, registry, job.targetVersion);
         } catch (error) {
           throw new AppRecipeExecutionError(
             "npm_registry_unavailable",
@@ -690,6 +736,7 @@ export class AppManagementManager {
         }
       }
       await this.execute!(job.operation, executableRecipe, {
+        pinned: Boolean(job.targetVersion && job.targetVersion !== "latest"),
         appId: job.appId,
         capabilities,
         onPhase: (phase, progress) => {

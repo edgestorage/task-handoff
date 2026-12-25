@@ -3,14 +3,15 @@ import test from "node:test";
 import fs from "node:fs";
 import { join } from "node:path";
 import os from "node:os";
+import { DatabaseSync } from "node:sqlite";
 import Fastify from "fastify";
 import { registerNotificationCenter } from "../src/control-plane/http/notification-center.ts";
 import { setControlPlaneRequestActor } from "../src/control-plane/http/request-actor.ts";
 import { NotificationReadChangedEvent } from "@task-handoff/protocol/notification-center";
 import { createControlPlaneDatabase } from "../src/control-plane/persistence/database/index.ts";
 import { controlPlaneStorePaths } from "../src/control-plane/persistence/paths.ts";
-import { nodeAgentCapabilitiesFromPublicNode, supportsNodeNotifications, type Node } from "@task-handoff/protocol/control-plane";
-import { NotificationChangedEvent, NotificationPolicyChangedEvent } from "@task-handoff/protocol/node-notifications";
+import { nodeAgentCapabilitiesFromPublicNode, supportsNodeNotifications, supportsSessionCompletionNotifications, type Node } from "@task-handoff/protocol/control-plane";
+import { NotificationChangedEvent, NotificationExpiredEvent, NotificationPolicyChangedEvent } from "@task-handoff/protocol/node-notifications";
 import { ControlPlaneEventBus, type EventAuthorizationBinding } from "../src/control-plane/events/bus.ts";
 import { routeAuthorization, cloudEventPermission } from "../src/control-plane/http/cloud-relay-authorization.ts";
 import { ControlPlaneNodeAgentGateway } from "../src/control-plane/nodes/gateway.ts";
@@ -23,16 +24,25 @@ test("notification reads deduplicate concurrent writes and isolate users, nodes 
   let database = await createControlPlaneDatabase(paths);
   context.after(async () => { await database.close(); fs.rmSync(root, { recursive: true, force: true }); });
   const scope = { userId: "user", nodeId: "node", instanceId: "inst" };
-  const insert = () => database.notificationReads.insert(scope, "ntf1");
-  assert.deepEqual((await Promise.all([insert(), insert()])).sort(), [false, true]);
-  await database.notificationReads.insert(scope, "ntf2");
+  const read = (revision: number, all = false) => database.notificationReads.resolve(scope, { expiredThrough: 0, mark: { revision, all } });
+  assert.deepEqual((await Promise.all([read(2), read(2)])).map(({ changed }) => changed).sort(), [false, true]);
+  await Promise.all([read(1), read(5), read(7)]);
   await database.close();
   database = await createControlPlaneDatabase(paths);
-  assert.deepEqual(await database.notificationReads.snapshot(scope, ["ntf1", "ntf3"]), { readRevision: 2, readIds: new Set(["ntf1"]) });
-  assert.equal((await database.notificationReads.snapshot(scope, [])).readRevision, 2);
+  assert.deepEqual(await database.notificationReads.resolve(scope, { expiredThrough: 0 }),
+    { through: 2, sparse: new Set([5, 7]), readRevision: 4, changed: false });
+  assert.deepEqual(await read(4, true), { through: 5, sparse: new Set([7]), readRevision: 6, changed: true });
+  assert.equal((await read(4, true)).changed, false);
   for (const key of Object.keys(scope)) {
-    assert.deepEqual(await database.notificationReads.snapshot({ ...scope, [key]: "other" }, ["ntf1"]), { readRevision: 0, readIds: new Set() });
+    assert.equal((await database.notificationReads.resolve({ ...scope, [key]: "other" }, { expiredThrough: 0 })).readRevision, 0);
   }
+  await database.notificationReads.prune(scope, 7);
+  assert.deepEqual(await database.notificationReads.resolve(scope, { expiredThrough: 7 }),
+    { through: 7, sparse: new Set(), readRevision: 7, changed: false });
+  const client = new DatabaseSync(paths.databasePath);
+  assert.equal(client.prepare("SELECT COUNT(*) AS total FROM cp_notification_sparse_reads").get()?.total, 0);
+  assert.equal(client.prepare("SELECT COUNT(*) AS total FROM cp_notification_read_cursors").get()?.total, 1);
+  client.close();
 });
 
 test("HTTP recovery and personal read events never expose another user's notification state", async (context) => {
@@ -53,6 +63,8 @@ test("HTTP recovery and personal read events never expose another user's notific
       instanceScope: { kind: "selected", instanceIds: ["inst"] }, permissionIds: ["ai-sessions:read"] });
   });
   const instance = (id: string) => ({ id, nodeId: "node" }) as never;
+  const requests: unknown[] = [];
+  let expiredThrough = 0;
   const items = [1, 2].map((revision) => ({ id: `ntf${revision}`, sessionId: "ses", instanceId: "inst", revision,
     createdAt: "2026-12-24T00:00:00.000Z", level: "info" as const, title: "Done", message: "Complete" }));
   registerNotificationCenter(app, {
@@ -67,9 +79,11 @@ test("HTTP recovery and personal read events never expose another user's notific
     requireControlledInstance: async (id) => instance(id), listControlledInstances: async () => [instance("inst"), instance("hidden")],
     notificationPage: async (_node, id, query) => {
       assert.equal(id, "inst");
-      const matches = query.after !== undefined ? items.filter((item) => item.revision > query.after!)
-        : items.filter((item) => !query.before || item.revision < query.before).reverse();
-      return { revision: items.length, items: matches.slice(0, query.limit), hasMore: matches.length > query.limit };
+      requests.push(query);
+      const retained = items.filter((item) => item.revision > expiredThrough);
+      const matches = query.after !== undefined ? retained.filter((item) => item.revision > query.after!)
+        : retained.filter((item) => !query.before || item.revision < query.before).reverse();
+      return { revision: items.length, expiredThrough, items: matches.slice(0, query.limit), hasMore: matches.length > query.limit };
     },
   }, events, async () => ({ id: "actual-mobile-session", userId: "one", expiresAt: new Date(Date.now() + 60_000).toISOString() }));
   const path = "/api/ai-sessions/notifications";
@@ -100,13 +114,30 @@ test("HTTP recovery and personal read events never expose another user's notific
   assert.equal(routeAuthorization("POST", `${path}/read-all`)?.action, "read");
   assert.equal((await readAll("hidden")).statusCode, 404);
   assert.equal((await readAll("inst", "ntf104")).statusCode, 404);
+  requests.length = 0;
   assert.equal((await readAll()).json().data.readRevision, 103);
+  assert.deepEqual(requests, [{ after: 102, limit: 1 }]);
   assert.equal((await readAll()).json().data.readRevision, 103);
   assert.equal(received.length, 2);
   const scope = { userId: "one", nodeId: "node", instanceId: "inst" };
-  const ids = items.map((item) => item.id);
-  assert.deepEqual((await database.notificationReads.snapshot(scope, ids)).readIds, new Set(ids.slice(0, 103)));
-  assert.equal((await database.notificationReads.snapshot({ ...scope, userId: "two" }, ids)).readRevision, 0);
+  assert.deepEqual(received[1], { notificationId: "ntf103", readRevision: 103, throughRevision: 103 });
+  assert.deepEqual(await database.notificationReads.resolve(scope, { expiredThrough }),
+    { through: 103, sparse: new Set(), readRevision: 103, changed: false });
+  const client = new DatabaseSync(controlPlaneStorePaths(root).databasePath);
+  client.exec(`INSERT INTO cp_notification_reads VALUES ('two','node','inst','ntf1'),('two','node','inst','ntf104')`);
+  client.close();
+  const shard = async (user: string) => (await app.inject({ url: path, headers: { user } })).json().data.shards[0];
+  assert.equal((await shard("one")).items[0].read, false);
+  assert.equal((await shard("two")).readRevision, 2);
+  assert.equal(await database.notificationReads.hasLegacy({ ...scope, userId: "two" }), false);
+  expiredThrough = 102;
+  const retained = await shard("two");
+  assert.equal(retained.readRevision, 103);
+  assert.deepEqual(retained.items.map((item: { read: boolean }) => item.read), [true, false]);
+  assert.equal((await read()).statusCode, 404);
+  expiredThrough = 104;
+  assert.equal((await shard("one")).readRevision, 104);
+  assert.deepEqual((await shard("two")).items, []);
 });
 
 test("v0.0.80 without notification capability never receives policy requests", () => {
@@ -115,6 +146,11 @@ test("v0.0.80 without notification capability never receives policy requests", (
   assert.throws(() => gateway.getNotificationPolicy(legacy), { code: "NODE_NOTIFICATIONS_UNSUPPORTED" });
   const agent = publicNodeAgentCapabilities({ capabilities: { notifications: true, futureSetting: true } });
   assert.equal(supportsNodeNotifications(nodeAgentCapabilitiesFromPublicNode({ agent })), true);
+  assert.equal(supportsSessionCompletionNotifications(nodeAgentCapabilitiesFromPublicNode({ agent })), false);
+  assert.throws(() => gateway.updateNotificationPolicy({ ...legacy, capabilities: { agent } } as Node,
+    { enabled: true, sessionCompletion: true, expectedRevision: 1 }), { code: "SESSION_COMPLETION_NOTIFICATIONS_UNSUPPORTED" });
+  const upgraded = publicNodeAgentCapabilities({ capabilities: { notifications: true, sessionCompletionNotifications: true } });
+  assert.equal(supportsSessionCompletionNotifications(nodeAgentCapabilitiesFromPublicNode({ agent: upgraded })), true);
   for (const method of ["GET", "PATCH"]) {
     assert.equal(routeAuthorization(method, "/api/nodes/node/settings/notifications")?.action, "manage-node-auth");
   }
@@ -144,9 +180,11 @@ test("only authorized subscribers receive scoped, content-free notification revi
   forward(NotificationChangedEvent);
   forward(NotificationChangedEvent, "inst", "other");
   forward(NotificationChangedEvent, "inst");
+  router.handle("node", { type: "node-agent.event.forwarded", instanceId: "inst",
+    event: { type: NotificationExpiredEvent, payload: { expiredThrough: 1, message: "private" } } });
   await new Promise((resolve) => setImmediate(resolve));
   assert.deepEqual(other, []);
-  assert.deepEqual(reader.map((event) => event.payload), [{ notificationId: "ntf", revision: 2 }]);
+  assert.deepEqual(reader.map((event) => event.payload), [{ notificationId: "ntf", revision: 2 }, { expiredThrough: 1 }]);
   assert.deepEqual(reader[0].scope, { nodeId: "node", instanceId: "inst" });
   assert.deepEqual(manager.map((event) => event.payload), [{ revision: 2 }]);
 });

@@ -12,6 +12,7 @@ import type { FloatingMenuAnchor } from './menu/FloatingMenu';
 import { markdownImageBlocks, SafeMarkdown } from './SafeMarkdown';
 import { MarkdownImageContext } from './markdown-image';
 import { useMobileTheme } from './theme';
+import { MarkdownPlaybackContext } from './useStreamingMarkdown';
 
 const nativeMarkdownAvailable = requireOptionalNativeModule('TaskHandoffMarkdown') !== null;
 const NativeMarkdownView = nativeMarkdownAvailable
@@ -33,6 +34,7 @@ export function MarkdownContent(props: MarkdownContentProps) {
 }
 
 function MarkdownBlock(props: MarkdownContentProps) {
+  const playbackActive = useContext(MarkdownPlaybackContext);
   const { colors } = useMobileTheme();
   const { t } = useI18n();
   const openFile = props.onOpenFile;
@@ -94,6 +96,7 @@ function MarkdownBlock(props: MarkdownContentProps) {
       compact={props.compact}
       labels={labels}
       markdown={props.children}
+      playbackActive={playbackActive}
       onAddToConversation={props.onAddToConversation
         ? ({ nativeEvent }) => props.onAddToConversation?.(nativeEvent.text)
         : undefined}

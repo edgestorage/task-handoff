@@ -18,6 +18,9 @@ const { createAiSessionRegistry } = require("../packages/ai-session-runtime/src/
 const { SessionTriggerExecutor } = require("../packages/controlled-instance/src/triggers/executor.ts");
 const { SessionTriggerManager } = require("../packages/controlled-instance/src/triggers/manager.ts");
 const { SessionTriggerStore } = require("../packages/controlled-instance/src/triggers/session-trigger-store.ts");
+const { InternalSessionTriggers } = require("../packages/controlled-instance/src/triggers/internal-session-triggers.ts");
+const { ThctlInstanceConnectionService } = require("../packages/controlled-instance/src/web/thctl-instance-connection-service.ts");
+const { ThctlInstanceAgentTools } = require("../packages/controlled-instance/src/web/thctl-instance-agent-tools.ts");
 
 const scheduleSource = {
   type: "schedule",
@@ -100,6 +103,99 @@ function createHarness(context, options = {}) {
     cleanup,
   };
 }
+
+function continuationHarness(context) {
+  const harness = createHarness(context);
+  const { registry, controller, session } = harness;
+  const triggers = new InternalSessionTriggers((id) => registry.get(id), controller, assert.fail);
+  const connections = new ThctlInstanceConnectionService({ instanceId: "inst_test" });
+  const unsubscribe = connections.subscribe(() => queueMicrotask(() => triggers.changed()));
+  context.after(() => { unsubscribe(); triggers.clear(); connections.close(); });
+  const tools = new ThctlInstanceAgentTools({ connections, triggers, connectionWaitMs: 0 });
+  function turn(id, status, turnId = "original", userId = "user_one") {
+    registry.restoreAuthority({
+      ...registry.get(id), status, activeTurnId: status === "running" ? turnId : undefined,
+      turns: [{ id: turnId, status: status === "idle" ? "completed" : status,
+        userMessages: [{ id: userId, text: "task", attachments: [] }] }],
+    });
+    triggers.changed();
+  }
+  function approve(requestRef, decision = "approve") {
+    connections.decide("cp_one", "One", requestRef, {
+      decision, expectedGeneration: connections.generation, expectedRequestRevision: 0,
+    });
+  }
+  function attach(controlPlaneId = "cp_one") {
+    connections.attachChannel(controlPlaneId, { readyState: 1, send() {}, close() {} });
+  }
+  turn(session.id, "running");
+  return { ...harness, triggers, connections, tools, turn, approve, attach };
+}
+
+test("thctl resumes only the original idle waiters, once, without a public rule", async (context) => {
+  const { registry, session, store, tools, calls, turn, approve, attach } = continuationHarness(context);
+  const second = registry.start({ agent: "codex", status: "running" });
+  turn(second.id, "running");
+  const output = await tools.connection(session.id);
+  assert.match(output.message, /resume automatically/);
+  assert.equal((await tools.connection(second.id)).requestRef, output.requestRef);
+  assert.deepEqual(store.list().sessionTriggers, []);
+  turn(session.id, "idle");
+  approve(output.requestRef);
+  await new Promise(setImmediate);
+  assert.deepEqual(calls, []);
+  attach();
+  await new Promise(setImmediate);
+  assert.deepEqual(calls.map((call) => call.sessionId), [session.id]);
+  assert.equal(calls[0].input.trigger.name, "THCTL");
+  turn(second.id, "idle");
+  await new Promise(setImmediate);
+  assert.deepEqual(calls.map((call) => call.sessionId), [session.id, second.id]);
+  turn(session.id, "idle");
+  attach();
+  await new Promise(setImmediate);
+  assert.equal(calls.length, 2);
+  assert.equal(registry.get(session.id).queue.pendingCount, 0);
+});
+
+test("thctl continuation cannot outlive an interrupt, replacement turn, steer, or revocation", async (context) => {
+  const { registry, session, tools, triggers, connections, turn, approve, attach, calls } = continuationHarness(context);
+  const output = await tools.connection(session.id);
+  for (const reason of ["interrupt", "replace", "steer", "close"]) {
+    const other = registry.start({ agent: "codex", status: "running" });
+    turn(other.id, "running");
+    await tools.connection(other.id);
+    if (reason === "interrupt") triggers.cancel(other.id);
+    if (reason === "close") connections.cleanupSession(other.id);
+    turn(other.id, "idle", reason === "replace" ? "new" : "original", reason === "steer" ? "user_two" : "user_one");
+  }
+  approve(output.requestRef);
+  attach();
+  await new Promise(setImmediate);
+  assert.deepEqual(calls, []);
+  connections.revoke("cp_one", { expectedGeneration: connections.generation, expectedAuthorizationRevision: 1 });
+  connections.connect("cp_one", "One", { expectedGeneration: connections.generation, displayName: "One" });
+  attach();
+  turn(session.id, "idle");
+  await new Promise(setImmediate);
+  assert.deepEqual(calls, []);
+});
+
+test("thctl inline approval or cancellation leaves no follow-up turn", async (context) => {
+  const { session, triggers, connections, turn, approve, attach, calls } = continuationHarness(context);
+  const tools = new ThctlInstanceAgentTools({ connections, triggers });
+  const abort = new AbortController();
+  const cancelled = tools.connection(session.id, {}, abort.signal);
+  abort.abort();
+  assert.doesNotMatch((await cancelled).message, /resume automatically/);
+  const pending = tools.connection(session.id);
+  approve(connections.snapshotFor("cp_one").pendingRequests[0].requestRef);
+  attach();
+  assert.equal((await pending).status, "granted");
+  turn(session.id, "idle");
+  await new Promise(setImmediate);
+  assert.deepEqual(calls, []);
+});
 
 function createTrigger(store, sessionId, policy = {}, extra = {}) {
   return store.createSessionTrigger({

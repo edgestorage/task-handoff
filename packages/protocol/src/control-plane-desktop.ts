@@ -33,6 +33,25 @@ export const CustomTurnUrlSchema = z.string().trim().min(1).max(2048).refine(val
   && !(/^turns:/i.test(value) && /transport=udp$/i.test(value)), "Invalid TURN URL").refine(value => {
     try { new URL(value.replace(/^turns?:/i, "https://")); return true; } catch { return false; }
   }, "Invalid TURN host or port");
+export const DesktopStunUrlSchema = z.string().trim().max(2048).transform((value, context) => {
+  const match = /^stun:(\[[a-f0-9:]+\]|[a-z0-9.-]+)(?::(\d{1,5}))?$/i.exec(value);
+  if (match) {
+    const host = match[1].toLowerCase().replace(/\.$/, "");
+    const port = Number(match[2] ?? 3478);
+    const validHost = host.startsWith("[") ? z.ipv6().safeParse(host.slice(1, -1)).success
+      : /^[\d.]+$/.test(host) ? z.ipv4().safeParse(host).success : z.hostname().safeParse(host).success;
+    if (validHost && port > 0 && port <= 65535) return `stun:${host}:${port}`;
+  }
+  context.addIssue({ code: "custom", message: "Invalid STUN URL" });
+  return z.NEVER;
+});
+const stunServer = z.object({ url: DesktopStunUrlSchema, enabled: z.boolean() });
+export const MAX_CUSTOM_STUN_SERVERS = 16;
+const customStunServers = z.array(stunServer).max(MAX_CUSTOM_STUN_SERVERS).refine(servers => new Set(servers.map(server => server.url)).size === servers.length);
+export const DesktopStunPreferencesSchema = z.object({
+  disabledBuiltIns: z.array(DesktopStunUrlSchema),
+  custom: customStunServers,
+});
 const fields = {
   enabled: z.boolean(),
   urls: z.array(CustomTurnUrlSchema).max(16),
@@ -41,9 +60,11 @@ const fields = {
 };
 export const CustomTurnSettingsSchema = z.object({
   ...fields, revision: z.number().int().nonnegative(), configured: z.boolean(), secretConfigured: z.boolean(),
+  stun: z.object({ builtIns: z.array(stunServer), custom: customStunServers }).optional(),
 }).strip();
 export const CustomTurnUpdateSchema = z.object({
   ...fields, expectedRevision: z.number().int().nonnegative(), secret: z.string().min(1).max(8192).optional(),
+  stun: DesktopStunPreferencesSchema.optional(),
 }).superRefine((value, ctx) => {
   if (value.authentication === "password" && value.secret && !DesktopIceServerSchema.shape.credential.safeParse(value.secret).success)
     ctx.addIssue({ code: "custom", path: ["secret"], message: "Password exceeds the ICE credential wire limit." });

@@ -41,6 +41,7 @@ mod th_mini_app_debug_trace;
 mod th_mini_app_executor;
 pub mod th_mini_apps;
 mod th_mini_apps_routes;
+mod internal_session_triggers;
 mod thctl_instance_agent_tools;
 mod thctl_instance_connection_routes;
 mod thctl_instance_connections;

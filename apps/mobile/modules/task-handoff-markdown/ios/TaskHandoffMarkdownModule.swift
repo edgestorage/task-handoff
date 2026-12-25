@@ -16,6 +16,9 @@ public final class TaskHandoffMarkdownModule: Module {
       Prop("streaming") { (view: TaskHandoffMarkdownView, streaming: Bool) in
         view.setStreaming(streaming)
       }
+      Prop("playbackActive") { (view: TaskHandoffMarkdownView, active: Bool) in
+        view.setPlaybackActive(active)
+      }
       Prop("compact") { (view: TaskHandoffMarkdownView, compact: Bool) in
         view.setCompact(compact)
       }

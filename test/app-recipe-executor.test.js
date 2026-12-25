@@ -486,6 +486,7 @@ test("Managed npm recipes install into the instance prefix and remove only that 
     managed: true, version: "0.165.0", privilege: "user",
   };
   const executionContext = {
+    pinned: true,
     appId: "codex",
     capabilities: { platform: "linux", arch: "x64", installers: ["npm"], privilege: "user", installerAccess: { npmGlobalWritable: false } },
   };
@@ -505,6 +506,7 @@ test("Managed npm recipes install into the instance prefix and remove only that 
   assert.equal(fs.existsSync(path.join(target, "node_modules", "@openai", "codex", "bin", "codex.js")), true);
   const manifest = JSON.parse(fs.readFileSync(path.join(target, "managed-app.json"), "utf8"));
   assert.equal(manifest.source, "npm");
+  assert.equal(manifest.pinned, true);
   assert.deepEqual(manifest.packages, { "@openai/codex": "0.165.0" });
 
   await execute("uninstall", recipe, executionContext);
@@ -787,7 +789,7 @@ test("native npm packages install without npm or node and uninstall only the man
     packageVersion: "1.2.3-linux-x64", version: "1.2.3", integrity: sri(archive),
     launchPath: "vendor/bin/tool", tarballUrl: "https://registry.example.test/native-tool.tgz", privilege: "user",
   };
-  const executionContext = { appId: "native-tool", capabilities: { platform: "linux", arch: "x64", installers: [], privilege: "user" } };
+  const executionContext = { appId: "native-tool", pinned: true, capabilities: { platform: "linux", arch: "x64", installers: [], privilege: "user" } };
   await execute("install", recipe, executionContext);
 
   const target = path.join(installBaseDir, "native", "native-tool");
@@ -800,6 +802,7 @@ test("native npm packages install without npm or node and uninstall only the man
   assert.equal(commands.some(({ executable }) => /(?:^|\/)(?:npm|node)(?:\.exe|\.cmd)?$/.test(executable)), false);
   const manifest = JSON.parse(fs.readFileSync(path.join(target, "managed-app.json"), "utf8"));
   assert.equal(manifest.version, "1.2.3");
+  assert.equal(manifest.pinned, true);
   assert.equal(manifest.packageVersion, "1.2.3-linux-x64");
   assert.equal(manifest.installRoot, target);
   assert.equal(manifest.files.includes("vendor/bin/tool"), true);

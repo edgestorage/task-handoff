@@ -1,3 +1,4 @@
+import { ActivityOutputStream, boundedActivityOutput } from "../ai-session/activity-output";
 import type {
   AiSessionConversationAttachment,
   AiSessionLifecycle,
@@ -32,11 +33,33 @@ export type OpenCodeMessageIdentity = {
 export type OpenCodePartIdentity = OpenCodeMessageIdentity & {
   messageId: string;
   type: string;
+  reasoningOutput?: ActivityOutputStream;
 };
+
+export function openCodePartIdentity(message: OpenCodeMessageIdentity, messageId: string, part: Record<string, unknown>): OpenCodePartIdentity {
+  const type = String(part.type);
+  return {
+    ...message, messageId, type,
+    reasoningOutput: type === "reasoning" ? new ActivityOutputStream(typeof part.text === "string" ? part.text : "") : undefined,
+  };
+}
 
 export function openCodeSessionLineage(session: OpenCodeSession) {
   if (!session.parentID) return undefined;
   return { kind: "subagent" as const, parentProviderSessionId: session.parentID };
+}
+
+export function reconcileOpenCodeReasoning(projection: OpenCodeProjection, previous: OpenCodeProjection) {
+  for (const item of projection.timeline) {
+    if (item.type !== "activity" || item.activityKind !== "reasoning" || item.status !== "running") continue;
+    const current = projection.partById.get(item.id);
+    const live = previous.partById.get(item.id);
+    if (!current?.reasoningOutput || !live?.reasoningOutput || current.messageId !== live.messageId || current.turnId !== live.turnId) continue;
+    const preview = live.reasoningOutput.previewAheadOf(current.reasoningOutput);
+    if (!preview) continue;
+    current.reasoningOutput = live.reasoningOutput;
+    Object.assign(item, preview);
+  }
 }
 
 export function projectOpenCodeSession(input: {
@@ -74,7 +97,7 @@ export function projectOpenCodeSession(input: {
     for (const part of message.parts) partById.set(part.id, { turnId, messageId: message.info.id, role: "user", type: part.type });
     for (const assistant of assistants) {
       messageById.set(assistant.info.id, { turnId, role: "assistant" });
-      for (const part of assistant.parts) partById.set(part.id, { turnId, messageId: assistant.info.id, role: "assistant", type: part.type });
+      for (const part of assistant.parts) partById.set(part.id, openCodePartIdentity({ turnId, role: "assistant" }, assistant.info.id, part));
     }
     const userText = textParts(message.parts).join("\n").trim();
     const projectedAttachments = conversationAttachments(message.parts);
@@ -222,7 +245,16 @@ export function openCodePartDelta(event: { partID: string; messageID: string; fi
   const part = partById.get(event.partID);
   if (!part || part.messageId !== event.messageID || part.role !== "assistant") return undefined;
   if (part.type === "text") return { kind: "message" as const, itemId: event.partID, turnId: part.turnId, delta: event.delta };
-  if (part.type === "reasoning") return { kind: "timeline-item" as const, itemId: event.partID, turnId: part.turnId, field: "output" as const, delta: event.delta };
+  if (part.type === "reasoning") {
+    const update = (part.reasoningOutput ??= new ActivityOutputStream()).append(event.delta);
+    if (update.kind === "ignored") return update;
+    if (update.kind === "replacement") {
+      return { kind: "replacement" as const, item: activity(event.partID, part.turnId, "reasoning", "Reasoning", {
+        status: "running", output: update.output, outputTruncated: update.outputTruncated,
+      }) };
+    }
+    return { kind: "timeline-item" as const, itemId: event.partID, turnId: part.turnId, field: "output" as const, delta: update.delta };
+  }
   return undefined;
 }
 
@@ -456,7 +488,7 @@ function isTextPart(part: OpenCodePart): part is OpenCodePart & { text: string }
 }
 
 function activity(id: string, turnId: string, activityKind: string, title: string, detail: Partial<Extract<AiSessionTimelineItem, { type: "activity" }>>): AiSessionTimelineItem {
-  return { id, turnId, type: "activity", activityKind, title, ...compactRecord(detail) };
+  return { id, turnId, type: "activity", activityKind, title, ...compactRecord(detail), ...boundedActivityOutput(detail.output, activityKind) };
 }
 
 function permissionSummary(permission: OpenCodePermission) {

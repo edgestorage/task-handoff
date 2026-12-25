@@ -139,34 +139,28 @@ test("a restarted app-management stream replaces a higher-sequence stale snapsho
   assert.equal(store.state("instance_1").snapshot.apps[0].state, "installed");
 });
 
-test("a manual update check merges into the cached snapshot without resolving the job", async () => {
+test("a late update check cannot restore a reminder after a version has been pinned", async () => {
   const store = useInstanceAppManagement({
     load: async () => snapshot(1, { apps: [app({ state: "installed", canInstall: false, canUninstall: true, canUpdate: true })] }),
     errorText: String,
   });
   await store.recover("instance_1");
-  store.applyUpdateCheck("instance_1", {
-    appId: "chromium",
+  const updateCheck = {
     status: "update-available",
     installedVersion: "1.0.0",
     latestVersion: "1.1.0",
     checkedAt: now,
+  };
+  const publish = (sequence, fields) => store.applyEvent("instance_1", {
+    type: "app-management", streamId: "appstream_1", sequence, observedAt: now,
+    snapshot: snapshot(sequence, { apps: [app({ state: "installed", canInstall: false, canUninstall: true, ...fields })] }),
   });
-
-  const current = store.state("instance_1").snapshot;
-  assert.deepEqual(current.apps[0].updateCheck, {
-    status: "update-available",
-    installedVersion: "1.0.0",
-    latestVersion: "1.1.0",
-    checkedAt: now,
-  });
-  assert.equal(current.apps[0].state, "installed");
-  assert.equal(current.apps[0].canUpdate, true);
-
-  // A check for an app without a cached snapshot, or an unknown instance, is a no-op.
-  store.applyUpdateCheck("instance_1", { appId: "missing", status: "unknown", checkedAt: now });
-  store.applyUpdateCheck("instance_missing", { appId: "chromium", status: "up-to-date", checkedAt: now });
-  assert.equal(store.state("instance_1").snapshot.apps.length, 1);
+  publish(2, { targetVersion: "latest", canUpdate: true, updateCheck });
+  assert.deepEqual(store.state("instance_1").snapshot.apps[0].updateCheck, updateCheck);
+  publish(3, { targetVersion: "1.0.0", canUpdate: false });
+  publish(2, { targetVersion: "latest", canUpdate: true, updateCheck });
+  assert.equal(store.state("instance_1").snapshot.apps[0].updateCheck, undefined);
+  assert.equal(store.state("instance_1").snapshot.apps[0].targetVersion, "1.0.0");
 });
 
 test("Apps settings exposes capability states, task feedback, safe confirmation, and launcher separation", () => {

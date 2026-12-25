@@ -1393,6 +1393,7 @@ pub fn managed_app_projection(
         selected.reason.clone()
     };
     ManagedAppProjection {
+        target_version: None,
         id: definition.launcher.id.clone(),
         name: definition.launcher.name.clone(),
         kind: definition.launcher.kind,
@@ -1949,8 +1950,7 @@ pub async fn detect_managed_app_ownership_with_context(
             InstallRecipe::NodePackage { .. } if recipe.is_managed_node_package() => context
                 .is_some_and(|context| {
                     let root = absolute_normalized(
-                        &context
-                            .install_base_dir
+                        &resolved_path(context.install_base_dir)
                             .join("node-package")
                             .join(&definition.launcher.id),
                     );

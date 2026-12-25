@@ -9,6 +9,7 @@ import { isSyntheticUserTranscriptText } from "@task-handoff/core/core/transcrip
 import { codexToolDescriptor } from "./items";
 import type { CodexThread, CodexThreadItemEntry, JsonValue } from "./types";
 import { asRecord, stringField } from "./values";
+import { boundedActivityOutput } from "../../ai-session/activity-output";
 
 export function codexThreadTimeline(
   sessionId: string,
@@ -111,6 +112,7 @@ function codexTimelineSemanticIdentity(item: AiSessionTimelineItem) {
     item.summary,
     item.input,
     item.output,
+    item.outputTruncated,
     item.paths,
     item.exitCode,
   ]);
@@ -333,7 +335,7 @@ function compactActivity(activity: AiSessionTimelineActivity): AiSessionTimeline
     ...activity,
     summary: bounded(activity.summary, 4_000),
     input: bounded(activity.input, 100_000),
-    output: bounded(activity.output, 1_000_000),
+    ...boundedActivityOutput(activity.output, activity.activityKind),
     paths: activity.paths?.slice(0, 500),
   };
 }

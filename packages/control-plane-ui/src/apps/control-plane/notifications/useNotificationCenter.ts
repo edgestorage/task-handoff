@@ -1,13 +1,17 @@
 import { computed, shallowRef, ref } from "vue";
 import type { createControlPlaneAiSessionsApi } from "@task-handoff/control-plane-client";
-import { NotificationChangedEvent, NotificationChangedSchema, NotificationPolicyChangedEvent, NotificationPolicyChangedSchema } from "@task-handoff/protocol/node-notifications";
+import { NotificationChangedEvent, NotificationChangedSchema, NotificationExpiredEvent, NotificationExpiredSchema,
+  NotificationPolicyChangedEvent, NotificationPolicyChangedSchema } from "@task-handoff/protocol/node-notifications";
 import { NotificationReadChangedEvent, NotificationReadResultSchema, type NotificationShard } from "@task-handoff/protocol/notification-center";
 
 export type CenterItem = NotificationShard["items"][number] & { instanceId: string; nodeId: string };
 type Hint = { type?: string; payload?: unknown; replay?: boolean; scope?: { nodeId?: string; instanceId?: string } };
-type BannerRef = Pick<CenterItem, "nodeId" | "instanceId" | "id" | "revision">;
+export type NotificationTarget = Pick<CenterItem, "nodeId" | "instanceId" | "id" | "revision">;
 
-export function useNotificationCenter(api: Pick<ReturnType<typeof createControlPlaneAiSessionsApi>, "notifications" | "readNotification" | "readAllNotifications">) {
+export function useNotificationCenter(
+  api: Pick<ReturnType<typeof createControlPlaneAiSessionsApi>, "notifications" | "readNotification" | "readAllNotifications">,
+  present?: (item: CenterItem) => Promise<boolean>,
+) {
   const shards = shallowRef(new Map<string, NotificationShard>());
   const policyVersions = ref<Record<string, number>>({});
   const loading = ref(false);
@@ -15,7 +19,7 @@ export function useNotificationCenter(api: Pick<ReturnType<typeof createControlP
   const readAllFailed = ref(false);
   const partial = ref(false);
   const expanded = ref(false);
-  const pending = shallowRef<BannerRef[]>([]);
+  const pending = shallowRef<NotificationTarget[]>([]);
   const hinted = new Map<string, number>();
   let presentation = 0;
   let controller: AbortController | undefined;
@@ -26,11 +30,15 @@ export function useNotificationCenter(api: Pick<ReturnType<typeof createControlP
     .sort((left, right) => Date.parse(right.createdAt) - Date.parse(left.createdAt) || right.id.localeCompare(left.id)));
   const unread = computed(() => [...shards.value.values()].reduce((sum, shard) => sum + Math.max(0, shard.revision - shard.readRevision), 0));
   const hasMore = computed(() => [...shards.value.values()].some((shard) => shard.hasMore));
-  const banners = computed(() => pending.value.flatMap(({ nodeId, instanceId, id, revision }) => {
+  function resolve({ nodeId, instanceId, id, revision }: NotificationTarget) {
     const shard = shards.value.get(instanceId);
-    if (shard?.nodeId !== nodeId) return [];
+    if (shard?.nodeId !== nodeId) return;
     const item = shard.items.find((entry) => entry.id === id && entry.revision === revision);
-    return item && !item.read ? [{ ...item, nodeId, instanceId }] : [];
+    return item && { ...item, nodeId, instanceId };
+  }
+  const banners = computed(() => pending.value.flatMap((target) => {
+    const item = resolve(target);
+    return item && !item.read ? [item] : [];
   }));
 
   function dismiss(item: CenterItem) {
@@ -111,7 +119,8 @@ export function useNotificationCenter(api: Pick<ReturnType<typeof createControlP
       if (signal.aborted) return;
       if (!page || page.instanceId !== instanceId) throw new Error("Missing notification shard.");
       if (!current || mode === "latest") { replace(page); return; }
-      if (current.nodeId !== page.nodeId || page.readRevision !== current.readRevision || page.revision < current.revision) {
+      if (current.nodeId !== page.nodeId || page.readRevision !== current.readRevision || page.revision < current.revision
+        || (page.expiredThrough ?? 0) !== (current.expiredThrough ?? 0)) {
         return sync(instanceId, "latest", signal);
       }
       if (mode === "earlier") {
@@ -136,10 +145,14 @@ export function useNotificationCenter(api: Pick<ReturnType<typeof createControlP
     });
   }
 
-  async function applyRead(instanceId: string, id: string, revision: number, signal: AbortSignal) {
+  async function applyRead(instanceId: string, id: string, revision: number, signal: AbortSignal, through?: number) {
     const shard = shards.value.get(instanceId);
     if (shard && revision <= shard.readRevision) return;
-    if (!shard || revision !== shard.readRevision + 1) return sync(instanceId, "latest", signal);
+    if (shard && through === shard.revision && revision === shard.revision) {
+      replace({ ...shard, readRevision: revision, items: shard.items.map((item) => ({ ...item, read: true })) });
+      return;
+    }
+    if (!shard || through !== undefined || revision !== shard.readRevision + 1) return sync(instanceId, "latest", signal);
     replace({ ...shard, readRevision: revision, items: shard.items.map((item) => item.id === id ? { ...item, read: true } : item) });
   }
 
@@ -164,11 +177,7 @@ export function useNotificationCenter(api: Pick<ReturnType<typeof createControlP
         try {
           const result = await api.readAllNotifications({ instanceId, revision, notificationId: latest.id }, signal);
           if (signal.aborted) return;
-          if (result.readRevision === revision && current.revision === revision) {
-            replace({ ...current, readRevision: revision, items: current.items.map((item) => ({ ...item, read: true })) });
-          } else {
-            await applyRead(instanceId, result.notificationId, result.readRevision, signal);
-          }
+          await applyRead(instanceId, result.notificationId, result.readRevision, signal, revision);
         } catch {
           if (!signal.aborted) readAllFailed.value = true;
         }
@@ -186,8 +195,19 @@ export function useNotificationCenter(api: Pick<ReturnType<typeof createControlP
     }
     if (!instanceId || (scopedInstance && instanceId !== scopedInstance)) return false;
     if (event.type === NotificationReadChangedEvent) {
-      const { notificationId, readRevision } = NotificationReadResultSchema.parse(event.payload);
-      void enqueue((signal) => applyRead(instanceId, notificationId, readRevision, signal));
+      const { notificationId, readRevision, throughRevision } = NotificationReadResultSchema.parse(event.payload);
+      void enqueue((signal) => applyRead(instanceId, notificationId, readRevision, signal, throughRevision));
+      return true;
+    }
+    if (event.type === NotificationExpiredEvent) {
+      const { expiredThrough } = NotificationExpiredSchema.parse(event.payload);
+      void enqueue(async (signal) => {
+        const current = shards.value.get(instanceId);
+        if (current?.nodeId !== nodeId || (current.expiredThrough ?? 0) >= expiredThrough) return;
+        const key = JSON.stringify([nodeId, instanceId]);
+        if (!hinted.has(key)) hinted.set(key, current.revision);
+        await sync(instanceId, "latest", signal);
+      });
       return true;
     }
     if (event.type !== NotificationChangedEvent) return false;
@@ -195,21 +215,25 @@ export function useNotificationCenter(api: Pick<ReturnType<typeof createControlP
     const source = JSON.stringify([nodeId, instanceId]);
     const snapshot = shards.value.get(instanceId);
     const previousHint = hinted.get(source) ?? (snapshot?.nodeId === nodeId ? snapshot.revision : 0);
-    const show = !event.replay && !expanded.value && revision > previousHint;
+    const live = !event.replay && revision > previousHint;
+    const showBanner = !expanded.value;
     const epoch = presentation;
     hinted.set(source, Math.max(previousHint, revision));
     void enqueue(async (signal) => {
       const previous = shards.value.get(instanceId);
       if (!previous || previous.nodeId !== nodeId) await sync(instanceId, "latest", signal);
       else if (revision > previous.revision) await sync(instanceId, "delta", signal);
-      if (signal.aborted || !show || epoch !== presentation) return;
-      const shard = shards.value.get(instanceId);
-      if (shard?.nodeId !== nodeId || !shard.items.some((item) => item.id === notificationId && item.revision === revision && !item.read)) return;
-      pending.value = [...pending.value.slice(-2), { nodeId, instanceId, id: notificationId, revision }];
+      if (signal.aborted || !live || epoch !== presentation) return;
+      const target = { nodeId, instanceId, id: notificationId, revision };
+      const item = resolve(target);
+      if (!item || item.read) return;
+      if (present && await present(item).catch(() => false)) return;
+      if (signal.aborted || !showBanner || epoch !== presentation) return;
+      pending.value = [...pending.value.slice(-2), target];
     });
     return true;
   }
 
   return { items, unread, hasMore, policyVersions, loading, failed, partial, expanded, setExpanded, banners, dismiss,
-    read, readAll, readAllFailed, earlier, reset, recover, applyEvent };
+    read, readAll, readAllFailed, earlier, reset, recover, applyEvent, resolve };
 }

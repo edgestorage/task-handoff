@@ -57,6 +57,7 @@ function harness(selected: MobileControlPlaneProfile = profile) {
   const updateTopics = jest.fn((topics: readonly string[]) => { if (handlers) handlers.topics = [...topics]; });
   const updateAiSessionTransient = jest.fn();
   const revalidate = jest.fn().mockResolvedValue(undefined);
+  const ready = new Set<() => void>();
   const suspend = jest.fn();
   const authorizeDeviceTrustRetry = jest.fn();
   const connectEvents = jest.fn((next: MobileControlPlaneEventHandlers) => {
@@ -80,12 +81,17 @@ function harness(selected: MobileControlPlaneProfile = profile) {
   const transport = {
     profile,
     revalidate,
+    subscribeReady(listener: () => void) {
+      ready.add(listener);
+      return () => ready.delete(listener);
+    },
     suspend,
     authorizeDeviceTrustRetry,
     connectEvents,
   } as unknown as MobileControlPlaneTransport;
   return {
     coordinator: new MobileControlPlaneConnectionCoordinator(selected, api, transport),
+    ready,
     authSession,
     authorizeDeviceTrustRetry,
     close,
@@ -254,7 +260,30 @@ describe('MobileControlPlaneConnectionCoordinator', () => {
     runtime.coordinator.setEnvironment({ foreground: true, connected: true });
     await flushCoordinator();
     expect(runtime.coordinator.currentCapabilities.notificationPush).toBe(mode === 'cloud');
+    expect(runtime.coordinator.liveActivityCapability).toBe(mode === 'cloud' ? false : undefined);
     expect(runtime.coordinator.snapshot().phase).toBe('connected');
+    runtime.coordinator.stop();
+  });
+
+  test('a lost identity response leaves activity support unknown until a verified reconnect', async () => {
+    const runtime = harness();
+    const identity = await runtime.identity();
+    identity.data.payload.capabilities.liveActivities = true;
+    runtime.identity.mockResolvedValue(identity);
+    runtime.coordinator.register(domain('ai', ['ai.sessions']));
+    runtime.coordinator.setEnvironment({ foreground: true });
+    await flushCoordinator();
+    expect(runtime.coordinator.liveActivityCapability).toBe(true);
+    runtime.identity.mockRejectedValueOnce(new MobileControlPlaneTransportError('RELAY_SOCKET_ERROR', 'Reset', true));
+    runtime.handlers?.onClose();
+    jest.advanceTimersByTime(0);
+    await flushCoordinator();
+    expect(runtime.coordinator.snapshot().phase).toBe('connected');
+    expect(runtime.coordinator.liveActivityCapability).toBeUndefined();
+    runtime.handlers?.onClose();
+    jest.advanceTimersByTime(250);
+    await flushCoordinator();
+    expect(runtime.coordinator.liveActivityCapability).toBe(true);
     runtime.coordinator.stop();
   });
 
@@ -529,6 +558,60 @@ describe('MobileControlPlaneConnectionCoordinator', () => {
     runtime.coordinator.stop();
   });
 
+  test('an offline node in a page joining startup does not block other snapshots or events', async () => {
+    const runtime = harness();
+    const ai = domain('ai', ['ai.sessions']);
+    let finish!: () => void;
+    jest.mocked(ai.start).mockImplementationOnce(() => new Promise<void>((resolve) => { finish = resolve; }));
+    runtime.coordinator.register(ai);
+    runtime.coordinator.setEnvironment({ foreground: true });
+    await flushCoordinator();
+    const page = domain('decisions', ['stories', 'node.state']);
+    page.scope = 'page';
+    const offline = new MobileControlPlaneTransportError('CONTROL_PLANE_INTERNAL_ERROR', 'Offline node', true, 503);
+    page.start = jest.fn().mockRejectedValue(offline);
+    runtime.coordinator.register(page);
+    await flushCoordinator();
+    finish();
+    await flushCoordinator();
+    expect(runtime.coordinator.snapshot().phase).toBe('connected');
+    expect(page.onConnectionError).toHaveBeenCalledWith(offline);
+    expect(ai.onConnectionError).not.toHaveBeenCalled();
+    expect(runtime.handlers?.topics).toEqual(['ai.sessions', 'node.state', 'stories']);
+    runtime.handlers?.onClose();
+    jest.advanceTimersByTime(0);
+    await flushCoordinator();
+    expect(runtime.coordinator.snapshot().phase).toBe('connected');
+    expect(page.start).toHaveBeenCalledTimes(2);
+    runtime.coordinator.stop();
+  });
+
+  test('a failed shared snapshot still prevents event subscription', async () => {
+    const runtime = harness();
+    const ai = domain('ai', ['ai.sessions']);
+    ai.start = jest.fn().mockRejectedValue(new Error('snapshot failed'));
+    runtime.coordinator.register(ai);
+    runtime.coordinator.setEnvironment({ foreground: true });
+    await flushCoordinator();
+    expect(runtime.coordinator.snapshot().phase).toBe('reconnecting');
+    expect(runtime.connectEvents).not.toHaveBeenCalled();
+    runtime.coordinator.stop();
+  });
+
+  test('page isolation does not suppress a device trust challenge during startup', async () => {
+    const runtime = harness();
+    const page = domain('decisions', ['stories']);
+    page.scope = 'page';
+    jest.mocked(page.start).mockRejectedValueOnce(new MobileDeviceTrustError(trustOutcome('pending')));
+    runtime.coordinator.register(page);
+    runtime.coordinator.setEnvironment({ foreground: true });
+    await flushCoordinator();
+    expect(runtime.coordinator.snapshot().phase).toBe('waiting-device-approval');
+    expect(runtime.connectEvents).not.toHaveBeenCalled();
+    expect(runtime.ready.size).toBe(0);
+    runtime.coordinator.stop();
+  });
+
   test('route removal during startup drops the domain before events connect', async () => {
     const runtime = harness();
     const ai = domain('ai', ['ai.sessions'], true);
@@ -686,6 +769,61 @@ describe('MobileControlPlaneConnectionCoordinator', () => {
     runtime.coordinator.stop();
   });
 
+  test.each(['frozen', 'suspended', 'brief'])('foreground resets accumulated failures after a %s background', async (mode) => {
+    const runtime = harness();
+    runtime.revalidate.mockRejectedValue(new Error('unreachable'));
+    runtime.coordinator.register(domain('ai', ['ai.sessions']));
+    runtime.coordinator.setEnvironment({ foreground: true });
+    await flushCoordinator();
+    for (let retry = 0; retry < 9; retry++) {
+      jest.advanceTimersToNextTimer();
+      await flushCoordinator();
+    }
+    const before = runtime.revalidate.mock.calls.length;
+    runtime.coordinator.setEnvironment({ foreground: true });
+    await flushCoordinator();
+    expect(runtime.revalidate).toHaveBeenCalledTimes(before);
+    runtime.coordinator.setEnvironment({ foreground: false });
+    if (mode === 'frozen') jest.setSystemTime(Date.now() + 120_000);
+    if (mode === 'suspended') jest.advanceTimersByTime(MOBILE_BACKGROUND_CONNECTION_GRACE_MS);
+    await flushCoordinator();
+    runtime.coordinator.setEnvironment({ foreground: true });
+    await flushCoordinator();
+    expect(runtime.revalidate).toHaveBeenCalledTimes(before + 1);
+    runtime.revalidate.mockResolvedValue(undefined);
+    jest.advanceTimersByTime(0);
+    await flushCoordinator();
+    expect(runtime.coordinator.snapshot().phase).toBe('connected');
+    runtime.coordinator.stop();
+  });
+
+  test('a page restoring the transport wakes the backoff and re-authenticates without resetting the new channel', async () => {
+    const runtime = harness();
+    const ai = domain('ai', ['ai.sessions']);
+    runtime.revalidate.mockRejectedValue(new Error('attach pending'));
+    runtime.coordinator.register(ai);
+    runtime.coordinator.setEnvironment({ foreground: true });
+    await flushCoordinator();
+    jest.advanceTimersByTime(0);
+    await flushCoordinator();
+    expect(runtime.ready.size).toBe(1);
+    const [notify] = runtime.ready;
+    notify();
+    await flushCoordinator();
+    expect(runtime.coordinator.snapshot().phase).toBe('connected');
+    expect(runtime.ready.size).toBe(0);
+    expect(runtime.authSession).toHaveBeenCalledTimes(1);
+    expect(ai.start).toHaveBeenCalledTimes(1);
+    expect(runtime.connectEvents).toHaveBeenCalledTimes(1);
+    expect(jest.mocked(ai.start).mock.invocationCallOrder[0]).toBeLessThan(runtime.connectEvents.mock.invocationCallOrder[0]);
+    notify();
+    jest.advanceTimersByTime(1_000);
+    await flushCoordinator();
+    expect(runtime.revalidate).toHaveBeenCalledTimes(2);
+    expect(runtime.connectEvents).toHaveBeenCalledTimes(1);
+    runtime.coordinator.stop();
+  });
+
   test('does not reconnect immediately while an idempotent relay request is still pending', async () => {
     const runtime = harness();
     const ai = domain('ai', ['ai.sessions']);
@@ -700,6 +838,9 @@ describe('MobileControlPlaneConnectionCoordinator', () => {
     await flushCoordinator();
 
     expect(runtime.revalidate).toHaveBeenCalledTimes(1);
+    expect(runtime.ready.size).toBe(0);
+    runtime.coordinator.setEnvironment({ foreground: false });
+    runtime.coordinator.setEnvironment({ foreground: true });
     jest.advanceTimersByTime(9_999);
     await flushCoordinator();
     expect(runtime.revalidate).toHaveBeenCalledTimes(1);
@@ -708,6 +849,25 @@ describe('MobileControlPlaneConnectionCoordinator', () => {
     await flushCoordinator();
     expect(runtime.revalidate).toHaveBeenCalledTimes(2);
     runtime.coordinator.stop();
+  });
+
+  test('a late ready signal cannot wake a background or stopped coordinator', async () => {
+    const runtime = harness();
+    runtime.revalidate.mockRejectedValue(new Error('offline'));
+    runtime.coordinator.register(domain('ai', ['ai.sessions']));
+    runtime.coordinator.setEnvironment({ foreground: true });
+    await flushCoordinator();
+    const [notify] = runtime.ready;
+    runtime.coordinator.setEnvironment({ foreground: false });
+    notify();
+    await flushCoordinator();
+    runtime.coordinator.stop();
+    expect(runtime.ready.size).toBe(0);
+    notify();
+    await flushCoordinator();
+    expect(runtime.authSession).not.toHaveBeenCalled();
+    expect(runtime.connectEvents).not.toHaveBeenCalled();
+    expect(runtime.coordinator.snapshot().phase).toBe('idle');
   });
 
   test('route domain registration and removal update one live connection in place', async () => {

@@ -882,6 +882,23 @@ test('a grant with an unsupported protocol version is rejected before attaching'
   expect(open).not.toHaveBeenCalled();
 });
 
+test('page requests announce each newly established channel only once and respect unsubscribe', async () => {
+  const { channels, transport } = harness();
+  const ready = jest.fn();
+  const unsubscribe = transport.subscribeReady(ready);
+  const request = () => transport.request('/api/bootstrap', z.object({ data: z.object({ ok: z.literal(true) }) }));
+  await Promise.all([request(), request()]);
+  expect(ready).toHaveBeenCalledTimes(1);
+  channels[0].drop();
+  await request();
+  expect(ready).toHaveBeenCalledTimes(2);
+  unsubscribe();
+  channels[1].drop();
+  await request();
+  expect(ready).toHaveBeenCalledTimes(2);
+  transport.suspend();
+});
+
 test('revalidate resumes the existing session rather than selecting another Relay', async () => {
   const { account, channels, open, transport } = harness();
   await transport.request('/api/bootstrap', z.object({ data: z.object({ ok: z.literal(true) }) }));

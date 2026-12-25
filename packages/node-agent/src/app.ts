@@ -114,7 +114,7 @@ import { StoryAiSessionCloseService } from "./stories/ai-session-close-service.t
 import { StoryDecisionCommandService } from "./stories/decision-service.ts";
 import { openNodeAgentDatabase } from "./persistence/database.ts";
 import { NodeNotificationStore } from "./notifications/store.ts";
-import { registerNotificationRoutes } from "./notifications/routes.ts";
+import { createNodeNotifications, registerNotificationRoutes } from "./notifications/routes.ts";
 import { createNodeAgentRepository } from "./persistence/repository.ts";
 import { InstanceIdleSessionRetentionCoordinator, StoryIdleSessionRetentionCoordinator } from "./stories/idle-retention.ts";
 import { AssistantStoryService, type AssistantStoryInitializationResult } from "./stories/assistant-service.ts";
@@ -1289,6 +1289,15 @@ export async function createNodeAgentApp(options: CreateNodeAgentAppOptions = {}
   const thMiniAppsEnabled = process.env.TASK_HANDOFF_TH_MINI_APPS_ENABLED === "1";
   const thMiniAppDebugEnabled = thMiniAppsEnabled && thMiniAppDebugFeatureEnabled(process.env);
   let thMiniAppDebug: ThMiniAppDebugService | undefined;
+  const notifications = createNodeNotifications({
+    store: new NodeNotificationStore(storyDatabase),
+    authenticate: (instanceId, headers) => state.authenticateInstance(instanceId, bearerToken(headers)),
+    sessions: (instanceId) => {
+      const instance = state.requireInstance(instanceId);
+      return (eventForwarder.aiSessionSnapshot(instanceId) ?? instance.aiSessions).sessions;
+    },
+    publish: (type, payload, instanceId) => eventForwarder.publish(type, payload, { nodeId, ...(instanceId && { instanceId }) }),
+  });
   const eventForwarder = new NodeAgentInstanceEventForwarder(state, token, {
     logger: app.log,
     safetyIntervalMs: Number(process.env.TASK_HANDOFF_EVENT_CONNECTION_SAFETY_INTERVAL_MS) || undefined,
@@ -1304,6 +1313,7 @@ export async function createNodeAgentApp(options: CreateNodeAgentAppOptions = {}
         });
       },
     },
+    aiSessionChanged: (instanceId, before, current) => notifications.service.sessionChanged(instanceId, before, current),
     aiSessionRemoval: {
       removed: (instanceId, sessionIds) => {
         thMiniAppDebug?.revokeAiSessions(instanceId, sessionIds);
@@ -2186,6 +2196,7 @@ export async function createNodeAgentApp(options: CreateNodeAgentAppOptions = {}
 
   const nodeAgentCapabilityDocument = () => ({
     notifications: true,
+    sessionCompletionNotifications: true,
     cloudRelayReplacement: true,
     modelEndpointProbe: true,
     managedModels: {
@@ -2411,16 +2422,7 @@ export async function createNodeAgentApp(options: CreateNodeAgentAppOptions = {}
     assistantStories,
   });
   registerSessionTriggerSourceAuthorizationRoutes(app, state, { aiSessionProjection: eventForwarder });
-  const notificationStore = new NodeNotificationStore(storyDatabase);
-  registerNotificationRoutes(app, {
-    store: notificationStore,
-    authenticate: (instanceId, headers) => state.authenticateInstance(instanceId, bearerToken(headers)),
-    sessions: (instanceId) => {
-      const instance = state.requireInstance(instanceId);
-      return (eventForwarder.aiSessionSnapshot(instanceId) ?? instance.aiSessions).sessions;
-    },
-    publish: (type, payload, instanceId) => eventForwarder.publish(type, payload, { nodeId, ...(instanceId && { instanceId }) }),
-  });
+  registerNotificationRoutes(app, notifications);
 
   registerEnvironmentTemplateRoutes(app, environmentTemplates);
   if (kubernetesAdapter && kubernetesRuntime) registerRetainedStorage(app, state, kubernetesAdapter, kubernetesRuntime.id,

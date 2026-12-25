@@ -256,6 +256,7 @@ export function controlledInstanceCapabilities(
       // The running instance accepts the structured OpenCode provider config on
       // the managed model environment route; see status.ts capability tests.
       managedModelEnvironment: { openCodeConfig: true },
+      appVersionSelection: true,
       appInstallEnvironment: {
         protocolVersion: APP_INSTALL_ENVIRONMENT_PROTOCOL_VERSION,
         sourceProfiles: ["environment", "official", "china", "custom"],

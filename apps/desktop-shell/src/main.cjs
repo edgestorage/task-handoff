@@ -46,6 +46,7 @@ const { createDesktopWindowPreferences } = require("./desktop-window-preferences
 const { loadDesktopInstanceDirectory } = require("./desktop-instance-directory.cjs");
 const { createDesktopQuitCoordinator } = require("./desktop-quit-coordinator.cjs");
 const { claimBackgroundNotice } = require("./background-notice.cjs");
+const { createDesktopNotifications } = require("./desktop-notifications.cjs");
 const { createControlPlaneWindowRegistry } = require("./control-plane-window-registry.cjs");
 const { identityKeyFromPathname, isValidSimpleWindowIdentityKey, metadataForKey, simpleWindowPathForKey } = require("./control-plane-window-routes.cjs");
 const {
@@ -843,6 +844,10 @@ function createWindow(url) {
     backgroundColor: desktopWindowBackgroundColor("dark"),
   }, mainWindowChromeMetrics("normal"), true);
   guardControlPlaneNavigation(mainWindow.webContents, navigationOrigin(url));
+  mainWindow.webContents.on("did-start-navigation", ({ isMainFrame, isSameDocument }) => {
+    if (isMainFrame && !isSameDocument) desktopNotifications.clear();
+  });
+  mainWindow.webContents.on("destroyed", desktopNotifications.clear);
 
   mainWindow.once("ready-to-show", () => {
     mainWindow?.show();
@@ -1473,6 +1478,41 @@ async function prepareDesktopUpdateInstall() {
   await desktopQuitCoordinator.request("update");
 }
 
+const desktopNotifications = createDesktopNotifications({
+  Notification,
+  canPresent(instanceId) {
+    const focused = BrowserWindow.getFocusedWindow();
+    if (!isControlPlaneWindow(focused)) return true;
+    const scope = controlPlaneWindows.metadata(focused)?.instanceId;
+    return Boolean(scope && scope !== instanceId);
+  },
+  open(target) {
+    if (!mainWindow || mainWindow.isDestroyed()) return;
+    try {
+      trustedControlPlaneSenderUrl(mainWindow.webContents);
+      desktopWindows.open().webContents.send("task-handoff:notification-open", target);
+    } catch {
+      logError("[desktop-shell] notification target is no longer available");
+    }
+  },
+  reportFailure: () => logError("[desktop-shell] system notification failed"),
+});
+
+function isNotificationOwner(event) {
+  if (event.sender !== mainWindow?.webContents || !event.senderFrame || event.senderFrame !== event.sender.mainFrame) return false;
+  try {
+    trustedControlPlaneSenderUrl(event.sender);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+ipcMain.handle("task-handoff:notification-show", (event, input) => isNotificationOwner(event) && desktopNotifications.show(input));
+ipcMain.on("task-handoff:notification-clear", (event) => {
+  if (isNotificationOwner(event)) desktopNotifications.clear();
+});
+
 ipcMain.handle("task-handoff:choose-project-folder", async () => {
   const result = await dialog.showOpenDialog(mainWindow, {
     title: "Choose project folder",
@@ -2070,6 +2110,7 @@ if (!ownsDesktopInstanceLock) {
   });
 
   app.whenReady().then(() => {
+    if (process.platform === "win32") app.setAppUserModelId("com.taskhandoff.desktop");
     desktopClipboard.start();
     configureEmbeddedBrowserUserAgent({ app, defaultSession: session.defaultSession });
     configureDesktopWebAuthn({ app, platform: process.platform, logInfo, logError });

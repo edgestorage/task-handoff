@@ -1,5 +1,5 @@
 import * as Linking from 'expo-linking';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { ActivityScope } from '@task-handoff/protocol/node-notifications';
 
 import { useActiveAiSessions, useActiveAiSessionsRuntime } from '../ai-sessions/use-active-sessions';
@@ -7,6 +7,8 @@ import { useActiveDirectoryInstances } from '../directories/use-directories';
 import { useI18n } from '../i18n';
 import { useMobileControlPlaneRuntime } from '../control-plane/use-mobile-control-plane-runtime';
 import { nativePush, syncActivitySubscription } from '../notifications/devices';
+import { subscribeToAppLifecycle } from '../platform/lifecycle';
+import { diagnosticLog, getDiagnosticLogsEnabled, subscribeDiagnosticLogs } from '../observability/diagnostic-logs';
 import { projectSessionTaskStatus, projectTaskStatus } from './model';
 import { syncTaskStatusSurfaces } from './runtime';
 import { useTaskStatusSettings } from './settings';
@@ -66,18 +68,35 @@ export function TaskStatusSurface() {
   }, [autoStart, profile, trackedSession]);
   const [local, setLocal] = useState<{ profile: typeof profile; target: typeof target }>();
   const [generation, refresh] = useState(0);
+  const foreground = useRef<boolean | undefined>(undefined);
   const connected = phase === 'connected';
   const remoteAvailable = !!nativePush?.configured && !!nativePush.activityRegistration;
   const localOnly = !remoteAvailable || (local?.profile === profile && local?.target === target && !!local);
 
   useEffect(() => {
+    if (!nativePush?.setActivityDiagnostics) return;
+    const configure = () => nativePush?.setActivityDiagnostics?.(getDiagnosticLogsEnabled());
+    configure();
+    return subscribeDiagnosticLogs(configure);
+  }, []);
+
+  useEffect(() => {
     if (!available || !remoteAvailable) return;
+    const unsubscribe = subscribeToAppLifecycle((phase) => {
+      const resumed = foreground.current === false && phase === 'active';
+      foreground.current = phase === 'active';
+      if (resumed) refresh((value) => value + 1);
+    });
     const subscription = nativePush?.addListener('activityChanged', () => refresh((value) => value + 1));
-    return () => subscription?.remove();
+    return () => { unsubscribe(); subscription?.remove(); };
   }, [available, remoteAvailable]);
 
   useEffect(() => {
     if (!available || !loaded || !profile || !remoteAvailable || (target && !connected)) return;
+    if (target && (!foreground.current || liveActivityCapability === undefined)) {
+      diagnosticLog.info('activity.subscription.deferred', { reason: !foreground.current ? 'background' : 'unverified-identity' });
+      return;
+    }
     let live = true;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const renew = (remaining: number) => {
@@ -95,7 +114,11 @@ export function TaskStatusSurface() {
         const remaining = Date.parse(expiresAt) - Date.now();
         renew(Math.max(1000, remaining > 60_000 ? remaining - 59_000 : remaining));
       }
-    }).catch(() => { if (live) setLocal({ profile, target }); });
+    }).catch(() => {
+      if (!live) return;
+      diagnosticLog.warn('activity.subscription.failed', { scope: target?.kind });
+      setLocal({ profile, target });
+    });
     return () => { live = false; clearTimeout(timer); };
   }, [api, available, connected, generation, liveActivityCapability, loaded, locale, profile, remoteAvailable, target]);
 

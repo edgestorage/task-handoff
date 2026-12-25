@@ -1,5 +1,6 @@
 import { AiSessionMessageSubscriptionReadyEventType, AiSessionMessageSubscriptionReadySchema, normalizeEventEnvelope } from "@task-handoff/protocol/events";
-import { NotificationChangedEvent, NotificationChangedSchema, NotificationPolicyChangedEvent, NotificationPolicyChangedSchema } from "@task-handoff/protocol/node-notifications";
+import { NotificationChangedEvent, NotificationChangedSchema, NotificationExpiredEvent, NotificationExpiredSchema,
+  NotificationPolicyChangedEvent, NotificationPolicyChangedSchema } from "@task-handoff/protocol/node-notifications";
 import { NotificationReadChangedEvent } from "@task-handoff/protocol/notification-center";
 import {
   InstanceAppInventoryEventType,
@@ -164,8 +165,8 @@ export class NodeTunnelEventRouter {
       if (parsed.success) this.options.events?.publish(eventType, parsed.data, { topic: "nodes", scope: { nodeId } });
       return true;
     }
-    if (eventType === NotificationChangedEvent) {
-      const parsed = NotificationChangedSchema.safeParse(payload);
+    if (eventType === NotificationChangedEvent || eventType === NotificationExpiredEvent) {
+      const parsed = (eventType === NotificationExpiredEvent ? NotificationExpiredSchema : NotificationChangedSchema).safeParse(payload);
       if (!parsed.success || !claimedInstanceId || [event.instanceId, forwardedInstanceId]
         .some((value) => value !== undefined && value !== claimedInstanceId)) return true;
       this.enqueue(nodeId, claimedInstanceId, () => {

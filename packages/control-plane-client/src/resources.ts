@@ -13,6 +13,7 @@ import {
   InstanceDeleteInputSchema,
   InstanceDeleteResultSchema,
   UpdateInstanceInputSchema,
+  isManagedWorkspace,
   type InstanceCreateInput,
   type UpdateInstanceInput,
 } from "@task-handoff/protocol/control-plane";
@@ -28,6 +29,7 @@ const InstancePermissionConfigSchema = z.object({
   config: z.object({ defaultCodexPermissionMode: AiSessionPermissionModeSchema }).passthrough(),
 }).passthrough();
 const InstanceWorkspaceSourceSchema = z.object({
+  workspace: z.object({ mode: z.string().optional() }).optional(),
   source: z.object({
     type: z.string().trim().min(1).max(80),
     localFolderId: z.string().trim().min(1).max(120).optional(),
@@ -132,11 +134,12 @@ export function createControlPlaneResourcesApi(transport: ControlPlaneClientTran
       return requestData("/api/models", PublicModelRegistrySchema, signal);
     },
     async instanceWorkspaceSource(instanceId: string, signal?: AbortSignal) {
-      return (await requestData(
+      const instance = await requestData(
         `/api/controlled-instances/${encodeURIComponent(instanceId)}`,
         InstanceWorkspaceSourceSchema,
         signal,
-      )).source;
+      );
+      return isManagedWorkspace(instance) ? { type: "managed" } : instance.source;
     },
     async updateInstanceName(instanceId: string, name: string) {
       const response = await transport.request(

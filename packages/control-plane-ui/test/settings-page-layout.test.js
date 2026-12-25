@@ -144,7 +144,7 @@ test("the directory has unique destinations and search never exposes hidden entr
   assert.equal(ids(full).length, 19);
   assert.deepEqual(ids(full, "ChatGPT"), ["subscriptions"]);
   assert.deepEqual(ids(full, "订阅"), ["subscriptions"]);
-  for (const [query, target] of [["微信", "chat"], ["ssh", "git-credentials"], ["API KEY", "models"], ["深色", "basic"], ["定时任务", "triggers"], ["CLI", "mobile-sessions"], ["turn", "remote-desktop"], ["日志", "maintenance"]]) {
+  for (const [query, target] of [["微信", "chat"], ["ssh", "git-credentials"], ["API KEY", "models"], ["深色", "basic"], ["定时任务", "triggers"], ["CLI", "mobile-sessions"], ["turn", "remote-desktop"], ["stun", "remote-desktop"], ["日志", "maintenance"]]) {
     assert.deepEqual(ids(full, query), [target]);
   }
   const limited = groups(false);

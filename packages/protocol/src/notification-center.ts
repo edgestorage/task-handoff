@@ -7,8 +7,11 @@ export const NotificationReadChangedEvent = "ai-session.notification.read";
 export const NotificationReadRequestSchema = z.object({
   instanceId: id, notificationId: id, revision: z.int().positive(),
 });
-export const NotificationReadResultSchema = z.object({ notificationId: id, readRevision: z.int().positive() });
+export const NotificationReadResultSchema = z.object({
+  notificationId: id, readRevision: z.int().positive(), throughRevision: z.int().positive().optional(),
+});
 export const NotificationCenterItemSchema = SendNotificationInputSchema.extend({
+  sessionCompletion: z.boolean().optional(),
   id, sessionId: id, revision: z.int().positive(), createdAt: z.iso.datetime(), read: z.boolean(),
 });
 export const NotificationCenterQuerySchema = z.object({
@@ -18,6 +21,7 @@ export const NotificationCenterQuerySchema = z.object({
   ? cursor === undefined && (before === undefined || after === undefined)
   : before === undefined && after === undefined);
 export const NotificationShardSchema = z.object({
+  expiredThrough: version.optional(),
   nodeId: id, instanceId: id, revision: version, readRevision: version,
   items: z.array(NotificationCenterItemSchema), hasMore: z.boolean(),
 });

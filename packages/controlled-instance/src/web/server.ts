@@ -31,6 +31,7 @@ import { acquireLocalControlledInstanceLock } from "@task-handoff/core/core/loca
 import { processStartIdentity } from "@task-handoff/core/core/process-singleton-lock";
 import { SessionTriggerExecutor } from "../triggers/executor";
 import { SessionTriggerManager } from "../triggers/manager";
+import { InternalSessionTriggers } from "../triggers/internal-session-triggers";
 import { SessionTriggerStore } from "../triggers/session-trigger-store";
 import { resolveSessionTriggerSourceRef } from "../triggers/source-authorization";
 import { SessionTriggerAgentToolService } from "./session-trigger-agent-tools";
@@ -1076,9 +1077,6 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
     defaultControlPlaneId: () => thctlInstanceConnections.defaultControlPlaneId(),
   });
   appRuntime.replaceRuntimeEnvironment(thctlInstanceHttpBroker.environment(thctlInstanceEndpoint()));
-  const thctlInstanceAgentTools = new ThctlInstanceAgentTools({
-    connections: thctlInstanceConnections,
-  });
   app.addContentTypeParser("application/octet-stream", (_request, payload, done) => done(null, payload));
   const desktopService = options.desktopService || new DesktopService({
     dataDir:storagePaths.dataDir,
@@ -1172,6 +1170,14 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
     instanceId,
     appSessions: listAppSessions,
     browserPages: () => browserControl.allPages(),
+  });
+  const internalTriggers = new InternalSessionTriggers(
+    (id) => appRuntime.isDraining() ? undefined : aiSessions.get(id), aiSessionController,
+    (error, sessionId) => app.log.warn({ err: error, sessionId }, "internal session continuation failed"),
+  );
+  const unsubscribeContinuations = thctlInstanceConnections.subscribe(() => queueMicrotask(() => internalTriggers.changed()));
+  const thctlInstanceAgentTools = new ThctlInstanceAgentTools({
+    connections: thctlInstanceConnections, triggers: internalTriggers,
   });
   let aiSessionClose: AiSessionCloseCoordinator | undefined;
   const aiSessionProviderCapabilities = () => aiSessionProviders.capabilities();
@@ -1416,6 +1422,7 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
 
   app.addHook("onClose", async () => {
     unsubscribeThctlConnectionEvents();
+    unsubscribeContinuations();
     thctlInstanceHttpBroker.close();
     thctlInstanceConnections.close();
     await instanceShellRuntime.shutdown(1001, "Controlled instance is shutting down.");
@@ -2249,6 +2256,7 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
       }
     }));
     browserControl.cleanupSession(sessionId);
+    internalTriggers.cancel(sessionId);
     thctlInstanceConnections.cleanupSession(sessionId);
     retainCodexTimelineHistory();
   };
@@ -2389,6 +2397,7 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
     }
     const removedSessionIds = [...pendingRemovedAiSessionIds];
     triggerManager.handleAiSessions(aiSessions.authoritySnapshot(), removedSessionIds);
+    internalTriggers.changed();
     for (const sessionId of removedSessionIds) pendingRemovedAiSessionIds.delete(sessionId);
   };
   const createAppSessionSnapshotEvent = (snapshot: ReturnType<typeof appSessionsSnapshotFromRecords>, reason: AppSessionEventReason): AppSessionSnapshotEvent => ({
@@ -2661,6 +2670,7 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
     // Preserve the registry for discovery/recovery after restart; explicit App
     // exits and Close AI Session remain responsible for provider archival.
     serviceClosing = true;
+    internalTriggers.clear();
     triggerExecutor.beginDrain();
     triggerManager.stop();
     await triggerExecutor.waitForScriptsToStop();
@@ -3037,6 +3047,7 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
   });
 
   app.post("/api/internal/node-agent/drain", nodeAgentProcessRoute, async () => {
+    internalTriggers.clear();
     await instanceShellRuntime.shutdown(1001, "Controlled instance is draining.");
     appRuntime.beginDrain();
     await desktopService.close();
@@ -4435,6 +4446,7 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
 
   app.post<{ Params: { id: string } }>("/api/ai-sessions/:id/interrupt", async (request, reply) => {
     try {
+      internalTriggers.cancel(request.params.id);
       const result = AiSessionActionResultSchema.parse(await aiSessionController.interrupt(request.params.id));
       publishAiSessionSnapshot("control-action");
       return { data: projectAiSessionActionResponse(result) };
@@ -4547,7 +4559,7 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
     try {
       const input = AppManagementOperationRequestSchema.parse(request.body || {});
       await appManagement.refreshSnapshot();
-      return reply.code(202).send({ data: { job: appManagement.request(request.params.appId, "install", input.requestId) } });
+      return reply.code(202).send({ data: { job: appManagement.request(request.params.appId, "install", input.requestId, input.targetVersion) } });
     } catch (error) {
       return appManagementError(reply, error);
     }
@@ -4557,7 +4569,7 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
     try {
       const input = AppManagementOperationRequestSchema.parse(request.body || {});
       await appManagement.refreshSnapshot();
-      return reply.code(202).send({ data: { job: appManagement.request(request.params.appId, "uninstall", input.requestId) } });
+      return reply.code(202).send({ data: { job: appManagement.request(request.params.appId, "uninstall", input.requestId, input.targetVersion) } });
     } catch (error) {
       return appManagementError(reply, error);
     }
@@ -4567,7 +4579,7 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
     try {
       const input = AppManagementOperationRequestSchema.parse(request.body || {});
       await appManagement.refreshSnapshot();
-      return reply.code(202).send({ data: { job: appManagement.request(request.params.appId, "update", input.requestId) } });
+      return reply.code(202).send({ data: { job: appManagement.request(request.params.appId, "update", input.requestId, input.targetVersion) } });
     } catch (error) {
       return appManagementError(reply, error);
     }

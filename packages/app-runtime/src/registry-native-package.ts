@@ -1,6 +1,9 @@
+import semver from "semver";
+import minimums from "../../../shared/managed-app-minimums.json" with { type: "json" };
 import type { FinalComputerCapabilities } from "@task-handoff/protocol/control-plane";
 import { validNativePackageIntegrity } from "./native-package";
 import type {
+  InstallRecipe,
   ManagedAppRecipeArch,
   ManagedAppRecipePlatform,
   NativePackageInstallRecipe,
@@ -22,6 +25,18 @@ export type RegistryNativePackageResolverOptions = {
   registries?: string[];
   timeoutMs?: number;
 };
+
+export function managedVersionMinimum(appId: string, recipe?: InstallRecipe) {
+  if (recipe?.type !== "native-package" && recipe?.type !== "registry-native-package"
+    && !(recipe?.type === "node-package" && recipe.managed && recipe.packages.length === 1)) return undefined;
+  const platformKey = `${appId}:${recipe.platforms[0]}`;
+  const key = recipe.platforms.length === 1 && Object.hasOwn(minimums, platformKey) ? platformKey : appId;
+  return Object.hasOwn(minimums, key) ? minimums[key as keyof typeof minimums] : undefined;
+}
+
+export function allowedManagedVersion(value: string, minimum: string) {
+  return value.length <= 120 && semver.valid(value) === value && semver.gte(value, minimum);
+}
 
 function normalizedRegistry(value: string | undefined) {
   const trimmed = value?.trim();
@@ -214,4 +229,36 @@ export function isRegistryNativePackageRecipe(
   recipe: { type: string },
 ): recipe is RegistryNativePackageInstallRecipe {
   return recipe.type === "registry-native-package";
+}
+
+export async function resolveManagedVersion(
+  recipe: InstallRecipe, capabilities: FinalComputerCapabilities, target: string, minimum: string,
+  options: RegistryNativePackageResolverOptions = {},
+): Promise<InstallRecipe> {
+  if (recipe.type !== "native-package" && recipe.type !== "registry-native-package" && recipe.type !== "node-package") throw new Error("Unsupported package type.");
+  const packageName = recipe.type === "node-package" ? recipe.packages[0] : recipe.type === "native-package" ? recipe.package
+    : packageNameForTarget(recipe, capabilities.platform as ManagedAppRecipePlatform, capabilities.arch as ManagedAppRecipeArch);
+  if (!packageName || !NPM_PACKAGE_NAME.test(packageName)) throw new Error("Invalid managed package name.");
+  const suffix = recipe.type === "native-package" ? recipe.packageVersion.slice(recipe.version.length) : "";
+  const failures: string[] = [];
+  for (const registry of registryCandidates(options)) {
+    try {
+      const read = (version: string) => readRegistryJson(options.fetch || fetch, registryMetadataPackageUrl(registry, packageName, version), options.timeoutMs ?? DEFAULT_TIMEOUT_MS);
+      const metadata = target === "latest" ? await read("latest") as { name?: string; version?: string } : undefined;
+      const version = target === "latest" ? metadata?.name === packageName ? metadata.version : undefined : target;
+      if (typeof version !== "string" || !allowedManagedVersion(version, minimum)) throw new Error(`Expected ${packageName} version >= ${minimum}.`);
+      const packageVersion = `${version}${suffix}`;
+      const exact = parseRegistryVersion(metadata && !suffix ? metadata : await read(packageVersion), packageName, packageVersion);
+      if (recipe.type === "node-package") return { ...recipe, version };
+      if (recipe.type === "native-package" && recipe.packageVersion === packageVersion && recipe.integrity !== exact.integrity) throw new Error("Package integrity differs from the built-in recipe.");
+      return {
+        type: "native-package", platforms: recipe.platforms, arches: recipe.arches, libc: recipe.libc,
+        privilege: recipe.privilege, launchPath: recipe.launchPath, package: packageName, packageVersion,
+        version, integrity: exact.integrity, tarballUrl: exact.tarballUrl,
+      };
+    } catch (error) {
+      failures.push(error instanceof Error ? error.message : String(error));
+    }
+  }
+  throw new Error(`Cannot resolve ${packageName}@${target}: ${failures.join("; ")}`.slice(0, 500));
 }

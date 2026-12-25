@@ -43,9 +43,11 @@ import { openCodeSessionPermissionRules } from "./opencode/story-tool-permission
 import {
   openCodeErrorText,
   openCodePartDelta,
+  openCodePartIdentity,
   openCodeRetryActivity,
   projectOpenCodePart,
   projectOpenCodeSession,
+  reconcileOpenCodeReasoning,
   type OpenCodeProjection,
 } from "./opencode/projector";
 import {
@@ -620,6 +622,8 @@ export class OpenCodeSessionBridge implements AiSessionControlProvider, AiSessio
         };
       }
     }
+    const previous = this.projectionBySession.get(providerSessionId);
+    if (previous) reconcileOpenCodeReasoning(projection, previous);
     this.projectionBySession.set(providerSessionId, projection);
     this.projectionRefreshedAt.set(providerSessionId, Date.now());
     return projection;
@@ -805,7 +809,7 @@ export class OpenCodeSessionBridge implements AiSessionControlProvider, AiSessio
       if (message?.role === "assistant" && projectedSession) {
         const partID = stringValue(part.id);
         const partType = stringValue(part.type);
-        if (partID && partType) projection?.partById.set(partID, { ...message, messageId: messageID, type: partType });
+        if (partID && partType) projection?.partById.set(partID, openCodePartIdentity(message, messageID, part));
         const pending = partID ? this.pendingPartDeltas.get(sessionID)?.get(partID) : undefined;
         if (pending) this.pendingPartDeltas.get(sessionID)?.delete(partID);
         // Assistant text has a separate streaming channel from its timeline
@@ -851,9 +855,15 @@ export class OpenCodeSessionBridge implements AiSessionControlProvider, AiSessio
 
   private publishPartDelta(providerSessionId: string, event: { partID: string; messageID: string; field: string; delta: string }) {
     const projection = this.projectionBySession.get(providerSessionId);
-    const delta = openCodePartDelta(event, projection?.partById || new Map());
     const session = this.registry.getByProviderSessionId(this.agent, providerSessionId);
-    if (!delta || !session) return false;
+    if (!projection || !session) return false;
+    const delta = openCodePartDelta(event, projection.partById);
+    if (!delta) return false;
+    if (delta.kind === "ignored") return true;
+    if (delta.kind === "replacement") {
+      this.publishTimelineItem(session.id, providerSessionId, delta.item);
+      return true;
+    }
     if (delta.kind === "message") {
       this.options.onMessageDelta?.({ sessionId: session.id, providerSessionId, turnId: delta.turnId, itemId: delta.itemId, delta: delta.delta });
     } else {

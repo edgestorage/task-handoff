@@ -96,6 +96,7 @@ export function useRemoteDesktop(instanceId: string, options: UseRemoteDesktopOp
     };
     const unregister = runtime.coordinator.register({
       key: `desktop-connection-options:${instanceId}:${optionsConsumerId}`,
+      scope: 'page',
       topics: ['desktop-connection-options'], snapshotTopics: ['desktop-connection-options'],
       start: refresh,
       stop: () => { generation++; },

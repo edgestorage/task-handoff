@@ -20,6 +20,7 @@ import { CustomTurnSettingsSchema, DesktopConnectionOptionsSchema } from "@task-
 import { DesktopIceConfigSchema, unsupportedRemoteDesktopCapabilities } from "@task-handoff/protocol/remote-desktop";
 
 const input = { enabled: true, urls: ["turn:relay.example.com:3478?transport=udp"], authentication: "password" as const, username: "desktop", secret: "private-password", expectedRevision: 0 };
+const builtIns = ["stun:stun.miwifi.com:3478", "stun:stun.chat.bilibili.com:3478", "stun:stun.cloudflare.com:3478", "stun:global.stun.twilio.com:3478"];
 async function fixture(t: TestContext, initialize = true) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "desktop-turn-"));
   const paths = controlPlaneStorePaths(root);
@@ -31,6 +32,47 @@ async function fixture(t: TestContext, initialize = true) {
   if (initialize) await service.init();
   return { root, paths, database, secrets, service, time: (value: number) => { now = value; } };
 }
+
+test("v0.0.81 TURN records default to all STUN servers and old writes preserve custom settings", async t => {
+  const { database, service, secrets } = await fixture(t, false);
+  const legacy = { enabled: false, urls: [], authentication: "password" as const, username: "" };
+  await database.desktopTurn.put({ ...legacy, revision: 4 });
+  await service.init();
+  assert.deepEqual(service.issueIce(), { iceServers: [{ urls: builtIns }], iceCredentialsExpiresAt: null });
+  assert.deepEqual(service.snapshot().stun?.builtIns, builtIns.map(url => ({ url, enabled: true })));
+  const preferences = {
+    disabledBuiltIns: builtIns.slice(0, 2),
+    custom: [{ url: "STUN:My.Example.com", enabled: true }, { url: "stun:[::1]:9999", enabled: false }],
+    builtIns: [],
+  };
+  const saved = await service.update({ ...legacy, expectedRevision: 4, stun: preferences });
+  assert.equal(saved.stun?.builtIns.length, 4);
+  assert.equal(saved.configured, false);
+  await service.update({ ...input, expectedRevision: 5 });
+  const restarted = new DesktopTurnSettingsService(database.desktopTurn, secrets);
+  await restarted.init();
+  assert.deepEqual(restarted.snapshot().stun, saved.stun);
+  const stunOnly = [{ urls: builtIns.slice(2) }, { urls: ["stun:my.example.com:3478"] }];
+  assert.deepEqual(restarted.issueIce("none").iceServers, stunOnly);
+  assert.deepEqual(restarted.issueIce("custom").iceServers, [{ urls: input.urls, username: input.username, credential: input.secret }, ...stunOnly]);
+  await restarted.update({ ...legacy, expectedRevision: 6, stun: { disabledBuiltIns: builtIns, custom: [] } });
+  assert.deepEqual(restarted.issueIce().iceServers, []);
+  assert.deepEqual(restarted.snapshot().stun, { builtIns: builtIns.map(url => ({ url, enabled: false })), custom: [] });
+  await restarted.update({ ...legacy, expectedRevision: 7, stun: { disabledBuiltIns: [], custom: [] } });
+  assert.deepEqual(restarted.issueIce().iceServers, [{ urls: builtIns }]);
+});
+
+test("STUN preferences reject malformed, duplicate, and shadowed built-in addresses before storage", async t => {
+  const { service } = await fixture(t);
+  for (const urls of [["stun:stun.miwifi.com"], ["stun:STUN.MIWIFI.COM.:3478"], ["stun:my.host", "STUN:MY.HOST:3478"],
+    ["turn:my.host"], ["stun:bad user@host"], ["stun:bad..host"], ["stun:host/path"], ["stun:[::::]"], ["stun:host:0"], ["stun:host:65536"],
+    Array.from({ length: 17 }, (_, index) => `stun:stun${index}.example.org`)]) {
+    const custom = urls.map(url => ({ url, enabled: true }));
+    await assert.rejects(service.update({ ...input, stun: { disabledBuiltIns: [], custom } }));
+  }
+  await assert.rejects(service.update({ ...input, stun: { disabledBuiltIns: ["stun:other.example.org"], custom: [] } }), { code: "REMOTE_DESKTOP_STUN_INVALID" });
+  assert.equal(service.snapshot().revision, 0);
+});
 
 test("TURN settings encrypt secrets, survive restart, preserve omitted credentials, and serialize revision conflicts", async t => {
   const { database, service, secrets } = await fixture(t);
@@ -137,7 +179,12 @@ test("settings permission and viewer options are separate; disabled TURN never i
   // A broken custom server must not prevent explicitly selected P2P/WS paths.
   service.issue = () => { throw Error("issuer must not run"); };
   const created = await app.inject({ method: "POST", url: "/api/controlled-instances/inst_1/remote-desktop-sessions", payload: { requestId: "create-without-turn", selection: { sourceRef: "display-primary" }, turnSource: "none" } });
-  assert.equal(created.statusCode, 200, created.body); assert.deepEqual(created.json().data.iceServers, []);
+  assert.equal(created.statusCode, 200, created.body);
+  assert.deepEqual(created.json().data.iceServers, [{ urls: builtIns }]);
+  capability.runtimeKind = "docker";
+  const docker = await app.inject({ method: "POST", url: "/api/controlled-instances/inst_1/remote-desktop-sessions", payload: { requestId: "docker-without-turn", selection: { sourceRef: "display-primary" }, turnSource: "none" } });
+  assert.equal(docker.statusCode, 409, docker.body);
+  assert.equal(docker.json().code, "REMOTE_DESKTOP_TURN_REQUIRED");
   assert.deepEqual(routeAuthorization("GET", url), { action: "manage-settings", resource: { type: "control-plane-settings" } });
   assert.equal(cloudEventAllowed({ permissionIds: ["instances:interactive"] }, { type: "desktop-connection-options.changed", topic: "desktop-connection-options" }), true);
   assert.equal(cloudEventAllowed({ permissionIds: ["instances:interactive"] }, { type: "desktop-turn.updated", topic: "system" }), false);
@@ -268,7 +315,7 @@ test("ICE renewal keeps the selected issuer and sends updated credentials to bot
   });
   t.after(() => access.shutdown());
   const principal = { actor: { type: "user", userId: "user", authorizationRevision: 1 } as any, deviceSessionId: "device" };
-  const created = await access.create(principal, "inst", "node", "renew-create", { sourceRef: "display" }, undefined, service.issue(), () => service.issue());
+  const created = await access.create(principal, "inst", "node", "renew-create", { sourceRef: "display" }, undefined, service.issueIce(), () => service.issueIce());
   const entry = access.consume(principal, "inst", created.snapshot.viewerSessionId, created.ticket);
   const socket = new EventEmitter() as any; socket.readyState = 1;
   socket.send = (value: any) => browser.push(JSON.parse(String(value)));
@@ -276,13 +323,17 @@ test("ICE renewal keeps the selected issuer and sends updated credentials to bot
   await access.connect(entry, socket);
   relay.send(JSON.stringify({ type: "snapshot", snapshot }));
   const configured = browser.find(v => v.type === "configureIce"); assert.ok(configured);
+  assert.deepEqual(configured.iceServers[1], { urls: builtIns });
+  assert.deepEqual(upstream.find(value => value.type === "configureIce"), configured);
   relay.send(JSON.stringify({ type: "acknowledged", requestId: configured.requestId }));
-  await service.update({ ...input, authentication: "shared-secret", username: "", secret: "second-key", expectedRevision: 1 });
+  await service.update({ ...input, authentication: "shared-secret", username: "", secret: "second-key", expectedRevision: 1,
+    stun: { disabledBuiltIns: builtIns.slice(1), custom: [] } });
   now += 480_000; time(now); t.mock.timers.tick(480_000);
   await new Promise(resolve => setImmediate(resolve));
   const next = browser.filter(v => v.type === "configureIce").at(-1);
   assert.notEqual(next.requestId, configured.requestId);
   assert.equal(next.iceServers[0].credential, createHmac("sha1", "second-key").update(next.iceServers[0].username).digest("base64"));
+  assert.deepEqual(next.iceServers.slice(1), [{ urls: builtIns.slice(0, 1) }]);
   assert.deepEqual(upstream.filter(v => v.type === "configureIce").at(-1), next);
 });
 

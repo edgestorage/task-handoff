@@ -622,7 +622,7 @@ function repositoryFor(
       revisions: schema.triggerCatalogRevisions,
       changes: schema.triggerCatalogChanges,
     }),
-    notificationReads: notificationReadRepository(db, schema.notificationReads, "sqlite", mutate),
+    notificationReads: notificationReadRepository(db, schema, "sqlite", inTransaction ? undefined : transaction),
     notificationPush: notificationPushRepository(db, schema, mutate),
     browserPolicy: {
       async get() {

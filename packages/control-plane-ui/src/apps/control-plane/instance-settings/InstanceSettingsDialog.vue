@@ -516,7 +516,7 @@
                               <div class="instance-app-copy">
                                 <strong>{{ app.name }}</strong>
                                 <small v-if="app.description">{{ app.description }}</small>
-                                <code>{{ app.id }} · {{ app.kind }}<template v-if="app.version"> · {{ app.version }}</template></code>
+                                <code>{{ app.id }} · {{ app.kind }}<template v-if="app.version"> · {{ app.version }}</template><template v-if="app.targetVersion && app.targetVersion !== 'latest'"> · {{ t('instances.settings.versionPinned') }}</template></code>
                                 <small v-if="updateCheckLabel(app)" class="instance-app-update-check" :class="updateCheckClass(app)">{{ updateCheckLabel(app) }}</small>
                                 <small v-if="appActionHint(app)" class="instance-app-action-reason">{{ appActionHint(app) }}</small>
                               </div>
@@ -541,8 +541,8 @@
                                 </DropdownMenuTrigger>
                                 <DropdownMenuContent align="end" :side-offset="6" class="instance-app-actions-menu">
                                   <DropdownMenuItem v-if="app.canUpdate" :disabled="checkingApps.has(app.id)" @select="runAppUpdateCheck(app)">{{ checkingApps.has(app.id) ? t("instances.settings.checkingUpdate") : t("instances.settings.checkUpdate") }}</DropdownMenuItem>
-                                  <DropdownMenuItem v-if="app.canUpdate" :disabled="operationSubmitting === app.id" @select="openAppConfirmation(app, 'update')">{{ t("instances.settings.update") }}</DropdownMenuItem>
-                                  <DropdownMenuSeparator v-if="app.canUpdate && app.canUninstall" />
+                                  <DropdownMenuItem v-if="app.canUpdate || canSelectVersion(app)" :disabled="operationSubmitting === app.id" @select="openAppConfirmation(app, 'update')">{{ canSelectVersion(app) ? t("instances.settings.switchVersion") : t("instances.settings.update") }}</DropdownMenuItem>
+                                  <DropdownMenuSeparator v-if="(app.canUpdate || canSelectVersion(app)) && app.canUninstall" />
                                   <DropdownMenuItem v-if="app.canUninstall" class="instance-app-action-danger" :disabled="operationSubmitting === app.id" @select="openAppConfirmation(app, 'uninstall')">{{ t("instances.settings.uninstall") }}</DropdownMenuItem>
                                 </DropdownMenuContent>
                               </DropdownMenu>
@@ -599,6 +599,15 @@
             <span><small>{{ t("instances.settings.target") }}</small><strong>{{ instance?.name }}</strong></span>
             <span><small>{{ t("instances.settings.privilege") }}</small><strong>{{ appManagement?.capabilities.privilege || t("instances.settings.notReported") }}</strong></span>
           </div>
+          <div v-if="selectingVersion" class="instance-app-version">
+            <span>{{ t('instances.settings.targetVersion') }}</span>
+            <ControlPlaneSelect v-model="versionMode" :aria-label="t('instances.settings.targetVersion')" :disabled="Boolean(operationSubmitting)">
+              <ControlPlaneSelectItem value="latest">{{ t('instances.settings.versionLatest') }}</ControlPlaneSelectItem>
+              <ControlPlaneSelectItem value="exact">{{ t('instances.settings.versionExact') }}</ControlPlaneSelectItem>
+            </ControlPlaneSelect>
+            <ControlPlaneInput v-if="versionMode === 'exact'" v-model="exactVersion" :aria-label="t('instances.settings.versionExact')" :disabled="Boolean(operationSubmitting)" maxlength="120" :placeholder="t('instances.settings.versionPlaceholder')" />
+            <span>{{ t('instances.settings.versionReminder') }}</span>
+          </div>
           <div v-if="appConfirmation && appConfirmation.operation !== 'uninstall' && installEnvironmentSupported" class="instance-app-confirmation-sources">
             <div><span>{{ t("instances.settings.installSourceProfile") }}</span><span>{{ installSourceLabel }}</span></div>
             <Button size="sm" variant="ghost" :disabled="Boolean(operationSubmitting)" @click="editInstallSettings">{{ t("instances.settings.changeInstallSettings") }}<ChevronRight :size="14" aria-hidden="true" /></Button>
@@ -633,6 +642,7 @@
 <script setup lang="ts">
 import { computed, nextTick, reactive, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
+import { ManagedAppVersionTargetSchema, supportsControlledInstanceAppVersionSelection } from "@task-handoff/protocol/control-plane";
 import { Accessibility, AppWindow, BadgeCheck, Bot, Box, Boxes, Check, ChevronDown, ChevronRight, Clock3, Cpu, Globe2, KeyRound, LoaderCircle, Monitor, MoreHorizontal, RefreshCw, SlidersHorizontal, TerminalSquare, X } from "@lucide/vue";
 import { AI_SESSION_ATTACHMENT_RETENTION_MAX_DAYS, AI_SESSION_HISTORY_MAX_LIMIT, AI_SESSION_MAX_CONFIGURABLE_FILE_ATTACHMENT_BYTES, AI_SESSION_NEXT_INPUT_SUGGESTION_DEFAULT_REASONING_EFFORT, type AiSessionEntityModelSelection, type AiSessionNextInputSuggestionReasoningEffort, type AiSessionPermissionMode, type AiSessionReasoningEffort } from "@task-handoff/protocol/ai-sessions";
 import { controlledInstanceAppInstallEnvironmentCapabilities, supportsAiSessionFileSizeLimitSettings, supportsAiSessionNextInputSuggestion, supportsAiSessionNextInputSuggestionModelSelection, supportsAiSessionNextInputSuggestionReasoningEffort, supportsControlledInstanceAppInstallEnvironment, supportsControlledInstanceCodexManagedSettings, supportsControlledInstanceThMiniApps, supportsGitCredentialProxy, supportsNodeAiSessionFileAttachmentLimit, supportsNodeAiSessionNextInputSuggestion, supportsNodeAiSessionNextInputSuggestionModelSelection, supportsNodeAiSessionNextInputSuggestionReasoningEffort, supportsNodeCodexManagedSettings } from "@task-handoff/protocol/control-plane";
@@ -697,7 +707,7 @@ const props = defineProps<{
   appManagementLoading: boolean;
   appManagementError: string;
   refreshAppManagement: (instanceId: string) => Promise<void>;
-  manageApp: (instanceId: string, appId: string, operation: AppManagementOperation) => Promise<void>;
+  manageApp: (instanceId: string, appId: string, operation: AppManagementOperation, targetVersion?: string) => Promise<void>;
   checkAppUpdate: (instanceId: string, appId: string) => Promise<void>;
   openUpdateCenter?: (event: Event, instanceId: string, appId: string) => void;
   updateInstance: (instance: InstanceBoardItem, input: UpdateControlledInstanceInput) => Promise<void>;
@@ -800,6 +810,10 @@ const savingModels = ref(false);
 const operationSubmitting = ref("");
 const checkingApps = reactive(new Set<string>());
 const appConfirmation = ref<{ app: ManagedAppProjection; operation: AppManagementOperation }>();
+const versionMode = ref("latest");
+const exactVersion = ref("");
+const versionSelectionSupported = computed(() => supportsControlledInstanceAppVersionSelection(props.instance?.capabilities));
+const selectingVersion = computed(() => appConfirmation.value && appConfirmation.value.operation !== "uninstall" && canSelectVersion(appConfirmation.value.app));
 const appOperationError = ref("");
 const remoteDesktopSettings = ref<RemoteDesktopSettings>();
 const remoteDesktopSettingsLoading = ref(false);
@@ -912,7 +926,7 @@ function remoteDesktopPermissionBadgeVariant(status: DesktopNativePermissionStat
 function retryAppTask(job: AppManagementJob) {
   if (!props.appManagement || operationSubmitting.value) return;
   const app = retryableAppTask(props.appManagement, job);
-  if (app) openAppConfirmation(app, job.operation);
+  if (app) openAppConfirmation(app, job.operation, job.targetVersion);
 }
 const installSourceLabel = computed(() => {
   const profile = props.appManagement?.installEnvironment?.settings.profile;
@@ -1636,7 +1650,13 @@ function hasAppMenuActions(app: ManagedAppProjection) {
   return Boolean(app.canUpdate || app.canUninstall);
 }
 
-function openAppConfirmation(app: ManagedAppProjection, operation: AppManagementOperation) {
+function canSelectVersion(app: ManagedAppProjection) {
+  return versionSelectionSupported.value && Boolean(app.targetVersion);
+}
+
+function openAppConfirmation(app: ManagedAppProjection, operation: AppManagementOperation, targetVersion = app.targetVersion) {
+  versionMode.value = targetVersion && targetVersion !== "latest" ? "exact" : "latest";
+  exactVersion.value = versionMode.value === "exact" ? targetVersion! : app.version || "";
   appOperationError.value = "";
   focusEnvironmentAfterConfirmation.value = false;
   appConfirmation.value = { app, operation };
@@ -1672,11 +1692,13 @@ function updateCheckClass(app: ManagedAppProjection) {
   return app.updateCheck?.status === "update-available" ? "is-available" : "";
 }
 
+const switchingVersion = computed(() => selectingVersion.value && appConfirmation.value?.operation === "update");
 const appConfirmationTitle = computed(() => appConfirmation.value
-  ? t("instances.settings.operationQuestion", { operation: operationNoun(appConfirmation.value.operation), name: appConfirmation.value.app.name })
+  ? t("instances.settings.operationQuestion", { operation: switchingVersion.value ? t("instances.settings.switchVersion") : operationNoun(appConfirmation.value.operation), name: appConfirmation.value.app.name })
   : "");
 
 const appConfirmationDescription = computed(() => {
+  if (switchingVersion.value) return t("instances.settings.switchVersionDescription");
   const operation = appConfirmation.value?.operation;
   return operation === "uninstall" ? t("instances.settings.uninstallDescription")
     : operation === "update" ? t("instances.settings.updateDescription")
@@ -1685,6 +1707,7 @@ const appConfirmationDescription = computed(() => {
 
 const appConfirmationConfirmLabel = computed(() => {
   if (operationSubmitting.value) return t("instances.settings.queuing");
+  if (switchingVersion.value) return t("instances.settings.confirmSwitchVersion");
   const operation = appConfirmation.value?.operation;
   return operation === "uninstall" ? t("instances.settings.confirmUninstall")
     : operation === "update" ? t("instances.settings.confirmUpdate")
@@ -1694,10 +1717,15 @@ const appConfirmationConfirmLabel = computed(() => {
 async function confirmAppOperation() {
   if (!props.instance || !appConfirmation.value || operationSubmitting.value) return;
   const { app, operation } = appConfirmation.value;
+  const targetVersion = selectingVersion.value ? versionMode.value === "latest" ? "latest" : exactVersion.value.trim() : undefined;
+  if (selectingVersion.value && versionMode.value === "exact" && (targetVersion === "latest" || !ManagedAppVersionTargetSchema.safeParse(targetVersion).success)) {
+    appOperationError.value = t("instances.settings.invalidVersion");
+    return;
+  }
   operationSubmitting.value = app.id;
   appOperationError.value = "";
   try {
-    await props.manageApp(props.instance.id, app.id, operation);
+    await props.manageApp(props.instance.id, app.id, operation, targetVersion);
     showControlPlaneToast(t("instances.settings.operationQueued", {
       operation: operationNoun(operation),
       name: app.name,
@@ -2422,6 +2450,7 @@ async function confirmAppOperation() {
   color: var(--status-danger, #dc2626);
 }
 
+.instance-app-version { display: grid; gap: 6px; color: var(--text-muted); font-size: 12px; }
 .instance-app-confirmation-summary {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));

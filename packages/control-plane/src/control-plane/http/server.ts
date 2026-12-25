@@ -54,7 +54,7 @@ import { checkNodeAndNotify, publishNodeChecked } from "../nodes/check.ts";
 import { ControlPlaneUpdateCenter } from "../updates/center.ts";
 import { registerUpdateCenterRoutes } from "./update-center-routes.ts";
 import { scopeAllows } from "../auth/authorization.ts";
-import { NotificationChangedEvent, NotificationPolicyChangedEvent } from "@task-handoff/protocol/node-notifications";
+import { NotificationChangedEvent, NotificationExpiredEvent, NotificationPolicyChangedEvent } from "@task-handoff/protocol/node-notifications";
 import { NotificationReadChangedEvent } from "@task-handoff/protocol/notification-center";
 import { NotificationDelivery } from "../notifications/delivery.ts";
 import { controlPlaneStorePaths } from "../persistence/paths.ts";
@@ -830,7 +830,8 @@ export async function createControlPlaneApp(options: CreateControlPlaneAppOption
       const stopEvents = events.on((event, projection) => {
         if (!acceptsResourceMetricInstance(metricScope, event)) return;
         if (!cloudEventAllowed(actor, event)) return;
-        if (event.topic === "update-center" || event.type === NotificationChangedEvent || event.type === NotificationReadChangedEvent || event.type === NotificationPolicyChangedEvent) {
+        if (event.topic === "update-center" || event.type === NotificationChangedEvent || event.type === NotificationExpiredEvent
+          || event.type === NotificationReadChangedEvent || event.type === NotificationPolicyChangedEvent) {
           const { nodeId, instanceId } = event.scope || {};
           if (!nodeId || !scopeAllows(actor, instanceId ? { kind: "instance-derived", instanceId, nodeId } : { kind: "node", nodeId })) return;
         }

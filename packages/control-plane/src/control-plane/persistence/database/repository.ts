@@ -162,9 +162,12 @@ export type ControlPlaneTriggerTemplateCollection = ControlPlaneRecordCollection
 
 export type NotificationReadScope = { userId: string; nodeId: string; instanceId: string };
 export type NotificationReadRepository = {
-  snapshot(scope: NotificationReadScope, ids: readonly string[]): Promise<{ readRevision: number; readIds: Set<string> }>;
-  insert(scope: NotificationReadScope, notificationId: string): Promise<boolean>;
-  insertMany(scope: NotificationReadScope, notificationIds: readonly string[]): Promise<string[]>;
+  hasLegacy(scope: NotificationReadScope): Promise<boolean>;
+  sparseSources(nodeId?: string): Promise<Omit<NotificationReadScope, "userId">[]>;
+  prune(source: Omit<NotificationReadScope, "userId">, expiredThrough: number): Promise<void>;
+  resolve(scope: NotificationReadScope, input: {
+    expiredThrough: number; mark?: { revision: number; all: boolean }; legacy?: ReadonlyMap<string, number>;
+  }): Promise<{ through: number; sparse: Set<number>; readRevision: number; changed: boolean }>;
 };
 
 export type ControlPlaneDatabaseRepository = {

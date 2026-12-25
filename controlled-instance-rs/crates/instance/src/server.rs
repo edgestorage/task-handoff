@@ -4975,9 +4975,7 @@ pub async fn run_web(options: ServerOptions) -> anyhow::Result<()> {
     let shutdown_state = state.clone();
     let shutdown = async move {
         shutdown_signal(shutdown_state.shutdown_receiver()).await;
-        if let Err(error) = shutdown_state.trigger_manager.set_draining(true) {
-            warn!(%error, "failed to stop trigger runtime");
-        }
+        shutdown_state.set_draining(true);
         shutdown_state
             .trigger_manager
             .wait_for_scripts_to_stop()
@@ -11384,11 +11382,28 @@ fn parse_app_management_operation(
             }
         },
     };
-    zod_unknown_object_keys(object, &["requestId"], Vec::new(), &mut issues);
+    let target_version = match object.get("targetVersion") {
+        None => None,
+        Some(value) => match value.as_str().map(trim_js_whitespace) {
+            Some(version) if version.len() <= 120 && (version == "latest" || semver::Version::parse(version).is_ok_and(|parsed| parsed.build.is_empty())) => Some(version.to_owned()),
+            Some(_) => {
+                issues.push(ZodIssue::InvalidFormat {
+                    origin: "string", code: "invalid_format", format: "regex",
+                    pattern: "/^(?:latest|\\d+\\.\\d+\\.\\d+(?:-[0-9A-Za-z.-]+)?)$/",
+                    path: vec![json!("targetVersion")], message: "Expected latest or an exact version.".to_string(),
+                });
+                None
+            }
+            None => {
+                issues.push(zod_invalid_type("string", vec![json!("targetVersion")], zod_received_type(value)));
+                None
+            }
+        },
+    };
     if !issues.is_empty() {
         return Err(issues);
     }
-    Ok(AppManagementOperationRequest { request_id })
+    Ok(AppManagementOperationRequest { request_id, target_version })
 }
 
 fn validate_managed_model_environment(body: &Value) -> Result<(), Vec<ZodIssue>> {
@@ -13617,6 +13632,7 @@ async fn send_ai_session_message_inner(
 }
 
 async fn interrupt_ai_session(State(state): State<AppState>, Path(id): Path<String>) -> Response {
+    state.internal_triggers.cancel(&id);
     match state.ai_session_controller.interrupt(&id).await {
         Ok(result) => {
             state.publish_ai_session_snapshot("control-action");
@@ -17720,6 +17736,9 @@ pub fn bind_addr(host: &str, port: u16) -> anyhow::Result<SocketAddr> {
 
 #[cfg(test)]
 mod tests {
+    mod thctl_continuation {
+        include!("server/thctl_continuation.rs");
+    }
     mod session_http_parity {
         include!("server/session_http_parity.rs");
     }
@@ -22946,6 +22965,7 @@ mod tests {
                     summary: Some("Provider is busy".to_string()),
                     input: None,
                     output: None,
+                    output_truncated: false,
                     paths: None,
                     exit_code: None,
                     duration_ms: None,
@@ -23452,6 +23472,10 @@ mod tests {
         let check = post_json(&app, "/api/apps/terminal-tty/update-check", json!({})).await;
         assert_eq!(check.status(), StatusCode::CONFLICT);
 
+        assert_eq!(capabilities["data"]["features"]["appVersionSelection"], true);
+        let below_minimum = post_json(&app, "/api/apps/codex/install", json!({"targetVersion":"0.163.0", "future":true})).await;
+        assert_eq!(below_minimum.status(), StatusCode::BAD_REQUEST);
+        assert_eq!(body_json(below_minimum).await["error"]["code"], "app_version_invalid");
         let invalid_request = post_json(
             &app,
             "/api/apps/codex/install",

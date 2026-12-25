@@ -79,9 +79,10 @@ public final class TaskHandoffNotificationsModule: Module {
     Name("TaskHandoffNotifications")
     Constants(["configured": Bundle.main.object(forInfoDictionaryKey: "NotificationKeychainGroup") != nil])
     Events("opened", "tokenChanged", "activityChanged")
-    AsyncFunction("activityRegistration") { () async throws -> [String: String]? in
+    Function("setActivityDiagnostics") { (enabled: Bool) in ActivityPreview.setDiagnostics(enabled) }
+    AsyncFunction("activityRegistration") { (reuse: Bool) async throws -> [String: String]? in
       guard #available(iOS 17.2, *), Bundle.main.object(forInfoDictionaryKey: "ExpoWidgets_EnablePushNotifications") as? Bool == true else { return nil }
-      return try await ActivityBridge.shared.registration()
+      return try await ActivityBridge.shared.registration(reuse: reuse)
     }
     AsyncFunction("configureActivity") { (json: String?) async throws in
       if #available(iOS 17.2, *) { try await ActivityBridge.shared.configure(json) }

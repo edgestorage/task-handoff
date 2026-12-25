@@ -181,6 +181,30 @@ test("revocation is scoped to one Control Plane and invalidates only its channel
   assert.equal(instance.snapshotFor("cp_b").connections[0]?.connection.state, "connected");
 });
 
+test("late approval has its own continuation deadline and requires the matching selected target", () => {
+  let now = Date.parse("2026-11-26T00:00:00.000Z");
+  const { instance } = service({ now: () => now });
+  const request = instance.requestConnection("session_x");
+  const read = () => instance.continuationState(request.requestRef, "session_x");
+  now += THCTL_INSTANCE_CONNECTION_REQUEST_TTL_MS - 1_000;
+  assert.equal(read()?.remainingMs, 1_000);
+  instance.decide("cp_a", "Alpha", request.requestRef, {
+    decision: "approve", expectedGeneration: instance.generation, expectedRequestRevision: 0,
+  });
+  now += 2_000;
+  assert.equal(read()?.remainingMs, 58_000);
+  instance.connect("cp_b", "Bravo", { expectedGeneration: instance.generation, displayName: "Bravo" });
+  instance.attachChannel("cp_b", fakeSocket());
+  assert.equal(read()?.ready, false);
+  instance.attachChannel("cp_a", fakeSocket());
+  assert.equal(read()?.ready, false);
+  instance.setDefault("cp_a", { expectedGeneration: instance.generation, expectedDefaultRevision: 0 });
+  assert.equal(read()?.ready, true);
+  now += 58_000;
+  assert.equal(read(), undefined);
+  assert.equal(instance.authorizedConnections().length, 2);
+});
+
 test("requests expire after the approval window and expired requests cannot be approved", () => {
   let now = Date.parse("2026-11-26T00:00:00.000Z");
   const { instance } = service({ now: () => now });

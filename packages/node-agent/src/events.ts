@@ -70,6 +70,8 @@ type AppManagementObserver = {
   changed: (instanceId: string, job?: AppManagementJob) => void;
 };
 
+type AiSessionChangeObserver = (instanceId: string, previous: AiSessionSummary, current: AiSessionSummary) => void;
+
 type AiSessionRemovalObserver = {
   removed(instanceId: string, sessionIds: readonly string[]): void;
   snapshot?(instanceId: string, sessionIds: readonly string[]): void;
@@ -200,9 +202,15 @@ export class NodeAgentInstanceEventForwarder {
   private readonly clearTimeoutFn: typeof clearTimeout;
   private readonly appManagement?: AppManagementObserver;
   private readonly aiSessionRemoval?: AiSessionRemovalObserver;
+  private readonly aiSessionChanged?: AiSessionChangeObserver;
   private readonly instanceEventDemand?: InternalInstanceEventDemand;
 
-  constructor(state: NodeAgentInstanceEventState, token?: string, options: { logger?: Logger; safetyIntervalMs?: number; lifecycleHeartbeatIntervalMs?: number; now?: () => number; createSocket?: NodeAgentInstanceEventForwarder["createSocket"]; setIntervalFn?: typeof setInterval; clearIntervalFn?: typeof clearInterval; setTimeoutFn?: typeof setTimeout; clearTimeoutFn?: typeof clearTimeout; appManagement?: AppManagementObserver; aiSessionRemoval?: AiSessionRemovalObserver; instanceEventDemand?: InternalInstanceEventDemand } = {}) {
+  constructor(state: NodeAgentInstanceEventState, token?: string, options: {
+    logger?: Logger; safetyIntervalMs?: number; lifecycleHeartbeatIntervalMs?: number; now?: () => number;
+    createSocket?: NodeAgentInstanceEventForwarder["createSocket"]; setIntervalFn?: typeof setInterval; clearIntervalFn?: typeof clearInterval;
+    setTimeoutFn?: typeof setTimeout; clearTimeoutFn?: typeof clearTimeout; appManagement?: AppManagementObserver;
+    aiSessionRemoval?: AiSessionRemovalObserver; aiSessionChanged?: AiSessionChangeObserver; instanceEventDemand?: InternalInstanceEventDemand;
+  } = {}) {
     this.state = state;
     this.token = token;
     this.logger = options.logger;
@@ -218,6 +226,7 @@ export class NodeAgentInstanceEventForwarder {
     this.clearTimeoutFn = options.clearTimeoutFn || clearTimeout;
     this.appManagement = options.appManagement;
     this.aiSessionRemoval = options.aiSessionRemoval;
+    this.aiSessionChanged = options.aiSessionChanged;
     this.instanceEventDemand = options.instanceEventDemand;
   }
 
@@ -973,10 +982,23 @@ export class NodeAgentInstanceEventForwarder {
     let authoritySnapshot: AiSessionsSnapshot | undefined;
     const authorityEvent = parseAiSessionAuthorityEvent(event);
     if (authorityEvent) {
-      const previousSessionIds = this.aiSessionProjectionByInstance.get(instanceId)?.snapshot.sessions.map((session) => session.id) ?? [];
-      const applied = applyAiSessionStreamEvent(this.aiSessionProjectionByInstance.get(instanceId), authorityEvent);
+      const prior = this.aiSessionProjectionByInstance.get(instanceId);
+      const applied = applyAiSessionStreamEvent(prior, authorityEvent);
       if (applied.kind === "applied" || applied.kind === "duplicate" || applied.kind === "stale") {
         this.aiSessionProjectionByInstance.set(instanceId, applied.projection);
+      }
+      if (this.aiSessionChanged && prior && applied.kind === "applied" && authorityEvent.type === AiSessionEventType.Patch
+        && !event.replay && authorityEvent.payload.meta.instanceId === instanceId) {
+        const previous = new Map(prior.snapshot.sessions.map((session) => [session.id, session]));
+        for (const current of authorityEvent.payload.upserted) {
+          const before = previous.get(current.id);
+          if (!before || before.status === current.status || authorityEvent.payload.removed.includes(current.id)) continue;
+          try {
+            this.aiSessionChanged(instanceId, before, current);
+          } catch (error) {
+            this.logger?.warn?.({ instanceId, sessionId: current.id, error: error instanceof Error ? error.message : String(error) }, "ai-session change observer failed");
+          }
+        }
       }
       if ((applied.kind === "applied" || applied.kind === "duplicate")
         && applied.projection.streamId === authorityEvent.payload.meta.streamId
@@ -988,7 +1010,7 @@ export class NodeAgentInstanceEventForwarder {
         : authorityEvent.type === AiSessionEventType.Removed
           ? authorityEvent.payload.sessionIds
           : applied.kind === "applied" && authorityEvent.type === AiSessionEventType.Snapshot
-            ? previousSessionIds.filter((sessionId) => !authorityEvent.payload.snapshot.sessions.some((session) => session.id === sessionId))
+            ? (prior?.snapshot.sessions ?? []).map((session) => session.id).filter((sessionId) => !authorityEvent.payload.snapshot.sessions.some((session) => session.id === sessionId))
             : [];
       if (removed.length) {
         try {

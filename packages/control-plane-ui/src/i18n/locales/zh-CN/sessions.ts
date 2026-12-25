@@ -191,6 +191,7 @@ export const sessions = {
     fileDiff: "{path} 的文件差异",
     noFileDiff: "没有可用的文本差异",
     commandShell: "Shell",
+    outputTruncated: "输出已截断",
     copyOutput: "复制输出",
     copyDetails: "复制详情",
     noCommandOutput: "没有输出",

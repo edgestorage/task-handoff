@@ -2,6 +2,8 @@ import { z } from "zod";
 import { SendNotificationInputSchema } from "./notification-agent-tools.ts";
 
 export const NotificationChangedEvent = "ai-session.notification.changed";
+export const NotificationExpiredEvent = "ai-session.notification.expired";
+export const NotificationExpiredSchema = z.object({ expiredThrough: z.int().positive() });
 export const NotificationPolicyChangedEvent = "node.notification-policy.changed";
 const identifier = z.string().min(1);
 export const NotificationPolicyChangedSchema = z.object({ revision: z.int().positive() });
@@ -9,15 +11,16 @@ export const NotificationChangedSchema = z.object({ notificationId: identifier, 
 export const NotificationScopeSchema = z.object({ instanceId: identifier, sessionId: identifier });
 export type NotificationScope = z.infer<typeof NotificationScopeSchema>;
 export const NotificationPolicySchema = z.object({
-  enabled: z.boolean(), revision: z.int().nonnegative(),
+  enabled: z.boolean(), sessionCompletion: z.boolean().optional(), revision: z.int().nonnegative(),
 });
 export type NotificationPolicy = z.infer<typeof NotificationPolicySchema>;
 export const NotificationPolicyMutationSchema = z.object({
-  enabled: z.boolean(), expectedRevision: z.int().nonnegative(),
+  enabled: z.boolean(), sessionCompletion: z.boolean().optional(), expectedRevision: z.int().nonnegative(),
   session: z.never().optional(),
 });
 export type NotificationPolicyMutation = z.infer<typeof NotificationPolicyMutationSchema>;
 export const NodeNotificationSchema = SendNotificationInputSchema.extend({
+  sessionCompletion: z.boolean().optional(),
   id: identifier, instanceId: identifier, sessionId: identifier,
   revision: z.int().positive(), createdAt: z.iso.datetime(),
 });
@@ -27,6 +30,7 @@ export const NodeNotificationQuerySchema = z.object({
   limit: z.coerce.number().int().min(1).max(100).default(50),
 }).refine(({ before, after }) => before === undefined || after === undefined);
 export const NodeNotificationPageSchema = z.object({
+  expiredThrough: z.int().nonnegative().optional(),
   revision: z.int().nonnegative(), items: z.array(NodeNotificationSchema), hasMore: z.boolean(),
 });
 export type NodeNotificationQuery = z.output<typeof NodeNotificationQuerySchema>;

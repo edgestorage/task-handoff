@@ -78,6 +78,17 @@ export const settings = {
     "bindingUnavailable": "This server did not return a structured binding code. Upgrade the Control Plane to connect from Kubernetes.",
     "connectionCode": "One-time connection code"
 },
+  desktopStun: {
+    title: "STUN servers",
+    description: "Enabled servers see the peers’ public IP addresses but do not relay desktop video.",
+    example: "stun:stun.example.com:3478",
+    builtIns: "Built-in servers",
+    custom: "Custom servers",
+    remove: "Delete {url}",
+    invalid: "Enter a valid STUN URL, such as stun:stun.example.com:3478.",
+    duplicate: "This address is already in the server list.",
+    limit: "You can add up to {limit} custom servers.",
+  },
   desktopTurn: {
     "navigation": "Remote desktop",
     "title": "Custom TURN",
@@ -94,10 +105,10 @@ export const settings = {
     "keepSecret": "Configured · leave empty to keep",
     "secretHint": "Credentials are encrypted in storage and shared only with session participants.",
     "sharedSecretHint": "The shared secret stays on this Control Plane. Temporary credentials require synchronized clocks on this host and the TURN server.",
-    "loadFailed": "Unable to load TURN settings. Update the Control Plane if this feature is unavailable.",
+    "loadFailed": "Unable to load remote desktop settings. Update the Control Plane if this feature is unavailable.",
     "invalid": "Check TURN URLs and enter the required credentials.",
     "saved": "Saved. New connections and credential renewals use these settings.",
-    "saveFailed": "Unable to save TURN settings.",
+    "saveFailed": "Unable to save remote desktop settings.",
     "conflict": "Settings changed elsewhere. Cancel to reload the latest settings before saving."
 },
 

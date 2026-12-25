@@ -18,6 +18,7 @@ use std::{
 use tokio::sync::{broadcast, mpsc, watch};
 
 pub const THCTL_INSTANCE_CONNECTION_REQUEST_TTL: ChronoDuration = ChronoDuration::minutes(5);
+const CONTINUATION_AFTER_APPROVAL: ChronoDuration = ChronoDuration::minutes(1);
 const MAX_CONNECTIONS: usize = 32;
 
 #[derive(Debug, Clone)]
@@ -82,6 +83,13 @@ struct AuthorizationRecord {
 #[derive(Debug, Clone)]
 struct DecisionRecord {
     decision: ThctlInstanceConnectionDecisionKind,
+    authorization_revision: Option<u64>,
+    decided_at: DateTime<Utc>,
+}
+
+pub(crate) struct ContinuationState {
+    pub ready: bool,
+    pub remaining_ms: i64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -367,6 +375,58 @@ impl ThctlInstanceConnectionService {
         state.requests.get(request_ref).map(outcome_for)
     }
 
+    pub(crate) fn continuation_state(
+        &self,
+        request_ref: &str,
+        session_id: &str,
+    ) -> Option<ContinuationState> {
+        let mut state = self.lock();
+        self.expire_locked(&mut state);
+        let record = state.requests.get(request_ref)?;
+        if !record.waiters.contains(session_id) {
+            return None;
+        }
+        let now = (self.now)().timestamp_millis();
+        if record.state == RequestState::Pending {
+            return Some(ContinuationState {
+                ready: false,
+                remaining_ms: record.expires_at_ms - now,
+            });
+        }
+        let (caller, approval) = record.decisions.iter().next()?;
+        let remaining_ms =
+            (approval.decided_at + CONTINUATION_AFTER_APPROVAL).timestamp_millis() - now;
+        if remaining_ms <= 0 {
+            return None;
+        }
+        let authorization = state.authorizations.get(caller)?;
+        if approval.authorization_revision? != authorization.authorization_revision {
+            return None;
+        }
+        let available = |entry: &AuthorizationRecord| {
+            entry.state == ThctlInstanceConnectionState::Connected
+                && entry
+                    .connection
+                    .as_ref()
+                    .is_some_and(|channel| !channel.sender.is_closed())
+        };
+        let selected = match &state.default_control_plane_id {
+            Some(default) => default == caller,
+            None => {
+                state
+                    .authorizations
+                    .values()
+                    .filter(|entry| available(entry))
+                    .count()
+                    == 1
+            }
+        };
+        Some(ContinuationState {
+            ready: selected && available(authorization),
+            remaining_ms,
+        })
+    }
+
     pub fn latest_request_for_session(
         &self,
         requester_session_id: &str,
@@ -446,9 +506,15 @@ impl ThctlInstanceConnectionService {
             }
             record.view.revision
         };
-        if decision.decision == ThctlInstanceConnectionDecisionKind::Approve {
-            self.grant_authorization(&mut state, &caller, &name, None, now)?;
-        }
+        let authorization_revision =
+            if decision.decision == ThctlInstanceConnectionDecisionKind::Approve {
+                Some(
+                    self.grant_authorization(&mut state, &caller, &name, None, now)?
+                        .0,
+                )
+            } else {
+                None
+            };
         let request_revision = current_request_revision.saturating_add(1);
         let record = state
             .requests
@@ -460,6 +526,8 @@ impl ThctlInstanceConnectionService {
             caller.clone(),
             DecisionRecord {
                 decision: decision.decision.clone(),
+                authorization_revision,
+                decided_at: now,
             },
         );
         let snapshot_revision = self.bump_revision_locked(&mut state);
@@ -595,6 +663,8 @@ impl ThctlInstanceConnectionService {
                 caller.clone(),
                 DecisionRecord {
                     decision: ThctlInstanceConnectionDecisionKind::Approve,
+                    authorization_revision: Some(authorization_revision),
+                    decided_at: now,
                 },
             );
         }
@@ -1398,6 +1468,51 @@ mod tests {
         assert_eq!(repeated.authorization_revision, 1);
         assert_eq!(repeated.authorized_at, first.authorized_at);
         assert_eq!(service.snapshot_for("cp_a").unwrap().connections.len(), 1);
+    }
+
+    #[test]
+    fn continuation_requires_the_approved_target_and_expires_independently() {
+        let (service, now) = fixture();
+        let request = service.request_connection("session_x").unwrap();
+        let read = || service.continuation_state(&request.request_ref, "session_x");
+        *now.lock().unwrap() += THCTL_INSTANCE_CONNECTION_REQUEST_TTL - ChronoDuration::seconds(1);
+        assert_eq!(read().unwrap().remaining_ms, 1000);
+        approve(&service, "cp_a", "Alpha", &request.request_ref, 0);
+        *now.lock().unwrap() += ChronoDuration::seconds(2);
+        assert_eq!(read().unwrap().remaining_ms, 58_000);
+        service
+            .connect(
+                "cp_b",
+                "Bravo",
+                &ThctlInstanceConnectionConnectAuthorize {
+                    expected_generation: service.generation().to_string(),
+                    display_name: "Bravo".to_string(),
+                    address: None,
+                },
+            )
+            .unwrap();
+        let (sender, _receiver) = mpsc::channel(8);
+        service
+            .attach_channel("cp_b", "Bravo", None, sender.clone())
+            .unwrap();
+        assert!(!read().unwrap().ready);
+        service
+            .attach_channel("cp_a", "Alpha", None, sender)
+            .unwrap();
+        assert!(!read().unwrap().ready);
+        service
+            .set_default_control_plane(
+                "cp_a",
+                &ThctlInstanceConnectionDefault {
+                    expected_generation: service.generation().to_string(),
+                    expected_default_revision: 0,
+                },
+            )
+            .unwrap();
+        assert!(read().unwrap().ready);
+        *now.lock().unwrap() += ChronoDuration::seconds(58);
+        assert!(read().is_none());
+        assert_eq!(service.authorized_connections().len(), 2);
     }
 
     #[test]

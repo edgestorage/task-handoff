@@ -10,6 +10,15 @@ const thMiniAppDebugEnabled = !["0", "false", "off", "no"].includes(
 );
 
 contextBridge.exposeInMainWorld("taskHandoffDesktop", {
+  notifications: {
+    show: (input) => ipcRenderer.invoke("task-handoff:notification-show", input),
+    clear: () => ipcRenderer.send("task-handoff:notification-clear"),
+    onOpen: (listener) => {
+      const handler = (_event, target) => listener(target);
+      ipcRenderer.on("task-handoff:notification-open", handler);
+      return () => ipcRenderer.removeListener("task-handoff:notification-open", handler);
+    },
+  },
   windowChrome: {
     mode: windowChromeMode,
     supportsDensity: true,

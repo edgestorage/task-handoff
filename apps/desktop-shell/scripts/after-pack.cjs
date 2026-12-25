@@ -16,6 +16,14 @@ function normalizeNodePtyRuntime(context) {
   const nodePtyRoot = path.join(resourcesDirectory(context), "app.asar.unpacked", "node_modules", "node-pty");
   fs.rmSync(path.join(nodePtyRoot, "build"), { recursive: true, force: true });
 
+  if (context.electronPlatformName === "darwin") {
+    for (const target of ["darwin-arm64", "darwin-x64"]) {
+      const helper = path.join(nodePtyRoot, "prebuilds", target, "spawn-helper");
+      if (!fs.lstatSync(helper).isFile()) throw new Error(`Invalid node-pty spawn helper: ${helper}`);
+      fs.chmodSync(helper, 0o755);
+    }
+  }
+
   const unixTerminalPath = path.join(nodePtyRoot, "lib", "unixTerminal.js");
   const source = fs.readFileSync(unixTerminalPath, "utf8");
   if (source.includes(NODE_PTY_HELPER_REWRITE_SAFE)) {

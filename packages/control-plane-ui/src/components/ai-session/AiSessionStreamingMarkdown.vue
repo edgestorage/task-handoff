@@ -27,7 +27,7 @@
 <script setup lang="ts">
 import { computed, inject, nextTick, provide, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
-import MarkdownRender, { enableKatex, enableMermaid, MermaidBlockNode, setCustomComponents, useSmoothMarkdownStream } from "markstream-vue";
+import MarkdownRender, { enableKatex, enableMermaid, MermaidBlockNode, setCustomComponents } from "markstream-vue";
 import type { MarkdownCodeTools } from "@task-handoff/web-theme/markdown";
 import "markstream-vue/index.css";
 import { messageMatchesTurn, useStreamingMessagesStore } from "../../apps/control-plane/useStreamingMessagesStore";
@@ -35,6 +35,7 @@ import AiSessionMarkdownNode from "./AiSessionMarkdownNode.vue";
 import AiSessionMarkdownImage from "./AiSessionMarkdownImage.vue";
 import AiSessionImagePreview from "./AiSessionImagePreview.vue";
 import { resolveFinalReadyAction } from "./aiSessionFinalReady";
+import { useMarkdownPlayback } from "./useMarkdownPlayback";
 import { aiSessionMarkdownCodeToolsKey, defaultAiSessionMarkdownCodeTools } from "./markdown-code-tools";
 import { aiSessionMarkdownImageSrcKey, createRuntimeMarkdownImageResolver } from "./markdown-runtime-image";
 import MarkdownLinkContextMenu from "./MarkdownLinkContextMenu.vue";
@@ -166,20 +167,8 @@ const streamingState = computed(() => {
 const receivedContent = computed(() => String(streamingState.value?.receivedText ?? props.content ?? ""));
 const sourceKey = computed(() => streamingState.value?.key || `snapshot:${props.instanceId}:${props.sessionId}`);
 const sourceStreaming = computed(() => streamingState.value?.status === "streaming");
-const revealEnabled = ref(false);
+const { displayContent, pacingFinal: isPacingFinal, revealEnabled } = useMarkdownPlayback(sourceKey, receivedContent, sourceStreaming);
 const activeCharacterAnimations = ref(0);
-const pacing = useSmoothMarkdownStream({
-  minCharsPerSecond: 30,
-  maxCharsPerSecond: 240,
-  targetLatencyMs: 240,
-  catchUpLatencyMs: 160,
-  catchUpThreshold: 48,
-  maxCommitFps: 30,
-  maxCharsPerCommit: 12,
-  startDelayMs: 0,
-  flushOnFinish: false,
-});
-const displayContent = pacing.visible;
 const finalReady = ref(false);
 const isFinal = computed(() => finalReady.value);
 
@@ -189,56 +178,10 @@ provide("aiSessionCharacterReveal", {
   end: () => { activeCharacterAnimations.value = Math.max(0, activeCharacterAnimations.value - 1); },
 });
 
-let currentSourceKey = "";
-let previousReceivedContent = "";
-let previousSourceStreaming = false;
-let revealGeneration = 0;
 let finalGeneration = 0;
 
-function seedPacing(content: string, streaming: boolean) {
-  const generation = ++revealGeneration;
-  revealEnabled.value = false;
-  pacing.reset(content);
-  if (!streaming) pacing.finish({ flush: true });
-  void nextTick(() => {
-    if (generation === revealGeneration) revealEnabled.value = true;
-  });
-}
-
 watch(
-  [sourceKey, receivedContent, sourceStreaming],
-  ([key, content, streaming]) => {
-    if (key !== currentSourceKey) {
-      currentSourceKey = key;
-      previousReceivedContent = content;
-      previousSourceStreaming = streaming;
-      seedPacing(content, streaming);
-      return;
-    }
-
-    if (!streaming && !previousSourceStreaming) {
-      previousReceivedContent = content;
-      seedPacing(content, false);
-      return;
-    }
-
-    if (streaming && !previousSourceStreaming) pacing.reset(previousReceivedContent);
-
-    if (content.startsWith(previousReceivedContent)) {
-      pacing.enqueue(content.slice(previousReceivedContent.length));
-    } else if (content !== previousReceivedContent) {
-      seedPacing(content, streaming);
-    }
-
-    previousReceivedContent = content;
-    previousSourceStreaming = streaming;
-    if (!streaming) pacing.finish();
-  },
-  { immediate: true },
-);
-
-watch(
-  [sourceStreaming, pacing.final, activeCharacterAnimations],
+  [sourceStreaming, isPacingFinal, activeCharacterAnimations],
   async ([streaming, pacingFinal, activeAnimations]) => {
     const action = resolveFinalReadyAction({ streaming, pacingFinal, activeAnimations });
     if (action === "reset") {
@@ -251,7 +194,7 @@ watch(
     if (
       generation === finalGeneration
       && !sourceStreaming.value
-      && pacing.final.value
+      && isPacingFinal.value
       && activeCharacterAnimations.value === 0
     ) finalReady.value = true;
   },

@@ -1,6 +1,6 @@
 import { isAiSessionRootSession, type AiSessionSummary } from "@task-handoff/protocol/ai-sessions";
 import {
-  NotificationChangedEvent, NotificationInvocationSchema, NotificationPolicyChangedEvent,
+  NotificationChangedEvent, NotificationExpiredEvent, NotificationInvocationSchema, NotificationPolicyChangedEvent,
   NotificationPolicyMutationSchema, NodeNotificationQuerySchema,
   type NotificationScope,
 } from "@task-handoff/protocol/node-notifications";
@@ -14,11 +14,11 @@ const instanceParams = z.object({ id: z.string().min(1) });
 const sendParams = instanceParams.extend({ sessionId: z.string().min(1) });
 const policyPath = "/api/node-agent/settings/notifications";
 
-export function registerNotificationRoutes(app: FastifyInstance, options: {
+export function createNodeNotifications(options: {
   store: NodeNotificationStore;
   authenticate: (instanceId: string, headers: Record<string, unknown>) => void;
   sessions: (instanceId: string) => readonly Session[];
-  publish: (type: string, payload: { revision: number; notificationId?: string }, instanceId?: string) => void;
+  publish: (type: string, payload: { revision: number; notificationId?: string } | { expiredThrough: number }, instanceId?: string) => void;
 }) {
   const { store, sessions, publish } = options;
   const authorize = ({ instanceId, sessionId }: NotificationScope) => store.policy().enabled
@@ -28,6 +28,13 @@ export function registerNotificationRoutes(app: FastifyInstance, options: {
     quota: { windowMs: 60_000, perSession: 5, perNode: 60 },
     published: ({ instanceId, revision, notificationId }) => publish(NotificationChangedEvent, { revision, notificationId }, instanceId),
   });
+  return { service, store, sessions, publish, authenticate: options.authenticate };
+}
+
+export function registerNotificationRoutes(app: FastifyInstance, options: ReturnType<typeof createNodeNotifications>) {
+  const { store, sessions, publish, service } = options;
+  const stop = store.watchExpiry((instanceId, expiredThrough) => publish(NotificationExpiredEvent, { expiredThrough }, instanceId));
+  app.addHook("onClose", async () => stop());
   app.get(policyPath, async () => ({ data: store.policy() }));
   app.patch(policyPath, async (request) => {
     const mutation = NotificationPolicyMutationSchema.safeParse(request.body);

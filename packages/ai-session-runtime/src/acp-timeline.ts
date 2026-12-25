@@ -1,5 +1,6 @@
 import type { ToolCallContent, ToolCallLocation, ToolCallStatus, ToolKind, ToolCallUpdate } from "@agentclientprotocol/sdk";
 import type { AiSessionTimelineActivity } from "@task-handoff/protocol/ai-sessions";
+import { boundedActivityOutput } from "./ai-session/activity-output";
 
 type Activity = AiSessionTimelineActivity;
 
@@ -175,11 +176,10 @@ function compactActivity(input: {
   };
   const summary = cleanText(input.summary, MAX_SUMMARY);
   const command = nonEmptyText(input.input, MAX_INPUT);
-  const output = nonEmptyText(input.output, MAX_OUTPUT);
   const paths = normalizePaths(input.paths);
   if (summary) item.summary = summary;
   if (command) item.input = command;
-  if (output) item.output = output;
+  Object.assign(item, boundedActivityOutput(input.output, item.activityKind));
   if (paths.length) item.paths = paths;
   if (input.exitCode !== undefined) item.exitCode = input.exitCode;
   return item;

@@ -7,7 +7,7 @@ use serde_json::Value;
 use std::{sync::Arc, time::Duration};
 use tokio::sync::broadcast;
 
-const DEFAULT_CONNECTION_WAIT: Duration = Duration::from_secs(15);
+const DEFAULT_CONNECTION_WAIT: Duration = Duration::from_secs(60);
 
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -377,6 +377,26 @@ mod tests {
                 },
             )
             .expect("approval");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn default_wait_returns_pending_after_one_minute_without_expiring_approval() {
+        let (service, fixture_tools) = fixture();
+        let tools = ThctlInstanceAgentTools {
+            now: fixture_tools.now,
+            ..ThctlInstanceAgentTools::new(service.clone())
+        };
+        let started = tokio::time::Instant::now();
+        let result = tools
+            .connection("session_one", ThctlInstanceConnectionToolInput::default())
+            .await;
+        assert_eq!(started.elapsed(), Duration::from_secs(60));
+        assert_eq!(result["status"], json!("pending"));
+        let snapshot = service.snapshot_for("cp_a").unwrap();
+        assert_eq!(
+            result["requestRef"],
+            snapshot.pending_requests[0].request_ref
+        );
     }
 
     #[tokio::test]

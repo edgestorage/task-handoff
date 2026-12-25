@@ -166,6 +166,7 @@ export const AiSessionTimelineActivitySchema = AiSessionTimelineItemBaseSchema.e
   summary: z.string().max(4_000).optional(),
   input: z.string().max(100_000).optional(),
   output: z.string().max(1_000_000).optional(),
+  outputTruncated: z.boolean().optional(),
   paths: z.array(NonEmptyTrimmedTextSchema.max(4096)).max(500).optional(),
   exitCode: z.number().int().optional(),
   durationMs: z.number().int().nonnegative().optional(),

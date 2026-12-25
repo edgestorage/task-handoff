@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import writeFileAtomic from "write-file-atomic";
+import { boundedActivityOutput } from "./activity-output";
 import {
   AiSessionTimelineItemSchema,
   type AiSessionTimelineItem,
@@ -88,6 +89,9 @@ export class AiSessionTimelineStore {
         // briefly persisted as a generic Activity. Retry warnings are likewise
         // runtime-only and must not survive adapter reconstruction.
         if (isTransientActivity(parsed.data)) continue;
+        if (parsed.data.type === "activity" && parsed.data.output !== undefined) {
+          Object.assign(parsed.data, boundedActivityOutput(parsed.data.output, parsed.data.activityKind));
+        }
         const index = indexes.get(parsed.data.id);
         if (index === undefined) {
           indexes.set(parsed.data.id, items.length);

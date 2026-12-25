@@ -21,22 +21,26 @@ test("one Control Plane grant follows live sources, isolates foreground acknowle
   const events = new ControlPlaneEventBus();
   const sources = new Map<string, string>();
   const pages = new Map<string, NodeNotificationPage["items"]>();
+  const expired = new Map<string, number>();
   const submitted: number[] = [];
   const blocked = new Set<string>();
   const failures: string[] = [];
+  const policy = { enabled: true, sessionCompletion: false, revision: 1 };
   const start = () => new NotificationDelivery({ database, signer, events, origin: "https://push.example.test",
     warn: () => failures.push("delivery"),
     allows: async (authority, source) => !blocked.has(authority.principal) && (!source || sources.get(source.instanceId) === source.nodeId),
     inbox: {
-      getNodeNotificationPolicy: async () => ({ enabled: true, revision: 1 }),
+      getNodeNotificationPolicy: async () => policy,
       listControlledInstances: async () => Array.from(sources, ([id, nodeId]) => ({ id, nodeId }) as never),
       requireControlledInstance: async (id) => ({ id, nodeId: sources.get(id) }) as never,
       async notificationPage(nodeId, instanceId, query) {
         assert.equal(sources.get(instanceId), nodeId);
         const items = pages.get(instanceId) ?? [];
-        const selected = query.after === undefined ? items.filter((item) => !query.before || item.revision < query.before).reverse()
-          : items.filter((item) => item.revision > query.after!);
-        return { revision: items.length, items: selected.slice(0, query.limit), hasMore: selected.length > query.limit };
+        const expiredThrough = expired.get(instanceId) ?? 0;
+        const retained = items.filter((item) => item.revision > expiredThrough);
+        const selected = query.after === undefined ? retained.filter((item) => !query.before || item.revision < query.before).reverse()
+          : retained.filter((item) => item.revision > query.after!);
+        return { revision: items.length, expiredThrough, items: selected.slice(0, query.limit), hasMore: selected.length > query.limit };
       },
     },
     async fetchImpl(url, init) {
@@ -71,6 +75,15 @@ test("one Control Plane grant follows live sources, isolates foreground acknowle
     assert.equal((await report("activate")).status, "active");
     return { grantRevision, report };
   }
+  const offline = { nodeId: "offline", instanceId: "retired" };
+  add(offline.nodeId, offline.instanceId);
+  add(offline.nodeId, offline.instanceId);
+  expired.set(offline.instanceId, 2);
+  await database.notificationReads.resolve({ ...offline, userId: "user" }, { expiredThrough: 0, mark: { revision: 2, all: false } });
+  assert.deepEqual(await database.notificationReads.sparseSources(), [offline]);
+  await service.recover(offline.nodeId);
+  assert.deepEqual(await database.notificationReads.sparseSources(), []);
+  sources.delete(offline.instanceId);
   const foreground = await subscribe("user");
   const locked = await subscribe("cloud-account:shared");
   await foreground.report("foreground");
@@ -120,5 +133,33 @@ test("one Control Plane grant follows live sources, isolates foreground acknowle
   events.publish("node.deleted", { nodeId: "other-account" });
   await context.waitFor(async () => assert.equal(await database.notificationPush.first(), undefined));
   assert.equal(submitted.length, 4);
+  await foreground.report("background");
+  policy.enabled = false;
+  policy.sessionCompletion = true;
+  add("unbound", "first");
+  add("unbound", "first");
+  pages.get("first")!.at(-1)!.sessionCompletion = true;
+  await service.sync({ nodeId: "unbound", instanceId: "first" });
+  await context.waitFor(async () => assert.equal(await database.notificationPush.first(), undefined));
+  assert.equal(submitted.length, 5);
+  policy.sessionCompletion = false;
+  add("unbound", "first");
+  pages.get("first")!.at(-1)!.sessionCompletion = true;
+  await service.sync({ nodeId: "unbound", instanceId: "first" });
+  await context.waitFor(async () => assert.equal(await database.notificationPush.first(), undefined));
+  assert.equal(submitted.length, 5);
+  policy.enabled = true;
+  const source = { nodeId: "unbound", instanceId: "first" };
+  const key = JSON.stringify([source.nodeId, source.instanceId]);
+  const lastExpired = add("unbound", "first");
+  expired.set("first", lastExpired.revision);
+  await service.sync(source);
+  assert.equal(await database.notificationPush.cursor(key), lastExpired.revision);
+  expired.set("first", add("unbound", "first").revision);
+  const next = add("unbound", "first");
+  await service.sync(source);
+  await context.waitFor(async () => assert.equal(await database.notificationPush.first(), undefined));
+  assert.equal(await database.notificationPush.cursor(key), next.revision);
+  assert.equal(submitted.length, 6);
   assert.deepEqual(failures, []);
 });

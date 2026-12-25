@@ -1,5 +1,66 @@
 import Foundation
 
+struct MarkdownFadeSpan {
+  static let duration: TimeInterval = 0.24
+  let range: NSRange
+  let startedAt: TimeInterval
+
+  func opacity(at now: TimeInterval) -> CGFloat {
+    let progress = max(0, min(1, (now - startedAt) / Self.duration))
+    return CGFloat(progress * (1 + progress * (1 - progress)))
+  }
+}
+
+struct NativeMarkdownRevealPacer {
+  static let individualLimit = 240
+  private static let normalInterval: TimeInterval = 0.02
+  private var lastStart: TimeInterval?
+  private var caughtUp = true
+  private var finishInterval: TimeInterval?
+
+  static func canContinue(from visible: String, to target: String) -> Bool {
+    guard !visible.isEmpty else { return true }
+    let text = target as NSString
+    let offset = visible.utf16.count
+    guard offset <= text.length, target.utf8.starts(with: visible.utf8) else { return false }
+    return offset == text.length || text.rangeOfComposedCharacterSequence(at: offset).location == offset
+  }
+
+  mutating func advance(
+    in text: NSString,
+    from offset: Int,
+    at now: TimeInterval,
+    finishing: Bool
+  ) -> (range: NSRange, fades: [MarkdownFadeSpan]) {
+    let backlog = text.length - offset
+    guard backlog > 0 else { return (NSRange(location: offset, length: 0), []) }
+    let rate = 1 / Self.normalInterval + 1.75 * Double(max(0, backlog - 32))
+    finishInterval = finishing ? min(finishInterval ?? Self.normalInterval, 0.48 / Double(backlog)) : nil
+    let interval = max(1.0 / 240, min(1 / rate, finishInterval ?? Self.normalInterval))
+    let earliestStart = caughtUp ? now : now - 0.05
+    var start = max(earliestStart, lastStart.map { $0 + interval } ?? now)
+    var cursor = offset
+    var fades: [MarkdownFadeSpan] = []
+    while start <= now, cursor < text.length {
+      let range: NSRange
+      if text.length - cursor > Self.individualLimit {
+        let boundary = text.rangeOfComposedCharacterSequence(at: text.length - Self.individualLimit / 2)
+        let end = boundary.location > cursor ? boundary.location : NSMaxRange(boundary)
+        range = NSRange(location: cursor, length: end - cursor)
+      } else {
+        range = text.rangeOfComposedCharacterSequence(at: cursor)
+      }
+      fades.append(MarkdownFadeSpan(range: range, startedAt: start))
+      lastStart = start
+      start += interval
+      cursor = NSMaxRange(range)
+    }
+    caughtUp = cursor == text.length
+    if caughtUp { finishInterval = nil }
+    return (NSRange(location: offset, length: cursor - offset), fades)
+  }
+}
+
 struct NativeMarkdownStreamBlock: Equatable {
   let id: Int
   let source: String

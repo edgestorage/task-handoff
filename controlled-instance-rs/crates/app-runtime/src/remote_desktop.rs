@@ -11,7 +11,13 @@ use controlled_instance_protocol::{
 };
 use std::collections::BTreeMap;
 pub const APP_ID: &str = "remote-desktop";
-pub const EXECUTABLE: &str = "bin/task-handoff-desktop-streaming";
+const UNIX_EXECUTABLE: &str = "bin/task-handoff-desktop-streaming";
+const WINDOWS_EXECUTABLE: &str = "bin/task-handoff-desktop-streaming.exe";
+pub const EXECUTABLE: &str = if cfg!(windows) {
+    WINDOWS_EXECUTABLE
+} else {
+    UNIX_EXECUTABLE
+};
 
 pub fn definition() -> ManagedAppDefinition {
     let mut recipes = vec![
@@ -22,7 +28,7 @@ pub fn definition() -> ManagedAppDefinition {
             libc: Some(ManagedAppRecipeLibc::Gnu),
             package_prefix: "@task-handoff/remote-desktop".into(),
             dist_tag: "latest".into(),
-            launch_path: EXECUTABLE.into(),
+            launch_path: UNIX_EXECUTABLE.into(),
         },
         InstallRecipe::RegistryNativePackage {
             platforms: vec![FinalComputerPlatform::Darwin],
@@ -31,11 +37,24 @@ pub fn definition() -> ManagedAppDefinition {
             libc: None,
             package_prefix: "@task-handoff/remote-desktop".into(),
             dist_tag: "latest".into(),
-            launch_path: EXECUTABLE.into(),
+            launch_path: UNIX_EXECUTABLE.into(),
+        },
+        InstallRecipe::RegistryNativePackage {
+            platforms: vec![FinalComputerPlatform::Win32],
+            arches: Some(vec![FinalComputerArch::X64]),
+            privilege: Some(AppInstallPrivilege::User),
+            libc: None,
+            package_prefix: "@task-handoff/remote-desktop".into(),
+            dist_tag: "latest".into(),
+            launch_path: WINDOWS_EXECUTABLE.into(),
         },
     ];
     recipes.push(InstallRecipe::ArchiveOwnership {
-        platforms: vec![FinalComputerPlatform::Linux, FinalComputerPlatform::Darwin],
+        platforms: vec![
+            FinalComputerPlatform::Linux,
+            FinalComputerPlatform::Darwin,
+            FinalComputerPlatform::Win32,
+        ],
         arches: Some(vec![FinalComputerArch::X64, FinalComputerArch::Arm64]),
         privilege: Some(AppInstallPrivilege::User),
         install_root: APP_ID.into(),

@@ -34,6 +34,8 @@ pub struct ManagedAppRecipeTarget {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct NativeAppManifest {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub pinned: bool,
     pub schema_version: u32,
     pub app_id: String,
     pub version: String,
@@ -237,6 +239,7 @@ mod tests {
 
     fn write_manifest(root: &Path, app_id: &str, install_root: &Path, files: Vec<String>) {
         let manifest = NativeAppManifest {
+            pinned: false,
             schema_version: 1,
             app_id: app_id.to_string(),
             version: "1.2.3".to_string(),

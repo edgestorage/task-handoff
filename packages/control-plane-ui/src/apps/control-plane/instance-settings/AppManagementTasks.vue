@@ -12,7 +12,7 @@
           <CircleX v-else-if="job.state === 'cancelled'" class="app-task-note" :size="16" aria-hidden="true" />
           <CircleAlert v-else class="app-task-error" :size="16" aria-hidden="true" />
           <div class="app-task-copy">
-            <span class="app-task-name">{{ appName(job) }} <span class="app-task-operation">{{ operationLabel(job) }}</span></span>
+            <span class="app-task-name">{{ appName(job) }} <span class="app-task-operation">{{ operationLabel(job) }}<template v-if="job.targetVersion"> · {{ job.targetVersion === 'latest' ? t('instances.settings.versionLatest') : job.targetVersion }}</template></span></span>
             <span class="app-task-status" :class="{ 'app-task-error': job.state === 'failed' || job.state === 'interrupted' }" role="status">
               {{ t(appTaskStatusKey(job), { operation: operationLabel(job) }) }}<template v-if="job.state === 'running' && job.phase"> · {{ phaseLabel(job.phase) }}</template><template v-if="job.state === 'running' && appTaskProgress(job) !== undefined"> · {{ Math.round(appTaskProgress(job)!) }}%</template>
             </span>

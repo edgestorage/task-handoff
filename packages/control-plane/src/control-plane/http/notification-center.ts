@@ -1,5 +1,5 @@
 import type { FastifyInstance, FastifyRequest } from "fastify";
-import { NotificationDeviceRequestSchema } from "@task-handoff/protocol/node-notifications";
+import { NotificationDeviceRequestSchema, type NodeNotificationPage } from "@task-handoff/protocol/node-notifications";
 import {
   NotificationCenterQuerySchema, NotificationReadChangedEvent, NotificationReadRequestSchema,
   NotificationShardSchema, type NotificationShard,
@@ -7,6 +7,7 @@ import {
 import type { ControlPlaneService } from "../application/service.ts";
 import { assertCan, instanceScopeAllows } from "../auth/authorization.ts";
 import type { ControlPlaneEventBus } from "../events/bus.ts";
+import type { NotificationReadScope } from "../persistence/database/repository.ts";
 import { controlPlaneRequestActor } from "./request-actor.ts";
 
 const path = "/api/ai-sessions/notifications";
@@ -33,6 +34,25 @@ function reader(request: FastifyRequest) {
 export function registerNotificationCenter(app: FastifyInstance, service: Pick<ControlPlaneService,
   "requireControlledInstance" | "listControlledInstances" | "notificationPage" | "notificationDevice" | "notificationReads">, events: ControlPlaneEventBus,
   resolveMobileSession: (request: FastifyRequest) => Promise<{ id: string; userId: string; expiresAt: string } | undefined>) {
+  async function reads(scope: NotificationReadScope, page: NodeNotificationPage, mark?: { revision: number; all: boolean }) {
+    const { nodeId, instanceId } = scope;
+    const expiredThrough = page.expiredThrough ?? 0;
+    if (expiredThrough) await service.notificationReads.prune(scope, expiredThrough);
+    let legacy: Map<string, number> | undefined;
+    if (await service.notificationReads.hasLegacy(scope)) {
+      legacy = new Map();
+      let after = mark?.all ? mark.revision : expiredThrough;
+      while (after < page.revision) {
+        const batch = await service.notificationPage(nodeId, instanceId, { after, limit: 100 });
+        if ((batch.expiredThrough ?? 0) > expiredThrough || batch.revision < page.revision || !batch.items.length) {
+          throw Object.assign(new Error("Notification history changed during migration."), { statusCode: 409 });
+        }
+        for (const item of batch.items) legacy.set(item.id, item.revision);
+        after = batch.items.at(-1)!.revision;
+      }
+    }
+    return service.notificationReads.resolve(scope, { expiredThrough, mark, legacy });
+  }
   app.post(`${path}/device`, async (request, reply) => {
     reply.header("cache-control", "private, no-store");
     const { actor, userId } = reader(request);
@@ -57,9 +77,11 @@ export function registerNotificationCenter(app: FastifyInstance, service: Pick<C
       const page = await service.notificationPage(nodeId, instanceId, {
         before: query.before, after: query.after, limit: query.limit ?? (query.instanceId ? 50 : 10),
       });
-      const { readRevision, readIds } = await service.notificationReads.snapshot({ userId, nodeId, instanceId }, page.items.map((item) => item.id));
-      return NotificationShardSchema.parse({ nodeId, instanceId, revision: page.revision, readRevision, hasMore: page.hasMore,
-        items: page.items.map((item) => ({ ...item, read: readIds.has(item.id) })),
+      const { through, sparse } = await reads({ userId, nodeId, instanceId }, page);
+      const readRevision = Math.min(through, page.revision) + [...sparse].filter((revision) => revision <= page.revision).length;
+      return NotificationShardSchema.parse({ nodeId, instanceId, revision: page.revision, expiredThrough: page.expiredThrough,
+        readRevision, hasMore: page.hasMore,
+        items: page.items.map((item) => ({ ...item, read: item.revision <= through || sparse.has(item.revision) })),
       });
     }));
     const shards: NotificationShard[] = [];
@@ -78,28 +100,12 @@ export function registerNotificationCenter(app: FastifyInstance, service: Pick<C
     if (!allows(source)) throw notFound();
     const { nodeId } = source;
     const scope = { userId, nodeId, instanceId };
-    let knownReads = all ? (await service.notificationReads.snapshot(scope, [])).readRevision : 0;
-    let page = await service.notificationPage(nodeId, instanceId, all
-      ? { before: revision + 1, limit: 100 } : { after: revision - 1, limit: 1 });
+    const page = await service.notificationPage(nodeId, instanceId, { after: revision - 1, limit: 1 });
     if (page.items[0]?.id !== notificationId || page.items[0].revision !== revision) throw notFound();
-    let changedId: string | undefined;
-    let readRevision = 0;
-    try {
-      while (true) {
-        const inserted = await service.notificationReads.insertMany(scope, page.items.map((item) => item.id));
-        changedId = inserted.at(-1) ?? changedId;
-        knownReads += inserted.length;
-        if (!all || !page.hasMore || knownReads === page.revision) break;
-        const before = page.items.at(-1)!.revision;
-        page = await service.notificationPage(nodeId, instanceId, { before, limit: 100 });
-        if (page.items[0]?.revision !== before - 1) throw notFound();
-      }
-    } finally {
-      readRevision = (await service.notificationReads.snapshot(scope, [])).readRevision;
-      if (changedId) events.publish(NotificationReadChangedEvent, { notificationId: changedId, readRevision },
-        { scope: { nodeId, instanceId }, principalUserId: userId });
-    }
-    return { data: { notificationId: changedId ?? notificationId, readRevision } };
+    const { changed, readRevision } = await reads(scope, page, { revision, all });
+    const data = { notificationId, readRevision, ...(all && { throughRevision: revision }) };
+    if (changed) events.publish(NotificationReadChangedEvent, data, { scope: { nodeId, instanceId }, principalUserId: userId });
+    return { data };
   }
   app.post(`${path}/read`, (request) => markRead(request, false));
   app.post(`${path}/read-all`, (request) => markRead(request, true));

@@ -159,6 +159,7 @@ export type NodeAgentKubernetesOperation = keyof z.infer<typeof NodeAgentKuberne
 export const NodeAgentCapabilitiesSchema = z.object({
   cloudRelayReplacement: z.boolean().optional(),
   notifications: z.boolean().optional(),
+  sessionCompletionNotifications: z.boolean().optional(),
   retainedStorage: z.boolean().optional(),
   kubernetes: NodeAgentKubernetesCapabilitiesSchema.optional(),
   modelEndpointProbe: z.boolean().optional(),
@@ -223,6 +224,7 @@ export function normalizeNodeAgentCapabilities(capabilities: unknown): NodeAgent
     ...source,
     retainedStorage: source.retainedStorage === true,
     notifications: source.notifications === true,
+    sessionCompletionNotifications: source.notifications === true && source.sessionCompletionNotifications === true,
     cloudRelayReplacement: source.cloudRelayReplacement === true,
     updateObservation: typeof source.updateObservation === "boolean" ? source.updateObservation : undefined,
     ...(rawStories ? { stories: { ...rawStories, contextSettings, assistantStories } } : {}),
@@ -412,6 +414,10 @@ export function supportsNodeStoryDecisionTools(capabilities: unknown) {
 
 export function supportsNodeNotifications(capabilities: unknown) {
   return normalizeNodeAgentCapabilities(capabilities).notifications === true;
+}
+
+export function supportsSessionCompletionNotifications(capabilities: unknown) {
+  return normalizeNodeAgentCapabilities(capabilities).sessionCompletionNotifications === true;
 }
 
 /** 缺失即不支持TH小程序 Agent 工具域；只关闭该域，不影响已有 Story 工具。 */

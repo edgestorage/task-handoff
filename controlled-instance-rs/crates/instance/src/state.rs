@@ -291,6 +291,7 @@ pub struct AppState {
     pub thctl_instance_connections: Arc<ThctlInstanceConnectionService>,
     pub thctl_instance_http_broker: Arc<ThctlInstanceHttpBroker>,
     pub thctl_instance_agent_tools: Arc<ThctlInstanceAgentTools>,
+    pub(crate) internal_triggers: crate::internal_session_triggers::InternalSessionTriggers,
     pub app_management: Arc<AppManagementManager>,
     pub desktop_service: desktop_component_host::service::DesktopService,
     pub install_environment: AppInstallEnvironmentManager,
@@ -1043,6 +1044,7 @@ impl AppState {
                                 controlled_instance_app_runtime::remote_desktop::APP_ID,
                                 controlled_instance_protocol::AppManagementOperation::Update,
                                 controlled_instance_protocol::AppManagementOperationRequest {
+                                    target_version: None,
                                     request_id: None,
                                 },
                             )
@@ -1251,6 +1253,7 @@ impl AppState {
             thctl_instance_connections,
             thctl_instance_http_broker,
             thctl_instance_agent_tools,
+            internal_triggers: Default::default(),
             app_management,
             desktop_service,
             install_environment,
@@ -1374,6 +1377,7 @@ impl AppState {
     pub fn set_draining(&self, draining: bool) {
         self.draining.store(draining, Ordering::SeqCst);
         if draining {
+            self.internal_triggers.clear();
             self.app_runtime.begin_drain();
         } else {
             self.app_runtime.end_drain();
@@ -2798,6 +2802,7 @@ impl AppState {
         drop(authority);
         self.trigger_manager
             .handle_ai_sessions_with_removals(&authority_snapshot, &removed_session_ids);
+        self.internal_triggers.changed();
         event
     }
 
@@ -3011,6 +3016,7 @@ impl AppState {
                         .await;
                     let removed_leases = self.browser_control.cleanup_session(session_id);
                     self.thctl_instance_connections.cleanup_session(session_id);
+                    self.internal_triggers.cancel(session_id);
                     if had_cdp_tokens || detached > 0 || removed_leases > 0 {
                         crate::browser_control_routes::publish_browser_events(self);
                     }
@@ -3529,6 +3535,7 @@ fn controlled_instance_capabilities(
     capabilities.features.node_agent_connection_update = true;
     if let Some(install_environment) = install_environment {
         capabilities.features.app_install_environment = install_environment.capabilities();
+        capabilities.features.app_version_selection = true;
     }
     capabilities.features.ai_session_send_idempotency = true;
     capabilities.features.ai_session_message_mentions = true;

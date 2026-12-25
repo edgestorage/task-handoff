@@ -1053,16 +1053,16 @@ export function prepareInstanceInstallEnvironment(instanceId: string) {
   return postApiData<AppInstallEnvironmentUpdateResponse>(`controlled-instances/${instanceId}/apps/install-environment/prepare`, {});
 }
 
-export function installInstanceApp(instanceId: string, appId: string, requestId?: string) {
-  return postApiData<AppManagementJobResponse>(`controlled-instances/${instanceId}/apps/${encodeURIComponent(appId)}/install`, requestId ? { requestId } : {});
+export function installInstanceApp(instanceId: string, appId: string, requestId?: string, targetVersion?: string) {
+  return postApiData<AppManagementJobResponse>(`controlled-instances/${instanceId}/apps/${encodeURIComponent(appId)}/install`, { requestId, targetVersion });
 }
 
 export function uninstallInstanceApp(instanceId: string, appId: string, requestId?: string) {
   return postApiData<AppManagementJobResponse>(`controlled-instances/${instanceId}/apps/${encodeURIComponent(appId)}/uninstall`, requestId ? { requestId } : {});
 }
 
-export function updateInstanceApp(instanceId: string, appId: string, requestId?: string) {
-  return postApiData<AppManagementJobResponse>(`controlled-instances/${instanceId}/apps/${encodeURIComponent(appId)}/update`, requestId ? { requestId } : {});
+export function updateInstanceApp(instanceId: string, appId: string, requestId?: string, targetVersion?: string) {
+  return postApiData<AppManagementJobResponse>(`controlled-instances/${instanceId}/apps/${encodeURIComponent(appId)}/update`, { requestId, targetVersion });
 }
 
 export function checkInstanceAppUpdate(instanceId: string, appId: string) {

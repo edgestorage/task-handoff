@@ -76,6 +76,8 @@ pub enum AiSessionTimelineItem {
         input: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         output: Option<String>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        output_truncated: bool,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         paths: Option<Vec<String>>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -191,6 +193,12 @@ mod tests {
         assert_eq!(value["turnId"], "turn-1");
         assert_eq!(value["activityKind"], "commandExecution");
         assert_eq!(value["exitCode"], 0);
+        assert!(value.get("outputTruncated").is_none());
+        let mut preview = value;
+        preview["output"] = json!("preview");
+        preview["outputTruncated"] = json!(true);
+        let item: AiSessionTimelineItem = serde_json::from_value(preview.clone()).unwrap();
+        assert_eq!(serde_json::to_value(item).unwrap(), preview);
     }
 
     #[test]

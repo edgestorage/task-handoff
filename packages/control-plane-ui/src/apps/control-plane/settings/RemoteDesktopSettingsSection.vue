@@ -1,6 +1,44 @@
 <template>
   <ScrollArea class="basic-settings-scroll settings-page-scroll" :horizontal="false">
-    <div class="basic-settings-page settings-content-page">
+    <form class="basic-settings-page settings-content-page" @submit.prevent="save">
+      <section v-if="stun" class="settings-group" aria-labelledby="desktop-stun-heading">
+        <header class="group-heading">
+          <h3 id="desktop-stun-heading">{{ t("settings.desktopStun.title") }}</h3>
+          <p>{{ t("settings.desktopStun.description") }}</p>
+        </header>
+        <div class="group-surface">
+          <fieldset :disabled="saving" class="turn-fields">
+            <div class="setting-row">
+              <div class="setting-copy"><strong>{{ t("settings.desktopStun.builtIns") }}</strong></div>
+              <div class="setting-form">
+                <label v-for="server in stun.builtIns" :key="server.url" class="stun-server">
+                  <Checkbox v-model="server.enabled" :aria-label="server.url" />
+                  <span>{{ server.url }}</span>
+                </label>
+              </div>
+            </div>
+            <div class="setting-row">
+              <div class="setting-copy">
+                <label for="desktop-stun-url"><strong>{{ t("settings.desktopStun.custom") }}</strong></label>
+              </div>
+              <div class="setting-form">
+                <div v-for="(server, index) in stun.custom" :key="server.url" class="stun-edit">
+                  <label class="stun-server">
+                    <Checkbox v-model="server.enabled" :aria-label="server.url" />
+                    <span>{{ server.url }}</span>
+                  </label>
+                  <Button type="button" variant="ghost" size="icon" :title="t('common.actions.delete')" :aria-label="t('settings.desktopStun.remove', { url: server.url })" @click="stun.custom.splice(index, 1)"><Trash2 :size="15" /></Button>
+                </div>
+                <div class="stun-edit">
+                  <ControlPlaneInput id="desktop-stun-url" v-model="stunUrl" :placeholder="t('settings.desktopStun.example')" autocomplete="off" spellcheck="false" :aria-invalid="!!stunError" :aria-describedby="stunError ? 'desktop-stun-error' : undefined" @keydown.enter.prevent="addStun" />
+                  <Button type="button" variant="outline" size="sm" :disabled="!stunUrl.trim()" @click="addStun"><Plus :size="14" />{{ t("common.actions.add") }}</Button>
+                </div>
+                <p v-if="stunError" id="desktop-stun-error" class="settings-error" role="alert">{{ stunError }}</p>
+              </div>
+            </div>
+          </fieldset>
+        </div>
+      </section>
       <section class="settings-group" aria-labelledby="desktop-turn-heading">
         <header class="group-heading">
           <h3 id="desktop-turn-heading">{{ t("settings.desktopTurn.title") }}</h3>
@@ -11,7 +49,7 @@
           <p class="settings-error" role="alert">{{ t("settings.desktopTurn.loadFailed") }}</p>
           <div class="row-actions"><Button variant="outline" size="sm" @click="query.refetch()">{{ t("common.actions.retry") }}</Button></div>
         </div>
-        <form v-else class="group-surface" @submit.prevent="save">
+        <div v-else class="group-surface">
           <fieldset :disabled="saving" class="turn-fields">
             <label class="setting-row toggle-row">
               <span class="setting-copy"><strong>{{ t("settings.desktopTurn.enabled") }}</strong></span>
@@ -45,19 +83,15 @@
               </div>
               <ControlPlaneInput id="desktop-turn-secret" v-model="secret" type="password" autocomplete="new-password" aria-describedby="desktop-turn-secret-hint" :placeholder="canKeepSecret ? t('settings.desktopTurn.keepSecret') : ''" />
             </div>
-            <div class="setting-row compact-row">
-              <div class="setting-copy">
-                <p v-if="message" :class="failed ? 'settings-error' : 'settings-success'" :role="failed ? 'alert' : 'status'">{{ message }}</p>
-              </div>
-              <div class="row-actions">
-                <Button type="button" variant="outline" size="sm" :disabled="!dirty" @click="reset">{{ t("common.actions.cancel") }}</Button>
-                <Button type="submit" size="sm" :disabled="!dirty">{{ t("common.actions.save") }}</Button>
-              </div>
-            </div>
           </fieldset>
-        </form>
+        </div>
       </section>
-    </div>
+      <div v-if="query.data.value" class="row-actions desktop-actions">
+        <p v-if="message" :class="failed ? 'settings-error' : 'settings-success'" :role="failed ? 'alert' : 'status'">{{ message }}</p>
+        <Button type="button" variant="outline" size="sm" :disabled="saving || !dirty" @click="reset()">{{ t("common.actions.cancel") }}</Button>
+        <Button type="submit" size="sm" :disabled="saving || !dirty">{{ t("common.actions.save") }}</Button>
+      </div>
+    </form>
   </ScrollArea>
 </template>
 
@@ -65,7 +99,8 @@
 import { computed, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { useQuery, useQueryClient } from "@tanstack/vue-query";
-import { CustomTurnUpdateSchema } from "@task-handoff/protocol/control-plane-desktop";
+import { Plus, Trash2 } from "@lucide/vue";
+import { CustomTurnUpdateSchema, DesktopStunUrlSchema, MAX_CUSTOM_STUN_SERVERS, type CustomTurnSettings } from "@task-handoff/protocol/control-plane-desktop";
 import { getCustomTurnSettings, updateCustomTurnSettings } from "../../../api/remoteDesktop";
 import { ApiError } from "../../../api/client";
 import { controlPlaneQueryKeys } from "../../../api/queryKeys";
@@ -84,12 +119,40 @@ const enabled = ref(false), urls = ref(""), username = ref(""), secret = ref("")
 const authentication = ref<"password" | "shared-secret">("password");
 const revision = ref(0), original = ref(""), originalAuth = ref("password"), secretConfigured = ref(false);
 const saving = ref(false), message = ref(""), failed = ref(false);
-const fields = () => ({ enabled: enabled.value, urls: urls.value.split(/\r?\n/).map(v => v.trim()).filter(Boolean), authentication: authentication.value, username: authentication.value === "password" ? username.value.trim() : "" });
-const dirty = computed(() => !!secret.value || JSON.stringify(fields()) !== original.value);
+const stun = ref<CustomTurnSettings["stun"]>();
+const stunUrl = ref(""), stunError = ref("");
+const fields = () => ({
+  enabled: enabled.value, urls: urls.value.split(/\r?\n/).map(value => value.trim()).filter(Boolean),
+  authentication: authentication.value, username: authentication.value === "password" ? username.value.trim() : "",
+  stun: stun.value && {
+    disabledBuiltIns: stun.value.builtIns.filter(server => !server.enabled).map(server => server.url),
+    custom: stun.value.custom,
+  },
+});
+const dirty = computed(() => !!secret.value || !!stunUrl.value.trim() || JSON.stringify(fields()) !== original.value);
 const canKeepSecret = computed(() => secretConfigured.value && authentication.value === originalAuth.value);
-function reset() {
-  const data = query.data.value;
+watch(stunUrl, () => { stunError.value = ""; });
+watch(dirty, changed => { if (changed) message.value = ""; });
+function addStun() {
+  const settings = stun.value;
+  if (!settings || !stunUrl.value.trim()) return;
+  const parsed = DesktopStunUrlSchema.safeParse(stunUrl.value);
+  if (!parsed.success) stunError.value = t("settings.desktopStun.invalid");
+  else if ([...settings.builtIns, ...settings.custom].some(server => server.url === parsed.data)) stunError.value = t("settings.desktopStun.duplicate");
+  else if (settings.custom.length >= MAX_CUSTOM_STUN_SERVERS) stunError.value = t("settings.desktopStun.limit", { limit: MAX_CUSTOM_STUN_SERVERS });
+  else {
+    settings.custom.push({ url: parsed.data, enabled: true });
+    stunUrl.value = "";
+    stunError.value = "";
+  }
+}
+function reset(data: CustomTurnSettings | undefined = query.data.value) {
   if (!data) return;
+  stun.value = data.stun && {
+    builtIns: data.stun.builtIns.map(server => ({ ...server })),
+    custom: data.stun.custom.map(server => ({ ...server })),
+  };
+  stunUrl.value = ""; stunError.value = "";
   enabled.value = data.enabled; urls.value = data.urls.join("\n"); username.value = data.username;
   authentication.value = data.authentication; originalAuth.value = data.authentication; secretConfigured.value = data.secretConfigured;
   revision.value = data.revision; secret.value = ""; message.value = "";
@@ -97,6 +160,9 @@ function reset() {
 }
 watch(query.data, () => { if (!original.value || !dirty.value) reset(); }, { immediate: true });
 async function save() {
+  if (saving.value || !dirty.value) return;
+  addStun();
+  if (stunError.value) return;
   const parsed = CustomTurnUpdateSchema.safeParse({ ...fields(), expectedRevision: revision.value, ...(secret.value ? { secret: secret.value } : {}) });
   if (!parsed.success || (enabled.value && !secret.value && !canKeepSecret.value)) {
     failed.value = true; message.value = t("settings.desktopTurn.invalid"); return;
@@ -105,7 +171,7 @@ async function save() {
   try {
     const saved = await updateCustomTurnSettings(parsed.data);
     client.setQueryData(controlPlaneQueryKeys.desktopTurn, saved);
-    reset(); failed.value = false; message.value = t("settings.desktopTurn.saved");
+    reset(saved); failed.value = false; message.value = t("settings.desktopTurn.saved");
     await client.invalidateQueries({ queryKey: controlPlaneQueryKeys.desktopConnectionOptions() });
   } catch (error) {
     failed.value = true;
@@ -118,6 +184,11 @@ async function save() {
 <style scoped>
 .turn-fields { border: 0; margin: 0; padding: 0; min-width: 0; }
 .turn-urls { resize: vertical; border-color: var(--line); background: var(--surface-inset); color: var(--text); font-size: 13px; padding: 8px 9px; }
-.turn-fields .settings-success { color: var(--status-success); }
-.settings-group .settings-error { color: var(--status-danger); }
+.stun-server, .stun-edit { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.stun-server { flex: 1; min-height: 28px; font-size: 13px; overflow-wrap: anywhere; cursor: pointer; }
+.stun-edit > input { min-width: 0; }
+.desktop-actions { position: sticky; bottom: 0; background: var(--surface-raised); padding: 10px 14px; border-top: 1px solid var(--line); }
+.desktop-actions p { margin-right: auto; }
+.settings-success { color: var(--status-success); }
+.settings-error { color: var(--status-danger); }
 </style>

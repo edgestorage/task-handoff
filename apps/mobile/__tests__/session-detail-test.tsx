@@ -371,7 +371,7 @@ test('session disclosures survive activity updates and virtualized row remounts'
   await screen.unmount();
 });
 
-test('expanded command activities render the Web command card with copy support', async () => {
+test.each([true, undefined])('Shell keeps the output warning out of copied content (truncated: %s)', async (outputTruncated) => {
   const write = jest.spyOn(Clipboard, 'setStringAsync').mockResolvedValue(true);
   const screen = await render(<TimelineActivityGroup activities={[{
     id: 'command-1',
@@ -382,11 +382,17 @@ test('expanded command activities render the Web command card with copy support'
     status: 'completed',
     input: 'pnpm test',
     output: 'passed',
+    outputTruncated,
     exitCode: 0,
   }]} />);
 
   await fireEvent.press(screen.getByRole('button', { name: /Ran command/ }));
   screen.getByText('Shell');
+  if (outputTruncated) {
+    expect(StyleSheet.flatten(screen.getByText('Output truncated').props.style).color).toBe(mobileLightColors.noticeText);
+  } else {
+    expect(screen.queryByText('Output truncated')).toBeNull();
+  }
   screen.getByText('$ pnpm test');
   screen.getByText('passed');
   expect(StyleSheet.flatten(screen.getByTestId('timeline-command-input').props.style).color).toBe(mobileLightColors.textMuted);

@@ -2,6 +2,7 @@
   <section class="ai-session-activity-result">
     <header class="ai-session-activity-result-header">
       <span class="ai-session-activity-result-title">{{ shell ? t("sessions.timeline.commandShell") : title }}</span>
+      <span v-if="outputTruncated" class="ai-session-activity-result-truncated">{{ t("sessions.timeline.outputTruncated") }}</span>
       <span v-if="showExitCode" :class="{ 'ai-session-activity-result-exit': exitCode !== 0 }">{{ t("sessions.timeline.exitCode", { code: exitCode }) }}</span>
       <button v-if="content" type="button" class="ai-session-activity-result-copy" :aria-label="copyLabel" :title="copyLabel" @click="copyContent">
         <Check v-if="copied" :size="14" aria-hidden="true" />
@@ -31,7 +32,7 @@ import { useI18n } from "vue-i18n";
 import { showControlPlaneToast } from "../../apps/control-plane/useControlPlaneToasts";
 import { ScrollArea } from "../ui/scroll-area";
 
-const props = defineProps<{ title: string; shell?: boolean; input?: string; output?: string; exitCode?: number }>();
+const props = defineProps<{ title: string; shell?: boolean; input?: string; output?: string; outputTruncated?: boolean; exitCode?: number }>();
 const { t } = useI18n();
 const copied = ref(false);
 const showExitCode = computed(() => props.exitCode !== undefined && (!props.shell || props.exitCode !== 0));
@@ -64,6 +65,7 @@ async function copyContent() {
 .ai-session-activity-result { min-width: 0; overflow: hidden; border: 1px solid var(--line-subtle); border-radius: 8px; background: var(--surface); }
 .ai-session-activity-result-header { display: flex; min-height: 30px; align-items: center; gap: 6px; border-bottom: 1px solid var(--line-subtle); background: var(--surface-raised); color: var(--text-muted); font-size: 12px; padding: 0 6px 0 10px; }
 .ai-session-activity-result-title { min-width: 0; overflow-wrap: anywhere; }
+.ai-session-activity-result-truncated { color: color-mix(in srgb, var(--status-warning) 74%, var(--text)); overflow-wrap: anywhere; }
 .ai-session-activity-result-exit { color: var(--status-danger); }
 .ai-session-activity-result-copy { display: inline-flex; width: 24px; height: 24px; flex: 0 0 auto; align-items: center; justify-content: center; margin-left: auto; border: 0; border-radius: 4px; background: transparent; color: var(--text-muted); cursor: pointer; padding: 0; }
 .ai-session-activity-result-copy:hover, .ai-session-activity-result-copy:focus-visible { background: var(--surface-hover); color: var(--text); }
