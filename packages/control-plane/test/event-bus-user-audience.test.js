@@ -25,6 +25,30 @@ function subscribe(target, topics = ["operation.approvals"]) {
   target.emit("message", JSON.stringify({ v: 1, type: "subscribe", topics }));
 }
 
+test("app history is compact only by opt-in; v0.0.81 and internal listeners retain complete snapshots", () => {
+  const bus = new ControlPlaneEventBus();
+  const legacy = socket();
+  const current = socket();
+  bus.connect(legacy);
+  bus.connect(current);
+  subscribe(legacy, ["apps"]);
+  current.emit("message", JSON.stringify({ v: 1, type: "subscribe", topics: ["apps"], appManagementDeltas: true }));
+  const received = [];
+  bus.on((event) => received.push(event.payload));
+  const snapshot = { streamId: "stream", sequence: 2, recentJobs: [{ id: "job", logTail: "long log" }], activeJobs: [] };
+  const payload = { type: "app-management", streamId: "stream", sequence: 2, snapshot };
+  bus.publish("app.management", payload, { scope: { instanceId: "inst_1" } });
+  assert.deepEqual(legacy.frames.at(-1).payload, payload);
+  assert.deepEqual(received, [payload]);
+  const delta = current.frames.at(-1).payload;
+  assert.deepEqual(delta.current.recentJobIds, ["job"]);
+  assert.equal(delta.current.recentJobs, undefined);
+  assert.equal(delta.snapshot, undefined);
+  subscribe(current, ["apps"]);
+  bus.publish("app.management", payload, { scope: { instanceId: "inst_1" } });
+  assert.deepEqual(current.frames.at(-1).payload, payload);
+});
+
 test("operation events reach every authenticated administrator and exclude non-admins", () => {
   const bus = new ControlPlaneEventBus();
   const web = socket();

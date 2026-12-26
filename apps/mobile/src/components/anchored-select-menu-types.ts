@@ -8,6 +8,7 @@ export type AnchoredSelectOption<Value extends string = string> = {
   description?: string;
   systemImage?: SFSymbol;
   danger?: boolean;
+  disabled?: boolean;
 };
 
 export type AnchoredSelectMenuProps<Value extends string = string> = {

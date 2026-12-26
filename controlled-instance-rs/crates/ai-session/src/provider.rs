@@ -8268,7 +8268,7 @@ mod tests {
             )
             .await;
         let session = runtime.get("ses_0000000000001").expect("session");
-        assert_eq!(session.sub_agents[0]["status"], "errored");
+        assert!(session.sub_agents.is_empty());
 
         controller
             .apply_scoped_provider_event(
@@ -8286,7 +8286,11 @@ mod tests {
             )
             .await;
         let session = runtime.get("ses_0000000000001").expect("session");
-        assert_eq!(session.sub_agents[0]["status"], "errored");
+        assert!(session.sub_agents.is_empty());
+        controller
+            .record_sub_agent_lifecycle("codex", "sub-1", "running", None)
+            .await;
+        let session = runtime.get("ses_0000000000001").expect("session");
         assert_eq!(session.sub_agents[0]["activity"], "interacted");
 
         controller
@@ -8298,7 +8302,12 @@ mod tests {
             )
             .await;
         let session = runtime.get("ses_0000000000001").expect("session");
-        assert_eq!(session.sub_agents[0]["status"], "shutdown");
+        assert!(session.sub_agents.is_empty());
+        controller
+            .record_sub_agent_lifecycle("codex", "sub-1", "running", None)
+            .await;
+        let session = runtime.get("ses_0000000000001").expect("session");
+        assert_eq!(session.sub_agents[0]["status"], "running");
     }
 
     #[test]

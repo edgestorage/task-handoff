@@ -608,7 +608,7 @@
       ]
     },
     {
-      "source": "packages/protocol/src/{agent-invocation-tools,agent-run-instance,agent-runs,agent-subscription,ai-session-agent-tools,ai-session-hierarchy,ai-session-provider-capabilities,ai-sessions,app-profiles,app-sessions,browser-tunnel,client-request-id,config-sync,control-plane,events,instance-shell,internal/text-schemas,managed-git-credentials,model-protocol,repository,response-validation,runtime-files,session-trigger-agent-tools,stories,story-agent-authorization,story-agent-tools,story-automation-instance,story-context,story-id,triggers,websocket-bridge,workspace-git}.ts",
+      "source": "packages/protocol/src/{agent-invocation-tools,agent-run-instance,agent-runs,agent-subscription,ai-session-agent-tools,ai-session-hierarchy,ai-session-provider-capabilities,ai-sessions,app-profiles,app-sessions,browser-tunnel,client-request-id,config-sync,control-plane,events,instance-shell,internal/text-schemas,managed-git-credentials,model-protocol,node-notifications,notification-agent-tools,notification-center,repository,response-validation,runtime-files,session-trigger-agent-tools,stories,story-agent-authorization,story-agent-tools,story-automation-instance,story-context,story-id,triggers,websocket-bridge,workspace-git}.ts",
       "rust": [
         "controlled-instance-rs/crates/protocol/src/lib.rs",
         "controlled-instance-rs/crates/protocol/src/event.rs",
@@ -817,6 +817,20 @@
       "verification": "unit-and-contract-tested",
       "limitations": [
         "CLI control envelopes and binary framing are covered; the full Node/Rust process corpus remains pending."
+      ]
+    },
+    {
+      "source": "shared/managed-app-minimums.json",
+      "rust": [
+        "controlled-instance-rs/crates/app-runtime/src/registry_native_package.rs"
+      ],
+      "tests": [
+        "controlled-instance-rs/crates/app-runtime/src/registry_native_package.rs"
+      ],
+      "status": "implemented",
+      "verification": "unit-and-contract-tested",
+      "limitations": [
+        "Minimum version data is read directly by the Rust registry; platform recipe coverage remains with the native package registry tests."
       ]
     },
     {

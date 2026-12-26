@@ -1,4 +1,4 @@
-import { act, fireEvent, render } from '@testing-library/react-native';
+import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
 import { Alert, AppState } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { NotificationCenterPageSchema } from '@task-handoff/protocol/notification-center';
@@ -12,14 +12,14 @@ const mockNative = { configured: true, takeOpened: jest.fn(), tokenVersion: asyn
 const mockProfiles = { list: async () => [mockProfile], active: jest.fn(), setActive: jest.fn() };
 const mockReport = jest.fn(async (..._args: unknown[]): Promise<unknown> => undefined);
 const mockRouter = { push: jest.fn() };
-const mockApi = { aiSessions: { notifications: jest.fn(), detail: jest.fn() } };
+const mockApi = { aiSessions: { notifications: jest.fn(), detail: jest.fn(), readNotification: jest.fn() } };
 const mockTranslate = (key: string) => key;
 const mockOrigin = jest.fn();
 const mockSubscribe = jest.fn();
 const mockSubscriptions = jest.fn(async () => [mockItem]);
 let mockLifecycle: (state: string) => void;
 let mockDomain: { onEvent(event: object): void; start(signal: AbortSignal): Promise<void> };
-const mockRuntime = { notificationCapability: true, api: mockApi, profile: mockProfile, phase: 'connected', coordinator: {
+const mockRuntime = { notificationCapability: true, api: mockApi, controlPlaneId: 'home', profile: mockProfile, phase: 'connected', coordinator: {
   register: (domain: typeof mockDomain) => { mockDomain = domain; return jest.fn(); },
   subscribe: () => jest.fn(), snapshot: () => ({ phase: 'connected' }),
 } };
@@ -39,6 +39,7 @@ jest.mock('../src/notifications/devices', () => ({ nativePush: mockNative, origi
   reportDevice: mockReport, subscriptions: mockSubscriptions, subscribeDevice: mockSubscribe, watchSubscriptions: () => jest.fn() }));
 const { NotificationSurface } = jest.requireActual<typeof import('../src/notifications/NotificationSurface')>('../src/notifications/NotificationSurface');
 const { NotificationSettings } = jest.requireActual<typeof import('../src/notifications/NotificationSettings')>('../src/notifications/NotificationSettings');
+const sessionView = jest.requireActual<typeof import('../src/notifications/session-view')>('../src/notifications/session-view');
 const event = { type: 'ai-session.notification.changed', scope: { instanceId: 'inst', nodeId: 'node' },
   payload: { revision: 2, notificationId: 'notification' } };
 const record = { id: mockRoute.id, sessionId: mockRoute.sessionId, revision: 2, title: 'Title', message: 'Message',
@@ -46,6 +47,12 @@ const record = { id: mockRoute.id, sessionId: mockRoute.sessionId, revision: 2, 
 const page = NotificationCenterPageSchema.parse({ unavailable: [], shards: [
   { ...event.scope, revision: 2, readRevision: 0, hasMore: false, items: [record] },
 ] });
+function completionPage(sessionId = record.sessionId) {
+  return NotificationCenterPageSchema.parse({ unavailable: [], shards: [
+    { ...event.scope, revision: 2, readRevision: 0, hasMore: false,
+      items: [{ ...record, sessionId, sessionCompletion: true }] },
+  ] });
+}
 const metrics = { frame: { x: 0, y: 0, width: 390, height: 844 }, insets: { top: 47, right: 0, bottom: 34, left: 0 } };
 const surface = () => <SafeAreaProvider initialMetrics={metrics}><NotificationSurface /></SafeAreaProvider>;
 const emit = async (value: object = event) => act(async () => mockDomain.onEvent(value));
@@ -55,6 +62,7 @@ const originalState = AppState.currentState;
 beforeEach(() => {
   jest.clearAllMocks();
   AppState.currentState = 'active';
+  sessionView.setNotificationSessionView(undefined);
   mockRuntime.profile = mockProfile;
   mockNative.configured = true;
   mockProfiles.active.mockResolvedValue(mockProfile);
@@ -63,6 +71,7 @@ beforeEach(() => {
   mockNative.presented.mockResolvedValue(false);
   mockNative.claim.mockResolvedValue(true);
   mockApi.aiSessions.notifications.mockResolvedValue(page);
+  mockApi.aiSessions.readNotification.mockResolvedValue({ notificationId: record.id, readRevision: 2 });
   jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
   jest.spyOn(global, 'requestAnimationFrame').mockImplementation((callback) => frames.push(callback));
 });
@@ -174,4 +183,59 @@ test('cold launch with a denied session does not navigate or change profiles', a
   expect(mockProfiles.setActive).not.toHaveBeenCalled();
   expect(mockRouter.push).not.toHaveBeenCalled();
   expect(Alert.alert).toHaveBeenCalledWith('notifications.title', 'notifications.unavailable');
+});
+
+test('a completion for the currently viewed latest session is read and never presented', async () => {
+  sessionView.setNotificationSessionView({ controlPlaneId: 'home', instanceId: 'inst', sessionId: 'session', canRead: true });
+  mockApi.aiSessions.notifications.mockResolvedValueOnce(completionPage());
+  const screen = await render(surface());
+  await emit();
+  await waitFor(() => expect(mockApi.aiSessions.readNotification).toHaveBeenCalledWith({
+    instanceId: 'inst', notificationId: 'notification', revision: 2,
+  }));
+  expect(screen.queryByText('Title')).toBeNull();
+  expect(mockNative.claim).toHaveBeenCalledWith('sender:notification');
+  expect(mockReport.mock.calls.map((call) => call.slice(2))).toContainEqual(['presented', 'notification']);
+});
+
+test('a completion for the viewed session before the latest reply is hidden and read once latest becomes visible', async () => {
+  sessionView.setNotificationSessionView({ controlPlaneId: 'home', instanceId: 'inst', sessionId: 'session', canRead: false });
+  mockApi.aiSessions.notifications.mockResolvedValueOnce(completionPage());
+  const screen = await render(surface());
+  await emit();
+  await waitFor(() => expect(mockNative.claim).toHaveBeenCalledWith('sender:notification'));
+  expect(screen.queryByText('Title')).toBeNull();
+  expect(mockApi.aiSessions.readNotification).not.toHaveBeenCalled();
+  expect(mockReport.mock.calls.map((call) => call.slice(2))).toContainEqual(['presented', 'notification']);
+  await act(async () => {
+    sessionView.setNotificationSessionView({ controlPlaneId: 'home', instanceId: 'inst', sessionId: 'session', canRead: true });
+  });
+  await waitFor(() => expect(mockApi.aiSessions.readNotification).toHaveBeenCalledWith({
+    instanceId: 'inst', notificationId: 'notification', revision: 2,
+  }));
+});
+
+test('a completion for another session or without a viewed session still presents a banner', async () => {
+  sessionView.setNotificationSessionView({ controlPlaneId: 'home', instanceId: 'inst', sessionId: 'other', canRead: true });
+  mockApi.aiSessions.notifications.mockResolvedValueOnce(completionPage());
+  const screen = await render(surface());
+  await emit();
+  expect(await screen.findByText('Title')).toBeTruthy();
+  expect(mockApi.aiSessions.readNotification).not.toHaveBeenCalled();
+});
+
+test('entering the viewed session dismisses an existing completion banner and reads it', async () => {
+  mockApi.aiSessions.notifications.mockResolvedValueOnce(completionPage());
+  const screen = await render(surface());
+  await emit();
+  expect(await screen.findByText('Title')).toBeTruthy();
+  await act(async () => {
+    sessionView.setNotificationSessionView({ controlPlaneId: 'home', instanceId: 'inst', sessionId: 'session', canRead: true });
+  });
+  await waitFor(() => expect(screen.queryByText('Title')).toBeNull());
+  expect(mockApi.aiSessions.readNotification).toHaveBeenCalledWith({
+    instanceId: 'inst', notificationId: 'notification', revision: 2,
+  });
+  expect(mockNative.claim).toHaveBeenCalledWith('sender:notification');
+  expect(mockReport.mock.calls.map((call) => call.slice(2))).toContainEqual(['presented', 'notification']);
 });

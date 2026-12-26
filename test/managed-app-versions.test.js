@@ -144,3 +144,8 @@ test("TypeScript and Rust consume the shared managed thctl configuration", async
   assert.match(localRustBuild, /TASK_HANDOFF_THCTL_MANAGED_VERSION/);
   assert.doesNotMatch(localRustBuild, /TASK_HANDOFF_VERSION/);
 });
+test("local builds do not pin managed thctl to an unpublished runtime version", () => {
+  for (const script of ["update-test-control-plane.sh", "build-desktop-macos-test.sh"]) {
+    assert.doesNotMatch(fs.readFileSync(path.join(root, "scripts", script), "utf8"), /TASK_HANDOFF_THCTL_MANAGED_VERSION="\$VERSION"/);
+  }
+});

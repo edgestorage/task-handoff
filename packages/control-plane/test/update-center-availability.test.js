@@ -52,6 +52,15 @@ function fixture(t, requestInstanceAppUpdateCheck) {
   return center;
 }
 
+test("check all preserves the managed thctl update reminder without creating an update task", async (context) => {
+  const checks = [];
+  const center = fixture(context, async (_, id) => checks.push(id));
+  center.acceptAppSnapshot(owner, snapshot(1, [app("thctl", "2.0")]));
+  await center.checkAll(actor);
+  assert.deepEqual(checks, ["thctl"]);
+  assert.equal(center.summary(actor).available, 1);
+});
+
 test("pinning removes the reminder and excludes the app from check all until latest is restored", async (context) => {
   const checks = [];
   const center = fixture(context, async (_, id) => checks.push(id));

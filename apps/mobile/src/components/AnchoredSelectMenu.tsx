@@ -22,10 +22,11 @@ export function AnchoredSelectMenu<Value extends string>({ children, disabled, o
       result.push({
         item: {
           destructive: option.danger,
+          disabled: option.disabled,
           icon: menuIconForSfSymbol(option.systemImage),
           key: option.value,
           label: option.label,
-          onPress: () => onSelect(option.value),
+          onPress: () => { if (!option.disabled) onSelect(option.value); },
           selected: option.value === selectedValue,
           subtitle: option.description,
         },

@@ -7,6 +7,19 @@ import { createControlPlaneClient } from "@task-handoff/control-plane-client";
 import { ApiError } from "../src/api/client.ts";
 import { createWebControlPlaneTransport } from "../src/api/sharedClient.ts";
 
+test("a node trust read does not retry an unavailable connection", async () => {
+  let requests = 0;
+  const transport = createWebControlPlaneTransport(ky.create({
+    prefixUrl: "https://example.invalid/api",
+    fetch: async () => {
+      requests++;
+      return Response.json({ error: { code: "UNAVAILABLE", message: "Disconnected" } }, { status: 503 });
+    },
+  }));
+  await assert.rejects(createControlPlaneClient(transport).nodeAdmin.listControlPlaneTrust("node_a"), { status: 503 });
+  assert.equal(requests, 1);
+});
+
 async function withServer(handler, run) {
   const server = http.createServer(handler);
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));

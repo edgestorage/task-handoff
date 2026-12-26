@@ -64,7 +64,6 @@ const domainQueryKeys: Record<Exclude<ControlPlaneQueryDomain, "manual">, () => 
     controlPlaneQueryKeys.cloudNodeBinding,
     controlPlaneQueryKeys.cloudAccountNodes,
     controlPlaneQueryKeys.cloudNodeRelay,
-    controlPlaneQueryKeys.nodeControlPlaneTrust(),
   ],
   nodeFolders: () => [controlPlaneQueryKeys.nodeLocalFolders()],
   stories: () => [controlPlaneQueryKeys.stories()],

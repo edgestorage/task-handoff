@@ -6,7 +6,16 @@ import {
   controlPlaneDomainQueryKeys,
   invalidateControlPlaneDomains,
 } from "../src/api/queryInvalidation.ts";
-import { appManagementEventChangesInstanceInventory, controlPlaneEventDomains } from "../src/apps/control-plane/eventInvalidation.ts";
+import { appManagementEventChangesInstanceInventory, controlPlaneEventDomains, relayChangeQueryKeys } from "../src/apps/control-plane/eventInvalidation.ts";
+
+test("relay maintenance never invalidates unrelated trust or account nodes", () => {
+  for (const reason of ["claim-noted", "claim-forgotten", "channel-closed", "channel-error"]) {
+    assert.deepEqual(relayChangeQueryKeys({ reason, nodeId: "node_a" }), [controlPlaneQueryKeys.cloudNodeRelay]);
+  }
+  assert.deepEqual(relayChangeQueryKeys({ reason: "channel-attached", nodeId: "node_a" }), [
+    controlPlaneQueryKeys.cloudNodeRelay, controlPlaneQueryKeys.nodeControlPlaneTrust("node_a"),
+  ]);
+});
 
 const key = (value) => JSON.stringify(value);
 
@@ -45,9 +54,9 @@ const expectedDomains = {
   ],
   nodeTrust: [controlPlaneQueryKeys.nodeControlPlaneTrust()],
   cloudNodeRelay: [
+    controlPlaneQueryKeys.cloudNodeBinding,
     controlPlaneQueryKeys.cloudAccountNodes,
     controlPlaneQueryKeys.cloudNodeRelay,
-    controlPlaneQueryKeys.nodeControlPlaneTrust(),
   ],
   nodeFolders: [controlPlaneQueryKeys.nodeLocalFolders()],
   stories: [controlPlaneQueryKeys.stories()],

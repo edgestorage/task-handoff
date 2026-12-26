@@ -1,12 +1,15 @@
 import { reactive } from "vue";
+import type { AppManagementDelta } from "@task-handoff/protocol/control-plane";
 import type { AppManagementEvent, AppManagementJob, AppManagementSnapshot } from "../../../api/types";
+
+type LiveEvent = AppManagementEvent | AppManagementDelta;
 
 type InstanceAppManagementState = {
   snapshot?: AppManagementSnapshot;
   loading: boolean;
   error: string;
   recovery: number;
-  buffered: AppManagementEvent[];
+  buffered: LiveEvent[];
   retiredStreams: Set<string>;
 };
 
@@ -20,7 +23,7 @@ export function useInstanceAppManagement(options: {
     return states[instanceId] || (states[instanceId] = { loading: false, error: "", recovery: 0, buffered: [], retiredStreams: new Set() });
   }
 
-  async function recover(instanceId: string) {
+  async function recover(instanceId: string): Promise<void> {
     if (!instanceId) return;
     const current = state(instanceId);
     const recovery = ++current.recovery;
@@ -31,9 +34,10 @@ export function useInstanceAppManagement(options: {
       if (current.recovery !== recovery) return;
       if (current.snapshot?.streamId !== snapshot.streamId) retireStream(current, current.snapshot?.streamId);
       current.snapshot = snapshot;
-      const buffered = current.buffered.splice(0).sort((a, b) => a.sequence - b.sequence);
+      const buffered = current.buffered.splice(0);
       for (const event of buffered) {
-        if (!current.retiredStreams.has(event.streamId) && (event.streamId !== snapshot.streamId || event.sequence > snapshot.sequence)) applyAuthoritativeEvent(current, event);
+        if (current.retiredStreams.has(event.streamId)) continue;
+        if (!applyAuthoritativeEvent(current, event)) return recover(instanceId);
       }
     } catch (error) {
       if (current.recovery === recovery) {
@@ -45,7 +49,7 @@ export function useInstanceAppManagement(options: {
     }
   }
 
-  function applyEvent(instanceId: string, event: AppManagementEvent) {
+  function applyEvent(instanceId: string, event: LiveEvent) {
     if (!instanceId) return false;
     const current = state(instanceId);
     if (current.retiredStreams.has(event.streamId)) return true;
@@ -55,12 +59,10 @@ export function useInstanceAppManagement(options: {
       if (!current.loading) void recover(instanceId);
       return true;
     }
-    if (event.streamId !== current.snapshot.streamId && !event.snapshot) {
+    if (!applyAuthoritativeEvent(current, event)) {
       current.buffered.push(event);
       void recover(instanceId);
-      return true;
     }
-    applyAuthoritativeEvent(current, event);
     return true;
   }
 
@@ -77,16 +79,32 @@ export function useInstanceAppManagement(options: {
   return { applyEvent, applyJob, clear, recover, state };
 }
 
-function applyAuthoritativeEvent(state: InstanceAppManagementState, event: AppManagementEvent) {
-  if (state.snapshot && event.streamId !== state.snapshot.streamId) {
-    if (event.snapshot) {
-      retireStream(state, state.snapshot.streamId);
-      state.snapshot = event.snapshot;
+function applyAuthoritativeEvent(state: InstanceAppManagementState, event: LiveEvent): boolean {
+  const snapshot = state.snapshot;
+  if (!snapshot) return false;
+  const sameStream = event.streamId === snapshot.streamId;
+  if (sameStream && event.sequence <= snapshot.sequence) return true;
+  if ("snapshot" in event && event.snapshot) {
+    if (!sameStream) retireStream(state, snapshot.streamId);
+    state.snapshot = event.snapshot;
+  } else if (!sameStream || event.sequence !== snapshot.sequence + 1) {
+    return false;
+  } else if ("current" in event) {
+    const { recentJobIds, ...current } = event.current;
+    const known = new Map(snapshot.recentJobs.map((job) => [job.id, job]));
+    if (event.job) known.set(event.job.id, event.job);
+    const recentJobs: AppManagementJob[] = [];
+    for (const id of recentJobIds) {
+      const job = known.get(id);
+      if (!job) return false;
+      recentJobs.push(job);
     }
-  } else if (state.snapshot && event.sequence <= state.snapshot.sequence) return;
-  if (event.snapshot) state.snapshot = event.snapshot;
-  else if (event.job && state.snapshot) state.snapshot = snapshotWithJob(state.snapshot, event.job, event.sequence, event.observedAt);
+    state.snapshot = { ...current, recentJobs };
+  } else if (event.job) {
+    state.snapshot = snapshotWithJob(snapshot, event.job, event.sequence, event.observedAt);
+  }
   state.error = "";
+  return true;
 }
 
 function retireStream(state: InstanceAppManagementState, streamId?: string) {

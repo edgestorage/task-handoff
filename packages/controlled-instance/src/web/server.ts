@@ -1006,8 +1006,9 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
   const thctlInstanceConnections = new ThctlInstanceConnectionService({
     instanceId: process.env.TASK_HANDOFF_INSTANCE_ID || "standalone",
   });
-  const unsubscribeThctlConnectionEvents = thctlInstanceConnections.subscribe((event) => {
+  const unsubscribeThctlConnectionEvents = thctlInstanceConnections.subscribe((event, requested) => {
     events.publish(event.type, event);
+    if (requested) events.publish("instance.thctl.prepare", {});
   });
   const thctlInstanceEndpoint = () => {
     const address = app?.server?.address();

@@ -1,4 +1,16 @@
-import type { AiSessionTimelineActivity } from "@task-handoff/protocol/ai-sessions";
+import type { AiSessionSubAgent, AiSessionTimelineActivity } from "@task-handoff/protocol/ai-sessions";
+
+export function aiSessionSubAgentLabel(agent: Pick<AiSessionSubAgent, "path" | "threadId">): string {
+  const { threadId } = agent;
+  return agent.path || (threadId.length > 16 ? `${threadId.slice(0, 6)}…${threadId.slice(-6)}` : threadId);
+}
+
+export function aiSessionSubAgentSummary(agents: AiSessionSubAgent[], runningLabel: string, pendingLabel: string): string {
+  const running = agents.filter((agent) => agent.status === "running").length;
+  const pending = agents.length - running;
+  return [running && `${running} ${runningLabel.toLowerCase()}`, pending && `${pending} ${pendingLabel.toLowerCase()}`]
+    .filter(Boolean).join(" · ");
+}
 
 type ActivityLabelSource = Pick<AiSessionTimelineActivity, "activityKind" | "title">;
 type ActivityTitleKey =

@@ -169,6 +169,7 @@ pub(crate) fn apply_snapshot(session: &mut AiSession, snapshot: ProviderSessionS
         } else {
             sub_agents
         };
+        session.sub_agents.retain(crate::is_current_sub_agent);
     }
     let previous = session.turns.as_deref().unwrap_or_default();
     let active = session

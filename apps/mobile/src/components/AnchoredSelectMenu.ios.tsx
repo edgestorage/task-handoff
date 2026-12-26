@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Button, Divider, Host, HStack, Image, Popover, RNHostView, ScrollView, Spacer, Text, VStack } from '@expo/ui/swift-ui';
-import { buttonStyle, font, foregroundStyle, frame, lineLimit, padding } from '@expo/ui/swift-ui/modifiers';
+import { buttonStyle, disabled as disabledModifier, font, foregroundStyle, frame, lineLimit, padding } from '@expo/ui/swift-ui/modifiers';
 
 import {
   ANCHORED_SELECT_MENU_CONTENT_WIDTH,
@@ -18,7 +18,8 @@ export function AnchoredSelectMenu<Value extends string>(props: AnchoredSelectMe
   const open = props.disabled || props.options.length === 0 ? undefined : () => setPresented(true);
   const select = (value: Value) => {
     setPresented(false);
-    props.onSelect(value);
+    const option = props.options.find((candidate) => candidate.value === value);
+    if (!option?.disabled) props.onSelect(value);
   };
 
   return <Host colorScheme={dark ? 'dark' : 'light'} ignoreSafeArea="all" matchContents seedColor={colors.primary}>
@@ -34,7 +35,7 @@ export function AnchoredSelectMenu<Value extends string>(props: AnchoredSelectMe
                 {option.groupLabel && (index === 0 || props.options[index - 1]?.groupLabel !== option.groupLabel)
                   ? <Text modifiers={[font({ textStyle: 'subheadline', weight: 'semibold' }), foregroundStyle(colors.textMuted), frame({ width: ANCHORED_SELECT_MENU_CONTENT_WIDTH, alignment: 'leading' }), padding({ horizontal: ANCHORED_SELECT_MENU_HORIZONTAL_PADDING, vertical: 8 })]}>{option.groupLabel}</Text>
                   : null}
-                <Button modifiers={[buttonStyle('plain')]} onPress={() => select(option.value)} role={option.danger ? 'destructive' : 'default'}>
+                <Button modifiers={[buttonStyle('plain'), disabledModifier(Boolean(option.disabled))]} onPress={() => select(option.value)} role={option.danger ? 'destructive' : 'default'}>
                   <HStack alignment="center" spacing={10} modifiers={[frame({ width: ANCHORED_SELECT_MENU_CONTENT_WIDTH, alignment: 'leading' }), padding({ horizontal: ANCHORED_SELECT_MENU_HORIZONTAL_PADDING, vertical: 9 })]}>
                     {option.systemImage ? <Image color={option.danger ? colors.error : colors.textMuted} size={18} systemName={option.systemImage} /> : null}
                     <VStack alignment="leading" spacing={1}>

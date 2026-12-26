@@ -45,11 +45,14 @@ test("cloud node approval is displayed as the step after connecting", () => {
 test("cloud node onboarding derives query readiness before creating the query", () => {
   const dialog = read("src/apps/control-plane/settings/CloudNodeOnboardingDialog.vue");
   const readiness = dialog.indexOf("const cloudRelayUsable = computed");
-  const query = dialog.indexOf("const accountNodes = useCloudAccountNodesQuery");
+  const directory = dialog.indexOf("const directory = useCloudAccountNodesQuery");
+  const relay = dialog.indexOf("const relay = useCloudNodeRelayQuery");
   assert.ok(readiness >= 0, "cloudRelayUsable is declared");
-  assert.ok(query >= 0, "accountNodes query is declared");
-  assert.ok(readiness < query, "cloudRelayUsable must be initialized before the query reads it");
+  assert.ok(directory >= 0, "account nodes directory query is declared");
+  assert.ok(relay >= 0, "cloud node relay query is declared");
+  assert.ok(readiness < directory && readiness < relay, "cloudRelayUsable must be initialized before the queries read it");
   assert.doesNotMatch(dialog, /useCloudAccountNodesQuery\(\{[\s\S]*?refetchIntervalMs/);
+  assert.doesNotMatch(dialog, /useCloudNodeRelayQuery\(\{[\s\S]*?refetchIntervalMs/);
 });
 
 test("cloud node onboarding shows one generated command for the selected node state", () => {

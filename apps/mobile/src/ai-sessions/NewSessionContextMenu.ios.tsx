@@ -11,7 +11,9 @@ type NewSessionMenuColors = {
 
 export function newSessionMenuActions<Value extends string>(options: AnchoredSelectOption<Value>[], selectedValue: Value, colors: NewSessionMenuColors): MenuAction[] {
   const action = (option: AnchoredSelectOption<Value>): MenuAction => ({
-    attributes: option.danger ? { destructive: true } : undefined,
+    attributes: option.danger || option.disabled
+      ? { ...(option.danger ? { destructive: true } : {}), ...(option.disabled ? { disabled: true } : {}) }
+      : undefined,
     id: option.value,
     image: option.systemImage,
     imageColor: option.systemImage ? (option.danger ? colors.destructiveImage : colors.image) : undefined,
@@ -56,7 +58,11 @@ export function NewSessionContextMenu<Value extends string>(props: AnchoredSelec
 
   return <MenuView
     actions={actions}
-    onPressAction={(event) => props.onSelect(event.nativeEvent.event as Value)}
+    onPressAction={(event) => {
+      const value = event.nativeEvent.event as Value;
+      if (props.options.find((option) => option.value === value)?.disabled) return;
+      props.onSelect(value);
+    }}
     title={props.title}
   >
     {props.children()}

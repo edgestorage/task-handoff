@@ -1,6 +1,8 @@
+import { latestStorySessionForCreation, type ControlPlaneAiSessions } from '@task-handoff/control-plane-client';
 import type { AssistantStorySnapshot } from '@task-handoff/protocol/assistant-stories';
 import type { LocalAssistantStoryEntry } from '@task-handoff/protocol/local-assistant-story';
 import type { Story } from '@task-handoff/protocol/stories';
+import { storyTreeSessionForest } from './story-tree-model';
 
 export type MobileLocalAssistantPresentation =
   | { kind: 'none' }
@@ -42,10 +44,22 @@ export function localAssistantSessionDefaults(
   snapshot: AssistantStorySnapshot | undefined,
   instances: readonly Pick<{ id: string; nodeId: string }, 'id' | 'nodeId'>[],
   ownerNodeId: string,
+  sessions?: ControlPlaneAiSessions,
 ) {
   if (!snapshot) return undefined;
   const target = instances.find((instance) => instance.id === snapshot.assistant.targetInstanceId && instance.nodeId === ownerNodeId);
-  return target ? { instanceId: target.id, cwdFolderId: snapshot.assistant.cwdFolderId } : undefined;
+  if (!target) return undefined;
+  const latest = latestStorySessionForCreation(
+    storyTreeSessionForest(sessions),
+    snapshot.story.id,
+    instances.filter((instance) => instance.nodeId === ownerNodeId).map((instance) => instance.id),
+  );
+  const matchesBinding = latest?.instanceId === target.id && latest.cwdFolderId === snapshot.assistant.cwdFolderId;
+  return {
+    instanceId: target.id,
+    cwdFolderId: snapshot.assistant.cwdFolderId,
+    ...(matchesBinding ? { agent: latest.agent, cwd: latest.cwd } : {}),
+  };
 }
 
 export function localAssistantSessionMatchesBinding(

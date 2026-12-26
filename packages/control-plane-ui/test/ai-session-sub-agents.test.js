@@ -5,6 +5,7 @@ import { setImmediate } from "node:timers/promises";
 import { JSDOM } from "jsdom";
 import ts from "typescript";
 import { compileScript, parse } from "vue/compiler-sfc";
+import { AiSessionCurrentSubAgentsSchema } from "@task-handoff/protocol/ai-sessions";
 
 const component = fs.readFileSync(new URL("../src/components/ai-session/AiSessionSubAgents.vue", import.meta.url), "utf8");
 const panel = fs.readFileSync(new URL("../src/apps/control-plane/instance-detail/AiSessionPanel.vue", import.meta.url), "utf8");
@@ -31,7 +32,7 @@ test("sub-agent activity is independent from tool activity", () => {
   assert.match(component, /import type \{ AiSessionSubAgent \}/);
   assert.match(component, /:summary="summary"/);
   assert.match(component, /:key="agent\.threadId"/);
-  assert.match(component, /agent\.path \|\| agent\.threadId/);
+  assert.match(component, /aiSessionSubAgentLabel\(agent\)/);
   assert.doesNotMatch(component, /Thinking/);
   assert.doesNotMatch(component, /toolCallsSinceLastMessage|currentTool/);
 });
@@ -48,7 +49,7 @@ function compileComponent(path, modules) {
   return exports.default;
 }
 
-test("sub-agent expansion follows live status until changed, then persists per session", async (context) => {
+test("only live agents render, with disclosure persisted per session", async (context) => {
   const { window } = new JSDOM('<main id="app"></main>', { url: "http://localhost", pretendToBeVisual: true });
   for (const key of ["window", "document", "Element", "HTMLElement", "SVGElement", "Storage", "StorageEvent", "CustomEvent", "Event", "Node", "MutationObserver"]) {
     globalThis[key] = window[key];
@@ -62,6 +63,7 @@ test("sub-agent expansion follows live status until changed, then persists per s
   const vue = await import("vue");
   const modules = {
     vue,
+    "@task-handoff/control-plane-client": await import("@task-handoff/control-plane-client"),
     "@lucide/vue": await import("@lucide/vue"),
     "@vueuse/core": await import("@vueuse/core"),
     "reka-ui": await import("reka-ui"),
@@ -76,7 +78,10 @@ test("sub-agent expansion follows live status until changed, then persists per s
   const SubAgents = compileComponent("ai-session/AiSessionSubAgents.vue", modules);
   modules["../../i18n/presentation"] = { formatDateTime: (value) => value };
   const TriggerList = compileComponent("ai-session/AiSessionTriggerList.vue", modules);
-  const props = vue.reactive({ instanceId: "instance-a", sessionId: "session-a", subAgents: [{ threadId: "thread-a", status: "completed" }] });
+  const updatedAt = "2026-12-26T00:00:00.000Z";
+  const threadId = "01a2b139-baa2-7df1-a440-b75f3c92ac9f";
+  const closed = AiSessionCurrentSubAgentsSchema.parse([{ threadId, status: "shutdown", updatedAt }]);
+  const props = vue.reactive({ instanceId: "instance-a", sessionId: "session-a", subAgents: closed });
   const mount = () => {
     const app = vue.createApp({ render: () => [
       vue.h(SubAgents, { ...props }),
@@ -89,21 +94,30 @@ test("sub-agent expansion follows live status until changed, then persists per s
   const trigger = () => document.querySelector("#app button");
   const isExpanded = () => trigger().getAttribute("aria-expanded") === "true";
 
-  assert.equal(isExpanded(), false);
+  assert.equal(trigger(), null);
   assert.equal(window.localStorage.length, 0);
   const triggerList = document.querySelector('section[aria-label="triggers.session.listTitle"]');
   assert.ok(triggerList.querySelector("header"));
   assert.equal(triggerList.querySelector("button"), null);
   assert.match(triggerList.querySelector("li").textContent, /Daily check/);
-  props.subAgents[0].status = "running";
+  props.subAgents = AiSessionCurrentSubAgentsSchema.parse([
+    { threadId, status: "running", updatedAt },
+    { threadId: "old", status: "shutdown", updatedAt },
+    { threadId: "new", path: "/root/reviewer", status: "pending-init", updatedAt },
+  ]);
   await vue.nextTick();
   assert.equal(isExpanded(), true);
   await setImmediate();
-  const content = document.getElementById(trigger().getAttribute("aria-controls"));
-  assert.match(content?.querySelector("li")?.textContent ?? "", /thread-a/);
+  const content = document.querySelector('section[aria-label="sessions.subAgents.label"] ul');
+  assert.ok(content, trigger().closest("section").outerHTML);
+  assert.equal(content.querySelectorAll("li").length, 2);
+  assert.match(content.textContent, /01a2b1…92ac9f/);
+  assert.match(content.textContent, /\/root\/reviewer/);
+  assert.ok(!content.textContent.includes(threadId));
+  assert.match(trigger().textContent, /1 sessions.subagents.running · 1 sessions.subagents.pending/);
 
   trigger().click();
-  props.subAgents.push({ threadId: "thread-b", status: "errored" });
+  props.subAgents = props.subAgents.slice(0, 1);
   await vue.nextTick();
   assert.equal(isExpanded(), false);
   app.unmount();
@@ -117,14 +131,12 @@ test("sub-agent expansion follows live status until changed, then persists per s
   await vue.nextTick();
   assert.equal(isExpanded(), false);
 
-  trigger().click();
-  app.unmount();
-  props.subAgents = [{ threadId: "thread-a", status: "completed" }];
-  app = mount();
-  assert.equal(isExpanded(), true);
   props.instanceId = "instance-b";
   await vue.nextTick();
-  assert.equal(isExpanded(), false);
+  assert.equal(isExpanded(), true);
+  props.subAgents = closed;
+  await vue.nextTick();
+  assert.equal(trigger(), null);
 });
 
 test("sub-agent rows expose lifecycle, latest activity, message, and update time", () => {
@@ -133,7 +145,5 @@ test("sub-agent rows expose lifecycle, latest activity, message, and update time
   assert.match(component, /agent\.activity/);
   assert.match(component, /:datetime="agent\.updatedAt"/);
   assert.match(component, /data-state="running"/);
-  assert.match(component, /data-state="completed"/);
-  assert.match(component, /data-state="interrupted"/);
-  assert.match(component, /data-state="errored"/);
+  assert.doesNotMatch(component, /data-state="(completed|interrupted|errored|shutdown)"/);
 });

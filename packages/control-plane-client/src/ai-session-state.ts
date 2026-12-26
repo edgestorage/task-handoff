@@ -308,9 +308,7 @@ export function mergeAiSessionSummaryWithDetail<Summary extends AiSessionSummary
     error: detail.error,
     providerMeta: detail.providerMeta,
     queue: detailIsCurrent ? detail.queue : mergeLiveQueueWithCachedItems(summary.queue, detail.queue),
-    // The list projection never ships sub-agent rows either, so keep the
-    // cached ones rendered until the newer detail replaces them.
-    subAgents: detail.subAgents,
+    subAgents: !detailIsCurrent && summary.subAgentCount === 0 ? [] : detail.subAgents,
     turns,
   } as Summary;
 }

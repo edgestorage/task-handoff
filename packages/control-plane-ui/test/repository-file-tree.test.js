@@ -6,27 +6,36 @@ import ts from "typescript";
 import { compileScript, parse } from "vue/compiler-sfc";
 
 test("click and context menu select rows independently of opening files or entering folders", async (context) => {
-  const { window } = new JSDOM('<div id="app"></div>');
-  for (const key of ["window", "document", "Node", "Element", "HTMLElement", "SVGElement"]) globalThis[key] = window[key];
+  const { window } = new JSDOM('<div id="app"></div>', { pretendToBeVisual: true });
+  for (const key of ["window", "document", "Node", "Element", "HTMLElement", "SVGElement", "CustomEvent", "MutationObserver", "ShadowRoot", "DocumentFragment"]) globalThis[key] = window[key];
+  for (const key of ["getComputedStyle", "requestAnimationFrame", "cancelAnimationFrame"]) globalThis[key] = window[key].bind(window);
+  window.ResizeObserver = globalThis.ResizeObserver = class { observe() {} unobserve() {} disconnect() {} };
   const vue = await import("vue");
-  const url = new URL("../src/apps/control-plane/instance-detail/RepositoryFileTree.vue", import.meta.url);
-  const script = compileScript(parse(readFileSync(url, "utf8")).descriptor, { id: "file-tree", inlineTemplate: true });
-  const code = ts.transpileModule(script.content, { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText;
+  const reka = await import("reka-ui");
   const modules = {
-    vue, "vue-i18n": { useI18n: () => ({ t: key => key }) }, "@lucide/vue": await import("@lucide/vue"),
-    "./RepositoryEntryIcon.vue": () => vue.h("span", { class: "entry-icon" }),
-    "../../../i18n/presentation": {},
+    vue, "vue-i18n": { useI18n: () => ({ t: key => key, locale: vue.ref("en-US") }) }, "@lucide/vue": await import("@lucide/vue"),
+    "@vueuse/core": await import("@vueuse/core"),
+    "../../../components/ui/tooltip": { Tooltip: reka.TooltipRoot, TooltipProvider: reka.TooltipProvider, TooltipTrigger: reka.TooltipTrigger, TooltipContent: reka.TooltipContent },
+    "../../../i18n/presentation": { formatBytes: size => `${size} B` },
   };
-  const exports = {};
-  new Function("require", "exports", code)(name => modules[name], exports);
+  function compile(name) {
+    const url = new URL(`../src/apps/control-plane/instance-detail/${name}.vue`, import.meta.url);
+    const script = compileScript(parse(readFileSync(url, "utf8")).descriptor, { id: name, inlineTemplate: true });
+    const code = ts.transpileModule(script.content, { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText;
+    const exports = {};
+    new Function("require", "exports", code)(key => modules[key], exports);
+    return exports;
+  }
+  modules["./RepositoryEntryIcon.vue"] = compile("RepositoryEntryIcon");
+  const exports = compile("RepositoryFileTree");
   const nodes = vue.reactive([
     { id: "src", kind: "directory", expandable: true },
     { id: "docs", kind: "directory", selectable: true },
-    { id: "index.ts", kind: "file", selectable: true },
+    { id: "index.ts", kind: "file", selectable: true, size: 0 },
   ].map(node => ({ ...node, name: node.id, path: node.id, depth: 0 })));
   const events = [];
   const app = vue.createApp(exports.default, {
-    label: "Files", nodes, view: {},
+    label: "Files", nodes, view: { showSize: true },
     onHighlight: selected => nodes.forEach(node => { node.active = node.id === selected.id; }),
     onToggle: node => events.push(`toggle:${node.id}`), onSelect: node => events.push(`select:${node.id}`),
     onEnterDirectory: node => events.push(`enter:${node.id}`),
@@ -34,10 +43,12 @@ test("click and context menu select rows independently of opening files or enter
   app.mount("#app");
   context.after(() => { app.unmount(); window.close(); });
   const [folder, result, file] = document.querySelectorAll('[role="treeitem"]');
+  assert.equal(folder.querySelector(":scope > svg").getAttribute("width"), "16");
+  assert.equal(file.querySelector(".repository-file-tree-size").textContent, "0 B");
   for (const row of [folder, result]) {
     const title = row.querySelector(".repository-file-tree-label span");
     title.click();
-    row.querySelector(".entry-icon").click();
+    row.querySelector(":scope > svg").dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
     row.click();
     await vue.nextTick();
     assert.equal(row.getAttribute("aria-selected"), "true");
@@ -51,7 +62,7 @@ test("click and context menu select rows independently of opening files or enter
   }
   assert.deepEqual(events, []);
   for (const row of [folder, result]) {
-    for (const target of row.querySelectorAll(".repository-file-tree-label span, .entry-icon")) {
+    for (const target of row.querySelectorAll(".repository-file-tree-label span, :scope > svg")) {
       target.dispatchEvent(new window.MouseEvent("click", { bubbles: true, detail: 1 }));
       target.dispatchEvent(new window.MouseEvent("click", { bubbles: true, detail: 2 }));
       target.dispatchEvent(new window.MouseEvent("dblclick", { bubbles: true, detail: 2 }));
@@ -94,10 +105,26 @@ test("click and context menu select rows independently of opening files or enter
   picker.mount(container);
   context.after(() => picker.unmount());
   const tile = container.querySelector('[role="option"]');
+  const icon = tile.querySelector("svg");
+  assert.equal(icon.getAttribute("width"), "36");
+  assert.equal(Number(icon.getAttribute("stroke-width")) * 36 / 24, 1.5);
   assert.equal(container.querySelector('.repository-file-tree-disclosure'), null);
   tile.click();
   tile.dispatchEvent(new window.KeyboardEvent("keydown", { key: " ", bubbles: true }));
   tile.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
   tile.dispatchEvent(new window.MouseEvent("dblclick", { bubbles: true }));
   assert.deepEqual(pickerEvents, ["highlight:src", "highlight:src", "open:src", "enter:src"]);
+
+  const grid = vue.createApp(exports.default, {
+    label: "Files", nodes: [{ ...nodes[2], path: "/src/index.ts", description: "/src" }], view: { showSize: true }, grid: true,
+  });
+  const browser = document.body.appendChild(document.createElement("div"));
+  grid.mount(browser);
+  context.after(() => grid.unmount());
+  const entry = browser.querySelector('[role="option"]');
+  assert.equal(entry.textContent, "index.ts");
+  assert.equal(entry.hasAttribute("title"), false);
+  entry.focus();
+  await vue.nextTick();
+  assert.match(browser.querySelector('[role="tooltip"]').textContent, /\/src\/index\.ts.*0 B/);
 });

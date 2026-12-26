@@ -1,6 +1,10 @@
 <template>
   <Dialog :open="browser.dialogOpen" @update:open="!$event && !browser.submitting && emit('cancel')">
-    <DialogContent class="node-folder-picker max-w-none" :style="{ maxHeight: 'calc(100dvh - 24px)' }" @escape-key-down="editing && $event.preventDefault()">
+    <DialogContent
+      class="node-folder-picker w-[calc(100%-clamp(24px,8vw,96px))] max-w-[880px] rounded-lg"
+      :style="{ maxHeight: 'calc(100dvh - clamp(24px, 10dvh, 96px))' }"
+      @escape-key-down="editing && $event.preventDefault()"
+    >
       <DialogHeader>
         <DialogTitle>{{ t(chooseOnly ? 'repository.fileManager.chooseTitle' : 'settings.nodeDialogs.addLocalFolder', { name: browser.targetNode?.name }) }}</DialogTitle>
         <DialogDescription class="sr-only">{{ t('settings.nodeDialogs.selectDirectory') }}</DialogDescription>
@@ -118,7 +122,12 @@ watch(() => browser.dialogOpen, () => { editing.value = false; });
 </script>
 
 <style scoped>
-:global(.node-folder-picker) { width: min(960px, calc(100vw - 24px)); height: min(640px, calc(100dvh - 24px)); grid-template-rows: auto minmax(0, 1fr) auto; grid-template-columns: minmax(0, 1fr); overflow: hidden; container-type: inline-size; }
+:global(.node-folder-picker) {
+  height: 600px;
+  grid-template: auto minmax(0, 1fr) auto / minmax(0, 1fr);
+  overflow: hidden;
+  container-type: inline-size;
+}
 .folder-manager { min-height: 0; display: grid; grid-template: auto minmax(0, 1fr) / 168px minmax(0, 1fr); border: 1px solid var(--line-subtle); border-radius: 6px; overflow: hidden; }
 header { display: flex; min-width: 0; grid-column: 1 / -1; align-items: center; gap: 4px; padding: 4px 6px; border-bottom: 1px solid var(--line-subtle); }
 header > button, main :deep(.repository-file-search-toolbar > button) { width: 30px; height: 30px; flex: none; }

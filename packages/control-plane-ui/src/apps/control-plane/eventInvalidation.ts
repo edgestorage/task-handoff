@@ -1,4 +1,16 @@
 import type { ControlPlaneQueryDomain } from "../../api/queryInvalidation.ts";
+import { controlPlaneQueryKeys } from "../../api/queryKeys.ts";
+
+export function relayChangeQueryKeys(change: { reason: string; nodeId?: string }) {
+  const keys: (readonly unknown[])[] = [controlPlaneQueryKeys.cloudNodeRelay];
+  if (change.reason === "channel-attached" && change.nodeId) {
+    keys.push(controlPlaneQueryKeys.nodeControlPlaneTrust(change.nodeId));
+  }
+  if (change.reason === "onboarding-hint" || change.reason === "node-forgotten" || change.reason === "local-connection-preserved") {
+    keys.push(controlPlaneQueryKeys.cloudAccountNodes, controlPlaneQueryKeys.cloudNodeBinding);
+  }
+  return keys;
+}
 
 export type InvalidationEvent = {
   type?: string;

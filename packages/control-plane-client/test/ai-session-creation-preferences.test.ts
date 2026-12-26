@@ -4,6 +4,7 @@ import test from "node:test";
 import {
   mergeAiSessionCreationPreferences,
   sanitizeAiSessionCreationPreferences,
+  selectPreferredAiSessionCreationAgent,
 } from "../src/ai-session-creation-preferences.ts";
 
 test("sanitizes creation preferences independently and drops unknown fields", () => {
@@ -59,4 +60,12 @@ test("merges a creation preference patch without clearing the other field", () =
     modelSelection: { modelEntityId: "model-one", modelName: "gpt-5.6" },
     reasoningEffort: "low",
   });
+});
+
+test("selects the creation agent by requested, remembered, then first launchable order", () => {
+  const available = ["codex", "claude"];
+  assert.equal(selectPreferredAiSessionCreationAgent("claude", "codex", available), "claude");
+  assert.equal(selectPreferredAiSessionCreationAgent(" missing ", "codex", available), "codex");
+  assert.equal(selectPreferredAiSessionCreationAgent("", "missing", available), "codex");
+  assert.equal(selectPreferredAiSessionCreationAgent(undefined, undefined, []), "");
 });

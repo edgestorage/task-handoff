@@ -8,8 +8,8 @@ test("OpenCode model selection is available for registry, creation, and instance
   assert.match(read("src/apps/control-plane/settings/ModelSettingsSection.vue"), /value="opencode"/);
   assert.match(read("src/apps/control-plane/new-instance/RuntimeStep.vue"), /<ModelEntitySelection/);
   assert.match(read("src/apps/control-plane/new-instance/newInstanceTypes.ts"), /modelEntityIds: string\[\]/);
-  assert.match(read("src/apps/control-plane/instance-settings/InstanceSettingsDialog.vue"), /<ModelEntitySelection/);
-  assert.match(read("src/apps/control-plane/instance-settings/InstanceSettingsDialog.vue"), /value\.opencodeModelHash/);
+  assert.match(read("src/apps/control-plane/instance-settings/InstanceSettingsDialog.vue"), /<ModelEntitySelection v-model="modelEntityIds"/);
+  assert.match(read("src/apps/control-plane/instance-settings/instanceSettingsState.ts"), /selection\.opencodeModelHash/);
 });
 
 test("OpenCode presentation consumes provider capability and exposes no skip special case", () => {

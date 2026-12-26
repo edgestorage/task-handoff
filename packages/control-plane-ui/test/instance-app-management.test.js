@@ -69,6 +69,42 @@ test("app management recovery joins a snapshot to only newer buffered events", a
   assert.equal(store.state("instance_1").snapshot.activeJobs[0].id, "appjob_1");
 });
 
+test("management deltas retain the authoritative history order, eviction and application flags", async () => {
+  const previous = job({ id: "previous", state: "succeeded", logTail: "preserve" });
+  const store = useInstanceAppManagement({ load: async () => snapshot(1, { recentJobs: [previous, job({ id: "dropped" })] }), errorText: String });
+  await store.recover("instance_1");
+  const failed = job({ state: "failed", finishedAt: now });
+  const { recentJobs, ...current } = snapshot(2, { apps: [app({ canInstall: true })] });
+  store.applyEvent("instance_1", {
+    type: "app-management", streamId: current.streamId, sequence: 2, observedAt: now,
+    job: failed, current: { ...current, recentJobIds: [failed.id, previous.id] },
+  });
+  const result = store.state("instance_1").snapshot;
+  assert.deepEqual(result.recentJobs, [failed, previous]);
+  assert.equal(result.apps[0].canInstall, true);
+  assert.equal(result.sequence, 2);
+});
+
+test("a sequence gap or unknown history ID recovers via HTTP instead of publishing partial history", async () => {
+  for (const sequence of [2, 4]) {
+    let reads = 0;
+    const store = useInstanceAppManagement({
+      load: async () => ++reads === 1 ? snapshot(1) : snapshot(sequence, { recentJobs: [job({ id: "missing" })] }),
+      errorText: String,
+    });
+    await store.recover("instance_1");
+    const { recentJobs, ...current } = snapshot(sequence);
+    store.applyEvent("instance_1", {
+      type: "app-management", streamId: current.streamId, sequence, observedAt: now,
+      current: { ...current, recentJobIds: sequence === 2 ? ["missing"] : [] },
+    });
+    assert.equal(store.state("instance_1").snapshot.sequence, 1);
+    await new Promise(setImmediate);
+    assert.equal(reads, 2);
+    assert.equal(store.state("instance_1").snapshot.recentJobs[0].id, "missing");
+  }
+});
+
 test("accepted operation responses do not optimistically mark an app installed", async () => {
   const store = useInstanceAppManagement({ load: async () => snapshot(1), errorText: String });
   await store.recover("instance_1");

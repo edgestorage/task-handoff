@@ -489,17 +489,22 @@ test("AI session tool activity schemas require atomic realtime values", () => {
   }).success, false);
 });
 
-test("AI session sub-agent state defaults and updates atomically", () => {
+test("AI session sub-agent state normalizes v0.0.81 snapshots and events to live work", () => {
   const status = AiSessionStatusSchema.parse(session());
   assert.deepEqual(status.subAgents, []);
+  const closed = Array.from({ length: 32 }, (_, index) => ({ threadId: `child-${index}`, status: "shutdown", updatedAt: now }));
+  const terminal = [...closed, ...["completed", "interrupted", "errored", "not-found"].map((state) => ({
+    threadId: `thread-${state}`, status: state, updatedAt: now,
+  }))];
   const restored = AiSessionStatusSchema.parse({
     ...session(),
     subAgents: [
       { threadId: "thread-running", status: "running", updatedAt: now },
-      { threadId: "thread-completed", status: "completed", updatedAt: now },
+      ...terminal,
+      { threadId: "thread-pending", status: "pending-init", updatedAt: now },
     ],
   });
-  assert.deepEqual(restored.subAgents.map((agent) => agent.threadId), ["thread-running"]);
+  assert.deepEqual(restored.subAgents.map((agent) => agent.threadId), ["thread-running", "thread-pending"]);
   assert.equal(AiSessionSubAgentSchema.safeParse({
     threadId: "thread-child",
     path: "agent-a",
@@ -519,7 +524,7 @@ test("AI session sub-agent state defaults and updates atomically", () => {
     source: "realtime",
     sessionId: "session-a",
     kind: "sub-agent-activity",
-    subAgents: [{ threadId: "thread-child", status: "completed", updatedAt: now }],
+    subAgents: terminal,
   };
   const parsedEvent = AiSessionRealtimeInputSchema.safeParse(event);
   assert.equal(parsedEvent.success, true);

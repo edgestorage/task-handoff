@@ -366,6 +366,9 @@ impl ThctlInstanceConnectionService {
             },
         );
         self.bump_revision_locked(&mut state);
+        if let Some(events) = &self.events {
+            events.publish("instance.thctl.prepare", serde_json::json!({}));
+        }
         Ok(view)
     }
 
@@ -1034,6 +1037,10 @@ mod tests {
         assert_eq!(event.topic, "instances");
         assert_eq!(event.payload["type"], "thctl.instance-connections.changed");
         assert_eq!(event.payload["revision"], 1);
+        let prepare = receiver.try_recv().expect("prepare managed CLI");
+        assert_eq!(prepare.r#type, "instance.thctl.prepare");
+        service.request_connection("session_two").expect("join");
+        assert!(receiver.try_recv().is_err());
     }
 
     fn approve(

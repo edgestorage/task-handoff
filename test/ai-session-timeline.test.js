@@ -319,7 +319,6 @@ test("unknown Codex items remain visible as generic activity", () => {
     durationMs: undefined,
     summary: undefined,
     input: undefined,
-    output: undefined,
     paths: undefined,
   }]);
 });

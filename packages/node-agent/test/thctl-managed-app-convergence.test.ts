@@ -13,7 +13,6 @@ import { THCTL_INSTANCE_CLI_MANAGED_VERSION } from "@task-handoff/protocol/inter
 import { ThctlManagedAppConvergence } from "../src/instances/thctl-managed-app-convergence.ts";
 import { NodeAgentInstanceEventForwarder } from "../src/events.ts";
 
-const NOW = Date.parse("2026-11-26T10:00:00.000Z");
 const INSTANCE = {
   id: "instance_alpha",
   status: "running",
@@ -100,7 +99,6 @@ function fixture(responses: Array<(url: string, init?: RequestInit) => unknown>,
     ...(options.desiredVersion ? { desiredVersion: options.desiredVersion } : {}),
     resolveInstanceWeb: async () => `http://127.0.0.1:43123/`,
     fetchImpl,
-    now: () => NOW,
     logger: { info() {}, warn() {} },
   });
   return { calls, convergence };
@@ -111,12 +109,25 @@ test("an exact installed version converges without starting an install", async (
     () => snapshot({ app: { state: "installed", managementSource: "recipe", version: THCTL_INSTANCE_CLI_MANAGED_VERSION } }),
   ]);
 
-  assert.equal(await convergence.converge(INSTANCE), "converged");
+  assert.equal(await convergence.prepareForAccess(INSTANCE), "converged");
   assert.equal(calls.length, 1);
   assert.equal(calls[0]?.url, "http://127.0.0.1:43123/api/apps/management");
 
-  assert.equal(await convergence.converge(INSTANCE), "converged");
-  assert.equal(calls.length, 1, "a converged instance is not re-read on every heartbeat");
+  assert.equal(await convergence.appManagementChanged(INSTANCE), undefined);
+  assert.equal(calls.length, 1);
+});
+
+test("a later invitation rechecks a manually uninstalled CLI; app notifications alone never reinstall it", async () => {
+  const { calls, convergence } = fixture([
+    () => snapshot({ app: { state: "installed", version: THCTL_INSTANCE_CLI_MANAGED_VERSION } }),
+    () => snapshot(),
+    () => ({ job: { ...successfulJob("install"), state: "queued" } }),
+  ]);
+  assert.equal(await convergence.prepareForAccess(INSTANCE), "converged");
+  await convergence.appManagementChanged(INSTANCE, "uninstall");
+  assert.equal(calls.length, 1);
+  assert.equal(await convergence.prepareForAccess(INSTANCE), "installing");
+  assert.equal(new URL(calls[2]!.url).pathname, "/api/apps/thctl/install");
 });
 
 test("missing private Node and thctl are prepared and installed outside an execution request", async () => {
@@ -136,7 +147,7 @@ test("missing private Node and thctl are prepared and installed outside an execu
     }),
   ]);
 
-  assert.equal(await convergence.converge(INSTANCE), "converged");
+  assert.equal(await convergence.prepareForAccess(INSTANCE), "converged");
   assert.deepEqual(calls.map((call) => new URL(call.url).pathname), [
     "/api/apps/management",
     "/api/apps/install-environment/prepare",
@@ -193,12 +204,10 @@ test("private Node preparation is not interrupted by the short management timeou
     fetchImpl,
     requestTimeoutMs: 10,
     prepareTimeoutMs: 1_000,
-    now: () => NOW,
-    sleep: async () => undefined,
     logger: { info() {}, warn() {} },
   });
 
-  assert.equal(await convergence.converge(INSTANCE), "converged");
+  assert.equal(await convergence.prepareForAccess(INSTANCE), "converged");
   assert.deepEqual(calls, [
     "/api/apps/management",
     "/api/apps/install-environment/prepare",
@@ -229,7 +238,7 @@ test("an installed older version is updated to the exact managed version", async
     }),
   ]);
 
-  assert.equal(await convergence.converge(INSTANCE), "converged");
+  assert.equal(await convergence.prepareForAccess(INSTANCE), "converged");
   assert.equal(new URL(calls[1]!.url).pathname, "/api/apps/thctl/update");
 });
 
@@ -257,15 +266,14 @@ test("an existing 0.0.63 managed thctl converges to a newer injected release wit
     }),
   ], { desiredVersion: targetVersion });
 
-  assert.equal(await convergence.converge(INSTANCE), "converged");
+  assert.equal(await convergence.prepareForAccess(INSTANCE), "converged");
   assert.deepEqual(calls.map(({ url }) => new URL(url).pathname), [
     "/api/apps/management",
     "/api/apps/thctl/update",
     "/api/apps/management",
   ]);
-  assert.equal(await convergence.converge(INSTANCE), "converged");
-  assert.equal(await convergence.converge(INSTANCE), "converged");
-  assert.equal(calls.length, 3, "a converged instance must not be updated again on later heartbeats");
+  await convergence.appManagementChanged(INSTANCE);
+  assert.equal(calls.length, 3);
 });
 
 test("platform-unsupported thctl remains a visible unsupported result", async () => {
@@ -279,11 +287,11 @@ test("platform-unsupported thctl remains a visible unsupported result", async ()
     }),
   ]);
 
-  assert.equal(await convergence.converge(INSTANCE), "unsupported");
+  assert.equal(await convergence.prepareForAccess(INSTANCE), "unsupported");
   assert.equal(calls.length, 1);
 });
 
-test("a fixed operation failure is deferred instead of retried on every heartbeat", async () => {
+test("a failure stays idle until a new access request", async () => {
   const { calls, convergence } = fixture([
     () => snapshot({
       app: {
@@ -293,8 +301,8 @@ test("a fixed operation failure is deferred instead of retried on every heartbea
     }),
   ]);
 
-  assert.equal(await convergence.converge(INSTANCE), "failed");
-  assert.equal(await convergence.converge(INSTANCE), "deferred");
+  assert.equal(await convergence.prepareForAccess(INSTANCE), "failed");
+  await convergence.appManagementChanged(INSTANCE);
   assert.equal(calls.length, 1);
 });
 
@@ -309,7 +317,7 @@ test("completion may arrive before the install response and still verifies the i
     }),
   ]);
 
-  const started = convergence.converge(INSTANCE);
+  const started = convergence.prepareForAccess(INSTANCE);
   const completion = convergence.appManagementChanged(INSTANCE, job.id);
   assert.equal(await started, "installing");
   assert.equal(await completion, "converged");
@@ -325,12 +333,11 @@ test("a reconnect recovers a missed completion; unrelated events and routine rep
     () => snapshot({ recentJobs: [job] }),
   ]);
 
-  assert.equal(await convergence.converge(INSTANCE), "installing");
-  assert.equal(await convergence.converge(INSTANCE), "installing");
+  assert.equal(await convergence.prepareForAccess(INSTANCE), "installing");
   assert.equal(await convergence.appManagementChanged(INSTANCE, "other_job"), undefined);
   assert.equal(calls.length, 1);
   assert.equal(await convergence.appManagementChanged(INSTANCE), "failed");
-  assert.equal(await convergence.converge(INSTANCE), "deferred");
+  assert.equal(await convergence.appManagementChanged(INSTANCE), undefined);
   assert.deepEqual(calls.map(({ url }) => new URL(url).pathname), ["/api/apps/management", "/api/apps/management"]);
 });
 
@@ -344,11 +351,12 @@ test("the existing instance event connection delivers app completion without any
   ]);
   const input = Object.assign(new EventEmitter(), {
     readyState: WebSocket.OPEN,
-    send(frame: string) { assert.deepEqual(JSON.parse(frame).topics, ["agent.subscriptions", "apps", "browser", "triggers", "thctl.instance-connections.changed"]); },
+    send(frame: string) { assert.ok(JSON.parse(frame).topics.includes("instance.thctl.prepare")); },
     close() {},
   });
   const instance = { ...INSTANCE, target: { api: "http://127.0.0.1:43123" } } as ControlledInstance;
   const notifications: Array<ReturnType<typeof convergence.appManagementChanged>> = [];
+  const preparations: Array<ReturnType<typeof convergence.prepareForAccess>> = [];
   const forwarder = new NodeAgentInstanceEventForwarder({ listInstances: () => [instance] }, undefined, {
     createSocket: (url) => {
       assert.equal(new URL(url).pathname, "/api/events");
@@ -356,6 +364,7 @@ test("the existing instance event connection delivers app completion without any
     },
     appManagement: {
       accepts: () => true,
+      prepareThctl: (target) => preparations.push(convergence.prepareForAccess(target)),
       changed: (instanceId, changedJob) => {
         assert.equal(instanceId, INSTANCE.id);
         notifications.push(convergence.appManagementChanged(instance, changedJob?.id));
@@ -371,7 +380,11 @@ test("the existing instance event connection delivers app completion without any
     input.emit("open");
     emitAppManagement(1, { snapshot: snapshot() });
     assert.equal(await notifications[0], undefined);
-    assert.equal(await convergence.converge(instance), "installing");
+    assert.equal(calls.length, 0);
+    input.emit("message", JSON.stringify({
+      v: 1, id: "event_prepare", type: "instance.thctl.prepare", topic: "instances", createdAt: installed.observedAt, payload: {},
+    }));
+    assert.equal(await preparations[0], "installing");
     emitAppManagement(2, { job: { ...job, state: "running" } });
     assert.equal(notifications.length, 1);
     emitAppManagement(3, { job, snapshot: installed });
@@ -384,7 +397,7 @@ test("the existing instance event connection delivers app completion without any
   }
 });
 
-test("concurrent reports share one convergence pass", async () => {
+test("concurrent access requests share one preparation", async () => {
   let release!: () => void;
   const gate = new Promise<void>((resolve) => { release = resolve; });
   const { calls, convergence } = fixture([
@@ -396,8 +409,8 @@ test("concurrent reports share one convergence pass", async () => {
     return originalFetch(input, init);
   }) as typeof fetch;
 
-  const first = convergence.converge(INSTANCE);
-  const second = convergence.converge(INSTANCE);
+  const first = convergence.prepareForAccess(INSTANCE);
+  const second = convergence.prepareForAccess(INSTANCE);
   assert.equal(first, second);
   release();
   assert.equal(await first, "converged");

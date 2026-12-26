@@ -12,6 +12,8 @@ import {
   InstanceResourceMetricsEventType,
   InstanceResourceMetricsSchema,
   CloudNodeRelayChangedEventSchema,
+  AppManagementDeltaSchema,
+  type AppManagementDelta,
   NodeStateProjectionEventSchema,
   NodeJoinedEventSchema,
   type InstanceLifecycleSnapshot,
@@ -47,7 +49,7 @@ import { applyInstanceSessionTriggerChange, removeInstanceTriggerBinding, replac
 import { TriggerRevisionTracker, triggerEventRevision } from "./triggerEventRecovery.ts";
 import { sessionTriggerState } from "./sessionTriggerState.ts";
 import { sharedControlPlaneClient } from "../../api/sharedClient.ts";
-import { appManagementEventChangesInstanceInventory, controlPlaneEventDomains } from "./eventInvalidation.ts";
+import { appManagementEventChangesInstanceInventory, controlPlaneEventDomains, relayChangeQueryKeys } from "./eventInvalidation.ts";
 import { aiSessionMessageDeltaDemand, aiSessionTimelineDemand } from "./useAiSessionEventDemand.ts";
 import { isInstanceAppReady } from "./useInstanceStatus.ts";
 import {
@@ -99,7 +101,7 @@ export function useControlPlaneEvents(input: {
     recoverDescriptor: (descriptor: SessionStreamDescriptor) => Promise<void>;
   };
   appManagement?: {
-    applyEvent: (instanceId: string, event: AppManagementEvent) => boolean;
+    applyEvent: (instanceId: string, event: AppManagementEvent | AppManagementDelta) => boolean;
     recoverOpen: () => void | Promise<void>;
   };
   thctlConnections?: {
@@ -158,7 +160,6 @@ export function useControlPlaneEvents(input: {
   const authoritativeRecoveries = ([
     ["desktopTurn", ["desktopTurn", "desktopConnectionOptions"]],
     ["nodes", ["nodeState", "nodeEnrollment"]],
-    ["nodeTrust", ["nodeTrust"]],
     ["cloudNodeRelay", ["cloudNodeRelay"]],
     ["instances", ["instances"]],
     ["stories", ["stories"]],
@@ -234,6 +235,7 @@ export function useControlPlaneEvents(input: {
       sendSubscription(current);
       startKeepalive(current);
       for (const recovery of authoritativeRecoveries) void recovery.start();
+      queueDomainInvalidation("nodeTrust");
       void input.appManagement?.recoverOpen();
       void input.thMiniApps?.recoverOpen();
       void input.thMiniAppWidgets?.recoverOpen();
@@ -315,6 +317,7 @@ export function useControlPlaneEvents(input: {
       eventEnvelopeVersion: COMPACT_EVENT_ENVELOPE_VERSION,
       aiSessionHierarchy: { subagents: true, nextInputSuggestion: true, resourceMentions: true, browserTargetMentions: true, instanceMentions: true, sideChats: true, builtinProviders: [...AI_SESSION_BUILTIN_PROVIDERS] },
       topics: ["*"],
+      appManagementDeltas: true,
       ...(instanceId ? { instanceIds: [instanceId] } : {}),
       ...(input.resourceMetrics ? { metricInstanceIds: toValue(input.resourceMetricInstanceIds || []) } : {}),
       aiSessionTransient: {
@@ -466,13 +469,20 @@ export function useControlPlaneEvents(input: {
       if (!handled) void input.thMiniApps?.recoverOpen();
       return handled;
     }
-    if (event.type === "node.control-plane-trust.changed" || event.type === "node.cloud-relay.bound") {
+    if (event.type === "node.control-plane-trust.changed") {
+      const nodeId = event.scope?.nodeId ?? (event.payload as { nodeId?: unknown } | undefined)?.nodeId;
+      if (typeof nodeId !== "string" || !nodeId) return false;
+      queueInvalidation(controlPlaneQueryKeys.nodeControlPlaneTrust(nodeId));
+      return true;
+    }
+    if (event.type === "node.cloud-relay.bound") {
       queueDomainInvalidation("cloudNodeRelay");
       return true;
     }
     if (event.type === "cloud-node-relay.changed") {
-      if (!safeParseResponse(CloudNodeRelayChangedEventSchema, event.payload).success) return false;
-      queueDomainInvalidation("cloudNodeRelay");
+      const change = safeParseResponse(CloudNodeRelayChangedEventSchema, event.payload);
+      if (!change.success) return false;
+      for (const key of relayChangeQueryKeys(change.data)) queueInvalidation(key);
       return true;
     }
     if (event.type && LIFECYCLE_COMMAND_NOTIFICATIONS.has(event.type)) {
@@ -631,7 +641,9 @@ export function useControlPlaneEvents(input: {
       return input.appSessions.applyEvent({ type: event.type, payload: event.payload } as AppSessionDeltaResponse["events"][number]);
     }
     if (event.type === "app.management" && event.scope?.instanceId && event.payload && typeof event.payload === "object") {
-      const appManagementEvent = event.payload as AppManagementEvent;
+      const appManagementEvent = "current" in event.payload
+        ? AppManagementDeltaSchema.parse(event.payload)
+        : event.payload as AppManagementEvent;
       const handled = input.appManagement?.applyEvent(event.scope.instanceId, appManagementEvent) || false;
       // Installing or removing an app changes the instance's launchable-app
       // inventory. That projection is part of the instance board snapshot, not

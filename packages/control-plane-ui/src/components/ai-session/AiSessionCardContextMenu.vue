@@ -123,7 +123,7 @@
           :title="t(`sessions.colorTags.${color}`)"
           @select.prevent="toggleColor(color)"
         >
-          <template #indicator><Check class="session-color-check" :size="12" /></template>
+          <template #indicator><Check class="session-color-check" :size="12" :stroke-width="3" /></template>
           <AiSessionColorDot :color="color" />
         </ContextMenuCheckboxItem>
       </ContextMenuGroup>
@@ -361,7 +361,7 @@ async function assignToStory(storyId: string) {
 
 .session-color-choice[aria-disabled="true"] { opacity: 0.55; }
 .session-color-choice > :deep(span:first-child) { left: auto; z-index: 1; }
-.session-color-check { color: #17171a; }
+.session-color-check { color: var(--surface-inset); }
 
 :global(.ai-session-context-menu .ai-session-context-menu-item) {
   display: flex;

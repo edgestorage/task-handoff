@@ -75,7 +75,6 @@ async function prepareArtifact() {
   const versionEnv = {
     ...process.env,
     TASK_HANDOFF_VERSION: version,
-    TASK_HANDOFF_THCTL_MANAGED_VERSION: version,
   };
   if (resolveControlledInstanceImplementation() === "rust") {
     run("bash", ["scripts/build-rust-controlled-instance-linux.sh"], { env: versionEnv });

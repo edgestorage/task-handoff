@@ -1304,6 +1304,11 @@ export async function createNodeAgentApp(options: CreateNodeAgentAppOptions = {}
     lifecycleHeartbeatIntervalMs: options.instanceLifecycleHeartbeatIntervalMs,
     appManagement: {
       accepts: (instance) => supportsThctlInstanceConnections(instance.capabilities),
+      prepareThctl: (instance) => {
+        void thctlManagedAppConvergence.prepareForAccess(instance).catch((error) => {
+          app.log.warn({ error, instanceId: instance.id }, "managed thctl preparation after access request failed");
+        });
+      },
       changed: (instanceId, job) => {
         if (job && job.appId !== THCTL_APP_ID) return;
         const instance = state.listInstances().find((candidate) => candidate.id === instanceId);
@@ -2523,14 +2528,6 @@ export async function createNodeAgentApp(options: CreateNodeAgentAppOptions = {}
       // capabilities, so it is also the first moment the assigned catalog can be
       // projected for the process this node agent just started.
       void convergeAssignedModelEnvironment.converge(instance, report);
-      // App convergence follows the authoritative online report and never runs
-      // from an execution request. In-flight and cooldown state prevent
-      // heartbeat frequency from turning into repeated installs.
-      if (supportsThctlInstanceConnections(instance.capabilities)) {
-        void thctlManagedAppConvergence.converge(instance).catch((error) => {
-          app.log.warn({ error, instanceId: instance.id }, "managed thctl convergence after report failed");
-        });
-      }
       void storyIdleRetention.reconcile();
       void instanceIdleRetention.reconcile();
       if (report === "register") {

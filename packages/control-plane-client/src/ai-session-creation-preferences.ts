@@ -32,3 +32,19 @@ export function mergeAiSessionCreationPreferences(
 ): AiSessionCreationPreferences {
   return { ...current, ...patch };
 }
+
+/**
+ * Creation defaults shared by every client: an explicit Story/preset agent
+ * wins, then the remembered creation agent, then the first launchable agent.
+ */
+export function selectPreferredAiSessionCreationAgent(
+  requestedAgent: string | undefined,
+  rememberedAgent: string | undefined,
+  availableAgentIds: readonly string[],
+): string {
+  for (const agent of [requestedAgent, rememberedAgent]) {
+    const normalized = agent?.trim();
+    if (normalized && availableAgentIds.includes(normalized)) return normalized;
+  }
+  return availableAgentIds[0] || "";
+}

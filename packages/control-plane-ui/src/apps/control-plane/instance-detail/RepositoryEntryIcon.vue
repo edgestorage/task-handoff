@@ -1,5 +1,12 @@
 <template>
-  <component :is="icon" :size="16" :stroke-width="1.75" :class="tone" aria-hidden="true" />
+  <component
+    :is="icon"
+    :size="grid ? 36 : 16"
+    :stroke-width="grid ? 1.5 : 1.75"
+    :absolute-stroke-width="grid"
+    :class="tone"
+    aria-hidden="true"
+  />
 </template>
 
 <script lang="ts">
@@ -20,7 +27,7 @@ const fileIcons: [RegExp, LucideIcon, string][] = [
 import { computed } from "vue";
 import type { RepositoryFileTreeNode } from "./RepositoryFileTree.vue";
 
-const props = defineProps<{ node: RepositoryFileTreeNode }>();
+const props = defineProps<{ node: RepositoryFileTreeNode; grid?: boolean }>();
 const presentation = computed<[LucideIcon, string]>(() => {
   const { kind, name, expanded } = props.node;
   if (kind === "directory") return [expanded ? FolderOpen : /^(src|packages|apps)$/.test(name) ? FolderCode : Folder, "folder"];

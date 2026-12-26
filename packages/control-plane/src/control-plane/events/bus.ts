@@ -2,6 +2,7 @@ import { COMPACT_EVENT_ENVELOPE_VERSION, AiSessionMessageSubscriptionReadyEventT
 import { AiSessionEventTopic, AiSessionEventType, AiSessionMessageDeltaEventSchema, AiSessionPatchEventSchema, AiSessionRemovedEventSchema, AiSessionSnapshotEventSchema, AiSessionTimelineItemDeltaEventSchema, compactAiSessionMessageDeltaEvent, compactAiSessionTimelineItemDeltaEvent, projectAiSessionStreamEventForConsumer, type AiSessionConsumerProjectionContext, type AiSessionStreamEvent } from "@task-handoff/protocol/ai-sessions";
 import { AiSessionConsumerHierarchyCapabilitiesSchema, type AiSessionConsumerHierarchyCapabilities } from "@task-handoff/protocol/ai-session-provider-capabilities";
 import type { ControlPlanePermissionId } from "@task-handoff/protocol/control-plane-access";
+import type { AppManagementEvent, AppManagementDelta } from "@task-handoff/protocol/control-plane";
 import { OPERATION_APPROVAL_PERMISSION } from "@task-handoff/protocol/operation-approvals";
 import { NotificationChangedEvent, NotificationExpiredEvent, NotificationPolicyChangedEvent } from "@task-handoff/protocol/node-notifications";
 import { NotificationReadChangedEvent } from "@task-handoff/protocol/notification-center";
@@ -29,6 +30,7 @@ type EventSocket = {
   topics?: Set<string>;
   instanceIds?: Set<string>;
   metricInstanceIds?: Set<string>;
+  appManagementDeltas?: boolean;
   aiSessionTransient?: AiSessionTransientSubscription;
   subscriptionReceived?: boolean;
   authorization?: EventAuthorizationBinding;
@@ -120,6 +122,7 @@ export class ControlPlaneEventBus {
         socket.aiSessionTransient = authorizedTransientSubscription(socket, message.aiSessionTransient);
         socket.eventEnvelopeVersion = message.eventEnvelopeVersion ?? 1;
         socket.aiSessionHierarchy = message.aiSessionHierarchy;
+        socket.appManagementDeltas = message.appManagementDeltas;
         socket.subscriptionReceived = true;
         this.publishDemand();
       }
@@ -134,8 +137,8 @@ export class ControlPlaneEventBus {
       this.lastUnscopedNodeEvent = { type: event.type, topic: event.topic, createdAt: event.createdAt };
     }
     const topic = event.topic;
-    const encoded = JSON.stringify(event);
-    const encodedBytes = Buffer.byteLength(encoded, "utf8");
+    let legacyFrame: { encoded: string; bytes: number } | undefined;
+    let managementDelta: EventEnvelope | undefined;
     let compactFrame: { encoded: string; bytes: number } | undefined;
     for (const [listener, audience] of this.listeners) {
       if (options.audienceUserId && audience.audienceUserId !== options.audienceUserId) continue;
@@ -152,9 +155,11 @@ export class ControlPlaneEventBus {
         || client.authorization?.userId === options.audienceUserId
         || client.authorization?.ownerUserId === options.audienceUserId;
       if (client.readyState === client.OPEN && audienceMatches && authorizedEvent(client.authorization, event) && subscribed(client.topics, topic, type) && subscribedInstance(client.instanceIds, event.scope) && subscribedResourceMetrics(client, event) && subscribedAiSessionTransient(client, event)) {
-        const projected = projectAuthorityEvent(event, client.aiSessionHierarchy, options.aiSessionProjection);
+        const projected = client.appManagementDeltas && event.type === "app.management"
+          ? managementDelta ??= projectAppManagementEvent(event)
+          : projectAuthorityEvent(event, client.aiSessionHierarchy, options.aiSessionProjection);
         const frame = projected === event
-          ? client.eventEnvelopeVersion === COMPACT_EVENT_ENVELOPE_VERSION ? compactFrame ??= encodedCompactPublicEvent(event) : { encoded, bytes: encodedBytes }
+          ? client.eventEnvelopeVersion === COMPACT_EVENT_ENVELOPE_VERSION ? compactFrame ??= encodedCompactPublicEvent(event) : legacyFrame ??= encodedPublicEvent(event, 1)
           : encodedPublicEvent(projected, client.eventEnvelopeVersion);
         if ((client.bufferedAmount ?? 0) + frame.bytes > MAX_EVENT_CLIENT_BUFFERED_BYTES) {
           this.clients.delete(client);
@@ -531,18 +536,30 @@ function normalizedEventScope<T>(scope: EventScope | undefined, payload: T): Eve
   return nodeId || instanceId ? { ...(nodeId ? { nodeId } : {}), ...(instanceId ? { instanceId } : {}) } : scope;
 }
 
-function parseClientMessage(value: unknown): { type?: string; sentAt?: string; topics?: string[]; instanceIds?: string[]; metricInstanceIds?: string[]; aiSessionTransient?: AiSessionTransientSubscription; aiSessionHierarchy?: AiSessionConsumerHierarchyCapabilities; eventEnvelopeVersion?: 1 | typeof COMPACT_EVENT_ENVELOPE_VERSION } | undefined {
+export function projectAppManagementEvent(event: EventEnvelope): EventEnvelope {
+  if (event.type !== "app.management") return event;
+  const payload = event.payload as AppManagementEvent;
+  if (!Array.isArray(payload?.snapshot?.recentJobs)) return event;
+  const { snapshot, ...notice } = payload;
+  const { recentJobs, ...current } = snapshot;
+  if (recentJobs.some((job) => typeof job?.id !== "string")) return event;
+  const delta: AppManagementDelta = { ...notice, current: { ...current, recentJobIds: recentJobs.map((job) => job.id) } };
+  return { ...event, payload: delta };
+}
+
+function parseClientMessage(value: unknown): { type?: string; sentAt?: string; topics?: string[]; instanceIds?: string[]; metricInstanceIds?: string[]; appManagementDeltas?: boolean; aiSessionTransient?: AiSessionTransientSubscription; aiSessionHierarchy?: AiSessionConsumerHierarchyCapabilities; eventEnvelopeVersion?: 1 | typeof COMPACT_EVENT_ENVELOPE_VERSION } | undefined {
   try {
     const parsed = JSON.parse(String(value || "{}"));
     if (!parsed || typeof parsed !== "object") return undefined;
     const keepalive = EventKeepalivePingSchema.safeParse(parsed);
     if (keepalive.success) return keepalive.data;
-    const message = parsed as { type?: string; topics?: unknown; instanceIds?: unknown; metricInstanceIds?: unknown; aiSessionTransient?: unknown; aiSessionHierarchy?: unknown; eventEnvelopeVersion?: unknown };
+    const message = parsed as { type?: string; topics?: unknown; instanceIds?: unknown; metricInstanceIds?: unknown; appManagementDeltas?: unknown; aiSessionTransient?: unknown; aiSessionHierarchy?: unknown; eventEnvelopeVersion?: unknown };
     if (message.metricInstanceIds !== undefined && !Array.isArray(message.metricInstanceIds)) return undefined;
     const transient = message.aiSessionTransient === undefined ? undefined : AiSessionTransientSubscriptionSchema.safeParse(message.aiSessionTransient);
     if (transient && !transient.success) return undefined;
     return {
       type: message.type,
+      appManagementDeltas: message.appManagementDeltas === true,
       topics: Array.isArray(message.topics) ? message.topics.map(String).filter(Boolean) : undefined,
       instanceIds: Array.isArray(message.instanceIds) ? message.instanceIds.map(String).map((id) => id.trim()).filter(Boolean) : undefined,
       metricInstanceIds: Array.isArray(message.metricInstanceIds) ? message.metricInstanceIds.map(String).map((id) => id.trim()).filter(Boolean) : undefined,

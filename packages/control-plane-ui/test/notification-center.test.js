@@ -4,8 +4,7 @@ import { ref } from "vue";
 import { useNotificationCenter } from "../src/apps/control-plane/notifications/useNotificationCenter.ts";
 import { NotificationChangedEvent, NotificationExpiredEvent } from "@task-handoff/protocol/node-notifications";
 import { NotificationReadChangedEvent } from "@task-handoff/protocol/notification-center";
-import { COMPACT_EVENT_ENVELOPE_VERSION, normalizeEventEnvelope } from "@task-handoff/protocol/events";
-import { ControlPlaneEventBus } from "../../control-plane/src/control-plane/events/bus.ts";
+import { COMPACT_EVENT_ENVELOPE_VERSION, eventTopic, normalizeEventEnvelope, projectEventEnvelope } from "@task-handoff/protocol/events";
 
 const scope = { nodeId: "node", instanceId: "inst" };
 function page(revision, revisions, hasMore = false, readRevision = 0) {
@@ -289,30 +288,27 @@ test("mark all keeps failed sources unread and retries only those sources", asyn
   assert.equal(center.unread.value, 0);
 });
 
-test("workbench compact subscription delivers a notification and its personal read event", async () => {
+test("workbench compact notification frames deliver a notification and its personal read event", async () => {
   const requests = [];
   const center = useNotificationCenter({ notifications: async ({ after }) => {
     requests.push(after);
     return after === undefined ? page(2, [2, 1], false, 2) : page(3, [3], false, 2);
   } });
   await center.recover();
-  const events = new ControlPlaneEventBus();
   const frames = [];
-  let subscribe;
-  events.connect({ OPEN: 1, readyState: 1, on(name, handler) { if (name === "message") subscribe = handler; },
-    send(raw) {
-      const frame = JSON.parse(raw);
-      frames.push(frame);
-      center.applyEvent(normalizeEventEnvelope(frame));
-    },
-  }, { authorization: { userId: "reader", permissionIds: ["ai-sessions:read"], authorizationRevision: 1 } });
-  subscribe(JSON.stringify({ v: 1, type: "subscribe", topics: ["*"], eventEnvelopeVersion: COMPACT_EVENT_ENVELOPE_VERSION }));
   const origin = { ...scope, agent: "private" };
-  events.publish(NotificationChangedEvent, hint(3).payload, { scope: origin });
+  const deliver = (type, payload) => {
+    const frame = projectEventEnvelope({
+      v: 1, id: `event-${type}`, seq: 0, type, topic: eventTopic(type), createdAt: new Date().toISOString(), payload, scope: origin,
+    }, COMPACT_EVENT_ENVELOPE_VERSION, { publicScope: true });
+    frames.push(frame);
+    center.applyEvent(normalizeEventEnvelope(frame));
+  };
+  deliver(NotificationChangedEvent, hint(3).payload);
   await flush();
   assert.deepEqual(requests, [undefined, 2]);
   assert.deepEqual(center.banners.value.map((item) => item.id), ["ntf3"]);
-  events.publish(NotificationReadChangedEvent, { notificationId: "ntf3", readRevision: 3 }, { scope: origin, principalUserId: "reader" });
+  deliver(NotificationReadChangedEvent, { notificationId: "ntf3", readRevision: 3 });
   await flush();
   assert.deepEqual(frames.map((frame) => [frame.v, frame.scope]), Array(2).fill([COMPACT_EVENT_ENVELOPE_VERSION, scope]));
   assert.equal(center.unread.value, 0);

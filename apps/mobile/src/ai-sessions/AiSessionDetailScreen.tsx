@@ -44,6 +44,7 @@ import { useSessionPreviewPresentation } from '../remote-desktop/session-preview
 import { rememberSessionRemoteDesktopLink, removeSessionRemoteDesktopLink, useSessionRemoteDesktopLink } from '../remote-desktop/session-links';
 import { useSessionRemoteDesktopStatus } from '../remote-desktop/use-session-remote-desktop-status';
 import { floatingSessionMenuActions, nativeSessionMenuItems, type SessionMenuAction, type SessionMenuGroup, type SessionMenuItem } from './session-menu-model';
+import { useNotificationSessionView } from '../notifications/session-view';
 
 export function AiSessionDetailScreen({
   instanceId,
@@ -183,6 +184,7 @@ export function AiSessionDetailScreen({
     setLatestVisibility({ sessionId, visible });
   }, [sessionId, setLatestVisibility]);
   const latestVisible = latestVisibility.sessionId === sessionId && latestVisibility.visible;
+  useNotificationSessionView({ controlPlaneId, instanceId, sessionId, focused: screenFocused, latestVisible });
   const readKey = `${controlPlaneId || ''}:${instanceId}:${sessionId}`;
   useEffect(() => {
     if (!screenFocused || !client || !controlPlaneId || !session?.unread || !latestVisible) return;

@@ -82,7 +82,7 @@ test("authoritative query recovery cancels a pending retry when its socket gener
 
 test("event connection recovers Node, Instance, and Story snapshots for each socket generation", () => {
   assert.match(source, /\["nodes", \["nodeState", "nodeEnrollment"\]\]/);
-  assert.match(source, /\["nodeTrust", \["nodeTrust"\]\]/);
+  assert.match(source, /queueDomainInvalidation\("nodeTrust"\)/);
   assert.match(source, /\["cloudNodeRelay", \["cloudNodeRelay"\]\]/);
   assert.match(source, /\["instances", \["instances"\]\]/);
   assert.match(source, /\["stories", \["stories"\]\]/);
@@ -93,14 +93,14 @@ test("event connection recovers Node, Instance, and Story snapshots for each soc
 
 test("node control-plane trust is event-driven without an interval poll", () => {
   const options = queries.match(/export function nodeControlPlaneTrustQueryOptions[\s\S]*?\n\}/)?.[0] || "";
-  assert.match(source, /event\.type === "node\.control-plane-trust\.changed"[\s\S]*queueDomainInvalidation\("cloudNodeRelay"\)/);
+  assert.match(source, /event\.type === "node\.control-plane-trust\.changed"[\s\S]*nodeControlPlaneTrust\(nodeId\)/);
   assert.doesNotMatch(options, /refetchInterval/);
 });
 
 test("cloud account node state is event-driven and never interval-polled", () => {
   const accountNodes = queries.match(/export function useCloudAccountNodesQuery[\s\S]*?\n\}/)?.[0] || "";
   const relay = queries.match(/export function useCloudNodeRelayQuery[\s\S]*?\n\}/)?.[0] || "";
-  assert.match(source, /event\.type === "cloud-node-relay\.changed"[\s\S]*CloudNodeRelayChangedEventSchema[\s\S]*queueDomainInvalidation\("cloudNodeRelay"\)/);
+  assert.match(source, /event\.type === "cloud-node-relay\.changed"[\s\S]*CloudNodeRelayChangedEventSchema[\s\S]*relayChangeQueryKeys\(change.data\)/);
   assert.match(source, /queueDomainInvalidation\("cloudNodeRelay"\)/);
   assert.doesNotMatch(accountNodes, /refetchInterval/);
   assert.doesNotMatch(relay, /refetchInterval/);

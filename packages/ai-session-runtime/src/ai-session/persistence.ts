@@ -177,15 +177,13 @@ export function normalizeAiSessionSubAgents(value: unknown): AiSessionStatus["su
     };
     const parsed = AiSessionSubAgentSchema.safeParse(candidate);
     if (!parsed.success) continue;
-    // Compatibility for v0.0.29: completed agents may still appear in persisted
-    // snapshots and wire events, but the current activity model only owns unfinished work.
-    if (!isCurrentAiSessionSubAgent(parsed.data)) continue;
     const previous = byThreadId.get(parsed.data.threadId);
     if (!previous || Date.parse(parsed.data.updatedAt) >= Date.parse(previous.updatedAt)) {
       byThreadId.set(parsed.data.threadId, parsed.data);
     }
   }
   return [...byThreadId.values()]
+    .filter(isCurrentAiSessionSubAgent)
     .sort((left, right) => Date.parse(right.updatedAt) - Date.parse(left.updatedAt) || left.threadId.localeCompare(right.threadId))
     .slice(0, 50);
 }

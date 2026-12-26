@@ -171,8 +171,8 @@ export function StoryDetail({ activeSessionTriggerKeys, storyId, nodeId, embedde
     });
   }, [assistantBinding, assistantLookupPending, assistantSnapshot, sessions, storyInstanceIds]);
   const decisionSplits = useMemo(() => splitStoryDecisions(decisions), [decisions]);
-  const newSessionDefaults = useMemo<{ instanceId?: string; sessionId?: string; cwd?: string; cwdFolderId?: string }>(() => {
-    if (assistantBinding) return localAssistantSessionDefaults(assistantSnapshot, directory.instances, storyNodeId) || {};
+  const newSessionDefaults = useMemo<{ instanceId?: string; sessionId?: string; cwd?: string; cwdFolderId?: string; agent?: string }>(() => {
+    if (assistantBinding) return localAssistantSessionDefaults(assistantSnapshot, directory.instances, storyNodeId, sessions) || {};
     if (assistantLookupPending) return {};
     return storyAiSessionCreationDefaults(directory.instances, sessions, storyId || '', storyNodeId);
   }, [assistantBinding, assistantLookupPending, assistantSnapshot, directory.instances, sessions, storyId, storyNodeId]);
@@ -273,6 +273,7 @@ export function StoryDetail({ activeSessionTriggerKeys, storyId, nodeId, embedde
         storyId: story.id,
         ...(newSessionDefaults.cwd ? { cwd: newSessionDefaults.cwd } : {}),
         ...(newSessionDefaults.cwdFolderId ? { cwdFolderId: newSessionDefaults.cwdFolderId } : {}),
+        ...(newSessionDefaults.agent ? { agent: newSessionDefaults.agent } : {}),
         ...(newSessionDefaults.sessionId ? { worktreeSessionId: newSessionDefaults.sessionId } : {}),
       },
     });

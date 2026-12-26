@@ -1381,6 +1381,15 @@ export const AppManagementEventSchema = z.object({
 }).refine((value) => value.job !== undefined || value.snapshot !== undefined, {
   message: "An app management event requires a job or snapshot.",
 });
+export const AppManagementDeltaSchema = z.object({
+  type: z.literal("app-management"),
+  streamId: IdSchema,
+  sequence: z.number().int().nonnegative(),
+  observedAt: TimestampSchema,
+  job: AppManagementJobSchema.optional(),
+  current: AppManagementSnapshotSchema.omit({ recentJobs: true }).extend({ recentJobIds: z.array(IdSchema) }),
+}).refine((value) => value.streamId === value.current.streamId && value.sequence === value.current.sequence);
+export type AppManagementDelta = z.infer<typeof AppManagementDeltaSchema>;
 
 export const BuildInfoSchema = z
   .object({

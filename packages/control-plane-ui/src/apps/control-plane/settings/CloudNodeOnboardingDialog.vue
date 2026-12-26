@@ -208,6 +208,7 @@ import {
   createCloudNodeBindingToken,
   reapplyCloudAccountNodeClaim,
   useCloudAccountNodesQuery,
+  useCloudNodeRelayQuery,
   useCloudAccountQuery,
   useCloudConnectivityQuery,
 } from "../../../api/queries";
@@ -297,9 +298,24 @@ const connectivity = useCloudConnectivityQuery();
 const cloudRelaySignedIn = computed(() => Boolean(account.data.value?.signedIn));
 const cloudRelayBound = computed(() => connectivity.data.value?.status === "active");
 const cloudRelayUsable = computed(() => cloudRelaySignedIn.value && cloudRelayBound.value);
-const accountNodes = useCloudAccountNodesQuery({
-  enabled: () => cloudRelayUsable.value && (props.open || onboarding.active.value),
-});
+const directoryEnabled = () => cloudRelayUsable.value && (props.open || onboarding.active.value);
+const directory = useCloudAccountNodesQuery({ enabled: directoryEnabled });
+const relay = useCloudNodeRelayQuery({ enabled: directoryEnabled });
+const accountNodes = {
+  data: computed(() => {
+    const account = directory.data.value;
+    const nodeRelay = relay.data.value;
+    return account && nodeRelay ? { ...account, nodeRelay } : undefined;
+  }),
+  error: computed(() => directory.error.value || relay.error.value),
+  isLoading: computed(() => directory.isLoading.value || relay.isLoading.value),
+  isError: computed(() => directory.isError.value || relay.isError.value),
+  isFetching: computed(() => directory.isFetching.value || relay.isFetching.value),
+  async refetch() {
+    const [account, current] = await Promise.all([directory.refetch(), relay.refetch()]);
+    return { data: accountNodes.data.value, error: account.error || current.error };
+  },
+};
 const retryHandle = computed(() => retryableCloudInstallHandle(accountNodes.data.value));
 let clock: ReturnType<typeof setInterval> | undefined;
 

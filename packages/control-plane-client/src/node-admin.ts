@@ -93,7 +93,7 @@ const PublicNodeSchema = NodeSchema.transform((node) => {
 });
 
 export function createControlPlaneNodeAdminApi(transport: ControlPlaneClientTransport) {
-  const requestData = async <T>(path: string, schema: z.ZodType<T>, init?: RequestInit) => (
+  const requestData = async <T>(path: string, schema: z.ZodType<T>, init?: Parameters<ControlPlaneClientTransport["request"]>[2]) => (
     (await transport.request(path, DataSchema(schema), init)).data
   );
   const nodePath = (nodeId: string) => `/api/nodes/${encodeURIComponent(nodeId)}`;
@@ -208,7 +208,7 @@ export function createControlPlaneNodeAdminApi(transport: ControlPlaneClientTran
       return requestData(`${nodePath(nodeId)}/control-plane-pairings`, z.array(NodeAgentControlPlanePairingSchema), { signal });
     },
     listControlPlaneTrust(nodeId: string, signal?: AbortSignal) {
-      return requestData(`${nodePath(nodeId)}/control-plane-trust-requests`, NodeAgentControlPlaneTrustSnapshotSchema, { signal });
+      return requestData(`${nodePath(nodeId)}/control-plane-trust-requests`, NodeAgentControlPlaneTrustSnapshotSchema, { signal, retry: 0 });
     },
     decideControlPlaneTrust(nodeId: string, requestId: string, input: unknown) {
       const decision = NodeAgentControlPlaneTrustDecisionSchema.parse(input);

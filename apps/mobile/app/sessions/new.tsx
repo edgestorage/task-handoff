@@ -6,7 +6,7 @@ import { View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AI_SESSION_DEFAULT_REASONING_EFFORT, aiSessionMessageForMentionSpans, type AiSessionMentionSpan, type AiSessionModelSelection, type AiSessionPermissionMode, type AiSessionReasoningEffort } from '@task-handoff/protocol/ai-sessions';
 import { supportsAiSessionComposerMentionKind, normalizeAiSessionReasoningEffortCapabilities } from '@task-handoff/protocol/ai-session-provider-capabilities';
-import { aiSessionMessageText, selectableLocalFolders, type AiSessionCatalogModelEntity, type ControlPlaneClient } from '@task-handoff/control-plane-client';
+import { aiSessionMessageText, selectableLocalFolders, selectPreferredAiSessionCreationAgent, type AiSessionCatalogModelEntity, type ControlPlaneClient } from '@task-handoff/control-plane-client';
 import { directoryAiSessionComposerMentionCapabilities, directoryAiSessionProviderCapability, supportsDirectoryAiSessionAttachmentOnlyMessages, supportsDirectoryAiSessionCreationMentions, supportsDirectoryAiSessionMessageMentions } from '@task-handoff/protocol/control-plane-directory';
 
 import { NewSessionForm } from '../../src/ai-sessions/NewSessionForm';
@@ -14,7 +14,7 @@ import { NewWorktreeDialog } from '../../src/ai-sessions/NewWorktreeDialog';
 import { newSessionUsesAssistantPortrait } from '../../src/ai-sessions/assistant-story-hero';
 import { aiSessionFolderOptions, defaultAiSessionFolderId, initialAiSessionFolderId, initialInstanceId, instanceCreateGuidance, storyAiSessionCreationInstances, type AiSessionFolderOption } from '../../src/ai-sessions/new-session-types';
 import { createMobileAiSession, lifecycleGuidance } from '../../src/ai-sessions/session-lifecycle';
-import { aiSessionCreationPreferencesFor, getAiSessionCreationPreferences, rememberAiSessionCreationPreferences, subscribeAiSessionCreationPreferences } from '../../src/ai-sessions/creation-preferences';
+import { aiSessionCreationAgentFor, aiSessionCreationPreferencesFor, getAiSessionCreationPreferences, rememberAiSessionCreationAgent, rememberAiSessionCreationPreferences, subscribeAiSessionCreationPreferences } from '../../src/ai-sessions/creation-preferences';
 import { resolveAiSessionCreationModelSelection } from '../../src/ai-sessions/model-selection';
 import { useSessionModelGroups } from '../../src/ai-sessions/use-session-model-groups';
 import { useStorySessionFolders } from '../../src/ai-sessions/use-story-session-folders';
@@ -51,7 +51,7 @@ export default function NewAiSessionRoute() {
   const insets = useSafeAreaInsets();
   const { locale, t } = useI18n();
   const toast = useMobileToast();
-  const { cwd: requestedCwd, cwdFolderId: requestedCwdFolderId, instanceId: requestedInstanceId, storyId: requestedStoryId, message: requestedMessage, worktreeSessionId: requestedWorktreeSessionId } = useLocalSearchParams<{ cwd?: string; cwdFolderId?: string; instanceId?: string; storyId?: string; message?: string; worktreeSessionId?: string }>();
+  const { agent: requestedAgent, cwd: requestedCwd, cwdFolderId: requestedCwdFolderId, instanceId: requestedInstanceId, storyId: requestedStoryId, message: requestedMessage, worktreeSessionId: requestedWorktreeSessionId } = useLocalSearchParams<{ agent?: string; cwd?: string; cwdFolderId?: string; instanceId?: string; storyId?: string; message?: string; worktreeSessionId?: string }>();
   const { controlPlaneId, state } = useActiveDirectories();
   const { state: storyListState } = useActiveStories();
   const assistantPortraitFollow = useAssistantPortraitFollow();
@@ -88,6 +88,9 @@ export default function NewAiSessionRoute() {
     }
   }, []);
 
+  const requestedStory = requestedStoryId
+    ? storyListState.stories.find((story) => story.id === requestedStoryId)
+    : undefined;
   const assistantSnapshot = requestedStoryId
     && storyListState.localAssistant?.status === 'available'
     && storyListState.localAssistant.snapshot.story.id === requestedStoryId
@@ -96,7 +99,7 @@ export default function NewAiSessionRoute() {
   const assistantFolderId = assistantSnapshot?.assistant.cwdFolderId;
   const creationInstances = storyAiSessionCreationInstances(state.instances, assistantSnapshot
     ? { ownerNodeId: assistantSnapshot.story.ownerNodeId, assistantTargetInstanceId: assistantSnapshot.assistant.targetInstanceId }
-    : undefined);
+    : requestedStory ? { ownerNodeId: requestedStory.ownerNodeId } : undefined);
   const workspaceLocked = Boolean(assistantSnapshot);
   const preferredInstanceId = preferredSessionCreationInstanceId(
     creationInstances,
@@ -107,9 +110,16 @@ export default function NewAiSessionRoute() {
     ? selection.instanceId!
     : initialInstanceId(creationInstances, preferredInstanceId);
   const selectedInstance = creationInstances.find((instance) => instance.id === selectedInstanceId);
-  const agent = selectedInstance?.availableAgents.some((candidate) => candidate.id === selection.agent)
-    ? selection.agent!
-    : selectedInstance?.availableAgents[0]?.id ?? '';
+  const availableAgentIds = selectedInstance?.availableAgents.map((candidate) => candidate.id) ?? [];
+  const requestedAgentId = useRequestedDefaults && selectedInstanceId === requestedInstanceId && typeof requestedAgent === 'string'
+    ? requestedAgent
+    : undefined;
+  const explicitAgent = selection.agent && availableAgentIds.includes(selection.agent) ? selection.agent : undefined;
+  const agent = selectPreferredAiSessionCreationAgent(
+    explicitAgent ?? requestedAgentId,
+    aiSessionCreationAgentFor(creationPreferences, controlPlaneId),
+    availableAgentIds,
+  );
   const folders = folderState?.instanceId === selectedInstanceId && folderState.controlPlaneId === controlPlaneId ? folderState.folders : undefined;
   const creationStory = requestedStoryId && !assistantSnapshot
     ? storyListState.stories.find((story) => story.id === requestedStoryId && story.ownerNodeId === selectedInstance?.nodeId)
@@ -455,13 +465,18 @@ export default function NewAiSessionRoute() {
     error={guidance}
     bottomInset={insets.bottom}
     onInstanceChange={(instanceId) => {
-      const instance = state.instances.find((candidate) => candidate.id === instanceId);
       if (scope.kind === 'all') mobileSessionCreationInstanceStore.write(controlPlaneId, 'ai', instanceId);
       setUseRequestedDefaults(false);
+      setModelSelectionDraft(undefined);
       setReasoningSelection(undefined);
-      setSelection({ instanceId, agent: instance?.availableAgents[0]?.id });
+      setSelection({ instanceId });
     }}
-    onAgentChange={(nextAgent) => { setReasoningSelection(undefined); setSelection({ instanceId: selectedInstanceId, agent: nextAgent, folderId }); }}
+    onAgentChange={(nextAgent) => {
+      setModelSelectionDraft(undefined);
+      setReasoningSelection(undefined);
+      setSelection({ instanceId: selectedInstanceId, agent: nextAgent, folderId });
+      void rememberAiSessionCreationAgent(controlPlaneId, nextAgent);
+    }}
     onFolderChange={(nextFolderId) => {
       if (!workspaceLocked) setSelection({ instanceId: selectedInstanceId, agent, folderId: nextFolderId });
     }}

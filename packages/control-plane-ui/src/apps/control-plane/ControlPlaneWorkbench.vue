@@ -1306,7 +1306,7 @@ import { useQueries, useQueryClient } from "@tanstack/vue-query";
 import { createReusableTemplate, useElementBounding, useEventListener, useMediaQuery } from "@vueuse/core";
 import { ArrowLeft, BookOpen, Bot, Boxes, Check, ChevronDown, ChevronUp, CircleAlert, CircleHelp, Download, Globe, House, LayoutGrid, LoaderCircle, LogOut, Maximize2, Minimize2, Minus, PanelLeftClose, PanelLeftOpen, PanelRight, Pause, RefreshCw, Search, Settings, UserRound, X } from "@lucide/vue";
 import "@xterm/xterm/css/xterm.css";
-import { cancelStoryDecision, checkInstanceAppUpdate, controlPlaneAiSessionsQueryOptions, controlPlaneAppSessionsQueryOptions, controlPlaneQueryKeys, createAiSessionSideChat, decideNodeControlPlaneTrust, decideStoryDecision, deleteAiSessionSideChat, fetchInstanceBoardPayload, getInstanceAppManagement, getInstanceResourceMetrics, installInstanceApp, instanceBoardQueryOptions, launchAppSession, listAiSessionSideChats, listNodeControlPlaneTrust, logoutControlPlane, nodeLocalFoldersQueryOptions, renameAppSession, resolveAiSessionApproval, saveEnvironmentTemplate, sendAiSessionMessage, stopAppSession, uninstallInstanceApp, updateControlledInstance, updateInstanceApp, useAuthSessionQuery, useCloudAccountNodesQuery, useControlPlaneAiSessionsQuery, useControlPlaneAppSessionsQuery, useControlPlaneSettingsQuery, useControlPlaneStatusQuery, useCurrentAccessQuery, useInstanceBoardQuery, useInstanceDirectoryQuery, useModelsQuery, useNodesQuery } from "../../api/queries";
+import { cancelStoryDecision, checkInstanceAppUpdate, controlPlaneAiSessionsQueryOptions, controlPlaneAppSessionsQueryOptions, controlPlaneQueryKeys, createAiSessionSideChat, decideNodeControlPlaneTrust, decideStoryDecision, deleteAiSessionSideChat, fetchInstanceBoardPayload, getInstanceAppManagement, getInstanceResourceMetrics, installInstanceApp, instanceBoardQueryOptions, launchAppSession, listAiSessionSideChats, listNodeControlPlaneTrust, logoutControlPlane, nodeLocalFoldersQueryOptions, renameAppSession, resolveAiSessionApproval, saveEnvironmentTemplate, sendAiSessionMessage, stopAppSession, uninstallInstanceApp, updateControlledInstance, updateInstanceApp, useAuthSessionQuery, useControlPlaneAiSessionsQuery, useControlPlaneAppSessionsQuery, useControlPlaneSettingsQuery, useControlPlaneStatusQuery, useCurrentAccessQuery, useInstanceBoardQuery, useInstanceDirectoryQuery, useModelsQuery, useNodesQuery } from "../../api/queries";
 import { clearThMiniAppFrontendCache } from "./instance-detail/thMiniAppFrontendRuntime.ts";
 import { useThMiniAppWidgetStore } from "./instance-detail/useThMiniAppWidgetStore.ts";
 import { sharedControlPlaneClient } from "../../api/sharedClient";
@@ -2069,9 +2069,6 @@ const operationApprovalsAccessible = computed(() => canReadOperationApprovals(au
 const deviceTrustStore = useDeviceTrustStore();
 const thMiniAppCatalog = useThMiniAppCatalog();
 const thMiniAppWidgets = useThMiniAppWidgetStore();
-const nodeControlPlaneTrust = useCloudAccountNodesQuery({
-  enabled: () => canManageSettings.value,
-});
 const managedNodeControlPlaneTrust = useNodeControlPlaneTrustInbox(() => canManageSettings.value);
 watch(() => [authSession.data.value?.user?.id, operationApprovalsAccessible.value, canManageSettings.value] as const, ([userId, operationApprovals, manageSettings], previous) => {
   if (userId === previous?.[0] && operationApprovals === previous?.[1] && manageSettings === previous?.[2]) return;
@@ -2212,13 +2209,10 @@ async function decideActionInboxNodeControlPlaneTrust(
       expectedFingerprint: request.fingerprint,
       expectedRevision: request.revision,
     });
-    await Promise.all([
-      managedNodeControlPlaneTrust.refetch(item.nodeId),
-      nodeControlPlaneTrust.refetch(),
-    ]);
+    await managedNodeControlPlaneTrust.refetch(item.nodeId);
   } catch (error) {
     actionInboxError.value = t("navigation.nodeControlPlaneTrust.failed", { message: errorText(error) });
-    await nodeControlPlaneTrust.refetch().catch(() => undefined);
+    await managedNodeControlPlaneTrust.refetch(item.nodeId).catch(() => undefined);
   } finally {
     nodeControlPlaneTrustBusyKey.value = "";
   }
@@ -2883,7 +2877,7 @@ useControlPlaneEvents({
   appSessions: appSessionStore,
   thctlConnections,
   appManagement: {
-    applyEvent: instanceAppManagement.applyEvent,
+    applyEvent: (instanceId, event) => instanceId !== instanceSettingsId.value || instanceAppManagement.applyEvent(instanceId, event),
     recoverOpen: () => instanceSettingsId.value ? instanceAppManagement.recover(instanceSettingsId.value) : undefined,
   },
   resourceMetrics: {

@@ -268,6 +268,16 @@ fn normalize_ai_session_pin(session: &mut AiSession, current: Option<&AiSession>
     };
 }
 
+fn is_active_sub_agent_status(status: &str) -> bool {
+    matches!(status, "pending-init" | "running")
+}
+
+fn is_current_sub_agent(agent: &Value) -> bool {
+    agent["status"]
+        .as_str()
+        .is_some_and(is_active_sub_agent_status)
+}
+
 impl AiSession {
     /// Apply a snapshot that has lifecycle/metadata but no conversation turns.
     /// Such observations cannot settle an accepted prompt whose response has

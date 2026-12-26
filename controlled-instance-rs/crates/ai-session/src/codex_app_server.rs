@@ -389,11 +389,18 @@ impl CodexSubAgentTracker {
     }
 
     fn current_snapshot(&self) -> Vec<Value> {
-        let mut sub_agents = self.sub_agents.values().collect::<Vec<_>>();
+        self.snapshot(true)
+    }
+
+    fn snapshot(&self, current_only: bool) -> Vec<Value> {
+        let mut sub_agents = self
+            .sub_agents
+            .values()
+            .filter(|agent| !current_only || crate::is_active_sub_agent_status(&agent.status))
+            .collect::<Vec<_>>();
         sub_agents.sort_by(|left, right| left.thread_id.cmp(&right.thread_id));
         sub_agents
             .into_iter()
-            .filter(|sub_agent| sub_agent.status != "completed")
             .map(codex_sub_agent_to_value)
             .collect()
     }
@@ -404,8 +411,9 @@ impl CodexSubAgentTracker {
         }
         let mut retained = self.sub_agents.values().collect::<Vec<_>>();
         retained.sort_by(|left, right| {
-            let active_order = usize::from(is_active_codex_sub_agent(&right.status))
-                .cmp(&usize::from(is_active_codex_sub_agent(&left.status)));
+            let active_order = usize::from(crate::is_active_sub_agent_status(&right.status)).cmp(
+                &usize::from(crate::is_active_sub_agent_status(&left.status)),
+            );
             active_order
                 .then_with(|| timestamp_cmp(&right.updated_at, &left.updated_at))
                 .then_with(|| left.thread_id.cmp(&right.thread_id))
@@ -420,13 +428,6 @@ impl CodexSubAgentTracker {
         self.observations
             .retain(|thread_id, _| retained_ids.contains(thread_id));
     }
-}
-
-fn is_active_codex_sub_agent(status: &str) -> bool {
-    matches!(
-        status,
-        "pending-init" | "running" | "interrupted" | "errored"
-    )
 }
 
 fn codex_sub_agent_state_regression(current: &str, incoming: &str) -> bool {
@@ -553,23 +554,24 @@ fn codex_sub_agent_updates(item: &Value, observed_at: Option<&str>) -> Vec<Value
         let Some(thread_id) = string_value(item.get("agentThreadId")) else {
             return Vec::new();
         };
-        let Some(activity) = item
-            .get("kind")
-            .and_then(Value::as_str)
-            .filter(|value| matches!(*value, "started" | "interacted" | "interrupted"))
-        else {
+        let Some(activity) = item.get("kind").and_then(Value::as_str).filter(|value| {
+            matches!(
+                *value,
+                "started" | "interacted" | "interrupted" | "completed"
+            )
+        }) else {
             return Vec::new();
         };
-        let mut update = json!({
-            "threadId": thread_id,
-            "status": match activity {
-                "interrupted" => "interrupted",
-                "started" => "pending-init",
-                _ => "running",
-            },
-            "activity": activity,
-            "observation": "activity",
-        });
+        let mut update = if matches!(activity, "completed" | "interrupted") {
+            json!({ "threadId": thread_id, "status": activity, "observation": "state" })
+        } else {
+            json!({
+                "threadId": thread_id,
+                "status": if activity == "started" { "pending-init" } else { "running" },
+                "activity": activity,
+                "observation": "activity",
+            })
+        };
         if let Some(path) = string_value(item.get("agentPath")) {
             update["path"] = json!(path);
         }
@@ -626,7 +628,7 @@ pub(crate) fn rebuild_codex_sub_agents(turns: &Value, updated_at: &str) -> Vec<V
             }
         }
     }
-    tracker.current_snapshot()
+    tracker.snapshot(false)
 }
 
 fn managed_model_environment_key(key: &str) -> bool {
@@ -8048,10 +8050,10 @@ mod tests {
         assert_eq!(snapshot[0]["path"], "researcher");
 
         let snapshot = tracker.apply(&states, "2026-11-02T00:00:02.000Z");
-        assert_eq!(snapshot.len(), 3);
+        assert_eq!(snapshot.len(), 2);
         assert_eq!(snapshot[0]["threadId"], "sub-1");
         assert_eq!(snapshot[1]["threadId"], "sub-2");
-        assert_eq!(snapshot[2]["threadId"], "sub-3");
+        assert!(tracker.contains("sub-3"));
 
         for index in 0..55 {
             let update = json!({
@@ -8075,6 +8077,26 @@ mod tests {
         });
         let snapshot = tracker.apply(&[completed], "2026-11-02T00:00:04.000Z");
         assert!(!snapshot.iter().any(|value| value["threadId"] == "sub-1"));
+    }
+
+    #[test]
+    fn sub_agent_terminal_activity_stops_active_threads_until_they_resume() {
+        for kind in ["completed", "interrupted"] {
+            let mut tracker = CodexSubAgentTracker::default();
+            let running = json!({"threadId": "child", "status": "running", "observation": "state"});
+            tracker.apply(std::slice::from_ref(&running), "2026-11-02T00:00:01.000Z");
+            let updates = codex_sub_agent_updates(
+                &json!({"type":"subAgentActivity", "kind":kind, "agentThreadId":"child"}),
+                None,
+            );
+            assert!(tracker
+                .apply(&updates, "2026-11-02T00:00:02.000Z")
+                .is_empty());
+            assert_eq!(
+                tracker.apply(&[running], "2026-11-02T00:00:03.000Z").len(),
+                1
+            );
+        }
     }
 
     #[test]

@@ -9,9 +9,9 @@
       <Network :size="14" aria-hidden="true" />
     </template>
     <li v-for="agent in subAgents" :key="agent.threadId" class="ai-session-sub-agent" :data-state="agent.status">
-      <strong :title="agent.threadId">{{ agent.path || agent.threadId }}</strong>
+      <strong :title="agent.threadId">{{ aiSessionSubAgentLabel(agent) }}</strong>
       <small class="ai-session-sub-agent-meta">
-        <span class="ai-session-sub-agent-status">{{ statusLabel(agent.status) }}</span>
+        <span class="ai-session-sub-agent-status">{{ agent.status === 'running' ? t('sessions.subAgents.running') : t('sessions.subAgents.pending') }}</span>
         <span v-if="agent.activity">{{ activityLabel(agent.activity) }}</span>
         <time v-if="agent.updatedAt" :datetime="agent.updatedAt" :title="agent.updatedAt">{{ formatUpdatedAt(agent.updatedAt) }}</time>
       </small>
@@ -22,6 +22,7 @@
 
 <script setup lang="ts">
 import { Network } from "@lucide/vue";
+import { aiSessionSubAgentLabel, aiSessionSubAgentSummary } from "@task-handoff/control-plane-client";
 import { useStorage } from "@vueuse/core";
 import { computed } from "vue";
 import { useI18n } from "vue-i18n";
@@ -38,10 +39,6 @@ const props = defineProps<{
 const { t } = useI18n();
 const { locale } = useControlPlaneLocale();
 
-function isActiveOrProblem(agent: AiSessionSubAgent) {
-  return ["pending-init", "running", "interrupted", "errored"].includes(agent.status);
-}
-
 const expandedPreference = useStorage<boolean | null>(
   () => `task-handoff.control-plane.ai-session-sub-agents-expanded:${JSON.stringify([props.instanceId, props.sessionId])}`,
   null,
@@ -55,42 +52,13 @@ const expandedPreference = useStorage<boolean | null>(
   },
 );
 const expanded = computed({
-  get: () => expandedPreference.value ?? props.subAgents.some(isActiveOrProblem),
+  get: () => expandedPreference.value ?? true,
   set: (value) => { expandedPreference.value = value; },
 });
 
-const statusOrder: AiSessionSubAgent["status"][] = [
-  "running",
-  "pending-init",
-  "errored",
-  "interrupted",
-  "completed",
-  "shutdown",
-  "not-found",
-];
-
-const summary = computed(() => {
-  const counts = new Map<AiSessionSubAgent["status"], number>();
-  for (const agent of props.subAgents) {
-    counts.set(agent.status, (counts.get(agent.status) || 0) + 1);
-  }
-  const parts = statusOrder
-    .filter((status) => counts.has(status))
-    .map((status) => `${counts.get(status)} ${statusLabel(status).toLowerCase()}`);
-  return parts.join(" · ");
-});
-
-function statusLabel(status: AiSessionSubAgent["status"]) {
-  switch (status) {
-    case "pending-init": return t("sessions.subAgents.pending");
-    case "running": return t("sessions.subAgents.running");
-    case "interrupted": return t("sessions.subAgents.interrupted");
-    case "completed": return t("sessions.subAgents.completed");
-    case "errored": return t("sessions.subAgents.errored");
-    case "shutdown": return t("sessions.subAgents.shutdown");
-    case "not-found": return t("sessions.subAgents.notFound");
-  }
-}
+const summary = computed(() => aiSessionSubAgentSummary(
+  props.subAgents, t("sessions.subAgents.running"), t("sessions.subAgents.pending"),
+));
 
 function activityLabel(activity: NonNullable<AiSessionSubAgent["activity"]>) {
   switch (activity) {
@@ -114,18 +82,6 @@ function formatUpdatedAt(value: string) {
 
 .ai-session-sub-agent[data-state="running"] {
   --sub-agent-status-color: var(--status-info);
-}
-
-.ai-session-sub-agent[data-state="completed"] {
-  --sub-agent-status-color: var(--status-success);
-}
-
-.ai-session-sub-agent[data-state="interrupted"] {
-  --sub-agent-status-color: var(--status-warning);
-}
-
-.ai-session-sub-agent[data-state="errored"] {
-  --sub-agent-status-color: var(--status-danger);
 }
 
 .ai-session-sub-agent-meta {

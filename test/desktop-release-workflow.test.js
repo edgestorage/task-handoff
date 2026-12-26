@@ -135,7 +135,8 @@ test("mobile releases bake the production cloud identity from workflow environme
 test("local desktop runtime preparation follows the controlled-instance package version", () => {
   assert.match(prepareDesktopRuntime, /path\.join\(root, "packages", "controlled-instance", "package\.json"\)/);
   assert.match(prepareDesktopRuntime, /process\.env\.TASK_HANDOFF_VERSION \|\| controlledInstancePackage\.version/);
-  assert.match(prepareDesktopRuntime, /TASK_HANDOFF_VERSION: version,\n\s+TASK_HANDOFF_THCTL_MANAGED_VERSION: version/);
+  assert.match(prepareDesktopRuntime, /TASK_HANDOFF_VERSION: version,/);
+  assert.doesNotMatch(prepareDesktopRuntime, /TASK_HANDOFF_THCTL_MANAGED_VERSION: version/);
   assert.doesNotMatch(prepareDesktopRuntime, /rootPackage\.version/);
 });
 

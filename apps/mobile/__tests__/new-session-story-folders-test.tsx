@@ -81,14 +81,16 @@ test('Story order updates only the picker, including when settings arrive after 
   expect(form().props.selectedFolderId).toBe('root');
 });
 
-test('switching instances only pins mounted projects on the Story owner node', async () => {
+test('only offers instances on the Story owner node and keeps Story folder ordering', async () => {
   const { form, ids } = await openComposer();
   expect(ids()).toEqual(['two', 'one', 'builtin', 'root', 'last']);
+  expect((form().props as NewSessionFormProps).instances.map((instance) => instance.id)).toEqual(['local', 'docker']);
   await fireEvent(form(), 'instanceChange', 'docker');
   await waitFor(() => expect(ids()).toEqual(['one', 'builtin', 'root', 'last']));
   expect(form().props.selectedFolderId).toBe('root');
   await fireEvent(form(), 'instanceChange', 'other');
-  await waitFor(() => expect(ids()).toEqual(mockFolders.map((folder) => folder.id)));
+  await waitFor(() => expect((form().props as NewSessionFormProps).selectedInstanceId).toBe('local'));
+  await waitFor(() => expect(ids()).toEqual(['two', 'one', 'builtin', 'root', 'last']));
   expect(mockApi.resources.node).not.toHaveBeenCalledWith('other-node', expect.anything());
 });
 

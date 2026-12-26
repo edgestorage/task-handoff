@@ -891,9 +891,6 @@ fn normalize_sub_agents(value: Option<&Value>) -> Vec<Value> {
         else {
             continue;
         };
-        if status == "completed" {
-            continue;
-        }
         let Some(updated_at) = record
             .get("updatedAt")
             .and_then(Value::as_str)
@@ -933,7 +930,10 @@ fn normalize_sub_agents(value: Option<&Value>) -> Vec<Value> {
             by_thread.insert(thread_id, candidate);
         }
     }
-    let mut values = by_thread.into_values().collect::<Vec<_>>();
+    let mut values = by_thread
+        .into_values()
+        .filter(crate::is_current_sub_agent)
+        .collect::<Vec<_>>();
     values.sort_by(|left, right| {
         let left_updated = left
             .get("updatedAt")
@@ -1549,7 +1549,9 @@ mod tests {
             "toolCallsSinceLastMessage": "2",
             "subAgents": [
                 { "threadId": "sub-1", "status": "running", "activity": "started", "path": "sub", "message": "working", "updatedAt": "2026-11-02T00:00:00.000Z", "future": true },
-                { "threadId": "sub-2", "status": "completed", "updatedAt": "2026-11-02T00:00:00.000Z" }
+                { "threadId": "sub-2", "status": "completed", "updatedAt": "2026-11-02T00:00:00.000Z" },
+                { "threadId": "sub-3", "status": "running", "updatedAt": "2026-11-02T00:00:00.000Z" },
+                { "threadId": "sub-3", "status": "shutdown", "updatedAt": "2026-11-02T00:00:01.000Z" }
             ],
             "transcriptPath": "/tmp/transcript.jsonl",
             "transcriptSize": 12,

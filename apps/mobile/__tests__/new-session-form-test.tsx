@@ -71,12 +71,12 @@ describe('<NewSessionForm />', () => {
     const instances = [instance, { ...instance, id: 'instance-2' }];
     const snapshot = storySnapshot([
       storySession({ id: 'older', agent: 'codex', storyId: 'story-1', cwd: '/workspace/old', cwdFolderId: 'folder-old', lastUserMessageAt: '2026-09-04T00:01:00.000Z' }),
-      storySession({ id: 'newest', agent: 'codex', storyId: 'story-1', cwd: '/workspace/old/wt', cwdFolderId: 'folder-old', lastUserMessageAt: '2026-09-04T00:05:00.000Z' }),
+      storySession({ id: 'newest', agent: 'claude', storyId: 'story-1', cwd: '/workspace/old/wt', cwdFolderId: 'folder-old', lastUserMessageAt: '2026-09-04T00:05:00.000Z' }),
     ], 'instance-2');
 
     const defaults = storyAiSessionCreationDefaults(instances, snapshot, 'story-1', 'node-1');
 
-    expect(defaults).toEqual({ instanceId: 'instance-2', sessionId: 'newest', cwd: '/workspace/old/wt', cwdFolderId: 'folder-old' });
+    expect(defaults).toEqual({ instanceId: 'instance-2', sessionId: 'newest', cwd: '/workspace/old/wt', cwdFolderId: 'folder-old', agent: 'claude' });
     expect(initialAiSessionFolderId([
       { id: 'folder-old', cwdFolderId: 'folder-old', name: 'Old', path: '/host/projects/old' },
     ], { ...defaults, runtimeType: 'docker', source: { type: 'local-folder', path: '/host/projects' }, workspacePath: '/workspace' })).toBe('folder-old');
@@ -88,22 +88,34 @@ describe('<NewSessionForm />', () => {
   test('ignores Story sessions that were closed in the Story tree', () => {
     const snapshot = storySnapshot([
       storySession({ id: 'closed', agent: 'codex', storyId: 'story-1', cwd: '/workspace/closed', cwdFolderId: 'folder-closed', lastUserMessageAt: '2026-09-04T00:09:00.000Z', actions: { send: false, close: false } }),
-      storySession({ id: 'open', agent: 'codex', storyId: 'story-1', cwd: '/workspace/open', cwdFolderId: 'folder-open', lastUserMessageAt: '2026-09-04T00:02:00.000Z' }),
+      storySession({ id: 'open', agent: 'claude', storyId: 'story-1', cwd: '/workspace/open', cwdFolderId: 'folder-open', lastUserMessageAt: '2026-09-04T00:02:00.000Z' }),
     ], 'instance-2');
 
     expect(storyAiSessionCreationDefaults([instance, { ...instance, id: 'instance-2' }], snapshot, 'story-1', 'node-1'))
-      .toEqual({ instanceId: 'instance-2', sessionId: 'open', cwd: '/workspace/open', cwdFolderId: 'folder-open' });
+      .toEqual({ instanceId: 'instance-2', sessionId: 'open', cwd: '/workspace/open', cwdFolderId: 'folder-open', agent: 'claude' });
   });
 
   test('inherits only Story roots and falls back to the node instance when every session is closed', () => {
     const forked = storySession({ id: 'subagent', agent: 'codex', storyId: 'story-1', cwd: '/workspace/subagent', lastUserMessageAt: '2026-09-04T00:10:00.000Z', lineage: { kind: 'subagent', parentProviderSessionId: 'provider-root' } });
     const root = storySession({ id: 'root', agent: 'codex', storyId: 'story-1', cwd: '/workspace/root', lastUserMessageAt: '2026-09-04T00:01:00.000Z', providerSessionId: 'provider-root' });
     expect(storyAiSessionCreationDefaults([instance, { ...instance, id: 'instance-2' }], storySnapshot([root, forked], 'instance-2'), 'story-1', 'node-1'))
-      .toEqual({ instanceId: 'instance-2', sessionId: 'root', cwd: '/workspace/root', cwdFolderId: undefined });
+      .toEqual({ instanceId: 'instance-2', sessionId: 'root', cwd: '/workspace/root', cwdFolderId: undefined, agent: 'codex' });
 
     const closedRoot = storySession({ id: 'root', agent: 'codex', storyId: 'story-1', actions: { close: false } });
     expect(storyAiSessionCreationDefaults([instance, { ...instance, id: 'instance-2', nodeId: 'node-1' }], storySnapshot([closedRoot], 'instance-2'), 'story-1', 'node-1'))
       .toEqual({ instanceId: 'instance-1' });
+  });
+
+  test('disables instances that have no launchable creation agent', () => {
+    const options = newSessionInstanceOptions([
+      instance,
+      { ...instance, id: 'unavailable', name: 'Unavailable', availableAgents: [] },
+    ], [node]);
+    expect(options.find((option) => option.value === 'unavailable')?.disabled).toBe(true);
+    const actions = newSessionMenuActions([
+      { label: 'Unavailable', value: 'unavailable', disabled: true },
+    ], '', { destructiveImage: '#ff6961', image: '#aeaeb2' });
+    expect(actions[0]?.attributes).toEqual({ disabled: true });
   });
 
   test('uses one mobile composer for context, prompt, permission, and send', async () => {

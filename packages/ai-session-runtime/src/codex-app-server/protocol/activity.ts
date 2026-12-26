@@ -1,4 +1,4 @@
-import type { AiSessionSubAgent } from "@task-handoff/protocol/ai-sessions";
+import { isCurrentAiSessionSubAgent, type AiSessionSubAgent } from "@task-handoff/protocol/ai-sessions";
 import {
   codexToolDescriptor,
   codexSubAgentUpdates,
@@ -116,10 +116,9 @@ export class CodexSubAgentTracker {
 
   private prune() {
     if (this.subAgents.size <= 50) return;
-    const active = new Set(["pending-init", "running", "interrupted", "errored"]);
     const retained = [...this.subAgents.values()]
       .sort((left, right) =>
-        Number(active.has(right.status)) - Number(active.has(left.status)) ||
+        Number(isCurrentAiSessionSubAgent(right)) - Number(isCurrentAiSessionSubAgent(left)) ||
         Date.parse(right.updatedAt) - Date.parse(left.updatedAt) ||
         left.threadId.localeCompare(right.threadId))
       .slice(0, 50);

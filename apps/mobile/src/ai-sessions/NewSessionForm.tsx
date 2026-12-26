@@ -238,7 +238,11 @@ export function NewSessionForm(props: NewSessionFormProps) {
 }
 
 export function newSessionInstanceOptions(instances: readonly ControlPlaneInstanceDirectoryEntry[], nodes: readonly ControlPlaneNodeDirectoryEntry[]): AnchoredSelectOption[] {
-  return instanceSelectOptions(instances, nodes);
+  const options = instanceSelectOptions(instances, nodes);
+  const unavailable = new Set(instances.filter((instance) => !instance.availableAgents.length).map((instance) => instance.id));
+  return unavailable.size
+    ? options.map((option) => unavailable.has(option.value) ? { ...option, disabled: true } : option)
+    : options;
 }
 
 function PermissionButton({ disabled, mode, modes, onChange }: { disabled?: boolean; mode: NewSessionFormProps['permissionMode']; modes: NonNullable<NewSessionFormProps['permissionModes']>; onChange(value: NewSessionFormProps['permissionMode']): void }) {

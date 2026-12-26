@@ -110,6 +110,7 @@ export default function StoriesRoute() {
           storyId: story.id,
           ...(defaults.cwd ? { cwd: defaults.cwd } : {}),
           ...(defaults.cwdFolderId ? { cwdFolderId: defaults.cwdFolderId } : {}),
+          ...(defaults.agent ? { agent: defaults.agent } : {}),
           ...(defaults.sessionId ? { worktreeSessionId: defaults.sessionId } : {}),
         },
       })}

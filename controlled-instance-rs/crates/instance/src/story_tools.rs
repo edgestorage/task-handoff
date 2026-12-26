@@ -1718,6 +1718,7 @@ mod tests {
                 service.resolve_agent_tools(agent, Some("story-1")).await,
                 AI_SESSION_AGENT_TOOL_NAMES
                     .iter()
+                    .filter(|tool| **tool != "send_notification")
                     .map(|tool| (*tool).to_string())
                     .collect::<Vec<_>>()
             );

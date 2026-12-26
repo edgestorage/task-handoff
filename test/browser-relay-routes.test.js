@@ -116,6 +116,6 @@ test("browser access never falls back to a system actor without local trust", as
   await app.ready();
   t.after(() => app.close());
   const response = await app.inject({ method: "POST", url: `/api/controlled-instances/${instance.id}/browser-access`, payload: {} });
-  assert.equal(response.statusCode, 403);
-  assert.equal(response.json().code, "BROWSER_ACCESS_USER_REQUIRED");
+  assert.equal(response.statusCode, 401);
+  assert.equal(response.json().code, "CONTROL_PLANE_AUTH_REQUIRED");
 });

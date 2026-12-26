@@ -708,6 +708,7 @@ test("app inventory protocol ignores unknown fields and discards stored legacy a
   assert.equal(parsed.appInventory, undefined);
   assert.deepEqual(parsed.capabilities, { features: {
     appRuntime: false,
+    appVersionSelection: false,
     tty: true,
     gui: false,
     browser: false,

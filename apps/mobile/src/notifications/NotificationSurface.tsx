@@ -1,5 +1,5 @@
 import { router } from 'expo-router';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { Alert, AppState, Pressable, StyleSheet, Text } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { NotificationChangedEvent, NotificationChangedSchema } from '@task-handoff/protocol/node-notifications';
@@ -14,12 +14,14 @@ import { subscribeToAppLifecycle } from '../platform/lifecycle';
 import { nativePush, originatingSubscription, reportDevice, retryNotificationRevocations, selectNotificationProfile, subscribeDevice, subscriptions, watchSubscriptions,
   type OpenedNotification, type Subscription } from './devices';
 import { notificationProfiles, sameNotificationProfile } from './navigation';
+import { currentNotificationSessionView, subscribeNotificationSessionView, type NotificationSessionView } from './session-view';
 
-type Banner = { item: Subscription; route: OpenedNotification; title: string; message: string };
+type Banner = { item: Subscription; route: OpenedNotification; title: string; message: string; revision: number; sessionCompletion: boolean; read: boolean };
+type PendingRead = { instanceId: string; notificationId: string; revision: number; read?: boolean };
 const empty: Subscription[] = [];
 
 export function NotificationSurface() {
-  const { api, profile, coordinator, phase, notificationCapability } = useMobileControlPlaneRuntime();
+  const { api, controlPlaneId, profile, coordinator, phase, notificationCapability } = useMobileControlPlaneRuntime();
   const { t } = useI18n();
   const { colors } = useMobileTheme();
   const insets = useSafeAreaInsets();
@@ -29,8 +31,10 @@ export function NotificationSurface() {
   const visible = useRef<Banner | undefined>(undefined);
   const confirming = useRef<Banner | undefined>(undefined);
   const opening = useRef(false);
+  const pendingReads = useRef(new Map<string, PendingRead>());
   const [destination, setDestination] = useState<{ candidate: MobileControlPlaneProfile; route: OpenedNotification }>();
   const connected = phase === 'connected';
+  const viewedSession = useSyncExternalStore(subscribeNotificationSessionView, currentNotificationSessionView, currentNotificationSessionView);
 
   useEffect(() => {
     if (!nativePush?.configured) return;
@@ -38,6 +42,33 @@ export function NotificationSurface() {
     retry();
     return subscribeToAppLifecycle((state) => { if (state === 'active') retry(); });
   }, [connected]);
+
+  const suppressNativePresentation = useCallback(async (item: Subscription, route: OpenedNotification) => {
+    const push = nativePush;
+    if (!push?.configured) return;
+    const identity = `${item.grant.senderPublicKey}:${route.id}`;
+    if (await push.presented(identity).catch(() => false)) return;
+    const claimed = await push.claim(identity).catch(() => false);
+    if (claimed && api) await reportDevice(api, item, 'presented', route.id).catch(() => undefined);
+  }, [api]);
+
+  const registerViewedCompletion = useCallback(async (view: NotificationSessionView, target: PendingRead) => {
+    if (target.read || !api) return;
+    if (view.canRead) {
+      await api.aiSessions.readNotification({
+        instanceId: target.instanceId,
+        notificationId: target.notificationId,
+        revision: target.revision,
+      }).catch(() => undefined);
+      return;
+    }
+    const key = `${view.controlPlaneId}:${view.instanceId}:${view.sessionId}:${target.notificationId}`;
+    pendingReads.current.set(key, target);
+    if (pendingReads.current.size > 100) {
+      const oldest = pendingReads.current.keys().next().value;
+      if (oldest !== undefined) pendingReads.current.delete(oldest);
+    }
+  }, [api]);
 
   const open = useCallback(async (route: OpenedNotification) => {
     if (opening.current) return;
@@ -209,17 +240,36 @@ export function NotificationSurface() {
         const { revision, notificationId } = parsed.data;
         if ((revisions.get(instanceId) ?? 0) >= revision) return;
         const epoch = generation;
+        const arrivalView = currentNotificationSessionView();
         void api.aiSessions.notifications({ instanceId, after: revision - 1, limit: 1 }).then(async (page) => {
           const shard = page.shards[0];
           const record = shard?.items[0];
-          if (await nativePush?.presented(`${item.grant.senderPublicKey}:${notificationId}`)) return;
           if (!active || epoch !== generation || AppState.currentState !== 'active' || shard?.nodeId !== nodeId
             || shard.instanceId !== instanceId || record?.revision !== revision || record.id !== notificationId
             || (revisions.get(instanceId) ?? 0) >= revision) return;
-          revisions.set(instanceId, revision);
           const route = { senderPublicKey: item.grant.senderPublicKey, grantRevision: String(item.grant.grantRevision),
             instanceId, sessionId: record.sessionId, id: record.id };
-          const next = { item, route, title: record.title, message: record.message };
+          const viewedCompletion = record.sessionCompletion
+            ? [arrivalView, currentNotificationSessionView()].find((view) => view
+              && view.controlPlaneId === controlPlaneId
+              && view.instanceId === instanceId
+              && view.sessionId === record.sessionId)
+            : undefined;
+          if (viewedCompletion) {
+            revisions.set(instanceId, revision);
+            void registerViewedCompletion(viewedCompletion, {
+              instanceId, notificationId: record.id, revision: record.revision, read: record.read,
+            });
+            await suppressNativePresentation(item, route);
+            return;
+          }
+          if (await nativePush?.presented(`${item.grant.senderPublicKey}:${notificationId}`)) return;
+          if (!active || epoch !== generation || AppState.currentState !== 'active') return;
+          revisions.set(instanceId, revision);
+          const next = {
+            item, route, title: record.title, message: record.message,
+            revision: record.revision, sessionCompletion: record.sessionCompletion === true, read: record.read,
+          };
           visible.current = next;
           setBanner(next);
         }).catch(() => undefined);
@@ -228,7 +278,34 @@ export function NotificationSurface() {
     const unsubscribe = coordinator.subscribe(() => coordinator.snapshot().phase === 'connected' ? enter() : leave());
     const lifecycle = subscribeToAppLifecycle((state) => state === 'active' ? enter() : leave());
     return () => { unsubscribe(); lifecycle(); unregister(); leave(); };
-  }, [api, coordinator, entries, notificationCapability]);
+  }, [api, controlPlaneId, coordinator, entries, notificationCapability, registerViewedCompletion, suppressNativePresentation]);
+
+  useEffect(() => {
+    const view = viewedSession;
+    if (!view || !api || !controlPlaneId || view.controlPlaneId !== controlPlaneId || AppState.currentState !== 'active') return;
+    const currentBanner = visible.current;
+    if (currentBanner?.sessionCompletion
+      && currentBanner.route.instanceId === view.instanceId
+      && currentBanner.route.sessionId === view.sessionId) {
+      visible.current = undefined;
+      confirming.current = undefined;
+      setBanner(undefined);
+      void registerViewedCompletion(view, {
+        instanceId: currentBanner.route.instanceId,
+        notificationId: currentBanner.route.id,
+        revision: currentBanner.revision,
+        read: currentBanner.read,
+      });
+      void suppressNativePresentation(currentBanner.item, currentBanner.route);
+    }
+    if (!view.canRead) return;
+    const prefix = `${view.controlPlaneId}:${view.instanceId}:${view.sessionId}:`;
+    for (const [key, target] of [...pendingReads.current.entries()]) {
+      if (!key.startsWith(prefix)) continue;
+      pendingReads.current.delete(key);
+      void registerViewedCompletion(view, target);
+    }
+  }, [api, controlPlaneId, registerViewedCompletion, suppressNativePresentation, viewedSession]);
 
   useEffect(() => {
     if (!banner) return;

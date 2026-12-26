@@ -40,6 +40,12 @@ time { max-width: 34%; font-variant-numeric: tabular-nums; }
 [data-level="error"] { color: var(--status-danger); }
 [data-level="warning"] { color: var(--status-warning); }
 [data-level="success"] { color: var(--status-success); }
-.unread-label { width: 6px; height: 6px; border-radius: 50%; background: var(--brand-accent); }
+.unread-label {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--status-info);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--status-info) 18%, transparent);
+}
 .message { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; white-space: pre-wrap; }
 </style>

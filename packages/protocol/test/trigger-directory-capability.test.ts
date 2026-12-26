@@ -24,6 +24,7 @@ const INTERNAL_ONLY_INSTANCE_CAPABILITIES = new Set([
   "aiSessionWorkspaceSelection",
   "appInstallEnvironment",
   "appRuntime",
+  "appVersionSelection",
   "browser",
   "codexManagedSettings",
   "embeddedBrowserChannel",

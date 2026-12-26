@@ -140,6 +140,7 @@ test("conversation cache keeps the last projection visible while independently c
   // Sub-agent rows are also detail-only, so the stale detail keeps them mounted
   // until the matching detail revision lands.
   assert.deepEqual(cache.projection("instance-1", changed).subAgents, firstSubAgents);
+  assert.deepEqual(cache.projection("instance-1", { ...changed, subAgentCount: 0 }).subAgents, []);
   const secondQueue = {
     revision: 2,
     pendingCount: 2,

@@ -1,4 +1,4 @@
-import { AiSessionReasoningEffortSchema, type AiSessionLineage, type AiSessionModelSelection, type AiSessionStatus, type AiSessionSubAgent, type AiSessionTimelineItem } from "@task-handoff/protocol/ai-sessions";
+import { AiSessionReasoningEffortSchema, isCurrentAiSessionSubAgent, type AiSessionLineage, type AiSessionModelSelection, type AiSessionStatus, type AiSessionSubAgent, type AiSessionTimelineItem } from "@task-handoff/protocol/ai-sessions";
 import type { AiSessionApplyOptions, AiSessionRegistry } from "../../ai-session-registry";
 import { CodexSubAgentTracker, CodexToolActivityTracker } from "../protocol/activity";
 import { lifecycleForStatus } from "../protocol/status";
@@ -432,6 +432,7 @@ export class CodexAppServerSessionProjector {
   private replayObservedLifecycles(tracker: CodexSubAgentTracker, subAgents: AiSessionSubAgent[]) {
     const observedAt = new Date().toISOString();
     const updates = subAgents.flatMap((subAgent) => {
+      if (!isCurrentAiSessionSubAgent(subAgent)) return [];
       const lifecycle = this.lifecycleByThread.get(subAgent.threadId);
       const addsState = lifecycle && (
         lifecycle.status !== subAgent.status ||

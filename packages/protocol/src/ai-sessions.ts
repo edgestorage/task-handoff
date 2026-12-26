@@ -261,11 +261,10 @@ export const AiSessionSubAgentSchema = z
 export function isCurrentAiSessionSubAgent(
   subAgent: Pick<z.infer<typeof AiSessionSubAgentSchema>, "status">,
 ) {
-  return subAgent.status !== "completed";
+  return subAgent.status === "pending-init" || subAgent.status === "running";
 }
 
-// Compatibility for v0.0.29: accept completed entries from older producers,
-// then normalize them out of the current sub-agent activity collection.
+// Compatibility for v0.0.81 and earlier: accept terminal states, but only publish live work.
 export const AiSessionCurrentSubAgentsSchema = z.array(AiSessionSubAgentSchema)
   .max(50)
   .transform((subAgents) => subAgents.filter(isCurrentAiSessionSubAgent));

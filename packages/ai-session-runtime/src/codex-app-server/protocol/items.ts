@@ -18,18 +18,17 @@ function codexSubAgentStatus(value: unknown): AiSessionSubAgent["status"] | unde
 export function codexSubAgentUpdates(item: JsonValue): CodexSubAgentUpdate[] {
   if (item.type === "subAgentActivity") {
     const threadId = stringField(item, "agentThreadId");
-    const activity = ["started", "interacted", "interrupted"].includes(String(item.kind))
+    if (threadId && (item.kind === "completed" || item.kind === "interrupted")) {
+      return [{ threadId, status: item.kind, observation: "state" }];
+    }
+    const activity = ["started", "interacted"].includes(String(item.kind))
       ? item.kind as AiSessionSubAgent["activity"]
       : undefined;
     if (!threadId || !activity) return [];
     return [{
       threadId,
       path: stringField(item, "agentPath"),
-      status: activity === "interrupted"
-        ? "interrupted"
-        : activity === "started"
-          ? "pending-init"
-          : "running",
+      status: activity === "started" ? "pending-init" : "running",
       activity,
       observation: "activity",
     }];

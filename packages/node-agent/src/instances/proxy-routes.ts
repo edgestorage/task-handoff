@@ -1,5 +1,5 @@
 import { instanceEndpointAccess } from "@task-handoff/core/core/instance-endpoint-access";
-import { Readable, Transform } from "node:stream";
+import { pipeline, Readable, Transform } from "node:stream";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import WebSocket from "ws";
 import { bridgeWebSockets } from "@task-handoff/protocol/websocket-bridge";
@@ -167,6 +167,7 @@ export function registerInstanceProxyRoutes(app: FastifyInstance, options: Optio
       metrics[outcome] += 1;
     };
     const abort = () => {
+      if (reply.raw.writableFinished) return;
       controller.abort();
       if (streaming) finalize("aborted");
     };
@@ -215,8 +216,10 @@ export function registerInstanceProxyRoutes(app: FastifyInstance, options: Optio
       });
       streaming = true;
       limiter.once("end", () => finalize("completed"));
-      limiter.once("error", () => finalize("aborted"));
-      return reply.send(Readable.fromWeb(response.body as never).pipe(limiter));
+      pipeline(Readable.fromWeb(response.body as never), limiter, (error) => {
+        if (error) finalize("aborted");
+      });
+      return reply.send(limiter);
     } catch (error) {
       finalize("aborted");
       throw error;

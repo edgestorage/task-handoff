@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { NOTIFICATION_AGENT_TOOL_SCHEMAS } from "@task-handoff/protocol/notification-agent-tools";
+import { NOTIFICATION_AGENT_TOOL_SCHEMAS } from "../src/notification-agent-tools.ts";
 
 const { input, output } = NOTIFICATION_AGENT_TOOL_SCHEMAS.send_notification;
 const content = { title: "  完成 ", message: " 测试通过\n" };

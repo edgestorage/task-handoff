@@ -1,7 +1,6 @@
 <template>
   <div class="repository-file-tree" :role="grid ? 'listbox' : 'tree'" :aria-label="label" :data-grid="grid || undefined" :data-density="view ? (view.compact ? 'compact' : 'standard') : undefined" @click.self="emit('clear')">
-    <div v-for="(node, index) in nodes" :key="node.id" class="repository-tree-item" :data-tools="$slots.actions ? '' : undefined" :style="{ '--repository-tree-depth': node.depth }" role="none">
-    <slot name="leading" :node="node" />
+    <DefineRow v-slot="{ node, index }">
     <button
       type="button"
       class="repository-file-tree-row"
@@ -17,7 +16,7 @@
       :data-node-index="index"
       :tabindex="view ? (index === focusIndex ? 0 : -1) : undefined"
       :disabled="node.disabled || (!node.expandable && !node.selectable)"
-      :title="node.path"
+      :title="grid ? undefined : node.path"
       @focus="focusedId = node.id"
       @keydown="handleKey($event, node, index)"
       @click.capture="enabled(node) && (!selectDirectory || !($event.target as Element).closest('.repository-file-tree-disclosure')) && emit('highlight', node)"
@@ -30,7 +29,7 @@
         <ChevronRight v-else class="repository-file-tree-chevron" :class="{ open: node.expanded }" :size="13" />
       </span>
       <span v-else-if="!grid && !$slots.leading" class="repository-file-tree-spacer" />
-      <RepositoryEntryIcon v-if="view" :node="node" />
+      <RepositoryEntryIcon v-if="view || grid" :node="node" :grid="grid" />
       <Folder v-else-if="node.kind === 'directory'" :size="14" />
       <FileDiff v-else-if="node.icon === 'diff'" :size="14" />
       <FileCode2 v-else-if="node.kind === 'file'" :size="14" />
@@ -39,24 +38,40 @@
       <FileWarning v-else :size="14" />
       <span class="repository-file-tree-label">
         <span>{{ node.name }}</span>
-        <small v-if="node.description">{{ node.description }}</small>
+        <small v-if="!grid && node.description">{{ node.description }}</small>
       </span>
-      <span v-if="view?.showSize && node.size !== undefined" class="repository-file-tree-size">{{ formatBytes(node.size, locale as SupportedLocale) }}</span>
+      <span v-if="!grid && view?.showSize && node.size !== undefined" class="repository-file-tree-size">{{ formatBytes(node.size, locale as SupportedLocale) }}</span>
       <span v-if="node.changes?.length" class="repository-file-tree-git">
-        <span v-for="change in node.changes" :key="change.scope" :data-scope="change.scope" :data-status="change.status" :title="changeLabel(change)" :aria-label="changeLabel(change)">{{ change.symbol }}</span>
+        <span v-for="change in node.changes" :key="change.scope" :data-scope="change.scope" :data-status="change.status" :title="grid ? undefined : changeLabel(change)" :aria-label="changeLabel(change)">{{ change.symbol }}</span>
       </span>
       <span v-if="$slots.trailing" class="repository-file-tree-trailing"><slot name="trailing" :node="node" /></span>
     </button>
-    <div v-if="$slots.actions" class="repository-tree-actions"><slot name="actions" :node="node" /></div>
-    </div>
+    </DefineRow>
+    <TooltipProvider :delay-duration="350" ignore-non-keyboard-focus>
+      <div v-for="(node, index) in nodes" :key="node.id" class="repository-tree-item" :data-tools="$slots.actions ? '' : undefined" :style="{ '--repository-tree-depth': node.depth }" role="none">
+        <slot name="leading" :node="node" />
+        <Tooltip v-if="grid">
+          <TooltipTrigger as-child><FileRow :node="node" :index="index" /></TooltipTrigger>
+          <TooltipContent class="repository-tile-details" :collision-padding="8" :side-offset="6">
+            <div>{{ node.path }}</div>
+            <div v-if="view?.showSize && node.size !== undefined">{{ formatBytes(node.size, locale as SupportedLocale) }}</div>
+            <div v-for="change in node.changes" :key="change.scope">{{ changeLabel(change) }}</div>
+          </TooltipContent>
+        </Tooltip>
+        <FileRow v-else :node="node" :index="index" />
+        <div v-if="$slots.actions" class="repository-tree-actions"><slot name="actions" :node="node" /></div>
+      </div>
+    </TooltipProvider>
   </div>
 </template>
 
 <script setup lang="ts">
 import type { RepositoryDirectoryEntry } from "@task-handoff/protocol/repository";
 import { ChevronRight, FileCode2, FileDiff, FileWarning, Folder, FolderLock, Link, LoaderCircle } from "@lucide/vue";
-import { computed, ref } from "vue";
+import { createReusableTemplate } from "@vueuse/core";
+import { computed, ref, type PropType } from "vue";
 import { useI18n } from "vue-i18n";
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "../../../components/ui/tooltip";
 import { formatBytes } from "../../../i18n/presentation";
 import type { SupportedLocale } from "../../../i18n/locale";
 import type { ExplorerChange, ExplorerView } from "./fileExplorer";
@@ -91,6 +106,9 @@ const emit = defineEmits<{
   rename: [node: RepositoryFileTreeNode];
 }>();
 const { locale, t } = useI18n();
+const [DefineRow, FileRow] = createReusableTemplate<{ node: RepositoryFileTreeNode; index: number }>({
+  props: { node: Object as PropType<RepositoryFileTreeNode>, index: Number },
+});
 function changeLabel(change: ExplorerChange) {
   if (change.symbol === "●") return t(change.scope === "conflict" ? "repository.fileManager.hasConflicts" : "repository.fileManager.hasChanges");
   return `${t(`repository.diff.scope.${change.scope}`)} · ${t(`repository.diff.status.${change.status === "type-changed" ? "typeChanged" : change.status}`)}`;
@@ -218,12 +236,20 @@ function handleKey(event: KeyboardEvent, node: RepositoryFileTreeNode, index: nu
   .repository-tree-item:not(:hover, :focus-within, :has([data-state="open"])) .repository-tree-actions { opacity: 0; pointer-events: none; }
 }
 .repository-file-tree[data-grid] { grid-template-columns: repeat(auto-fill, minmax(min(100%, 104px), 1fr)); gap: 6px; padding: 6px; align-content: start; }
-.repository-file-tree[data-grid] .repository-file-tree-row { flex-direction: column; padding: 10px 6px 6px; gap: 6px; text-align: center; cursor: pointer; min-height: 94px; }
+.repository-file-tree[data-grid] .repository-file-tree-row { flex-direction: column; padding: 8px; gap: 6px; border-radius: 8px; text-align: center; cursor: pointer; }
 .repository-file-tree[data-grid] .repository-file-tree-row::before { display: none; }
-.repository-file-tree[data-grid] .repository-file-tree-row > svg { width: 34px; height: 34px; }
 .repository-file-tree[data-grid] .repository-file-tree-label { width: 100%; align-content: start; }
 .repository-file-tree[data-grid] .repository-file-tree-label > span { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow-wrap: anywhere; white-space: normal; }
 .repository-file-tree[data-grid] .repository-file-tree-git { position: absolute; top: 6px; right: 6px; }
+:global(.repository-tile-details) {
+  max-width: min(360px, var(--reka-tooltip-content-available-width));
+  max-height: var(--reka-tooltip-content-available-height);
+  overflow-wrap: anywhere;
+}
+.repository-file-tree[data-grid] .repository-file-tree-row[data-active] {
+  background: color-mix(in srgb, var(--status-info) 10%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--status-info) 38%, transparent);
+}
 @container (max-width: 320px) { .repository-file-tree-size { display: none; } }
 @media (pointer: coarse) { .repository-file-tree[data-density] .repository-file-tree-row { min-height: 44px; } }
 @keyframes repository-file-tree-spin { to { transform: rotate(360deg); } }

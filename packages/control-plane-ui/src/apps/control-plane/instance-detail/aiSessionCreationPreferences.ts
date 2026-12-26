@@ -1,6 +1,7 @@
 import {
   mergeAiSessionCreationPreferences,
   sanitizeAiSessionCreationPreferences,
+  selectPreferredAiSessionCreationAgent,
   type AiSessionCreationPreferences,
 } from "@task-handoff/control-plane-client";
 
@@ -46,11 +47,7 @@ export function preferredAiSessionCreationAgent(
   availableAgentIds: readonly string[],
   storage = browserStorage(),
 ): string {
-  const rememberedAgent = loadAiSessionCreationAgent(storage);
-  for (const agent of [requestedAgent, rememberedAgent]) {
-    if (agent && availableAgentIds.includes(agent)) return agent;
-  }
-  return availableAgentIds[0] || "";
+  return selectPreferredAiSessionCreationAgent(requestedAgent, loadAiSessionCreationAgent(storage), availableAgentIds);
 }
 
 export function loadAiSessionCreationPreferences(

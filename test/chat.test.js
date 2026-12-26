@@ -578,7 +578,7 @@ test("codex sub-agent tracker bounds snapshots while retaining active agents", (
   for (let index = 0; index < 55; index += 1) {
     tracker.apply([{
       threadId: `terminal-${String(index).padStart(2, "0")}`,
-      status: "completed",
+      status: index % 2 ? "errored" : "interrupted",
       observation: "state",
     }], `2026-07-13T00:00:${String(index).padStart(2, "0")}.000Z`);
   }
@@ -955,8 +955,8 @@ test("ai session registry migrates unknown sub-agent fields and caps after dedup
   const session = registry.start({ agent: "codex", providerSessionId: "thread-migration" });
   const base = "2026-07-13T00:00:00.000Z";
   const subAgents = Array.from({ length: 70 }, (_, index) => ({
-    threadId: `thread-${String(index).padStart(2, "2")}`,
-    status: "interrupted",
+    threadId: `thread-${String(index).padStart(2, "0")}`,
+    status: "pending-init",
     updatedAt: new Date(Date.parse(base) + index * 1000).toISOString(),
     futureField: "ignored",
   }));
@@ -974,12 +974,14 @@ test("ai session registry migrates unknown sub-agent fields and caps after dedup
     futureField: "ignored",
   });
   const persisted = JSON.parse(fs.readFileSync(registry.sessionPath(session.id), "utf8"));
+  subAgents.push({ threadId: "thread-69", status: "shutdown", updatedAt: "2026-07-13T00:02:01.000Z" });
   persisted.subAgents = subAgents;
   fs.writeFileSync(registry.sessionPath(session.id), JSON.stringify(persisted));
 
   const restored = createAiSessionRegistry({ dir: path.join(root, "ai-sessions") }).get(session.id);
   assert.equal(restored?.subAgents.length, 50);
   assert.equal(restored?.subAgents.find((agent) => agent.threadId === "thread-00")?.status, "running");
+  assert.equal(restored?.subAgents.some((agent) => agent.threadId === "thread-69"), false);
   assert.equal(restored?.subAgents.some((agent) => agent.status === "completed"), false);
   assert.equal(restored?.subAgents.some((agent) => "futureField" in agent), false);
 });
@@ -4400,7 +4402,10 @@ test("codex app server bridge removes completed sub-agents independently from to
   }
 
   const fake = new FakeCodexAppServerClient();
-  const bridge = new CodexAppServerSessionBridge(registry, fake);
+  const timeline = [];
+  const bridge = new CodexAppServerSessionBridge(registry, fake, {
+    onTimelineItem: (event) => timeline.push(event.item),
+  });
   await syncCodexThreadSnapshots(bridge, fake);
   let session = registry.list()[0];
   assert.deepEqual(session.subAgents.map((agent) => [agent.threadId, agent.status]), [["thread_child", "running"]]);
@@ -4436,6 +4441,16 @@ test("codex app server bridge removes completed sub-agents independently from to
   }));
   session = registry.list()[0];
   assert.deepEqual(session.subAgents, []);
+
+  fake.emit("event", codexNotification("item/completed", {
+    threadId: "thread_parent", turnId: "turn_parent",
+    item: {
+      type: "collabAgentToolCall", id: "wait-failed", tool: "wait", status: "completed",
+      agentsStates: { failed_child: { status: "errored", message: "child failed" } },
+    },
+  }));
+  assert.deepEqual(registry.get(session.id).subAgents, []);
+  assert.match(timeline.at(-1).output, /child failed/);
 
   fake.emit("event", { type: "agent-message-completed", threadId: "thread_parent", turnId: "turn_parent", text: "Main response" });
   assert.deepEqual(registry.list()[0].subAgents, []);
@@ -4483,8 +4498,26 @@ test("codex app server bridge reconciles out-of-order child lifecycle with paren
     error: "child failed",
   });
   parent = registry.getByProviderSessionId("codex", "thread_parent");
-  assert.equal(parent.subAgents[0].status, "errored");
-  assert.equal(parent.subAgents[0].message, "child failed");
+  assert.deepEqual(parent.subAgents, []);
+  for (const kind of ["completed", "interrupted"]) {
+    fake.emit("event", { type: "turn-started", threadId: "thread_child", turnId: `turn_${kind}` });
+    assert.equal(registry.get(parent.id).subAgents[0].status, "running");
+    fake.emit("event", codexNotification("item/completed", {
+      threadId: "thread_parent", turnId: "turn_parent",
+      item: { type: "subAgentActivity", id: `activity_${kind}`, kind, agentThreadId: "thread_child", agentPath: "/root/child" },
+    }));
+    assert.deepEqual(registry.get(parent.id).subAgents, []);
+  }
+  fake.emit("event", { type: "turn-started", threadId: "thread_child", turnId: "before_close" });
+  fake.emit("event", { type: "thread-closed", threadId: "thread_child" });
+  assert.deepEqual(registry.get(parent.id).subAgents, []);
+  fake.emit("event", codexNotification("item/completed", {
+    threadId: "thread_parent", turnId: "turn_parent",
+    item: { type: "subAgentActivity", id: "late", kind: "interacted", agentThreadId: "thread_child" },
+  }));
+  assert.deepEqual(registry.get(parent.id).subAgents, []);
+  fake.emit("event", { type: "turn-started", threadId: "thread_child", turnId: "after_close" });
+  assert.equal(registry.get(parent.id).subAgents[0].path, "/root/child");
 });
 
 test("codex app server bridge omits completed children restored from thread snapshots", async () => {
@@ -4725,7 +4758,6 @@ test("codex app server waits for final turn failure before exposing retry errors
     durationMs: undefined,
     summary: "Reconnecting... 1/5\n\nCodex error: responseStreamConnectionFailed (HTTP 502)",
     input: undefined,
-    output: undefined,
     paths: undefined,
   });
 

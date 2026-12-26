@@ -1,10 +1,11 @@
 import * as SecureStore from 'expo-secure-store';
-import { render, waitFor } from '@testing-library/react-native';
+import { fireEvent, render, waitFor } from '@testing-library/react-native';
 import { SafeAreaInsetsContext } from 'react-native-safe-area-context';
 import type { NewSessionFormProps } from '../src/ai-sessions/new-session-types';
 
 import NewAiSessionRoute from '../app/sessions/new';
-import { clearAiSessionCreationPreferences } from '../src/ai-sessions/creation-preferences';
+import { aiSessionCreationAgentFor, clearAiSessionCreationPreferences, getAiSessionCreationPreferences, rememberAiSessionCreationAgent } from '../src/ai-sessions/creation-preferences';
+import { localAssistantSessionDefaults } from '../src/stories/local-assistant-story';
 import { mobileSessionCreationInstanceStore } from '../src/session-creation/instance-selection';
 
 jest.mock('expo-secure-store', () => {
@@ -94,6 +95,31 @@ async function openComposer() {
   return { screen, form, props };
 }
 
+test('Story new session restores the inherited agent and only offers instances on the Story owner node', async () => {
+  mockStoryState.stories = [{ id: 'story-1', ownerNodeId: 'node-1' }];
+  await rememberAiSessionCreationAgent('cp-1', 'codex');
+  Object.assign(mockParams, { storyId: 'story-1', instanceId: 'local', cwdFolderId: 'last', agent: 'claude' });
+
+  const { props } = await openComposer();
+
+  await waitFor(() => expect(props().selectedFolderId).toBe('last'));
+  expect(props().selectedAgent).toBe('claude');
+  expect(props().instances.map((instance) => instance.id)).toEqual(['local', 'docker']);
+  expect(props().selectedInstanceId).toBe('local');
+});
+
+test('remembered creation agent is restored and updated when selecting another agent', async () => {
+  await rememberAiSessionCreationAgent('cp-1', 'claude');
+  Object.assign(mockParams, { instanceId: 'local' });
+  const { form, props } = await openComposer();
+
+  await waitFor(() => expect(props().selectedAgent).toBe('claude'));
+  await fireEvent(form(), 'agentChange', 'codex');
+
+  await waitFor(() => expect(props().selectedAgent).toBe('codex'));
+  expect(aiSessionCreationAgentFor(getAiSessionCreationPreferences(), 'cp-1')).toBe('codex');
+});
+
 function bindAssistantStory(cwdFolderId: string) {
   mockStoryState.localAssistant = {
     status: 'available',
@@ -131,4 +157,36 @@ test.each([undefined, 'last'])('a missing assistant folder blocks creation with 
   expect(props().disabled).toBe(true);
   expect(props().error).toBeTruthy();
   expect(mockApi.aiSessions.workspace).not.toHaveBeenCalled();
+});
+
+test('assistant defaults inherit agent and cwd only when the newest session matches the binding', () => {
+  const snapshot = {
+    story: { id: 'story-assistant', ownerNodeId: 'node-1', title: 'Assistant' },
+    assistant: { storyId: 'story-assistant', targetInstanceId: 'docker', cwdFolderId: 'bound', revision: 1 },
+  } as Parameters<typeof localAssistantSessionDefaults>[0];
+  const sessionsForFolder = (cwdFolderId: string) => ({
+    updatedAt: '2026-09-04T00:03:00.000Z',
+    instances: [{
+      instanceId: 'docker',
+      streamId: 'stream-docker',
+      aiSessions: {
+        updatedAt: '2026-09-04T00:03:00.000Z',
+        sessions: [
+          { id: 'old', agent: 'codex', storyId: 'story-assistant', cwd: '/workspace/old', cwdFolderId: 'other', status: 'idle', startedAt: '2026-09-04T00:00:00.000Z', updatedAt: '2026-09-04T00:01:00.000Z', lastUserMessageAt: '2026-09-04T00:01:00.000Z', unread: false },
+          { id: 'latest', agent: 'claude', storyId: 'story-assistant', cwd: '/workspace/bound', cwdFolderId, status: 'idle', startedAt: '2026-09-04T00:00:00.000Z', updatedAt: '2026-09-04T00:02:00.000Z', lastUserMessageAt: '2026-09-04T00:02:00.000Z', unread: false },
+        ],
+      },
+    }],
+  }) as unknown as Parameters<typeof localAssistantSessionDefaults>[3];
+
+  expect(localAssistantSessionDefaults(snapshot, mockInstances, 'node-1', sessionsForFolder('bound'))).toEqual({
+    instanceId: 'docker',
+    cwdFolderId: 'bound',
+    agent: 'claude',
+    cwd: '/workspace/bound',
+  });
+  expect(localAssistantSessionDefaults(snapshot, mockInstances, 'node-1', sessionsForFolder('stale-folder'))).toEqual({
+    instanceId: 'docker',
+    cwdFolderId: 'bound',
+  });
 });

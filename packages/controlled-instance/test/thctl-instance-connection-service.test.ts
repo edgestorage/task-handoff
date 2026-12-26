@@ -223,8 +223,11 @@ test("requests expire after the approval window and expired requests cannot be a
 
 test("AI Sessions share one instance invitation and waiters control cancellation", () => {
   const { instance } = service();
+  const notices: boolean[] = [];
+  instance.subscribe((_event, requested) => notices.push(requested));
   const first = instance.requestConnection("session_x");
   const second = instance.requestConnection("session_y");
+  assert.deepEqual(notices, [true]);
   assert.equal(second.requestRef, first.requestRef);
   assert.equal(instance.snapshotFor("cp_a").pendingRequests.length, 1);
   assert.equal(instance.snapshotFor("cp_a").pendingRequests[0]?.requesterSessionId, "session_x");

@@ -11385,17 +11385,31 @@ fn parse_app_management_operation(
     let target_version = match object.get("targetVersion") {
         None => None,
         Some(value) => match value.as_str().map(trim_js_whitespace) {
-            Some(version) if version.len() <= 120 && (version == "latest" || semver::Version::parse(version).is_ok_and(|parsed| parsed.build.is_empty())) => Some(version.to_owned()),
+            Some(version)
+                if version.len() <= 120
+                    && (version == "latest"
+                        || semver::Version::parse(version)
+                            .is_ok_and(|parsed| parsed.build.is_empty())) =>
+            {
+                Some(version.to_owned())
+            }
             Some(_) => {
                 issues.push(ZodIssue::InvalidFormat {
-                    origin: "string", code: "invalid_format", format: "regex",
+                    origin: "string",
+                    code: "invalid_format",
+                    format: "regex",
                     pattern: "/^(?:latest|\\d+\\.\\d+\\.\\d+(?:-[0-9A-Za-z.-]+)?)$/",
-                    path: vec![json!("targetVersion")], message: "Expected latest or an exact version.".to_string(),
+                    path: vec![json!("targetVersion")],
+                    message: "Expected latest or an exact version.".to_string(),
                 });
                 None
             }
             None => {
-                issues.push(zod_invalid_type("string", vec![json!("targetVersion")], zod_received_type(value)));
+                issues.push(zod_invalid_type(
+                    "string",
+                    vec![json!("targetVersion")],
+                    zod_received_type(value),
+                ));
                 None
             }
         },
@@ -11403,7 +11417,10 @@ fn parse_app_management_operation(
     if !issues.is_empty() {
         return Err(issues);
     }
-    Ok(AppManagementOperationRequest { request_id, target_version })
+    Ok(AppManagementOperationRequest {
+        request_id,
+        target_version,
+    })
 }
 
 fn validate_managed_model_environment(body: &Value) -> Result<(), Vec<ZodIssue>> {
@@ -23473,10 +23490,21 @@ mod tests {
         let check = post_json(&app, "/api/apps/terminal-tty/update-check", json!({})).await;
         assert_eq!(check.status(), StatusCode::CONFLICT);
 
-        assert_eq!(capabilities["data"]["features"]["appVersionSelection"], true);
-        let below_minimum = post_json(&app, "/api/apps/codex/install", json!({"targetVersion":"0.163.0", "future":true})).await;
+        assert_eq!(
+            capabilities["data"]["features"]["appVersionSelection"],
+            true
+        );
+        let below_minimum = post_json(
+            &app,
+            "/api/apps/codex/install",
+            json!({"targetVersion":"0.163.0", "future":true}),
+        )
+        .await;
         assert_eq!(below_minimum.status(), StatusCode::BAD_REQUEST);
-        assert_eq!(body_json(below_minimum).await["error"]["code"], "app_version_invalid");
+        assert_eq!(
+            body_json(below_minimum).await["error"]["code"],
+            "app_version_invalid"
+        );
         let invalid_request = post_json(
             &app,
             "/api/apps/codex/install",

@@ -740,7 +740,7 @@ describe('<StoryInbox />', () => {
           { id: 'older', agent: 'codex', storyId: 'story-1', status: 'idle', cwd: '/workspace/old', cwdFolderId: 'folder-old', startedAt: '2026-09-04T00:00:00.000Z', updatedAt: '2026-09-04T00:01:00.000Z', lastUserMessageAt: '2026-09-04T00:01:00.000Z', unread: false },
         ] } },
         { instanceId: 'instance-b', streamId: 'stream-b', aiSessions: { updatedAt: '2026-09-04T00:02:00.000Z', sessions: [
-          { id: 'latest', agent: 'codex', storyId: 'story-1', status: 'idle', cwd: '/workspace/latest', cwdFolderId: 'folder-latest', startedAt: '2026-09-04T00:00:00.000Z', updatedAt: '2026-09-04T00:02:00.000Z', lastUserMessageAt: '2026-09-04T00:02:00.000Z', unread: false },
+          { id: 'latest', agent: 'claude', storyId: 'story-1', status: 'idle', cwd: '/workspace/latest', cwdFolderId: 'folder-latest', startedAt: '2026-09-04T00:00:00.000Z', updatedAt: '2026-09-04T00:02:00.000Z', lastUserMessageAt: '2026-09-04T00:02:00.000Z', unread: false },
         ] } },
       ],
     }));
@@ -755,6 +755,7 @@ describe('<StoryInbox />', () => {
       sessionId: 'latest',
       cwd: '/workspace/latest',
       cwdFolderId: 'folder-latest',
+      agent: 'claude',
     });
     await screen.unmount();
   });

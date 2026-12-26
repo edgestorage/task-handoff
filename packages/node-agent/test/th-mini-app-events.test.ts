@@ -247,7 +247,7 @@ test("debug demand opens the instance event stream without a Control Plane outpu
     forwarder.syncNow();
     assert.equal(connections, 1);
     input.emit("open");
-    assert.deepEqual(subscriptions[0]?.topics, ["ai.sessions", "agent.subscriptions", "apps", "browser", "triggers", "thctl.instance-connections.changed"]);
+    assert.deepEqual(subscriptions[0]?.topics, ["ai.sessions", "agent.subscriptions", "apps", "browser", "triggers", "thctl.instance-connections.changed", "instance.thctl.prepare"]);
 
     input.emit("message", JSON.stringify({
       v: 1,

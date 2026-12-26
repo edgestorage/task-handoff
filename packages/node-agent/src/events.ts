@@ -67,6 +67,7 @@ type NodeAgentInstanceEventState = {
 
 type AppManagementObserver = {
   accepts: (instance: ControlledInstance) => boolean;
+  prepareThctl?: (instance: ControlledInstance) => void;
   changed: (instanceId: string, job?: AppManagementJob) => void;
 };
 
@@ -827,6 +828,11 @@ export class NodeAgentInstanceEventForwarder {
       if (!event) {
         return;
       }
+      if (event.type === "instance.thctl.prepare") {
+        const instance = this.state.listInstances().find((candidate) => candidate.id === instanceId);
+        if (instance && this.appManagement?.accepts(instance)) this.appManagement.prepareThctl?.(instance);
+        return;
+      }
       if (this.appManagement && event.type === "app.management") {
         const parsed = safeParseResponse(AppManagementEventSchema, event.payload);
         if (parsed.success) {
@@ -893,6 +899,7 @@ export class NodeAgentInstanceEventForwarder {
           "browser",
           "triggers",
           "thctl.instance-connections.changed",
+          "instance.thctl.prepare",
         ],
       }));
       return;

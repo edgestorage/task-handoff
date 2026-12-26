@@ -44,6 +44,7 @@ test('parses and sanitizes creation preferences per control plane and agent', ()
         claude: { reasoningEffort: 'unsupported' },
       },
     },
+    agentByControlPlane: { 'cp-1': ' claude ', 'cp-2': '', 'cp-3': 42 },
   }))).toEqual({
     byControlPlane: {
       'cp-1': {
@@ -57,6 +58,7 @@ test('parses and sanitizes creation preferences per control plane and agent', ()
         },
       },
     },
+    agentByControlPlane: { 'cp-1': 'claude' },
   });
   expect(parseAiSessionCreationPreferences(JSON.stringify({ version: 2, byControlPlane: {} }))).toBeUndefined();
   expect(parseAiSessionCreationPreferences('not json')).toBeUndefined();
@@ -72,26 +74,33 @@ test('remembers model and reasoning selections independently and survives a modu
   await first.rememberAiSessionCreationPreferences('cp-1', 'codex', { reasoningEffort: 'high' });
   await first.rememberAiSessionCreationPreferences('cp-1', 'claude', { reasoningEffort: 'low' });
   await first.rememberAiSessionCreationPreferences('cp-2', 'codex', { reasoningEffort: 'max' });
+  await first.rememberAiSessionCreationAgent('cp-1', 'claude');
+  await first.rememberAiSessionCreationAgent('cp-2', 'codex');
   await flush();
   expect(secureStore.__store.size).toBe(1);
   expect(first.aiSessionCreationPreferencesFor(first.getAiSessionCreationPreferences(), 'cp-1', 'codex')).toEqual({
     modelSelection: { modelEntityId: 'model-one', modelName: 'gpt-5.6' },
     reasoningEffort: 'high',
   });
+  expect(first.aiSessionCreationAgentFor(first.getAiSessionCreationPreferences(), 'cp-1')).toBe('claude');
   unsubscribe();
 
   const reloaded = loadPreferences();
-  expect(reloaded.getAiSessionCreationPreferences()).toEqual({ byControlPlane: {} });
+  expect(reloaded.getAiSessionCreationPreferences()).toEqual({ byControlPlane: {}, agentByControlPlane: {} });
   const unsubscribeReloaded = reloaded.subscribeAiSessionCreationPreferences(() => undefined);
   await flush();
   expect(reloaded.aiSessionCreationPreferencesFor(reloaded.getAiSessionCreationPreferences(), 'cp-1', 'claude')).toEqual({ reasoningEffort: 'low' });
   expect(reloaded.aiSessionCreationPreferencesFor(reloaded.getAiSessionCreationPreferences(), 'cp-2', 'codex')).toEqual({ reasoningEffort: 'max' });
   expect(reloaded.aiSessionCreationPreferencesFor(reloaded.getAiSessionCreationPreferences(), 'cp-1', 'missing')).toEqual({});
+  expect(reloaded.aiSessionCreationAgentFor(reloaded.getAiSessionCreationPreferences(), 'cp-1')).toBe('claude');
+  expect(reloaded.aiSessionCreationAgentFor(reloaded.getAiSessionCreationPreferences(), 'cp-2')).toBe('codex');
 
   await reloaded.clearAiSessionCreationPreferences('cp-1');
   await flush();
   expect(reloaded.aiSessionCreationPreferencesFor(reloaded.getAiSessionCreationPreferences(), 'cp-1', 'codex')).toEqual({});
   expect(reloaded.aiSessionCreationPreferencesFor(reloaded.getAiSessionCreationPreferences(), 'cp-2', 'codex')).toEqual({ reasoningEffort: 'max' });
+  expect(reloaded.aiSessionCreationAgentFor(reloaded.getAiSessionCreationPreferences(), 'cp-1')).toBeUndefined();
+  expect(reloaded.aiSessionCreationAgentFor(reloaded.getAiSessionCreationPreferences(), 'cp-2')).toBe('codex');
   unsubscribeReloaded();
 });
 

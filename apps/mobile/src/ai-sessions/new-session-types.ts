@@ -103,14 +103,14 @@ export function storyAiSessionCreationDefaults(
   snapshot: ControlPlaneAiSessions | undefined,
   storyId: string,
   nodeId: string,
-): { instanceId?: string; sessionId?: string; cwd?: string; cwdFolderId?: string } {
+): { instanceId?: string; sessionId?: string; cwd?: string; cwdFolderId?: string; agent?: string } {
   const latest = latestStorySessionForCreation(
     storyTreeSessionForest(snapshot),
     storyId,
     instances.filter((instance) => instance.nodeId === nodeId).map((instance) => instance.id),
   );
   return latest
-    ? { instanceId: latest.instanceId, sessionId: latest.id, cwd: latest.cwd, cwdFolderId: latest.cwdFolderId }
+    ? { instanceId: latest.instanceId, sessionId: latest.id, cwd: latest.cwd, cwdFolderId: latest.cwdFolderId, agent: latest.agent }
     : { instanceId: instances.find((instance) => instance.nodeId === nodeId)?.id };
 }
 

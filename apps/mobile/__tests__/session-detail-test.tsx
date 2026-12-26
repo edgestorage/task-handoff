@@ -3303,16 +3303,23 @@ test('detail renders active tool and expands active sub-agents within the protoc
   screen.getByTestId('session-sub-agents-toggle');
 });
 
-test('interrupted sub-agents use the localized inline status without an empty message row', async () => {
-  const interrupted = ControlPlaneAiSessionSummarySchema.parse({
+test('sub-agent footer disappears when the last active child closes', async () => {
+  const threadId = '01a2b139-baa2-7df1-a440-b75f3c92ac9f';
+  const updatedAt = '2026-08-05T00:01:00.000Z';
+  const active = ControlPlaneAiSessionSummarySchema.parse({
     ...session,
-    subAgents: [{ threadId: 'thread-interrupted', status: 'interrupted', updatedAt: '2026-08-05T00:01:00.000Z' }],
+    subAgents: [{ threadId, status: 'running', updatedAt }, { threadId: 'old', status: 'interrupted', updatedAt }],
   });
-  const screen = await render(<SessionDetail messages={[]} session={interrupted} />);
-  screen.getByText('Sub-agents');
-  screen.getByText('1 interrupted');
-  screen.getByText('Interrupted');
-  expect(screen.queryByText('No message available')).toBeNull();
+  const screen = await render(<SessionDetail messages={[]} session={active} />);
+  screen.getByText('1 running');
+  screen.getByText('01a2b1…92ac9f');
+  expect(screen.queryByText(threadId)).toBeNull();
+  const closed = ControlPlaneAiSessionSummarySchema.parse({
+    ...session, subAgents: [{ threadId, status: 'shutdown', updatedAt }],
+  });
+  await screen.rerender(<SessionDetail messages={[]} session={closed} />);
+  expect(screen.queryByTestId('session-sub-agents-toggle')).toBeNull();
+  expect(screen.queryByText('Sub-agents')).toBeNull();
 });
 
 test('sub-agent disclosure persists the instance and session scope across remounts', async () => {
@@ -3338,7 +3345,7 @@ test('idle detail renders session triggers after the sub-agent footer', async ()
     currentTool: undefined,
     phase: 'thinking',
     status: 'idle',
-    subAgents: [{ threadId: 'thread-interrupted', path: 'root/worker', status: 'interrupted', updatedAt: timestamp }],
+    subAgents: [{ threadId: 'thread-running', path: 'root/worker', status: 'running', updatedAt: timestamp }],
   });
   const trigger = SessionTriggerSchema.parse({
     sessionTriggerId: 'stg_reminder',

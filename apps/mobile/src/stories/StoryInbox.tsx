@@ -67,7 +67,7 @@ type StoryInboxProps = {
   onOpenDocument(story: Story, document: StoryDocument): void;
   onOpenSession(story: Story, instanceId: string, sessionId: string): void;
   onEdit(story: Story): void;
-  onNewSession(story: Story, defaults: { instanceId: string; sessionId?: string; cwd?: string; cwdFolderId?: string }): void;
+  onNewSession(story: Story, defaults: { instanceId: string; sessionId?: string; cwd?: string; cwdFolderId?: string; agent?: string }): void;
   onAddExisting?(story: Story): void;
   onAddAction?(story: Story): void;
   onAddAutomation?(story: Story): void;
@@ -350,7 +350,7 @@ export function StoryInbox({ activeSessionTriggerKeys, onAddAction, onAddAutomat
         const attentionColor = attention === 'approval' ? colors.sessionWaiting : attention === 'failed' ? colors.error : colors.primary;
         const documents = visibleStoryTreeDocuments(story.documents, expandedDocumentKeys.has(key));
         const newSessionDefaults = isAssistant
-          ? localAssistantSessionDefaults(assistantSnapshot, directory.instances, story.ownerNodeId) || {}
+          ? localAssistantSessionDefaults(assistantSnapshot, directory.instances, story.ownerNodeId, sessions) || {}
           : storyAiSessionCreationDefaults(directory.instances, sessions, story.id, story.ownerNodeId);
         const isSelected = Boolean(
           selected

@@ -138,7 +138,7 @@ export class ThctlInstanceConnectionService {
   private readonly requests = new Map<string, RequestRecord>();
   private readonly authorizations = new Map<string, AuthorizationRecord>();
   private readonly authorizationRevisions = new Map<string, number>();
-  private readonly listeners = new Set<(change: ThctlInstanceConnectionChange) => void>();
+  private readonly listeners = new Set<(change: ThctlInstanceConnectionChange, requested: boolean) => void>();
 
   constructor(options: ThctlInstanceConnectionServiceOptions) {
     this.instanceId = trimmedIdentity(options.instanceId, "instance id");
@@ -152,7 +152,7 @@ export class ThctlInstanceConnectionService {
     return this.revisionValue;
   }
 
-  subscribe(listener: (change: ThctlInstanceConnectionChange) => void) {
+  subscribe(listener: (change: ThctlInstanceConnectionChange, requested: boolean) => void) {
     this.listeners.add(listener);
     return () => this.listeners.delete(listener);
   }
@@ -262,7 +262,7 @@ export class ThctlInstanceConnectionService {
       waiters: new Set([sessionId]),
     });
     this.bumpRevision();
-    this.emitChanged();
+    this.emitChanged(true);
     return { ...view };
   }
 
@@ -651,11 +651,11 @@ export class ThctlInstanceConnectionService {
     };
   }
 
-  private emitChanged() {
+  private emitChanged(requested = false) {
     const change = this.changeNotice();
     for (const listener of this.listeners) {
       try {
-        listener(change);
+        listener(change, requested);
       } catch {
         // A consumer failure must not corrupt the instance-authoritative state.
       }

@@ -13,16 +13,20 @@ const MAX_AGENTS_PER_CONTROL_PLANE = 20;
 
 export type MobileAiSessionCreationPreferences = {
   byControlPlane: Record<string, Record<string, AiSessionCreationPreferences>>;
+  agentByControlPlane: Record<string, string>;
 };
 
-const DEFAULT_PREFERENCES: MobileAiSessionCreationPreferences = { byControlPlane: {} };
+const DEFAULT_PREFERENCES: MobileAiSessionCreationPreferences = { byControlPlane: {}, agentByControlPlane: {} };
 
 export function parseAiSessionCreationPreferences(raw: string | null | undefined): MobileAiSessionCreationPreferences | undefined {
   if (!raw) return undefined;
   try {
     const value = JSON.parse(raw) as Record<string, unknown>;
     if (!value || typeof value !== 'object' || Array.isArray(value) || value.version !== STORAGE_VERSION) return undefined;
-    return { byControlPlane: parseControlPlanePreferences(value.byControlPlane) };
+    return {
+      byControlPlane: parseControlPlanePreferences(value.byControlPlane),
+      agentByControlPlane: parseCreationAgents(value.agentByControlPlane),
+    };
   } catch {
     return undefined;
   }
@@ -35,6 +39,14 @@ export function aiSessionCreationPreferencesFor(
 ): AiSessionCreationPreferences {
   if (!controlPlaneId || !agent) return {};
   return preferences.byControlPlane[controlPlaneId]?.[agent] ?? {};
+}
+
+export function aiSessionCreationAgentFor(
+  preferences: MobileAiSessionCreationPreferences,
+  controlPlaneId: string | undefined,
+): string | undefined {
+  if (!controlPlaneId) return undefined;
+  return preferences.agentByControlPlane[controlPlaneId]?.trim() || undefined;
 }
 
 const store = createPersistedPreferenceStore<MobileAiSessionCreationPreferences>({
@@ -76,12 +88,30 @@ export async function rememberAiSessionCreationPreferences(
   });
 }
 
+export async function rememberAiSessionCreationAgent(controlPlaneId: string | undefined, agent: string) {
+  const normalized = agent.trim();
+  if (!controlPlaneId || !normalized) return;
+  await store.ready();
+  const current = store.get();
+  if (current.agentByControlPlane[controlPlaneId] === normalized) return;
+  store.update({
+    agentByControlPlane: {
+      ...current.agentByControlPlane,
+      [controlPlaneId]: normalized,
+    },
+  });
+}
+
 export async function clearAiSessionCreationPreferences(controlPlaneId: string) {
   await store.ready();
   const current = store.get();
-  if (!(controlPlaneId in current.byControlPlane)) return;
+  const { [controlPlaneId]: _removedAgent, ...agentByControlPlane } = current.agentByControlPlane;
+  if (!(controlPlaneId in current.byControlPlane)) {
+    if (Object.keys(agentByControlPlane).length !== Object.keys(current.agentByControlPlane).length) store.update({ agentByControlPlane });
+    return;
+  }
   const { [controlPlaneId]: _removed, ...byControlPlane } = current.byControlPlane;
-  store.update({ byControlPlane });
+  store.update({ byControlPlane, agentByControlPlane });
 }
 
 function parseControlPlanePreferences(input: unknown): Record<string, Record<string, AiSessionCreationPreferences>> {
@@ -95,6 +125,16 @@ function parseControlPlanePreferences(input: unknown): Record<string, Record<str
       if (sanitized.modelSelection || sanitized.reasoningEffort) agents[agent] = sanitized;
     }
     if (Object.keys(agents).length) result[controlPlaneId] = agents;
+  }
+  return result;
+}
+
+function parseCreationAgents(input: unknown): Record<string, string> {
+  const result: Record<string, string> = {};
+  for (const [controlPlaneId, value] of Object.entries(plainRecord(input)).slice(0, MAX_CONTROL_PLANES)) {
+    if (!controlPlaneId || typeof value !== 'string') continue;
+    const agent = value.trim();
+    if (agent) result[controlPlaneId] = agent.slice(0, 120);
   }
   return result;
 }

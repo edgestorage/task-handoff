@@ -671,7 +671,8 @@ test("standalone node-agent CLI can bind and unbind the cloud relay over local I
   assert.match(runtimeCli, /readOneTimeToken\(options\.bindingToken, options\.bindingTokenStdin, "--binding-token"\)/);
   assert.match(runtimeCli, /INSTALLED_NODE_AGENT_IPC_PATH = "\/run\/task-handoff\/node-agent\.sock"/);
   assert.match(runtimeCli, /statSync\(INSTALLED_NODE_AGENT_IPC_PATH\)\.isSocket\(\)/);
-  assert.match(runtimeCli, /fetchNodeAgentIpc\(options\.ipcPath!, "\/cloud-relay\/bind"/);
+  assert.match(runtimeCli, /requestNodeAgent\(options, current \? "\/cloud-relay\/replace" : "\/cloud-relay\/bind", "POST", body\)/);
+  assert.match(runtimeCli, /fetchNodeAgentIpc\(options\.ipcPath!, requestPath, \{/);
   assert.match(runtimeCli, /\.command\("cloud-unbind"\)/);
   assert.match(runtimeCli, /fetchNodeAgentIpc\(options\.ipcPath!, "\/cloud-relay", \{ method: "DELETE"/);
   const unbind = runtimeCli.slice(runtimeCli.indexOf("async function unbindCloudRelay"), runtimeCli.indexOf("async function main"));
