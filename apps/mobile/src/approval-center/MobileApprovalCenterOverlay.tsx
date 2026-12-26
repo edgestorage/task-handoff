@@ -28,6 +28,7 @@ import { useMobileTheme } from '../components/theme';
 import { useI18n } from '../i18n';
 import { ApprovalDetailBody } from './ApprovalDetailBody';
 import { ApprovalInlineActions } from './ApprovalInlineActions';
+import { approvalSourceAvailable } from './instance-approval-source';
 import {
   actionErrorMessage,
   deviceRoleAvailable,
@@ -59,6 +60,7 @@ const SOURCE_ORDER: readonly ApprovalCenterSource[] = [
   'device-trust',
   'node-control-plane-trust',
   'thctl-instance-connection',
+  'browser-access-request',
 ];
 
 const PRESS_SUPPRESSION_AFTER_DRAG_MS = 120;
@@ -73,6 +75,7 @@ export function sourceIcon(source: ApprovalCenterSource): IconName {
     case 'device-trust': return 'shield-checkmark-outline';
     case 'node-control-plane-trust': return 'shield-checkmark-outline';
     case 'thctl-instance-connection': return 'terminal-outline';
+    case 'browser-access-request': return 'globe-outline';
   }
 }
 
@@ -362,7 +365,7 @@ function ApprovalItemCard({ center, item }: {
   const busy = action?.phase === 'busy';
   const failed = action?.phase === 'failed' || action?.phase === 'result-unknown';
   const selected = center.selectedKey === item.key;
-  const sourceUnavailable = center.sourceHealth[itemSource(item)]?.health.phase !== 'ready';
+  const sourceUnavailable = !approvalSourceAvailable(center.sourceHealth[itemSource(item)], item);
   const roleUnavailable = item.type === 'device-trust' && !deviceRoleAvailable(item);
   const open = () => {
     center.selectItem(item.key);
@@ -454,7 +457,7 @@ function ApprovalDetailContent({ item, onClose }: { item: ApprovalCenterItem; on
   const action = center.actions[item.key];
   const busy = action?.phase === 'busy';
   const failed = action?.phase === 'failed' || action?.phase === 'result-unknown';
-  const sourceUnavailable = center.sourceHealth[itemSource(item)]?.health.phase !== 'ready';
+  const sourceUnavailable = !approvalSourceAvailable(center.sourceHealth[itemSource(item)], item);
   const roleUnavailable = item.type === 'device-trust' && !deviceRoleAvailable(item);
   return <View accessibilityViewIsModal style={[styles.detailRoot, { backgroundColor: colors.background }]} testID="mobile-approval-detail">
     <View style={[styles.detailHeader, { backgroundColor: colors.background }]} testID="mobile-approval-detail-header">

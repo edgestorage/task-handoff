@@ -1,4 +1,5 @@
 import type { ControlPlaneNodeDirectoryEntry } from '@task-handoff/protocol/control-plane-directory';
+import { BOUND_USER_ACCESS_WIRE_ID } from '@task-handoff/cloud-contracts/mobile';
 
 import { translate, type Translate } from '../i18n';
 import { controlPlaneRoleMessageKey } from './current-access';
@@ -21,8 +22,13 @@ export function mobileControlPlaneCloudAccessLabel(profile: MobileControlPlanePr
   if (profile.access.kind !== 'cloud-relay') return undefined;
   const sharedAccess = profile.access.resourceAccess?.kind === 'shared' ? profile.access.resourceAccess : undefined;
   if (!sharedAccess) return t('cloudControlPlanes.owner');
-  const roleKey = controlPlaneRoleMessageKey(sharedAccess.role);
-  return t('cloudControlPlanes.sharedRole', { role: roleKey ? t(roleKey) : sharedAccess.role });
+  return sharedControlPlaneLabel(sharedAccess.role, t);
+}
+
+export function sharedControlPlaneLabel(role: string, t: Translate) {
+  if (role === BOUND_USER_ACCESS_WIRE_ID) return t('cloudControlPlanes.sharedBoundUser');
+  const roleKey = controlPlaneRoleMessageKey(role);
+  return t('cloudControlPlanes.sharedRole', { role: roleKey ? t(roleKey) : role });
 }
 
 /** The service origin is a transport detail for cloud profiles, not their Control Plane address. */

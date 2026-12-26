@@ -18,7 +18,7 @@ import {
   supportsControlledInstanceEmbeddedBrowserChannel,
 } from "@task-handoff/protocol/control-plane";
 import type { ControlPlaneService } from "../application/service.ts";
-import { assertCan, instanceScopeAllows, type ControlPlaneUserAuthorizationContext } from "../auth/authorization.ts";
+import { assertCan, instanceScopeAllows, type InteractiveActor } from "../auth/authorization.ts";
 import type { ControlPlaneAuth } from "../auth/service.ts";
 import type { AuthorizationConnectionRegistry } from "../auth/authorization-connections.ts";
 import type { ControlPlaneEventBus } from "../events/bus.ts";
@@ -27,7 +27,7 @@ import {
   type EmbeddedBrowserChannelAccess,
 } from "../instances/embedded-browser-channel-access.ts";
 import { PUBLIC_CONTROL_PLANE_ROUTE } from "./auth-boundary.ts";
-import { controlPlaneRequestActor } from "./request-actor.ts";
+import { requireUserActor } from "./request-actor.ts";
 import { IdParamsSchema } from "./route-params.ts";
 
 const BrowserAccessGrantRequestSchema = z.object({
@@ -118,7 +118,7 @@ export function registerEmbeddedBrowserControlRoutes(options: RegisterEmbeddedBr
     }
   };
 
-  const authorizeInstance = async (actor: ControlPlaneUserAuthorizationContext, instanceId: string) => {
+  const authorizeInstance = async (actor: InteractiveActor, instanceId: string) => {
     const instance = await service.requireControlledInstance(instanceId, true);
     if (!instanceScopeAllows(actor.nodeScope, actor.instanceScope, instanceId, instance.nodeId)) {
       throw Object.assign(new Error("Controlled instance is not visible to this actor."), { statusCode: 404, code: "CONTROL_PLANE_RESOURCE_NOT_VISIBLE" });
@@ -130,7 +130,7 @@ export function registerEmbeddedBrowserControlRoutes(options: RegisterEmbeddedBr
     return instance;
   };
 
-  const authorizeTargetCdpInstance = async (actor: ControlPlaneUserAuthorizationContext, instanceId: string) => {
+  const authorizeTargetCdpInstance = async (actor: InteractiveActor, instanceId: string) => {
     const instance = await authorizeInstance(actor, instanceId);
     if (!controlledInstanceEmbeddedBrowserChannelCapabilities(instance.capabilities).targetCdp) {
       throw Object.assign(new Error("Browser Target CDP is not supported by this instance."), {
@@ -141,7 +141,7 @@ export function registerEmbeddedBrowserControlRoutes(options: RegisterEmbeddedBr
     return instance;
   };
 
-  const proxyData = async <T = unknown>(instanceId: string, actor: ControlPlaneUserAuthorizationContext, path: string, init: ProxyHttpInit = {}): Promise<T> => {
+  const proxyData = async <T = unknown>(instanceId: string, actor: InteractiveActor, path: string, init: ProxyHttpInit = {}): Promise<T> => {
     const response = await service.proxyInstanceHttp(instanceId, path, {
       ...init,
       headers: instanceChannelHeaders(service, actor, init.headers, init.body !== undefined),
@@ -327,7 +327,7 @@ export function registerEmbeddedBrowserControlRoutes(options: RegisterEmbeddedBr
 
 function instanceChannelHeaders(
   service: ControlPlaneService,
-  actor: ControlPlaneUserAuthorizationContext,
+  actor: InteractiveActor,
   extra?: Record<string, string>,
   hasBody = false,
 ) {
@@ -396,12 +396,6 @@ function publicConnection(access: EmbeddedBrowserChannelAccess, registryEpoch: s
 function browserChannelAuthorizationToken(value: unknown) {
   if (typeof value !== "string" || !value.startsWith("BrowserControl ")) return "";
   return value.slice("BrowserControl ".length).trim();
-}
-
-function requireUserActor(request: FastifyRequest): ControlPlaneUserAuthorizationContext {
-  const actor = controlPlaneRequestActor(request);
-  if (actor?.type === "user") return actor;
-  throw Object.assign(new Error("A signed-in Control Plane user is required."), { statusCode: 403, code: "BROWSER_CHANNEL_USER_REQUIRED" });
 }
 
 function sourceParams(params: unknown) {

@@ -1,7 +1,7 @@
 import type { FastifyRequest } from "fastify";
 import type { ControlPlaneService } from "../application/service.ts";
 import type {
-  ControlPlaneUserAuthorizationContext,
+  InteractiveActor,
   ControlPlaneAction,
   ControlPlaneResource,
   ResolvedControlPlaneResourceScope,
@@ -19,7 +19,7 @@ function nodeScope(nodeId: string): ResolvedControlPlaneResourceScope {
   return { kind: "node", nodeId };
 }
 
-async function instanceScope(service: ControlPlaneService, instanceId: string, actor?: ControlPlaneUserAuthorizationContext): Promise<ResolvedControlPlaneResourceScope> {
+async function instanceScope(service: ControlPlaneService, instanceId: string, actor?: InteractiveActor): Promise<ResolvedControlPlaneResourceScope> {
   if (!actor) return { kind: "instance-derived", nodeId: "", instanceId };
   const instance = service.requireControlledInstanceForAuthorization(instanceId);
   return { kind: "instance-derived", nodeId: instance.nodeId, instanceId: instance.id };
@@ -35,7 +35,7 @@ export async function resolveRequestResourceScopes(
   request: Pick<FastifyRequest, "params" | "body">,
   routePath: string,
   resource: ControlPlaneResource,
-  actor?: ControlPlaneUserAuthorizationContext,
+  actor?: InteractiveActor,
   action?: ControlPlaneAction,
 ): Promise<ResolvedControlPlaneResourceScope[] | undefined> {
   const params = record(request.params);

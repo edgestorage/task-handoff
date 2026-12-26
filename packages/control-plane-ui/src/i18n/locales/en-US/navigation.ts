@@ -133,6 +133,8 @@ export const navigation = {
     deny: "Deny",
   },
   trustApproval: {
+    localUser: "Linked local user",
+    boundUser: "Once approved, this device will use local user {user}’s current permissions.",
     showDetails: "Details",
     hideDetails: "Hide details",
     comparisonCodeHint: "Compare this short code with the target before approving. It is not a password.",

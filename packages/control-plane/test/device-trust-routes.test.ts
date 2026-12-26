@@ -10,7 +10,7 @@ import { createControlPlaneDeviceTrustStore } from "../src/control-plane/device-
 import {
   CloudDeviceTrustService,
   type CloudDeviceTrustActor,
-  type CloudDeviceTrustResolvedRole,
+  type CloudDeviceUserResolver,
 } from "../src/control-plane/device-trust/service.ts";
 import {
   fingerprintDevicePublicKey,
@@ -20,15 +20,11 @@ import { registerDeviceTrustRoutes } from "../src/control-plane/http/device-trus
 
 const START = Date.parse("2026-10-26T08:00:00.000Z");
 const BINDING_ID = "binding_routes";
-const ADMIN_ROLE: CloudDeviceTrustResolvedRole = {
+const ADMIN_ROLE: Awaited<ReturnType<CloudDeviceUserResolver>> = {
+  userId: "user_one", nodeScope: { kind: "all" }, instanceScope: { kind: "inherit-node-scope" },
   roleIds: ["role_admin"],
   permissionIds: ["settings:manage", "ai-sessions:read"],
   authorizationRevision: 1,
-};
-const OPERATOR_ROLE: CloudDeviceTrustResolvedRole = {
-  roleIds: ["role_operator"],
-  permissionIds: ["ai-sessions:read"],
-  authorizationRevision: 2,
 };
 
 function authContext(devicePublicKey: string, overrides: { shareGrantId?: string; cloudAccessRoleId?: string } = {}): CloudClientAuthContext {
@@ -77,7 +73,7 @@ async function createFixture() {
   const closedPins: Array<{ pinId: string; reason: string }> = [];
   const service = new CloudDeviceTrustService(
     createControlPlaneDeviceTrustStore(database),
-    async (roleId) => roleId === "role_admin" ? ADMIN_ROLE : roleId === "role_operator" ? OPERATOR_ROLE : { roleIds: [], permissionIds: [], authorizationRevision: 1 },
+    async () => ADMIN_ROLE,
     {
       clock: () => START,
       closePinSessions: (pin, reason) => { closedPins.push({ pinId: pin.id, reason }); },
@@ -102,10 +98,7 @@ async function createFixture() {
       return actor;
     },
     bindingId: () => BINDING_ID,
-    roles: async () => [
-      { roleId: "role_admin", name: "Admin", status: "active", isAdmin: true },
-      { roleId: "role_operator", name: "Operator", status: "active", isAdmin: false },
-    ],
+    boundUserId: () => ADMIN_ROLE.userId,
   });
   return {
     app,
@@ -130,6 +123,23 @@ async function createFixture() {
     },
   };
 }
+
+test("v0.0.81 clients can approve bound-user devices without receiving the local role catalog", async () => {
+  const fixture = await createFixture();
+  try {
+    await fixture.service.observeClient(authContext("A".repeat(43), { cloudAccessRoleId: "role_bound_user" }));
+    const response = await fixture.app.inject({ method: "GET", url: "/api/device-trust" });
+    assert.equal(response.statusCode, 200, response.body);
+    const { requests, roles, boundUserId } = response.json().data;
+    assert.equal(boundUserId, "user_one");
+    assert.equal(roles.length, 1);
+    assert.equal(roles[0].roleId, requests[0].cloudAccessRoleId);
+    assert.equal(roles[0].status, "active");
+    assert.match(roles[0].name, /user_one/);
+  } finally {
+    await fixture.cleanup();
+  }
+});
 
 test("device trust routes require an admin and reject unpinned cloud administrators", async () => {
   const fixture = await createFixture();
@@ -158,10 +168,10 @@ test("a pinned cloud admin can decide another device while a pinned operator can
   try {
     const approvingDevice = await fixture.approvePending("B".repeat(43));
     const operatorDevice = await fixture.approvePending("C".repeat(43), "role_operator");
-    assert.equal(operatorDevice.pin.roleId, "role_operator");
+    assert.equal(operatorDevice.pin.cloudAccessRoleId, "role_operator");
     fixture.actors.set("cloud-admin-pinned", {
       type: "cloud-account",
-      id: "cloud-account:account_owner",
+      id: `cloud-account:${approvingDevice.pin.accountId}`,
       roleIds: ["role_admin"],
       permissionIds: ["settings:manage"],
       deviceTrustPinId: approvingDevice.pin.id,

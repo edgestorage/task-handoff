@@ -188,12 +188,12 @@ test('zero pending removes all presentation state and the next pending item appe
   expect(screen.getByTestId('preferred')).toHaveTextContent('false');
 });
 
-test('subscribes to instance events so thctl connection approvals arrive over the shared event stream', async () => {
+test('subscribes to instance and browser approvals over the shared event stream', async () => {
   await render(tree());
 
   expect(mockRegister).toHaveBeenCalledWith(expect.objectContaining({
     key: 'mobile-approval-center',
-    topics: expect.arrayContaining(['instances']),
+    topics: expect.arrayContaining(['instances', 'browser']),
   }));
 });
 

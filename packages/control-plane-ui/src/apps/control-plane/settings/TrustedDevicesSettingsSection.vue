@@ -29,7 +29,8 @@
               <Badge v-if="device.device.version" variant="secondary">v{{ device.device.version }}</Badge>
             </div>
             <dl class="trusted-device-summary">
-              <div><dt>{{ t("settings.deviceTrust.role") }}</dt><dd>{{ device.roleName || device.roleId }}</dd></div>
+              <div v-if="store.snapshot.value.boundUserId"><dt>{{ t("navigation.trustApproval.localUser") }}</dt><dd>{{ store.snapshot.value.boundUserId }}</dd></div>
+              <div v-else><dt>{{ t("settings.deviceTrust.role") }}</dt><dd>{{ device.roleName || device.roleId }}</dd></div>
               <div><dt>{{ t("settings.deviceTrust.access") }}</dt><dd>{{ accessLabel(device) }}</dd></div>
               <div><dt>{{ t("settings.deviceTrust.lastSeen") }}</dt><dd>{{ formatDate(device.lastSeenAt) }}</dd></div>
             </dl>
@@ -42,7 +43,7 @@
                 <div><dt>{{ t("settings.deviceTrust.kind") }}</dt><dd>{{ device.device.kind }}</dd></div>
                 <div><dt>{{ t("settings.deviceTrust.binding") }}</dt><dd>{{ device.bindingId }}</dd></div>
                 <div><dt>{{ t("settings.deviceTrust.account") }}</dt><dd>{{ device.accountId }}</dd></div>
-                <div><dt>{{ t("settings.deviceTrust.cloudRole") }}</dt><dd>{{ device.cloudAccessRoleId }}<template v-if="device.shareGrantId"> · {{ device.shareGrantId }}</template></dd></div>
+                <div v-if="device.shareGrantId"><dt>{{ t("navigation.deviceTrust.shareGrant") }}</dt><dd>{{ device.shareGrantId }}</dd></div>
                 <div><dt>{{ t("settings.deviceTrust.approved") }}</dt><dd>{{ formatDate(device.approvedAt) }} · {{ device.approvedByActorId }}</dd></div>
                 <div v-if="device.revokedAt"><dt>{{ t("settings.deviceTrust.revoked") }}</dt><dd>{{ formatDate(device.revokedAt) }}</dd></div>
               </dl>

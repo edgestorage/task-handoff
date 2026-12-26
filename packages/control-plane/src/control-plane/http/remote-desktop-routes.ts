@@ -49,8 +49,7 @@ export function registerRemoteDesktopRoutes(options: {
     renewAuthorization: options.renewAuthorization, issueIce: () => service.desktopTurn.issueIce(undefined, options.turn),
     watch: (principal, close) => {
       const actor = principal.actor;
-      if (actor.type === "user") return options.authorizationConnections.track({ userId: actor.userId, authorizationRevision: actor.authorizationRevision }, close);
-      if (actor.type === "cloud-account" && actor.ownerUserId && actor.ownerAuthorizationRevision !== undefined) return options.authorizationConnections.track({ userId: actor.ownerUserId, authorizationRevision: actor.ownerAuthorizationRevision }, close);
+      if (actor.type === "user" || actor.type === "cloud-account") return options.authorizationConnections.track(actor, close);
       return () => {};
     },
   });

@@ -79,6 +79,7 @@ const EVENT_PERMISSION_PREFIXES: ReadonlyArray<readonly [string, ControlPlanePer
 /** Events are a read surface. Unknown families fail closed instead of inheriting a broad allow. */
 export function cloudEventPermission(event: Pick<EventEnvelope, "type">): ControlPlanePermissionId | undefined {
   const type = String(event.type);
+  if (type === "thctl.instance-connections.changed") return "instances:interactive";
   if (type === "node.notification-policy.changed") return "secrets:manage";
   if (type === "device-trust.changed" || type === "node.control-plane-trust.changed") return "settings:manage";
   return EVENT_PERMISSION_PREFIXES.find(([prefix]) => type.startsWith(prefix))?.[1];
@@ -201,6 +202,9 @@ function apiRouteAuthorization(method: string, path: string): { action: ControlP
     return { action: method === "GET" ? "read" : "manage-node-auth", resource: { type: "node" } };
   }
   if (path.startsWith("/api/controlled-instances")) {
+    if (/^\/api\/controlled-instances\/[^/]+\/thctl-instance-connections(?:\/|$)/.test(path)) {
+      return { action: "interactive-access", resource: { type: "instance" } };
+    }
     if (/^\/api\/controlled-instances\/[^/]+\/th-mini-apps(?:\/|$)/.test(path)) {
       const interactive = /\/openings(?:\/|$)|\/frontend(?:\/|$)|\/bridge(?:\/|$)|\/debug(?:\/|$)/.test(path);
       return { action: interactive ? "interactive-access" : action, resource: { type: "instance" } };

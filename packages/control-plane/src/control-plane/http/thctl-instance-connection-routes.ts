@@ -1,4 +1,4 @@
-import type { FastifyInstance, FastifyRequest } from "fastify";
+import type { FastifyInstance } from "fastify";
 import {
   THCTL_INSTANCE_CONNECTIONS_CONTROL_PLANE_HEADER,
   THCTL_INSTANCE_CONNECTIONS_CONNECT_PATH,
@@ -27,10 +27,10 @@ import { createId } from "@task-handoff/runtime-shared/persistence/store";
 import type { ControlPlaneService } from "../application/service.ts";
 import type { ControlPlaneAuth } from "../auth/service.ts";
 import type { AuthorizationConnectionRegistry } from "../auth/authorization-connections.ts";
-import { assertCan, instanceScopeAllows, type ControlPlaneUserAuthorizationContext } from "../auth/authorization.ts";
+import { assertCan, cloudAuditDetails, instanceScopeAllows, type InteractiveActor } from "../auth/authorization.ts";
 import type { ControlPlaneEventBus } from "../events/bus.ts";
 import type { ThctlInstanceConnectionChannel } from "../instances/thctl-instance-connection-channel.ts";
-import { controlPlaneRequestActor } from "./request-actor.ts";
+import { requireUserActor } from "./request-actor.ts";
 import {
   IdParamsSchema,
   InstanceThctlConnectionRequestParamsSchema,
@@ -57,16 +57,7 @@ type ProxySocket = {
 
 const LEGACY_EVENTS_KEEPALIVE_MS = 20_000;
 
-function requireUserActor(request: FastifyRequest): ControlPlaneUserAuthorizationContext {
-  const actor = controlPlaneRequestActor(request);
-  if (actor?.type === "user") return actor;
-  throw Object.assign(new Error("A signed-in Control Plane user is required."), {
-    statusCode: 403,
-    code: "THCTL_CONNECTION_USER_REQUIRED",
-  });
-}
-
-function instanceHeaders(service: ControlPlaneService, actor: ControlPlaneUserAuthorizationContext, hasBody: boolean) {
+function instanceHeaders(service: ControlPlaneService, actor: InteractiveActor, hasBody: boolean) {
   return {
     ...(hasBody ? { "content-type": "application/json" } : {}),
     [THCTL_INSTANCE_CONNECTIONS_CONTROL_PLANE_HEADER]: service.proxyPrivateStore.controlPlaneId(),
@@ -78,7 +69,7 @@ async function revokeApprovedInstanceAuthorization(
   service: ControlPlaneService,
   app: FastifyInstance,
   instanceId: string,
-  actor: ControlPlaneUserAuthorizationContext,
+  actor: InteractiveActor,
 ) {
   try {
     const headers = instanceHeaders(service, actor, false);
@@ -112,7 +103,7 @@ async function auditConnection(
   app: FastifyInstance,
   input: {
     action: "approve" | "deny" | "revoke" | "default" | "connect";
-    actorUserId: string;
+    actor: InteractiveActor;
     instanceId: string;
     targetId: string;
     details: Record<string, unknown>;
@@ -122,10 +113,10 @@ async function auditConnection(
     await auth.users.store.audit.put({
       id: createId("uaudit"),
       action: `thctl-instance.${input.action}`,
-      actorUserId: input.actorUserId,
+      actorUserId: input.actor.userId,
       targetType: "thctl-instance-connection",
       targetId: input.targetId,
-      details: { instanceId: input.instanceId, ...input.details },
+      details: { instanceId: input.instanceId, ...input.details, ...cloudAuditDetails(input.actor) },
       createdAt: new Date().toISOString(),
     });
   } catch (error) {
@@ -136,7 +127,7 @@ async function auditConnection(
 export function registerThctlInstanceConnectionRoutes(options: RegisterThctlInstanceConnectionRoutesOptions) {
   const { app, service, auth, authorizationConnections, events, channel } = options;
 
-  const authorizeInstance = async (actor: ControlPlaneUserAuthorizationContext, instanceId: string) => {
+  const authorizeInstance = async (actor: InteractiveActor, instanceId: string) => {
     const instance = await service.requireControlledInstance(instanceId, true);
     if (!instanceScopeAllows(actor.nodeScope, actor.instanceScope, instanceId, instance.nodeId)) {
       throw Object.assign(new Error("Controlled instance is not visible to this actor."), {
@@ -194,7 +185,7 @@ export function registerThctlInstanceConnectionRoutes(options: RegisterThctlInst
       const parsedResult = ThctlInstanceConnectionDecisionResultSchema.parse(result);
       await auditConnection(auth, app, {
         action: decision.decision,
-        actorUserId: actor.userId,
+        actor,
         instanceId: id,
         targetId: requestRef,
         details: { controlPlaneId: service.proxyPrivateStore.controlPlaneId(), requestRevision: parsedResult.requestRevision },
@@ -237,7 +228,7 @@ export function registerThctlInstanceConnectionRoutes(options: RegisterThctlInst
       await channel?.revoke(id);
       await auditConnection(auth, app, {
         action: "revoke",
-        actorUserId: actor.userId,
+        actor,
         instanceId: id,
         targetId: controlPlaneId,
         details: { controlPlaneId },
@@ -268,7 +259,7 @@ export function registerThctlInstanceConnectionRoutes(options: RegisterThctlInst
       const parsedResult = ThctlInstanceConnectionDefaultResultSchema.parse(result);
       await auditConnection(auth, app, {
         action: "default",
-        actorUserId: actor.userId,
+        actor,
         instanceId: id,
         targetId: parsedResult.controlPlaneId,
         details: {
@@ -319,7 +310,7 @@ export function registerThctlInstanceConnectionRoutes(options: RegisterThctlInst
       await channel.activate(id, actor);
       await auditConnection(auth, app, {
         action: "connect",
-        actorUserId: actor.userId,
+        actor,
         instanceId: id,
         targetId: parsedResult.controlPlaneId,
         details: {

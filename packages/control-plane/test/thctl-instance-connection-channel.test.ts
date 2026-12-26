@@ -70,6 +70,7 @@ function createChannel(
     instanceMode?: "supported" | "unsupported" | "network-error";
     streamTransportMode?: "supported" | "missing";
     identityPresent?: boolean;
+    resolveCloudApprover?: ConstructorParameters<typeof ThctlInstanceConnectionChannel>[0]["resolveCloudApprover"];
     permissions?: string[];
     audits?: unknown[];
     revokes?: string[];
@@ -170,6 +171,7 @@ function createChannel(
     service: service as never,
     auth,
     approvalStore: repository.thctlInstanceApprovals,
+    resolveCloudApprover: state.resolveCloudApprover,
     executeHttp: async (executingActor, request) => {
       state.httpCalls?.push({ actor: executingActor, request });
       return { status: 200, headers: {}, body: new Uint8Array() };
@@ -213,6 +215,40 @@ async function readySocket(channel: ThctlInstanceConnectionChannel, state: { ope
   });
   return socket;
 }
+
+test("cloud thctl approvals persist the device source and cannot transfer to a different binding user", async (context) => {
+  const current = await fixture();
+  context.after(() => current.cleanup());
+  const pin = await current.repository.cloudDeviceTrust.putPin({
+    id: "pin_one", bindingId: "binding_one", accountId: "acct_two", ownerAccountId: "acct_one", accessMode: "shared",
+    shareGrantId: "share_one", shareRevision: 1, cloudAccessRoleId: "role_viewer", devicePublicKey: "A".repeat(43),
+    clientKind: "mobile", clientPlatform: "ios", reportedName: "Device", status: "active", approvedByActorType: "user",
+    approvedByActorId: "user_admin", approvedAt: timestamp, lastSeenAt: timestamp, createdAt: timestamp, updatedAt: timestamp,
+    revision: 1, authorizationRevision: 1,
+  });
+  const cloud = { ...actor, type: "cloud-account" as const, accountId: pin.accountId, ownerAccountId: pin.ownerAccountId,
+    deviceTrustPinId: pin.id, deviceSessionId: "device_one", bindingId: pin.bindingId, bindingRevision: 1,
+    accessMode: pin.accessMode, accessRoleId: pin.cloudAccessRoleId, shareGrantId: pin.shareGrantId, shareRevision: pin.shareRevision };
+  const resolveCloudApprover = async (pinId: string, sessionId: string) => {
+    assert.equal(pinId, pin.id);
+    assert.equal(sessionId, cloud.deviceSessionId);
+    return cloud;
+  };
+  const first = createChannel(current.repository, { authorizationMode: "valid", opens: [], resolveCloudApprover });
+  await first.channel.activate("instance_one", cloud);
+  await readySocket(first.channel, first.state);
+  first.channel.close();
+  const stored = await current.repository.thctlInstanceApprovals.get("instance_one");
+  assert.equal(stored?.devicePinId, pin.id);
+  assert.equal(stored?.identityId, undefined);
+  const restored = createChannel(current.repository, { authorizationMode: "valid", opens: [], resolveCloudApprover, identityPresent: false });
+  await restored.channel.init();
+  await readySocket(restored.channel, restored.state);
+  cloud.userId = "user_two";
+  await restored.channel.revalidateUser(actor.userId);
+  assert.equal(await current.repository.thctlInstanceApprovals.get("instance_one"), undefined);
+  restored.channel.close();
+});
 
 test("managed thctl approvals survive restart and revocation remains durable", async () => {
   const current = await fixture();

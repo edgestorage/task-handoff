@@ -151,7 +151,7 @@ export class ControlPlaneEventBus {
       const audienceMatches = !options.audienceUserId
         || client.authorization?.userId === options.audienceUserId
         || client.authorization?.ownerUserId === options.audienceUserId;
-      if (client.readyState === client.OPEN && audienceMatches && authorizedEvent(client, event) && subscribed(client.topics, topic, type) && subscribedInstance(client.instanceIds, event.scope) && subscribedResourceMetrics(client, event) && subscribedAiSessionTransient(client, event)) {
+      if (client.readyState === client.OPEN && audienceMatches && authorizedEvent(client.authorization, event) && subscribed(client.topics, topic, type) && subscribedInstance(client.instanceIds, event.scope) && subscribedResourceMetrics(client, event) && subscribedAiSessionTransient(client, event)) {
         const projected = projectAuthorityEvent(event, client.aiSessionHierarchy, options.aiSessionProjection);
         const frame = projected === event
           ? client.eventEnvelopeVersion === COMPACT_EVENT_ENVELOPE_VERSION ? compactFrame ??= encodedCompactPublicEvent(event) : { encoded, bytes: encodedBytes }
@@ -436,8 +436,9 @@ const NODE_DERIVED_EVENT_TOPICS = new Set([
   "browser",
 ]);
 
-function authorizedEvent(client: EventSocket, event: EventEnvelope) {
-  const authorization = client.authorization;
+export function authorizedEvent(authorization: (Pick<EventAuthorizationBinding, "permissionIds" | "allowedNodeIds"> & {
+  allowedInstanceIds?: Pick<ReadonlySet<string>, "has">;
+}) | undefined, event: EventEnvelope) {
   if ((event.type === NotificationChangedEvent || event.type === NotificationExpiredEvent || event.type === NotificationReadChangedEvent)
     && (!event.scope?.instanceId || !authorization?.permissionIds.includes("ai-sessions:read"))) return false;
   if (event.type === NotificationPolicyChangedEvent && (!event.scope?.nodeId || !authorization?.permissionIds.includes("secrets:manage"))) return false;

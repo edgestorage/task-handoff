@@ -6,7 +6,8 @@ import websocket from "@fastify/websocket";
 import type { WebSocket as WebSocketClient } from "ws";
 import { z } from "zod";
 import { AuthorizationConnectionRegistry } from "../src/control-plane/auth/authorization-connections.ts";
-import type { ControlPlaneUserAuthorizationContext } from "../src/control-plane/auth/authorization.ts";
+import type { ControlPlaneUserAuthorizationContext, InteractiveActor } from "../src/control-plane/auth/authorization.ts";
+import { THCTL_INSTANCE_CONNECTIONS_USER_HEADER } from "@task-handoff/protocol/thctl-instance-connections";
 import { ControlPlaneEventBus } from "../src/control-plane/events/bus.ts";
 import { registerThctlInstanceConnectionRoutes } from "../src/control-plane/http/thctl-instance-connection-routes.ts";
 import { setControlPlaneRequestActor } from "../src/control-plane/http/request-actor.ts";
@@ -24,7 +25,7 @@ const actor: ControlPlaneUserAuthorizationContext = {
 };
 const timestamp = "2026-11-26T00:00:00.000Z";
 
-async function fixture() {
+async function fixture(caller: InteractiveActor = actor) {
   const app = Fastify();
   await app.register(websocket);
   const requests: Array<{ path: string; method: string; body?: unknown }> = [];
@@ -52,11 +53,15 @@ async function fixture() {
     },
     proxyPrivateStore: { controlPlaneId: () => "control_plane_one" },
     async thctlInstanceConnectionsRequest(_instanceId: string, path: string, init: RequestInit) {
+      assert.equal(new Headers(init.headers).get(THCTL_INSTANCE_CONNECTIONS_USER_HEADER), actor.userId);
       requests.push({
         path,
         method: init.method || "GET",
         ...(init.body ? { body: JSON.parse(String(init.body)) } : {}),
       });
+      if (init.method === "GET") return {
+        protocolVersion: "2026-11-26", instanceId: _instanceId, generation: "generation_one", revision: 1, pendingRequests: [], connections: [],
+      };
       if (init.method === "PUT" && path.endsWith("/connect")) {
         return {
           generation: "generation_one",
@@ -79,7 +84,7 @@ async function fixture() {
         return {
           generation: "generation_one",
           requestRef: "request_one",
-          decision: "approve",
+          decision: JSON.parse(String(init.body)).decision,
           requestRevision: 1,
           snapshotRevision: 2,
           decidedAt: timestamp,
@@ -121,7 +126,7 @@ async function fixture() {
   const authorizationConnections = new AuthorizationConnectionRegistry();
   const events = new ControlPlaneEventBus();
   app.addHook("onRequest", async (request) => {
-    setControlPlaneRequestActor(request, actor);
+    setControlPlaneRequestActor(request, caller);
   });
   app.setErrorHandler((error, _request, reply) => {
     if (error instanceof z.ZodError) {
@@ -144,6 +149,32 @@ async function fixture() {
     channel: channel as never,
   });
   return { app, requests, activations, revocations, audits, authorizationConnections, events };
+}
+
+for (const accessMode of ["owner", "shared"] as const) {
+  test(`${accessMode} thctl lookup and decisions use the binding user and audit the actual account`, async (context) => {
+    const caller = {
+      ...actor, type: "cloud-account" as const, accountId: accessMode === "shared" ? "acct_two" : "acct_one",
+      ownerAccountId: "acct_one", accessMode, bindingId: "binding_one", bindingRevision: 1, accessRoleId: "role_viewer",
+      deviceSessionId: "session_one", deviceTrustPinId: "pin_one", ...(accessMode === "shared" ? { shareGrantId: "share_one", shareRevision: 1 } : {}),
+    };
+    const current = await fixture(caller);
+    context.after(() => current.app.close());
+    const url = "/api/controlled-instances/instance_one/thctl-instance-connections";
+    const snapshot = await current.app.inject({ method: "GET", url });
+    assert.equal(snapshot.statusCode, 200, snapshot.body);
+    for (const decision of ["approve", "deny"]) {
+      const response = await current.app.inject({ method: "POST", url: `${url}/requests/request_one/decision`,
+        payload: { decision, expectedGeneration: "generation_one", expectedRequestRevision: 0, userId: "not_the_binding_user" } });
+      assert.equal(response.statusCode, 200, response.body);
+      const audit = current.audits.at(-1)!;
+      assert.equal(audit.actorUserId, actor.userId);
+      assert.equal((audit.details as Record<string, unknown>).accountId, caller.accountId);
+    }
+    assert.deepEqual(current.activations, ["instance_one"]);
+    caller.permissionIds = [];
+    assert.equal((await current.app.inject({ method: "GET", url })).statusCode, 403);
+  });
 }
 
 test("managed thctl decision route validates path parameters separately from and forwards only the decision body", async () => {

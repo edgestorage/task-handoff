@@ -1,14 +1,12 @@
 import {
-  EmbeddedBrowserAccessRequestViewSchema,
-  EmbeddedBrowserAccessViewSchema,
   EmbeddedBrowserCreationContextSnapshotSchema,
   EmbeddedBrowserDefaultContextClaimResultSchema,
   type EmbeddedBrowserAccessView,
-  type EmbeddedBrowserAccessRequestView,
   type EmbeddedBrowserCreationContextSnapshot,
   type EmbeddedBrowserDefaultContextClaimResult,
 } from "@task-handoff/protocol/embedded-browser-control";
-import { deleteApiData, getApiData, postApiData, putApiData } from "./client";
+import { deleteApiData, getApiData, putApiData } from "./client";
+import { sharedControlPlaneClient } from "./sharedClient";
 
 const instanceRoute = (instanceId: string, suffix: string) =>
   `controlled-instances/${encodeURIComponent(instanceId)}/browser-control${suffix}`;
@@ -42,34 +40,16 @@ export async function revokeBrowserCreationContext(
   return deleteApiData<unknown>(instanceRoute(instanceId, "/creation-context"), { sourceRef, expectedRevision });
 }
 
-export async function grantBrowserControlAccess(
-  instanceId: string,
-  request?: { requestRef?: string; expectedRevision?: number },
-): Promise<EmbeddedBrowserAccessView> {
-  const data = await postApiData<unknown>(instanceRoute(instanceId, "/access"), request ?? {});
-  return EmbeddedBrowserAccessViewSchema.parse(data);
-}
+export const grantBrowserControlAccess = sharedControlPlaneClient.browser.grantControlAccess;
+export const denyBrowserControlAccessRequest = sharedControlPlaneClient.browser.denyControlAccess;
 
 export async function getBrowserControlAccess(
   instanceId: string,
   options: { signal?: AbortSignal } = {},
 ): Promise<EmbeddedBrowserAccessView> {
-  const data = await getApiData<unknown>(instanceRoute(instanceId, "/access"), { ...options, retry: 0 });
-  return EmbeddedBrowserAccessViewSchema.parse(data);
+  return sharedControlPlaneClient.browser.controlAccess(instanceId, options.signal);
 }
 
 export async function revokeBrowserControlAccess(instanceId: string): Promise<{ revokedLeases: number }> {
   return deleteApiData<{ revokedLeases: number }>(instanceRoute(instanceId, "/access"));
-}
-
-export async function denyBrowserControlAccessRequest(
-  instanceId: string,
-  requestRef: string,
-  expectedRevision?: number,
-): Promise<EmbeddedBrowserAccessRequestView> {
-  const data = await postApiData<unknown>(
-    instanceRoute(instanceId, `/access-requests/${encodeURIComponent(requestRef)}/deny`),
-    expectedRevision === undefined ? {} : { expectedRevision },
-  );
-  return EmbeddedBrowserAccessRequestViewSchema.parse(data);
 }

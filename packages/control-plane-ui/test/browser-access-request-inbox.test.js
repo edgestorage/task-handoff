@@ -35,7 +35,7 @@ test("Agent browser access requests are approved from the shared approval center
   assert.match(workbench, /decideActionInboxBrowserAccess/);
   assert.match(events, /event\.type === "browser\.access\.request\.changed"/);
   assert.match(events, /event\.type === "browser\.cdp-access\.source-ensure-requested"/);
-  assert.match(api, /access-requests\/\$\{encodeURIComponent\(requestRef\)\}\/deny/);
+  assert.match(api, /denyBrowserControlAccessRequest = sharedControlPlaneClient\.browser\.denyControlAccess/);
 });
 
 test("choosing the first default creation panel also grants instance browser access", () => {

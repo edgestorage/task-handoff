@@ -1,5 +1,6 @@
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
+import { BOUND_USER_ACCESS_WIRE_ID } from "@task-handoff/cloud-contracts";
 import {
   CloudDeviceTrustDecisionSchema,
   CloudDeviceTrustRevokeSchema,
@@ -12,13 +13,22 @@ type DeviceTrustRouteContext = {
   service: CloudDeviceTrustService;
   actor(request: FastifyRequest): CloudDeviceTrustActor;
   bindingId(request: FastifyRequest): string | undefined;
-  roles(): Promise<CloudDeviceTrustRoleOption[]>;
+  boundUserId(): string | undefined;
 };
 
 export function registerDeviceTrustRoutes(app: FastifyInstance, context: DeviceTrustRouteContext) {
-  const snapshot = async (request: FastifyRequest) => CloudDeviceTrustSnapshotSchema.parse(
-    await context.service.snapshot(context.bindingId(request), await context.roles()),
-  );
+  const snapshot = async (request: FastifyRequest) => {
+    const bindingId = context.bindingId(request);
+    const boundUserId = bindingId && context.boundUserId();
+    // Compatibility for v0.0.81: the decision button requires a matching active option, not a grant.
+    const roles: CloudDeviceTrustRoleOption[] = boundUserId ? [{
+      roleId: BOUND_USER_ACCESS_WIRE_ID, name: `Bound user: ${boundUserId}`.slice(0, 120), status: "active", isAdmin: false,
+    }] : [];
+    return CloudDeviceTrustSnapshotSchema.parse({
+      ...await context.service.snapshot(bindingId, roles),
+      boundUserId,
+    });
+  };
 
   app.get("/api/device-trust", async (request) => {
     await context.service.assertTrustedAdmin(context.actor(request));

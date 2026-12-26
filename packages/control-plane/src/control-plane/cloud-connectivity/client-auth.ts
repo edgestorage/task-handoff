@@ -1,10 +1,10 @@
 import { createHash, createPublicKey, verify } from "node:crypto";
 import {
   AccessTicketSchema,
+  BOUND_USER_ACCESS_WIRE_ID,
   ClientHelloSchema,
   RelaySessionGrantSchema,
   RelaySessionTranscriptTicketSchema,
-  cloudDeviceAuthBindings,
   cloudDeviceAuthSigningInput,
   cloudDeviceComparisonCodeInput,
   cloudDeviceFingerprintInput,
@@ -82,6 +82,10 @@ export function authenticateCloudClient(input: {
   const publicKey = createPublicKey({ key: { kty: "OKP", crv: "Ed25519", x: devicePublicKey }, format: "jwk" });
   if (!verify(null, Buffer.from(signingInput), publicKey, Buffer.from(hello.deviceAuth.signature, "base64url"))) {
     throw new CloudClientAuthenticationError("CLOUD_DEVICE_AUTH_INVALID", "The device authentication signature is invalid.");
+  }
+  // Compatibility for v0.0.81: an outstanding limited share is not consent to use the bound account.
+  if (ticket.accessMode === "shared" && ticket.accessRoleId !== BOUND_USER_ACCESS_WIRE_ID) {
+    throw new CloudClientAuthenticationError("CLOUD_SHARE_RECONFIRMATION_REQUIRED", "The owner must confirm this share for bound-user access.");
   }
   const deviceFingerprint = fingerprintDevicePublicKey(devicePublicKey);
   return {

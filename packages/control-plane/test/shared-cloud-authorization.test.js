@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { can } from "../src/control-plane/auth/authorization.ts";
+import { requestCanAccessInstance, requestCanAccessNode } from "../src/control-plane/http/access-projection.ts";
+import { setControlPlaneRequestActor } from "../src/control-plane/http/request-actor.ts";
 import { cloudEventAllowed, cloudEventPermission, cloudRelayRouteReachable, routeAuthorization } from "../src/control-plane/http/cloud-relay-authorization.ts";
 
 function sharedActor(roleId, permissionIds, extra = {}) {
@@ -21,6 +23,31 @@ function sharedActor(roleId, permissionIds, extra = {}) {
     ...extra,
   };
 }
+
+test('local and cloud projections respect the same selected resources', () => {
+  for (const mode of ['user', 'owner', 'shared']) {
+    const request = {};
+    setControlPlaneRequestActor(request, sharedActor('limited', ['nodes:read', 'instances:read'], {
+      type: mode === 'user' ? 'user' : 'cloud-account', accessMode: mode, userId: 'user_a',
+      nodeScope: { kind: 'selected', nodeIds: ['node_a'] }, instanceScope: { kind: 'selected', instanceIds: ['instance_a'] },
+    }));
+    assert.equal(requestCanAccessNode(request, 'node_a'), true);
+    assert.equal(requestCanAccessNode(request, 'node_b'), false);
+    assert.equal(requestCanAccessInstance(request, { id: 'instance_a', nodeId: 'node_a' }), true);
+    assert.equal(requestCanAccessInstance(request, { id: 'instance_b', nodeId: 'node_a' }), false);
+  }
+});
+
+test('thctl connection actions and changes require interactive access, not management or read access', () => {
+  const path = '/api/controlled-instances/instance_a/thctl-instance-connections';
+  for (const [method, suffix] of [['GET', ''], ['POST', '/requests/request_a/decision'], ['PUT', '/connect'], ['PUT', '/default'], ['DELETE', '/connections/cp_a']]) {
+    assert.equal(routeAuthorization(method, path + suffix).action, 'interactive-access');
+  }
+  const event = { type: 'thctl.instance-connections.changed', topic: 'instances' };
+  assert.equal(cloudEventAllowed(sharedActor('operator', ['instances:interactive']), event), true);
+  assert.equal(cloudEventAllowed(sharedActor('viewer', ['instances:read']), event), false);
+  assert.equal(cloudEventAllowed(sharedActor('operator', ['instances:interactive']), { ...event, type: 'thctl.unknown' }), false);
+});
 
 test('retained volume inventory and destructive actions require node management for every actor', () => {
   for (const [method, suffix] of [['GET', ''], ['POST', '/storage_1/restore'], ['POST', '/storage_1/cleanup']]) {

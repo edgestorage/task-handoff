@@ -49,6 +49,7 @@ test("database setup uses canonical ordered cp-prefixed migrations per dialect",
       "0020_notification_push",
       "0021_live_activities",
       "0022_notification_cursors",
+      "0023_cloud_user_bindings",
     ]);
     assert.doesNotMatch(migrations[0]!.sql, /control_plane_/);
     assert.match(migrations[0]!.sql, /CREATE TABLE cp_user_access_grants/);
@@ -83,6 +84,38 @@ test("database setup uses canonical ordered cp-prefixed migrations per dialect",
       const authorizationRevisionMigration = migrations.find((migration) => migration.id === "0012_cloud_device_trust_authorization_revision_bigint")!;
       assert.match(authorizationRevisionMigration.sql, /ALTER COLUMN authorization_revision TYPE BIGINT/);
     }
+  }
+});
+
+test("v0.0.81 local thctl approvals survive migration and legacy shared pins require renewed trust", () => {
+  const database = new DatabaseSync(":memory:");
+  try {
+    database.exec("PRAGMA foreign_keys = ON");
+    const migration = sqliteMigrations.findIndex(entry => entry.id === "0023_cloud_user_bindings");
+    for (const entry of sqliteMigrations.slice(0, migration)) database.exec(entry.sql);
+    database.exec(`
+      INSERT INTO cp_users (id, display_name, status, created_at, updated_at) VALUES ('user_one', 'One', 'active', 'now', 'now');
+      INSERT INTO cp_login_identities (id, user_id, kind, created_at, updated_at) VALUES ('identity_one', 'user_one', 'local-password', 'now', 'now');
+      INSERT INTO cp_roles (id, name, system, status, permission_ids, created_at, updated_at) VALUES ('role_reader', 'Reader', 0, 'active', '[]', 'now', 'now');
+      INSERT INTO cp_thctl_instance_approvals VALUES ('inst_one', 'user_one', 'identity_one', 'now', 'now');
+    `);
+    const insert = database.prepare(`INSERT INTO cp_cloud_device_pins
+      (id, binding_id, account_id, owner_account_id, access_mode, share_grant_id, cloud_access_role_id, device_public_key,
+       reported_name, client_kind, client_platform, role_id, status, approved_by_actor_type, approved_by_actor_id,
+       approved_at, last_seen_at, authorization_revision, revision, created_at, updated_at)
+      VALUES (?, 'binding_one', ?, 'acct_one', ?, ?, 'role_reader', 'key', 'Phone', 'mobile', 'ios', 'role_reader', 'active',
+        'user', 'user_one', 'now', 'now', 1, 1, 'now', 'now')`);
+    insert.run("pin_one", "acct_one", "owner", null);
+    insert.run("pin_two", "acct_two", "shared", "share_one");
+    database.exec(sqliteMigrations[migration]!.sql);
+    assert.deepEqual(database.prepare("SELECT status FROM cp_cloud_device_pins ORDER BY id").all().map(row => row.status), ["active", "revoked"]);
+    const approval = database.prepare("SELECT * FROM cp_thctl_instance_approvals").get()!;
+    assert.equal(approval.identity_id, "identity_one");
+    assert.equal(approval.device_pin_id, null);
+    assert.throws(() => database.exec("UPDATE cp_thctl_instance_approvals SET device_pin_id = 'pin_one', device_session_id = 'session_one'"), /CHECK constraint/);
+    assert.deepEqual(database.prepare("PRAGMA foreign_key_check").all(), []);
+  } finally {
+    database.close();
   }
 });
 

@@ -108,5 +108,5 @@ test("workbench wires the shared refresh predicate and the stable recovery key",
   assert.match(store, /const inFlight = new Map<string, Promise<void>>\(\)/);
   assert.match(store, /if \(!options\.force\) return existing/);
   assert.match(store, /refreshInstance\(instance, \{ force: true \}\)/);
-  assert.match(api, /getBrowserControlAccess\([\s\S]*?retry: 0/);
+  assert.match(api, /sharedControlPlaneClient\.browser\.controlAccess\(instanceId, options\.signal\)/);
 });

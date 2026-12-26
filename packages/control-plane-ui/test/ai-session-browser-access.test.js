@@ -12,7 +12,7 @@ test("Agent browser access belongs to the controlled instance, not an AI Session
   assert.doesNotMatch(panel, /grantBrowserControlAccess|revokeBrowserControlAccess|getBrowserControlAccess/);
   assert.doesNotMatch(panel, /agentAccessGrant|agentAccessRevoke/);
   assert.match(api, /controlled-instances\/\$\{encodeURIComponent\(instanceId\)\}\/browser-control\$\{suffix\}/);
-  assert.match(api, /grantBrowserControlAccess\(\s*instanceId: string,/);
+  assert.match(api, /grantBrowserControlAccess = sharedControlPlaneClient\.browser\.grantControlAccess/);
   assert.match(api, /getBrowserControlAccess\(\s*instanceId: string,/);
   assert.match(api, /revokeBrowserControlAccess\(instanceId: string\)/);
 });

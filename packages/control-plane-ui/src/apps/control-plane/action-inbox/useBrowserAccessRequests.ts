@@ -1,5 +1,6 @@
 import { onBeforeUnmount, onMounted, ref, shallowReactive, watch, type InjectionKey } from "vue";
-import type { EmbeddedBrowserAccessRequestView, EmbeddedBrowserAccessView } from "@task-handoff/protocol/embedded-browser-control";
+import type { EmbeddedBrowserAccessView } from "@task-handoff/protocol/embedded-browser-control";
+import { browserAccessApprovalItem, type BrowserAccessApprovalItem } from "@task-handoff/control-plane-client";
 import {
   denyBrowserControlAccessRequest,
   getBrowserControlAccess,
@@ -21,14 +22,7 @@ import {
 export type { BrowserAccessRequestInstance } from "./browserAccessRecovery";
 export const browserAccessKey: InjectionKey<ReturnType<typeof useBrowserAccessRequests>> = Symbol("browserAccess");
 
-export type BrowserAccessRequestItem = {
-  type: "browser-access-request";
-  key: string;
-  instanceId: string;
-  instanceName: string;
-  request: EmbeddedBrowserAccessRequestView;
-  sessionTitle?: string;
-};
+export type BrowserAccessRequestItem = BrowserAccessApprovalItem;
 
 export function useBrowserAccessRequests(
   instances: () => readonly BrowserAccessRequestInstance[],
@@ -42,17 +36,6 @@ export function useBrowserAccessRequests(
   const autoApprovalAttempts = new Set<string>();
   const deniedRequestRefs = new Set<string>();
   let recoveryEpoch = 0;
-
-  function itemFor(instance: BrowserAccessRequestInstance, request: EmbeddedBrowserAccessRequestView | undefined) {
-    if (!request) return undefined;
-    return {
-      type: "browser-access-request" as const,
-      key: `browser-access-request:${instance.id}:${request.requestRef}`,
-      instanceId: instance.id,
-      instanceName: instance.name,
-      request,
-    };
-  }
 
   async function maybeAutoApprove(instance: BrowserAccessRequestInstance, item: BrowserAccessRequestItem) {
     const expected = item.request.expectedControlPlaneId;
@@ -106,7 +89,7 @@ export function useBrowserAccessRequests(
         const access = await getBrowserControlAccess(instance.id);
         if (!enabled() || requestEpochs.get(instance.id) !== epoch) return;
         snapshots.set(instance.id, access);
-        const item = itemFor(instance, access.pendingRequest);
+        const item = access.pendingRequest && browserAccessApprovalItem("", instance, access.pendingRequest);
         items.value = [
           ...items.value.filter((entry) => entry.instanceId !== instance.id),
           ...(item ? [item] : []),

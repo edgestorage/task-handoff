@@ -21,6 +21,7 @@ export type ControlPlaneActor =
   | ControlPlaneUserAuthorizationContext
   | {
     type: "cloud-account";
+    userId: string;
     accountId: string;
     ownerAccountId: string;
     deviceSessionId: string;
@@ -33,9 +34,6 @@ export type ControlPlaneActor =
     shareGrantId?: string;
     shareRevision?: number;
     deviceTrustPinId?: string;
-    /** Local owner of the Cloud account, resolved by the Control Plane after device trust. */
-    ownerUserId?: string;
-    ownerAuthorizationRevision?: number;
     nodeScope: ControlPlaneUserNodeScope;
     instanceScope?: ControlPlaneUserInstanceScope;
     authorizationRevision: number;
@@ -116,7 +114,20 @@ export function scopeAllows(actor: Pick<ControlPlaneUserAuthorizationContext, "n
   return instanceScopeAllows(actor.nodeScope, actor.instanceScope, resourceScope.instanceId, resourceScope.nodeId);
 }
 
-export function canAccessResolvedResource(actor: ControlPlaneUserAuthorizationContext, action: ControlPlaneAction, resource: ControlPlaneResource, resourceScope: ResolvedControlPlaneResourceScope) {
+export type InteractiveActor = ControlPlaneUserAuthorizationContext | ControlPlaneCloudAccountActor;
+
+export function isInteractiveActor(actor: ControlPlaneActor | undefined): actor is InteractiveActor {
+  return actor?.type === "user" || actor?.type === "cloud-account";
+}
+
+export function cloudAuditDetails(actor: InteractiveActor) {
+  return actor.type === "cloud-account" ? {
+    actorType: actor.type, accountId: actor.accountId, deviceSessionId: actor.deviceSessionId,
+    bindingId: actor.bindingId, accessMode: actor.accessMode, ...(actor.shareGrantId ? { shareGrantId: actor.shareGrantId } : {}),
+  } : {};
+}
+
+export function canAccessResolvedResource(actor: InteractiveActor, action: ControlPlaneAction, resource: ControlPlaneResource, resourceScope: ResolvedControlPlaneResourceScope) {
   return userCan(actor, action, resource) && scopeAllows(actor, resourceScope);
 }
 
@@ -137,13 +148,13 @@ export type ControlPlaneCloudAccountActor = Extract<ControlPlaneActor, { type: "
 
 export function cloudAccountAuthorization(actor: ControlPlaneCloudAccountActor): ControlPlaneCurrentAuthorization {
   return {
-    userId: `cloud-account:${actor.accountId}`,
+    userId: actor.userId,
     identityId: `cloud-device:${actor.deviceSessionId}`,
     roleIds: actor.roleIds,
     permissionIds: actor.permissionIds,
     nodeScope: actor.nodeScope,
     instanceScope: actor.instanceScope ?? { kind: "inherit-node-scope" },
-    authorizationRevision: Math.max(1, actor.authorizationRevision, actor.bindingRevision, actor.shareRevision ?? 1),
+    authorizationRevision: actor.authorizationRevision,
   };
 }
 
@@ -152,7 +163,7 @@ export function assertCan(actor: ControlPlaneActor, action: ControlPlaneAction, 
   throw forbiddenError(action, resource);
 }
 
-export function assertCanAccessResolvedResource(actor: ControlPlaneUserAuthorizationContext, action: ControlPlaneAction, resource: ControlPlaneResource, resourceScope: ResolvedControlPlaneResourceScope) {
+export function assertCanAccessResolvedResource(actor: InteractiveActor, action: ControlPlaneAction, resource: ControlPlaneResource, resourceScope: ResolvedControlPlaneResourceScope) {
   if (!userCan(actor, action, resource)) throw forbiddenError(action, resource);
   if (scopeAllows(actor, resourceScope)) return;
   throw Object.assign(new Error("The requested resource is not visible."), { statusCode: 404, code: "CONTROL_PLANE_RESOURCE_NOT_VISIBLE" });

@@ -6,6 +6,7 @@ import {
   aiSessionApprovalItems,
   approvalCenterBadgeText,
   approvalCenterPendingCount,
+  browserAccessApprovalItem,
   deviceTrustApprovalItems,
   mergeApprovalCenterItems,
   nodeControlPlaneTrustApprovalItems,
@@ -14,6 +15,7 @@ import {
   thctlInstanceConnectionApprovalItems,
   type ApprovalCenterItem,
 } from "../src/approval-center.ts";
+import { createControlPlaneBrowserApi } from "../src/browser.ts";
 
 const ts = (minute: number) => `2026-10-31T00:${String(minute).padStart(2, "0")}:00.000Z`;
 const fingerprint = `sha256:${"a".repeat(43)}`;
@@ -130,11 +132,40 @@ const thctlConnectionRequest = {
   expiresAt: "2026-10-31T01:00:00.000Z",
 };
 
-test("approval-center projections combine all six sources and use one stable order", () => {
+const browserRequest = {
+  requestRef: "browser/a", requesterSessionRef: "ses_a", revision: 3, createdAt: ts(7), expiresAt: ts(10),
+};
+
+test("browser approvals use the instance route and fence both decisions to the displayed request", async () => {
+  const calls: { path: string; init?: RequestInit & { retry?: 0 } }[] = [];
+  const browser = createControlPlaneBrowserApi({
+    async request(path, schema, init) {
+      calls.push({ path, init });
+      return schema.parse({ data: path.endsWith('/deny') ? browserRequest : {
+        active: Boolean(init?.method), revision: 1, pendingRequest: init?.method ? null : browserRequest,
+      } });
+    },
+  });
+  const signal = new AbortController().signal;
+  const snapshot = await browser.controlAccess("ins/a", signal);
+  assert.deepEqual(snapshot.pendingRequest, browserRequest);
+  const decision = { requestRef: browserRequest.requestRef, expectedRevision: browserRequest.revision };
+  assert.equal((await browser.grantControlAccess("ins/a", decision)).active, true);
+  assert.deepEqual(await browser.denyControlAccess("ins/a", decision.requestRef, decision.expectedRevision), browserRequest);
+  const route = "/api/controlled-instances/ins%2Fa/browser-control";
+  assert.deepEqual(calls.map(({ path }) => path), [`${route}/access`, `${route}/access`, `${route}/access-requests/browser%2Fa/deny`]);
+  assert.deepEqual(calls[0]?.init, { signal, retry: 0 });
+  assert.deepEqual(calls.slice(1).map(({ init }) => [init?.method, JSON.parse(String(init?.body))]), [
+    ["POST", decision], ["POST", { expectedRevision: 3 }],
+  ]);
+});
+
+test("approval-center projections combine all seven sources and use one stable order", () => {
   const items: ApprovalCenterItem[] = [
     ...aiSessionApprovalItems("cp_a", [instance("codex", ["allow", "deny"])]),
     ...storyDecisionApprovalItems("cp_a", [{ story: story() as never, decisions: [storyDecision() as never] }]),
     ...operationApprovalItems("cp_a", [operationRequest as never]),
+    browserAccessApprovalItem("cp_a", { id: "ins_a", name: "Instance A" }, browserRequest),
     ...deviceTrustApprovalItems("cp_a", {
       revision: 1,
       requests: [deviceRequest as never],
@@ -167,6 +198,7 @@ test("approval-center projections combine all six sources and use one stable ord
   const merged = mergeApprovalCenterItems(items);
 
   assert.deepEqual(merged.map((item) => item.type), [
+    "browser-access-request",
     "thctl-instance-connection",
     "node-control-plane-trust",
     "device-trust",
@@ -174,7 +206,7 @@ test("approval-center projections combine all six sources and use one stable ord
     "story-decision",
     "ai-session-approval",
   ]);
-  assert.equal(approvalCenterPendingCount(merged), 6);
+  assert.equal(approvalCenterPendingCount(merged), 7);
   assert.deepEqual(merged, mergeApprovalCenterItems([...merged].reverse()));
   assert.deepEqual(
     merged.find((item) => item.type === "device-trust")?.roles.map((role) => role.name),

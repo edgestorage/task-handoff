@@ -31,9 +31,11 @@ import type { ControlPlaneService } from "../application/service.ts";
 import type { ControlPlaneAuth } from "../auth/service.ts";
 import {
   assertCan,
+  cloudAuditDetails,
+  type ControlPlaneCloudAccountActor,
   instanceScopeAllows,
   type ControlPlaneActor,
-  type ControlPlaneUserAuthorizationContext,
+  type InteractiveActor,
 } from "../auth/authorization.ts";
 import type { NodeAgentWebSocket } from "../nodes/client.ts";
 import type { ThctlInstanceApprovalRecord } from "./thctl-instance-approval-record.ts";
@@ -79,7 +81,7 @@ export type ThctlInternalWebSocketRequest = {
 };
 
 export type ThctlInternalWebSocketExecutor = (
-  actor: ControlPlaneUserAuthorizationContext,
+  actor: InteractiveActor,
   request: ThctlInternalWebSocketRequest,
   socket: ThctlLogicalWebSocket,
 ) => void | Promise<void>;
@@ -107,6 +109,7 @@ export type ThctlInstanceConnectionAudit = {
   instanceId: string;
   controlPlaneId: string;
   approverUserId: string;
+  cloud?: ReturnType<typeof cloudAuditDetails>;
   requestId: string;
   method: string;
   path: string;
@@ -128,7 +131,7 @@ type LogicalStream = {
   writeConfirmed?: boolean;
   abort?: AbortController;
   socket?: LogicalWebSocket;
-  actor?: ControlPlaneUserAuthorizationContext;
+  actor?: InteractiveActor;
   ready?: Promise<void>;
   bodyChunks: Uint8Array[];
   bodyBytes: number;
@@ -141,6 +144,7 @@ type StreamOpenFrame = Extract<ReturnType<typeof ThctlInstanceStreamControlFrame
 type StreamControlFrame = Exclude<ReturnType<typeof ThctlInstanceStreamControlFrameSchema.parse>, { type: "stream-open" }>;
 
 type Options = {
+  resolveCloudApprover?: (pinId: string, deviceSessionId: string) => Promise<ControlPlaneCloudAccountActor>;
   service: ControlPlaneService;
   auth: ControlPlaneAuth;
   executeHttp: ThctlInternalHttpExecutor;
@@ -280,6 +284,7 @@ const AUTHORIZATION_FAILURE_CODES = new Set([
   "CONTROL_PLANE_FORBIDDEN",
   "CONTROL_PLANE_RESOURCE_NOT_VISIBLE",
   "THCTL_CONNECTION_APPROVAL_IDENTITY_INACTIVE",
+  "CLOUD_USER_BINDING_INACTIVE",
 ]);
 
 function isAuthorizationFailure(error: unknown) {
@@ -296,6 +301,7 @@ function isAuthorizationFailure(error: unknown) {
 export class ThctlInstanceConnectionChannel {
   private readonly service: ControlPlaneService;
   private readonly auth: ControlPlaneAuth;
+  private readonly resolveCloudApprover: Options["resolveCloudApprover"];
   private readonly executeHttp: ThctlInternalHttpExecutor;
   private readonly executeWebSocket?: ThctlInternalWebSocketExecutor;
   private readonly approvalStore: ControlPlaneThctlInstanceApprovalCollection;
@@ -310,6 +316,7 @@ export class ThctlInstanceConnectionChannel {
   constructor(options: Options) {
     this.service = options.service;
     this.auth = options.auth;
+    this.resolveCloudApprover = options.resolveCloudApprover;
     this.executeHttp = options.executeHttp;
     this.executeWebSocket = options.executeWebSocket;
     this.approvalStore = options.approvalStore;
@@ -341,14 +348,17 @@ export class ThctlInstanceConnectionChannel {
     }
   }
 
-  async activate(instanceId: string, actor: ControlPlaneUserAuthorizationContext) {
+  async activate(instanceId: string, actor: InteractiveActor) {
+    if (actor.type === "cloud-account" && (!actor.deviceTrustPinId || !this.resolveCloudApprover)) {
+      throw channelError("THCTL_CONNECTION_APPROVAL_IDENTITY_INACTIVE", "A trusted cloud device is required.", 403);
+    }
     const instance = await this.requireAuthorizedInstance(instanceId, actor);
     this.assertStreamTransportSupported(instance.capabilities);
     const timestamp = new Date(this.now()).toISOString();
     const binding = await this.approvalStore.put({
       instanceId,
       userId: actor.userId,
-      identityId: actor.identityId,
+      ...(actor.type === "user" ? { identityId: actor.identityId } : { devicePinId: actor.deviceTrustPinId, deviceSessionId: actor.deviceSessionId }),
       approvedAt: timestamp,
       updatedAt: timestamp,
     });
@@ -409,14 +419,35 @@ export class ThctlInstanceConnectionChannel {
   async revalidateUser(userId: string) {
     for (const binding of [...this.approvals.values()]) {
       if (binding.userId !== userId) continue;
+      this.failAllStreams(this.state(binding.instanceId), "Authorization changed.", 4001);
       try {
         const actor = await this.currentActor(binding);
         await this.requireAuthorizedInstance(binding.instanceId, actor);
       } catch (error) {
-        if (!isAuthorizationFailure(error)) continue;
+        if (!isAuthorizationFailure(error) || this.approvals.get(binding.instanceId) !== binding) continue;
         await this.invalidateApproval(binding.instanceId, error, true);
       }
     }
+  }
+
+  cloudDeviceChanged(pinId: string, active: boolean) {
+    for (const binding of this.approvals.values()) {
+      if (binding.devicePinId !== pinId) continue;
+      const state = this.state(binding.instanceId);
+      if (!active) {
+        this.failAllStreams(state, "Cloud access changed.", 4001);
+        this.stop(state);
+      } else {
+        state.active = true;
+        this.connect(state);
+      }
+    }
+  }
+
+  async revokeCloudApprovals(pinId?: string) {
+    const affected = [...this.approvals.values()].filter(binding => binding.devicePinId && (!pinId || binding.devicePinId === pinId));
+    await Promise.all(affected.map(binding => this.invalidateApproval(binding.instanceId,
+      channelError("THCTL_CONNECTION_APPROVAL_IDENTITY_INACTIVE", "Cloud access was revoked.", 403), true)));
   }
 
   private state(instanceId: string) {
@@ -434,7 +465,7 @@ export class ThctlInstanceConnectionChannel {
     return state;
   }
 
-  private async requireAuthorizedInstance(instanceId: string, actor: ControlPlaneUserAuthorizationContext) {
+  private async requireAuthorizedInstance(instanceId: string, actor: InteractiveActor) {
     const instance = await this.service.requireControlledInstance(instanceId, true);
     if (!instanceScopeAllows(actor.nodeScope, actor.instanceScope, instanceId, instance.nodeId)) {
       throw Object.assign(new Error("Controlled instance is not visible to this actor."), {
@@ -460,7 +491,14 @@ export class ThctlInstanceConnectionChannel {
     );
   }
 
-  private async currentActor(binding: ApprovalBinding) {
+  private async currentActor(binding: ApprovalBinding): Promise<InteractiveActor> {
+    if (!binding.identityId) {
+      const actor = binding.devicePinId && binding.deviceSessionId && await this.resolveCloudApprover?.(binding.devicePinId, binding.deviceSessionId);
+      if (!actor || actor.userId !== binding.userId || actor.deviceTrustPinId !== binding.devicePinId) {
+        throw channelError("THCTL_CONNECTION_APPROVAL_IDENTITY_INACTIVE", "The approving device is no longer authorized.", 403);
+      }
+      return actor;
+    }
     const current = await this.auth.users.authorization(binding.userId);
     const identity = await this.auth.users.store.identities.get(binding.identityId);
     if (!identity || identity.userId !== binding.userId) {
@@ -499,6 +537,11 @@ export class ThctlInstanceConnectionChannel {
         this.assertStreamTransportSupported(instance.capabilities);
       } catch (error) {
         state.connecting = false;
+        if (this.approvals.get(state.instanceId) !== binding) return;
+        if (errorCode(error, "") === "THCTL_SHARE_OFFLINE") {
+          state.active = false;
+          return;
+        }
         const failure = error instanceof Error ? error : new Error(String(error));
         if (isAuthorizationFailure(error)) {
           this.logger?.warn?.({ instanceId: state.instanceId, error }, "thctl instance connection authorization is no longer valid");
@@ -515,6 +558,10 @@ export class ThctlInstanceConnectionChannel {
         return;
       }
 
+      if (!state.active || this.approvals.get(state.instanceId) !== binding) {
+        state.connecting = false;
+        return;
+      }
       const socket = new PrivateSocket();
       state.socket = socket;
       let closeReason: string | undefined;
@@ -747,7 +794,7 @@ export class ThctlInstanceConnectionChannel {
   }
 
   private async attachWebSocket(
-    state: ChannelState, control: PrivateSocket, stream: LogicalStream, actor: ControlPlaneUserAuthorizationContext,
+    state: ChannelState, control: PrivateSocket, stream: LogicalStream, actor: InteractiveActor,
     attachmentId: string, protocols: string[], userId: string,
   ) {
     const execute = this.executeWebSocket;
@@ -813,6 +860,7 @@ export class ThctlInstanceConnectionChannel {
     if (!streams?.has(stream.streamId)) return;
     try {
       await stream.ready;
+      if (!state.active || state.socket !== socket || this.streams.get(state.instanceId)?.get(stream.streamId) !== stream) return;
       const actor = stream.actor;
       if (!actor) throw channelError("THCTL_CONNECTION_AUTHORIZATION_REQUIRED", "The managed thctl stream is not authorized.");
       const body = stream.bodyChunks.length
@@ -850,6 +898,7 @@ export class ThctlInstanceConnectionChannel {
           instanceId: state.instanceId,
           controlPlaneId: stream.controlPlaneId,
           approverUserId: actor.userId,
+          ...(actor.type === "cloud-account" ? { cloud: cloudAuditDetails(actor) } : {}),
           requestId: String(stream.streamId),
           streamId: stream.streamId,
           kind: "http",
@@ -941,6 +990,7 @@ export class ThctlInstanceConnectionChannel {
     this.approvals.delete(instanceId);
     const state = this.states.get(instanceId);
     if (state) {
+      this.failAllStreams(state, "Authorization revoked.", 1008);
       this.stop(state);
       this.states.delete(instanceId);
     }

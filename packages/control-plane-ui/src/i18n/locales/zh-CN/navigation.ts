@@ -136,6 +136,8 @@ export const navigation = {
     deny: "拒绝",
   },
   trustApproval: {
+    localUser: "绑定的本地用户",
+    boundUser: "批准后，该设备将使用本地用户 {user} 的当前权限。",
     showDetails: "详情",
     hideDetails: "收起详情",
     comparisonCodeHint: "批准前请在目标端核对这段短比较码，它不是密码。",

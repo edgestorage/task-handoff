@@ -39,8 +39,7 @@ const cloudActor = {
   accessRoleId: "role_shell",
   roleIds: ["role_shell"],
   permissionIds: ["instances:interactive"],
-  ownerUserId: "user_shell",
-  ownerAuthorizationRevision: 4,
+  userId: "user_shell",
   nodeScope: { kind: "all" },
   instanceScope: { kind: "inherit-node-scope" },
   authorizationRevision: 4,
@@ -289,7 +288,7 @@ test("cloud account instance shell access tracks the owning local user's authori
   });
   assert.equal(h.proxied.length, 1);
   assert.equal(h.authorizationConnections.size(), 1);
-  assert.equal(h.authorizationConnections.invalidate(cloudActor.ownerUserId, cloudActor.ownerAuthorizationRevision + 1), 1);
+  assert.equal(h.authorizationConnections.invalidate(cloudActor.userId, cloudActor.authorizationRevision + 1), 1);
   const [code, reason] = await once(client, "close");
   assert.equal(code, 4001);
   assert.match(String(reason), /Authorization changed/);

@@ -532,7 +532,7 @@ function cloudDeviceTrustRepository(db: any, mutate: <R>(operation: () => Promis
 
 function thctlInstanceApprovalCollection(db: any, mutate: <R>(operation: () => Promise<R>) => Promise<R>): ControlPlaneThctlInstanceApprovalCollection {
   const table = schema.thctlInstanceApprovals;
-  const parse = (row: Record<string, unknown>) => ThctlInstanceApprovalRecordSchema.parse(row);
+  const parse = (row: Record<string, unknown>) => recordFromDatabase(ThctlInstanceApprovalRecordSchema, row);
   return {
     async list() {
       const rows = await db.select().from(table).orderBy(asc(table.instanceId));
@@ -545,12 +545,12 @@ function thctlInstanceApprovalCollection(db: any, mutate: <R>(operation: () => P
     async put(input) {
       return mutate(async () => {
         const record = ThctlInstanceApprovalRecordSchema.parse(input);
-        const values = rowForDatabase(record as Record<string, unknown>);
+        const values = { ...record, identityId: record.identityId ?? null, devicePinId: record.devicePinId ?? null, deviceSessionId: record.deviceSessionId ?? null };
         await db.insert(table).values(values as any).onConflictDoUpdate({
           target: table.instanceId,
-          set: { userId: record.userId, identityId: record.identityId, approvedAt: record.approvedAt, updatedAt: record.updatedAt },
+          set: values,
         });
-        return ThctlInstanceApprovalRecordSchema.parse(values);
+        return record;
       });
     },
     async delete(instanceId) {

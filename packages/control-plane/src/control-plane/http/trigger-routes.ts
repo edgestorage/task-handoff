@@ -188,13 +188,7 @@ async function auditSessionTrigger(
 ) {
   const actor = controlPlaneRequestActor(request);
   if (!actor) return;
-  const actorUserId = actor.type === "user"
-    ? actor.userId
-    : actor.type === "cloud-account"
-      ? actor.ownerUserId ?? actor.accountId
-      : actor.type === "chat-bridge"
-        ? actor.userId
-        : undefined;
+  const actorUserId = actor.type === "system" ? undefined : actor.userId;
   await auth.users.store.audit.put({
     id: createId("uaudit"),
     action: `session-trigger.${action}`,
@@ -205,7 +199,7 @@ async function auditSessionTrigger(
       instanceId,
       sessionId,
       actorType: actor.type,
-      ...(actor.type === "cloud-account" ? { accountId: actor.accountId, accessMode: actor.accessMode } : {}),
+      ...(actor.type === "cloud-account" ? { accountId: actor.accountId, accessMode: actor.accessMode, deviceSessionId: actor.deviceSessionId } : {}),
     },
     createdAt: new Date().toISOString(),
   });

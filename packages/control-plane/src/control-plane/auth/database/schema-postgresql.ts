@@ -129,7 +129,7 @@ export const cloudDevicePins = pgTable("cp_cloud_device_pins", {
   ownerAccountId: text("owner_account_id").notNull(), accessMode: text("access_mode").notNull(),
   shareGrantId: text("share_grant_id"), shareRevision: integer("share_revision"), cloudAccessRoleId: text("cloud_access_role_id").notNull(),
   devicePublicKey: text("device_public_key").notNull(), reportedName: text("reported_name").notNull(), clientKind: text("client_kind").notNull(),
-  clientPlatform: text("client_platform").notNull(), clientVersion: text("client_version"), roleId: text("role_id").notNull().references(() => roles.id, { onDelete: "restrict" }),
+  clientPlatform: text("client_platform").notNull(), clientVersion: text("client_version"),
   status: text("status").notNull(), label: text("label"), approvedByActorType: text("approved_by_actor_type").notNull(),
   approvedByActorId: text("approved_by_actor_id").notNull(), approvedAt: text("approved_at").notNull(), lastSeenAt: text("last_seen_at").notNull(),
   revokedAt: text("revoked_at"), revokeReason: text("revoke_reason"), authorizationRevision: bigint("authorization_revision", { mode: "number" }).notNull(),
@@ -182,7 +182,9 @@ export const cloudDeviceTrustRevisions = pgTable("cp_cloud_device_trust_revision
 export const thctlInstanceApprovals = pgTable("cp_thctl_instance_approvals", {
   instanceId: text("instance_id").primaryKey(),
   userId: text("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
-  identityId: text("identity_id").notNull().references(() => identities.id, { onDelete: "cascade" }),
+  identityId: text("identity_id").references(() => identities.id, { onDelete: "cascade" }),
+  devicePinId: text("device_pin_id").references(() => cloudDevicePins.id, { onDelete: "cascade" }),
+  deviceSessionId: text("device_session_id"),
   approvedAt: text("approved_at").notNull(),
   updatedAt: text("updated_at").notNull(),
 }, (table) => [

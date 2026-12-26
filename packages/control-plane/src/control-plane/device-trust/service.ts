@@ -9,7 +9,6 @@ import type {
 import type {
   CloudDeviceAccessContext,
   ControlPlaneCloudDeviceTrustRepository,
-  CloudDeviceTrustRoleRepository,
   ControlPlaneDeviceTrustStore,
   ControlPlaneDeviceTrustTransaction,
 } from "./repository.ts";
@@ -20,6 +19,7 @@ import type {
   CloudDeviceTrustRequestRecord,
 } from "../auth/database/cloud-device-trust-records.ts";
 import type { CloudClientAuthContext } from "../cloud-connectivity/client-auth.ts";
+import type { CloudUserAuthorization } from "../auth/cloud-user-access.ts";
 import { deviceComparisonCode, fingerprintDevicePublicKey } from "../cloud-connectivity/client-auth.ts";
 
 export const CLOUD_DEVICE_TRUST_REQUEST_TTL_MS = 24 * 60 * 60_000;
@@ -27,11 +27,11 @@ const CLOUD_DEVICE_TRUST_UPDATE_RETRIES = 3;
 const SYSTEM_ACTOR: CloudDeviceTrustActor = Object.freeze({ type: "system", id: "control-plane", roleIds: [], permissionIds: [] });
 const AUTO_APPROVE_REASON = "auto-approve-environment";
 
-export type CloudDeviceTrustResolvedRole = { roleIds: string[]; permissionIds: ControlPlanePermissionId[]; authorizationRevision: number };
-export type CloudDeviceTrustRoleResolver = (
-  roleId: string,
-  repository: CloudDeviceTrustRoleRepository,
-) => Promise<CloudDeviceTrustResolvedRole>;
+export type CloudDeviceUserResolver = (
+  context: CloudDeviceAccessContext,
+  repository: ControlPlaneDeviceTrustTransaction,
+  bindingRevision?: number,
+) => Promise<CloudUserAuthorization>;
 
 export type CloudDeviceTrustActor = {
   type: "user" | "cloud-account" | "system";
@@ -42,7 +42,7 @@ export type CloudDeviceTrustActor = {
 };
 
 export type CloudDeviceObservation =
-  | { kind: "active"; pin: CloudDevicePinRecord; role: CloudDeviceTrustResolvedRole }
+  | { kind: "active"; pin: CloudDevicePinRecord; access: CloudUserAuthorization }
   | { kind: "pending"; request: CloudDeviceTrustRequestRecord; reason: CloudDeviceTrustReason; revokedPins?: CloudDevicePinRecord[] }
   | { kind: "rejected"; request: CloudDeviceTrustRequestRecord }
   | { kind: "expired"; request: CloudDeviceTrustRequestRecord }
@@ -63,7 +63,7 @@ export class CloudDeviceTrustError extends Error {
 
 export class CloudDeviceTrustService {
   private readonly store: ControlPlaneDeviceTrustStore;
-  private readonly resolveRole: CloudDeviceTrustRoleResolver;
+  private readonly resolveUser: CloudDeviceUserResolver;
   private readonly options: {
     clock?: () => number;
     requestTtlMs?: number;
@@ -76,7 +76,7 @@ export class CloudDeviceTrustService {
 
   constructor(
     store: ControlPlaneDeviceTrustStore,
-    resolveRole: CloudDeviceTrustRoleResolver,
+    resolveUser: CloudDeviceUserResolver,
     options: {
       clock?: () => number;
       requestTtlMs?: number;
@@ -87,7 +87,7 @@ export class CloudDeviceTrustService {
     } = {},
   ) {
     this.store = store;
-    this.resolveRole = resolveRole;
+    this.resolveUser = resolveUser;
     this.options = options;
     this.closePinSessions = options.closePinSessions ?? (() => undefined);
   }
@@ -131,8 +131,8 @@ export class CloudDeviceTrustService {
     const decided = await this.store.transaction(async (repository) => {
       await this.assertAdmin(repository, input.actor);
       const request = await this.requirePending(repository.cloudDeviceTrust, input.requestId, now);
-      const role = await this.resolveApprovalRole(repository, request.cloudAccessRoleId);
-      const decided = await this.approveInRepository(repository, { ...input, role, now });
+      const access = await this.resolveUser(request, repository);
+      const decided = await this.approveInRepository(repository, { ...input, access, now });
       const revision = await repository.cloudDeviceTrust.advanceRevision(decided.request.bindingId, Date.parse(decided.request.updatedAt));
       return { ...decided, revision };
     });
@@ -255,7 +255,7 @@ export class CloudDeviceTrustService {
         trustedDevices: pins
           .slice()
           .sort((left, right) => right.updatedAt.localeCompare(left.updatedAt) || left.id.localeCompare(right.id))
-          .map((pin) => projectTrustedDevice(pin, roleNames.get(pin.roleId))),
+          .map((pin) => projectTrustedDevice(pin, roleNames.get(pin.cloudAccessRoleId))),
         roles: [...roles],
       };
     });
@@ -272,24 +272,9 @@ export class CloudDeviceTrustService {
     explicitRetry: boolean,
   ): Promise<{ observation: CloudDeviceObservation; changed: boolean; closePins?: Array<{ pin: CloudDevicePinRecord; reason: string }> }> {
     const devices = repository.cloudDeviceTrust;
+    const access = await this.resolveUser(input.accessContext, repository, input.ticket.bindingRevision);
     const active = await devices.findActivePin(input.accessContext);
     if (active) {
-      let role: CloudDeviceTrustResolvedRole;
-      try {
-        role = await this.resolveRole(active.roleId, repository);
-      } catch (error) {
-        if (!isRoleUnavailable(error)) throw error;
-        const revoked = await this.revokePinForReapproval(devices, active, now, "local-role-unavailable");
-        const { request } = await this.createOrRefreshRequest(devices, input, now, "role-changed");
-        if (this.options.autoApproveRequests) return this.autoApproveInRepository(repository, request, now, [revoked]);
-        return { observation: { kind: "pending", request, reason: request.reason, revokedPins: [revoked] }, changed: true };
-      }
-      if (role.roleIds.length === 0 || role.authorizationRevision > active.authorizationRevision) {
-        const revoked = await this.revokePinForReapproval(devices, active, now, "local-role-changed");
-        const { request } = await this.createOrRefreshRequest(devices, input, now, "role-changed");
-        if (this.options.autoApproveRequests) return this.autoApproveInRepository(repository, request, now, [revoked]);
-        return { observation: { kind: "pending", request, reason: request.reason, revokedPins: [revoked] }, changed: true };
-      }
       const incomingRevision = input.ticket.shareRevision;
       if (active.accessMode === "shared" && incomingRevision !== undefined) {
         if (active.shareRevision !== undefined && incomingRevision < active.shareRevision) {
@@ -314,14 +299,14 @@ export class CloudDeviceTrustService {
             previousShareRevision: active.shareRevision,
             shareRevision: incomingRevision,
           });
-          return { observation: { kind: "active", pin: converged, role }, changed: true };
+          return { observation: { kind: "active", pin: converged, access }, changed: true };
         }
       }
       const refreshed = this.touchPin(active, input, now);
       if (!await devices.putPinIfStatus(refreshed.pin, "active", active.revision)) {
         throw new CloudDeviceTrustError("CLOUD_DEVICE_TRUST_REVISION_CONFLICT", "The trusted device changed while it was being refreshed.", 409);
       }
-      return { observation: { kind: "active", pin: refreshed.pin, role }, changed: refreshed.changed };
+      return { observation: { kind: "active", pin: refreshed.pin, access }, changed: refreshed.changed };
     }
 
     const latest = await devices.latestRequest(input.accessContext);
@@ -337,7 +322,7 @@ export class CloudDeviceTrustService {
         throw new CloudDeviceTrustError("CLOUD_DEVICE_TRUST_REVISION_CONFLICT", "The device approval request changed while it was being refreshed.", 409);
       }
       if (refreshed.changed) await this.audit(devices, "request-refreshed", refreshed.request, SYSTEM_ACTOR);
-      if (this.options.autoApproveRequests) return this.autoApproveInRepository(repository, refreshed.request, now);
+      if (this.options.autoApproveRequests) return this.autoApproveInRepository(repository, refreshed.request, now, access);
       return { observation: { kind: "pending", request: refreshed.request, reason: refreshed.request.reason }, changed: refreshed.changed };
     }
     if (latest?.status === "expired" && !explicitRetry) return { observation: { kind: "expired", request: latest }, changed: false };
@@ -358,7 +343,7 @@ export class CloudDeviceTrustService {
       ? []
       : await Promise.all(this.supersededPins(pins, input).map((pin) => this.revokePinForReapproval(devices, pin, now, reason)));
     const refreshed = await this.createOrRefreshRequest(devices, input, now, reason);
-    if (this.options.autoApproveRequests) return this.autoApproveInRepository(repository, refreshed.request, now, revokedPins);
+    if (this.options.autoApproveRequests) return this.autoApproveInRepository(repository, refreshed.request, now, access, revokedPins);
     return {
       observation: { kind: "pending", request: refreshed.request, reason: refreshed.request.reason, ...(revokedPins.length ? { revokedPins } : {}) },
       changed: refreshed.changed || revokedPins.length > 0,
@@ -369,16 +354,16 @@ export class CloudDeviceTrustService {
     repository: ControlPlaneDeviceTrustTransaction,
     request: CloudDeviceTrustRequestRecord,
     now: Date,
+    access: CloudUserAuthorization,
     supersededPins: CloudDevicePinRecord[] = [],
   ): Promise<{ observation: CloudDeviceObservation; changed: boolean; closePins?: Array<{ pin: CloudDevicePinRecord; reason: string }> }> {
-    const role = await this.resolveApprovalRole(repository, request.cloudAccessRoleId);
     const approved = await this.approveInRepository(repository, {
       requestId: request.id,
       expectedFingerprint: fingerprintDevicePublicKey(request.devicePublicKey),
       expectedRevision: request.revision,
       actor: SYSTEM_ACTOR,
       reason: AUTO_APPROVE_REASON,
-      role,
+      access,
       now,
     });
     const closePins = [
@@ -386,7 +371,7 @@ export class CloudDeviceTrustService {
       ...(approved.previousPin ? [{ pin: approved.previousPin, reason: "superseded-by-approval" }] : []),
     ];
     return {
-      observation: { kind: "active", pin: approved.pin, role },
+      observation: { kind: "active", pin: approved.pin, access },
       changed: true,
       ...(closePins.length ? { closePins } : {}),
     };
@@ -394,7 +379,7 @@ export class CloudDeviceTrustService {
 
   private async approveInRepository(
     repository: ControlPlaneDeviceTrustTransaction,
-    input: { requestId: string; expectedFingerprint: string; expectedRevision: number; actor: CloudDeviceTrustActor; label?: string; reason?: string; role: CloudDeviceTrustResolvedRole; now: Date },
+    input: { requestId: string; expectedFingerprint: string; expectedRevision: number; actor: CloudDeviceTrustActor; label?: string; reason?: string; access: CloudUserAuthorization; now: Date },
   ): Promise<{ request: CloudDeviceTrustRequestRecord; pin: CloudDevicePinRecord; previousPin?: CloudDevicePinRecord }> {
     const devices = repository.cloudDeviceTrust;
     const request = await this.requirePending(devices, input.requestId, input.now);
@@ -404,8 +389,6 @@ export class CloudDeviceTrustService {
     this.assertExpectedFingerprint(request.devicePublicKey, input.expectedFingerprint);
     const context = requestContext(request);
     const previous = await devices.findActivePin(context);
-    const roleId = input.role.roleIds[0];
-    if (!roleId) throw new CloudDeviceTrustError("CLOUD_DEVICE_TRUST_ROLE_UNAVAILABLE", "The approved role is not available.");
     const timestamp = input.now.toISOString();
     const label = input.label ?? previous?.label;
     const pin: CloudDevicePinRecord = {
@@ -416,17 +399,13 @@ export class CloudDeviceTrustService {
       clientKind: request.clientKind,
       clientPlatform: request.clientPlatform,
       ...(request.clientVersion ? { clientVersion: request.clientVersion } : {}),
-      roleId,
       status: "active",
       ...(label ? { label } : {}),
       approvedByActorType: input.actor.type,
       approvedByActorId: input.actor.id,
       approvedAt: timestamp,
       lastSeenAt: timestamp,
-      // Keep the role revision itself so a later role edit is always observable.
-      // A new pin has a new id, so it does not need to outrank the superseded
-      // pin's revocation fence.
-      authorizationRevision: input.role.authorizationRevision,
+      authorizationRevision: 1,
       revision: 1,
       createdAt: timestamp,
       updatedAt: timestamp,
@@ -442,7 +421,6 @@ export class CloudDeviceTrustService {
       decidedAt: timestamp,
       decidedByActorType: input.actor.type,
       decidedByActorId: input.actor.id,
-      decidedRoleId: roleId,
       ...(input.reason ? { decisionReason: input.reason } : {}),
       approvedPinId: pin.id,
       revision: request.revision + 1,
@@ -457,7 +435,7 @@ export class CloudDeviceTrustService {
     if (!await devices.putPinIfStatus(pin, "revoked", stagedPin.revision)) {
       throw new CloudDeviceTrustError("CLOUD_DEVICE_TRUST_REVISION_CONFLICT", "The trusted device changed while approval was being applied.", 409);
     }
-    await this.audit(devices, "request-approved", approved, input.actor, input.reason, { pinId: pin.id, roleId });
+    await this.audit(devices, "request-approved", approved, input.actor, input.reason, { pinId: pin.id, userId: input.access.userId });
     return { request: approved, pin, ...(previous ? { previousPin: previous } : {}) };
   }
 
@@ -620,28 +598,10 @@ export class CloudDeviceTrustService {
     }
     if (actor.type === "cloud-account") {
       const pin = actor.deviceTrustPinId ? await devices.getPin(actor.deviceTrustPinId) : undefined;
-      let role: CloudDeviceTrustResolvedRole | undefined;
-      if (pin?.status === "active") {
-        try {
-          role = await this.resolveRole(pin.roleId, repository);
-        } catch (error) {
-          if (!isRoleUnavailable(error)) throw error;
-        }
-      }
-      if (!pin || pin.status !== "active" || !role?.permissionIds.includes("settings:manage") || (bindingId !== undefined && pin.bindingId !== bindingId)) {
+      if (!pin || pin.status !== "active" || actor.id !== `cloud-account:${pin.accountId}` || (bindingId !== undefined && pin.bindingId !== bindingId)
+        || !(await this.resolveUser(pin, repository)).permissionIds.includes("settings:manage")) {
         throw new CloudDeviceTrustError("CLOUD_DEVICE_TRUST_ADMIN_REQUIRED", "The calling device is not a trusted admin.", 403);
       }
-    }
-  }
-
-  private async resolveApprovalRole(repository: ControlPlaneDeviceTrustTransaction, roleId: string) {
-    try {
-      const role = await this.resolveRole(roleId, repository);
-      if (role.roleIds.length === 0) throw new CloudDeviceTrustError("CLOUD_DEVICE_TRUST_ROLE_UNAVAILABLE", "The selected local role is not available.");
-      return role;
-    } catch (error) {
-      if (isRoleUnavailable(error)) throw new CloudDeviceTrustError("CLOUD_DEVICE_TRUST_ROLE_UNAVAILABLE", "The selected local role is not available.");
-      throw error;
     }
   }
 
@@ -811,7 +771,8 @@ function projectTrustedDevice(pin: CloudDevicePinRecord, roleName: string | unde
     ...(pin.shareGrantId ? { shareGrantId: pin.shareGrantId } : {}),
     ...(pin.shareRevision ? { shareRevision: pin.shareRevision } : {}),
     cloudAccessRoleId: pin.cloudAccessRoleId,
-    roleId: pin.roleId,
+    // Compatibility for v0.0.81: this required wire field describes the ticket, not effective permissions.
+    roleId: pin.cloudAccessRoleId,
     ...(roleName ? { roleName } : {}),
     approvedAt: pin.approvedAt,
     approvedByActorType: pin.approvedByActorType,
@@ -825,10 +786,6 @@ function projectTrustedDevice(pin: CloudDevicePinRecord, roleName: string | unde
 
 function isDeviceTrustRevisionConflict(error: unknown) {
   return error instanceof CloudDeviceTrustError && error.code === "CLOUD_DEVICE_TRUST_REVISION_CONFLICT";
-}
-
-function isRoleUnavailable(error: unknown) {
-  return Boolean(error) && typeof error === "object" && (error as { code?: unknown }).code === "CONTROL_PLANE_ROLE_INACTIVE";
 }
 
 function isStaleShareRevision(request: CloudDeviceTrustRequestRecord, input: CloudClientAuthContext) {

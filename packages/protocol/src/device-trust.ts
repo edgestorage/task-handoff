@@ -70,6 +70,7 @@ export const CloudDeviceTrustedDeviceSchema = z.object({
 });
 
 export const CloudDeviceTrustSnapshotSchema = z.object({
+  boundUserId: z.string().trim().min(1).optional(),
   revision: z.number().int().nonnegative(),
   requests: z.array(CloudDeviceTrustRequestSchema),
   trustedDevices: z.array(CloudDeviceTrustedDeviceSchema),

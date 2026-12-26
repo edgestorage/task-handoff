@@ -1,4 +1,4 @@
-import type { FastifyInstance, FastifyRequest } from "fastify";
+import type { FastifyInstance } from "fastify";
 import { BrowserAccessHandshakeSchema } from "@task-handoff/protocol/browser-access";
 import { BrowserRelayService } from "../instances/browser-relay-service.ts";
 import type { ControlPlaneService } from "../application/service.ts";
@@ -7,7 +7,7 @@ import type { AuthorizationConnectionRegistry } from "../auth/authorization-conn
 import type { ControlPlaneEventBus } from "../events/bus.ts";
 import { BrowserAccessService } from "../instances/browser-access-service.ts";
 import { PUBLIC_CONTROL_PLANE_ROUTE } from "./auth-boundary.ts";
-import { controlPlaneRequestActor } from "./request-actor.ts";
+import { requireUserActor } from "./request-actor.ts";
 import { IdParamsSchema } from "./route-params.ts";
 
 export type RegisterBrowserRelayRoutesOptions = {
@@ -81,12 +81,6 @@ export function registerBrowserRelayRoutes(options: RegisterBrowserRelayRoutesOp
   });
 
   return browserAccess;
-}
-
-function requireUserActor(request: FastifyRequest) {
-  const actor = controlPlaneRequestActor(request);
-  if (actor?.type === "user") return actor;
-  throw Object.assign(new Error("A signed-in Control Plane user is required."), { statusCode: 403, code: "BROWSER_ACCESS_USER_REQUIRED" });
 }
 
 function browserAuthorizationToken(value: unknown) {

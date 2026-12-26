@@ -11,8 +11,7 @@ import {
   CLOUD_DEVICE_TRUST_REQUEST_TTL_MS,
   CloudDeviceTrustService,
   type CloudDeviceTrustActor,
-  type CloudDeviceTrustResolvedRole,
-  type CloudDeviceTrustRoleResolver,
+  type CloudDeviceUserResolver,
 } from "../src/control-plane/device-trust/service.ts";
 import {
   fingerprintDevicePublicKey,
@@ -29,12 +28,14 @@ const START = Date.parse("2026-10-26T08:00:00.000Z");
 const BINDING_ID = "binding_a";
 const DEVICE_PUBLIC_KEY = "A".repeat(43);
 
-const adminRole: CloudDeviceTrustResolvedRole = {
+const adminRole: Awaited<ReturnType<CloudDeviceUserResolver>> = {
+  userId: "user_one", nodeScope: { kind: "all" }, instanceScope: { kind: "inherit-node-scope" },
   roleIds: ["role_admin"],
   permissionIds: ["settings:manage", "ai-sessions:read"],
   authorizationRevision: 1,
 };
-const operatorRole: CloudDeviceTrustResolvedRole = {
+const operatorRole: typeof adminRole = {
+  ...adminRole,
   roleIds: ["role_operator"],
   permissionIds: ["ai-sessions:read"],
   authorizationRevision: 2,
@@ -133,16 +134,12 @@ async function createFixture(options: { autoApproveRequests?: boolean } = {}) {
     updatedAt: seededAt,
   });
   let now = START;
-  let resolveRole: CloudDeviceTrustRoleResolver = async (roleId): Promise<CloudDeviceTrustResolvedRole> => {
-    if (roleId === "role_admin") return adminRole;
-    if (roleId === "role_operator") return operatorRole;
-    return { roleIds: [], permissionIds: [], authorizationRevision: 1 };
-  };
+  let resolveUser: CloudDeviceUserResolver = async () => adminRole;
   const changes: { bindingId: string; revision: number }[] = [];
   const closedPins: { pinId: string; reason: string }[] = [];
   const createService = (autoApproveRequests = options.autoApproveRequests ?? false) => new CloudDeviceTrustService(
     createControlPlaneDeviceTrustStore(database),
-    (roleId, repository) => resolveRole(roleId, repository),
+    (...args) => resolveUser(...args),
     {
       clock: () => now,
       autoApproveRequests,
@@ -160,8 +157,8 @@ async function createFixture(options: { autoApproveRequests?: boolean } = {}) {
     closedPins,
     advance(milliseconds: number) { now += milliseconds; },
     setNow(milliseconds: number) { now = milliseconds; },
-    setRoleResolver(resolver: CloudDeviceTrustRoleResolver) {
-      resolveRole = resolver;
+    setUserResolver(resolver: CloudDeviceUserResolver) {
+      resolveUser = resolver;
     },
     async cleanup() {
       await database.close();
@@ -189,7 +186,7 @@ test("auto-approval activates a first-seen device and records the system actor",
     const observed = await fixture.service.observeClient(authContext());
     assert.equal(observed.kind, "active");
     if (observed.kind !== "active") return;
-    assert.equal(observed.pin.roleId, "role_admin");
+    assert.equal(observed.access.userId, "user_one");
     assert.equal(observed.pin.approvedByActorType, "system");
     assert.equal(observed.pin.approvedByActorId, "control-plane");
 
@@ -234,14 +231,13 @@ test("auto-approval fails closed when the requested local role is unavailable", 
     const pending = await fixture.service.observeClient(authContext());
     assert.equal(pending.kind, "pending");
     if (pending.kind !== "pending") return;
-    fixture.setRoleResolver(async (roleId) => {
-      if (roleId === "role_admin") throw Object.assign(new Error("archived"), { code: "CONTROL_PLANE_ROLE_INACTIVE" });
-      return operatorRole;
+    fixture.setUserResolver(async () => {
+      throw Object.assign(new Error("archived"), { code: "CONTROL_PLANE_ROLE_INACTIVE" });
     });
 
     await assert.rejects(
       () => fixture.createService(true).observeClient(authContext()),
-      { code: "CLOUD_DEVICE_TRUST_ROLE_UNAVAILABLE" },
+      { code: "CONTROL_PLANE_ROLE_INACTIVE" },
     );
     const records = await fixture.service.list(BINDING_ID);
     assert.equal(records.pins.length, 0);
@@ -252,26 +248,24 @@ test("auto-approval fails closed when the requested local role is unavailable", 
   }
 });
 
-test("auto-reapproval closes the superseded pin sessions and installs one new pin", async () => {
+test("auto-approved devices follow a grant change without another approval", async () => {
   const fixture = await createFixture({ autoApproveRequests: true });
   try {
     const first = await fixture.service.observeClient(authContext());
     assert.equal(first.kind, "active");
     if (first.kind !== "active") return;
 
-    fixture.setRoleResolver(async (roleId) => roleId === "role_admin"
-      ? { ...adminRole, authorizationRevision: adminRole.authorizationRevision + 1 }
-      : operatorRole);
+    fixture.setUserResolver(async () => operatorRole);
     fixture.advance(1_000);
     const reapproved = await fixture.service.observeClient(authContext());
     assert.equal(reapproved.kind, "active");
     if (reapproved.kind !== "active") return;
-    assert.notEqual(reapproved.pin.id, first.pin.id);
-    assert.deepEqual(fixture.closedPins, [{ pinId: first.pin.id, reason: "device-trust-reapproval-required" }]);
+    assert.equal(reapproved.pin.id, first.pin.id);
+    assert.deepEqual(reapproved.access, operatorRole);
+    assert.deepEqual(fixture.closedPins, []);
 
     const records = await fixture.service.list(BINDING_ID);
-    assert.equal(records.pins.find((pin) => pin.id === first.pin.id)?.status, "revoked");
-    assert.equal(records.pins.find((pin) => pin.id === first.pin.id)?.revokeReason, "local-role-changed");
+    assert.equal(records.requests.length, 1);
     assert.deepEqual(records.pins.filter((pin) => pin.status === "active").map((pin) => pin.id), [reapproved.pin.id]);
     assert.equal(records.requests.find((request) => request.approvedPinId === reapproved.pin.id)?.decisionReason, "auto-approve-environment");
   } finally {
@@ -408,7 +402,7 @@ test("record revisions advance within one millisecond and reject a stale approva
     // an event that clients already applied.
     const restarted = new CloudDeviceTrustService(
       createControlPlaneDeviceTrustStore(fixture.database),
-      async (roleId) => roleId === "role_admin" ? adminRole : roleId === "role_operator" ? operatorRole : { roleIds: [], permissionIds: [], authorizationRevision: 1 },
+      async () => adminRole,
       { clock: () => START },
     );
     const snapshot = await restarted.snapshot(BINDING_ID, []);
@@ -467,7 +461,7 @@ test("approval persists one active pin, rejects stale revisions and prevents dup
       actor: adminActor,
     });
     assert.equal(approved.pin.status, "active");
-    assert.equal(approved.pin.roleId, "role_admin");
+    assert.equal("roleId" in approved.pin, false);
     assert.equal(approved.pin.devicePublicKey, request.devicePublicKey);
     assert.equal(approved.pin.authorizationRevision, adminRole.authorizationRevision);
     assert.equal(approved.request.status, "approved");
@@ -488,7 +482,7 @@ test("approval persists one active pin, rejects stale revisions and prevents dup
     assert.equal(active.kind, "active");
     if (active.kind !== "active") return;
     assert.equal(active.pin.id, approved.pin.id);
-    assert.deepEqual(active.role.roleIds, ["role_admin"]);
+    assert.deepEqual(active.access.roleIds, ["role_admin"]);
     const records = await fixture.service.list(BINDING_ID);
     assert.equal(records.pins.length, 1);
     assert.ok(records.audit.some((entry) => entry.action === "request-approved"));
@@ -525,18 +519,18 @@ test("concurrent approval attempts produce only one active pin", async () => {
   }
 });
 
-test("approval resolves the requested cloud role inside the decision transaction", async () => {
+test("approval resolves the bound user's current access inside the decision transaction", async () => {
   const fixture = await createFixture();
   try {
     const pending = await fixture.service.observeClient(authContext());
     assert.equal(pending.kind, "pending");
     if (pending.kind !== "pending") return;
-    fixture.setRoleResolver(async (roleId, repository) => {
-      const role = await repository.roles.get(roleId);
+    fixture.setUserResolver(async (_context, repository) => {
+      const role = await repository.roles.get("role_admin");
       if (!role || role.status !== "active") {
         throw Object.assign(new Error("archived"), { code: "CONTROL_PLANE_ROLE_INACTIVE" });
       }
-      return roleId === "role_admin" ? adminRole : operatorRole;
+      return adminRole;
     });
     const admin = await fixture.database.roles.get("role_admin");
     assert.ok(admin);
@@ -547,7 +541,7 @@ test("approval resolves the requested cloud role inside the decision transaction
       expectedFingerprint: fingerprintDevicePublicKey(pending.request.devicePublicKey),
       expectedRevision: pending.request.revision,
       actor: adminActor,
-    }), { code: "CLOUD_DEVICE_TRUST_ROLE_UNAVAILABLE" });
+    }), { code: "CONTROL_PLANE_ROLE_INACTIVE" });
 
     const records = await fixture.service.list(BINDING_ID);
     assert.equal(records.pins.length, 0);
@@ -662,7 +656,7 @@ test("revocation closes only the exact pin and explicit retry starts a new trust
   }
 });
 
-test("an unavailable local role revokes the old pin, closes its sessions and reopens approval", async () => {
+test("a disabled binding user cannot connect; restoring the user retains device trust", async () => {
   const fixture = await createFixture();
   try {
     const pending = await fixture.service.observeClient(authContext());
@@ -675,36 +669,15 @@ test("an unavailable local role revokes the old pin, closes its sessions and reo
       actor: adminActor,
     });
 
-    fixture.setRoleResolver(async (roleId) => {
-      if (roleId === "role_admin") throw Object.assign(new Error("archived"), { code: "CONTROL_PLANE_ROLE_INACTIVE" });
-      return roleId === "role_operator" ? operatorRole : { roleIds: [], permissionIds: [], authorizationRevision: 1 };
+    fixture.setUserResolver(async () => {
+      throw Object.assign(new Error("disabled"), { code: "CONTROL_PLANE_USER_DISABLED" });
     });
     fixture.advance(1_000);
-    const unavailable = await fixture.service.observeClient(authContext());
-    assert.equal(unavailable.kind, "pending");
-    if (unavailable.kind !== "pending") return;
-    assert.equal(unavailable.reason, "role-changed");
-    assert.deepEqual(unavailable.revokedPins?.map((pin) => pin.id), [approved.pin.id]);
-    assert.deepEqual(fixture.closedPins, [{ pinId: approved.pin.id, reason: "device-trust-reapproval-required" }]);
-    const records = await fixture.service.list(BINDING_ID);
-    assert.equal(records.pins.find((pin) => pin.id === approved.pin.id)?.status, "revoked");
-    assert.equal(records.pins.find((pin) => pin.id === approved.pin.id)?.revokeReason, "local-role-unavailable");
-    assert.ok(records.audit.some((entry) => entry.action === "pin-revoked" && entry.reason === "local-role-unavailable"));
-
-    fixture.setRoleResolver(async (roleId) => roleId === "role_admin" ? adminRole : operatorRole);
-    const selfActor: CloudDeviceTrustActor = {
-      type: "cloud-account",
-      id: "account_owner",
-      roleIds: ["role_admin"],
-      permissionIds: ["settings:manage"],
-      deviceTrustPinId: approved.pin.id,
-    };
-    await assert.rejects(() => fixture.service.approve({
-      requestId: unavailable.request.id,
-      expectedFingerprint: fingerprintDevicePublicKey(unavailable.request.devicePublicKey),
-      expectedRevision: unavailable.request.revision,
-      actor: selfActor,
-    }), { code: "CLOUD_DEVICE_TRUST_ADMIN_REQUIRED" });
+    await assert.rejects(fixture.service.observeClient(authContext()), { code: "CONTROL_PLANE_USER_DISABLED" });
+    fixture.setUserResolver(async () => operatorRole);
+    const restored = await fixture.service.observeClient(authContext());
+    assert.equal(restored.kind, "active");
+    if (restored.kind === "active") assert.equal(restored.pin.id, approved.pin.id);
   } finally {
     await fixture.cleanup();
   }
@@ -724,7 +697,7 @@ test("a transient role lookup failure does not revoke a trusted pin or create a 
     });
 
     const failure = Object.assign(new Error("database temporarily unavailable"), { code: "DATABASE_BUSY" });
-    fixture.setRoleResolver(async () => { throw failure; });
+    fixture.setUserResolver(async () => { throw failure; });
     await assert.rejects(() => fixture.service.observeClient(authContext()), failure);
 
     const records = await fixture.service.list(BINDING_ID);
@@ -736,7 +709,7 @@ test("a transient role lookup failure does not revoke a trusted pin or create a 
   }
 });
 
-test("a changed local role revision revokes the old pin before reopening approval", async () => {
+test("a changed local grant removes admin access without replacing the trusted pin", async () => {
   const fixture = await createFixture();
   try {
     const pending = await fixture.service.observeClient(authContext());
@@ -749,18 +722,14 @@ test("a changed local role revision revokes the old pin before reopening approva
       actor: adminActor,
     });
 
-    fixture.setRoleResolver(async (roleId) => roleId === "role_admin" ? { ...adminRole, authorizationRevision: 2 } : operatorRole);
+    fixture.setUserResolver(async () => operatorRole);
     fixture.advance(1_000);
     const changed = await fixture.service.observeClient(authContext());
-    assert.equal(changed.kind, "pending");
-    if (changed.kind !== "pending") return;
-    assert.equal(changed.reason, "role-changed");
-    assert.deepEqual(changed.revokedPins?.map((pin) => pin.id), [approved.pin.id]);
-    assert.deepEqual(fixture.closedPins, [{ pinId: approved.pin.id, reason: "device-trust-reapproval-required" }]);
-    const records = await fixture.service.list(BINDING_ID);
-    assert.equal(records.pins.find((pin) => pin.id === approved.pin.id)?.status, "revoked");
-    assert.equal(records.pins.find((pin) => pin.id === approved.pin.id)?.revokeReason, "local-role-changed");
-    assert.ok(records.audit.some((entry) => entry.action === "pin-revoked" && entry.reason === "local-role-changed"));
+    assert.equal(changed.kind, "active");
+    if (changed.kind !== "active") return;
+    assert.equal(changed.pin.id, approved.pin.id);
+    assert.deepEqual(changed.access, operatorRole);
+    await assert.rejects(fixture.service.assertTrustedAdmin({ ...adminActor, type: "cloud-account", id: `cloud-account:${approved.pin.accountId}`, deviceTrustPinId: approved.pin.id }), { code: "CLOUD_DEVICE_TRUST_ADMIN_REQUIRED" });
   } finally {
     await fixture.cleanup();
   }
@@ -779,11 +748,8 @@ test("reapproval creates a new pin while retaining the superseded pin as revoked
       actor: adminActor,
     });
 
-    fixture.setRoleResolver(async (roleId) => roleId === "role_admin"
-      ? { ...adminRole, authorizationRevision: adminRole.authorizationRevision + 1 }
-      : operatorRole);
     fixture.advance(1_000);
-    const changed = await fixture.service.observeClient(authContext());
+    const changed = await fixture.service.observeClient(authContext({ shareGrantId: "share_replaced" }));
     assert.equal(changed.kind, "pending");
     if (changed.kind !== "pending") return;
     const reapproved = await fixture.service.approve({
@@ -798,7 +764,7 @@ test("reapproval creates a new pin while retaining the superseded pin as revoked
     assert.deepEqual(fixture.closedPins, [{ pinId: approved.pin.id, reason: "device-trust-reapproval-required" }]);
     const records = await fixture.service.list(BINDING_ID);
     assert.equal(records.pins.find((pin) => pin.id === approved.pin.id)?.status, "revoked");
-    assert.equal(records.pins.find((pin) => pin.id === approved.pin.id)?.revokeReason, "local-role-changed");
+    assert.equal(records.pins.find((pin) => pin.id === approved.pin.id)?.revokeReason, "share-role-changed");
     assert.equal(records.pins.filter((pin) => pin.status === "active").length, 1);
     assert.equal(records.pins.find((pin) => pin.status === "active")?.id, reapproved.pin.id);
   } finally {
@@ -909,7 +875,7 @@ test("a cloud admin approval records the approving device pin without conflating
     if (pending.kind !== "pending") return;
     const cloudActor: CloudDeviceTrustActor = {
       type: "cloud-account",
-      id: "cloud-account:account_owner",
+      id: "cloud-account:account_guest",
       roleIds: ["role_admin"],
       permissionIds: ["settings:manage"],
       deviceTrustPinId: approver.pin.id,
@@ -924,7 +890,7 @@ test("a cloud admin approval records the approving device pin without conflating
     const audit = (await fixture.service.list(BINDING_ID)).audit.find((entry) => (
       entry.action === "request-approved" && entry.requestId === pending.request.id
     ));
-    assert.equal(audit?.actorId, "cloud-account:account_owner");
+    assert.equal(audit?.actorId, "cloud-account:account_guest");
     assert.equal(audit?.details.actorDevicePinId, approver.pin.id);
     assert.equal(audit?.pinId, approved.pin.id);
   } finally {
@@ -1008,7 +974,7 @@ test("metadata refreshes on a trusted pin without changing its role and clears a
     assert.equal(refreshed.kind, "active");
     if (refreshed.kind !== "active") return;
     assert.equal(refreshed.pin.id, approved.pin.id);
-    assert.equal(refreshed.pin.roleId, "role_admin");
+    assert.deepEqual(refreshed.access, adminRole);
     assert.equal(refreshed.pin.reportedName, "New name");
     assert.equal(refreshed.pin.clientVersion, undefined);
     assert.equal(fixture.changes.length, changesBeforeRefresh + 1);

@@ -56,7 +56,7 @@ export function activeDeviceTrust(pinId = "devpin_test") {
       return {
         kind: "active" as const,
         pin: { id: pinId, authorizationRevision: 1 },
-        role: { roleIds: ["role_admin"], permissionIds: ["ai-sessions:read"], authorizationRevision: 1 },
+        access: { userId: "user_one", nodeScope: { kind: "all" }, instanceScope: { kind: "inherit-node-scope" }, roleIds: ["role_admin"], permissionIds: ["ai-sessions:read"], authorizationRevision: 1 },
       };
     },
   };

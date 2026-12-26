@@ -48,7 +48,7 @@ function ownerCloudActor(userId) {
     authorizationRevision: 1,
     nodeScope: { kind: "all" },
     instanceScope: { kind: "inherit-node-scope" },
-    ...(userId ? { ownerUserId: userId } : {}),
+    userId,
   };
 }
 
@@ -81,7 +81,7 @@ async function harness({ enabled = true, currentAccess } = {}) {
   };
   app.addHook("preHandler", async (request) => {
     const raw = request.headers["x-test-actor"];
-    if (typeof raw === "string") setControlPlaneRequestActor(request, JSON.parse(raw));
+    if (typeof raw === "string") setControlPlaneRequestActor(request, JSON.parse(raw), request.headers["x-test-managed"] ? { source: "managed-instance" } : {});
   });
   app.post("/test/remove-node", async (request, reply) => executeApprovedOperation(
     request,
@@ -133,7 +133,7 @@ test("Control Plane administrators share the operation approval queue", async (t
   assert.equal(forbidden.statusCode, 403);
 
   const unmapped = await app.inject({ method: "GET", url: "/api/operation-approvals", headers: { "x-test-actor": JSON.stringify(ownerCloudActor()) } });
-  assert.equal(unmapped.statusCode, 200);
+  assert.equal(unmapped.statusCode, 403);
 
   const otherAdminDecision = await app.inject({
     method: "POST",
@@ -153,8 +153,8 @@ test("Control Plane administrators share the operation approval queue", async (t
   assert.equal(decision.statusCode, 200);
   assert.equal(decision.json().data.status, "approved");
   assert.deepEqual(approvals.snapshot().requests, []);
-  assert.equal(audit.at(-1).actorUserId, undefined);
-  assert.deepEqual(audit.at(-1).details, { actorType: "cloud-account", accountId: "acct_owner", deviceSessionId: "device_owner" });
+  assert.equal(audit.at(-1).actorUserId, "user_owner");
+  assert.deepEqual(audit.at(-1).details, { actorType: "cloud-account", accountId: "acct_owner", deviceSessionId: "device_owner", bindingId: "binding_owner", accessMode: "owner" });
 });
 
 test("Cloud owner approval routes remain available when password authentication is disabled", async (t) => {
@@ -221,6 +221,7 @@ test("managed thctl operations gate through their instance owner and cannot self
   const { app, approvals, executions } = await harness({ enabled: false, currentAccess: localOperator });
   t.after(async () => { approvals.close(); await app.close(); });
   const managedHeaders = {
+    "x-test-managed": "true",
     "x-test-actor": JSON.stringify(localOperator),
     [THCTL_INTERNAL_APPROVAL_OWNER_HEADER]: "thctl-instance:instance_one",
   };
@@ -263,11 +264,11 @@ test("managed thctl operations gate through their instance owner and cannot self
 });
 
 for (const accessMode of ["owner", "shared"]) {
-  test(`${accessMode} cloud approvals follow permissions without a local owner identity`, async (t) => {
+  test(`${accessMode} cloud approvals preserve the actual cloud account and bound user`, async (t) => {
     const { app, approvals, audit } = await harness();
     t.after(async () => { approvals.close(); await app.close(); });
     const pending = approvals.gate({ userId: "user_requester", sessionId: "cli_requester" }, "node.remove", "node_a", {});
-    const actor = { ...ownerCloudActor(), accessMode, accountId: "acct_actual_approver", roleIds: ["role_custom_approver"] };
+    const actor = { ...ownerCloudActor("user_one"), accessMode, accountId: "acct_actual_approver", roleIds: ["role_custom_approver"] };
     const snapshot = await app.inject({ method: "GET", url: "/api/operation-approvals", headers: { "x-test-actor": JSON.stringify(actor) } });
     assert.equal(snapshot.statusCode, 200, snapshot.body);
     assert.equal(snapshot.json().data.requests[0].id, pending.id);
@@ -275,7 +276,7 @@ for (const accessMode of ["owner", "shared"]) {
     assert.equal(denied.statusCode, 403);
     const decision = await app.inject({ method: "POST", url: `/api/operation-approvals/${pending.id}/decision`, headers: { "x-test-actor": JSON.stringify(actor) }, payload: { decision: "approve" } });
     assert.equal(decision.statusCode, 200, decision.body);
-    assert.equal(audit.at(-1).actorUserId, undefined);
+    assert.equal(audit.at(-1).actorUserId, "user_one");
     assert.equal(audit.at(-1).details.accountId, actor.accountId);
   });
 }

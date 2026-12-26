@@ -1,5 +1,5 @@
 import type { FastifyRequest } from "fastify";
-import type { ControlPlaneActor } from "../auth/authorization.ts";
+import { isInteractiveActor, type ControlPlaneActor } from "../auth/authorization.ts";
 
 const actors = new WeakMap<FastifyRequest, ControlPlaneActor>();
 const actorSources = new WeakMap<FastifyRequest, ControlPlaneRequestActorSource>();
@@ -18,6 +18,12 @@ export function setControlPlaneRequestActor(
 
 export function controlPlaneRequestActor(request: FastifyRequest) {
   return actors.get(request);
+}
+
+export function requireUserActor(request: FastifyRequest) {
+  const actor = actors.get(request);
+  if (isInteractiveActor(actor) && actor.userId) return actor;
+  throw Object.assign(new Error("A signed-in Control Plane user is required."), { statusCode: 401, code: "CONTROL_PLANE_AUTH_REQUIRED" });
 }
 
 export function controlPlaneRequestActorSource(request: FastifyRequest) {

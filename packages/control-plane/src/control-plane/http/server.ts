@@ -23,7 +23,6 @@ import { z } from "zod";
 import { TtyStreamSnapshotMessageSchema } from "@task-handoff/protocol/app-sessions";
 import { maskNodeRelayEmail, RelayTtySnapshotEnvelopeSchema, UpdateControlPlaneAvailableRolesSchema } from "@task-handoff/cloud-contracts";
 import { supportsNodeCloudRelayReplacement } from "@task-handoff/protocol/control-plane";
-import type { CloudDeviceTrustRoleOption } from "@task-handoff/protocol/device-trust";
 import { CONTROL_PLANE_PROTOCOL_VERSION, ControlPlaneHealthResponseSchema, ControlPlaneSecurityWarningCode, GitProvisioningTerminalEventType, ImagePullTerminalEventType, NodeStateProjectionEventSchema, UpdateControlPlaneSettingsSchema, type BuildInfo, type ControlPlaneSecurityWarning, type Node } from "@task-handoff/protocol/control-plane";
 import { createId } from "@task-handoff/runtime-shared/persistence/store";
 import {
@@ -53,9 +52,8 @@ import { ControlPlaneNodeAgentTunnelTransport, ControlPlaneNodeEventSubscriber }
 import { checkNodeAndNotify, publishNodeChecked } from "../nodes/check.ts";
 import { ControlPlaneUpdateCenter } from "../updates/center.ts";
 import { registerUpdateCenterRoutes } from "./update-center-routes.ts";
-import { scopeAllows } from "../auth/authorization.ts";
-import { NotificationChangedEvent, NotificationExpiredEvent, NotificationPolicyChangedEvent } from "@task-handoff/protocol/node-notifications";
-import { NotificationReadChangedEvent } from "@task-handoff/protocol/notification-center";
+import { cloudUserAccess } from "../auth/cloud-user-access.ts";
+import { authorizedEvent } from "../events/bus.ts";
 import { NotificationDelivery } from "../notifications/delivery.ts";
 import { controlPlaneStorePaths } from "../persistence/paths.ts";
 import { createControlPlaneDatabase } from "../persistence/database/index.ts";
@@ -64,7 +62,7 @@ import { migrateLegacyIdentityProviderSecrets } from "../persistence/database/le
 import { importLegacyTriggerTemplatesJson } from "../persistence/database/legacy-trigger-template-import.ts";
 import { SecretEnvelopeService } from "../persistence/secret-envelope.ts";
 import { acquireControlPlaneSingletonLock, defaultControlPlaneSingletonLockPath } from "../process/singleton-lock.ts";
-import { assertCan, assertCanAccessResolvedResource, cloudAccountAuthorization, instanceScopeAllows, type ControlPlaneActor } from "../auth/authorization.ts";
+import { assertCan, assertCanAccessResolvedResource, cloudAccountAuthorization, instanceScopeAllows, isInteractiveActor, type ControlPlaneActor } from "../auth/authorization.ts";
 import { cloudEventAllowed, cloudRelayRouteReachable, routeAuthorization } from "./cloud-relay-authorization.ts";
 import { resolveRequestResourceScopes } from "../auth/resource-scope.ts";
 import { controlPlaneRequestActor, setControlPlaneRequestActor } from "./request-actor.ts";
@@ -656,11 +654,15 @@ export async function createControlPlaneApp(options: CreateControlPlaneAppOption
   const trustedDeviceSessions = new TrustedDeviceSessionRegistry();
   let cloudDeviceTrust: CloudDeviceTrustService | undefined;
   let thctlInstanceConnectionChannel: ThctlInstanceConnectionChannel | undefined;
+  trustedDeviceSessions.onShareChanged = (pinId, active) => thctlInstanceConnectionChannel?.cloudDeviceChanged(pinId, active);
   const auth = new ControlPlaneAuth(paths, {
     ...options.auth,
     onUserAuthorizationChanged: (change) => {
       events.invalidateUserAuthorization(change.userId, change.authorizationRevision);
       authorizationConnections.invalidate(change.userId, change.authorizationRevision);
+      if (cloudConnectivity.ownerUserId() === change.userId) {
+        void cloudDeviceTrust?.closeAllSessions("bound-user-authorization-changed");
+      }
       reconcileNotificationDevices();
       void thctlInstanceConnectionChannel?.revalidateUser(change.userId).catch((error) => {
         app.log.warn({ error, userId: change.userId }, "managed thctl approval revalidation failed");
@@ -685,12 +687,16 @@ export async function createControlPlaneApp(options: CreateControlPlaneAppOption
   }
   cloudDeviceTrust = new CloudDeviceTrustService(
     createControlPlaneDeviceTrustStore(database),
-    (roleId, repository) => auth.users.roleAuthorization(roleId, repository),
+    (context, repository, revision) => cloudUsers.resolve(context, repository, revision),
     {
       autoApproveRequests: cloudDeviceTrustAutoApprove,
       closePinSessions: async (pin, reason) => {
         reconcileNotificationDevices();
-        await Promise.all([trustedDeviceSessions.closePin(pin.id, pin.authorizationRevision, reason), desktopAccess?.invalidate(p => p.actor.type === "cloud-account" && p.actor.deviceTrustPinId === pin.id)]);
+        await Promise.all([
+          trustedDeviceSessions.closePin(pin.id, pin.authorizationRevision, reason),
+          desktopAccess?.invalidate(p => p.actor.type === "cloud-account" && p.actor.deviceTrustPinId === pin.id),
+          thctlInstanceConnectionChannel?.revokeCloudApprovals(pin.id),
+        ]);
       },
       closeAllSessions: async (reason) => {
         reconcileNotificationDevices();
@@ -727,7 +733,14 @@ export async function createControlPlaneApp(options: CreateControlPlaneAppOption
       environment: cloudEnvironment,
     },
   );
-  const cloudConnectivity = new CloudConnectivityService({ statePath: paths.cloudConnectivityPath, identity, serviceOrigin: cloudServiceOrigin });
+  const cloudConnectivity = new CloudConnectivityService({
+    statePath: paths.cloudConnectivityPath, identity, serviceOrigin: cloudServiceOrigin,
+    onDeviceAccessLost() {
+      void cloudDeviceTrust?.closeAllSessions("cloud-device-access-disabled");
+      void thctlInstanceConnectionChannel?.revokeCloudApprovals();
+    },
+  });
+  const cloudUsers = cloudUserAccess(cloudConnectivity, auth.users, database);
   const cloudAccountSession = new CloudAccountSessionService({ statePath: paths.cloudAccountSessionPath, serviceOrigin: cloudServiceOrigin,
     onSignedInChanged: () => events.publish("desktop-connection-options.changed", {}),
   });
@@ -820,26 +833,29 @@ export async function createControlPlaneApp(options: CreateControlPlaneAppOption
       // An explicit empty list means the last consumer has unsubscribed.
       const selected = new Set(topics);
       if (!selected.size) return () => undefined;
-      // Resource metrics share the `instances` topic with real directory
-      // changes, so they carry their own scope in the subscribe envelope. The
-      // relay actor is already authorized for the whole binding; this can only
-      // narrow the stream, never widen it.
+      const authorization = {
+        userId: actor.userId, authorizationRevision: actor.authorizationRevision, permissionIds: actor.permissionIds,
+        allowedNodeIds: actor.nodeScope.kind === "selected" ? new Set(actor.nodeScope.nodeIds) : undefined,
+        allowedInstanceIds: actor.instanceScope?.kind === "selected" ? new Set(actor.instanceScope.instanceIds)
+          : actor.nodeScope.kind === "selected" ? { has(instanceId: string) {
+            try {
+              const instance = service.requireControlledInstanceForAuthorization(instanceId);
+              return instanceScopeAllows(actor.nodeScope, actor.instanceScope, instanceId, instance.nodeId);
+            } catch { return false; }
+          } } : undefined,
+      };
       const metricScope = resourceMetricInstanceIds === undefined ? undefined : new Set(resourceMetricInstanceIds);
       // Compatibility for v0.0.21 cloud clients: absence of the additive model
       // retains topic-derived legacy demand. Current mobile clients are precise.
       const stopEvents = events.on((event, projection) => {
         if (!acceptsResourceMetricInstance(metricScope, event)) return;
         if (!cloudEventAllowed(actor, event)) return;
-        if (event.topic === "update-center" || event.type === NotificationChangedEvent || event.type === NotificationExpiredEvent
-          || event.type === NotificationReadChangedEvent || event.type === NotificationPolicyChangedEvent) {
-          const { nodeId, instanceId } = event.scope || {};
-          if (!nodeId || !scopeAllows(actor, instanceId ? { kind: "instance-derived", instanceId, nodeId } : { kind: "node", nodeId })) return;
-        }
+        if (!authorizedEvent(authorization, event)) return;
         if ((selected.has("*") || selected.has(event.topic) || selected.has(event.type)) && aiSessionTransientSubscriptionAccepts(aiSessionTransient, event)) listener(projectAuthorityEvent(event, aiSessionHierarchy, projection));
       }, {
         principalUserId: `cloud-account:${actor.accountId}`,
-        audienceUserId: actor.ownerUserId,
-        authorizationRevision: actor.ownerAuthorizationRevision,
+        audienceUserId: actor.userId,
+        authorizationRevision: actor.authorizationRevision,
       });
       // Install delivery before publishing upstream demand so a synchronous
       // source replay cannot overtake this relay consumer.
@@ -862,6 +878,9 @@ export async function createControlPlaneApp(options: CreateControlPlaneAppOption
       const instanceId = String(input?.instanceId || ""); const sessionId = String(input?.sessionId || "");
       assertCan(actor, "proxy", { type: "instance", id: instanceId, instanceId });
       if (!instanceId || !sessionId) throw Object.assign(new Error("TTY target is required."), { code: "TTY_TARGET_REQUIRED", statusCode: 400 });
+      if (!isInteractiveActor(actor)) throw Object.assign(new Error("User required."), { statusCode: 403 });
+      const instance = service.requireControlledInstanceForAuthorization(instanceId);
+      assertCanAccessResolvedResource(actor, "proxy", { type: "instance" }, { kind: "instance-derived", instanceId, nodeId: instance.nodeId });
       const callbacks = new Map<string, Set<(...args: any[]) => void>>();
       const emit = (name: string, ...args: any[]) => { for (const callback of callbacks.get(name) ?? []) callback(...args); };
       let closed = false;
@@ -931,19 +950,8 @@ export async function createControlPlaneApp(options: CreateControlPlaneAppOption
   };
   const cloudConnectivityRuntime = new CloudConnectivityBackgroundRuntime({
     state: cloudConnectivity, accountSession: cloudAccountSession, identity, relayBridge: cloudRelayBridge,
-    resolveCloudOwner: async ({ accountId, ownerAccountId, accessMode }) => {
-      if (accessMode !== "owner" || accountId !== ownerAccountId) return undefined;
-      const binding = cloudConnectivity.snapshot();
-      if (binding.status !== "active" || binding.originConflict || binding.accountId !== accountId || cloudAccountSession.snapshot().accountId !== accountId) return undefined;
-      const userId = cloudConnectivity.ownerUserId();
-      if (!userId) return undefined;
-      const authorization = await auth.users.authorization(userId).catch(() => undefined);
-      if (!authorization?.permissionIds.includes("settings:manage")) return undefined;
-      return { userId, authorizationRevision: authorization.authorizationRevision };
-    },
     deviceTrust: cloudDeviceTrust,
     trustedDeviceSessions,
-    roleCatalog: () => auth.users.roleCatalog(),
     logger: diagnosticLogger,
     fetch: options.cloudAccountFetch, relayTrace: relayTraceFromEnvironment(process.env, paths.dataDir),
     cloudRelaySessionsPath: paths.cloudRelaySessionsPath, coordinatorOrigins: cloudServiceOrigins,
@@ -1131,12 +1139,12 @@ export async function createControlPlaneApp(options: CreateControlPlaneAppOption
     async allows({ principal, authorityId }, source) {
       if (source && !service.nodes.get(source.nodeId)) return false;
       if (principal.startsWith("cloud-account:")) {
-        const pin = await database.cloudDeviceTrust.getPin(authorityId);
-        const binding = cloudConnectivity.snapshot();
-        if (binding.status !== "active" || binding.originConflict || pin?.status !== "active" || pin.bindingId !== binding.bindingId
-          || `cloud-account:${pin.accountId}` !== principal) return false;
-        const role = await auth.users.roleAuthorization(pin.roleId).catch(() => undefined);
-        return role?.permissionIds.includes("ai-sessions:read") === true;
+        const resolved = await cloudUsers.forDevice(authorityId).catch(() => undefined);
+        if (!resolved || `cloud-account:${resolved.pin.accountId}` !== principal) return false;
+        const { access, pin } = resolved;
+        if (pin.accessMode === "shared" && !trustedDeviceSessions.activeActor(pin.id)) return false;
+        return access.permissionIds.includes("ai-sessions:read")
+          && (!source || instanceScopeAllows(access.nodeScope, access.instanceScope, source.instanceId, source.nodeId));
       }
       const session = await database.sessions.get(authorityId);
       if (session?.clientType !== "mobile" || session.userId !== principal || Date.parse(session.expiresAt) <= Date.now()) return false;
@@ -1280,8 +1288,8 @@ export async function createControlPlaneApp(options: CreateControlPlaneAppOption
     }
     const authorization = routeAuthorization(request.method, securityUrl);
     if (!authorization) return;
-    if (actor.type === "user") {
-      assertCan(actor, authorization.action, authorization.resource);
+    assertCan(actor, authorization.action, authorization.resource);
+    if (isInteractiveActor(actor)) {
       let scopes;
       try {
         scopes = await resolveRequestResourceScopes(service, request, securityUrl, authorization.resource, actor, authorization.action);
@@ -1297,8 +1305,6 @@ export async function createControlPlaneApp(options: CreateControlPlaneAppOption
       if (scopes?.length) {
         for (const scope of scopes) assertCanAccessResolvedResource(actor, authorization.action, authorization.resource, scope);
       }
-    } else {
-      assertCan(actor, authorization.action, authorization.resource);
     }
   };
 
@@ -1323,9 +1329,8 @@ export async function createControlPlaneApp(options: CreateControlPlaneAppOption
     if (cloudActor) {
       cloudRelayActors.delete(internalActorToken as string);
       setControlPlaneRequestActor(request, cloudActor);
-      const authorization = routeAuthorization(request.method, securityUrl);
       if (!cloudRelayRouteReachable(request.method, securityUrl)) throw Object.assign(new Error("Cloud access route is not authorized."), { code: "CLOUD_ROUTE_FORBIDDEN", statusCode: 403 });
-      if (authorization) assertCan(cloudActor, authorization.action, authorization.resource);
+      await authorizeResolvedActor(cloudActor, request, securityUrl);
       return;
     }
     // Machine routes opt out of UI sessions explicitly. Their handlers remain
@@ -1463,19 +1468,11 @@ export async function createControlPlaneApp(options: CreateControlPlaneAppOption
     return actor?.type === "cloud-account" ? actor.bindingId : cloudConnectivity.snapshot().bindingId;
   };
 
-  const deviceTrustRoles = async (): Promise<CloudDeviceTrustRoleOption[]> => (await auth.users.roleSummaries()).map((role) => ({
-    roleId: role.id,
-    name: role.name,
-    ...(role.description ? { description: role.description } : {}),
-    status: role.status,
-    isAdmin: role.permissionIds.includes("settings:manage"),
-  }));
-
   registerDeviceTrustRoutes(app, {
     service: cloudDeviceTrust,
     actor: deviceTrustActor,
     bindingId: deviceTrustBindingId,
-    roles: deviceTrustRoles,
+    boundUserId: () => cloudConnectivity.ownerUserId(),
   });
 
   app.get("/api/cloud-connectivity", async (request) => {
@@ -1863,9 +1860,9 @@ export async function createControlPlaneApp(options: CreateControlPlaneAppOption
       ...(actor?.type === "user" || actor?.type === "cloud-account" ? {
         authorization: {
           userId: actor.type === "user" ? actor.userId : `cloud-account:${actor.accountId}`,
-          ...(actor.type === "cloud-account" && actor.ownerUserId ? {
-            ownerUserId: actor.ownerUserId,
-            ownerAuthorizationRevision: actor.ownerAuthorizationRevision,
+          ...(actor.type === "cloud-account" ? {
+            ownerUserId: actor.userId,
+            ownerAuthorizationRevision: actor.authorizationRevision,
           } : {}),
           ...(webSession ? { webSession: true as const } : {}),
           authorizationRevision: actor.authorizationRevision,
@@ -2071,15 +2068,7 @@ export async function createControlPlaneApp(options: CreateControlPlaneAppOption
     });
   });
 
-  registerControlPlaneUserRoutes(app, auth, operationApprovals, {
-    onRoleCatalogChanged: async () => {
-      // Device pins resolve their permissions from this local role catalog.
-      // Close live sessions before the next handshake establishes whether the
-      // approved role still exists or changed.
-      await cloudDeviceTrust?.closeAllSessions("local-role-catalog-changed");
-      await cloudConnectivityRuntime.notifyAccessRoleCatalogChanged();
-    },
-  });
+  registerControlPlaneUserRoutes(app, auth, operationApprovals);
   registerControlPlaneGitCredentialRoutes(app, service, auth, operationApprovals);
 
   app.get("/api/control-plane/status", async () => ({
@@ -2263,6 +2252,18 @@ export async function createControlPlaneApp(options: CreateControlPlaneAppOption
     executeHttp: executeThctlInternalHttp,
     executeWebSocket: executeThctlInternalWebSocket,
     approvalStore: database.thctlInstanceApprovals,
+    async resolveCloudApprover(pinId, deviceSessionId) {
+      const { pin, access } = await cloudUsers.forDevice(pinId);
+      if (pin.accessMode === "shared" && !trustedDeviceSessions.activeActor(pinId)) {
+        throw Object.assign(new Error("The approving share is offline."), { code: "THCTL_SHARE_OFFLINE", statusCode: 403 });
+      }
+      return {
+        ...access, type: "cloud-account", accountId: pin.accountId, ownerAccountId: pin.ownerAccountId,
+        bindingId: pin.bindingId, bindingRevision: cloudConnectivity.snapshot().bindingRevision!,
+        accessMode: pin.accessMode, accessRoleId: pin.cloudAccessRoleId, shareGrantId: pin.shareGrantId,
+        shareRevision: pin.shareRevision, deviceTrustPinId: pin.id, deviceSessionId,
+      };
+    },
     audit: async (event) => {
       await auth.users.store.audit.put({
         id: createId("uaudit"),
@@ -2272,6 +2273,7 @@ export async function createControlPlaneApp(options: CreateControlPlaneAppOption
         targetId: event.requestId,
         details: {
           instanceId: event.instanceId,
+          ...event.cloud,
           controlPlaneId: event.controlPlaneId,
           method: event.method,
           path: event.path,

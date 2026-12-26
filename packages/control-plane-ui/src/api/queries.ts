@@ -214,15 +214,6 @@ export function useCloudConnectivityQuery() {
   });
 }
 
-export function useCloudAccessSettingsQuery(options: { enabled?: () => boolean } = {}) {
-  return useQuery({
-    queryKey: controlPlaneQueryKeys.cloudAccessSettings,
-    queryFn: () => sharedControlPlaneClient.admin.cloudAccessSettings(),
-    retry: false,
-    ...(options.enabled ? { enabled: options.enabled } : {}),
-  });
-}
-
 export function useCloudAccountQuery() {
   return useQuery({
     queryKey: controlPlaneQueryKeys.cloudAccount,
@@ -256,10 +247,6 @@ export function createCloudBindingChallenge() {
 
 export function updateCloudRemoteAccess(enabled: boolean) {
   return sharedControlPlaneClient.admin.setCloudRemoteAccess(enabled);
-}
-
-export function updateCloudAvailableRoles(input: { expectedSettingsRevision: number; availableRoleIds: string[] }) {
-  return sharedControlPlaneClient.admin.updateCloudAccessSettings(input);
 }
 
 export function useCloudAccountNodesQuery(options: { enabled?: () => boolean } = {}) {

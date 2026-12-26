@@ -438,6 +438,29 @@ CREATE TABLE cp_notification_sparse_reads (
 );
 CREATE INDEX cp_notification_sparse_expiry ON cp_notification_sparse_reads(node_id, instance_id, revision);`;
 
+const cloudUserBindings = `
+-- Compatibility for v0.0.81: the previous share may have granted only a limited role.
+UPDATE cp_cloud_device_pins SET status = 'revoked', revoked_at = updated_at,
+  revoke_reason = 'shared-user-authorization-changed', revision = revision + 1,
+  authorization_revision = authorization_revision + 1 WHERE access_mode = 'shared' AND status = 'active';
+ALTER TABLE cp_cloud_device_pins DROP COLUMN role_id;
+CREATE TABLE cp_thctl_approvals_next (
+  instance_id TEXT PRIMARY KEY NOT NULL,
+  user_id TEXT NOT NULL REFERENCES cp_users(id) ON DELETE CASCADE,
+  identity_id TEXT REFERENCES cp_login_identities(id) ON DELETE CASCADE,
+  device_pin_id TEXT REFERENCES cp_cloud_device_pins(id) ON DELETE CASCADE,
+  device_session_id TEXT,
+  approved_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+  CHECK ((identity_id IS NULL) <> (device_pin_id IS NULL)),
+  CHECK ((device_pin_id IS NULL) = (device_session_id IS NULL))
+);
+INSERT INTO cp_thctl_approvals_next (instance_id, user_id, identity_id, approved_at, updated_at)
+  SELECT instance_id, user_id, identity_id, approved_at, updated_at FROM cp_thctl_instance_approvals;
+DROP TABLE cp_thctl_instance_approvals;
+ALTER TABLE cp_thctl_approvals_next RENAME TO cp_thctl_instance_approvals;
+CREATE INDEX cp_thctl_instance_approvals_user_idx ON cp_thctl_instance_approvals(user_id);
+`;
+
 export const sqliteMigrations = [
   migration("0001_user_access", sqliteInitial),
   migration("0002_p0_persistence", sqliteP0Persistence),
@@ -594,6 +617,7 @@ CREATE INDEX cp_thctl_instance_approvals_user_idx ON cp_thctl_instance_approvals
   migration("0020_notification_push", notificationPush),
   migration("0021_live_activities", liveActivities),
   migration("0022_notification_cursors", notificationCursors),
+  migration("0023_cloud_user_bindings", cloudUserBindings),
 ];
 export const postgresqlMigrations = [
   migration("0001_user_access", postgresqlInitial),
@@ -709,4 +733,5 @@ CREATE INDEX cp_thctl_instance_approvals_user_idx ON cp_thctl_instance_approvals
   migration("0020_notification_push", notificationPush),
   migration("0021_live_activities", liveActivities),
   migration("0022_notification_cursors", notificationCursors),
+  migration("0023_cloud_user_bindings", cloudUserBindings),
 ];

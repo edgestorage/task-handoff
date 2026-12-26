@@ -129,7 +129,7 @@ test("cloud nodes are published from an independent tab without a global relay s
   const english = read("src/i18n/locales/en-US/settings.ts");
   const tabs = component.match(/<TabsList[\s\S]*?<\/TabsList>/)?.[0] || "";
 
-  assert.match(tabs, /value="connection"[\s\S]*value="node-management"[\s\S]*value="roles"[\s\S]*value="trusted-devices"/);
+  assert.match(tabs, /value="connection"[\s\S]*value="node-management"[\s\S]*value="trusted-devices"/);
   assert.match(component, /v-if="tab === 'node-management' && state\?\.status === 'active' && !originConflict"/);
   assert.match(component, /tab === 'node-management'[\s\S]*settings\.cloud\.nodeManagementNote[\s\S]*v-for="\{ node, publication \} in cloudNodes"/);
   assert.doesNotMatch(component, /settings\.cloud\.nodeRelay|setScope\('nodeRelay'/);
@@ -186,37 +186,8 @@ test("cloud nodes expose a clickable list of local nodes to publish", () => {
   assert.match(component, /class="cloud-directory cloud-node-picker"/);
 });
 
-test("archived Cloud roles can be removed but cannot be made available again", () => {
+test("bound user access does not offer a second Cloud role assignment", () => {
   const component = read("src/apps/control-plane/settings/CloudConnectivitySettingsSection.vue");
-
-  assert.match(component, /role\.roleId === accessSettings\.data\.value\.ownerRoleId \|\| \(role\.status === 'archived' && !roleDraft\.includes\(role\.roleId\)\)/);
-  assert.match(component, /roleId === settings\.ownerRoleId \|\| \(available && role\.status === "archived"\)/);
-  assert.match(component, /archivedDraftRoles\.value\.length === 0/);
-  assert.match(component, /settings\.cloud\.rolesArchivedSelected/);
-});
-
-test("Cloud roles use the published catalog and preserve conflict context", () => {
-  const component = read("src/apps/control-plane/settings/CloudConnectivitySettingsSection.vue");
-  const queries = read("src/api/queries.ts");
-  const client = read("../control-plane-client/src/control-plane-admin.ts");
-  const chinese = read("src/i18n/locales/zh-CN/settings.ts");
-  const english = read("src/i18n/locales/en-US/settings.ts");
-
-  assert.match(component, /accessSettings\.data\.value\?\.roles/);
-  assert.match(component, /role\.status === "archived"/);
-  assert.match(component, /role\.roleId === accessSettings\.data\.value\.ownerRoleId/);
-  assert.match(component, /expectedSettingsRevision: settings\.settingsRevision/);
-  assert.match(component, /code === "REVISION_CONFLICT"/);
-  assert.match(component, /code === "CONTROL_PLANE_ACCESS_ROLE_IN_USE"/);
-  assert.match(component, /entry\.owner === true/);
-  assert.match(component, /entry\.grantees/);
-  assert.match(component, /function roleName\(roleId: string\)[\s\S]*\?\.name \|\| roleId/);
-  assert.match(queries, /useCloudAccessSettingsQuery[\s\S]*admin\.cloudAccessSettings\(\)/);
-  assert.match(queries, /updateCloudAvailableRoles[\s\S]*admin\.updateCloudAccessSettings/);
-  assert.match(queries, /useCloudConnectivityQuery[\s\S]*status === "active"\) return 10_000;[\s\S]*status === "pending-claim" \|\| status === "pending-revocation"\) return 3_000/);
-  assert.match(component, /watch\(\(\) => state\.value\?\.catalogPublication\?\.revision[\s\S]*status !== "published"[\s\S]*accessSettings\.refetch\(\)/);
-  assert.match(client, /cloudAccessSettings\(signal\?: AbortSignal\)/);
-  assert.match(client, /updateCloudAccessSettings\(input: \{ expectedSettingsRevision: number; availableRoleIds: string\[\] \}\)/);
-  assert.match(english, /Cloud roles/);
-  assert.match(chinese, /云平台角色/);
+  assert.match(component, /settings\.cloud\.boundUserAccess/);
+  assert.doesNotMatch(component, /value="roles"|roleDraft|updateCloudAvailableRoles|useCloudAccessSettingsQuery/);
 });

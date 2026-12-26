@@ -6,6 +6,7 @@ import { isAiSessionApprovalPending } from "./ai-session-state.ts";
 import { directoryAiSessionProviderCapability } from "@task-handoff/protocol/control-plane-directory";
 import { isAiSessionRootSession } from "@task-handoff/protocol/ai-sessions";
 import type { ApprovalRequest } from "@task-handoff/protocol/operation-approvals";
+import type { EmbeddedBrowserAccessRequestView } from "@task-handoff/protocol/embedded-browser-control";
 import type { CloudDeviceTrustRequest, CloudDeviceTrustRoleOption, CloudDeviceTrustSnapshot } from "@task-handoff/protocol/device-trust";
 import type { NodeAgentControlPlaneTrustRequest, NodeAgentControlPlaneTrustSnapshot } from "@task-handoff/protocol/node-agent-control-plane-trust";
 import type { Story, StoryDecision } from "@task-handoff/protocol/stories";
@@ -22,6 +23,7 @@ export type ApprovalCenterSource =
   | "operation-approval"
   | "device-trust"
   | "node-control-plane-trust"
+  | "browser-access-request"
   | "thctl-instance-connection";
 
 export type AiSessionApprovalDecision = "allow" | "deny" | "skip";
@@ -65,6 +67,7 @@ export type DeviceTrustApprovalItem = {
   key: string;
   controlPlaneId: string;
   request: CloudDeviceTrustRequest;
+  boundUserId?: string;
   roles: readonly CloudDeviceTrustRoleOption[];
 };
 
@@ -91,12 +94,23 @@ export type ThctlInstanceConnectionApprovalItem = {
   sessionTitle?: string;
 };
 
+export type BrowserAccessApprovalItem = {
+  type: "browser-access-request";
+  key: string;
+  controlPlaneId: string;
+  instanceId: string;
+  instanceName: string;
+  request: EmbeddedBrowserAccessRequestView;
+  sessionTitle?: string;
+};
+
 export type ApprovalCenterItem =
   | AiSessionApprovalItem
   | StoryDecisionApprovalItem
   | OperationApprovalItem
   | DeviceTrustApprovalItem
   | NodeControlPlaneTrustApprovalItem
+  | BrowserAccessApprovalItem
   | ThctlInstanceConnectionApprovalItem;
 
 export type ApprovalCenterSourcePhase = "idle" | "loading" | "ready" | "stale" | "unavailable";
@@ -137,6 +151,21 @@ function scopedKey(controlPlaneId: string, key: string) {
   return controlPlaneId ? `${controlPlaneId}:${key}` : key;
 }
 
+export function browserAccessApprovalItem(
+  controlPlaneId: string,
+  instance: { id: string; name: string },
+  request: EmbeddedBrowserAccessRequestView,
+): BrowserAccessApprovalItem {
+  return {
+    type: "browser-access-request",
+    key: scopedKey(controlPlaneId, `browser-access-request:${instance.id}:${request.requestRef}`),
+    controlPlaneId,
+    instanceId: instance.id,
+    instanceName: instance.name,
+    request,
+  };
+}
+
 export function approvalCenterItemTimestamp(item: ApprovalCenterItem) {
   switch (item.type) {
     case "ai-session-approval": return item.session.updatedAt;
@@ -144,6 +173,7 @@ export function approvalCenterItemTimestamp(item: ApprovalCenterItem) {
     case "operation-approval": return item.request.createdAt;
     case "device-trust": return item.request.requestedAt;
     case "node-control-plane-trust": return item.request.requestedAt;
+    case "browser-access-request":
     case "thctl-instance-connection": return item.request.createdAt;
   }
 }
@@ -227,7 +257,11 @@ export function operationApprovalItems(controlPlaneId: string, requests: readonl
   }))) as OperationApprovalItem[];
 }
 
-/** Ownership device trust is the only source accepted by this approval center. */
+// Compatibility for v0.0.81: only legacy snapshots grant a specific local role.
+export function deviceTrustApprovalAvailable(item: Pick<DeviceTrustApprovalItem, "boundUserId" | "roles" | "request">) {
+  return Boolean(item.boundUserId) || item.roles.some(role => role.roleId === item.request.cloudAccessRoleId && role.status === "active");
+}
+
 export function deviceTrustApprovalItems(controlPlaneId: string, snapshot: CloudDeviceTrustSnapshot | undefined): DeviceTrustApprovalItem[] {
   if (!snapshot) return [];
   return mergeApprovalCenterItems(snapshot.requests
@@ -238,6 +272,7 @@ export function deviceTrustApprovalItems(controlPlaneId: string, snapshot: Cloud
       controlPlaneId,
       request,
       roles: snapshot.roles,
+      ...(snapshot.boundUserId ? { boundUserId: snapshot.boundUserId } : {}),
     }))) as DeviceTrustApprovalItem[];
 }
 

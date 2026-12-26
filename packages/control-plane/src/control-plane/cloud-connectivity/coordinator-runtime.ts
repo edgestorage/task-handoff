@@ -5,7 +5,7 @@ import {
   CONTROL_PLANE_REGISTRATION_PROTOCOL_VERSION,
   CONTROL_PLANE_REGISTRATION_CHALLENGE_CAPABILITY,
   CONTROL_PLANE_REGISTRATION_PROTOCOL_VERSION_V2,
-  CONTROL_PLANE_ACCESS_ROLE_CATALOG_CAPABILITY,
+  CONTROL_PLANE_BOUND_USER_ACCESS_CAPABILITY,
   CONTROL_PLANE_LEASE_RENEWAL_CAPABILITY,
   CONTROL_PLANE_SHARED_ACCESS_CAPABILITY,
   ControlPlaneAccessSettingsViewSchema,
@@ -70,7 +70,7 @@ export class CloudCoordinatorConnector {
   async connect(input: Record<string, any>) {
     const identity = this.options.identity.publicIdentity();
     const now = Date.now();
-    const capabilities = ["request", "stream", "websocket", CONTROL_PLANE_SHARED_ACCESS_CAPABILITY, CONTROL_PLANE_ACCESS_ROLE_CATALOG_CAPABILITY, CONTROL_PLANE_LEASE_RENEWAL_CAPABILITY, CONTROL_PLANE_REGISTRATION_CHALLENGE_CAPABILITY, CLOUD_NODE_INSTALL_CAPABILITY, ...(this.options.supportsRelaySessionResume ? [RELAY_SESSION_RESUME_CAPABILITY, RELAY_SESSION_POLICY_CAPABILITY] : [])];
+    const capabilities = ["request", "stream", "websocket", CONTROL_PLANE_SHARED_ACCESS_CAPABILITY, CONTROL_PLANE_BOUND_USER_ACCESS_CAPABILITY, CONTROL_PLANE_LEASE_RENEWAL_CAPABILITY, CONTROL_PLANE_REGISTRATION_CHALLENGE_CAPABILITY, CLOUD_NODE_INSTALL_CAPABILITY, ...(this.options.supportsRelaySessionResume ? [RELAY_SESSION_RESUME_CAPABILITY, RELAY_SESSION_POLICY_CAPABILITY] : [])];
     const common = {
       audience: "task-handoff:coordinator-control",
       connectionId: `connection_${crypto.randomUUID().replaceAll("-", "_")}`,
@@ -142,8 +142,6 @@ export class CloudConnectivityBackgroundRuntime {
   private reconciling?: Promise<void>;
   private revoking?: Promise<void>;
   private rotatingCredentials?: Promise<void>;
-  private catalogPublishLoop?: Promise<void>;
-  private catalogPublishQueued = false;
   private nodeRelayRestore?: Promise<void>;
   private nodeRelayReconciling?: Promise<void>;
   private readonly nodeRelayClaimQueues = new Map<string, Promise<unknown>>();
@@ -176,7 +174,6 @@ export class CloudConnectivityBackgroundRuntime {
           trustedSessions: options.trustedDeviceSessions,
           webSocket: options.webSocket,
           trace: this.relayTrace,
-          resolveCloudOwner: options.resolveCloudOwner,
           onResponseSent: (details) => {
             this.options.logger?.info?.(details, "cloud_relay_response_sent");
           },
@@ -208,7 +205,6 @@ export class CloudConnectivityBackgroundRuntime {
     }, onRegistered: (registration) => {
       options.state.setCloudControlPlaneId(registration.controlPlaneId);
       this.nodeInstalls.registered(registration);
-      if (options.state.snapshot().status === "active") void this.publishAccessRoleCatalog();
     }, onRequest: (operation, payload) => this.handleRequest(operation, payload) });
     this.dataConnections = new CloudRelayDataConnectionManager({
       verifyAllocation: options.verifyAllocation ?? ((allocation) => verifyCoordinatorRelayAllocation(allocation, options.state)),
@@ -412,24 +408,6 @@ export class CloudConnectivityBackgroundRuntime {
   }
 
   /** Reuse the latest role snapshot revision; reconnects and retries never mint a revision. */
-  async publishAccessRoleCatalog() {
-    this.catalogPublishQueued = true;
-    if (!this.catalogPublishLoop) {
-      this.catalogPublishLoop = (async () => {
-        while (this.catalogPublishQueued) {
-          this.catalogPublishQueued = false;
-          await this.publishCatalogRevision();
-        }
-      })().finally(() => { this.catalogPublishLoop = undefined; });
-    }
-    return this.catalogPublishLoop;
-  }
-
-  async notifyAccessRoleCatalogChanged() {
-    this.options.state.markCatalogChanged();
-    await this.publishAccessRoleCatalog();
-  }
-
   async accessRoleSettings() {
     const bindingId = this.requireActiveBindingId();
     const result = await this.request("get-control-plane-access-settings", { bindingId });
@@ -440,20 +418,6 @@ export class CloudConnectivityBackgroundRuntime {
     const bindingId = this.requireActiveBindingId();
     const result = await this.request("update-control-plane-available-roles", { bindingId, ...input });
     return ControlPlaneAccessSettingsViewSchema.parse(result);
-  }
-
-  private async publishCatalogRevision() {
-    const snapshot = this.options.state.snapshot();
-    if (snapshot.status !== "active" || !snapshot.bindingId || !this.options.roleCatalog) return;
-    const catalogRevision = this.options.state.catalogRevision();
-    try {
-      const roles = await this.options.roleCatalog();
-      await this.request("publish-access-role-catalog", { bindingId: snapshot.bindingId, catalogRevision, roles });
-      this.options.state.recordCatalogPublication({ revision: catalogRevision, publishedAt: new Date(this.clock()).toISOString() });
-    } catch (error) {
-      this.options.state.recordCatalogPublication({ revision: catalogRevision, errorCode: errorCode(error) ?? "ACCESS_ROLE_CATALOG_PUBLICATION_FAILED" });
-      this.options.logger?.warn?.({ code: "ACCESS_ROLE_CATALOG_PUBLICATION_FAILED", revision: catalogRevision, errorCode: errorCode(error) }, "access_role_catalog_publication_failed");
-    }
   }
 
   private requireActiveBindingId() {
@@ -1197,8 +1161,6 @@ type CloudRuntimeOptions = {
   relayBridge?: RelaySessionBridge;
   deviceTrust?: CloudDeviceTrustService;
   trustedDeviceSessions?: TrustedDeviceSessionRegistry;
-  resolveCloudOwner?: (input: { accountId: string; ownerAccountId: string; accessMode: "owner" | "shared" }) => Promise<{ userId: string; authorizationRevision: number } | undefined> | { userId: string; authorizationRevision: number } | undefined;
-  roleCatalog?: () => Promise<Array<{ roleId: string; name: string; description?: string; system: boolean; status: "active" | "archived" }>>;
   relayConnector?: { connect(input: Record<string, unknown>): Promise<{ close(reason?: string): Promise<void> | void }> };
   relayTrace?: RelayTraceRecorder;
   relayLinks?: RelayLinkProbeLoop;

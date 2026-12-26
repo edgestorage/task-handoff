@@ -226,7 +226,6 @@ type CloudRelayConnectorOptions = {
   attachTimeoutMs?: number;
   handshakeTimeoutMs?: number;
   trustOutcomeCloseTimeoutMs?: number;
-  resolveCloudOwner?: (input: { accountId: string; ownerAccountId: string; accessMode: "owner" | "shared" }) => Promise<{ userId: string; authorizationRevision: number } | undefined> | { userId: string; authorizationRevision: number } | undefined;
   onProtocolError?: (details: RelayReceiveDiagnostic & { allocationId: string; sessionId: string; relayId: string; generation: number }) => void;
   onResponseSent?: (details: RelayResponseDiagnostic & { allocationId: string; sessionId: string; relayId: string }) => void;
   onHandshakeError?: (error: unknown, context: { allocationId: string; controlPlaneId: string; bindingId: string; deviceSessionId: string }) => void;
@@ -406,14 +405,8 @@ async function establishEncryptedSession(
     clientEphemeralPublicKey: ClientHelloSchema.parse(rawHello).clientEphemeralPublicKey,
   });
   const response = { ...accepted.response, controlPlanePublicKey: options.identity.publicIdentity().publicKey };
-  const ownerUserId = auth.ticket.accessMode === "owner"
-    ? await options.resolveCloudOwner?.({
-        accountId: auth.ticket.accountId,
-        ownerAccountId: auth.ticket.ownerAccountId,
-        accessMode: auth.ticket.accessMode,
-      })
-    : undefined;
   const actor: ControlPlaneActor = {
+    ...observation.access,
     type: "cloud-account",
     accountId: auth.ticket.accountId,
     deviceSessionId: auth.ticket.deviceSessionId,
@@ -422,16 +415,7 @@ async function establishEncryptedSession(
     ownerAccountId: auth.ticket.ownerAccountId,
     accessMode: auth.ticket.accessMode,
     accessRoleId: auth.ticket.accessRoleId,
-    roleIds: observation.role.roleIds,
-    permissionIds: observation.role.permissionIds,
-    authorizationRevision: observation.role.authorizationRevision,
     deviceTrustPinId: observation.pin.id,
-    ...(ownerUserId ? {
-      ownerUserId: ownerUserId.userId,
-      ownerAuthorizationRevision: ownerUserId.authorizationRevision,
-    } : {}),
-    nodeScope: { kind: "all" },
-    instanceScope: { kind: "inherit-node-scope" },
     ...(auth.ticket.accessMode === "shared" ? {
       shareGrantId: auth.ticket.shareGrantId,
       shareRevision: auth.ticket.shareRevision,
@@ -447,6 +431,7 @@ async function establishEncryptedSession(
   });
   let registered = true;
   const unregister = options.trustedSessions.register(observation.pin.id, observation.pin.authorizationRevision, sessionClaim, {
+    actor,
     close(reason: string) {
       if (registered) {
         registered = false;

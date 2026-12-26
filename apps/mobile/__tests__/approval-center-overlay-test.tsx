@@ -167,6 +167,7 @@ function center(overrides: Partial<MobileApprovalCenterContextValue> = {}): Mobi
       'device-trust': { items: [], health: { source: 'device-trust', phase: 'ready', pendingCount: 0, retryable: true } },
       'node-control-plane-trust': { items: [], health: { source: 'node-control-plane-trust', phase: 'ready', pendingCount: 0, retryable: true } },
       'thctl-instance-connection': { items: [], health: { source: 'thctl-instance-connection', phase: 'ready', pendingCount: 0, retryable: true } },
+      'browser-access-request': { items: [], health: { source: 'browser-access-request', phase: 'ready', pendingCount: 0, retryable: true } },
     },
     verticalRatio: 1,
     ...overrides,
@@ -305,6 +306,25 @@ test('renders thctl instance connection invitations with their instance and sess
 
   await fireEvent.press(screen.getByTestId(`approval-action-${thctlItem.key}-approve`));
   expect(decide).toHaveBeenCalledWith(thctlItem, { decision: 'approve' });
+});
+
+test('browser access explains the instance-wide grant before a decision', async () => {
+  const browserItem = {
+    type: 'browser-access-request' as const, key: 'cp_a:browser-access-request:ins_a:browser_a',
+    controlPlaneId: 'cp_a', instanceId: 'ins_a', instanceName: 'Instance A',
+    request: { requestRef: 'browser_a', requesterSessionRef: 'ses_a', revision: 3, createdAt: request.createdAt, expiresAt: request.expiresAt },
+  };
+  const decide = jest.fn();
+  const screen = await render(tree(center({ expanded: true, items: [browserItem], pendingCount: 1, decide })));
+  expect(screen.getByText('Browser access')).toBeTruthy();
+  expect(screen.getByText('Instance A')).toBeTruthy();
+  expect(screen.getByText(/all shared browser pages/)).toBeTruthy();
+  const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
+  await fireEvent.press(screen.getByTestId(`approval-action-${browserItem.key}-deny`));
+  expect(decide).not.toHaveBeenCalled();
+  alert.mock.calls[0]?.[2]?.find((button) => button.style === 'destructive')?.onPress?.();
+  alert.mockRestore();
+  expect(decide).toHaveBeenCalledWith(browserItem, { decision: 'deny' });
 });
 
 test('opens full detail from the shared approval row', async () => {

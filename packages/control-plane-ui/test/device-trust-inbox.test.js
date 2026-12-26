@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import test from "node:test";
+import { deviceTrustApprovalAvailable } from "@task-handoff/control-plane-client";
 import { applyDeviceTrustSnapshot, shouldRecoverDeviceTrust } from "../src/apps/control-plane/action-inbox/deviceTrustState.ts";
 import { deviceTrustInboxItems, mergeActionInboxItems } from "../src/apps/control-plane/action-inbox/items.ts";
 import { createDeviceTrustStore } from "../src/apps/control-plane/action-inbox/deviceTrustStore.ts";
@@ -43,6 +44,10 @@ test("device trust projects only pending requests into the shared approval inbox
   assert.equal(items[0].key, "device-trust:pending");
   assert.equal(items[0].request.status, "pending");
   assert.deepEqual(items[0].roles, roles);
+  assert.equal(deviceTrustApprovalAvailable(items[0]), false, "v0.0.81 still requires the selected role to be available");
+  const [bound] = deviceTrustInboxItems({ ...snapshot, boundUserId: "user_one" });
+  assert.equal(bound.boundUserId, "user_one");
+  assert.equal(deviceTrustApprovalAvailable(bound), true);
   assert.deepEqual(mergeActionInboxItems([], [], [], snapshot).map((item) => item.key), ["device-trust:pending"]);
 });
 

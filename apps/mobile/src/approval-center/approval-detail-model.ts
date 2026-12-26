@@ -41,6 +41,7 @@ export function sourceLabel(source: ApprovalCenterSource, t: ApprovalTranslate) 
     case 'device-trust': return t('approvalCenter.source.deviceTrust');
     case 'node-control-plane-trust': return t('approvalCenter.source.nodeTrust');
     case 'thctl-instance-connection': return t('approvalCenter.source.thctlConnection');
+    case 'browser-access-request': return t('approvalCenter.source.browserAccess');
   }
 }
 
@@ -56,6 +57,7 @@ export function itemTitle(item: ApprovalCenterItem, t: ApprovalTranslate) {
     case 'device-trust': return t((`deviceTrust.reason.${item.request.reason}`) as MessageKey);
     case 'node-control-plane-trust': return nodeTrustTitle(item.request.reason, t);
     case 'thctl-instance-connection': return item.sessionTitle || item.request.requesterSessionId;
+    case 'browser-access-request': return item.sessionTitle || item.request.requesterSessionRef;
   }
 }
 
@@ -66,6 +68,7 @@ export function itemSourceDetail(item: ApprovalCenterItem) {
     case 'operation-approval': return item.targetName || item.request.targetId;
     case 'device-trust': return item.request.device.name;
     case 'node-control-plane-trust': return item.nodeName || item.request.nodeHandle || item.nodeId;
+    case 'browser-access-request':
     case 'thctl-instance-connection': return item.instanceName;
   }
 }
@@ -83,11 +86,16 @@ export function itemContextLines(item: ApprovalCenterItem, t: ApprovalTranslate)
       return [
         `${t('approvalCenter.field.comparisonCode')}: ${item.request.comparisonCode}`,
         formatExpiryRelative(item.request.expiresAt, t),
-        `${t('approvalCenter.field.role')}: ${role?.name || item.request.cloudAccessRoleId}`,
+        ...(item.boundUserId ? [t('approvalCenter.cloudAccount', { account: item.request.accountId }), t('approvalCenter.boundUser', { user: item.boundUserId })]
+          : [`${t('approvalCenter.field.role')}: ${role?.name || item.request.cloudAccessRoleId}`]),
       ].filter(Boolean);
     }
     case 'node-control-plane-trust': return [
       `${t('approvalCenter.field.comparisonCode')}: ${item.request.comparisonCode}`,
+      formatExpiryRelative(item.request.expiresAt, t),
+    ].filter(Boolean);
+    case 'browser-access-request': return [
+      t('approvalCenter.browserAccessScope'),
       formatExpiryRelative(item.request.expiresAt, t),
     ].filter(Boolean);
     case 'thctl-instance-connection': return [
@@ -96,9 +104,7 @@ export function itemContextLines(item: ApprovalCenterItem, t: ApprovalTranslate)
   }
 }
 
-export function deviceRoleAvailable(item: Extract<ApprovalCenterItem, { type: 'device-trust' }>) {
-  return item.roles.some((role) => role.roleId === item.request.cloudAccessRoleId && role.status === 'active');
-}
+export { deviceTrustApprovalAvailable as deviceRoleAvailable } from '@task-handoff/control-plane-client';
 
 export function actionErrorMessage(error: string | undefined, t: ApprovalTranslate) {
   if (error === 'OFFLINE') return t('approvalCenter.offline');
@@ -136,6 +142,7 @@ export function approvalActions(item: ApprovalCenterItem, t: ApprovalTranslate):
       { key: 'approve', decision: 'approve', label: t('approvalCenter.approve') },
       { key: 'reject', decision: 'reject', label: t('approvalCenter.reject'), danger: true },
     ];
+    case 'browser-access-request':
     case 'thctl-instance-connection': return [
       { key: 'approve', decision: 'approve', label: t('approvalCenter.approve') },
       { key: 'deny', decision: 'deny', label: t('approvalCenter.deny'), danger: true },
@@ -178,6 +185,12 @@ export function approvalDetailFields(item: ApprovalCenterItem, t: ApprovalTransl
     ['comparisonCode', t('approvalCenter.field.comparisonCode'), item.request.comparisonCode],
     ['fingerprint', t('approvalCenter.field.fingerprint'), item.request.fingerprint],
     ['revision', t('approvalCenter.field.revision'), String(item.request.revision)],
+    ['expires', t('approvalCenter.field.expires'), item.request.expiresAt],
+  ] : item.type === 'browser-access-request' ? [
+    ['instance', t('approvalCenter.field.instance'), item.instanceName],
+    ['context', t('approvalCenter.field.context'), t('approvalCenter.browserAccessScope')],
+    ['session', t('approvalCenter.field.session'), item.request.requesterSessionRef],
+    ['requested', t('approvalCenter.field.requestedAt'), item.request.createdAt],
     ['expires', t('approvalCenter.field.expires'), item.request.expiresAt],
   ] : item.type === 'thctl-instance-connection' ? [
     ['instance', t('approvalCenter.field.instance'), item.instanceName],

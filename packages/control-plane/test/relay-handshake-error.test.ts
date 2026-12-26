@@ -2,9 +2,10 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { RELAY_SESSION_PROTOCOL_VERSION, RelaySessionAudience, decodeRelayFrame, encodeRelayFrame, type RelayFramePayload } from "@task-handoff/cloud-contracts";
 import { CloudRelayConnector } from "../src/control-plane/cloud-connectivity/relay-connector.ts";
+import { authenticateCloudClient } from "../src/control-plane/cloud-connectivity/client-auth.ts";
 import { cloudClientDevice, cloudRelayIdentity, trustedDeviceSessions } from "./support/cloud-relay-client-auth.ts";
 
-test("relay handshake failures are reported with bounded channel identity", { timeout: 2_000 }, async () => {
+function handshake(sharedRole?: string) {
   const now = Date.now();
   const fingerprint = `sha256:${"a".repeat(43)}`;
   const device = cloudClientDevice();
@@ -15,9 +16,10 @@ test("relay handshake failures are reported with bounded channel identity", { ti
     audience: RelaySessionAudience.Transcript,
     transcriptTicketId: "transcript_ticket_handshake_error",
     accountId: "account_handshake_error",
-    ownerAccountId: "account_handshake_error",
-    accessMode: "owner" as const,
-    accessRoleId: "role_admin",
+    ownerAccountId: sharedRole ? "account_owner" : "account_handshake_error",
+    accessMode: sharedRole ? "shared" as const : "owner" as const,
+    accessRoleId: sharedRole ?? "role_admin",
+    ...(sharedRole ? { shareGrantId: "share_one", shareRevision: 2 } : {}),
     deviceSessionId: "device_handshake_error",
     controlPlaneId: "control_plane_handshake_error",
     bindingId: "binding_handshake_error",
@@ -42,6 +44,8 @@ test("relay handshake failures are reported with bounded channel identity", { ti
     ownerAccountId: transcriptTicket.ownerAccountId,
     accessMode: transcriptTicket.accessMode,
     accessRoleId: transcriptTicket.accessRoleId,
+    shareGrantId: transcriptTicket.shareGrantId,
+    shareRevision: transcriptTicket.shareRevision,
     deviceSessionId: transcriptTicket.deviceSessionId,
     controlPlaneId: transcriptTicket.controlPlaneId,
     bindingId: transcriptTicket.bindingId,
@@ -57,6 +61,17 @@ test("relay handshake failures are reported with bounded channel identity", { ti
     signature: "s".repeat(86),
   };
   const hello = device.hello({ ticket: transcriptTicket, grant });
+  return { controlPlaneFingerprint: fingerprint, ticket: transcriptTicket, grant, clientHello: hello };
+}
+
+test("a signed v0.0.81 role share cannot become bound-user access on reconnect", () => {
+  assert.throws(() => authenticateCloudClient(handshake("role_viewer")), { code: "CLOUD_SHARE_RECONFIRMATION_REQUIRED" });
+  assert.equal(authenticateCloudClient(handshake("role_bound_user")).accessContext.shareGrantId, "share_one");
+  assert.equal(authenticateCloudClient(handshake()).accessContext.accessMode, "owner");
+});
+
+test("relay handshake failures are reported with bounded channel identity", { timeout: 2_000 }, async () => {
+  const { controlPlaneFingerprint: fingerprint, grant, clientHello: hello } = handshake();
   hello.deviceAuth.signature = "A".repeat(86);
 
   class HandshakeErrorSocket {

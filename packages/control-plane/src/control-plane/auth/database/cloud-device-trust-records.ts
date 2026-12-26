@@ -43,7 +43,6 @@ const CloudDevicePinRecordFieldsSchema = z.object({
   id: IdSchema,
   ...AccessContextShape,
   ...DeviceMetadataSchema.shape,
-  roleId: IdSchema,
   status: CloudDeviceTrustPinStatusSchema,
   label: z.string().trim().min(1).max(160).optional(),
   approvedByActorType: CloudDeviceTrustActorTypeSchema,

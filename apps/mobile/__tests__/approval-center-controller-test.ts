@@ -383,6 +383,104 @@ test('node control-plane trust events refresh the pending request without restar
   });
 });
 
+const browserRequest = {
+  requestRef: 'browser_a', requesterSessionRef: 'ses_a', revision: 3,
+  createdAt: now, expiresAt: '2026-10-31T01:10:00.000Z',
+};
+
+function browserFixture() {
+  const browser = {
+    controlAccess: jest.fn(async () => ({ active: false, revision: 1, pendingRequest: browserRequest as typeof browserRequest | undefined })),
+    grantControlAccess: jest.fn(), denyControlAccess: jest.fn(),
+  };
+  const api = client({ browser });
+  const resources = directory();
+  const capabilities = resources.instances[0].capabilities;
+  const enable = () => {
+    capabilities.embeddedBrowserChannel = {
+      supported: true, targetCdp: true, transports: ['reverse-websocket'], streamKinds: ['control'],
+      drivers: ['electron-page-cdp'], pageHosts: ['renderer-webview'],
+    };
+  };
+  const controller = new MobileApprovalCenterController('cp_a', api, {
+    stories: new MobileStoryListController(api), aiSessions: aiState, directory: () => resources,
+    supportsAiSessions: false, supportsStories: false, supportsNodes: false,
+  });
+  return { controller, browser, enable, capabilities, resources };
+}
+
+test('a failed instance blocks only its own pending browser decisions', async () => {
+  const { controller, browser, enable, resources } = browserFixture();
+  enable();
+  resources.instances.push({ ...resources.instances[0], id: 'ins_b', name: 'Instance B' });
+  await controller.start(new AbortController().signal);
+  browser.controlAccess.mockRejectedValueOnce(new Error('offline'));
+  await controller.retry('browser-access-request');
+  const source = controller.snapshot().sources['browser-access-request'];
+  expect(source.health.phase).toBe('stale');
+  const [offline, online] = ['ins_a', 'ins_b'].map((id) => source.items.find((item) => item.type === 'browser-access-request' && item.instanceId === id)!);
+  await controller.decide(offline, { decision: 'approve' });
+  expect(browser.grantControlAccess).not.toHaveBeenCalled();
+  await controller.decide(online, { decision: 'approve' });
+  expect(browser.grantControlAccess).toHaveBeenCalledWith('ins_b', { requestRef: 'browser_a', expectedRevision: 3 });
+  controller.onConnectionError();
+  await controller.decide(online, { decision: 'deny' });
+  expect(browser.denyControlAccess).not.toHaveBeenCalled();
+});
+
+test('a delayed browser snapshot cannot restore a resolved request', async () => {
+  const { controller, browser, enable } = browserFixture();
+  enable();
+  await controller.start(new AbortController().signal);
+  let release!: () => void;
+  const delay = new Promise<void>((resolve) => { release = resolve; });
+  browser.controlAccess.mockImplementationOnce(async () => {
+    await delay;
+    return { active: false, revision: 1, pendingRequest: browserRequest };
+  });
+  const older = controller.retry('browser-access-request');
+  browser.controlAccess.mockResolvedValueOnce({ active: false, revision: 1, pendingRequest: undefined });
+  await controller.retry('browser-access-request');
+  release();
+  await older;
+  expect(controller.snapshot().sources['browser-access-request'].items).toHaveLength(0);
+});
+
+test.each(['approve', 'deny'])('browser access %s uses the displayed request revision and reloads the instance', async (decision) => {
+  const { controller, browser, enable } = browserFixture();
+  enable();
+  await controller.start(new AbortController().signal);
+  expect(browser.controlAccess).toHaveBeenCalledWith('ins_a', expect.any(AbortSignal));
+  const item = controller.snapshot().items.find((entry) => entry.type === 'browser-access-request')!;
+  expect(item).toMatchObject({ instanceName: 'Instance A', request: browserRequest });
+  browser.controlAccess.mockResolvedValueOnce({ active: decision === 'approve', revision: 2, pendingRequest: undefined });
+  await controller.decide(item, { decision });
+  if (decision === 'approve') expect(browser.grantControlAccess).toHaveBeenCalledWith('ins_a', { requestRef: 'browser_a', expectedRevision: 3 });
+  else expect(browser.denyControlAccess).toHaveBeenCalledWith('ins_a', 'browser_a', 3);
+  expect(controller.snapshot().sources['browser-access-request'].items).toHaveLength(0);
+});
+
+test('browser approval snapshots follow capability changes and scoped browser events', async () => {
+  const { controller, browser, enable, capabilities } = browserFixture();
+  await controller.start(new AbortController().signal);
+  expect(browser.controlAccess).not.toHaveBeenCalled();
+  enable();
+  controller.syncDirectory();
+  await new Promise((resolve) => setTimeout(resolve, 150));
+  expect(controller.snapshot().sources['browser-access-request'].items).toHaveLength(1);
+  browser.controlAccess.mockResolvedValueOnce({ active: false, revision: 1, pendingRequest: undefined });
+  controller.applyEvent({ type: 'browser.access.request.changed', topic: 'browser', scope: { instanceId: 'ins_a' },
+    payload: { requestRef: 'browser_a', revision: 4, state: 'denied' } });
+  await new Promise((resolve) => setTimeout(resolve, 150));
+  expect(controller.snapshot().sources['browser-access-request'].items).toHaveLength(0);
+  await controller.start(new AbortController().signal);
+  expect(controller.snapshot().sources['browser-access-request'].items).toHaveLength(1);
+  capabilities.embeddedBrowserChannel.targetCdp = false;
+  controller.syncDirectory();
+  expect(controller.snapshot().sources['browser-access-request'].items).toHaveLength(0);
+  expect(browser.controlAccess).toHaveBeenCalledTimes(3);
+});
+
 test('managed thctl approvals load from capable instances and recover from connection events', async () => {
   const api = client();
   let pending = true;

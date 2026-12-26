@@ -5,20 +5,14 @@ import type { OperationApprovals } from "../approvals/operation-approvals.ts";
 import { SetAccessInputSchema, UpdateRoleInputSchema } from "../auth/user-service.ts";
 import { ProviderUpdateInputSchema } from "../auth/identity-provider-service.ts";
 import { executeApprovedOperation } from "./operation-approval-routes.ts";
-import { controlPlaneRequestActor } from "./request-actor.ts";
+import { requireUserActor as userActor } from "./request-actor.ts";
 import { PUBLIC_CONTROL_PLANE_ROUTE } from "./auth-boundary.ts";
 import { CONTROL_PLANE_SESSION_COOKIE } from "../auth/service.ts";
 import { CONTROL_PLANE_PERMISSION_CATALOG } from "@task-handoff/protocol/control-plane-access";
 
 const IdParamsSchema = z.object({ id: z.string().trim().min(1) });
 
-function userActor(request: Parameters<typeof controlPlaneRequestActor>[0]) {
-  const actor = controlPlaneRequestActor(request);
-  if (!actor || actor.type !== "user") throw Object.assign(new Error("A Control Plane user is required."), { code: "CONTROL_PLANE_AUTH_REQUIRED", statusCode: 401 });
-  return actor;
-}
-
-export function registerControlPlaneUserRoutes(app: FastifyInstance, auth: ControlPlaneAuth, operationApprovals: OperationApprovals, options: { onRoleCatalogChanged?: () => Promise<void> | void } = {}) {
+export function registerControlPlaneUserRoutes(app: FastifyInstance, auth: ControlPlaneAuth, operationApprovals: OperationApprovals) {
   if (!auth.enabled()) {
     app.addHook("preHandler", async (request) => {
       if (["GET", "HEAD", "OPTIONS"].includes(request.method.toUpperCase())) return;
@@ -97,7 +91,6 @@ export function registerControlPlaneUserRoutes(app: FastifyInstance, auth: Contr
   app.get("/api/permissions", async () => ({ data: CONTROL_PLANE_PERMISSION_CATALOG }));
   app.post("/api/roles", async (request, reply) => {
     const role = await auth.users.createRole(request.body);
-    await options.onRoleCatalogChanged?.();
     return reply.code(201).send({ data: role });
   });
   app.patch("/api/roles/:id", async (request, reply) => {
@@ -110,16 +103,13 @@ export function registerControlPlaneUserRoutes(app: FastifyInstance, auth: Contr
       const affected = (await auth.users.store.grants.listByRole(roleId)).map((grant) => grant.userId);
       const role = await auth.users.updateRole(roleId, input);
       for (const userId of affected) await auth.notifyAuthorizationChanged(userId);
-      await options.onRoleCatalogChanged?.();
       return role;
     });
   });
   app.delete("/api/roles/:id", async (request, reply) => {
     const roleId = IdParamsSchema.parse(request.params).id;
     return executeApprovedOperation(request, reply, auth, operationApprovals, "user.role.remove", roleId, {}, undefined, async () => {
-      const role = await auth.users.archiveRole(roleId);
-      await options.onRoleCatalogChanged?.();
-      return role;
+      return auth.users.archiveRole(roleId);
     });
   });
 

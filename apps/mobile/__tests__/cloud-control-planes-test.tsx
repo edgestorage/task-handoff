@@ -184,6 +184,13 @@ test('keeps the directory open when saving the selected Control Plane fails', as
   expect(router.canGoBack()).toBe(true);
 });
 
+test('bound-user sharing does not display the legacy ticket marker as a role', async () => {
+  mockList.mockResolvedValue([owner, { ...shared, access: { ...shared.access, role: 'role_bound_user' } }]);
+  const screen = await renderDirectory();
+  expect(await screen.findByText('Shared · Bound user permissions')).toBeTruthy();
+  expect(screen.queryByText(/role_bound_user/)).toBeNull();
+});
+
 test('shows a custom shared role ID instead of falling back to Viewer', async () => {
   mockList.mockResolvedValue([owner, { ...shared, access: { ...shared.access, role: 'role_researcher' } }]);
   const screen = await renderDirectory();

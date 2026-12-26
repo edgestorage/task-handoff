@@ -17,6 +17,7 @@ export type ActionInboxItem = ReturnType<typeof aiSessionApprovalItems>[number] 
   type: "device-trust";
   key: string;
   request: CloudDeviceTrustRequest;
+  boundUserId?: string;
   roles: CloudDeviceTrustRoleOption[];
 } | {
   type: "node-control-plane-trust";

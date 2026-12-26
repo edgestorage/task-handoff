@@ -11,6 +11,7 @@ const OPERATOR_PERMISSIONS = CONTROL_PLANE_PERMISSION_IDS.filter((id) => !OPERAT
 function cloudActor(roleId, permissionIds, extra = {}) {
   return {
     type: "cloud-account",
+    userId: "user_one",
     accountId: "account_a",
     ownerAccountId: "account_a",
     deviceSessionId: "device_a",
@@ -29,7 +30,7 @@ function cloudActor(roleId, permissionIds, extra = {}) {
 test("cloud authorization projects the resolved role without a parallel permission model", () => {
   const actor = cloudActor("role_viewer", [...VIEWER_PERMISSIONS]);
   assert.deepEqual(cloudAccountAuthorization(actor), {
-    userId: "cloud-account:account_a",
+    userId: "user_one",
     identityId: "cloud-device:device_a",
     roleIds: ["role_viewer"],
     permissionIds: [...VIEWER_PERMISSIONS],

@@ -64,14 +64,9 @@ export class InstanceShellSessionManager {
     let releaseAuthorization: (() => void) | undefined;
     try {
       await this.authorize(actor, instanceId);
-      if (actor.type === "user") {
+      if (actor.type === "user" || actor.type === "cloud-account") {
         releaseAuthorization = this.authorizationConnections.track(
-          { userId: actor.userId, authorizationRevision: actor.authorizationRevision },
-          () => socket.close(4001, "Authorization changed."),
-        );
-      } else if (actor.type === "cloud-account" && actor.ownerUserId && actor.ownerAuthorizationRevision !== undefined) {
-        releaseAuthorization = this.authorizationConnections.track(
-          { userId: actor.ownerUserId, authorizationRevision: actor.ownerAuthorizationRevision },
+          actor,
           () => socket.close(4001, "Authorization changed."),
         );
       }

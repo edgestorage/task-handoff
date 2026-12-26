@@ -18,6 +18,9 @@ export const RelayChannelKindSchema = z.enum(["access", "node"]);
 export const RESOURCE_SHARING_CAPABILITY_HEADER = "x-task-handoff-capabilities";
 export const RESOURCE_SHARING_CLIENT_CAPABILITY = "resource-sharing-v1";
 export const CONTROL_PLANE_SHARED_ACCESS_CAPABILITY = "shared-access-v1";
+export const CONTROL_PLANE_BOUND_USER_ACCESS_CAPABILITY = "bound-user-access-v1";
+// Compatibility for v0.0.81: signed tickets and shared directory entries require a role-shaped value.
+export const BOUND_USER_ACCESS_WIRE_ID = "role_bound_user";
 /** The client follows the Coordinator-issued lease and accepts heartbeat acknowledgements. */
 export const CONTROL_PLANE_LEASE_RENEWAL_CAPABILITY = "control-plane-lease-renewal-v1";
 /** The Control Plane answers a server-issued, one-time registration challenge. */
@@ -56,6 +59,7 @@ export const ControlPlaneAccessSettingsSchema = z.object({
 });
 // Unsigned response: ignore additive fields, including fields on role entries.
 export const ControlPlaneAccessSettingsViewSchema = ControlPlaneAccessSettingsSchema.strip().extend({
+  boundUserAccess: z.boolean().optional(),
   catalogRevision: z.number().int().nonnegative(),
   roles: z.array(AccessRoleCatalogEntrySchema.strip()).max(256),
 });
@@ -92,8 +96,8 @@ export const NodeResourceAccessSchema = z.discriminatedUnion("kind", [
 
 /**
  * Control Plane access authority shared by access tickets, Relay capabilities,
- * and session grants. Every payload carries a role resolved by the Control
- * Plane. `accountId` is always the authenticated requester/grantee;
+ * and session grants. For bound-user access, accessRoleId carries only the
+ * v0.0.81 wire marker. `accountId` is the authenticated requester/grantee;
  * `ownerAccountId` identifies the resource owner.
  */
 export const ControlPlaneAccessFieldsSchema = z.object({

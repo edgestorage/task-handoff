@@ -1,12 +1,12 @@
 import type { FastifyRequest } from "fastify";
 import type { FederatedModelRegistry } from "@task-handoff/protocol/control-plane";
 import type { ControlPlaneService } from "../application/service.ts";
-import { instanceScopeAllows } from "../auth/authorization.ts";
+import { instanceScopeAllows, isInteractiveActor, nodeScopeAllows } from "../auth/authorization.ts";
 import { controlPlaneRequestActor } from "./request-actor.ts";
 
 export function requestCanAccessNode(request: FastifyRequest, nodeId: string) {
   const actor = controlPlaneRequestActor(request);
-  return actor?.type !== "user" || actor.nodeScope.kind === "all" || actor.nodeScope.nodeIds.includes(nodeId);
+  return !isInteractiveActor(actor) || nodeScopeAllows(actor.nodeScope, nodeId);
 }
 
 export function filterRequestNodes<T>(request: FastifyRequest, items: T[], nodeId: (item: T) => string) {
@@ -15,7 +15,7 @@ export function filterRequestNodes<T>(request: FastifyRequest, items: T[], nodeI
 
 export function requestCanAccessInstance(request: FastifyRequest, instance: { id: string; nodeId: string }) {
   const actor = controlPlaneRequestActor(request);
-  return actor?.type !== "user" || instanceScopeAllows(actor.nodeScope, actor.instanceScope, instance.id, instance.nodeId);
+  return !isInteractiveActor(actor) || instanceScopeAllows(actor.nodeScope, actor.instanceScope, instance.id, instance.nodeId);
 }
 
 export function filterRequestInstances<T>(request: FastifyRequest, items: T[], instance: (item: T) => { id: string; nodeId: string }) {

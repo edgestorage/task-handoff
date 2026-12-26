@@ -112,26 +112,20 @@ test("N-1 node-relay state migrates to the binding-derived value", () => {
   assert.equal(restarted.backgroundCredential(), "c".repeat(43), "device access being off must not stop node claims");
 });
 
-test("role catalog revision is monotonic, persisted, and keeps publication failures retryable", () => {
+test("v0.0.81 bindings ignore retired cloud role catalog state on restart", () => {
   const { root, identity, service } = fixture();
-  assert.equal(service.catalogRevision(), 1);
-  assert.equal(service.catalogPublication(), undefined);
-
-  const first = service.markCatalogChanged();
-  assert.equal(first, 2);
-  assert.deepEqual(service.catalogPublication(), { status: "pending", revision: 2 });
-  service.recordCatalogPublication({ revision: first, errorCode: "CATALOG_UNAVAILABLE" });
-  assert.deepEqual(service.catalogPublication(), { status: "failed", revision: 2, errorCode: "CATALOG_UNAVAILABLE" });
-  assert.equal(service.catalogRevision(), 2);
-
-  service.recordCatalogPublication({ revision: first, publishedAt: "2026-08-10T00:00:01.000Z" });
-  assert.deepEqual(service.catalogPublication(), { status: "published", revision: 2, publishedAt: "2026-08-10T00:00:01.000Z" });
-  assert.equal(service.markCatalogChanged(), 3);
-
-  const restarted = new CloudConnectivityService({ statePath: path.join(root, "binding.json"), identity, serviceOrigin: "https://cloud.example.test" });
+  const challenge = service.createChallenge("user_one");
+  service.consumeChallenge({ challengeCode: challenge.challengeCode, controlPlaneId: challenge.payload.controlPlaneId, fingerprint: challenge.payload.publicKeyFingerprint });
+  service.activate({ accountId: "account_one", bindingId: "binding_a", bindingRevision: 2, backgroundCredential: "c".repeat(43) });
+  const statePath = path.join(root, "binding.json");
+  const stored = JSON.parse(fs.readFileSync(statePath, "utf8"));
+  fs.writeFileSync(statePath, JSON.stringify({ ...stored, catalogRevision: 3, catalogPublication: { status: "pending", revision: 3 } }));
+  const restarted = new CloudConnectivityService({ statePath, identity, serviceOrigin: "https://cloud.example.test" });
   restarted.init();
-  assert.equal(restarted.catalogRevision(), 3);
-  assert.deepEqual(restarted.catalogPublication(), { status: "pending", revision: 3 });
+  assert.equal(restarted.snapshot().status, "active");
+  assert.equal(restarted.ownerUserId(), "user_one");
+  assert.equal("catalogRevision" in restarted.snapshot(), false);
+  assert.equal("catalogPublication" in restarted.snapshot(), false);
 });
 
 test("binding challenge is target-bound, one-time, memory-only and restart-invalidated", () => {

@@ -81,11 +81,12 @@
                   <div class="action-inbox-context action-inbox-detail">{{ t('navigation.deviceTrust.reported') }}: {{ item.request.device.kind }} · {{ item.request.device.platform }}<template v-if="item.request.device.version"> · {{ item.request.device.version }}</template></div>
                   <div class="action-inbox-context action-inbox-detail">{{ t('navigation.deviceTrust.binding') }}: {{ item.request.bindingId }}</div>
                   <div class="action-inbox-context action-inbox-detail">{{ t(`navigation.deviceTrust.accessModes.${item.request.accessMode}`) }} · {{ t('navigation.deviceTrust.account') }}: {{ item.request.accountId }}<template v-if="item.request.accessMode === 'shared'"> · {{ t('navigation.deviceTrust.owner') }}: {{ item.request.ownerAccountId }}</template></div>
-                  <div class="action-inbox-context action-inbox-detail">{{ t('navigation.deviceTrust.cloudRole') }}: {{ item.request.cloudAccessRoleId }}<template v-if="item.request.shareGrantId"> · {{ t('navigation.deviceTrust.shareGrant') }}: {{ item.request.shareGrantId }}</template></div>
+                  <div v-if="item.request.shareGrantId" class="action-inbox-context action-inbox-detail">{{ t('navigation.deviceTrust.shareGrant') }}: {{ item.request.shareGrantId }}</div>
                   <div class="action-inbox-context action-inbox-detail">{{ t('navigation.trustApproval.requestId') }}: {{ item.request.requestId }}</div>
                   <div class="action-inbox-context">{{ t('navigation.deviceTrust.requestedAt') }}: {{ formatDate(item.request.requestedAt) }} · {{ t('navigation.deviceTrust.expiresAt') }}: {{ formatDate(item.request.expiresAt) }}</div>
                 </div>
-                <div class="action-inbox-context">{{ t('navigation.trustApproval.role') }}: <strong>{{ deviceRoleName(item) }}</strong></div>
+                <div v-if="item.boundUserId" class="action-inbox-context">{{ t('navigation.trustApproval.boundUser', { user: item.boundUserId }) }}</div>
+                <div v-else class="action-inbox-context">{{ t('navigation.trustApproval.role') }}: <strong>{{ deviceRoleName(item) }}</strong></div>
                 <div v-if="!deviceRoleAvailable(item)" class="action-inbox-context">{{ t('navigation.trustApproval.roleUnavailable') }}</div>
                 <div class="action-inbox-actions">
                   <Button size="sm" variant="outline" :disabled="Boolean(busyKey) || !deviceRoleAvailable(item)" @click="emit('decide-device', item, { decision: 'approve' })">{{ t('navigation.deviceTrust.approve') }}</Button>
@@ -218,6 +219,7 @@
 
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { deviceTrustApprovalAvailable as deviceRoleAvailable } from "@task-handoff/control-plane-client";
 import type { ApprovalOperation } from "@task-handoff/protocol/operation-approvals";
 import { useI18n } from "vue-i18n";
 import { BookOpen, Bot, Bug, ChevronDown, ChevronUp, ExternalLink, InfoIcon, ShieldCheck, ShieldQuestion } from "@lucide/vue";
@@ -254,9 +256,6 @@ const expandedTrustDetails = ref<Set<string>>(new Set());
 const formatDate = (value: string) => formatDateTime(value, locale.value as SupportedLocale);
 function deviceRoleName(item: Extract<Item, { type: "device-trust" }>) {
   return item.roles.find((role) => role.roleId === item.request.cloudAccessRoleId)?.name || item.request.cloudAccessRoleId;
-}
-function deviceRoleAvailable(item: Extract<Item, { type: "device-trust" }>) {
-  return item.roles.some((role) => role.roleId === item.request.cloudAccessRoleId && role.status === "active");
 }
 function trustDetailsOpen(item: { key: string }) {
   return expandedTrustDetails.value.has(item.key);

@@ -22,14 +22,6 @@ const CloudConnectivityStateSchema = z.object({
   backgroundCredential: z.string().min(32).optional(),
   updatedAt: z.string().datetime(),
   connectionEpoch: z.number().int().nonnegative().default(0),
-  /** Monotonic version of the local role catalog projection. */
-  catalogRevision: z.number().int().positive().optional(),
-  catalogPublication: z.object({
-    status: z.enum(["pending", "published", "failed"]),
-    revision: z.number().int().positive().optional(),
-    publishedAt: z.string().datetime().optional(),
-    errorCode: z.string().trim().min(1).max(120).optional(),
-  }).optional(),
 }).strip();
 
 /** Serialized shape retained for compatibility with Control Planes at v0.0.46. */
@@ -51,12 +43,14 @@ export class CloudConnectivityService {
   private readonly identity: ControlPlaneIdentityService;
   private readonly serviceOrigin: string;
   private readonly clock: () => number;
+  private readonly onDeviceAccessLost?: () => void;
 
-  constructor(options: { statePath: string; identity: ControlPlaneIdentityService; serviceOrigin: string; clock?: () => number }) {
+  constructor(options: { statePath: string; identity: ControlPlaneIdentityService; serviceOrigin: string; clock?: () => number; onDeviceAccessLost?: () => void }) {
+    this.onDeviceAccessLost = options.onDeviceAccessLost;
     this.identity = options.identity;
     this.serviceOrigin = new URL(options.serviceOrigin).origin;
     this.clock = options.clock ?? Date.now;
-    this.state = new JsonFile<StoredCloudConnectivityState>(options.statePath, () => ({ version: 2, serviceOrigin: this.serviceOrigin, status: "unbound", scopes: { deviceAccess: true, nodeRelay: true }, updatedAt: new Date(this.clock()).toISOString(), connectionEpoch: 0, catalogRevision: 1 }), {
+    this.state = new JsonFile<StoredCloudConnectivityState>(options.statePath, () => ({ version: 2, serviceOrigin: this.serviceOrigin, status: "unbound", scopes: { deviceAccess: true, nodeRelay: true }, updatedAt: new Date(this.clock()).toISOString(), connectionEpoch: 0 }), {
       schema: CloudConnectivityStateSchema,
       directoryMode: 0o700,
       fileMode: 0o600,
@@ -82,15 +76,13 @@ export class CloudConnectivityService {
     // device-access scope. Compatibility for v0.0.46: node relay used to be a
     // separate switch, so migrate every persisted value to its permanent,
     // always-enabled wire value. Only the binding decides whether it applies.
-    if (orphanedClaim || migratedOwner || !raw.scopes || raw.version !== 2 || raw.catalogRevision === undefined || raw.scopes.nodeRelay !== true) {
+    if (orphanedClaim || migratedOwner || !raw.scopes || raw.version !== 2 || raw.scopes.nodeRelay !== true) {
       this.state.put({
         ...raw,
         status: orphanedClaim ? "unbound" : raw.status,
         ownerUserId: raw.ownerUserId ?? migratedOwner,
         version: 2,
         scopes: { deviceAccess: raw.scopes?.deviceAccess ?? raw.remoteAccessEnabled !== false, nodeRelay: true },
-        catalogRevision: raw.catalogRevision ?? 1,
-        ...(raw.catalogPublication ? { catalogPublication: raw.catalogPublication } : {}),
       });
     }
   }
@@ -113,30 +105,7 @@ export class CloudConnectivityService {
   private resetForConfiguredOrigin() {
     this.state.put({ version: 2, serviceOrigin: this.serviceOrigin, status: "unbound",
       scopes: { deviceAccess: false, nodeRelay: true }, updatedAt: new Date(this.clock()).toISOString(),
-      connectionEpoch: 0, catalogRevision: 1 });
-  }
-
-  catalogRevision() {
-    return this.current().catalogRevision ?? 1;
-  }
-
-  catalogPublication() {
-    return this.current().catalogPublication;
-  }
-
-  markCatalogChanged() {
-    const current = this.current();
-    const revision = (current.catalogRevision ?? 1) + 1;
-    this.state.put({ ...current, version: 2, catalogRevision: revision, catalogPublication: { status: "pending", revision }, updatedAt: new Date(this.clock()).toISOString() });
-    return revision;
-  }
-
-  recordCatalogPublication(input: { revision: number; publishedAt?: string; errorCode?: string }) {
-    const current = this.current();
-    const publication = input.errorCode
-      ? { status: "failed" as const, revision: input.revision, errorCode: input.errorCode }
-      : { status: "published" as const, revision: input.revision, ...(input.publishedAt ? { publishedAt: input.publishedAt } : {}) };
-    this.state.put({ ...current, version: 2, catalogPublication: publication, ...(input.errorCode ? {} : { catalogRevision: Math.max(current.catalogRevision ?? 1, input.revision) }), updatedAt: new Date(this.clock()).toISOString() });
+      connectionEpoch: 0 });
   }
 
   ownerUserId() {
@@ -204,6 +173,7 @@ export class CloudConnectivityService {
   setScopes(scopes: Pick<CloudRelayScopes, "deviceAccess">) {
     const current = this.current();
     this.state.put({ ...current, scopes: { deviceAccess: scopes.deviceAccess === true, nodeRelay: true }, updatedAt: new Date(this.clock()).toISOString() });
+    if (current.scopes?.deviceAccess && !scopes.deviceAccess) this.onDeviceAccessLost?.();
     return this.snapshot();
   }
 
@@ -228,6 +198,7 @@ export class CloudConnectivityService {
     this.pendingClaim = undefined;
     if (current.status === "unbound") return this.snapshot();
     this.state.put({ ...current, status: "pending-revocation", scopes: { deviceAccess: false, nodeRelay: true }, updatedAt: new Date(this.clock()).toISOString() });
+    if (current.status === "active") this.onDeviceAccessLost?.();
     return this.snapshot();
   }
 
@@ -242,8 +213,8 @@ export class CloudConnectivityService {
       ...(current.cloudControlPlaneId ? { cloudControlPlaneId: current.cloudControlPlaneId } : {}),
       updatedAt: new Date(this.clock()).toISOString(),
       connectionEpoch: current.connectionEpoch,
-      catalogRevision: current.catalogRevision ?? 1,
     });
+    if (current.status === "active") this.onDeviceAccessLost?.();
     return this.snapshot();
   }
 
@@ -251,6 +222,7 @@ export class CloudConnectivityService {
     const current = this.current();
     this.pendingClaim = undefined;
     this.state.put({ ...current, status: "clone-conflict", scopes: { deviceAccess: false, nodeRelay: true }, backgroundCredential: undefined, updatedAt: new Date(this.clock()).toISOString() });
+    if (current.status === "active") this.onDeviceAccessLost?.();
     return this.snapshot();
   }
 
