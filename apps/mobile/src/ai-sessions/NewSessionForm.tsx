@@ -104,8 +104,8 @@ export function NewSessionForm(props: NewSessionFormProps) {
           <NewSessionContextMenu cancelLabel={t('common.cancel')} disabled={props.busy} onSelect={props.onInstanceChange} options={instanceOptions} selectedValue={props.selectedInstanceId} title={t('sessions.instance')}>
             {(onPress) => <ContextPill disabled={props.busy || !instanceOptions.length} icon="server-outline" label={props.selectedInstance?.name || t('sessions.selectInstance')} onPress={onPress} />}
           </NewSessionContextMenu>
-          <NewSessionContextMenu cancelLabel={t('common.cancel')} disabled={props.busy} onSelect={props.onFolderChange} options={folderOptions} selectedValue={props.selectedFolderId ?? ''} title={t('sessions.folder')}>
-            {(onPress) => <ContextPill disabled={props.busy || !folderOptions.length} icon="folder-outline" label={folderName} onPress={onPress} />}
+          <NewSessionContextMenu cancelLabel={t('common.cancel')} disabled={props.busy || Boolean(props.workspaceModeLocked)} onSelect={props.onFolderChange} options={folderOptions} selectedValue={props.selectedFolderId ?? ''} title={t('sessions.folder')}>
+            {(onPress) => <ContextPill disabled={props.busy || Boolean(props.workspaceModeLocked) || !folderOptions.length} icon="folder-outline" label={folderName} onPress={onPress} />}
           </NewSessionContextMenu>
           {gitWorkspace && !props.workspaceModeLocked ? <NewSessionContextMenu cancelLabel={t('common.cancel')} disabled={props.busy} onSelect={(value) => props.onWorkspaceModeChange?.(value)} options={workspaceModeOptions} selectedValue={workspaceMode} title={t('sessions.workspaceMode')}>
             {(onPress) => <ContextPill disabled={props.busy || props.workspaceLoading} icon="git-branch-outline" label={workspaceMode === 'worktree' ? t('sessions.worktreeMode') : t('sessions.currentFolderMode')} onPress={onPress} />}

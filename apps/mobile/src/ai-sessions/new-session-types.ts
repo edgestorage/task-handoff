@@ -114,6 +114,15 @@ export function storyAiSessionCreationDefaults(
     : { instanceId: instances.find((instance) => instance.nodeId === nodeId)?.id };
 }
 
+export function storyAiSessionCreationInstances<T extends Pick<ControlPlaneInstanceDirectoryEntry, 'id' | 'nodeId'>>(
+  instances: readonly T[],
+  story: { ownerNodeId: string; assistantTargetInstanceId?: string } | undefined,
+) {
+  if (!story) return [...instances];
+  return instances.filter((instance) => instance.nodeId === story.ownerNodeId
+    && (!story.assistantTargetInstanceId || instance.id === story.assistantTargetInstanceId));
+}
+
 export function initialAiSessionFolderId(
   options: readonly AiSessionFolderOption[],
   input: {
