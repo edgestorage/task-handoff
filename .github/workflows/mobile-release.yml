@@ -185,9 +185,18 @@ jobs:
           TASK_HANDOFF_MOBILE_VARIANT: production
         run: pnpm exec expo prebuild --clean --platform android --no-install
 
+      - name: Configure Android Gradle memory
+        working-directory: apps/mobile/android
+        shell: bash
+        run: |
+          set -euo pipefail
+          sed -i 's/^org\.gradle\.jvmargs=.*/org.gradle.jvmargs=-Xmx4g -XX:MaxMetaspaceSize=1g/' gradle.properties
+          grep -Fxq 'org.gradle.jvmargs=-Xmx4g -XX:MaxMetaspaceSize=1g' gradle.properties || echo 'org.gradle.jvmargs=-Xmx4g -XX:MaxMetaspaceSize=1g' >> gradle.properties
+
       - name: Build signed Android production APK
         id: android
         env:
+          GRADLE_OPTS: "-Xmx4g -XX:MaxMetaspaceSize=1g"
           TASK_HANDOFF_ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           TASK_HANDOFF_ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           TASK_HANDOFF_ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}

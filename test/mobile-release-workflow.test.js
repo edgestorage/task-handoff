@@ -52,6 +52,8 @@ test("Android releases opt into FCM before prebuild and check the APK before pub
   assert.match(setup, /if \[\[ -z "\$GOOGLE_SERVICES_JSON_BASE64" \]\]; then[^]*?exit 0/);
   assert.match(setup, /TASK_HANDOFF_MOBILE_PUSH=1" >> "\$GITHUB_ENV"/);
   assert.match(setup, /TASK_HANDOFF_GOOGLE_SERVICES_JSON=\$config_path" >> "\$GITHUB_ENV"/);
+  assert.match(android, /name: Configure Android Gradle memory[\s\S]*?org\.gradle\.jvmargs=-Xmx4g -XX:MaxMetaspaceSize=1g/);
+  assert.match(android, /GRADLE_OPTS: "-Xmx4g -XX:MaxMetaspaceSize=1g"/);
   const check = android.indexOf("string/google_app_id");
   assert.ok(check > prebuild && check < android.indexOf("name: Publish Android APK to GitHub Release"));
 });
