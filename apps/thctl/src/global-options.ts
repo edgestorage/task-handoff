@@ -4,8 +4,8 @@ export const CLI_GLOBAL_OPTIONS = [
   { flags: "--broker", description: "Force the instance connection broker for this command" },
   { flags: "--json", description: "Emit JSON (the default output format)" },
   { flags: "--table", description: "Emit human-readable data as tables" },
-  { flags: "--yes", description: "Skip interactive confirmation for write commands" },
-  { flags: "--dry-run", description: "Print the request a write command would send without sending it" },
+  { flags: "--yes", description: "Confirm locally; does not grant permissions or bypass Web approval" },
+  { flags: "--dry-run", description: "Preview supported operations without executing them; otherwise fail" },
   { flags: "--token-stdin", description: "Read a secret (token, join token, credential) from stdin instead of a flag" },
   { flags: "--no-update-check", description: "Skip background CLI/skill checks and silent skill updates" },
 ] as const;

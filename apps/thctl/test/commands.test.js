@@ -117,6 +117,51 @@ test("whoami reads the authoritative session and never prints the token", async 
   assert.match(human.stdout(), /Signed in to http:\/\/cp\.test as admin\./);
 });
 
+test("topology uses one directory pair, exact scoped matches and compact allowlisted output", async () => {
+  const { store, fake } = await signedIn();
+  const nodes = [fake.nodeEntry, { ...fake.nodeEntry, id: "node_other", name: "empty", status: "offline" }];
+  const instances = [fake.instanceEntry, { ...fake.instanceEntry, id: "instance_other", name: "orphan", nodeId: "node_missing" }];
+  const calls = [];
+  const fetchImpl = async (url, init) => {
+    const path = new URL(url).pathname;
+    if (path !== "/api/nodes" && path !== "/api/instance-board") return fake.fetchImpl(url, init);
+    calls.push(path);
+    return Response.json({ data: path === "/api/nodes" ? nodes : instances });
+  };
+  const run = async (args, expected = 0) => {
+    const output = capture();
+    calls.length = 0;
+    const code = await runCli(["node", "thctl", ...args], { store, streams: output.streams, fetchImpl, isTty: false });
+    assert.equal(code, expected, output.stderr());
+    assert.deepEqual(calls.sort(), ["/api/instance-board", "/api/nodes"]);
+    assert.doesNotMatch(output.stdout(), /modelSelection|aiSessions|capabilities|defaultCodexPermissionMode/);
+    if (expected) return JSON.parse(output.stderr()).error;
+    return args.includes("--table") ? output.stdout() : JSON.parse(output.stdout());
+  };
+  const overview = await run(["overview"]);
+  assert.equal(overview.controlPlaneId, fake.identityPayload.controlPlaneId);
+  assert.equal(overview.nodes[0].instances[0].runtime, "docker");
+  assert.equal(overview.nodes[0].instances[0].platform, "unknown");
+  assert.deepEqual(overview.nodes[1].instances, []);
+  assert.equal(overview.unmatchedInstances[0].id, "instance_other");
+  assert.doesNotMatch(JSON.stringify(overview), /workspace/);
+  assert.match(await run(["overview", "--table"]), /empty\s+offline/);
+  const inspected = await run(["instance", "inspect", fake.instanceEntry.name]);
+  assert.equal(inspected.node.id, fake.nodeEntry.id);
+  assert.equal(inspected.instance.shell.exec, true);
+  assert.equal(inspected.instance.workspace.path, "/workspace");
+  assert.equal((await run(["instance", "inspect", "orphan"])).node, null);
+  assert.equal((await run(["node", "inspect", fake.nodeEntry.name])).instances.length, 1);
+  assert.equal((await run(["node", "inspect", "fake"], 7)).code, "CLI_NODE_NOT_FOUND");
+  nodes[1].name = nodes[0].name;
+  const conflict = await run(["node", "inspect", nodes[0].name], 8);
+  assert.deepEqual(conflict.details.candidates.map((entry) => entry.id), nodes.map((entry) => entry.id));
+  instances[1].name = instances[0].name;
+  assert.equal((await run(["instance", "inspect", instances[0].name], 8)).code, "CLI_AMBIGUOUS_TARGET");
+  instances[1].name = instances[0].id;
+  assert.equal((await run(["instance", "inspect", instances[0].id])).instance.id, instances[0].id);
+});
+
 test("read commands consume the authoritative projections", async () => {
   const { store, fake } = await signedIn();
   const list = capture();

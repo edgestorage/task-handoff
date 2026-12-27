@@ -712,7 +712,7 @@
 
 :global(.control-plane-instance-menu .control-plane-instance-menu-item) {
   display: grid;
-  grid-template-columns: 8px minmax(0, 1fr) var(--control-plane-menu-icon-size);
+  grid-template-columns: var(--control-plane-menu-icon-size) minmax(0, 1fr) var(--control-plane-menu-icon-size);
   align-items: start;
   min-height: var(--instance-menu-row-height);
   border-radius: 7px;
@@ -720,8 +720,8 @@
   cursor: pointer;
 }
 
-:global(.control-plane-instance-menu .control-plane-instance-menu-item .status-dot) {
-  margin-top: 4px;
+:global(.control-plane-instance-menu-item .connection-status-icon) {
+  margin-top: 1px;
 }
 
 :global(.control-plane-instance-menu-item.selected) {
@@ -747,7 +747,7 @@
 
 :global(.control-plane-instance-menu-copy strong) {
   font-size: 13px;
-  font-weight: 650;
+  font-weight: 500;
   line-height: 1.3;
 }
 
@@ -762,10 +762,6 @@
   margin-top: 1px;
 }
 
-/*
- * Empty state: a non-interactive label, so it must not inherit the instance row's
- * 3-column grid (the text would be clipped into the 8px status-dot column).
- */
 :global(.control-plane-instance-menu .control-plane-instance-menu-empty) {
   display: flex;
   align-items: center;
@@ -823,13 +819,13 @@
 }
 
 :global(.control-plane-node-filter-menu .control-plane-node-filter-menu-all) {
-  grid-template-columns: 8px minmax(0, 1fr) var(--control-plane-menu-icon-size);
+  grid-template-columns: var(--control-plane-menu-icon-size) minmax(0, 1fr) var(--control-plane-menu-icon-size);
   padding: 4px 9px;
 }
 
 :global(.control-plane-node-filter-menu-main) {
   display: grid;
-  grid-template-columns: 8px minmax(0, 1fr);
+  grid-template-columns: var(--control-plane-menu-icon-size) minmax(0, 1fr);
   column-gap: var(--control-plane-menu-icon-gap);
   min-width: 0;
   height: var(--node-filter-menu-row-height);
@@ -854,15 +850,6 @@
 
 :global(.control-plane-node-filter-menu-item.selected strong) {
   color: var(--text-strong);
-}
-
-:global(.control-plane-node-filter-menu .control-plane-node-filter-menu-item .status-dot) {
-  margin-top: 0;
-}
-
-:global(.control-plane-node-filter-menu-main .status-dot[data-state="paused"]) {
-  background: var(--text-subtle);
-  box-shadow: none;
 }
 
 :global(.control-plane-node-filter-menu-copy) {
@@ -1544,27 +1531,6 @@
   }
 }
 
-.status-dot {
-  width: 9px;
-  height: 9px;
-  border-radius: 999px;
-  background: var(--text-subtle);
-  margin-top: 5px;
-}
-
-.status-dot[data-state="online"] {
-  background: var(--status-success);
-  box-shadow: 0 0 0 3px var(--status-success-bg);
-}
-
-.status-dot[data-state="offline"] {
-  background: var(--status-warning);
-}
-
-.status-dot[data-state="endpoint-unreachable"] {
-  background: var(--status-danger);
-}
-
 @media (max-width: 780px) {
   .control-plane-topbar {
     height: var(--control-plane-titlebar-height);
@@ -1635,17 +1601,4 @@
 
 .control-plane-kicker {
   color: var(--control-plane-muted);
-}
-
-.status-dot[data-state="online"] {
-  background: var(--control-plane-status-online);
-  box-shadow: var(--control-plane-status-online-shadow);
-}
-
-.status-dot[data-state="offline"] {
-  background: var(--control-plane-status-offline);
-}
-
-.status-dot[data-state="endpoint-unreachable"] {
-  background: var(--control-plane-status-danger);
 }

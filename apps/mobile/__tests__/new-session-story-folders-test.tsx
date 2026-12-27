@@ -32,6 +32,7 @@ const mockRuntime = { api: mockApi, storyCapability: true, coordinator: { regist
 
 jest.mock('expo-router', () => ({ useLocalSearchParams: () => mockParams }));
 jest.mock('../src/directories/use-directories', () => ({ useActiveDirectories: () => mockDirectory }));
+jest.mock('../src/ai-sessions/use-active-sessions', () => ({ useActiveAiSessionsSnapshot: () => undefined }));
 jest.mock('../src/stories/use-active-stories', () => ({ useActiveStories: () => ({ state: { stories: [mockStory] } }) }));
 jest.mock('../src/instance-scope/use-instance-scope', () => ({ useInstanceScope: () => ({ scope: { kind: 'all' } }) }));
 jest.mock('../src/components/MobileToast', () => ({ useMobileToast: () => ({ show: jest.fn() }) }));

@@ -1,7 +1,7 @@
 const assert = require("node:assert/strict");
 const { EventEmitter } = require("node:events");
 const test = require("node:test");
-const { createDesktopNotifications } = require("../src/desktop-notifications.cjs");
+const { createDesktopNotifications, createNotificationPresentation } = require("../src/desktop-notifications.cjs");
 
 const target = { scope: "current", nodeId: "node", instanceId: "instance", id: "notice", revision: 2 };
 const input = { title: "TaskHandoff", body: "New notification", target };
@@ -16,10 +16,36 @@ function setup() {
     show() { notices.push(this); }
     close() { this.closed = true; this.emit("close"); }
   }
-  const center = createDesktopNotifications({ Notification, canPresent: (instanceId) => instanceId === "instance",
+  const center = createDesktopNotifications({ Notification, canPresent: ({ target }) => target.instanceId === "instance",
     open: (value) => opened.push(value), reportFailure: () => failures.push(true) });
   return { center, Notification, notices, opened, failures };
 }
+
+test("background-only and away modes use the focused window, not the instance or inactive windows", () => {
+  const main = { webContents: {} };
+  const child = { webContents: {} };
+  let focused = main;
+  const { canPresent, setViewedSessions } = createNotificationPresentation({ focusedWindow: () => focused, mainWindow: () => main });
+  const current = { ...input, whenAway: { completionKey: "session", viewed: true } };
+  const other = { ...input, whenAway: { completionKey: "another", viewed: false } };
+  const agent = { ...input, whenAway: { viewed: false } };
+  assert.equal(canPresent(input), false);
+  assert.equal(canPresent(current), false);
+  assert.equal(canPresent(other), true);
+  assert.equal(canPresent(agent), true);
+  setViewedSessions(child.webContents, ["another"]);
+  assert.equal(canPresent(other), true);
+  focused = child;
+  assert.equal(canPresent(input), false);
+  assert.equal(canPresent(current), true);
+  assert.equal(canPresent(other), false);
+  assert.equal(canPresent(agent), true);
+  setViewedSessions(child.webContents, []);
+  assert.equal(canPresent(other), true);
+  focused = null;
+  assert.equal(canPresent(input), true);
+  assert.equal(canPresent(current), true);
+});
 
 test("only eligible notices reach the OS and a timed-out Windows toast remains clickable once", () => {
   const { center, notices, opened } = setup();

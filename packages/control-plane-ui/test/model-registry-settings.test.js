@@ -286,7 +286,6 @@ test("model request mappings stay independent, preset-driven, and hint relay dep
   assert.match(state, /const mappingTargetDefault = \(\) => \{[\s\S]*return primary \? modelUpstreamName\(primary\) : ""/);
   assert.match(state, /const mappingsEditable = computed/);
   assert.match(state, /mappings: settingsModel\.mappings\.map\(\(entry, index\) => \(\{/);
-  assert.match(state, /if \(!mappingsEditable\.value && settingsModel\.mappings\.length\) return false/);
 
   assert.match(capabilities, /supportsNodeModelRequestMappings/);
   assert.match(settings, /:entries="settingsModel\.mappings"/);

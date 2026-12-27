@@ -2,6 +2,7 @@ import { z } from "zod";
 import { CLI_GROUPS, CLI_LEAVES, type CliGroup, type CliLeaf } from "./contracts.ts";
 import { THCTL_VERSION } from "./client-info.ts";
 import { CLI_GLOBAL_OPTIONS } from "./global-options.ts";
+import { commandPolicy } from "./contracts/definition.ts";
 
 export const CLI_CONTRACT_VERSION = "2";
 
@@ -17,7 +18,7 @@ function leafDocument(leaf: CliLeaf) {
     summary: leaf.summary,
     stage: leaf.stage,
     implemented: Boolean(leaf.handler),
-    write: Boolean(leaf.write),
+    ...commandPolicy(leaf),
     usage: leafUsage(leaf),
     arguments: (leaf.args ?? []).map((arg) => ({ ...arg, required: Boolean(arg.required), variadic: Boolean(arg.variadic) })),
     options: leaf.options ?? [],
@@ -50,7 +51,9 @@ export type CliContractDocument = ReturnType<typeof exportContractDocument>;
 function renderLeafMarkdown(leaf: ReturnType<typeof leafDocument>) {
   const lines: string[] = [];
   lines.push(`### \`${leaf.id}\``, "", leaf.summary, "");
-  lines.push(`- stage: ${leaf.stage}`, `- implemented: ${leaf.implemented ? "yes" : "no"}`, `- write: ${leaf.write ? "yes" : "no"}`, `- usage: \`${leaf.usage}\``, "");
+  lines.push(`- stage: ${leaf.stage}`, `- implemented: ${leaf.implemented ? "yes" : "no"}`, `- write: ${leaf.write ? "yes" : "no"}`,
+    `- effect: ${leaf.effect}`, `- confirmation: ${leaf.confirmation}`, `- dryRunSupported: ${leaf.dryRunSupported}`,
+    `- approvalProtocolRequired: ${leaf.approvalProtocolRequired}`, `- usage: \`${leaf.usage}\``, "");
   if (leaf.arguments.length) {
     lines.push("| argument | required | description |", "| --- | --- | --- |");
     for (const arg of leaf.arguments) lines.push(`| \`${arg.name}\` | ${arg.required ? "yes" : "no"} | ${arg.description} |`);

@@ -1,0 +1,10 @@
+{
+  "codex": { "min": "0.164.0", "max": "0.165.0" },
+  "claude": { "min": "2.1.310" },
+  "opencode": { "min": "1.19.4" },
+  "gemini": { "min": "0.65.0" },
+  "commandcode": { "min": "1.88.0" },
+  "dsh": { "min": "0.2.1-rc.3" },
+  "remote-desktop": { "min": "0.0.53" },
+  "remote-desktop:win32": { "min": "0.0.55" }
+}

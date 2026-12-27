@@ -846,6 +846,52 @@ test("OpenCode structured parentID distinguishes roots, forks, and task children
   }
 });
 
+test("OpenCode keeps tracked sessions outside discovery roots through events and reconnect", async (context) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "task-handoff-opencode-scope-"));
+  context.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const registry = createAiSessionRegistry({ dir: root });
+  const directory = "/projects/other";
+  const tracked = { id: "ses_tracked", directory, title: "Created", version: "1.18.30", time: { created: 1, updated: 2 } };
+  const external = { ...tracked, id: "ses_external" };
+  const bridge = new OpenCodeSessionBridge(registry, {
+    connection: () => ({ endpoint: "http://unused", headers: {} }),
+    workspaceRoots: () => ["/projects/default"],
+  });
+  context.after(() => bridge.close());
+  const reads = [];
+  bridge.client = {
+    health: async () => ({ healthy: true, version: tracked.version }),
+    subscribeGlobal: async (_listener, signal) => new Promise((resolve) => signal.addEventListener("abort", resolve, { once: true })),
+    createSession: async () => tracked,
+    listGlobalSessions: async () => ({ data: [tracked, external] }),
+    getSession: async () => tracked,
+    messages: async (id) => { reads.push(id); return []; },
+    status: async () => ({}),
+    permissions: async () => [],
+  };
+  const status = (sessionID, cwd = directory) => bridge.onGlobalEvent({
+    directory: cwd, payload: { type: "session.status", properties: { sessionID, status: { type: "busy" } } },
+  });
+  await bridge.createSession({ cwd: directory });
+  const session = registry.getByProviderSessionId("opencode", tracked.id);
+  await status(tracked.id);
+  assert.equal(registry.get(session.id)?.cwd, directory);
+  assert.ok(bridge.reconcileTimers.has(tracked.id));
+  await status(external.id);
+  await status(tracked.id, "/projects/unrelated");
+  assert.equal(bridge.directoryBySession.get(tracked.id), directory);
+  assert.equal(bridge.reconcileTimers.has(external.id), false);
+  tracked.title = "Reconnected";
+  await bridge.onGlobalEvent({ payload: { type: "server.connected", properties: {} } });
+  assert.equal(registry.get(session.id)?.title, tracked.title);
+  assert.equal(registry.getByProviderSessionId("opencode", external.id), undefined);
+  assert.ok(reads.every((id) => id === tracked.id));
+  bridge.client.listGlobalSessions = async () => ({ data: [] });
+  tracked.time.archived = 3;
+  await bridge.refresh({ registry, appSessions: [] });
+  assert.equal(registry.get(session.id), undefined);
+});
+
 test("OpenCode discovery restores forks and converges archived sessions", async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "task-handoff-opencode-discovery-"));
   const registry = createAiSessionRegistry({ dir: root });

@@ -1,5 +1,5 @@
 import semver from "semver";
-import minimums from "../../../shared/managed-app-minimums.json" with { type: "json" };
+import ranges from "../../../shared/managed-app-version-ranges.json" with { type: "json" };
 import type { FinalComputerCapabilities } from "@task-handoff/protocol/control-plane";
 import { validNativePackageIntegrity } from "./native-package";
 import type {
@@ -26,16 +26,32 @@ export type RegistryNativePackageResolverOptions = {
   timeoutMs?: number;
 };
 
-export function managedVersionMinimum(appId: string, recipe?: InstallRecipe) {
+export type ManagedVersionRange = Readonly<{ min: string; max?: string }>;
+
+function exactManagedVersion(value: string) {
+  return value.length <= 120 && semver.valid(value) === value;
+}
+
+export function allowedManagedVersion(value: string, range: ManagedVersionRange) {
+  return exactManagedVersion(value) && semver.gte(value, range.min) && (range.max === undefined || semver.lte(value, range.max));
+}
+
+export function managedVersionBounds(range: ManagedVersionRange) {
+  return `>= ${range.min}${range.max === undefined ? "" : ` and <= ${range.max}`}`;
+}
+
+for (const [key, range] of Object.entries<ManagedVersionRange>(ranges)) {
+  if (!exactManagedVersion(range.min) || (range.max !== undefined && (!exactManagedVersion(range.max) || semver.lt(range.max, range.min)))) {
+    throw new Error(`Invalid managed version range for ${key}.`);
+  }
+}
+
+export function managedVersionRange(appId: string, recipe?: InstallRecipe): ManagedVersionRange | undefined {
   if (recipe?.type !== "native-package" && recipe?.type !== "registry-native-package"
     && !(recipe?.type === "node-package" && recipe.managed && recipe.packages.length === 1)) return undefined;
   const platformKey = `${appId}:${recipe.platforms[0]}`;
-  const key = recipe.platforms.length === 1 && Object.hasOwn(minimums, platformKey) ? platformKey : appId;
-  return Object.hasOwn(minimums, key) ? minimums[key as keyof typeof minimums] : undefined;
-}
-
-export function allowedManagedVersion(value: string, minimum: string) {
-  return value.length <= 120 && semver.valid(value) === value && semver.gte(value, minimum);
+  const key = recipe.platforms.length === 1 && Object.hasOwn(ranges, platformKey) ? platformKey : appId;
+  return Object.hasOwn(ranges, key) ? ranges[key as keyof typeof ranges] : undefined;
 }
 
 function normalizedRegistry(value: string | undefined) {
@@ -146,7 +162,7 @@ function parseRegistryVersion(metadata: unknown, packageName: string, expectedVe
   return { version: expectedVersion, integrity, tarballUrl };
 }
 
-function latestVersion(metadata: unknown, packageName: string, distTag: string) {
+function latestVersion(metadata: unknown, packageName: string, distTag: string, range?: ManagedVersionRange, suffix = "") {
   if (!metadata || typeof metadata !== "object" || Array.isArray(metadata)) throw new Error("npm returned invalid package metadata.");
   const value = metadata as {
     name?: unknown;
@@ -157,7 +173,13 @@ function latestVersion(metadata: unknown, packageName: string, distTag: string) 
   const latest = value["dist-tags"]?.[distTag];
   if (typeof latest !== "string" || !EXACT_VERSION.test(latest)) throw new Error(`npm did not provide an exact ${distTag} version for ${packageName}.`);
   if (!value.versions?.[latest]) throw new Error(`npm metadata has no manifest for ${packageName}@${latest}.`);
-  return latest;
+  if (!range || allowedManagedVersion(latest, range)) return latest;
+  if (range.max && exactManagedVersion(latest) && semver.gt(latest, range.max)) {
+    const candidates = Object.keys(value.versions).filter((version) => exactManagedVersion(version) && value.versions?.[version + suffix]);
+    const selected = semver.maxSatisfying(candidates, `>=${range.min} <=${range.max}`);
+    if (selected) return selected;
+  }
+  throw new Error(`Expected ${packageName} version ${managedVersionBounds(range)}.`);
 }
 
 async function readRegistryManifest(
@@ -166,9 +188,10 @@ async function readRegistryManifest(
   packageName: string,
   distTag: string,
   timeoutMs: number,
+  range?: ManagedVersionRange,
 ) {
   const metadata = await readRegistryJson(request, registryPackageUrl(registry, packageName), timeoutMs);
-  const version = latestVersion(metadata, packageName, distTag);
+  const version = latestVersion(metadata, packageName, distTag, range);
   // The exact endpoint is a second authority check. It also supplies the
   // immutable tarball URL so the native installer never has to invoke npm or
   // recompute a mutable registry path.
@@ -188,6 +211,7 @@ export async function resolveRegistryNativePackage(
   recipe: RegistryNativePackageInstallRecipe,
   capabilities: FinalComputerCapabilities,
   options: RegistryNativePackageResolverOptions = {},
+  range?: ManagedVersionRange,
 ): Promise<NativePackageInstallRecipe> {
   const platform = capabilities.platform as ManagedAppRecipePlatform;
   const arch = capabilities.arch as ManagedAppRecipeArch;
@@ -204,7 +228,7 @@ export async function resolveRegistryNativePackage(
   const failures: string[] = [];
   for (const registry of candidates) {
     try {
-      const resolved = await readRegistryManifest(request, registry, packageName, distTag, timeoutMs);
+      const resolved = await readRegistryManifest(request, registry, packageName, distTag, timeoutMs, range);
       return {
         type: "native-package",
         platforms: [platform],
@@ -232,7 +256,7 @@ export function isRegistryNativePackageRecipe(
 }
 
 export async function resolveManagedVersion(
-  recipe: InstallRecipe, capabilities: FinalComputerCapabilities, target: string, minimum: string,
+  recipe: InstallRecipe, capabilities: FinalComputerCapabilities, target: string, range: ManagedVersionRange,
   options: RegistryNativePackageResolverOptions = {},
 ): Promise<InstallRecipe> {
   if (recipe.type !== "native-package" && recipe.type !== "registry-native-package" && recipe.type !== "node-package") throw new Error("Unsupported package type.");
@@ -243,12 +267,21 @@ export async function resolveManagedVersion(
   const failures: string[] = [];
   for (const registry of registryCandidates(options)) {
     try {
-      const read = (version: string) => readRegistryJson(options.fetch || fetch, registryMetadataPackageUrl(registry, packageName, version), options.timeoutMs ?? DEFAULT_TIMEOUT_MS);
+      const read = (version?: string) => readRegistryJson(
+        options.fetch || fetch,
+        version ? registryMetadataPackageUrl(registry, packageName, version) : registryPackageUrl(registry, packageName),
+        options.timeoutMs ?? DEFAULT_TIMEOUT_MS,
+      );
       const metadata = target === "latest" ? await read("latest") as { name?: string; version?: string } : undefined;
-      const version = target === "latest" ? metadata?.name === packageName ? metadata.version : undefined : target;
-      if (typeof version !== "string" || !allowedManagedVersion(version, minimum)) throw new Error(`Expected ${packageName} version >= ${minimum}.`);
+      let version = target === "latest" ? metadata?.name === packageName ? metadata.version : undefined : target;
+      if (metadata && range.max && typeof version === "string" && exactManagedVersion(version) && semver.gt(version, range.max)) {
+        version = recipe.type !== "registry-native-package" && recipe.version === range.max
+          ? range.max
+          : latestVersion(await read(), packageName, "latest", range, suffix);
+      }
+      if (typeof version !== "string" || !allowedManagedVersion(version, range)) throw new Error(`Expected ${packageName} version ${managedVersionBounds(range)}.`);
       const packageVersion = `${version}${suffix}`;
-      const exact = parseRegistryVersion(metadata && !suffix ? metadata : await read(packageVersion), packageName, packageVersion);
+      const exact = parseRegistryVersion(metadata?.version === packageVersion ? metadata : await read(packageVersion), packageName, packageVersion);
       if (recipe.type === "node-package") return { ...recipe, version };
       if (recipe.type === "native-package" && recipe.packageVersion === packageVersion && recipe.integrity !== exact.integrity) throw new Error("Package integrity differs from the built-in recipe.");
       return {

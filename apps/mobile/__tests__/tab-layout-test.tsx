@@ -2,11 +2,13 @@ import { render, within } from '@testing-library/react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
 import PrimaryTabsLayout from '../app/(tabs)/(main)/_layout';
+import { MobileApprovalCenterLayout } from '../src/approval-center/MobileApprovalCenterLayout';
 import { ScreenFlatList } from '../src/components/ScreenFlatList';
 
 let mockRuntimePhase = 'connected';
+let mockSegments = ['(tabs)', '(main)', 'inbox'];
 
-jest.mock('expo-router', () => ({ router: { push: jest.fn() } }));
+jest.mock('expo-router', () => ({ router: { push: jest.fn() }, useSegments: () => mockSegments }));
 
 jest.mock('../src/approval-center/use-mobile-approval-center', () => {
   const React = jest.requireActual<typeof import('react')>('react');
@@ -23,7 +25,9 @@ jest.mock('../src/approval-center/MobileApprovalCenterOverlay', () => {
   const React = jest.requireActual<typeof import('react')>('react');
   const { View } = jest.requireActual<typeof import('react-native')>('react-native');
   return {
-    MobileApprovalCenterOverlay: () => React.createElement(View, { testID: 'mobile-approval-overlay' }),
+    MobileApprovalCenterOverlay: ({ hasTabBar }: { hasTabBar: boolean }) => React.createElement(View, {
+      testID: 'mobile-approval-overlay', accessibilityLabel: hasTabBar ? 'tabs' : 'stack',
+    }),
   };
 });
 
@@ -56,6 +60,8 @@ jest.mock('expo-router/unstable-native-tabs', () => {
 });
 
 describe('<PrimaryTabsLayout />', () => {
+  beforeEach(() => { mockSegments = ['(tabs)', '(main)', 'inbox']; });
+
   test('mounts the native tabs without adding its own top inset', async () => {
     const screen = await render(
       <SafeAreaProvider initialMetrics={{
@@ -75,13 +81,42 @@ describe('<PrimaryTabsLayout />', () => {
   });
 
   test('mounts one approval provider and overlay around all four primary tabs', async () => {
-    const screen = await render(<PrimaryTabsLayout />);
+    const screen = await render(<MobileApprovalCenterLayout><PrimaryTabsLayout /></MobileApprovalCenterLayout>);
     const provider = screen.getByTestId('mobile-approval-provider');
 
     expect(screen.getAllByTestId('mobile-approval-provider')).toHaveLength(1);
     expect(screen.getAllByTestId('mobile-approval-overlay')).toHaveLength(1);
+    expect(within(screen.getByTestId('primary-tabs-root')).getByLabelText('tabs')).toBeTruthy();
     expect(within(provider).getByTestId('native-tabs')).toBeTruthy();
     expect(within(provider).getAllByTestId(/^native-tab-/u, { includeHiddenElements: true })).toHaveLength(4);
+  });
+
+  test('keeps a single approval overlay on workspace routes and none on public pages', async () => {
+    const tree = () => <MobileApprovalCenterLayout><PrimaryTabsLayout /></MobileApprovalCenterLayout>;
+    const screen = await render(tree());
+    for (const route of [
+      'instances/[instanceId]', 'sessions/[instanceId]/[sessionId]', 'stories/[storyId]',
+      'app-sessions/[instanceId]/[sessionId]', 'stories/[storyId]/documents/preview',
+    ]) {
+      mockSegments = route.split('/');
+      await screen.rerender(tree());
+      expect(screen.getByTestId('mobile-approval-overlay')).toHaveAccessibleName('stack');
+      expect(within(screen.getByTestId('primary-tabs-root')).queryByTestId('mobile-approval-overlay')).toBeNull();
+    }
+    for (const route of ['profiles', 'cloud-account', 'cloud-account-security', 'control-planes/add', 'about', 'licenses/index']) {
+      mockSegments = route.split('/');
+      await screen.rerender(tree());
+      expect(screen.queryByTestId('mobile-approval-overlay')).toBeNull();
+    }
+    mockSegments = ['(tabs)', '(main)', 'stories'];
+    await screen.rerender(tree());
+    expect(screen.getByTestId('mobile-approval-overlay')).toHaveAccessibleName('tabs');
+  });
+
+  test('shows approvals when opening a session directly without mounting the tabs', async () => {
+    mockSegments = ['sessions', '[instanceId]', '[sessionId]'];
+    const screen = await render(<MobileApprovalCenterLayout>{null}</MobileApprovalCenterLayout>);
+    expect(screen.getByTestId('mobile-approval-overlay')).toHaveAccessibleName('stack');
   });
 
   test('leaves native sidebar adaptation to the platform', async () => {

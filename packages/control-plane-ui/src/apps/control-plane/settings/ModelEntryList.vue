@@ -2,8 +2,8 @@
   <div ref="listElement" class="model-entry-list">
     <div v-if="entries.length" class="model-entry-columns" aria-hidden="true">
       <span></span>
-      <span>{{ externalLabel }}</span>
-      <span>{{ upstreamLabel }}</span>
+      <span class="model-required">{{ externalLabel }}</span>
+      <span :class="{ 'model-required': upstreamRequired }">{{ upstreamLabel }}</span>
       <span></span>
     </div>
     <div v-if="emptyText && !entries.length" class="model-entry-empty">{{ emptyText }}</div>
@@ -34,11 +34,16 @@
         </DropdownMenu>
         <label class="model-entry-field">
           <span class="model-entry-field-label">{{ externalLabel }}</span>
-          <ControlPlaneInput v-model="entry.name" :aria-label="externalLabel" :placeholder="externalPlaceholder" @update:model-value="(value: string) => emit('externalNameInput', index, value)" />
+          <ControlPlaneInput v-model="entry.name" required :aria-label="externalLabel" :placeholder="externalPlaceholder"
+            :aria-invalid="!!errors?.[index]?.name" :aria-describedby="errors?.[index]?.name ? `${listId}-${index}-name` : undefined"
+            @update:model-value="(value: string) => emit('externalNameInput', index, value)" />
+          <small v-if="errors?.[index]?.name" :id="`${listId}-${index}-name`" class="model-entry-error">{{ errors[index].name }}</small>
         </label>
         <label class="model-entry-field">
           <span class="model-entry-field-label">{{ upstreamLabel }}</span>
-          <ControlPlaneInput v-model="entry.upstreamName" :aria-label="upstreamLabel" :placeholder="upstreamPlaceholderText(entry)" />
+          <ControlPlaneInput v-model="entry.upstreamName" :required="upstreamRequired" :aria-label="upstreamLabel" :placeholder="upstreamPlaceholderText(entry)"
+            :aria-invalid="!!errors?.[index]?.upstreamName" :aria-describedby="errors?.[index]?.upstreamName ? `${listId}-${index}-upstream` : undefined" />
+          <small v-if="errors?.[index]?.upstreamName" :id="`${listId}-${index}-upstream`" class="model-entry-error">{{ errors[index].upstreamName }}</small>
         </label>
         <Button class="model-entry-delete" type="button" variant="ghost" size="icon" :disabled="removeDisabled" :aria-label="removeLabel" @click="emit('remove', index)"><Trash2 :size="14" /></Button>
         <small v-if="rowNote?.(entry)" class="model-entry-note">{{ rowNote(entry) }}</small>
@@ -49,15 +54,18 @@
 
 <script setup lang="ts">
 import { ChevronDown, ChevronUp, GripVertical, Trash2 } from "@lucide/vue";
-import { nextTick, ref } from "vue";
+import { nextTick, ref, useId } from "vue";
 import { Button } from "../../../components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "../../../components/ui/dropdown-menu";
 import ControlPlaneInput from "../shared/ControlPlaneInput.vue";
+import type { ModelEntryErrors } from "./useModelSettings";
 
 type ModelEntry = { name: string; upstreamName?: string };
 
 const props = withDefaults(defineProps<{
   entries: ModelEntry[];
+  errors?: ModelEntryErrors;
+  upstreamRequired?: boolean;
   externalLabel: string;
   upstreamLabel: string;
   externalPlaceholder: string;
@@ -91,6 +99,7 @@ function entryKey(entry: object) {
   return key;
 }
 
+const listId = useId();
 const listElement = ref<HTMLElement>();
 const draggingIndex = ref<number>();
 const dragTargetIndex = ref<number>();
@@ -186,6 +195,9 @@ function handleHandleKeydown(event: KeyboardEvent, index: number, key: number) {
 .model-entry-field { display: grid; gap: 3px; min-width: 0; }
 .model-entry-field > span { color: var(--text-muted); font-size: 12px; font-weight: 400; }
 .model-entry-field-label { display: none; }
+.model-required::after, .model-entry-field:has(input:required) > span::after { color: var(--status-danger); content: " *"; }
+.model-entry-error { color: var(--status-danger); font-size: 12px; line-height: 1.45; }
+.model-entry-row:has(.model-entry-error) { align-items: start; }
 .model-entry-note { color: var(--text-muted); font-size: 12px; grid-column: 1 / -1; line-height: 1.45; }
 .model-entry-row-move { transition: transform 180ms ease, background-color 120ms ease, opacity 120ms ease; }
 .model-entry-items-dragging .model-entry-row { will-change: transform; }

@@ -29,7 +29,10 @@ test("Story and Agent views share the top-bar node filter", () => {
   assert.match(workbench, /function selectNodeFilter\(nodeId: string, event: MouseEvent\) \{[\s\S]*nodeFilter\.value = selectOnlyNode\(nodeId\);/);
   assert.match(workbench, /function toggleNodeFilter\(nodeId: string, checked: boolean\)/);
   assert.match(workbench, /<div v-else-if="\(storyMode \|\| agentMode\) && !standaloneMode" class="control-plane-title control-plane-instance-switcher-shell">/);
-  assert.match(workbench, /const nodeFilterOptions = computed<\{ id: string; name: string; status\?: string \}\[\]>\(\(\) => \{[\s\S]*?agentCatalog\.catalog\.value\.nodes\.map\(\(node\) => \(\{ id: node\.id, name: node\.label \}\)\);/);
+  assert.match(workbench, /agentCatalog\.catalog\.value\.nodes\.map\(\(node\) => \(\{ id: node\.id, name: node\.label, status: nodesById\.value\.get\(node\.id\)\?\.status \}\)\)/);
+  assert.equal(workbench.match(/<ConnectionStatusIcon kind="node" :state="visibleNodeLoadState\(node\.id\) === 'paused' \? 'paused' : node\.status"/g)?.length, 2);
+  assert.equal(workbench.match(/<ConnectionStatusIcon kind="instance" :runtime-type="instance\.runtime\?\.type" :state="instance\.connectionStatus"/g)?.length, 2);
+  assert.doesNotMatch(workbench, /status-dot/);
   assert.match(workbench, /t\("instances\.board\.allNodes"\)/);
   assert.match(workbench, /:node-filter="nodeFilter"/);
   assert.match(workbench, /@select="selectAllNodes"/);

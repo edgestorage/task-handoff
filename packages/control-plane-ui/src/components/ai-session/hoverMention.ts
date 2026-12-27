@@ -2,19 +2,14 @@ import { inject, onBeforeUnmount, provide, shallowRef, type InjectionKey, type R
 import { instanceMentionCandidate, mentionCandidateKey, type ComposerMentionCandidate, type InstanceMentionSource } from "@task-handoff/control-plane-client";
 import {
   AI_SESSION_RESOURCE_MENTION_DESCRIPTION_MAX_LENGTH,
-  AI_SESSION_RESOURCE_MENTION_MAX_CANDIDATES,
-  AI_SESSION_RESOURCE_MENTION_SUMMARY_MAX_LENGTH,
-  AiSessionResourceMentionStatusSchema,
   createAiSessionBrowserTargetMentionPath,
   createAiSessionResourceMentionPath,
-  isAiSessionSideChat,
   parseAiSessionBrowserTargetMentionPath,
   parseAiSessionResourceMentionPath,
   type AiSessionResourceMentionStatus,
 } from "@task-handoff/protocol/ai-sessions";
 import { supportsAiSessionMentionReferenceKind } from "@task-handoff/protocol/ai-session-provider-capabilities";
 import { normalizeAppSessionStatus } from "@task-handoff/protocol/app-sessions";
-import type { AiSessionSummary, InstanceWithAiSessions } from "../../api/types";
 import type { SessionTab } from "../../apps/control-plane/useInstanceSessions";
 import type { AiSessionMentionContext } from "./useAiSessionMentions";
 
@@ -192,51 +187,7 @@ export function composerHoverMentionSupported(
   return true;
 }
 
-export function aiSessionHoverMentionCandidate(input: {
-  instanceId: string;
-  instanceName?: string;
-  session: AiSessionSummary;
-}): ComposerMentionCandidate | undefined {
-  const id = input.session.id.trim();
-  const cwd = input.session.cwd.trim();
-  if (!id || !cwd) return undefined;
-  const path = resourceMentionPath("ai-session", input.instanceId, id);
-  if (!path) return undefined;
-  const name = truncate(input.session.title?.trim() || input.session.userPrompt?.trim() || input.session.summary?.trim() || id, 240);
-  const description = truncate([
-    input.instanceName?.trim() || input.instanceId,
-    input.session.agent,
-  ].filter(Boolean).join(" · "), AI_SESSION_RESOURCE_MENTION_DESCRIPTION_MAX_LENGTH);
-  const parsedStatus = AiSessionResourceMentionStatusSchema.safeParse(input.session.status);
-  return {
-    kind: "ai-session",
-    name,
-    ...(description ? { description } : {}),
-    path,
-    status: parsedStatus.success ? parsedStatus.data : "unknown",
-    cwd,
-    ...(input.session.summary?.trim() ? { summary: truncate(input.session.summary.trim(), AI_SESSION_RESOURCE_MENTION_SUMMARY_MAX_LENGTH) } : {}),
-  };
-}
-
-export function searchAiSessionMentionCandidates(
-  instances: readonly Pick<InstanceWithAiSessions, "id" | "name" | "aiSessions">[],
-  currentInstanceId: string,
-  query: string,
-) {
-  const search = query.trim().toLowerCase();
-  return instances.flatMap((instance) => instance.aiSessions.sessions.flatMap((session) => {
-    if (isAiSessionSideChat(session)) return [];
-    const candidate = aiSessionHoverMentionCandidate({ instanceId: instance.id, instanceName: instance.name, session });
-    if (!candidate || (search && ![candidate.name, candidate.description, instance.id, session.cwd, session.status, session.phase, session.summary]
-      .some((value) => value?.toLowerCase().includes(search)))) return [];
-    return [{ candidate, currentInstance: instance.id === currentInstanceId, updatedAt: session.updatedAt }];
-  })).sort((left, right) => (
-    Date.parse(right.updatedAt) - Date.parse(left.updatedAt)
-    || Number(right.currentInstance) - Number(left.currentInstance)
-    || left.candidate.path.localeCompare(right.candidate.path)
-  )).slice(0, search ? AI_SESSION_RESOURCE_MENTION_MAX_CANDIDATES : 5).map(({ candidate }) => candidate);
-}
+export { aiSessionMentionCandidate as aiSessionHoverMentionCandidate, searchAiSessionMentionCandidates } from "@task-handoff/control-plane-client";
 
 export function terminalTabMentionCandidate(instanceId: string, tab: SessionTab | undefined) {
   if (tab?.kind !== "terminal") return undefined;

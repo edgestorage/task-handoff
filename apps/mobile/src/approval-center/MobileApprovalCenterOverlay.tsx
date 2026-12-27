@@ -83,13 +83,13 @@ export function approvalFabIcon(expanded: boolean): IconName {
   return expanded ? 'chevron-down' : 'shield-checkmark-outline';
 }
 
-export function MobileApprovalCenterOverlay() {
+export function MobileApprovalCenterOverlay({ hasTabBar = true }: { hasTabBar?: boolean }) {
   const center = useMobileApprovalCenter();
   if (!center.pendingCount) return null;
-  return <MobileApprovalCenterOverlayContent />;
+  return <MobileApprovalCenterOverlayContent hasTabBar={hasTabBar} />;
 }
 
-function MobileApprovalCenterOverlayContent() {
+function MobileApprovalCenterOverlayContent({ hasTabBar }: { hasTabBar: boolean }) {
   const center = useMobileApprovalCenter();
   const { colors } = useMobileTheme();
   const { t } = useI18n();
@@ -108,13 +108,14 @@ function MobileApprovalCenterOverlayContent() {
     verticalRatio: center.verticalRatio,
     visibility: center.edgeHidden ? 'edge-hidden' : 'docked',
   };
-  const headerHeight = center.headerInset > 0
+  const headerHeight = hasTabBar && center.headerInset > 0
     ? center.headerInset
-    : approvalCenterHeaderFallback(Platform.OS, insets.top);
+    : approvalCenterHeaderFallback(Platform.OS, insets.top, hasTabBar);
   const layout = mobileApprovalCenterLayout({
     adaptiveInsets: adaptive.contentInsets,
     bottomInset: insets.bottom,
     contentWidth: adaptive.contentWidth,
+    hasTabBar,
     headerHeight,
     obstructionHeight: center.obstructionHeight,
     placement,

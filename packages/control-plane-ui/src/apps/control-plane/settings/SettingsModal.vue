@@ -184,7 +184,7 @@
                         </span>
                       </DropdownMenuItem>
                       <DropdownMenuItem class="node-add-menu-item" @select="openRemoteNodeDialog">
-                        <Server aria-hidden="true" />
+                        <NodeIcon aria-hidden="true" />
                         <span>
                           <strong>{{ t("settings.nodeRegistry.addRemote") }}</strong>
                           <small>{{ t("settings.nodeRegistry.remoteDescription") }}</small>
@@ -266,7 +266,7 @@
                 </section>
                 <div class="node-list-section node-list-registered">
                   <button v-for="target in orderedNodes" :key="target.id" type="button" class="node-list-item" :class="{ active: !selectedPendingCloudNodeHandle && selectedNodeId === target.id }" @click="selectRegistryNode(target.id)">
-                    <span class="node-status-dot" :class="nodeStatusClass(target.id)" />
+                    <ConnectionStatusIcon kind="node" :state="nodeStatusValue(target.id)" />
                     <span>
                       <strong>{{ target.name }}</strong>
                       <small>{{ nodeLocationLabel(target) }} · {{ nodeEndpointDisplay(target.endpoint) || target.connectionMode }}</small>
@@ -503,12 +503,14 @@ import { useWindowSize } from "@vueuse/core";
 import { useI18n } from "vue-i18n";
 import { useQueryClient } from "@tanstack/vue-query";
 import { AlertTriangle, ArrowLeft, ChevronDown, Cloud, Download, Eye, EyeOff, KeyRound, LoaderCircle, Menu, MonitorCog, Network, Plus, RefreshCw, Server, ShieldAlert, Sparkles, Trash2, X } from "@lucide/vue";
+import { NodeIcon } from "../../../components/nodeIcon";
 import { cancelControlPlaneProxyClaim, claimControlPlaneProxyNode, controlPlaneQueryKeys, downloadControlPlaneDiagnosticLogs, getNodeExternalListener, getNodeModelRelay, resumeControlPlaneProxyClaim, updateControlPlaneSettings, updateNodeExternalListener, updateNodeModelRelay, useAuthSessionQuery, useChatBridgesQuery, useChatGatewayStatusQuery, useControlPlaneSettingsQuery, useCurrentAccessQuery, useInstanceBoardPayloadQuery, useModelsQuery, useCloudNodeRelayQuery, useNodeRuntimesPayloadQuery, useNodesQuery, usePendingControlPlaneProxyClaimsQuery, useServerUpdateCheckQuery } from "../../../api/queries";
 import { invalidateControlPlaneDomains } from "../../../api/queryInvalidation";
 import type { BuildInfo, ControlPlaneSettings, InstanceBoardItem, Node, NodeAgentEventTransportHealth, NodeAgentExternalListener, NodeAgentModelRelay, NodeAgentModelRelayImagePruning, NodeAgentModelRelayUnknownModelPolicy, UpdateChannel } from "../../../api/types";
 import { nodeSupportsModelRelay, nodeSupportsModelRelayImagePruning, nodeSupportsModelRelayUnknownModelPolicy } from "../../../api/nodeCapabilities";
 import { Badge } from "../../../components/ui/badge";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "../../../components/ui/alert-dialog";
+import ConnectionStatusIcon from "../../../components/ConnectionStatusIcon.vue";
 import { Button } from "../../../components/ui/button";
 import { Checkbox } from "../../../components/ui/checkbox";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "../../../components/ui/dialog";
@@ -1704,16 +1706,11 @@ function nodeStatusValue(nodeId: string) {
 }
 
 function nodeStatusLabel(nodeId: string) {
-  if (nodeStatusValue(nodeId) === "disconnected") return t("instances.list.nodeDisconnected");
   return translateStatus(connectionStatusKeys, nodeStatusValue(nodeId), t);
 }
 
 function nodeStatusVariant(nodeId: string) {
   return nodeStatusValue(nodeId) === "online" ? "default" : "secondary";
-}
-
-function nodeStatusClass(nodeId: string) {
-  return `status-${nodeStatusValue(nodeId)}`;
 }
 
 function updateRemoteConnect(field: "controlPlaneUrl" | "joinToken" | "controlPlaneName", value: string) {
@@ -1994,7 +1991,7 @@ function errorText(error: unknown) {
 
 .node-list-item {
   display: grid;
-  grid-template-columns: 12px minmax(0, 1fr);
+  grid-template-columns: 14px minmax(0, 1fr);
   gap: 9px;
   width: 100%;
   min-width: 0;
@@ -2047,29 +2044,9 @@ function errorText(error: unknown) {
   white-space: nowrap;
 }
 
-.node-status-dot {
-  width: 9px;
-  height: 9px;
-  border-radius: 999px;
-  background: var(--text-subtle);
-  margin-top: 4px;
-  box-shadow: 0 0 0 3px var(--surface-subtle);
-}
-
-.node-status-dot.status-online {
-  background: var(--status-success);
-  box-shadow: 0 0 0 3px var(--brand-accent-soft);
-}
-
-.node-status-dot.status-offline,
-.node-status-dot.status-failed {
-  background: var(--status-danger);
-  box-shadow: 0 0 0 3px var(--status-danger-bg);
-}
-
-.node-status-dot.status-disconnected {
-  background: var(--text-muted);
-  box-shadow: 0 0 0 3px var(--surface-subtle);
+.node-list-item > .connection-status-icon {
+  align-self: start;
+  margin-top: 3px;
 }
 
 .node-list-meta {

@@ -51,7 +51,7 @@
                 <DropdownMenuRadioItem class="ai-board-options-item option-item" value="none"><Ungroup class="ai-board-option-icon" :size="14" aria-hidden="true" />{{ t("sessions.board.noGrouping") }}</DropdownMenuRadioItem>
                 <DropdownMenuRadioItem class="ai-board-options-item option-item" value="path"><Folder class="ai-board-option-icon" :size="14" aria-hidden="true" />{{ t("sessions.board.groupPath") }}</DropdownMenuRadioItem>
                 <DropdownMenuRadioItem class="ai-board-options-item option-item" value="instance"><Boxes class="ai-board-option-icon" :size="14" aria-hidden="true" />{{ t("sessions.board.groupInstance") }}</DropdownMenuRadioItem>
-                <DropdownMenuRadioItem class="ai-board-options-item option-item" value="node"><Server class="ai-board-option-icon" :size="14" aria-hidden="true" />{{ t("sessions.board.groupNode") }}</DropdownMenuRadioItem>
+                <DropdownMenuRadioItem class="ai-board-options-item option-item" value="node"><NodeIcon class="ai-board-option-icon" :size="14" aria-hidden="true" />{{ t("sessions.board.groupNode") }}</DropdownMenuRadioItem>
                 <DropdownMenuRadioItem class="ai-board-options-item option-item" value="agent"><Bot class="ai-board-option-icon" :size="14" aria-hidden="true" />{{ t("sessions.board.groupAgent") }}</DropdownMenuRadioItem>
               </DropdownMenuRadioGroup>
             </DropdownMenuContent>
@@ -301,7 +301,8 @@ import type { SupportedLocale } from "../../../i18n/locale";
 import { translateApiError } from "../../../i18n/apiError";
 import { useAiSessionFork, type AiSessionForkMode } from "../useAiSessionFork";
 import { useEventListener, useResizeObserver } from "@vueuse/core";
-import { ArrowUpDown, Bot, Boxes, Columns3, Folder, LayoutGrid, Search, Server, SlidersHorizontal, Ungroup } from "@lucide/vue";
+import { ArrowUpDown, Bot, Boxes, Columns3, Folder, LayoutGrid, Search, SlidersHorizontal, Ungroup } from "@lucide/vue";
+import { NodeIcon } from "../../../components/nodeIcon";
 import { useQueryClient } from "@tanstack/vue-query";
 import { closeAiSession, editAiSessionQueuedMessage, interruptAiSession, markAiSessionRead, markAiSessionUnread, openAiSessionApp, removeAiSessionQueuedMessage, reorderAiSessionQueuedMessages, resolveAiSessionApproval, retryAiSessionQueuedMessage, sendAiSessionMessage, setAiSessionQueuePaused, steerAiSessionQueuedMessage, updateAiSessionModelSelection, updateAiSessionReasoningEffort, uploadAiSessionAttachment, useControlPlaneSettingsQuery, useModelsQuery } from "../../../api/queries";
 import { controlPlaneQueryKeys } from "../../../api/queryKeys.ts";

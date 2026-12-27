@@ -8,7 +8,10 @@ test("session headers use the instance list runtime icon with and without a cont
   const list = read("apps/control-plane/instance-list/InstanceList.vue");
   const panel = read("apps/control-plane/instance-detail/AiSessionPanel.vue");
   const sticky = read("components/ai-session/AiSessionStickyContext.vue");
-  assert.match(list, /<InstanceRuntimeIcon :runtime-type="instance\.runtime\.type"/);
+  const statusIcon = read("components/ConnectionStatusIcon.vue");
+  assert.match(list, /<ConnectionStatusIcon kind="instance" :runtime-type="instance\.runtime\?\.type" :state="instance\.connectionStatus"/);
+  assert.match(statusIcon, /<InstanceRuntimeIcon v-else :runtime-type="runtimeType"/);
+  assert.doesNotMatch(list, /status-dot|<InstanceRuntimeIcon/);
   assert.equal(panel.match(/<InstanceRuntimeIcon :runtime-type="instance\.runtime\?\.type"/g)?.length, 2);
   assert.match(panel, /<AiSessionStickyContext\s[^>]*:runtime-type="instance\.runtime\?\.type"/);
   assert.equal(sticky.match(/<InstanceRuntimeIcon :runtime-type="runtimeType"/g)?.length, 2);

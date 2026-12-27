@@ -198,10 +198,13 @@ test('subscribes to instance and browser approvals over the shared event stream'
 });
 
 test('switching Control Plane cancels the prior interaction state and starts the next profile collapsed', async () => {
-  const screen = await render(tree());
+  const screen = await render(tabsTree());
+  await fireEvent.press(screen.getByTestId('tab-stories'));
   await fireEvent.press(screen.getByTestId('toggle'));
   await waitFor(() => expect(screen.getByTestId('preferred')).toHaveTextContent('true'));
-  await fireEvent.press(screen.getByTestId('hide-left'));
+  await fireEvent.press(screen.getByTestId('dock-left'));
+  await fireEvent.press(screen.getByTestId('select-item'));
+  await fireEvent.press(screen.getByTestId('scroll-forward'));
 
   mockControlPlaneId = 'cp_b';
   mockInitialItems = [{
@@ -209,13 +212,15 @@ test('switching Control Plane cancels the prior interaction state and starts the
     key: 'cp_b:operation-approval:apr_b',
     controlPlaneId: 'cp_b',
   }];
-  await screen.rerender(tree());
+  await screen.rerender(tabsTree());
 
   expect(mockControllers.length).toBeGreaterThanOrEqual(2);
+  expect(screen.getByTestId('surface-stories')).toBeTruthy();
   expect(screen.getByTestId('pending')).toHaveTextContent('1');
   expect(screen.getByTestId('expanded')).toHaveTextContent('false');
   expect(screen.getByTestId('preferred')).toHaveTextContent('false');
-  expect(screen.getByTestId('edge-hidden')).toHaveTextContent('false');
+  expect(screen.getByTestId('scroll')).toHaveTextContent('0');
+  expect(screen.getByTestId('selected')).toBeEmptyElement();
   expect(screen.getByTestId('fab-side')).toHaveTextContent('right');
   expect(screen.getByTestId('fab-ratio')).toHaveTextContent('1');
 });
@@ -282,6 +287,7 @@ test('focused header height is registered as the drag upper boundary input', asy
 
 
 test('keyboard obstruction temporarily collapses the panel and restores the user preference afterward', async () => {
+  const dismiss = jest.spyOn(Keyboard, 'dismiss').mockImplementation(() => undefined);
   let showKeyboard: ((event: { endCoordinates: { height: number } }) => void) | undefined;
   let hideKeyboard: (() => void) | undefined;
   jest.spyOn(Keyboard, 'addListener').mockImplementation((event, listener) => {
@@ -299,17 +305,19 @@ test('keyboard obstruction temporarily collapses the panel and restores the user
   expect(screen.getByTestId('expanded')).toHaveTextContent('false');
   expect(screen.getByTestId('obstruction')).toHaveTextContent('310');
 
+  await fireEvent.press(screen.getByTestId('toggle'));
+  expect(dismiss).toHaveBeenCalledTimes(1);
   await act(async () => { hideKeyboard?.(); });
   expect(screen.getByTestId('obstruction')).toHaveTextContent('0');
   expect(screen.getByTestId('expanded')).toHaveTextContent('true');
 });
 
-test('composer or system modal occlusion blocks expansion and restores the preferred state when released', async () => {
+test('the composer reserves space for the open list and only a modal blocks expansion', async () => {
   const screen = await render(tree({ kind: 'composer', height: 220, active: true }));
   await fireEvent.press(screen.getByTestId('toggle'));
 
   expect(screen.getByTestId('preferred')).toHaveTextContent('true');
-  expect(screen.getByTestId('expanded')).toHaveTextContent('false');
+  expect(screen.getByTestId('expanded')).toHaveTextContent('true');
   expect(screen.getByTestId('obstruction')).toHaveTextContent('220');
 
   await screen.rerender(tree({ kind: 'composer', height: 220, active: false }));
@@ -322,6 +330,24 @@ test('composer or system modal occlusion blocks expansion and restores the prefe
 
   await screen.rerender(tree({ kind: 'modal', height: 0, active: false }));
   expect(screen.getByTestId('expanded')).toHaveTextContent('true');
+});
+
+test('approval interactions do not rerender a workspace that only reports its composer height', async () => {
+  const renders = jest.fn();
+  function Workspace() {
+    useApprovalCenterOcclusion('composer', true, 160);
+    renders();
+    return null;
+  }
+  const screen = await render(<MobileI18nProvider><MobileApprovalCenterProvider>
+    <Workspace />
+    <TabSurfaceHarness />
+  </MobileApprovalCenterProvider></MobileI18nProvider>);
+  renders.mockClear();
+  await fireEvent.press(screen.getByTestId('toggle'));
+  await fireEvent.press(screen.getByTestId('scroll-forward'));
+  expect(screen.getByTestId('expanded')).toHaveTextContent('true');
+  expect(renders).not.toHaveBeenCalled();
 });
 
 

@@ -151,7 +151,6 @@ function center(overrides: Partial<MobileApprovalCenterContextValue> = {}): Mobi
     pendingCount: items.length,
     preferredExpanded: false,
     registerHeaderInset: jest.fn(() => () => undefined),
-    registerOcclusion: jest.fn(() => () => undefined),
     revealAndExpand: jest.fn(),
     retry: jest.fn(),
     scrollOffset: 0,

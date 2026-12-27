@@ -117,10 +117,13 @@ function explicitProfileLabel(context: CliContext) {
 }
 
 /** 实例 broker 没有用户级 CLI 会话，登录/注销必须明确指向一个直连 profile。 */
-export function requireDirectProfileConnection(context: CliContext, commandId: string) {
-  const brokerSelected = context.connectionRoute === "broker"
+export function usesBroker(context: CliContext) {
+  return context.connectionRoute === "broker"
     || (context.connectionRoute !== "direct" && !explicitProfileLabel(context) && Boolean(context.connectionProvider));
-  if (!brokerSelected) return;
+}
+
+export function requireDirectProfileConnection(context: CliContext, commandId: string) {
+  if (!usesBroker(context)) return;
   throw usageError(
     "CLI_BROKER_COMMAND_UNSUPPORTED",
     `\`${commandId}\` requires a direct Control Plane profile and cannot use the instance connection broker. Pass --profile <label> to choose a profile, or --direct to use the default profile.`,
@@ -217,12 +220,12 @@ async function renewSessionWhenExpiring(context: CliContext, connection: ThctlCo
   secrets.write(connection.profile.label, { ...credential, expiresAt: renewal.expiresAt, savedAt: new Date().toISOString() });
 }
 
-export function missingConfirmation(commandId: string) {
+export function missingConfirmation(commandId: string, dryRunSupported = true) {
   return new ThctlError(
     "CLI_CONFIRMATION_REQUIRED",
-    `\`${commandId}\` changes remote state. Re-run with --yes to confirm, or --dry-run to preview the request.`,
+    `\`${commandId}\` requires confirmation. Re-run with --yes to confirm${dryRunSupported ? ", or --dry-run to preview the request" : ""}.`,
     CLI_EXIT_CODES.confirmationRequired,
-    { command: commandId },
+    { command: commandId, dryRunSupported },
   );
 }
 
@@ -231,6 +234,7 @@ export async function requireConfirmation(context: CliContext, commandId: string
   if (!context.isTty) throw missingConfirmation(commandId);
   const confirmed = await context.confirm(question);
   if (!confirmed) throw new ThctlError("CLI_CANCELLED", "The operation was cancelled.", CLI_EXIT_CODES.cancelled);
+  context.yes = true;
   return true;
 }
 

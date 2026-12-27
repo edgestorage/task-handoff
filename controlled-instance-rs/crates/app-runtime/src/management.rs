@@ -29,9 +29,7 @@ use crate::{
     install_environment::{AppInstallEnvironmentManager, AppInstallExecutionPolicy},
     managed::detect_managed_app_with_managed_root_for_target_and_env,
     managed_app_projection,
-    registry_native_package::{
-        allowed_version, installed_selection, resolve_app_recipe, version_minimum,
-    },
+    registry_native_package::{installed_selection, resolve_app_recipe, version_range},
     select_install_recipe, AppRecipeExecutionContext, AppRecipeExecutionError, AppRecipeExecutor,
     AppRecipeRunner, AppUpdateCheckResult, AppUpdateChecker, InstallRecipe, ManagedAppDefinition,
     ManagedAppDetectionResult, ManagedAppOwnershipContext,
@@ -866,16 +864,16 @@ impl AppManagementManager {
             .details(json!({ "reason": reason })));
         }
         let recipe = operation_recipe.expect("checked recipe");
-        let minimum = version_minimum(app_id, &recipe);
+        let range = version_range(app_id, &recipe);
         if let Some(target) = input.target_version.as_deref() {
             if operation == AppManagementOperation::Uninstall
-                || minimum.is_none_or(|floor| target != "latest" && !allowed_version(target, floor))
+                || range.is_none_or(|range| target != "latest" && !range.allows(target))
             {
                 return Err(AppManagementRequestError::new(
                     "app_version_invalid",
-                    minimum.map_or_else(
+                    range.map_or_else(
                         || "Version selection is unavailable.".to_owned(),
-                        |floor| format!("Expected latest or an exact version >= {floor}."),
+                        |range| format!("Expected latest or an exact version {range}."),
                     ),
                     400,
                 ));
@@ -1417,7 +1415,7 @@ fn snapshot_locked(
                 managed_app_projection(definition, &detection, &state.capabilities, Some(source));
             if let Some(recipe) = selected.recipe.as_ref().filter(|recipe| {
                 (projection.can_install || projection.can_update == Some(true))
-                    && version_minimum(&projection.id, recipe).is_some()
+                    && version_range(&projection.id, recipe).is_some()
             }) {
                 projection.target_version = Some("latest".to_owned());
                 if projection.can_update == Some(true) {
@@ -3133,6 +3131,29 @@ mod tests {
             Some(1)
         );
         assert_eq!(events.lock().expect("events").len(), 1);
+    }
+
+    #[tokio::test]
+    async fn codex_rejects_out_of_range_targets_before_creating_a_job() {
+        let temporary = tempfile::tempdir().unwrap();
+        let manager = AppManagementManager::new(
+            temporary.path().join("state"),
+            temporary.path().join("apps"),
+            Vec::new,
+            |_| {},
+        );
+        for version in ["0.163.0", "0.180.0"] {
+            let input = AppManagementOperationRequest {
+                request_id: None,
+                target_version: Some(version.to_owned()),
+            };
+            let error = manager
+                .request("codex", AppManagementOperation::Install, input)
+                .await
+                .unwrap_err();
+            assert_eq!(error.code, "app_version_invalid");
+        }
+        assert!(manager.snapshot().recent_jobs.is_empty());
     }
 
     #[cfg(any(target_os = "linux", target_os = "macos"))]

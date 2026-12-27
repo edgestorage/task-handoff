@@ -5,7 +5,7 @@ import { AI_SESSION_TERMINAL_SNAPSHOT_MAX_TAIL_LINES } from "@task-handoff/proto
 import { APP_TERMINAL_INPUT_MAX_BYTES, AppTerminalInputSchema } from "@task-handoff/protocol/app-sessions";
 import { capabilityMissingError, ThctlError, usageError } from "../errors.ts";
 import { REDACTED_SECRET, registerSecret } from "../redact.ts";
-import { missingConfirmation, openConnection, performWrite, type CliContext, type CliInvocation } from "../runtime.ts";
+import { openConnection, performWrite, type CliContext, type CliInvocation } from "../runtime.ts";
 import { optionString, parseWithSchema, readTokenFromStdin, requireArgument } from "./support.ts";
 
 const APP_SESSION_COLUMNS = [
@@ -265,7 +265,6 @@ export async function appSessionTerminalInput(context: CliContext, invocation: C
   if (Number(typeof text === "string") + Number(stdin === true) + Number(keys.length > 0) > 1) {
     throw usageError("CLI_INVALID_OPTION", "Use only one of --text, --stdin or repeated --key.");
   }
-  if (!context.dryRun && !context.yes) throw missingConfirmation(command);
   const value = stdin === true ? await readTerminalStdin(context) : typeof text === "string" ? text : keys.map(encodeTerminalKey).join("");
   const input = parseWithSchema(AppTerminalInputSchema, { data: value + (enter === true ? "\r" : "") }, "Terminal input");
   const result = await performWrite(context, command,

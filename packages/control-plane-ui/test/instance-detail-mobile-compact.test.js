@@ -6,7 +6,7 @@ const styles = fs.readFileSync(new URL("../src/apps/control-plane/instance-detai
 const detail = fs.readFileSync(new URL("../src/apps/control-plane/instance-detail/InstanceDetail.vue", import.meta.url), "utf8");
 
 test("desktop instance summary compacts identity while keeping status and actions on separate rows", () => {
-  assert.match(detail, /class="detail-meta"[\s\S]*?<Folder :size="14"[\s\S]*?instanceSourceLabel\(instance, t\)[\s\S]*?<Package :size="14"[\s\S]*?<Server :size="14"[\s\S]*?<Box :size="14"/);
+  assert.match(detail, /class="detail-meta"[\s\S]*?<Folder :size="14"[\s\S]*?instanceSourceLabel\(instance, t\)[\s\S]*?<Package :size="14"[\s\S]*?<NodeIcon :size="14"[\s\S]*?<Box :size="14"/);
   assert.match(detail, /<ContextMenu v-if="canOpenInstanceSourceFolder">[\s\S]*?class="detail-meta-folder" @click="openInstanceSourceFolder"[\s\S]*?<ContextMenuItem[^>]*@select="openInstanceSourceFolder"/);
   assert.match(detail, /desktopRuntimePathAccess\(props\.instance\) === "desktop-local"[\s\S]*?canOpenDesktopLocalPath\(\)[\s\S]*?openDesktopLocalPath\(instanceSourceLocation\(instance, t\)\)/);
   assert.match(detail, /class="instance-detail-meta-tooltip"[\s\S]*?instanceSourceLocation\(instance, t\)[\s\S]*?instanceImageTooltip\(instance\)[\s\S]*?instance\.nodeId[\s\S]*?instanceRuntimeTooltip\(instance\)/);

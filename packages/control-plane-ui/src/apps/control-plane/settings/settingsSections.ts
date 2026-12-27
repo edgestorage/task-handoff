@@ -1,4 +1,5 @@
-import { BadgeCheck, Bell, Box, Cloud, Container, Cpu, GitBranch, Globe, KeyRound, Keyboard, Layers, Link2, MessagesSquare, Monitor, MonitorSmartphone, Palette, RefreshCw, Server, Users, Zap } from "@lucide/vue";
+import { BadgeCheck, Bell, Box, Cloud, Container, Cpu, GitBranch, Globe, KeyRound, Keyboard, Layers, Link2, MessagesSquare, Monitor, MonitorSmartphone, Palette, RefreshCw, Users, Zap } from "@lucide/vue";
+import { NodeIcon } from "../../../components/nodeIcon.ts";
 import { isFeatureEnabled } from "../../../lib/featureFlags.ts";
 
 export type PreferenceSection = "basic" | "input" | "public-access" | "maintenance";
@@ -28,7 +29,7 @@ export function buildSettingsSections(t: (key: string) => string, access: Settin
     {
       label: t("settings.directory.compute"),
       items: [
-        { id: "nodes", label: t("settings.nodes"), icon: Server, keywords: "Node Agent" },
+        { id: "nodes", label: t("settings.nodes"), icon: NodeIcon, keywords: "Node Agent" },
         { id: "instances", label: t("settings.instances"), icon: Box, keywords: "Instance" },
         { id: "images", label: t("settings.images"), icon: Container, keywords: "Docker" },
         { id: "environment-templates", label: t("settings.environmentTemplates"), icon: Layers, keywords: "Docker" },

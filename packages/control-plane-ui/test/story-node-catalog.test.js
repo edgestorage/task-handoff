@@ -69,7 +69,7 @@ test("Story node menu surfaces per-node loading and unavailability", () => {
   assert.match(workbench, /async function reloadNodeCatalog\(nodeId: string\) \{[\s\S]*storyCatalog\.refetch\(nodeId\)/);
   assert.match(workbench, /t\("stories\.nodeLoad\.loading"\), unavailable: t\("stories\.nodeLoad\.unavailable"\)/);
   assert.match(workbench, /t\("agents\.list\.loadingNode"\), unavailable: t\("agents\.list\.unavailableNode"\)/);
-  assert.match(workbenchStyles, /:global\(\.control-plane-node-filter-menu-main\) \{\n  display: grid;\n  grid-template-columns: 8px minmax\(0, 1fr\);/);
+  assert.match(workbenchStyles, /:global\(\.control-plane-node-filter-menu-main\) \{\n  display: grid;\n  grid-template-columns: var\(--control-plane-menu-icon-size\) minmax\(0, 1fr\);/);
   assert.match(workbenchStyles, /:global\(\.control-plane-node-filter-menu-load\) \{[\s\S]*font-size: 12px;/);
   assert.match(workbenchStyles, /:global\(\.control-plane-node-filter-menu-load\[data-state="warning"\]\) \{\n  color: var\(--status-warning\);/);
   assert.match(workbenchStyles, /:global\(\.control-plane-node-filter-menu-retry\) \{[\s\S]*cursor: pointer;/);

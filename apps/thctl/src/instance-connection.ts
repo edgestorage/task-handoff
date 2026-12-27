@@ -38,10 +38,13 @@ function instanceBrokerFetch(context: CliContext, handoff: ThctlInstanceCliEnvir
     }
     const method = (init.method || "GET").toUpperCase();
     const write = WRITE_METHODS.has(method);
+    if (write && context.dryRun) {
+      throw new ThctlError("CLI_DRY_RUN_UNSUPPORTED", "A preview cannot send a managed write request.", CLI_EXIT_CODES.usage);
+    }
     if (write && !context.yes) {
       throw new ThctlError(
         "CLI_CONFIRMATION_REQUIRED",
-        "This thctl command changes remote state. Re-run with --yes to confirm, or --dry-run to preview the request.",
+        "This managed request requires explicit confirmation with --yes.",
         CLI_EXIT_CODES.confirmationRequired,
       );
     }

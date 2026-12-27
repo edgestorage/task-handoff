@@ -243,14 +243,25 @@
         <Button variant="ghost" size="icon" :aria-label="t('common.actions.close')" @click="requestCloseEditor"><X :size="16" /></Button>
       </DialogHeader>
       <ScrollArea class="model-editor-scroll" :horizontal="false">
-        <form class="model-editor-form" @submit.prevent="submitModel">
+        <form id="model-editor-form" ref="editorForm" class="model-editor-form" novalidate @submit.prevent="submitModel">
           <div v-if="editingModelId" class="model-scope-notice"><Layers :size="16" aria-hidden="true" /><div><strong>{{ t("settings.modelRegistry.allLocations", { count: editingModelLocationCount }) }}</strong><span>{{ t("settings.modelRegistry.editScopeWarning") }}</span></div></div>
           <div v-else-if="copyingModelId" class="model-scope-notice"><Copy :size="16" aria-hidden="true" /><div><strong>{{ t("settings.modelRegistry.controlPlane") }}</strong><span>{{ canInheritCopyCredential ? t("settings.modelRegistry.copyIdentityHint") : t("settings.modelRegistry.nodeCopyCredential") }}</span></div></div>
 
           <section class="model-form-section">
             <header><h3>{{ t("settings.modelRegistry.basicInformation") }}</h3><p>{{ t("settings.modelRegistry.basicInformationDescription") }}</p></header>
-            <label v-if="!editingModelId && !copyingModelId"><span>{{ t("settings.fields.location") }}</span><ControlPlaneSelect v-model="settingsModel.locationScope" :placeholder="t('settings.modelRegistry.selectLocation')"><ControlPlaneSelectItem value="control-plane">{{ t("settings.modelRegistry.controlPlane") }}</ControlPlaneSelectItem><ControlPlaneSelectItem v-for="node in nodes.data.value || []" :key="node.id" :value="node.id">{{ t("settings.modelRegistry.nodeLocation", { name: node.name }) }}</ControlPlaneSelectItem></ControlPlaneSelect></label>
-            <label><span>{{ t("settings.fields.name") }}</span><ControlPlaneInput v-model="settingsModel.name" :placeholder="t('settings.modelRegistry.namePlaceholder')" /></label>
+            <label v-if="!editingModelId && !copyingModelId" :aria-invalid="!!modelErrors.location">
+              <span class="model-required">{{ t("settings.fields.location") }}</span>
+              <ControlPlaneSelect v-model="settingsModel.locationScope" :placeholder="t('settings.modelRegistry.selectLocation')">
+                <ControlPlaneSelectItem value="control-plane">{{ t("settings.modelRegistry.controlPlane") }}</ControlPlaneSelectItem>
+                <ControlPlaneSelectItem v-for="node in nodes.data.value || []" :key="node.id" :value="node.id">{{ t("settings.modelRegistry.nodeLocation", { name: node.name }) }}</ControlPlaneSelectItem>
+              </ControlPlaneSelect>
+              <small v-if="modelErrors.location" class="model-field-error">{{ modelErrors.location }}</small>
+            </label>
+            <label>
+              <span class="model-required">{{ t("settings.fields.name") }}</span>
+              <ControlPlaneInput v-model="settingsModel.name" required :aria-invalid="!!modelErrors.name" :aria-describedby="modelErrors.name ? 'model-name-error' : undefined" :placeholder="t('settings.modelRegistry.namePlaceholder')" />
+              <small v-if="modelErrors.name" id="model-name-error" class="model-field-error">{{ modelErrors.name }}</small>
+            </label>
             <label class="model-enabled-toggle"><Checkbox :model-value="settingsModel.enabled" @update:model-value="(value) => settingsModel.enabled = value === true" /><span><strong>{{ t("common.status.enabled") }}</strong><small>{{ t("settings.modelRegistry.enabledDescription") }}</small></span></label>
             <label class="model-enabled-toggle"><Checkbox :model-value="settingsModel.imageInput" :disabled="!imageInputEditable" @update:model-value="(value) => settingsModel.imageInput = value === true" /><span><strong>{{ t("settings.modelRegistry.imageInput") }}</strong><small>{{ imageInputEditable ? t("settings.modelRegistry.imageInputDescription") : t("settings.modelRegistry.imageInputUnsupported") }}</small></span></label>
           </section>
@@ -258,12 +269,13 @@
           <section class="model-form-section">
             <header><h3>{{ t("settings.modelRegistry.connection") }}</h3><p>{{ t("settings.modelRegistry.connectionDescription") }}</p></header>
             <label>
-              <span>{{ t("settings.fields.endpoint") }}</span>
+              <span class="model-required">{{ t("settings.fields.endpoint") }}</span>
               <!-- i18n-audit-allow-next-line code-token: example model API endpoint -->
-              <ControlPlaneInput v-model="settingsModel.endpoint" placeholder="https://api.openai.com/v1" />
+              <ControlPlaneInput v-model="settingsModel.endpoint" required :aria-invalid="!!modelErrors.endpoint" :aria-describedby="modelErrors.endpoint ? 'model-endpoint-error' : undefined" placeholder="https://api.openai.com/v1" />
+              <small v-if="modelErrors.endpoint" id="model-endpoint-error" class="model-field-error">{{ modelErrors.endpoint }}</small>
             </label>
-            <div class="model-protocol-field" role="group" aria-labelledby="model-protocol-label">
-              <span id="model-protocol-label" class="model-protocol-label">{{ t("settings.modelRegistry.protocols") }}</span>
+            <div class="model-protocol-field" role="group" aria-labelledby="model-protocol-label" :aria-invalid="!!modelErrors.protocols" :aria-describedby="modelErrors.protocols ? 'model-protocol-error' : undefined">
+              <span id="model-protocol-label" class="model-protocol-label model-required">{{ t("settings.modelRegistry.protocols") }}</span>
               <ToggleGroup class="model-protocol-options" type="multiple" :model-value="settingsModel.protocols" :aria-label="t('settings.modelRegistry.protocols')" @update:model-value="setProtocols">
                 <ToggleGroupItem v-for="protocol in modelProtocols" :key="protocol" class="model-protocol-option" :value="protocol" variant="outline" :title="t(`settings.modelRegistry.protocol.${protocol}`)">
                   <span class="model-protocol-copy">
@@ -273,17 +285,26 @@
                   </span>
                 </ToggleGroupItem>
               </ToggleGroup>
-              <small>{{ t("settings.modelRegistry.protocolsDescription") }}</small>
+              <small v-if="modelErrors.protocols" id="model-protocol-error" class="model-field-error">{{ modelErrors.protocols }}</small>
+              <small v-else>{{ t("settings.modelRegistry.protocolsDescription") }}</small>
             </div>
-            <label><span>{{ t("settings.fields.apiKey") }}</span><ControlPlaneInput v-model="settingsModel.key" type="password" :placeholder="editingModelId || canInheritCopyCredential ? t('settings.modelRegistry.keepKey') : t('settings.fields.apiKey')" /><small v-if="editingModelId">{{ t("settings.modelRegistry.keepCredential") }}</small><small v-else-if="copyingModelId">{{ canInheritCopyCredential ? t("settings.modelRegistry.copyCredential") : t("settings.modelRegistry.nodeCopyCredential") }}</small></label>
+            <label>
+              <span :class="{ 'model-required': keyRequired }">{{ t("settings.fields.apiKey") }}</span>
+              <ControlPlaneInput v-model="settingsModel.key" type="password" :required="keyRequired" :aria-invalid="!!modelErrors.key" :aria-describedby="modelErrors.key ? 'model-key-error' : undefined" :placeholder="keyRequired ? t('settings.fields.apiKey') : t('settings.modelRegistry.keepKey')" />
+              <small v-if="modelErrors.key" id="model-key-error" class="model-field-error">{{ modelErrors.key }}</small>
+              <small v-else-if="editingModelId">{{ t("settings.modelRegistry.keepCredential") }}</small>
+              <small v-else-if="copyingModelId">{{ canInheritCopyCredential ? t("settings.modelRegistry.copyCredential") : t("settings.modelRegistry.nodeCopyCredential") }}</small>
+            </label>
           </section>
 
           <section class="model-form-section">
             <header><h3>{{ t("settings.modelRegistry.model") }}</h3><p>{{ t("settings.modelRegistry.manualModelHint") }}</p></header>
             <div class="model-name-list">
               <div class="model-name-list-head"><span>{{ t("settings.modelRegistry.modelNames") }}</span><div><Popover v-model:open="modelPickerOpen" @update:open="handleModelPickerOpen"><PopoverTrigger as-child><Button type="button" variant="ghost" size="sm" :disabled="!canDiscoverModels" :aria-label="t('settings.modelRegistry.chooseDiscovered')"><RefreshCw :size="13" :class="{ spin: discoveringModels }" />{{ discoveringModels ? t("settings.modelRegistry.discovering") : t("settings.modelRegistry.chooseDiscovered") }}</Button></PopoverTrigger><PopoverContent class="model-picker-popover w-[min(360px,var(--reka-popover-content-available-width))] overflow-hidden p-1" align="end" :collision-padding="12" :side-offset="6"><Command class="model-picker-command" @update:model-value="selectDiscoveredModel"><CommandInput class="model-picker-search-input h-8 py-0 text-[13px]" :placeholder="t('settings.modelRegistry.searchModels')" /><ScrollArea class="model-picker-scroll" :horizontal="false"><CommandList class="model-picker-list" :scrollable="false"><CommandEmpty>{{ discoveringModels ? t("settings.modelRegistry.discovering") : t("settings.modelRegistry.noModelMatches") }}</CommandEmpty><CommandGroup><CommandItem v-for="option in discoveredModels" :key="option.id" :value="option.id" :clear-search-on-select="false"><span>{{ option.id }}</span><small v-if="option.ownedBy">{{ option.ownedBy }}</small><Check :size="14" :class="{ 'model-option-unselected': !settingsModel.modelNames.some((entry) => modelUpstreamName(entry) === option.id) }" /></CommandItem></CommandGroup></CommandList></ScrollArea></Command></PopoverContent></Popover><Button type="button" size="sm" variant="ghost" @click="addModelName">{{ t("settings.modelRegistry.addModelName") }}</Button></div></div>
+              <small v-if="modelErrors.modelList" class="model-field-error" aria-invalid="true" tabindex="-1">{{ modelErrors.modelList }}</small>
               <ModelEntryList
                 :entries="settingsModel.modelNames"
+                :errors="modelErrors.modelNames"
                 :external-label="t('settings.modelRegistry.externalName')"
                 :upstream-label="t('settings.modelRegistry.upstreamName')"
                 :external-placeholder="t('settings.modelRegistry.modelNamePlaceholder')"
@@ -325,8 +346,11 @@
                   <Button type="button" size="sm" variant="ghost" :disabled="!mappingsEditable || settingsModel.mappings.length >= requestMappingLimit" @click="addMapping">{{ t("settings.modelRegistry.addMapping") }}</Button>
                 </div>
               </div>
+              <small v-if="modelErrors.mappingList" class="model-field-error" aria-invalid="true" tabindex="-1">{{ modelErrors.mappingList }}</small>
               <ModelEntryList
                 :entries="settingsModel.mappings"
+                :errors="modelErrors.mappings"
+                upstream-required
                 :external-label="t('settings.modelRegistry.mappingRequestName')"
                 :upstream-label="t('settings.modelRegistry.mappingUpstreamName')"
                 :external-placeholder="t('settings.modelRegistry.mappingRequestNamePlaceholder')"
@@ -341,7 +365,7 @@
                 @move="moveMapping"
                 @reorder="reorderMapping"
               />
-              <small v-if="!mappingsEditable" class="model-form-note">{{ t("settings.modelRegistry.mappingsUnsupported") }}</small>
+              <small v-if="!mappingsEditable && !modelErrors.mappingList" class="model-form-note">{{ t("settings.modelRegistry.mappingsUnsupported") }}</small>
               <small class="model-form-note">{{ t("settings.modelRegistry.mappingsRelayHint") }}</small>
             </div>
           </section>
@@ -350,7 +374,7 @@
       <DialogFooter class="model-editor-footer">
         <Button variant="outline" @click="requestCloseEditor">{{ t("common.actions.cancel") }}</Button>
         <Button variant="outline" :disabled="!canTestModel || testingModel" @click="checkModel"><Activity :size="14" /><span>{{ testingModel ? t("settings.modelRegistry.testing") : t("settings.modelRegistry.test") }}</span></Button>
-        <Button :disabled="!canSaveModel || savingModelId === formModelBusyId" @click="submitModel"><span>{{ savingModelId === formModelBusyId ? t("settings.modelRegistry.saving") : copyingModelId ? t("settings.modelRegistry.createCopy") : editingModelId ? t("settings.modelRegistry.save") : t("settings.modelRegistry.create") }}</span></Button>
+        <Button type="submit" form="model-editor-form" :disabled="!!savingModelId"><span>{{ savingModelId === formModelBusyId ? t("settings.modelRegistry.saving") : copyingModelId ? t("settings.modelRegistry.createCopy") : editingModelId ? t("settings.modelRegistry.save") : t("settings.modelRegistry.create") }}</span></Button>
       </DialogFooter>
     </DialogContent>
   </Dialog>
@@ -385,7 +409,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref } from "vue";
+import { computed, nextTick, ref } from "vue";
 import { useI18n } from "vue-i18n";
 import { Activity, AlertTriangle, Boxes, Check, ChevronDown, ChevronUp, ChevronsUpDown, Combine, Copy, KeyRound, Layers, Link2, MapPin, MoreHorizontal, Plus, RefreshCw, Search, Settings, Trash2, Unlink, X } from "@lucide/vue";
 import { MODEL_REQUEST_MAPPING_PRESETS } from "@task-handoff/protocol/control-plane";
@@ -428,16 +452,24 @@ const appFilter = ref<FilterValue>("all");
 const locationFilter = ref<FilterValue>("all");
 const statusFilter = ref<"all" | "enabled" | "disabled">("all");
 const editorOpen = ref(false);
+const editorForm = ref<HTMLFormElement>();
 const closeConfirmationOpen = ref(false);
 const modelPickerOpen = ref(false);
 const pendingDelete = ref<{ model: ModelConfig; location: ModelLocation | "all" }>();
 const pendingMerge = ref<{ model: ModelConfig; target: ModelConfig }>();
 const refreshModels = () => invalidateControlPlaneDomains(queryClient, ["models"]);
 const translateError = (error: unknown) => translateApiError(error, t, error instanceof Error ? error.message : String(error));
-const { addMapping, addModelName, applyMappingPreset, canDeleteModelEverywhere, canDiscoverModels, canInheritCopyCredential, canMoveModel, canSaveModel, canTestModel, checkModel, copyingModelId, copyModelDraft, deletingModelId, discoveredModels, discoveringModels, editModel, editingModelId, formModelBusyId, imageInputEditable, mappingsEditable, mergeCandidates, mergeModelInto, mergingModelId, modelDraftDirty, moveMapping, moveModel, moveModelName, reorderMapping, reorderModelName, removeMapping, removeModel, removeModelEverywhere, removeModelName, requestMappingInactive, resetModelForm, saveModel, savingModelId, selectedNodeSupportsModelEndpointProbe, setProtocols, settingsModel, staleLocations, syncModelLocations, syncingModelId, testingModel, fetchModelOptions } = useModelSettings({ errorText: translateError, models: () => models.data.value || [], nodes: () => nodes.data.value || [], onModelDeleted() {}, refreshModels, translate: t });
+const {
+  addMapping, addModelName, applyMappingPreset, canDeleteModelEverywhere, canDiscoverModels, canInheritCopyCredential,
+  canMoveModel, canTestModel, checkModel, copyingModelId, copyModelDraft, deletingModelId, discoveredModels, discoveringModels,
+  editModel, editingModelId, formModelBusyId, imageInputEditable, keyRequired, mappingsEditable, mergeCandidates, mergeModelInto,
+  mergingModelId, modelDraftDirty, modelErrors, moveMapping, moveModel, moveModelName, reorderMapping, reorderModelName,
+  removeMapping, removeModel, removeModelEverywhere, removeModelName, requestMappingInactive, requestMappingLimit, resetModelForm,
+  saveModel, savingModelId, selectedNodeSupportsModelEndpointProbe, setProtocols, settingsModel, staleLocations, syncModelLocations,
+  syncingModelId, testingModel, fetchModelOptions,
+} = useModelSettings({ errorText: translateError, models: () => models.data.value || [], nodes: () => nodes.data.value || [], onModelDeleted() {}, refreshModels, translate: t });
 const modelProtocols = ["openai-responses", "openai-chat-completions", "anthropic-messages", "google-generative-ai"] as const;
 const mappingPresets = MODEL_REQUEST_MAPPING_PRESETS;
-const requestMappingLimit = 64;
 const mappingTargetPlaceholder = computed(() => {
   const primary = settingsModel.modelNames[0];
   return (primary ? modelUpstreamName(primary) : "") || t("settings.modelRegistry.mappingUpstreamNamePlaceholder");
@@ -530,7 +562,15 @@ function requestCloseEditor() { if (modelDraftDirty.value) closeConfirmationOpen
 function handleEditorOpenChange(open: boolean) { if (open) editorOpen.value = true; else requestCloseEditor(); }
 function closeEditor() { editorOpen.value = false; closeConfirmationOpen.value = false; modelPickerOpen.value = false; resetModelForm(); }
 function discardAndClose() { closeEditor(); }
-async function submitModel() { if (await saveModel()) closeEditor(); }
+async function submitModel() {
+  if (await saveModel()) return closeEditor();
+  await nextTick();
+  const invalid = editorForm.value?.querySelector<HTMLElement>('[aria-invalid="true"]');
+  if (!invalid) return;
+  const control = invalid.querySelector<HTMLElement>("button") ?? invalid;
+  control.focus({ preventScroll: true });
+  invalid.scrollIntoView({ block: "center" });
+}
 function handleModelPickerOpen(open: boolean) { if (open && !discoveredModels.value.length && !discoveringModels.value) void fetchModelOptions(); }
 function selectDiscoveredModel(value: unknown) {
   if (typeof value !== "string") return;
@@ -686,6 +726,10 @@ async function confirmMerge() {
 .model-protocol-copy small { color: var(--text-muted); font-family: var(--font-mono); font-size: 12px; font-weight: 400; line-height: 1.25; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .model-protocol-check { position: absolute; right: 0; top: 0; }
 .model-protocol-field > small { color: var(--text-muted); font-size: 12px; line-height: 1.45; margin-top: 1px; }
+.model-required::after { color: var(--status-danger); content: " *"; }
+.model-form-section small.model-field-error { color: var(--status-danger); font-size: 12px; line-height: 1.45; }
+.model-editor-form :deep(input[aria-invalid="true"]),
+.model-editor-form [aria-invalid="true"] :deep(button) { border-color: var(--status-danger); }
 .model-enabled-toggle { align-items: flex-start; display: flex !important; gap: 9px !important; }
 .model-enabled-toggle > span { display: grid; gap: 2px; }
 .model-enabled-toggle strong { color: var(--text-strong); font-size: 12px; font-weight: 500; }

@@ -1,4 +1,4 @@
-import { fireEvent, render } from '@testing-library/react-native';
+import { act, fireEvent, render, within } from '@testing-library/react-native';
 import { router } from 'expo-router';
 import { Alert, StyleSheet } from 'react-native';
 import { DirectoryNotificationCapability } from '@task-handoff/protocol/control-plane-directory';
@@ -6,7 +6,7 @@ import { nativePush, removeSubscriptions, subscribeDevice, subscriptions, type S
 
 import { InstanceDrawerContent } from '../src/instance-scope/InstanceDrawerContent';
 import { mobileDarkColors, mobileLightColors } from '../src/components/theme';
-import { useMobileControlPlaneRuntime } from '../src/control-plane/use-mobile-control-plane-runtime';
+import { useMobileControlPlaneRuntime, type MobileControlPlaneDomain } from '../src/control-plane/use-mobile-control-plane-runtime';
 import { useCloudAccountState } from '../src/control-plane/use-cloud-account-state';
 import { useActiveDirectories } from '../src/directories/use-directories';
 import { useInstanceScope } from '../src/instance-scope/use-instance-scope';
@@ -50,6 +50,22 @@ const mockDirectories = jest.mocked(useActiveDirectories);
 const mockInstanceScope = jest.mocked(useInstanceScope);
 const mockStoryNodeFilter = jest.mocked(useStoryNodeFilter);
 const closeDrawer = jest.fn();
+const notifications = jest.fn();
+const readNotification = jest.fn();
+const readAllNotifications = jest.fn();
+let domain: MobileControlPlaneDomain;
+const coordinator = { register(next: MobileControlPlaneDomain) {
+  domain = next;
+  void next.start(new AbortController().signal);
+  return jest.fn();
+} };
+const source = { instanceId: 'instance-a', nodeId: 'node-a' };
+function page(revision: number, entries: number[], hasMore = false) {
+  return { unavailable: [], shards: [{ ...source, revision, readRevision: 0, hasMore, items: entries.map(value => ({
+    id: `notice-${value}`, revision: value, sessionId: `session-${value}`, title: `Title ${value}`, message: `Message ${value}`,
+    createdAt: new Date(value * 1000).toISOString(), level: 'info', read: false,
+  })) }] };
+}
 const drawerProps = { navigation: { closeDrawer } } as unknown as Parameters<typeof InstanceDrawerContent>[0];
 
 beforeEach(() => {
@@ -60,7 +76,9 @@ beforeEach(() => {
   mockStaging = true;
   nativePush!.configured = true;
   jest.mocked(subscriptions).mockResolvedValue([]);
-  mockRuntime.mockReturnValue({ triggerCapability: false, notificationCapability: true, api: {},
+  notifications.mockResolvedValue({ unavailable: [], shards: [] });
+  mockRuntime.mockReturnValue({ triggerCapability: false, notificationCapability: true, coordinator,
+    api: { aiSessions: { notifications, readNotification, readAllNotifications, detail: jest.fn() } },
     profile: { identity: { controlPlaneId: 'cp_a' }, access: { kind: 'direct', origin: 'https://control.example' } },
   } as unknown as ReturnType<typeof useMobileControlPlaneRuntime>);
   mockCloudAccount.mockReturnValue({ phase: 'signed-out' } as ReturnType<typeof useCloudAccountState>);
@@ -76,17 +94,22 @@ beforeEach(() => {
   mockStoryNodeFilter.mockReturnValue({ filter: { kind: 'all' }, setFilter: jest.fn() });
 });
 
-test.each(['/stories', '/inbox'])('single Control Plane bell on %s opens settings without selecting or subscribing', async (pathname) => {
+test.each(['/stories', '/inbox'])('the bell on %s opens history first and links to settings without subscribing', async (pathname) => {
   mockPathname = pathname;
   const screen = await render(<InstanceDrawerContent {...drawerProps} />);
   expect(screen.queryByLabelText('Agent notifications · Node B')).toBeNull();
-  await fireEvent.press(screen.getByLabelText('Agent notifications'));
+  await fireEvent.press(screen.getByLabelText('Notification center'));
+  expect(screen.getByText('No notifications yet')).toBeTruthy();
+  expect(screen.queryByText('Notify this device')).toBeNull();
+  await fireEvent.press(screen.getByLabelText('Notification settings'));
   expect(screen.getByText('Notify this device')).toBeTruthy();
-  expect(screen.getByText('Agent notifications')).toBeTruthy();
+  expect(screen.getByText('Notification settings')).toBeTruthy();
   expect(screen.getByRole('header', { name: 'https://control.example' })).toBeTruthy();
   expect(screen.getByLabelText('Sound')).toBeDisabled();
   expect(mockStoryNodeFilter.mock.results[0].value.setFilter).not.toHaveBeenCalled();
   expect(subscribeDevice).not.toHaveBeenCalled();
+  await fireEvent.press(screen.getByRole('button', { name: 'Back' }));
+  expect(screen.getByText('No notifications yet')).toBeTruthy();
   await fireEvent.press(screen.getByRole('button', { name: 'Done' }));
   expect(screen.queryByText('Notify this device')).toBeNull();
   if (pathname === '/inbox') expect(screen.getByText('Instance A')).toBeTruthy();
@@ -96,7 +119,8 @@ test.each(['/stories', '/inbox'])('single Control Plane bell on %s opens setting
 test('the bell preserves sound when changing previews and uses the current profile for removal', async () => {
   jest.mocked(subscriptions).mockResolvedValue([{ preview: false, sound: false } as Subscription]);
   const screen = await render(<InstanceDrawerContent {...drawerProps} />);
-  await fireEvent.press(screen.getByLabelText('Agent notifications'));
+  await fireEvent.press(screen.getByLabelText('Notification center'));
+  await fireEvent.press(screen.getByLabelText('Notification settings'));
   const { api, profile } = mockRuntime.mock.results[0].value;
   await fireEvent(screen.getByLabelText('Show message previews'), 'valueChange', true);
   expect(subscribeDevice).toHaveBeenCalledWith(api, profile, { preview: true, sound: false });
@@ -110,7 +134,8 @@ test('the bell omits local testing outside staging even with an active subscript
   mockStaging = false;
   jest.mocked(subscriptions).mockResolvedValue([{ preview: true, sound: true } as Subscription]);
   const screen = await render(<InstanceDrawerContent {...drawerProps} />);
-  await fireEvent.press(screen.getByLabelText('Agent notifications'));
+  await fireEvent.press(screen.getByLabelText('Notification center'));
+  await fireEvent.press(screen.getByLabelText('Notification settings'));
   expect(screen.getByLabelText('Show message previews')).toBeEnabled();
   expect(screen.queryByLabelText('Test on this device')).toBeNull();
 });
@@ -119,7 +144,8 @@ test('permission denial offers system settings without changing the subscription
   const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
   jest.mocked(subscribeDevice).mockRejectedValueOnce({ code: 'PUSH_DENIED' });
   const screen = await render(<InstanceDrawerContent {...drawerProps} />);
-  await fireEvent.press(screen.getByLabelText('Agent notifications'));
+  await fireEvent.press(screen.getByLabelText('Notification center'));
+  await fireEvent.press(screen.getByLabelText('Notification settings'));
   await fireEvent(screen.getByLabelText('Notify this device'), 'valueChange', true);
   expect(alert).toHaveBeenCalledWith('Agent notifications', 'Notifications are off in system settings.',
     expect.arrayContaining([expect.objectContaining({ text: 'Settings' })]));
@@ -127,10 +153,93 @@ test('permission denial offers system settings without changing the subscription
   alert.mockRestore();
 });
 
-test('builds without native push omit node bells', async () => {
-  nativePush!.configured = false;
+test('notification history truncates titles to one line and previews to three lines at the tail', async () => {
+  const history = page(1, [1]);
+  const item = history.shards[0].items[0];
+  item.title = 'First line\nSecond line';
+  item.message = 'One\nTwo\nThree\nFour';
+  notifications.mockResolvedValueOnce(history);
   const screen = await render(<InstanceDrawerContent {...drawerProps} />);
-  expect(screen.queryByLabelText('Agent notifications')).toBeNull();
+  await fireEvent.press(screen.getByLabelText('Notification center'));
+  expect(screen.getByText(item.title).props).toMatchObject({ numberOfLines: 1, ellipsizeMode: 'tail' });
+  expect(screen.getByText(item.message).props).toMatchObject({ numberOfLines: 3, ellipsizeMode: 'tail' });
+});
+
+test('history works without native push and opens an older notification in the right session', async () => {
+  nativePush!.configured = false;
+  notifications.mockResolvedValueOnce(page(2, [2], true)).mockResolvedValueOnce(page(2, [1]));
+  readNotification.mockResolvedValueOnce({ notificationId: 'notice-1', readRevision: 1 });
+  const screen = await render(<InstanceDrawerContent {...drawerProps} />);
+  expect(notifications).not.toHaveBeenCalled();
+  await fireEvent.press(screen.getByLabelText('Notification center'));
+  expect(screen.queryByLabelText('Notification settings')).toBeNull();
+  expect(screen.getByText('2 unread')).toBeTruthy();
+  expect(screen.getByText('Message 2')).toBeTruthy();
+  await fireEvent.press(screen.getByText('Load earlier notifications'));
+  expect(notifications).toHaveBeenLastCalledWith(expect.objectContaining({ instanceId: 'instance-a', before: 2 }), expect.anything());
+  await fireEvent.press(screen.getByText('Title 1'));
+  expect(readNotification).toHaveBeenCalledWith({ notificationId: 'notice-1', revision: 1, instanceId: 'instance-a' }, expect.anything());
+  expect(closeDrawer).toHaveBeenCalled();
+  expect(router.push).toHaveBeenCalledWith({ pathname: '/sessions/[instanceId]/[sessionId]', params: { instanceId: 'instance-a', sessionId: 'session-1' } });
+  await screen.unmount();
+});
+
+test('history recovers after failure, merges a live delta and marks all through the latest revision', async () => {
+  notifications.mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce(page(1, [1])).mockResolvedValueOnce(page(2, [2]));
+  const screen = await render(<InstanceDrawerContent {...drawerProps} />);
+  await fireEvent.press(screen.getByLabelText('Notification center'));
+  await fireEvent.press(screen.getByText('Retry'));
+  await act(async () => domain.onEvent({ type: 'ai-session.notification.changed', scope: source,
+    payload: { revision: 2, notificationId: 'notice-2' } }));
+  expect(notifications).toHaveBeenLastCalledWith(expect.objectContaining({ instanceId: 'instance-a', after: 1 }), expect.anything());
+  expect(screen.getByText('Title 1')).toBeTruthy();
+  expect(screen.getByText('Title 2')).toBeTruthy();
+  readAllNotifications.mockResolvedValueOnce({ notificationId: 'notice-2', readRevision: 2, throughRevision: 2 });
+  await fireEvent.press(screen.getByText('Mark all as read'));
+  expect(readAllNotifications).toHaveBeenCalledWith({ notificationId: 'notice-2', revision: 2, instanceId: 'instance-a' }, expect.anything());
+  expect(screen.queryByText('2 unread')).toBeNull();
+  expect(screen.getByText('Title 1')).toBeTruthy();
+  await screen.unmount();
+});
+
+test('read events update the list and reconnect replaces the offline snapshot', async () => {
+  notifications.mockResolvedValueOnce(page(1, [1])).mockResolvedValueOnce(page(2, [2]));
+  const screen = await render(<InstanceDrawerContent {...drawerProps} />);
+  await fireEvent.press(screen.getByLabelText('Notification center'));
+  expect(screen.getByText('1 unread')).toBeTruthy();
+  await act(async () => domain.onEvent({ type: 'ai-session.notification.read', scope: source,
+    payload: { notificationId: 'notice-1', readRevision: 1 } }));
+  expect(screen.queryByText('1 unread')).toBeNull();
+  expect(screen.getByText('Title 1')).toBeTruthy();
+  await act(async () => domain.offline?.());
+  expect(screen.queryByText('Title 1')).toBeNull();
+  expect(within(screen.getByTestId('notification-history')).getByText('Offline')).toBeTruthy();
+  await act(async () => { await domain.start(new AbortController().signal); });
+  expect(screen.getByText('Title 2')).toBeTruthy();
+  expect(notifications).toHaveBeenCalledTimes(2);
+});
+
+test('switching Control Planes aborts the previous history request and closes its sheet', async () => {
+  let complete!: (value: ReturnType<typeof page>) => void;
+  notifications.mockReturnValueOnce(new Promise(resolve => { complete = resolve; }));
+  const screen = await render(<InstanceDrawerContent {...drawerProps} />);
+  await fireEvent.press(screen.getByLabelText('Notification center'));
+  const signal = notifications.mock.calls[0][1] as AbortSignal;
+  const runtime = mockRuntime();
+  mockRuntime.mockReturnValue({ ...runtime, coordinator: { ...coordinator } as unknown as typeof runtime.coordinator });
+  await screen.rerender(<InstanceDrawerContent {...drawerProps} />);
+  expect(signal.aborted).toBe(true);
+  await act(async () => complete(page(1, [1])));
+  expect(screen.queryByText('Title 1')).toBeNull();
+  expect(screen.queryByRole('header', { name: 'Notification center' })).toBeNull();
+});
+
+test('older Control Planes without the notification capability do not request history', async () => {
+  const runtime = mockRuntime();
+  mockRuntime.mockReturnValue({ ...runtime, notificationCapability: false });
+  const screen = await render(<InstanceDrawerContent {...drawerProps} />);
+  expect(screen.queryByLabelText('Notification center')).toBeNull();
+  expect(notifications).not.toHaveBeenCalled();
   await screen.unmount();
 });
 

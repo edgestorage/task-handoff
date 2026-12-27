@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 
 import { createControlPlaneI18nForTest } from "../src/i18n/testing.ts";
+import { connectionStatusKeys } from "../src/i18n/status.ts";
 import { createNodeConnectionActions, isNodeConnectionEnabled } from "../src/apps/control-plane/nodeConnectionActions.ts";
 
 const instanceList = readFileSync(new URL("../src/apps/control-plane/instance-list/InstanceList.vue", import.meta.url), "utf8");
@@ -65,8 +66,9 @@ test("node detail exposes the same connection actions and authoritative disabled
   assert.match(settingsModal, /setNodeConnection,/);
   assert.match(settingsModal, /connectionAction: nodeConnectionAction\(selectedNode\.value\?\.id \|\| ""\)/);
   assert.match(settingsModal, /if \(node\?\.connectionEnabled === false\) return "disconnected"/);
-  assert.match(settingsModal, /nodeStatusValue\(nodeId\) === "disconnected"[\s\S]*?instances\.list\.nodeDisconnected/);
-  assert.match(settingsModal, /\.node-status-dot\.status-disconnected/);
+  assert.equal(connectionStatusKeys.disconnected, "instances.list.nodeDisconnected");
+  assert.match(settingsModal, /<ConnectionStatusIcon kind="node" :state="nodeStatusValue\(target\.id\)"/);
+  assert.match(instanceList, /<ConnectionStatusIcon kind="node" :state="group\.disconnected \? 'disconnected' : group\.node\?\.status"/);
 });
 
 test("node detail connection changes use the existing node update API", () => {

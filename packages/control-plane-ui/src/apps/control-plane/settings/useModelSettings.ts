@@ -9,6 +9,19 @@ import { translateApiError } from "../../../i18n/apiError.ts";
 
 const REQUEST_MAPPING_LIMIT = 64;
 
+export type ModelEntryErrors = Record<number, { name?: string; upstreamName?: string }>;
+type ModelFormErrors = {
+  location?: string;
+  name?: string;
+  endpoint?: string;
+  protocols?: string;
+  key?: string;
+  modelList?: string;
+  modelNames?: ModelEntryErrors;
+  mappings?: ModelEntryErrors;
+  mappingList?: string;
+};
+
 type UseModelSettingsInput = {
   errorText: (error: unknown) => string;
   models: () => ModelConfig[];
@@ -87,39 +100,46 @@ export function useModelSettings({ errorText, models, nodes, onModelDeleted, ref
     const primary = settingsModel.modelNames[0];
     return primary ? modelUpstreamName(primary) : "";
   };
-  const canDiscoverModels = computed(() => Boolean(
-    selectedNodeSupportsModelEndpointProbe.value
-    &&
-    settingsModel.endpoint.trim()
-    && (settingsModel.key.trim() || editingModelId.value || canInheritCopyCredential.value),
-  ));
+  const keyRequired = computed(() => !editingModelId.value && !canInheritCopyCredential.value);
+  const canDiscoverModels = computed(() => selectedNodeSupportsModelEndpointProbe.value
+    && Boolean(settingsModel.endpoint.trim()) && (!keyRequired.value || Boolean(settingsModel.key.trim())));
   const canTestModel = computed(() => canDiscoverModels.value && Boolean(settingsModel.model.trim()) && settingsModel.protocols.length > 0);
-  const canSaveModel = computed(() => {
-    if (!settingsModel.name.trim() || !settingsModel.endpoint.trim() || !settingsModel.modelNames[0]?.name.trim()) {
-      return false;
-    }
-    if (!settingsModel.modelNames.length || settingsModel.modelNames.some((entry) => !entry.name.trim())) return false;
-    if (!editingModelId.value && !canInheritCopyCredential.value && !settingsModel.key.trim()) {
-      return false;
-    }
+  const showModelErrors = ref(false);
+  const validationErrors = computed(() => {
+    const errors: ModelFormErrors = {};
     if (!editingModelId.value && settingsModel.locationScope !== "control-plane" && !nodes().some((node) => node.id === settingsModel.locationScope)) {
-      return false;
+      errors.location = t("settings.modelRegistry.locationUnavailable");
     }
-    if (settingsModel.mappings.length > REQUEST_MAPPING_LIMIT) return false;
-    if (settingsModel.mappings.some((entry) => !entry.name.trim() || !entry.upstreamName.trim())) return false;
+    if (!settingsModel.name.trim()) errors.name = t("settings.modelRegistry.nameRequired");
+    if (!settingsModel.endpoint.trim()) errors.endpoint = t("settings.modelRegistry.endpointRequired");
+    if (!settingsModel.protocols.length) errors.protocols = t("settings.modelRegistry.protocolRequired");
+    if (keyRequired.value && !settingsModel.key.trim()) errors.key = t("settings.modelRegistry.keyRequired");
+    if (!settingsModel.modelNames.length) errors.modelList = t("settings.modelRegistry.modelNameRequired");
+    settingsModel.modelNames.forEach((entry, index) => {
+      if (!entry.name.trim()) (errors.modelNames ??= {})[index] = { name: t("settings.modelRegistry.modelNameRequired") };
+    });
+    if (!mappingsEditable.value && settingsModel.mappings.length) {
+      errors.mappingList = t("settings.modelRegistry.mappingsUnsupported");
+    } else if (settingsModel.mappings.length > REQUEST_MAPPING_LIMIT) {
+      errors.mappingList = t("settings.modelRegistry.mappingLimit", { count: REQUEST_MAPPING_LIMIT });
+    }
     const mappingNames = new Set<string>();
-    if (settingsModel.mappings.some((entry) => {
+    settingsModel.mappings.forEach((entry, index) => {
       const name = entry.name.trim();
-      if (mappingNames.has(name)) return true;
+      const row: ModelEntryErrors[number] = {};
+      if (!name) row.name = t("settings.modelRegistry.mappingNameRequired");
+      else if (mappingNames.has(name)) row.name = t("settings.modelRegistry.mappingNameDuplicate");
+      if (!entry.upstreamName.trim()) row.upstreamName = t("settings.modelRegistry.mappingTargetRequired");
+      if (row.name || row.upstreamName) (errors.mappings ??= {})[index] = row;
       mappingNames.add(name);
-      return false;
-    })) return false;
-    if (!mappingsEditable.value && settingsModel.mappings.length) return false;
-    return settingsModel.protocols.length > 0;
+    });
+    return errors;
   });
-
+  const canSaveModel = computed(() => !Object.keys(validationErrors.value).length);
+  const modelErrors = computed<ModelFormErrors>(() => showModelErrors.value ? validationErrors.value : {});
 
   function clearModelFeedback() {
+    showModelErrors.value = false;
     modelSaveSuccess.value = "";
   }
 
@@ -327,7 +347,9 @@ export function useModelSettings({ errorText, models, nodes, onModelDeleted, ref
   }
 
   async function saveModel(): Promise<boolean> {
-    if (!canSaveModel.value || savingModelId.value) {
+    if (savingModelId.value) return false;
+    if (!canSaveModel.value) {
+      showModelErrors.value = true;
       return false;
     }
     const busyId = formModelBusyId.value;
@@ -543,6 +565,9 @@ export function useModelSettings({ errorText, models, nodes, onModelDeleted, ref
     canDeleteModelEverywhere,
     canInheritCopyCredential,
     canSaveModel,
+    keyRequired,
+    modelErrors,
+    requestMappingLimit: REQUEST_MAPPING_LIMIT,
     selectedNodeSupportsModelEndpointProbe,
     canDiscoverModels,
     canTestModel,

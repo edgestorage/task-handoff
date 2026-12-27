@@ -32,7 +32,7 @@ function setup(locations, options = {}) {
       },
       deleteModel: async (id) => { calls.push({ method: "delete-control-plane", id }); return { deleted: true }; },
     },
-    "../../../api/nodeCapabilities": { nodeSupportsModelRequestMappings: () => true },
+    "../../../api/nodeCapabilities": { nodeSupportsModelRequestMappings: () => options.mappingsEditable ?? true },
     "../useControlPlaneToasts": {
       showControlPlaneToast: (message) => notices.push(message),
       showDelayedControlPlaneLoadingToast: () => ({ dismiss() {} }),
@@ -53,6 +53,58 @@ function setup(locations, options = {}) {
   return { model, state, calls, notices, refreshes, stop: () => scope.stop() };
 }
 
+test("model validation follows the draft, including row moves and credential inheritance", async (context) => {
+  const { model, state, calls, stop } = setup([{ type: "control-plane" }]);
+  context.after(stop);
+  state.resetModelForm();
+  const draft = state.settingsModel;
+  draft.name = "  ";
+  state.setProtocols([]);
+  assert.deepEqual(state.modelErrors.value, {});
+  assert.equal(await state.saveModel(), false);
+  assert.deepEqual(Object.keys(state.modelErrors.value), ["name", "endpoint", "protocols", "key", "modelNames"]);
+  draft.name = "123213";
+  state.setProtocols(["openai-responses"]);
+  assert.deepEqual(Object.keys(state.modelErrors.value), ["endpoint", "key", "modelNames"]);
+  draft.modelNames[0].name = "first";
+  state.addModelName();
+  assert.ok(state.modelErrors.value.modelNames[1].name);
+  state.moveModelName(1, -1);
+  assert.ok(state.modelErrors.value.modelNames[0].name);
+  state.removeModelName(0);
+  assert.equal(state.modelErrors.value.modelNames, undefined);
+  state.addMapping();
+  draft.mappings[0].name = "review";
+  state.addMapping();
+  draft.mappings[1].name = " review ";
+  draft.mappings[1].upstreamName = " ";
+  assert.match(state.modelErrors.value.mappings[1].name, /mappingNameDuplicate/);
+  assert.match(state.modelErrors.value.mappings[1].upstreamName, /mappingTargetRequired/);
+  state.removeMapping(1);
+  assert.equal(state.modelErrors.value.mappings, undefined);
+  state.editModel(model);
+  assert.equal(state.keyRequired.value, false);
+  assert.equal(state.canSaveModel.value, true);
+  state.resetModelForm();
+  assert.deepEqual(state.modelErrors.value, {});
+  assert.deepEqual(calls, []);
+});
+
+test("unsupported mappings and unavailable locations explain why saving is blocked", async (context) => {
+  const { model, state, calls, stop } = setup([{ type: "node", nodeId: "node-a" }], { mappingsEditable: false });
+  context.after(stop);
+  state.editModel(model);
+  assert.equal(await state.saveModel(), false);
+  assert.match(state.modelErrors.value.mappingList, /mappingsUnsupported/);
+  state.removeMapping(0);
+  assert.equal(state.canSaveModel.value, true);
+  state.resetModelForm();
+  state.settingsModel.locationScope = "missing";
+  assert.equal(await state.saveModel(), false);
+  assert.match(state.modelErrors.value.location, /locationUnavailable/);
+  assert.deepEqual(calls, []);
+});
+
 test("node model copy requires a new key and creates from public configuration without a source credential", async (context) => {
   const { model, state, calls, stop } = setup([{ type: "node", nodeId: "node-a" }]);
   context.after(stop);
@@ -62,6 +114,7 @@ test("node model copy requires a new key and creates from public configuration w
   assert.equal(state.canSaveModel.value, false);
   assert.equal(state.canDiscoverModels.value, false);
   assert.equal(await state.saveModel(), false);
+  assert.match(state.modelErrors.value.key, /keyRequired/);
   assert.deepEqual(calls, []);
 
   state.settingsModel.key = "new-copy-key";

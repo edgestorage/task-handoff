@@ -67,6 +67,39 @@ pub struct OpenCodeTrackedSession {
 
 pub type OpenCodeTrackedSessions = Arc<dyn Fn() -> Vec<OpenCodeTrackedSession> + Send + Sync>;
 
+impl crate::AiSessionRuntime {
+    pub fn tracked_opencode_sessions(&self) -> Vec<OpenCodeTrackedSession> {
+        let sessions = self
+            .sessions
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut canonical = HashMap::<&str, &AiSession>::new();
+        for session in sessions
+            .values()
+            .filter(|session| session.agent == "opencode")
+        {
+            let Some(id) = session.provider_session_id.as_deref() else {
+                continue;
+            };
+            if canonical
+                .get(id)
+                .is_none_or(|current| crate::better_canonical_session(session, current))
+            {
+                canonical.insert(id, session);
+            }
+        }
+        canonical
+            .into_iter()
+            .filter_map(|(id, session)| {
+                Some(OpenCodeTrackedSession {
+                    provider_session_id: id.to_string(),
+                    cwd: session.cwd.clone()?,
+                })
+            })
+            .collect()
+    }
+}
+
 type ConversationAttachmentResolver =
     dyn Fn(&str, &str) -> Vec<AiSessionConversationAttachment> + Send + Sync;
 type MessageAttachmentResolver<'a> = dyn Fn(&str) -> Vec<AiSessionConversationAttachment> + 'a;
@@ -871,12 +904,14 @@ impl OpenCodeSessionProvider {
                 }
             }
         }
+        let tracked = std::cell::LazyCell::new(|| self.tracked_sessions_by_id());
         let directory = event
             .get("directory")
             .and_then(Value::as_str)
             .map(str::trim)
             .filter(|value| !value.is_empty())
             .map(ToString::to_string)
+            .or_else(|| tracked.get(&session_id).map(|session| session.cwd.clone()))
             .or_else(|| {
                 self.directories
                     .read()
@@ -885,8 +920,11 @@ impl OpenCodeSessionProvider {
                     .cloned()
             });
         if let Some(directory) = directory.as_deref() {
-            if !within_roots(directory, &self.client.connections.workspace_roots()) {
-                self.forget(&session_id);
+            if !in_session_scope(
+                directory,
+                &self.client.connections.workspace_roots(),
+                || tracked.get(&session_id),
+            ) {
                 return;
             }
             self.directories
@@ -1345,7 +1383,9 @@ impl OpenCodeSessionProvider {
             let Some(directory) = session.get("directory").and_then(Value::as_str) else {
                 continue;
             };
-            if session_archived(&session) || !within_roots(directory, &roots) {
+            if session_archived(&session)
+                || !in_session_scope(directory, &roots, || tracked.get(id))
+            {
                 continue;
             }
             if !active.insert(id.to_string())
@@ -1362,9 +1402,7 @@ impl OpenCodeSessionProvider {
 
         let mut known = HashMap::new();
         for (id, session) in &tracked {
-            if within_roots(&session.cwd, &roots) {
-                known.insert(id.clone(), session.cwd.clone());
-            }
+            known.insert(id.clone(), session.cwd.clone());
         }
         for (id, directory) in self
             .directories
@@ -1396,7 +1434,9 @@ impl OpenCodeSessionProvider {
                         .get("directory")
                         .and_then(Value::as_str)
                         .unwrap_or(&directory);
-                    if session_archived(&session) || !within_roots(directory, &roots) {
+                    if session_archived(&session)
+                        || !in_session_scope(directory, &roots, || tracked.get(&id))
+                    {
                         self.emit_provider_lifecycle(&id, "closed");
                         self.forget(&id);
                         continue;
@@ -4322,6 +4362,16 @@ fn compact_field(value: &Map<String, Value>, key: &str) -> Option<String> {
         .map(ToString::to_string)
 }
 
+fn in_session_scope<'session>(
+    directory: &str,
+    roots: &[PathBuf],
+    tracked: impl FnOnce() -> Option<&'session OpenCodeTrackedSession>,
+) -> bool {
+    let path = Path::new(directory);
+    within_roots(directory, roots)
+        || (path.is_absolute() && tracked().is_some_and(|session| path == Path::new(&session.cwd)))
+}
+
 fn within_roots(directory: &str, roots: &[PathBuf]) -> bool {
     let Ok(directory) = Path::new(directory).canonicalize() else {
         return false;
@@ -6022,6 +6072,56 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn tracked_sessions_outside_discovery_roots_receive_events_and_refresh() {
+        let root = tempfile::tempdir().expect("discovery root");
+        let other = tempfile::tempdir().expect("explicit cwd");
+        let directory = other.path().to_string_lossy().to_string();
+        let mut fixture = fixture();
+        fixture.session["directory"] = json!(directory);
+        let mut external = fixture.session.clone();
+        external["id"] = json!("external");
+        fixture.global_sessions = vec![fixture.session.clone(), external];
+        let endpoint = start_fake(fixture).await;
+        let provider = OpenCodeSessionProvider::new(Arc::new(TestConnection {
+            endpoint,
+            roots: vec![root.path().to_path_buf()],
+        }));
+        let tracked_cwd = directory.clone();
+        provider.set_tracked_sessions(Arc::new(move || {
+            vec![OpenCodeTrackedSession {
+                provider_session_id: "s1".to_string(),
+                cwd: tracked_cwd.clone(),
+            }]
+        }));
+        let mut events = provider.subscribe_events().expect("events");
+        provider.refresh().await.expect("refresh");
+        assert!(drain_events(&mut events).iter().any(|event| matches!(
+            event, ProviderEvent::ThreadDiscovered { provider_session_id, .. } if provider_session_id == "s1"
+        )));
+        for (id, cwd) in [
+            ("s1", directory.as_str()),
+            ("external", directory.as_str()),
+            ("s1", "/unrelated"),
+        ] {
+            let mut event = live_event(
+                "session.status",
+                json!({"sessionID": id, "status": {"type": "retry", "message": "Retrying"}}),
+            );
+            event["directory"] = json!(cwd);
+            provider.handle_global_event(event).await;
+        }
+        assert!(drain_events(&mut events).iter().any(|event| matches!(
+            event, ProviderEvent::TimelineItem { provider_session_id, .. } if provider_session_id == "s1"
+        )));
+        let directories = provider.directories.read().unwrap();
+        assert_eq!(directories.get("s1"), Some(&directory));
+        assert!(!directories.contains_key("external"));
+        drop(directories);
+        assert!(provider.projection_for_provider("s1").is_some());
+        provider.close();
+    }
+
+    #[tokio::test]
     async fn discovery_reconciles_a_tracked_session_absent_from_the_global_list() {
         let root = tempfile::tempdir().expect("discovery root");
         let mut fixture = fixture();
@@ -6030,7 +6130,7 @@ mod tests {
         let endpoint = start_fake(fixture).await;
         let provider = OpenCodeSessionProvider::new(Arc::new(TestConnection {
             endpoint,
-            roots: vec![root.path().to_path_buf()],
+            roots: vec![],
         }));
         let tracked_cwd = root.path().to_string_lossy().to_string();
         provider.set_tracked_sessions(Arc::new(move || {

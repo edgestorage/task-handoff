@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Pressable, StyleSheet, Text } from 'react-native';
 import { act, fireEvent, render, renderHook, waitFor } from '@testing-library/react-native';
-import type { ControlPlaneClient } from '@task-handoff/control-plane-client';
+import type { ControlPlaneAiSessions, ControlPlaneClient } from '@task-handoff/control-plane-client';
 import { normalizeAiSessionMentionCapabilities } from '@task-handoff/protocol/ai-session-provider-capabilities';
 import type { AiSessionMentionSpan } from '@task-handoff/protocol/ai-sessions';
 
@@ -14,7 +14,7 @@ const mockBlur = jest.fn().mockResolvedValue(undefined);
 jest.mock('../modules/task-handoff-composer', () => {
   const React = jest.requireActual<typeof import('react')>('react');
   const { View } = jest.requireActual<typeof import('react-native')>('react-native');
-  return { NativeComposer: React.forwardRef((props: object, ref) => {
+  return { NativeComposer: React.forwardRef(function MockNativeComposer(props: object, ref) {
     React.useImperativeHandle(ref, () => ({ blurInput: mockBlur, replaceRange: mockReplace, isCurrent: mockIsCurrent }));
     return <View {...props} />;
   }) };
@@ -232,9 +232,32 @@ test('native Terminal selection replaces only its token and keeps surrounding te
   }));
 });
 
-test('native AI Session selection preserves its canonical reference and surrounding text', async () => {
+function creationContext(client: ControlPlaneClient): ComposerMentionContext {
+  const instanceId = 'ins_0000000000001';
+  const session = { id: 'ses_0000000000001', agent: 'codex', title: 'Planner', cwd: '/workspace', status: 'waiting', updatedAt: '2026-12-27T00:00:00Z' };
+  return {
+    client, instanceId, creation: {}, cwd: '/workspace', capabilities: resourceCapabilities,
+    directory: { nodes: [], instances: [{ id: instanceId, name: 'Builder', nodeId: 'node', status: 'running', connectionStatus: 'online' }] },
+    sessions: { instances: [
+      { instanceId, aiSessions: { sessions: [session, { ...session, id: 'no-cwd', cwd: undefined }] } },
+      { instanceId: 'hidden', aiSessions: { sessions: [{ ...session, title: 'Hidden planner' }] } },
+    ] } as ControlPlaneAiSessions,
+  };
+}
+
+test('creation shows recent visible sessions before files and drops removed sessions', async () => {
   const { client, resourceMentionCatalog } = fixture();
-  const context: ComposerMentionContext = { client, instanceId: 'i', sessionId: 's', cwd: '/workspace', capabilities: resourceCapabilities };
+  const context = { ...creationContext(client), capabilities: { ...resourceCapabilities, files: true } };
+  const hook = await renderHook((value: ComposerMentionContext) => useComposerMentions(value, ''), { initialProps: context });
+  await waitFor(() => expect(hook.result.current.candidates).toEqual([aiSession, file]));
+  await hook.rerender({ ...context, directory: { nodes: [], instances: [] } });
+  expect(hook.result.current.candidates).toEqual([file]);
+  expect(resourceMentionCatalog).not.toHaveBeenCalled();
+});
+
+test.each([true, false])('native AI Session selection preserves its canonical reference and surrounding text (creation: %s)', async (creating) => {
+  const { client, resourceMentionCatalog } = fixture();
+  const context: ComposerMentionContext = creating ? creationContext(client) : { client, instanceId: 'i', sessionId: 's', cwd: '/workspace', capabilities: resourceCapabilities };
   function Editor() {
     const [draft, setDraft] = useState<{ text: string; mentions?: AiSessionMentionSpan[] }>({ text: 'prefix @pl suffix' });
     const editor = useNativeComposerInput({ enabled: true, ...draft, onChange: (text, mentions) => setDraft({ text, mentions }) });
@@ -249,7 +272,8 @@ test('native AI Session selection preserves its canonical reference and surround
   await fireEvent(screen.getByTestId('native-frame'), 'layout', { nativeEvent: { layout: { height: 67, width: 311, x: 0, y: 0 } } });
   const snapshot = { generation: 0, revision: 1, text: 'prefix @pl suffix', start: 10, end: 10, mentions: [], composing: false };
   await fireEvent(screen.getByTestId('native'), 'snapshot', { nativeEvent: snapshot });
-  await waitFor(() => expect(resourceMentionCatalog).toHaveBeenCalledWith('i', 's', 'pl', expect.anything()));
+  if (creating) expect(resourceMentionCatalog).not.toHaveBeenCalled();
+  else await waitFor(() => expect(resourceMentionCatalog).toHaveBeenCalledWith('i', 's', 'pl', expect.anything()));
   const option = await screen.findByRole('button', { name: 'Planner, Builder · codex · Waiting · /workspace' });
   await fireEvent.press(option);
 

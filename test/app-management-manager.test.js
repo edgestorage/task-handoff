@@ -21,7 +21,7 @@ const { AppRecipeExecutionError, createAppRecipeExecutor } = require("../package
 const { AppInstallEnvironmentManager, MANAGED_NODE_VERSION } = require("../packages/controlled-instance/src/web/app-install-environment.ts");
 const { createWebApp } = require("../packages/controlled-instance/src/web/server.ts");
 const { AppProcessStopTimeoutError } = require("../packages/app-runtime/src/runtime.ts");
-const { resolveManagedVersion, managedVersionMinimum, allowedManagedVersion } = require("../packages/app-runtime/src/registry-native-package.ts");
+const { resolveManagedVersion, managedVersionRange, allowedManagedVersion } = require("../packages/app-runtime/src/registry-native-package.ts");
 
 const capabilities = { platform: "linux", arch: "x64", installers: ["apt"], privilege: "root" };
 function app(id = "tool") {
@@ -36,28 +36,74 @@ function stateDirs(prefix) {
   return { stateDir: path.join(root, "state"), installBaseDir: path.join(root, "apps") };
 }
 
-test("managed versions resolve the exact platform artifact and enforce the October baseline", async () => {
-  const recipe = { type: "native-package", package: "@openai/codex", version: "0.165.0", packageVersion: "0.165.0-linux-x64", launchPath: "vendor/bin/codex", platforms: ["linux"] };
-  const minimum = managedVersionMinimum("codex", recipe);
-  assert.equal(minimum, "0.164.0");
-  assert.equal(managedVersionMinimum("remote-desktop", { type: "registry-native-package", platforms: ["win32"] }), "0.0.55");
-  assert.equal(allowedManagedVersion("0.164.0-rc.1", minimum), false);
-  assert.equal(allowedManagedVersion("0.2.1-rc.10", "0.2.1-rc.3"), true);
-  const requested = [];
+test("managed versions resolve the exact platform artifact within inclusive bounds", async () => {
   const integrity = `sha512-${Buffer.alloc(64, 1).toString("base64")}`;
+  const recipe = { type: "native-package", package: "@openai/codex", version: "0.165.0", packageVersion: "0.165.0-linux-x64", integrity, launchPath: "vendor/bin/codex", platforms: ["linux"] };
+  const range = managedVersionRange("codex", recipe);
+  assert.deepEqual(range, { min: "0.164.0", max: "0.165.0" });
+  assert.deepEqual(managedVersionRange("remote-desktop", { type: "registry-native-package", platforms: ["win32"] }), { min: "0.0.55" });
+  assert.equal(allowedManagedVersion("0.164.0-rc.1", range), false);
+  assert.equal(allowedManagedVersion("0.2.1-rc.10", { min: "0.2.1-rc.3" }), true);
+  const requested = [];
   const options = { fetch: async (url) => {
     const selector = url.split("/").pop();
     requested.push(selector);
     return Response.json({ name: recipe.package, version: selector === "latest" ? "0.180.0" : selector, dist: { integrity, tarball: "https://registry.example.test/cli.tgz" } });
   } };
-  const latest = await resolveManagedVersion(recipe, capabilities, "latest", minimum, options);
-  assert.equal(latest.version, "0.180.0");
-  assert.equal(latest.packageVersion, "0.180.0-linux-x64");
+  const latest = await resolveManagedVersion(recipe, capabilities, "latest", range, options);
+  assert.equal(latest.version, "0.165.0");
+  assert.equal(latest.packageVersion, "0.165.0-linux-x64");
   assert.equal(latest.integrity, integrity);
-  const pinned = await resolveManagedVersion(recipe, capabilities, minimum, minimum, options);
+  const pinned = await resolveManagedVersion(recipe, capabilities, range.min, range, options);
   assert.equal(pinned.packageVersion, "0.164.0-linux-x64");
-  assert.deepEqual(requested, ["latest", "0.180.0-linux-x64", "0.164.0-linux-x64"]);
-  await assert.rejects(resolveManagedVersion(recipe, capabilities, "0.163.0", minimum, options), /0\.164\.0/);
+  assert.deepEqual(requested, ["latest", "0.165.0-linux-x64", "0.164.0-linux-x64"]);
+  const unbounded = await resolveManagedVersion(recipe, capabilities, "latest", { min: range.min }, options);
+  assert.equal(unbounded.packageVersion, "0.180.0-linux-x64");
+  for (const version of ["0.163.0", "0.180.0"]) {
+    await assert.rejects(resolveManagedVersion(recipe, capabilities, version, range, options), /0\.164\.0 and <= 0\.165\.0/);
+  }
+  await assert.rejects(resolveManagedVersion({ ...recipe, integrity: "different" }, capabilities, "latest", range, options), /integrity differs/);
+});
+
+test("Codex rejects out-of-range targets before creating a job", (context) => {
+  const dirs = stateDirs("managed-codex-range-");
+  context.after(() => fs.rmSync(path.dirname(dirs.stateDir), { recursive: true, force: true }));
+  const manager = new AppManagementManager({
+    ...dirs, capabilities: () => capabilities, detection: () => ({ state: "not-installed", executablePaths: [] }),
+  });
+  for (const version of ["0.163.0", "0.180.0"]) {
+    assert.throws(() => manager.request("codex", "install", "invalid", version), { code: "app_version_invalid" });
+  }
+  assert.equal(manager.snapshot().recentJobs.length, 0);
+});
+
+test("checking a legacy Codex above the cap reports the supported target without modifying it", async (context) => {
+  const dirs = stateDirs("managed-codex-legacy-");
+  context.after(() => fs.rmSync(path.dirname(dirs.stateDir), { recursive: true, force: true }));
+  const root = path.join(dirs.installBaseDir, "native", "codex");
+  const manifest = path.join(root, "managed-app.json");
+  const launchPath = "vendor/x86_64-unknown-linux-musl/bin/codex";
+  fs.mkdirSync(root, { recursive: true });
+  fs.writeFileSync(manifest, JSON.stringify({
+    schemaVersion: 1, appId: "codex", version: "0.180.0", package: "@openai/codex", packageVersion: "0.180.0-linux-x64",
+    integrity: `sha512-${Buffer.alloc(64).toString("base64")}`, installRoot: root, launchPath, files: [launchPath],
+  }));
+  const manager = new AppManagementManager({
+    ...dirs, capabilities: () => capabilities, managementSource: () => "recipe",
+    detection: () => ({ state: "installed", executablePaths: [path.join(root, launchPath)] }),
+    resolveVersion: (recipe, platform, target, range) => resolveManagedVersion(recipe, platform, target, range, {
+      fetch: async (url) => Response.json({
+        name: recipe.package, version: url.endsWith("/latest") ? "0.180.0" : recipe.packageVersion,
+        dist: { integrity: recipe.integrity, tarball: "https://registry.example.test/cli.tgz" },
+      }),
+    }),
+  });
+  await manager.refreshSnapshot();
+  const check = await manager.checkForUpdate("codex");
+  assert.equal(check.status, "update-available");
+  assert.equal(check.installedVersion, "0.180.0");
+  assert.equal(check.latestVersion, "0.165.0");
+  assert.equal(JSON.parse(fs.readFileSync(manifest, "utf8")).version, "0.180.0");
 });
 
 test("pinning survives restart and failed switches, and only latest publishes update reminders", async (context) => {

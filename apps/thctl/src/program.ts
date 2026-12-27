@@ -2,13 +2,14 @@ import { Command, CommanderError } from "commander";
 import { CliProfileStore, resolveCliConfigDir } from "./config.ts";
 import type { CliEventSocketFactory, CliWebSocketFactory } from "./event-socket.ts";
 import { CLI_GROUPS, type CliLeaf } from "./contracts.ts";
+import { commandPolicy } from "./contracts/definition.ts";
 import { CLI_EXIT_CODES, ThctlError, notImplementedError, toThctlError, usageError } from "./errors.ts";
 import { THCTL_VERSION } from "./client-info.ts";
 import { openInBrowser } from "./login.ts";
 import { CLI_GLOBAL_OPTIONS } from "./global-options.ts";
 import { CliOutput, defaultStreams, type CliStreams } from "./output.ts";
 import type { CliResult } from "./runtime.ts";
-import { promptConfirm, type CliContext, type CliTerminal } from "./runtime.ts";
+import { missingConfirmation, promptConfirm, usesBroker, type CliContext, type CliTerminal } from "./runtime.ts";
 import { instanceConnectionProvider } from "./instance-connection.ts";
 import {
   UPDATE_CHECK_CHILD_ARG,
@@ -96,11 +97,17 @@ async function executeLeaf(leaf: CliLeaf, context: CliContext, command: Command)
   context.profile = typeof options.profile === "string" ? options.profile : context.profile;
   context.yes = options.yes === true;
   context.dryRun = options["dry-run"] === true;
-  const invocationContext = context;
   if (!leaf.handler) throw notImplementedError(leaf.id, leaf.stage);
+  const policy = commandPolicy(leaf);
+  if (context.dryRun && !policy.dryRunSupported) {
+    throw usageError("CLI_DRY_RUN_UNSUPPORTED", `\`${leaf.id}\` does not support --dry-run. Nothing was executed.`, { command: leaf.id, ...policy });
+  }
+  if (!context.dryRun && !context.yes && (policy.confirmation === "explicit" || (policy.confirmation === "managed" && usesBroker(context)))) {
+    throw missingConfirmation(leaf.id, policy.dryRunSupported);
+  }
   let result: CliResult | void;
   try {
-    result = await leaf.handler(invocationContext, { args, options, rawArgs: command.args });
+    result = await leaf.handler(context, { args, options, rawArgs: command.args });
   } catch (error) {
     // 未注册路由归一为能力缺失，并补上命令上下文，方便脚本按域降级。
     if (error instanceof ThctlError && error.code === "CLI_ROUTE_MISSING") {
@@ -114,8 +121,8 @@ async function executeLeaf(leaf: CliLeaf, context: CliContext, command: Command)
     throw error;
   }
   if (!result) return;
-  if (result.data !== undefined) invocationContext.output.data(result.data, result.columns);
-  if (result.message) invocationContext.output.message(result.message);
+  if (result.data !== undefined) context.output.data(result.data, result.columns);
+  if (result.message) context.output.message(result.message);
   if (result.exitCode !== undefined) context.terminalExitCode = result.exitCode;
 }
 
@@ -145,6 +152,8 @@ export function buildProgram(context: CliContext) {
         .command(leafCommandName(leaf))
         .description(leafDescription(leaf));
       addGlobalOptions(command);
+      const policy = commandPolicy(leaf);
+      command.addHelpText("after", `\nEffect: ${policy.effect}; confirmation: ${policy.confirmation}; dry-run: ${policy.dryRunSupported ? "supported" : "unsupported"}; approval protocol: ${policy.approvalProtocolRequired ? "required" : "not preflighted"}.`);
       for (const option of leaf.options ?? []) {
         if (option.repeatable) command.option(option.flags, option.description, collectRepeatable, []);
         else command.option(option.flags, option.description);

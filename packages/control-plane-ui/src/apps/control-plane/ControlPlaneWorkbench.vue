@@ -110,7 +110,7 @@
                     :aria-current="nodeFilter.kind === 'all' ? 'true' : undefined"
                     @select="selectAllNodes"
                   >
-                    <span class="status-dot" />
+                    <ConnectionStatusIcon kind="node" />
                     <span class="control-plane-node-filter-menu-copy">
                       <strong>{{ t("instances.board.allNodes") }}</strong>
                     </span>
@@ -128,7 +128,7 @@
                       :aria-current="nodeIsSelected(nodeFilter, node.id) ? 'true' : undefined"
                       @click="selectNodeFilter(node.id, $event)"
                     >
-                      <span class="status-dot" :data-state="visibleNodeLoadState(node.id) === 'paused' ? 'paused' : node.status" />
+                      <ConnectionStatusIcon kind="node" :state="visibleNodeLoadState(node.id) === 'paused' ? 'paused' : node.status" />
                       <span class="control-plane-node-filter-menu-copy">
                         <strong>{{ node.name }}</strong>
                       </span>
@@ -215,7 +215,7 @@
                     :aria-current="instance.id === selectedInstanceId ? 'true' : undefined"
                     @select="selectInstance(instance.id)"
                   >
-                    <span class="status-dot" :data-state="instance.connectionStatus" />
+                    <ConnectionStatusIcon kind="instance" :runtime-type="instance.runtime?.type" :state="instance.connectionStatus" />
                     <span class="control-plane-instance-menu-copy">
                       <strong>{{ switcherInstanceName(instance) }}</strong>
                       <small v-if="!switcherGroupedByNode">{{ switcherNodeName(instance) }}</small>
@@ -471,7 +471,7 @@
                     :aria-current="nodeFilter.kind === 'all' ? 'true' : undefined"
                     @select="selectAllNodes"
                   >
-                    <span class="status-dot" />
+                    <ConnectionStatusIcon kind="node" />
                     <span class="control-plane-node-filter-menu-copy">
                       <strong>{{ t("instances.board.allNodes") }}</strong>
                     </span>
@@ -489,7 +489,7 @@
                       :aria-current="nodeIsSelected(nodeFilter, node.id) ? 'true' : undefined"
                       @click="selectNodeFilter(node.id, $event)"
                     >
-                      <span class="status-dot" :data-state="visibleNodeLoadState(node.id) === 'paused' ? 'paused' : node.status" />
+                      <ConnectionStatusIcon kind="node" :state="visibleNodeLoadState(node.id) === 'paused' ? 'paused' : node.status" />
                       <span class="control-plane-node-filter-menu-copy">
                         <strong>{{ node.name }}</strong>
                       </span>
@@ -575,7 +575,7 @@
                     :aria-current="instance.id === selectedInstanceId ? 'true' : undefined"
                     @select="selectInstance(instance.id)"
                   >
-                    <span class="status-dot" :data-state="instance.connectionStatus" />
+                    <ConnectionStatusIcon kind="instance" :runtime-type="instance.runtime?.type" :state="instance.connectionStatus" />
                     <span class="control-plane-instance-menu-copy">
                       <strong>{{ switcherInstanceName(instance) }}</strong>
                       <small v-if="!switcherGroupedByNode">{{ switcherNodeName(instance) }}</small>
@@ -1375,6 +1375,7 @@ import { getRepositoryContext, searchRepositoryPaths, searchRuntimeFiles, type R
 import { joinRuntimePath, runtimePathWithin } from "./instance-detail/runtimeFilePath";
 import { supportsControlledInstanceRuntimeFiles, supportsRepositoryPathSearch } from "@task-handoff/protocol/control-plane";
 import EmbeddedBrowserSurfaceLayer from "./instance-detail/EmbeddedBrowserSurfaceLayer.vue";
+import ConnectionStatusIcon from "../../components/ConnectionStatusIcon.vue";
 import InstanceRuntimeIcon from "../../components/InstanceRuntimeIcon.vue";
 import SessionRemoteDesktopSurfaceHost from "../../components/remote-desktop/SessionRemoteDesktopSurfaceHost.vue";
 import { createAiSessionListController } from "./instance-detail/aiSessionList";
@@ -1636,6 +1637,7 @@ const sessionEventsEnabled = computed(() => sessionQueriesEnabled.value
   && scopeSnapshotReady.value);
 // The standalone switcher uses the compact instance directory, so resolve node labels from the shared node directory.
 const nodes = useNodesQuery();
+const nodesById = computed(() => new Map((nodes.data.value || []).map((node) => [node.id, node])));
 let authorizationCacheEpoch = "";
 watch(() => currentAccessEpoch(currentAccess.data.value), (epoch) => {
   if (!epoch || !authorizationCacheEpoch) {
@@ -1704,7 +1706,7 @@ const reloadingNodeIds = ref<Set<string>>(new Set());
 // 顶部节点菜单展示当前视图目录的按节点加载态：Story 与 Agent 都按节点独立应答，
 // 先应答的节点先进入列表，尚未应答的节点在菜单里保持可见的加载/不可用提示。
 function visibleNodeLoadState(nodeId: string): NodeLoadState {
-  if (nodes.data.value?.find((node) => node.id === nodeId)?.connectionEnabled === false) return "paused";
+  if (nodesById.value.get(nodeId)?.connectionEnabled === false) return "paused";
   if (agentMode.value) return agentCatalog.nodeLoadState(nodeId);
   if (storyMode.value) return storyCatalog.nodeLoadState(nodeId);
   return "ready";
@@ -1738,7 +1740,7 @@ const nodeFilterOpen = ref(false);
 // 顶部导航的节点作用域由 Story 与 Agent 视图共用，但选项取当前视图自己的权威节点集合：
 // Story 用实例板节点（含在线状态），Agent 用它的目录快照，切换视图时不可用的选择会被归一化。
 const nodeFilterOptions = computed<{ id: string; name: string; status?: string }[]>(() => {
-  if (agentMode.value) return agentCatalog.catalog.value.nodes.map((node) => ({ id: node.id, name: node.label }));
+  if (agentMode.value) return agentCatalog.catalog.value.nodes.map((node) => ({ id: node.id, name: node.label, status: nodesById.value.get(node.id)?.status }));
   return (nodes.data.value || []).map((node) => ({ id: node.id, name: node.name, status: node.status }));
 });
 const nodeFilterTitle = computed(() => {
@@ -2832,7 +2834,8 @@ const desktopNotifications = useDesktopNotifications(
     openNotification(item);
   },
 );
-const notificationCenter = useNotificationCenter(sharedControlPlaneClient.aiSessions, desktopNotifications?.present, desktopNotifications?.dismiss, bannersEnabled);
+const notificationCenter = useNotificationCenter(sharedControlPlaneClient.aiSessions, desktopNotifications?.present,
+  desktopNotifications?.dismiss, bannersEnabled, standaloneMode.value ? desktopNotifications?.setViewedSessions : undefined);
 provide(notificationSessionViewKey, notificationCenter.viewSession);
 const notificationPreferences = computed(() => {
   if (!notificationAccess.value) return;

@@ -130,7 +130,7 @@ test("cloud nodes are published from an independent tab without a global relay s
   const tabs = component.match(/<TabsList[\s\S]*?<\/TabsList>/)?.[0] || "";
 
   assert.match(tabs, /value="connection"[\s\S]*value="node-management"[\s\S]*value="trusted-devices"/);
-  assert.match(component, /v-if="tab === 'node-management' && state\?\.status === 'active' && !originConflict"/);
+  assert.match(component, /v-if="tab === 'node-management' && state\?\.status === 'active' && !originConflict && !account\.isLoading\.value"/);
   assert.match(component, /tab === 'node-management'[\s\S]*settings\.cloud\.nodeManagementNote[\s\S]*v-for="\{ node, publication \} in cloudNodes"/);
   assert.doesNotMatch(component, /settings\.cloud\.nodeRelay|setScope\('nodeRelay'/);
   assert.match(component, /nodeManagementRequiresConnection/);
@@ -157,8 +157,8 @@ test("adding a cloud node never mutates a relay authorization switch", () => {
   assert.match(bind, /cloudRelayBindSignInAction/);
   assert.match(bind, /cloudRelayBindSetupAction/);
   assert.doesNotMatch(bind, /cloudRelayBindEnableScope|cloudRelayBindRequiresScope/);
-  assert.match(bind, /cloudNodePublication\(props.selectedNode/);
-  assert.match(bind, /useCloudAccountNodesQuery/);
+  assert.match(bind, /nodePublication\(props.selectedNode\)/);
+  assert.match(bind, /useCloudNodeBindings\(/);
   assert.match(bind, /<Badge v-if="linkedHandle"/);
   assert.match(detail, /@open-cloud-settings="emit\('open-cloud-settings'\)"/);
   assert.match(settings, /<NodeDetailPanel[\s\S]*@open-cloud-settings="setSettingsSection\('cloud-connectivity'\)"/);
@@ -179,8 +179,8 @@ test("cloud nodes expose a clickable list of local nodes to publish", () => {
   assert.match(component, /bindingLabel\(node\)/);
   assert.match(component, /<CloudNodeReplacementDialog/);
   assert.doesNotMatch(component, /updateCloudScopes|setCloudScopes|nodeRelay\s*:/);
-  assert.match(component, /useCloudAccountNodesQuery/);
-  assert.match(component, /cloudNodePublication\(node,/);
+  assert.match(component, /useCloudNodeBindings\(/);
+  assert.match(component, /publication: nodePublication\(node\)/);
   assert.match(component, /!publication.actionable/);
   assert.doesNotMatch(component, /addedCloudNodeHandles/);
   assert.match(component, /class="cloud-directory cloud-node-picker"/);

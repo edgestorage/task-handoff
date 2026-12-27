@@ -46,7 +46,7 @@ const { createDesktopWindowPreferences } = require("./desktop-window-preferences
 const { loadDesktopInstanceDirectory } = require("./desktop-instance-directory.cjs");
 const { createDesktopQuitCoordinator } = require("./desktop-quit-coordinator.cjs");
 const { claimBackgroundNotice } = require("./background-notice.cjs");
-const { createDesktopNotifications } = require("./desktop-notifications.cjs");
+const { createDesktopNotifications, createNotificationPresentation } = require("./desktop-notifications.cjs");
 const { createControlPlaneWindowRegistry } = require("./control-plane-window-registry.cjs");
 const { identityKeyFromPathname, isValidSimpleWindowIdentityKey, metadataForKey, simpleWindowPathForKey } = require("./control-plane-window-routes.cjs");
 const {
@@ -950,6 +950,9 @@ function createControlPlaneWindow(url) {
     backgroundColor: "#071013",
   }, childWindowChromeMetrics(), true);
   guardControlPlaneNavigation(controlPlaneWindow.webContents, parsedUrl.origin);
+  controlPlaneWindow.webContents.on("did-start-navigation", ({ isMainFrame, isSameDocument }) => {
+    if (isMainFrame && !isSameDocument) notificationPresentation.setViewedSessions(controlPlaneWindow.webContents, []);
+  });
   if (identityKey) {
     let persistSizeTimer;
     const persistSize = () => {
@@ -1478,14 +1481,14 @@ async function prepareDesktopUpdateInstall() {
   await desktopQuitCoordinator.request("update");
 }
 
+const notificationPresentation = createNotificationPresentation({
+  focusedWindow: () => BrowserWindow.getFocusedWindow(),
+  mainWindow: () => mainWindow,
+});
+
 const desktopNotifications = createDesktopNotifications({
   Notification,
-  canPresent(instanceId) {
-    const focused = BrowserWindow.getFocusedWindow();
-    if (!isControlPlaneWindow(focused)) return true;
-    const scope = controlPlaneWindows.metadata(focused)?.instanceId;
-    return Boolean(scope && scope !== instanceId);
-  },
+  canPresent: notificationPresentation.canPresent,
   open(target) {
     if (!mainWindow || mainWindow.isDestroyed()) return;
     try {
@@ -1498,8 +1501,8 @@ const desktopNotifications = createDesktopNotifications({
   reportFailure: () => logError("[desktop-shell] system notification failed"),
 });
 
-function isNotificationOwner(event) {
-  if (event.sender !== mainWindow?.webContents || !event.senderFrame || event.senderFrame !== event.sender.mainFrame) return false;
+function isNotificationWindow(event) {
+  if (!event.senderFrame || event.senderFrame !== event.sender.mainFrame) return false;
   try {
     trustedControlPlaneSenderUrl(event.sender);
     return true;
@@ -1508,6 +1511,13 @@ function isNotificationOwner(event) {
   }
 }
 
+function isNotificationOwner(event) {
+  return event.sender === mainWindow?.webContents && isNotificationWindow(event);
+}
+
+ipcMain.on("task-handoff:notification-views", (event, keys) => {
+  if (event.sender !== mainWindow?.webContents && isNotificationWindow(event)) notificationPresentation.setViewedSessions(event.sender, keys);
+});
 ipcMain.handle("task-handoff:notification-show", (event, input) => isNotificationOwner(event) && desktopNotifications.show(input));
 ipcMain.on("task-handoff:notification-dismiss", (event, target) => {
   if (isNotificationOwner(event)) desktopNotifications.dismiss(target);

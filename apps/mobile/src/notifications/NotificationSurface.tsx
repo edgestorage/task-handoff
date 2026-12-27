@@ -1,7 +1,10 @@
 import { router } from 'expo-router';
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { Alert, AppState, Pressable, StyleSheet, Text } from 'react-native';
+import { Gesture, GestureDetector } from 'react-native-gesture-handler';
+import Animated, { Easing, SlideInUp, useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { scheduleOnRN } from 'react-native-worklets';
 import { NotificationChangedEvent, NotificationChangedSchema } from '@task-handoff/protocol/node-notifications';
 import { useMobileTheme } from '../components/theme';
 import { createMobileControlPlaneClient } from '../control-plane/client';
@@ -23,8 +26,6 @@ const empty: Subscription[] = [];
 export function NotificationSurface() {
   const { api, controlPlaneId, profile, coordinator, phase, notificationCapability } = useMobileControlPlaneRuntime();
   const { t } = useI18n();
-  const { colors } = useMobileTheme();
-  const insets = useSafeAreaInsets();
   const [loaded, setLoaded] = useState<{ profile: typeof profile; entries: Subscription[] }>();
   const entries = loaded && loaded.profile === profile ? loaded.entries : empty;
   const [banner, setBanner] = useState<Banner>();
@@ -316,10 +317,14 @@ export function NotificationSurface() {
   if (!banner || !api || !connected || !entries.includes(banner.item)) return null;
   const { route, item } = banner;
   const identity = `${route.senderPublicKey}:${route.id}`;
-  return <Pressable key={identity} accessibilityRole="button" accessibilityLiveRegion="polite"
-    style={[styles.banner, { top: insets.top + 8, backgroundColor: colors.surface, borderColor: colors.border }]}
-    onPress={() => { visible.current = undefined; setBanner(undefined); void open(route).catch(() => undefined); }}
-    onLayout={() => requestAnimationFrame(() => {
+  const dismiss = () => {
+    if (visible.current !== banner) return;
+    visible.current = undefined;
+    setBanner(undefined);
+  };
+  return <NotificationBanner key={identity} banner={banner} dismiss={dismiss}
+    onPress={() => { if (visible.current === banner) { dismiss(); void open(route).catch(() => undefined); } }}
+    onDisplay={() => requestAnimationFrame(() => {
       if (visible.current !== banner || confirming.current === banner || AppState.currentState !== 'active') return;
       confirming.current = banner;
       void nativePush?.claim(identity).then(async (claimed) => {
@@ -327,14 +332,47 @@ export function NotificationSurface() {
         if (claimed) await reportDevice(api, item, 'presented', route.id);
         else { visible.current = undefined; setBanner(undefined); }
       }).catch(() => undefined);
-    })}>
-    <Text numberOfLines={1} style={[styles.title, { color: colors.text }]}>{item.preview ? banner.title : t('notifications.generic')}</Text>
-    {item.preview && <Text numberOfLines={2} style={[styles.message, { color: colors.textMuted }]}>{banner.message}</Text>}
-  </Pressable>;
+    })} />;
+}
+
+const slideIn = SlideInUp.withInitialValues({ originY: -160 }).duration(240).easing(Easing.out(Easing.cubic));
+
+function NotificationBanner({ banner, dismiss, onPress, onDisplay }: {
+  banner: Banner; dismiss(): void; onPress(): void; onDisplay(): void;
+}) {
+  const { colors } = useMobileTheme();
+  const { t } = useI18n();
+  const top = useSafeAreaInsets().top + 8;
+  const offset = useSharedValue(0);
+  const height = useSharedValue(0);
+  const motion = useAnimatedStyle(() => ({ transform: [{ translateY: offset.get() }] }));
+  const pan = Gesture.Pan().withTestId('notification-swipe').activeOffsetY(-8).failOffsetX([-20, 20])
+    .onUpdate(event => { offset.set(Math.min(0, event.translationY)); })
+    .onEnd((event, success) => {
+      if (success && (event.translationY <= -36 || (event.translationY < -8 && event.velocityY < -550))) {
+        offset.set(withTiming(Math.min(offset.get(), -top - height.get() - 12), { duration: 140 }, finished => {
+          if (finished) scheduleOnRN(dismiss);
+        }));
+      } else offset.set(withTiming(0, { duration: 160 }));
+    });
+  return <GestureDetector gesture={pan}>
+    <Animated.View entering={slideIn} style={[styles.banner, { top, backgroundColor: colors.surface, borderColor: colors.border }, motion]}>
+      <Pressable accessibilityRole="button" accessibilityLiveRegion="polite" onPress={onPress}
+        onAccessibilityEscape={dismiss} accessibilityActions={[{ name: 'dismiss', label: t('notifications.dismiss') }]}
+        onAccessibilityAction={({ nativeEvent }) => { if (nativeEvent.actionName === 'dismiss') dismiss(); }}
+        style={({ pressed }) => [styles.content, pressed && styles.pressed]}
+        onLayout={({ nativeEvent }) => { height.set(nativeEvent.layout.height); onDisplay(); }}>
+        <Text numberOfLines={1} style={[styles.title, { color: colors.text }]}>{banner.item.preview ? banner.title : t('notifications.generic')}</Text>
+        {banner.item.preview && <Text numberOfLines={2} style={[styles.message, { color: colors.textMuted }]}>{banner.message}</Text>}
+      </Pressable>
+    </Animated.View>
+  </GestureDetector>;
 }
 
 const styles = StyleSheet.create({
   banner: { position: 'absolute', zIndex: 1000, elevation: 8, alignSelf: 'center', width: '92%', maxWidth: 520,
-    borderRadius: 14, paddingHorizontal: 16, paddingVertical: 12, gap: 3, borderWidth: StyleSheet.hairlineWidth },
+    borderRadius: 14, borderWidth: StyleSheet.hairlineWidth },
+  content: { paddingHorizontal: 16, paddingVertical: 12, gap: 3, minHeight: 48, justifyContent: 'center' },
+  pressed: { opacity: 0.65 },
   title: { fontSize: 15, fontWeight: '600' }, message: { fontSize: 14, lineHeight: 19 },
 });

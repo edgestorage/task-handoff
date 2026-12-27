@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { mergeMentionCandidates, searchInstanceMentionCandidates, type ComposerMentionCandidate, type ControlPlaneClient, type InstanceMentionSource } from '@task-handoff/control-plane-client';
+import { mergeMentionCandidates, searchAiSessionMentionCandidates, searchInstanceMentionCandidates, type ComposerMentionCandidate, type ControlPlaneAiSessions, type ControlPlaneClient, type InstanceMentionSource } from '@task-handoff/control-plane-client';
 import { supportsAiSessionComposerMentionKind, type AiSessionMentionCapabilities } from '@task-handoff/protocol/ai-session-provider-capabilities';
 import type { AiSessionMentionCandidate, AiSessionMentionDiagnostic, AiSessionResourceMentionCandidate } from '@task-handoff/protocol/ai-sessions';
 
@@ -23,8 +23,18 @@ function instanceCandidates(context: ComposerMentionContext, query: string) {
   return searchInstanceMentionCandidates(instances, context.instanceId, query);
 }
 export type ComposerMentionContext = MentionContextBase & (
-  { sessionId: string; creation?: never } | { sessionId?: never; creation: Omit<CreationSearchInput, 'query'> }
+  { sessionId: string; creation?: never } | { sessionId?: never; creation: Omit<CreationSearchInput, 'query'>; sessions?: ControlPlaneAiSessions }
 );
+
+function creationSessionCandidates(context: ComposerMentionContext, query: string) {
+  if (!context.creation || !context.sessions || !context.directory || !supportsAiSessionComposerMentionKind(context.capabilities, 'ai-session')) return [];
+  const names = new Map(context.directory.instances.map(({ id, name }) => [id, name]));
+  const instances = context.sessions.instances.flatMap(({ instanceId, aiSessions }) => {
+    const name = names.get(instanceId);
+    return name === undefined ? [] : [{ id: instanceId, name, aiSessions }];
+  });
+  return searchAiSessionMentionCandidates(instances, context.instanceId, query);
+}
 
 type Results<T extends ComposerMentionCandidate> = { candidates?: T[]; diagnostics?: AiSessionMentionDiagnostic[]; failed?: boolean };
 type Loaded<T extends ComposerMentionCandidate> = Results<T> & { client: ControlPlaneClient; key: string };
@@ -91,13 +101,18 @@ export function useComposerMentions(context: ComposerMentionContext | undefined,
   const activeResources = resourcesEnabled && resources?.key === resourceKey && resources.client === client ? resources : undefined;
   const candidates = capabilities
     ? mergeMentionCandidates<ComposerMentionCandidate>(
-        [activeCatalog?.candidates ?? [], activeFiles?.candidates ?? [], activeResources?.candidates ?? [],
+        [activeCatalog?.candidates ?? [], activeFiles?.candidates ?? [],
+          context?.creation && query !== undefined ? creationSessionCandidates(context, query) : activeResources?.candidates ?? [],
           context && query !== undefined ? instanceCandidates(context, query) : []],
         query ?? '',
         (kind) => supportsAiSessionComposerMentionKind(capabilities, kind),
         { serverFilteredSourceIndexes: [2, 3] },
       )
     : [];
+  if (creation && query === '') {
+    const isResource = (item: ComposerMentionCandidate) => item.kind === 'ai-session' || item.kind === 'instance';
+    candidates.sort((left, right) => Number(isResource(right)) - Number(isResource(left)));
+  }
   return {
     candidates,
     loading: catalogEnabled && !activeCatalog || filesEnabled && !activeFiles || resourcesEnabled && !activeResources,

@@ -1,5 +1,8 @@
+import 'react-native-gesture-handler/jestSetup';
 import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
 import { Alert, AppState } from 'react-native';
+import { State, type PanGesture } from 'react-native-gesture-handler';
+import { fireGestureHandler, getByGestureTestId } from 'react-native-gesture-handler/jest-utils';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { NotificationCenterPageSchema } from '@task-handoff/protocol/notification-center';
 
@@ -57,6 +60,7 @@ const metrics = { frame: { x: 0, y: 0, width: 390, height: 844 }, insets: { top:
 const surface = () => <SafeAreaProvider initialMetrics={metrics}><NotificationSurface /></SafeAreaProvider>;
 const emit = async (value: object = event) => act(async () => mockDomain.onEvent(value));
 const frames: FrameRequestCallback[] = [];
+const layout = { nativeEvent: { layout: { height: 80 } } };
 const originalState = AppState.currentState;
 
 beforeEach(() => {
@@ -83,7 +87,7 @@ afterEach(() => {
   jest.useRealTimers();
 });
 
-test('unavailable system push hides both settings entries and skips automatic registration', async () => {
+test('unavailable system push hides device settings and skips automatic registration', async () => {
   mockNative.configured = false;
   const screen = await render(<SafeAreaProvider initialMetrics={metrics}>
     <NotificationSurface /><NotificationSettings /><NotificationSettings drawer />
@@ -129,8 +133,8 @@ test('only a matching, laid-out foreground record confirms once, never a read, r
   expect(screen.queryByText('Title')).toBeNull();
   await emit();
   expect(mockReport.mock.calls.map((call) => call[2])).toEqual(['foreground']);
-  await fireEvent(screen.getByRole('button'), 'layout');
-  await fireEvent(screen.getByRole('button'), 'layout');
+  await fireEvent(screen.getByRole('button'), 'layout', layout);
+  await fireEvent(screen.getByRole('button'), 'layout', layout);
   await act(async () => frames.forEach((callback) => callback(1)));
   expect(mockNative.claim).toHaveBeenCalledTimes(1);
   expect(mockNative.claim).toHaveBeenCalledWith('sender:notification');
@@ -139,10 +143,31 @@ test('only a matching, laid-out foreground record confirms once, never a read, r
   expect(mockRouter.push).toHaveBeenCalledTimes(1);
 });
 
+test('a short drag springs back and swiping up dismisses without opening or reading', async () => {
+  const screen = await render(surface());
+  await emit();
+  await fireEvent(screen.getByRole('button'), 'layout', layout);
+  const drag = async (translationY: number) => {
+    await act(async () => {
+      fireGestureHandler<PanGesture>(getByGestureTestId('notification-swipe'), [
+        { state: State.BEGAN, translationY: 0 }, { state: State.ACTIVE, translationY },
+        { state: State.END, translationY, velocityY: -100 },
+      ]);
+      frames.splice(0).forEach(callback => callback(performance.now() + 300));
+    });
+  };
+  await drag(-16);
+  expect(screen.getByText('Title')).toBeTruthy();
+  await drag(-60);
+  expect(screen.queryByText('Title')).toBeNull();
+  expect(mockRouter.push).not.toHaveBeenCalled();
+  expect(mockApi.aiSessions.readNotification).not.toHaveBeenCalled();
+});
+
 test('leaving the foreground before the display frame releases push and never acknowledges', async () => {
   const screen = await render(surface());
   await emit();
-  await fireEvent(screen.getByRole('button'), 'layout');
+  await fireEvent(screen.getByRole('button'), 'layout', layout);
   await act(async () => {
     AppState.currentState = 'background';
     mockLifecycle('background');
@@ -160,7 +185,7 @@ test('system notification wins both before the fetch completes and at the displa
   expect(screen.queryByText('Title')).toBeNull();
   mockNative.claim.mockResolvedValueOnce(false);
   await emit();
-  await fireEvent(screen.getByRole('button'), 'layout');
+  await fireEvent(screen.getByRole('button'), 'layout', layout);
   await act(async () => frames.forEach((callback) => callback(1)));
   expect(screen.queryByText('Title')).toBeNull();
   expect(mockReport).toHaveBeenCalledTimes(1);

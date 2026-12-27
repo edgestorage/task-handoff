@@ -59,7 +59,7 @@
             >
             <header class="board-card-head">
               <button type="button" class="board-card-title" @click="$emit('selectInstance', instance.id)">
-                <span class="status-dot" :data-state="instance.connectionStatus" />
+                <ConnectionStatusIcon kind="instance" :runtime-type="instance.runtime?.type" :state="instance.connectionStatus" />
                 <span>
                   <strong>{{ instanceDisplayName(instance) }}</strong>
                   <small>{{ instanceSourceLabel(instance, t) }}</small>
@@ -245,6 +245,7 @@ import type { AiSessionSummary, InstanceBoardItem, InstanceWithAiSessions, NodeL
 import type { ThMiniAppRecord } from "@task-handoff/protocol/th-mini-apps";
 import { supportsControlledInstanceRuntimeFiles } from "@task-handoff/protocol/control-plane";
 import { Badge } from "../../../components/ui/badge";
+import ConnectionStatusIcon from "../../../components/ConnectionStatusIcon.vue";
 import { Button } from "../../../components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "../../../components/ui/dropdown-menu";
 import AiSessionStreamingMarkdown from "../../../components/ai-session/AiSessionStreamingMarkdown.vue";
@@ -589,6 +590,10 @@ function canLaunchBoardApp(instance: InstanceBoardItem) {
   cursor: pointer;
   padding: 0;
   text-align: left;
+}
+
+.board-card-title > .connection-status-icon {
+  margin-top: 3px;
 }
 
 .board-card-title strong,

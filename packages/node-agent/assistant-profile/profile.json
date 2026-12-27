@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "profileId": "th-assistant",
-  "profileVersion": "2026.12.11",
+  "profileVersion": "2026.12.27",
   "minNodeAgentVersion": "0.0.1",
   "promptFiles": [
     "prompt/01-core.md",
@@ -9,13 +9,13 @@
     "prompt/03-routing.md",
     "prompt/04-skills.md"
   ],
-  "promptSha256": "bdb1011e8f9b597b484788a8b33efd2cad9bcb3acb45ca23c5f85318b4144de8",
+  "promptSha256": "08c915f910362440c4989fffda98b2e36603cb2a2aea2cd94e3ef9ffe19f8ccf",
   "skills": [
     {
       "name": "taskhandoff",
-      "version": "20261217-b67f5521c5e1",
+      "version": "20261227-54c8c246bdc1",
       "path": "skills/taskhandoff",
-      "sha256": "5d7c0abba2a8b38d92a4022d7e0f5e176688872d07ac4fe11da5c9dc3cec1677"
+      "sha256": "268142834e56301a2dfc0fe85e8a0c215d76e87038476f024464126355b868a0"
     }
   ]
 }

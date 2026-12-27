@@ -820,7 +820,7 @@
       ]
     },
     {
-      "source": "shared/managed-app-minimums.json",
+      "source": "shared/managed-app-version-ranges.json",
       "rust": [
         "controlled-instance-rs/crates/app-runtime/src/registry_native_package.rs"
       ],
@@ -830,7 +830,7 @@
       "status": "implemented",
       "verification": "unit-and-contract-tested",
       "limitations": [
-        "Minimum version data is read directly by the Rust registry; platform recipe coverage remains with the native package registry tests."
+        "Both runtimes read the same inclusive version ranges; platform recipe coverage remains with the native package registry tests."
       ]
     },
     {

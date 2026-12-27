@@ -17,10 +17,12 @@ import { createMobileAiSession, lifecycleGuidance } from '../../src/ai-sessions/
 import { aiSessionCreationAgentFor, aiSessionCreationPreferencesFor, getAiSessionCreationPreferences, rememberAiSessionCreationAgent, rememberAiSessionCreationPreferences, subscribeAiSessionCreationPreferences } from '../../src/ai-sessions/creation-preferences';
 import { resolveAiSessionCreationModelSelection } from '../../src/ai-sessions/model-selection';
 import { useSessionModelGroups } from '../../src/ai-sessions/use-session-model-groups';
+import { useActiveAiSessionsSnapshot } from '../../src/ai-sessions/use-active-sessions';
 import { useStorySessionFolders } from '../../src/ai-sessions/use-story-session-folders';
 import { mobilePastedImage, mobilePastedText, uploadMobileAttachment, usableUploadRefs, validateMobileLocalFile, type MobilePendingAttachment } from '../../src/ai-sessions/attachments';
 import { isCameraPermissionDeniedError, pickCamera, pickDocument, pickImage, type MobileLocalFile } from '../../src/platform/file-picker';
 import { createMobileControlPlaneClient } from '../../src/control-plane/client';
+import { useMobileControlPlaneRuntime } from '../../src/control-plane/use-mobile-control-plane-runtime';
 import { mobileCreateRequestStore, mobilePermissionStore, mobileProfileStore, mobileSecureStore } from '../../src/control-plane/runtime';
 import { useActiveDirectories } from '../../src/directories/use-directories';
 import { mobileDirectoryStore } from '../../src/directories/store';
@@ -53,6 +55,8 @@ export default function NewAiSessionRoute() {
   const toast = useMobileToast();
   const { agent: requestedAgent, cwd: requestedCwd, cwdFolderId: requestedCwdFolderId, instanceId: requestedInstanceId, storyId: requestedStoryId, message: requestedMessage, worktreeSessionId: requestedWorktreeSessionId } = useLocalSearchParams<{ agent?: string; cwd?: string; cwdFolderId?: string; instanceId?: string; storyId?: string; message?: string; worktreeSessionId?: string }>();
   const { controlPlaneId, state } = useActiveDirectories();
+  const sessions = useActiveAiSessionsSnapshot();
+  const runtime = useMobileControlPlaneRuntime();
   const { state: storyListState } = useActiveStories();
   const assistantPortraitFollow = useAssistantPortraitFollow();
   const { scope } = useInstanceScope();
@@ -60,7 +64,7 @@ export default function NewAiSessionRoute() {
   const [useRequestedDefaults, setUseRequestedDefaults] = useState(true);
   const [message, setMessage] = useState(typeof requestedMessage === 'string' ? requestedMessage : '');
   const [messageMentions, setMessageMentions] = useState<{ scope: string; mentions: AiSessionMentionSpan[] }>();
-  const [mentionSettings, setMentionSettings] = useState<{ controlPlaneId: string; client: ControlPlaneClient; trigger: string }>();
+  const [mentionSettings, setMentionSettings] = useState<{ client: ControlPlaneClient; trigger: string }>();
   const [permissionSelection, setPermissionSelection] = useState<{ instanceId: string; mode: AiSessionPermissionMode }>();
   const [savingPermission, setSavingPermission] = useState(false);
   const [modelEntities, setModelEntities] = useState<AiSessionCatalogModelEntity[]>([]);
@@ -241,37 +245,41 @@ export default function NewAiSessionRoute() {
   }, [selectedInstanceId, folderId, requestedInstanceId, requestedWorktreeSessionId, selectedCwdFolderId, useRequestedDefaults, workspaceLocked, workspaceRefreshToken]);
 
   const workspaceMatchesSelection = !workspaceLocked && workspaceState.instanceId === selectedInstanceId && workspaceState.folderId === folderId;
-  const workspaceLoading = !workspaceLocked && Boolean(selectedInstanceId && folderId && !workspaceMatchesSelection);
+  const workspaceLoading = !workspaceLocked && Boolean(selectedInstanceId && selectedCwdFolderId && !workspaceMatchesSelection);
+  const workspaceMode = workspaceMatchesSelection ? workspaceState.mode : 'current-folder';
 
   const gitSelection = workspaceLocked ? undefined : aiSessionGitSelection(workspaceState, workspaceMatchesSelection);
   const workspaceSelection = workspaceLocked ? undefined : aiSessionWorkspaceSelection(workspaceState, workspaceMatchesSelection);
   const mentionScope = JSON.stringify([controlPlaneId, selectedInstanceId, agent, folderId, selectedFolder?.path, workspaceSelection, gitSelection]);
   const currentMentions = messageMentions?.scope === mentionScope ? messageMentions.mentions : undefined;
   if (messageMentions && !currentMentions) setMessageMentions(undefined);
-  const creationSupportsMentions = supportsDirectoryAiSessionCreationMentions(selectedInstance?.capabilities);
   const mentionCapabilities = directoryAiSessionComposerMentionCapabilities(selectedInstance?.capabilities, agent);
-  const mentionSettingsReady = creationSupportsMentions && mentionSettings?.controlPlaneId === controlPlaneId ? mentionSettings : undefined;
   const mentionWorkspace = workspaceSelection?.type === 'existing-worktree'
     ? { type: 'worktree' as const, repositoryContextId: workspaceSelection.repositoryContextId, worktreeId: workspaceSelection.worktreeId }
-    : workspaceState.mode === 'current-folder' ? { type: 'current' as const } : undefined;
-  const mentionContext = mentionSettingsReady && selectedFolder && mentionWorkspace && !workspaceLoading && (mentionCapabilities.files || mentionCapabilities.directories || supportsAiSessionComposerMentionKind(mentionCapabilities, 'instance'))
+    : workspaceMode === 'current-folder' ? { type: 'current' as const } : undefined;
+  const workspaceFiles = Boolean(selectedFolder && mentionWorkspace && !workspaceLoading && supportsDirectoryAiSessionCreationMentions(selectedInstance?.capabilities));
+  const creationSupportsMentions = (workspaceFiles && (mentionCapabilities.files || mentionCapabilities.directories))
+    || mentionCapabilities.aiSessions || supportsAiSessionComposerMentionKind(mentionCapabilities, 'instance');
+  const mentionClient = creationSupportsMentions && runtime.controlPlaneId === controlPlaneId && runtime.phase === 'connected' ? runtime.api : undefined;
+  const mentionSettingsReady = mentionSettings?.client === mentionClient ? mentionSettings : undefined;
+  const mentionContext = mentionSettingsReady
     ? {
-        client: mentionSettingsReady.client, instanceId: selectedInstanceId, cwd: selectedFolder.path, directory: state,
-        capabilities: { ...mentionCapabilities, skills: false, plugins: false, apps: false },
+        client: mentionSettingsReady.client, instanceId: selectedInstanceId, cwd: selectedFolder?.path ?? '', directory: state, sessions,
+        capabilities: {
+          ...mentionCapabilities, skills: false, plugins: false, apps: false, terminal: false, browserTabs: false,
+          files: workspaceFiles && mentionCapabilities.files, directories: workspaceFiles && mentionCapabilities.directories,
+        },
         creation: { cwdFolderId: selectedCwdFolderId, workspaceSelection: mentionWorkspace },
       }
     : undefined;
   useEffect(() => {
-    if (!creationSupportsMentions || !controlPlaneId) return;
+    if (!mentionClient) return;
     const abort = new AbortController();
-    void mobileProfileStore.active().then(async (profile) => {
-      if (!profile || profile.identity.controlPlaneId !== controlPlaneId || abort.signal.aborted) return;
-      const client = createMobileControlPlaneClient(profile, mobileSecureStore).api;
-      const settings = await client.admin.getSettings(abort.signal);
-      if (!abort.signal.aborted) setMentionSettings({ controlPlaneId, client, trigger: settings.mentionTrigger });
+    void mentionClient.admin.getSettings(abort.signal).then((settings) => {
+      if (!abort.signal.aborted) setMentionSettings({ client: mentionClient, trigger: settings.mentionTrigger });
     }).catch(() => undefined);
     return () => abort.abort();
-  }, [controlPlaneId, creationSupportsMentions]);
+  }, [mentionClient]);
 
   const confirmNewWorktree = async (selection: MobileNewWorktreeSelection) => {
     const workspace = workspaceState.workspace;
@@ -435,7 +443,7 @@ export default function NewAiSessionRoute() {
     selectedAgent={agent}
     selectedFolderId={folderId}
     workspace={workspaceMatchesSelection ? workspaceState.workspace : undefined}
-    workspaceMode={workspaceMatchesSelection ? workspaceState.mode : 'current-folder'}
+    workspaceMode={workspaceMode}
     workspaceModeLocked={workspaceLocked}
     selectedBranch={workspaceMatchesSelection ? workspaceState.branch : undefined}
     selectedWorktree={workspaceMatchesSelection ? aiSessionWorkspaceSelectionValue(workspaceState) : undefined}
@@ -461,7 +469,7 @@ export default function NewAiSessionRoute() {
         void rememberAiSessionCreationPreferences(controlPlaneId, agent, { reasoningEffort: value });
       }}
     busy={busy || savingPermission || workspaceLoading}
-    disabled={busy || savingPermission || workspaceLoading || Boolean(guidance) || !agent || !selectedFolder || (!message.trim() && !attachments.length) || (!workspaceLocked && workspaceState.mode === 'worktree' && !workspaceSelection)}
+    disabled={busy || savingPermission || workspaceLoading || Boolean(guidance) || !agent || !selectedFolder || (!message.trim() && !attachments.length) || (workspaceMode === 'worktree' && !workspaceSelection)}
     error={guidance}
     bottomInset={insets.bottom}
     onInstanceChange={(instanceId) => {

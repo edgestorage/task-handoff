@@ -1,11 +1,13 @@
 import { onScopeDispose, watch, type Ref } from "vue";
+import type { NotificationPresentationContext } from "@task-handoff/control-plane-client";
 import { createBrowserUuid } from "../../../lib/random-id.ts";
 import type { CenterItem, NotificationTarget } from "./useNotificationCenter.ts";
 import { useNotificationPreference } from "./useNotificationPreference.ts";
 
 type DesktopTarget = NotificationTarget & { scope: string };
 export type DesktopNotificationBridge = {
-  show: (input: { title: string; body: string; target: DesktopTarget }) => Promise<boolean>;
+  show: (input: { title: string; body: string; target: DesktopTarget; whenAway?: NotificationPresentationContext }) => Promise<boolean>;
+  setViewedSessions?: (keys: string[]) => void;
   dismiss?: (target: DesktopTarget) => void;
   clear: () => void;
   onOpen: (listener: (target: DesktopTarget) => void) => () => void;
@@ -21,6 +23,7 @@ export function useDesktopNotifications(
   if (!bridge) return;
   const enabled = useNotificationPreference(userId, "enabled", true);
   const preview = useNotificationPreference(userId, "preview", false);
+  const notifyWhenAway = bridge.setViewedSessions && useNotificationPreference(userId, "notifyWhenAway", false);
   let scope = createBrowserUuid();
   watch([access, enabled, preview], () => {
     scope = createBrowserUuid();
@@ -33,10 +36,12 @@ export function useDesktopNotifications(
     stop();
     bridge.clear();
   });
-  const present = async ({ nodeId, instanceId, id, revision, title, message, sessionCompletion }: CenterItem) => {
+  const present = async (item: CenterItem, context: NotificationPresentationContext) => {
     if (!enabled.value || !access.value) return false;
+    const { nodeId, instanceId, id, revision, title, message, sessionCompletion } = item;
     return bridge.show({
       target: { nodeId, instanceId, id, revision, scope },
+      whenAway: notifyWhenAway?.value ? context : undefined,
       title: preview.value ? title : "TaskHandoff",
       body: preview.value ? message : summary(Boolean(sessionCompletion)),
     });
@@ -44,5 +49,5 @@ export function useDesktopNotifications(
   function dismiss(target: NotificationTarget) {
     if (access.value) bridge?.dismiss?.({ ...target, scope });
   }
-  return { enabled, preview, present, dismiss };
+  return { enabled, preview, notifyWhenAway, present, dismiss, setViewedSessions: bridge.setViewedSessions };
 }

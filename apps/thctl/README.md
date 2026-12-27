@@ -15,6 +15,9 @@ thctl login
 thctl login --device
 
 thctl whoami
+thctl overview --table               # 可见节点和实例的精简拓扑，默认 JSON
+thctl node inspect HK                # 节点详情和其下实例，不做主动探测
+thctl instance inspect "Local Workspace"  # 实例详情、Shell 能力和所属节点
 thctl instance list                  # 默认 JSON
 thctl instance list --table          # 人读表格
 thctl instance show <instanceId>
@@ -58,7 +61,9 @@ thctl schema --format json
 - 全局输出参数：默认 JSON；`--table` 切换到人读表格，`--json` 保留为显式兼容别名。两者不能同时使用。
 - 其他全局参数：`--profile <label>`、`--direct`、`--broker`、`--yes`、`--dry-run`、`--token-stdin`、`--no-update-check`；需要请求体的命令单独声明 `--config <file>`。
 - 密钥只从 `--config <file>` 或 `--token-stdin` 进入，位置参数与普通选项不接受 secret；`--dry-run`、stderr 与错误详情中的 secret 统一脱敏为 `***`。
-- 写命令默认要求交互确认；非 TTY 环境必须显式 `--yes`，`--dry-run` 只打印将要发送的请求。
+- `overview` 与两个 `inspect` 在同一连接并行读取两份目录，按 `nodeId` 关联。实例所属节点不在快照时保留为 `unmatchedInstances`，单实例详情中 `node` 为 `null`。`platform` 来自远程桌面能力，缺失为 `unknown`。离线节点下的实例可能是缓存。`inspect` 优先按 ID、其次精确名称，只在唯一匹配时返回；重名退出 8 并给出候选 ID。其他命令的 ID 规则不变。
+- `thctl schema node check` 等输出 `effect`、`confirmation`、`dryRunSupported`、`approvalProtocolRequired`。`write` 是保守的非只读标记，不代表可预览。`managed` 表示通过受管连接主动探测或执行进程时必须显式 `--yes`；`explicit` 在所有连接要求 `--yes`；`prompt-or-yes` 可交互确认，非 TTY 需 `--yes`；`none` 无本地确认。`approvalProtocolRequired` 只说明 CLI 要求服务端支持审批协议，是否实际审批由服务端策略决定。服务端按实际身份、资源范围和能力独立授权。
+- 仅 `dryRunSupported: true` 支持 `--dry-run`，可能读取目录或验证能力，但不会执行目标写入。其余命令即使带 `--yes` 也在执行前拒绝预览（退出 2）。
 - 数据写 stdout、诊断写 stderr；默认 JSON 保留服务端 wire 字段名，默认错误也输出结构化 JSON。
 - 退出码：0 成功、2 用法错误、3 未实现、4 需要确认、5 未认证、6 无权限、7 未找到、8 冲突、9 限流、10 网络、11 协议、12 服务端、13 身份、14 能力缺失、15 取消。
 

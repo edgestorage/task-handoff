@@ -545,7 +545,6 @@ export function RemoteDesktopScreen({ instanceId, sessionId }: { instanceId: str
       }]}
     >
       <RemoteDesktopVirtualKeyboard
-        bottomInset={insets.bottom}
         enabled={virtualKeyboardInteractive && snapshot.inputEnabled && snapshot.isController && !snapshot.paused}
         mode={keyboardMode}
         onCollapse={hideKeyboard}
@@ -553,7 +552,6 @@ export function RemoteDesktopScreen({ instanceId, sessionId }: { instanceId: str
         sendKey={(code, down, modifiers, repeat) => remote.controller?.sendKey(code, down, modifiers, repeat)}
       />
     </Animated.View> : virtualKeyboardInteractive ? <RemoteDesktopVirtualKeyboard
-      bottomInset={insets.bottom}
       enabled={snapshot.inputEnabled && snapshot.isController && !snapshot.paused}
       mode={keyboardMode}
       onCollapse={hideKeyboard}

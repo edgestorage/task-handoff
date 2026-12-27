@@ -18,6 +18,10 @@ export const connectionStatusKeys: Record<string, string> = {
   unknown: "instances.connection.unknown",
   online: "instances.connection.online",
   offline: "instances.connection.offline",
+  degraded: "instances.health.degraded",
+  failed: "instances.health.failed",
+  paused: "common.status.paused",
+  disconnected: "instances.list.nodeDisconnected",
   "endpoint-unreachable": "instances.connection.endpointUnreachable",
 };
 

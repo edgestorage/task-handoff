@@ -23,7 +23,7 @@ test.each([
   expect(layout.bounds.minY).toBe(minY);
   expect(layout.bounds.maxY).toBe(maxY);
   expect(layout.fab).toEqual({ x: 330, y: maxY });
-  expect(layout.tabBarReserved).toBe(Math.max(bottomInset, 8) + tabOffset);
+  expect(layout.bottomReserved).toBe(Math.max(bottomInset, 8) + tabOffset);
   expect(layout.panel.width).toBe(358);
 });
 
@@ -49,8 +49,26 @@ test('keyboard obstruction moves the bottom boundary without moving the header b
     windowWidth: 390,
   });
   expect(obstructed.bounds.minY).toBe(unobstructed.bounds.minY);
-  expect(obstructed.bounds.maxY).toBe(unobstructed.bounds.maxY - 320);
+  expect(obstructed.bottomReserved).toBe(320);
+  expect(obstructed.bounds.maxY).toBe(844 - 320 - 8 - APPROVAL_CENTER_FAB_SIZE);
   expect(obstructed.panel.maxHeight).toBeLessThan(unobstructed.panel.maxHeight);
+});
+
+test.each([0, 180])('detail pages reserve only the safe area or measured session controls (%i)', (obstructionHeight) => {
+  const layout = mobileApprovalCenterLayout({
+    adaptiveInsets: { left: 0, right: 0 },
+    bottomInset: 34,
+    contentWidth: 390,
+    hasTabBar: false,
+    headerHeight: 103,
+    obstructionHeight,
+    platform: 'ios',
+    windowHeight: 844,
+    windowWidth: 390,
+  });
+  expect(layout.fab.y + APPROVAL_CENTER_FAB_SIZE).toBe(844 - Math.max(34, obstructionHeight) - 8);
+  expect(layout.panelPlacement).toBe('above');
+  expect(layout.panel.maxHeight).toBeGreaterThan(300);
 });
 
 test('adaptive widths keep the panel and drag bounds inside sidebars and safe areas', () => {

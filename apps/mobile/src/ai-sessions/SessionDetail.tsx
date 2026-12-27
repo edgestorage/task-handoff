@@ -154,6 +154,10 @@ type ResourceMentionNavigation = {
 
 const ResourceMentionNavigationContext = createContext<ResourceMentionNavigation>({});
 
+const SCROLL_TO_BOTTOM_SIZE = 44;
+const SCROLL_TO_BOTTOM_GAP = 12;
+export const SESSION_SCROLL_CONTROL_HEIGHT = SCROLL_TO_BOTTOM_SIZE + SCROLL_TO_BOTTOM_GAP;
+
 export function SessionDetail({
   client,
   instanceId,
@@ -686,7 +690,7 @@ export function SessionDetail({
               {
                 backgroundColor: colors.primaryButton,
                 borderColor: colors.primaryButton,
-                bottom: Math.max(16, bottomInset + 12),
+                bottom: Math.max(16, bottomInset + SCROLL_TO_BOTTOM_GAP),
                 right: adaptive.contentInsets.right + 16,
               },
               pressed && styles.scrollToBottomPressed,
@@ -1466,10 +1470,10 @@ const styles = StyleSheet.create({
   fill: { flex: 1 },
   scrollToBottom: {
     alignItems: 'center',
-    borderRadius: 22,
+    borderRadius: SCROLL_TO_BOTTOM_SIZE / 2,
     borderWidth: StyleSheet.hairlineWidth,
     elevation: 4,
-    height: 44,
+    height: SCROLL_TO_BOTTOM_SIZE,
     justifyContent: 'center',
     position: 'absolute',
     right: 16,
@@ -1477,7 +1481,7 @@ const styles = StyleSheet.create({
     shadowOffset: { height: 2, width: 0 },
     shadowOpacity: 0.16,
     shadowRadius: 5,
-    width: 44,
+    width: SCROLL_TO_BOTTOM_SIZE,
   },
   scrollToBottomPressed: { opacity: 0.72, transform: [{ scale: 0.96 }] },
   list: { paddingHorizontal: 16, paddingBottom: 28, paddingTop: 12 },

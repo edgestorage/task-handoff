@@ -2,6 +2,30 @@
 
 实例是在某个节点上运行的工作环境，绑定一个工作区、一种运行时和一组模型。AI 会话、应用和终端都发生在实例内部。节点离线时控制面板可能仍在显示缓存的实例状态，不能据此判断实例真实健康状况。
 
+## 先读上下文并检测能力
+
+在 TaskHandoff 托管实例内，优先使用 `TASK_HANDOFF_INSTANCE_ID`；上下文规则见 [context.md](./context.md)。查询单实例时不要打印完整的 `capabilities`、`config`、`modelSelection` 或 `aiSessions`：
+
+```sh
+thctl instance show "$TASK_HANDOFF_INSTANCE_ID" --json |
+jq '{
+  id, name, nodeId, status, health, connectionStatus, ready,
+  shell: .capabilities.instanceShell,
+  error
+}'
+```
+
+- `connectionStatus` 必须是 `online` 且 `ready` 必须是 `true`，才可以执行远程命令或操作应用。
+- `capabilities.instanceShell.exec`、`interactive`、`execTty` 分别控制单次命令、交互式 Shell 和带 TTY 的单次命令；任一所需能力为 `false` 时，直接说明限制，不要尝试必然失败的命令。详见 [shell.md](./shell.md)。
+- 需要确认实例平台时使用 `thctl instance app list <instanceId> --json` 的 `capabilities.platform`/`arch`，不要从工作区名推断操作系统；详见 [device-operations.md](./device-operations.md)。
+
+列表查询优先带 `--node`，并只取需要的字段：
+
+```sh
+thctl instance list --node "$TASK_HANDOFF_NODE_ID" --json |
+jq 'map({id, name, nodeId, status, connectionStatus, ready, shell: .capabilities.instanceShell})'
+```
+
 ## 创建前必须确定的事
 
 | 维度 | 选择 | 关键约束 |
@@ -24,7 +48,7 @@
 ## 日常操作
 
 - `instance start` / `stop` / `restart` / `rename`：进程生命周期与显示名。停止不等于删除数据。
-- `instance show --json`：建议优先看权威投影里的状态、节点、运行时、工作区和连接信息，而不是仅凭列表行。
+- `instance show --json`：建议优先看权威投影里的状态、节点、运行时、工作区和连接信息，并按上面的 `jq` 投影读取，而不是仅凭列表行或输出完整对象。
 - 状态语义：已创建、准备中、启动中/注册中、运行中、已停止、不健康/失败。失败时先查运行环境、节点连接和错误详情，再重试。
 
 ## 实例设置

@@ -3,11 +3,15 @@ import fs from "node:fs";
 import test from "node:test";
 import { z } from "zod";
 import { createThctlTransport } from "../src/control-plane.ts";
+import { CLI_LEAVES } from "../src/contracts.ts";
 import { guardApprovalProtocol, waitForOperationApproval } from "../src/operation-approvals.ts";
 
 const expiresAt = new Date(Date.now() + 60_000).toISOString();
 
 test("every protected CLI command probes the approval protocol without reading operation policy", () => {
+  for (const leaf of CLI_LEAVES) {
+    assert.equal(Boolean(leaf.approvalProtocolRequired), Boolean(leaf.handler?.toString().includes("guardApprovalProtocol(")), leaf.id);
+  }
   for (const [file, methods] of Object.entries({
     instance: ["deleteInstance"],
     "node-admin": ["removeNode", "applyUpdate", "updateExternalListener"],

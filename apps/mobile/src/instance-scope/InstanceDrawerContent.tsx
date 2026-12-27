@@ -17,7 +17,7 @@ import { useMobileControlPlaneRuntime } from '../control-plane/use-mobile-contro
 import { useCloudAccountState } from '../control-plane/use-cloud-account-state';
 import { isMobileFeatureEnabled } from '../platform/build-variant';
 import { useStoryNodeFilter } from '../stories/use-story-node-filter';
-import { NotificationSettings } from '../notifications/NotificationSettings';
+import { NotificationCenter } from '../notifications/NotificationCenter';
 
 export function InstanceDrawerContent(props: DrawerContentComponentProps) {
   useDismissInstanceDrawerOnAppBackground(props.navigation);
@@ -51,7 +51,7 @@ export function InstanceDrawerContent(props: DrawerContentComponentProps) {
           <Text style={[styles.product, { color: colors.text }]}>TaskHandoff</Text>
           <Text numberOfLines={1} style={[styles.controlPlane, { color: colors.textMuted }]}>{controlPlaneLabel}</Text>
         </View>
-        <NotificationSettings drawer />
+        <NotificationCenter closeDrawer={() => props.navigation.closeDrawer()} />
         <Pressable
           accessibilityLabel={t('workbenchSearch.title')}
           accessibilityRole="button"

@@ -109,7 +109,7 @@
         </section>
       </template>
 
-      <template v-if="tab === 'node-management' && state?.status === 'active' && !originConflict">
+      <template v-if="tab === 'node-management' && state?.status === 'active' && !originConflict && !account.isLoading.value">
         <p class="cloud-hint">{{ t("settings.cloud.nodeManagementNote") }}</p>
         <section class="cloud-directory cloud-node-picker" :aria-label="t('settings.cloud.nodeListTitle')">
           <header class="cloud-directory-head cloud-node-picker-head">
@@ -130,7 +130,7 @@
             <span>{{ errorText(directory.error.value) }}</span>
             <Button variant="outline" size="sm" @click="directory.refetch()">{{ t("common.actions.retry") }}</Button>
           </div>
-          <p v-if="nodes.isLoading.value || directory.isLoading.value" class="cloud-node-picker-state" role="status">{{ t("settings.cloud.nodeListLoading") }}</p>
+          <p v-if="nodes.isLoading.value" class="cloud-node-picker-state" role="status">{{ t("settings.cloud.nodeListLoading") }}</p>
           <div v-else-if="nodes.error.value" class="cloud-node-picker-error" role="alert">
             <span>{{ t("settings.cloud.nodeListFailed") }} {{ errorText(nodes.error.value) }}</span>
             <Button variant="outline" size="sm" @click="nodes.refetch()">{{ t("common.actions.retry") }}</Button>
@@ -162,7 +162,7 @@
         </section>
         <p class="cloud-hint">{{ t("settings.cloud.nodeManagementUnbindNote") }}</p>
       </template>
-      <p v-else-if="tab === 'node-management' && query.isLoading.value" class="cloud-state" role="status">{{ t("settings.cloud.loading") }}</p>
+      <p v-else-if="tab === 'node-management' && (query.isLoading.value || account.isLoading.value)" class="cloud-state" role="status">{{ t("settings.cloud.loading") }}</p>
       <p v-else-if="tab === 'node-management'" class="cloud-state">{{ t("settings.cloud.nodeManagementRequiresConnection") }}</p>
 
       <TrustedDevicesSettingsSection v-if="tab === 'trusted-devices'" />
@@ -201,7 +201,6 @@
 import { computed, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { Cloud, ExternalLink } from "@lucide/vue";
-import { cloudNodePublication } from "./cloudAccountNodeCandidates";
 import CloudNodeReplacementDialog from "./CloudNodeReplacementDialog.vue";
 import { useCloudNodeBindings, type Replacement } from "./useCloudNodeBindings";
 import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "../../../components/ui/alert-dialog";
@@ -210,7 +209,7 @@ import { Button } from "../../../components/ui/button";
 import { Checkbox } from "../../../components/ui/checkbox";
 import { ScrollArea } from "../../../components/ui/scroll-area";
 import { Tabs, TabsList, TabsTrigger } from "../../../components/ui/tabs";
-import { bindCloudRelayNode, createCloudBindingRequest, createCloudSignInAndBindRequest, createCloudSignInRequest, disconnectCloudAccount, resetConflictingCloudBinding, signOutCloudAccount, updateCloudRemoteAccess, useCloudAccountQuery, useCloudConnectivityQuery, useCloudAccountNodesQuery, useNodesQuery } from "../../../api/queries";
+import { bindCloudRelayNode, createCloudBindingRequest, createCloudSignInAndBindRequest, createCloudSignInRequest, disconnectCloudAccount, resetConflictingCloudBinding, signOutCloudAccount, updateCloudRemoteAccess, useCloudAccountQuery, useCloudConnectivityQuery, useNodesQuery } from "../../../api/queries";
 import type { Node } from "../../../api/types";
 import { translateApiError } from "../../../i18n/apiError";
 import { nodeConnectionModeKeys, nodeRuntimeStatusKeys, translateStatus } from "../../../i18n/status";
@@ -241,16 +240,12 @@ const session = computed(() => account.data.value);
 const signedIn = computed(() => Boolean(session.value?.signedIn));
 const reauthRequired = computed(() => Boolean(session.value?.reauthRequired));
 const canAddCloudNodes = computed(() => signedIn.value && state.value?.status === "active" && !originConflict.value);
-const directory = useCloudAccountNodesQuery({
-  enabled: () => tab.value === "node-management" && canAddCloudNodes.value,
-});
-const { bindings, label: bindingLabel, confirmation, confirm, refreshBinding } = useCloudNodeBindings(
-  () => tab.value === "node-management" ? nodes.data.value ?? [] : [], () => session.value);
-const cloudNodes = computed(() => (nodes.data.value ?? []).map((node) => {
-  const binding = bindings.value.get(node.id);
-  const verified = binding && canAddCloudNodes.value && !directory.error.value && !directory.isFetching.value;
-  return { node, publication: cloudNodePublication(node, verified ? directory.data.value : undefined, binding) };
-}));
+const { directory, publication: nodePublication, label: bindingLabel, confirmation, confirm, refreshBinding } = useCloudNodeBindings(
+  () => tab.value === "node-management" ? nodes.data.value ?? [] : [],
+  () => session.value,
+  () => tab.value === "node-management" && canAddCloudNodes.value,
+);
+const cloudNodes = computed(() => (nodes.data.value ?? []).map((node) => ({ node, publication: nodePublication(node) })));
 const pendingScope = computed(() => session.value?.pendingRequest?.scope);
 const pendingUrl = computed(() => session.value?.pendingRequest?.authorizationUrl);
 const requestFailure = computed(() => session.value?.requestFailure);

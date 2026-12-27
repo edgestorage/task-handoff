@@ -10,7 +10,7 @@ import { runCli } from "../src/program.ts";
 
 const DECLARED_COMMANDS = [
   "profile add", "profile list", "profile use", "profile show", "profile remove", "profile trust", "login", "logout",
-  "whoami", "instance list", "instance show", "instance shell", "instance exec", "instance create", "instance delete", "instance start",
+  "whoami", "overview", "instance list", "instance show", "instance inspect", "instance shell", "instance exec", "instance create", "instance delete", "instance start",
   "instance stop", "instance restart", "instance logs", "instance rename", "instance update",
   "instance app list", "instance app install", "instance app uninstall", "instance app update", "instance app check-update", "instance app job",
   "instance app catalog", "instance app catalog custom", "instance app catalog custom update",
@@ -27,7 +27,7 @@ const DECLARED_COMMANDS = [
   "app-session show", "app-session start", "app-session stop", "app-session rename", "app-session access",
   "app-session revoke-access", "app-session restart", "app-session logs", "app-session terminal", "app-session terminal-input", "app-session screenshot",
   "app-profile list", "app-profile create",
-  "app-profile rename", "app-profile set-default", "app-profile remove", "node list", "node show",
+  "app-profile rename", "app-profile set-default", "app-profile remove", "node list", "node show", "node inspect",
   "node rename", "node create", "node remove", "node check",
   "node sync-local", "node folders list", "node folders tree", "node folders add", "node folders update",
   "node folders remove", "node runtimes list", "node runtimes create", "node runtimes update",
@@ -131,6 +131,27 @@ test("schema export is generated from the same declarations as the command tree"
   assert.equal(exportContractDocument().commands.length, DECLARED_COMMANDS.length);
 });
 
+test("schema reports confirmation, preview and approval independently of transport", () => {
+  const { commands } = exportContractDocument();
+  const byId = new Map(commands.map((entry) => [entry.id, entry]));
+  for (const id of ["node check", "model node test", "node runtimes check", "node updates check", "instance app check-update", "instance shell", "instance exec"]) {
+    const command = byId.get(id);
+    assert.equal(command.effect, id === "instance shell" || id === "instance exec" ? "execute" : "probe");
+    assert.equal(command.confirmation, "managed");
+    assert.equal(command.write, true);
+    assert.equal(command.dryRunSupported, false);
+  }
+  assert.equal(byId.get("node remove").approvalProtocolRequired, true);
+  assert.equal(byId.get("node remove").dryRunSupported, true);
+  assert.equal(byId.get("node rename").confirmation, "prompt-or-yes");
+  assert.equal(byId.get("app-session terminal-input").confirmation, "explicit");
+  for (const id of ["overview", "node inspect", "instance inspect"]) {
+    assert.equal(byId.get(id).effect, "read");
+    assert.equal(byId.get(id).confirmation, "none");
+    assert.equal(byId.get(id).write, false);
+  }
+});
+
 test("app-session terminal exports the bounded snapshot contract", () => {
   const [command] = exportContractDocument({ leaf: findLeaf("app-session terminal") }).commands;
   assert.equal(command.implemented, true);
@@ -191,7 +212,7 @@ test("schema command writes matches to stdout and to --out files", async () => {
 
 test("flat groups register top-level commands without a duplicate parent", () => {
   const names = CLI_GROUPS.filter((group) => group.flat).map((group) => group.name);
-  assert.deepEqual(names, ["auth", "events", "schema"]);
+  assert.deepEqual(names, ["auth", "overview", "events", "schema"]);
   for (const name of names) {
     const group = CLI_GROUPS.find((entry) => entry.name === name);
     assert.ok(group);

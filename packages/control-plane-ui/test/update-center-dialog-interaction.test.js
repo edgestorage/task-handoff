@@ -51,6 +51,7 @@ test("grouped updates preserve identity, confirmations revalidate, and events ow
     },
     "../../../i18n/apiError": { translateApiError: (error) => error.message },
     "../../../lib/random-id": { createBrowserUuid: () => "request-id" },
+    "../../../components/nodeIcon": await import("../src/components/nodeIcon.ts"),
     "../../../components/ui/button": { Button: wrapper("button") },
     "../../../components/ui/dialog": { Dialog: reka.DialogRoot, DialogContent: reka.DialogContent, DialogTitle: reka.DialogTitle, DialogDescription: reka.DialogDescription, DialogClose: reka.DialogClose },
     "../../../components/ui/alert-dialog": {

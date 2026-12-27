@@ -17,7 +17,8 @@ import {
 import {
   builtinManagedAppDefinitions,
   allowedManagedVersion,
-  managedVersionMinimum,
+  managedVersionBounds,
+  managedVersionRange,
   managedNodePackageRoot,
   resolveManagedVersion,
   detectFinalComputerCapabilities,
@@ -369,13 +370,11 @@ export class AppManagementManager {
 
   private async resolveRecipe(appId: string, recipe: InstallRecipe, capabilities: FinalComputerCapabilities, registry?: string, target = "latest") {
     const options = registry ? { registries: [registry] } : {};
-    const minimum = managedVersionMinimum(appId, recipe);
+    const range = managedVersionRange(appId, recipe);
     if (recipe.type === "registry-native-package" && target === "latest") {
-      const resolved = await this.resolveRegistryRecipe(recipe, capabilities, options);
-      if (minimum && !allowedManagedVersion(resolved.version, minimum)) throw new Error(`Expected version >= ${minimum}.`);
-      return resolved;
+      return this.resolveRegistryRecipe(recipe, capabilities, options, range);
     }
-    return minimum ? this.resolveVersion(recipe, capabilities, target, minimum, options) : recipe;
+    return range ? this.resolveVersion(recipe, capabilities, target, range, options) : recipe;
   }
 
   snapshot(): AppManagementSnapshot {
@@ -396,7 +395,7 @@ export class AppManagementManager {
             : cached?.fingerprint === fingerprint ? cached.source : "external";
         const projection = managedAppProjection(definition, detection, capabilities, source, target);
         const active = activeByApp.get(projection.id);
-        if (selected && (projection.canInstall || projection.canUpdate) && managedVersionMinimum(projection.id, selected)) {
+        if (selected && (projection.canInstall || projection.canUpdate) && managedVersionRange(projection.id, selected)) {
           const installed = projection.canUpdate ? this.installedSelection(projection.id, selected) : undefined;
           if (installed?.version) projection.version = installed.version;
           projection.targetVersion = installed?.pinned && installed.version ? installed.version : "latest";
@@ -462,7 +461,7 @@ export class AppManagementManager {
         : cached?.fingerprint === fingerprint ? cached.source : "external";
     const projection = managedAppProjection(definition, detection, capabilities, source, target);
     if (!selected.recipe || projection.canUpdate !== true || this.hasActiveOperation(appId)
-      || (managedVersionMinimum(appId, selected.recipe) && this.installedSelection(appId, selected.recipe)?.pinned)) {
+      || (managedVersionRange(appId, selected.recipe) && this.installedSelection(appId, selected.recipe)?.pinned)) {
       throw new AppManagementRequestError("app_operation_unavailable", projection.updateReason?.message || "The requested app update check is unavailable.", 409, { reason: projection.updateReason });
     }
     const policy = this.installEnvironment?.createExecutionPolicy();
@@ -595,11 +594,11 @@ export class AppManagementManager {
       const reason = availability.reason;
       throw new AppManagementRequestError("app_operation_unavailable", reason?.message || "The requested app operation is unavailable.", 409, { reason });
     }
-    const minimum = managedVersionMinimum(appId, operationRecipe);
-    if (targetVersion !== undefined && (operation === "uninstall" || !minimum || (targetVersion !== "latest" && !allowedManagedVersion(targetVersion, minimum)))) {
-      throw new AppManagementRequestError("app_version_invalid", minimum ? `Expected latest or an exact version >= ${minimum}.` : "Version selection is unavailable.", 400);
+    const range = managedVersionRange(appId, operationRecipe);
+    if (targetVersion !== undefined && (operation === "uninstall" || !range || (targetVersion !== "latest" && !allowedManagedVersion(targetVersion, range)))) {
+      throw new AppManagementRequestError("app_version_invalid", range ? `Expected latest or an exact version ${managedVersionBounds(range)}.` : "Version selection is unavailable.", 400);
     }
-    if (minimum && operation === "update" && !targetVersion && this.installedSelection(appId, operationRecipe)?.pinned) {
+    if (range && operation === "update" && !targetVersion && this.installedSelection(appId, operationRecipe)?.pinned) {
       throw new AppManagementRequestError("app_version_pinned", "An explicit version selection is required for this app.", 409);
     }
     const installPolicy = this.installEnvironment?.createExecutionPolicy();

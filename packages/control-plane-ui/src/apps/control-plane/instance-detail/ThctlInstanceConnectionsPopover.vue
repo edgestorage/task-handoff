@@ -42,6 +42,7 @@
           </Button>
         </header>
         <p class="thctl-connections-scope">{{ t("sessions.thctlConnections.scopeHint") }}</p>
+        <p class="thctl-connections-scope">{{ t("sessions.thctlConnections.defaultHint") }}</p>
       </div>
       <div v-if="error" class="thctl-connections-error" role="alert">{{ error }}</div>
       <div v-else-if="loading && !snapshot" class="thctl-connections-state" role="status">

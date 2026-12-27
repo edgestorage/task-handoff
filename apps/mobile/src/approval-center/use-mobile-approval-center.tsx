@@ -15,10 +15,7 @@ import type { MobileApprovalCenterState } from './controller';
 import { useActiveStories } from '../stories/use-active-stories';
 import { mobileAiSessionStore } from '../ai-sessions/store';
 import { mobileDirectoryStore } from '../directories/store';
-import {
-  useMobileControlPlaneRuntime,
-  type MobileControlPlaneRuntimeValue,
-} from '../control-plane/use-mobile-control-plane-runtime';
+import { useMobileControlPlaneRuntime } from '../control-plane/use-mobile-control-plane-runtime';
 import { mobileMetrics } from '../observability/mobile-metrics';
 import { useI18n } from '../i18n';
 import { MobileApprovalCenterController } from './controller';
@@ -45,7 +42,6 @@ export type MobileApprovalCenterContextValue = {
   pendingCount: number;
   preferredExpanded: boolean;
   registerHeaderInset(height: number): () => void;
-  registerOcclusion(kind: OcclusionKind, height?: number): () => void;
   revealAndExpand(): void;
   retry(source?: Parameters<MobileApprovalCenterController['retry']>[0]): void;
   scrollOffset: number;
@@ -72,7 +68,6 @@ const EMPTY_VALUE: MobileApprovalCenterContextValue = {
   pendingCount: 0,
   preferredExpanded: false,
   registerHeaderInset: () => () => undefined,
-  registerOcclusion: () => () => undefined,
   revealAndExpand: () => undefined,
   retry: () => undefined,
   scrollOffset: 0,
@@ -85,22 +80,10 @@ const EMPTY_VALUE: MobileApprovalCenterContextValue = {
 };
 
 const Context = createContext<MobileApprovalCenterContextValue>(EMPTY_VALUE);
+const RegisterOcclusionContext = createContext<(kind: OcclusionKind, height?: number) => () => void>(() => () => undefined);
 
-export function MobileApprovalCenterProvider({ children }: { children: ReactNode }) {
+export function MobileApprovalCenterProvider({ children, visible = true }: { children: ReactNode; visible?: boolean }) {
   const runtime = useMobileControlPlaneRuntime();
-  return <MobileApprovalCenterStateProvider
-    key={runtime.controlPlaneId ?? '__inactive__'}
-    runtime={runtime}
-  >{children}</MobileApprovalCenterStateProvider>;
-}
-
-function MobileApprovalCenterStateProvider({
-  children,
-  runtime,
-}: {
-  children: ReactNode;
-  runtime: MobileControlPlaneRuntimeValue;
-}) {
   const { t } = useI18n();
   const online = runtime.phase === 'connected';
   const [preferredExpanded, setPreferredExpanded] = useState(false);
@@ -114,6 +97,18 @@ function MobileApprovalCenterStateProvider({
 
   const { controller: stories } = useActiveStories();
   const controlPlaneId = runtime.controlPlaneId;
+  const [interactionOwner, setInteractionOwner] = useState(controlPlaneId);
+  const resetInteraction = useCallback((placement?: ApprovalCenterFabPlacement) => {
+    setPreferredExpanded(false);
+    setScrollOffsetState(0);
+    setSelectedKey(undefined);
+    setDetailKey(undefined);
+    setFabPlacement((current) => placement ?? (current.visibility === 'docked' ? current : { ...current, visibility: 'docked' }));
+  }, []);
+  if (interactionOwner !== controlPlaneId) {
+    setInteractionOwner(controlPlaneId);
+    resetInteraction(DEFAULT_APPROVAL_CENTER_PLACEMENT);
+  }
   const emptyAi = mobileAiSessionStore.profile(controlPlaneId || '__inactive__');
   const emptyDirectory = mobileDirectoryStore.profile(controlPlaneId || '__inactive__');
   useSyncExternalStore(
@@ -150,13 +145,6 @@ function MobileApprovalCenterStateProvider({
     sources: {} as MobileApprovalCenterContextValue['sourceHealth'],
     actions: {} as MobileApprovalCenterContextValue['actions'],
   }), []);
-  const resetInteraction = useCallback(() => {
-    setPreferredExpanded(false);
-    setScrollOffsetState(0);
-    setSelectedKey(undefined);
-    setDetailKey(undefined);
-    setFabPlacement((current) => current.visibility === 'docked' ? current : { ...current, visibility: 'docked' });
-  }, [setDetailKey, setFabPlacement, setPreferredExpanded, setScrollOffsetState, setSelectedKey]);
   const subscribe = useCallback((listener: () => void) => {
     if (!controller) return () => undefined;
     return controller.subscribe(() => {
@@ -217,18 +205,18 @@ function MobileApprovalCenterStateProvider({
 
   const pendingCount = approvalCenterPendingCount(state.items);
   useEffect(() => {
-    if (!pendingCount) return;
+    if (!visible || !pendingCount) return;
     const timer = setTimeout(() => {
       void AccessibilityInfo.isScreenReaderEnabled().then((enabled) => {
         if (enabled) AccessibilityInfo.announceForAccessibility(t('approvalCenter.pendingCount', { count: pendingCount }));
       }).catch(() => undefined);
     }, 400);
     return () => clearTimeout(timer);
-  }, [pendingCount, t]);
+  }, [pendingCount, t, visible]);
 
   useEffect(() => {
-    mobileMetrics.record('mobile-approval-center.render', { screen: 'overlay', result: pendingCount ? 'visible' : 'hidden' }, pendingCount);
-  }, [pendingCount]);
+    mobileMetrics.record('mobile-approval-center.render', { screen: 'overlay', result: visible && pendingCount ? 'visible' : 'hidden' }, pendingCount);
+  }, [pendingCount, visible]);
 
   const registerOcclusion = useCallback((kind: OcclusionKind, height = 0) => {
     const registration = { id: Symbol(kind), kind, height: Math.max(0, height) };
@@ -247,7 +235,7 @@ function MobileApprovalCenterStateProvider({
     keyboardHeight,
     ...occlusions.filter((entry) => entry.kind === 'composer' || entry.kind === 'detail').map((entry) => entry.height),
   );
-  const obstructed = keyboardHeight > 0 || occlusions.some((entry) => entry.kind === 'detail' || entry.kind === 'modal' || entry.kind === 'composer');
+  const obstructed = keyboardHeight > 0 || occlusions.some((entry) => entry.kind === 'detail' || entry.kind === 'modal');
   const expanded = preferredExpanded && pendingCount > 0 && !obstructed && fabPlacement.visibility === 'docked';
 
   const decide = useCallback((item: ApprovalCenterItem, input: { decision?: string; optionId?: string; response?: string; retry?: boolean }) => {
@@ -258,10 +246,11 @@ function MobileApprovalCenterStateProvider({
   }, [controller]);
   const collapse = useCallback(() => setPreferredExpanded(false), []);
   const revealAndExpand = useCallback(() => {
+    if (keyboardHeight > 0) Keyboard.dismiss();
     setFabPlacement((current) => current.visibility === 'docked' ? current : { ...current, visibility: 'docked' });
     setPreferredExpanded(true);
-  }, []);
-  const expandOrCollapse = useCallback(() => setPreferredExpanded((current) => !current), [setPreferredExpanded]);
+  }, [keyboardHeight]);
+  const expandOrCollapse = expanded ? collapse : revealAndExpand;
   const selectItem = useCallback((key?: string) => setSelectedKey(key), [setSelectedKey]);
   const setDetailItem = useCallback((item?: ApprovalCenterItem) => setDetailKey(item?.key), [setDetailKey]);
   const setScrollOffset = useCallback((offset: number) => setScrollOffsetState(offset), [setScrollOffsetState]);
@@ -284,7 +273,6 @@ function MobileApprovalCenterStateProvider({
     pendingCount,
     preferredExpanded,
     registerHeaderInset,
-    registerOcclusion,
     revealAndExpand,
     retry,
     scrollOffset,
@@ -307,7 +295,6 @@ function MobileApprovalCenterStateProvider({
     pendingCount,
     preferredExpanded,
     registerHeaderInset,
-    registerOcclusion,
     revealAndExpand,
     retry,
     scrollOffset,
@@ -320,7 +307,9 @@ function MobileApprovalCenterStateProvider({
     state.items,
     state.sources,
   ]);
-  return <Context.Provider value={value}>{children}</Context.Provider>;
+  return <RegisterOcclusionContext.Provider value={registerOcclusion}>
+    <Context.Provider value={value}>{children}</Context.Provider>
+  </RegisterOcclusionContext.Provider>;
 }
 
 export function useMobileApprovalCenter() {
@@ -328,6 +317,6 @@ export function useMobileApprovalCenter() {
 }
 
 export function useApprovalCenterOcclusion(kind: OcclusionKind, active = true, height = 0) {
-  const { registerOcclusion } = useContext(Context);
+  const registerOcclusion = useContext(RegisterOcclusionContext);
   useEffect(() => active ? registerOcclusion(kind, height) : undefined, [active, height, kind, registerOcclusion]);
 }

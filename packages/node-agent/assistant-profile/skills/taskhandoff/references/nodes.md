@@ -4,9 +4,24 @@
 
 ## 先看现状，再选路径
 
-- `thctl node list --json` 返回节点目录投影（`status`、`health`、`connectionMode`、`connectionPath`、`lastSeenAt`、`capabilities`）。
+- `thctl node list --json` 返回节点目录投影（`connectionEnabled`、`status`、`health`、`connectionMode`、`connectionPhase`、`lastSeenAt`、`capabilities`）。
 - `thctl node show <nodeId> --json` 只在这个可见目录里查找，找不到会以退出码 7 失败；这不代表节点被删除，也可能只是当前 profile 或权限看不到。
-- `thctl node check <nodeId> --json` 主动探测 Agent 并报告健康状态。
+- 已有 `node inspect` 返回的状态和实例列表时直接复用。`thctl node check <nodeId> --json` 会主动探测，不是静态查询。受管连接经授权加 `--yes`；不要使用 `--dry-run` 探测。
+
+节点列表可能包含较大的 `capabilities`/`error` 对象。默认只取定位和健康字段，需要查看节点下的实例时优先使用 `--node`：
+
+```sh
+thctl node list --json |
+jq 'map({id, name, status, health, connectionMode, connectionPhase})'
+
+thctl node show "$TASK_HANDOFF_NODE_ID" --json |
+jq '{id, name, connectionEnabled, status, health, connectionMode, connectionPhase, lastSeenAt, error}'
+
+thctl instance list --node "$TASK_HANDOFF_NODE_ID" --json |
+jq 'map({id, name, status, connectionStatus, ready})'
+```
+
+节点 `status`/`health` 正常不代表实例健康：继续检查实例的 `connectionStatus`、`ready` 和所需能力。若节点显示降级或离线，先看 `connectionEnabled`、`connectionPhase`、`error` 和最近活动，再决定是否执行 `node check`；不要把完整能力数组直接输出到对话。
 
 节点级写命令（`folders`、`runtimes`、`settings`、`updates`、`pairing`、`connections`）受目标 Node Agent 能力门控；退出码 14 表示该节点版本不支持这项能力，应升级节点，不要绕过。涉及两台 Control Plane 时分别确认当前 `--profile`，不要把两边的节点 ID 混用。
 
@@ -40,7 +55,7 @@
 节点已由面板 A 管理，希望它同时连到面板 B：
 
 1. 在 **B** 上创建加入邀请（B 的 profile）：`thctl node-join invite --json`。
-2. 在 **A** 上对该节点执行 `thctl node connections create <nodeId> --config <file>`，请求体含 `controlPlaneUrl`（B）和一次性 `joinToken`，先用 `thctl schema node connections create --format json` 核对字段。
+2. 在 **A** 上对该节点执行 `thctl node connections create <nodeId> --config <file>`，请求体含 `controlPlaneUrl`（B）和一次性 `joinToken`，先用 `thctl schema node "connections create" --format json` 核对字段。
 3. 用 `thctl node connections list <nodeId> --json` 检查连接状态；不再需要时 `node connections remove <nodeId> <connectionId>`。移除连接不会停止节点上的实例。
 
 ### 当前面板只能访问目标 Agent（直连）

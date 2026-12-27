@@ -88,7 +88,7 @@
       <div v-if="loading && !nodes.length" class="list-empty">{{ t("instances.list.loading") }}</div>
       <div v-else-if="error" class="list-empty error">{{ error }}</div>
       <ScrollArea v-else class="instance-rows">
-        <div class="instance-rows-content">
+        <div class="instance-rows-content" :class="{ grouped: groupByNode }">
         <template v-for="group in instanceGroups" :key="group.key">
           <ContextMenu v-if="groupByNode">
             <ContextMenuTrigger as-child :disabled="!group.node">
@@ -100,7 +100,7 @@
                 :data-connection="group.disconnected ? 'disabled' : 'enabled'"
                 @click="toggleGroup(group.key)"
               >
-                <Server class="instance-group-icon" :size="15" />
+                <ConnectionStatusIcon kind="node" :state="group.disconnected ? 'disconnected' : group.node?.status" />
                 <span class="instance-group-name">{{ group.label }}</span>
                 <span v-if="group.pendingAction || group.connectionLabel" class="instance-group-status" :data-phase="group.resourcePhase || group.connectionPhase" :data-busy="group.busy">
                   <LoaderCircle v-if="group.busy" :size="13" aria-hidden="true" />
@@ -156,14 +156,9 @@
                 @contextmenu="$emit('selectInstance', instance.id, 'contextmenu')"
               >
                 <button type="button" class="instance-row-content" @click="$emit('selectInstance', instance.id)">
-                  <span class="status-dot" :data-state="instance.connectionStatus" />
+                  <ConnectionStatusIcon kind="instance" :runtime-type="instance.runtime?.type" :state="instance.connectionStatus" />
                   <span class="instance-row-main">
-                    <span class="instance-row-title">
-                      <span v-if="instance.runtime" class="instance-runtime-icon" role="img" :aria-label="instanceRuntimeLabel(instance)" :title="instanceRuntimeLabel(instance)">
-                        <InstanceRuntimeIcon :runtime-type="instance.runtime.type" />
-                      </span>
-                      <strong>{{ instanceDisplayName(instance) }}</strong>
-                    </span>
+                    <strong>{{ instanceDisplayName(instance) }}</strong>
                     <small v-if="isInstanceNodeDisconnected(instance)" class="instance-row-status instance-row-node-status">
                       <Unplug :size="11" aria-hidden="true" />
                       <span>{{ t("instances.lifecycle.nodeDisconnected") }}</span>
@@ -223,8 +218,8 @@
 import { useInstanceHoverMention } from "../../../components/ai-session/hoverMention";
 import { computed, reactive, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
-import { ChevronRight, Copy, LoaderCircle, MoreHorizontal, PanelLeftClose, PanelLeftOpen, Pencil, Plug, Plus, RefreshCw, Search, Server, Settings, Unplug } from "@lucide/vue";
-import InstanceRuntimeIcon from "../../../components/InstanceRuntimeIcon.vue";
+import { ChevronRight, Copy, LoaderCircle, MoreHorizontal, PanelLeftClose, PanelLeftOpen, Pencil, Plug, Plus, RefreshCw, Search, Settings, Unplug } from "@lucide/vue";
+import ConnectionStatusIcon from "../../../components/ConnectionStatusIcon.vue";
 import type { InstanceBoardItem, Node, NodeFleetResourceState } from "../../../api/types";
 import type { ConfigSyncDirection } from "@task-handoff/protocol/config-sync";
 import { Button } from "../../../components/ui/button";
@@ -308,19 +303,6 @@ const temporaryListOpen = ref(false);
 
 function instanceNodeLabel(instance: InstanceBoardItem) {
   return instance.node?.name || instance.nodeId;
-}
-
-function instanceRuntimeLabel(instance: InstanceBoardItem) {
-  if (instance.runtime?.type === "local") {
-    return t("instances.list.localRuntime");
-  }
-  if (instance.runtime?.type === "docker") {
-    return t("instances.list.dockerRuntime");
-  }
-  if (instance.runtime?.type === "kubernetes") {
-    return t("instances.list.kubernetesRuntime");
-  }
-  return instance.runtime?.type === "wsl" ? t("instances.runtimeNames.wsl") : instance.runtime?.name;
 }
 
 /**
@@ -664,6 +646,9 @@ function openNewInstanceFromTemporaryList() {
 }
 
 .instance-rows-content {
+  --instance-icon-size: 14px;
+  --instance-icon-gap: 8px;
+  --node-inset: 4px;
   min-height: 100%;
   padding-right: 11px;
 }
@@ -722,12 +707,10 @@ function openNewInstanceFromTemporaryList() {
   grid-template-columns: minmax(0, 1fr) auto;
   align-self: start;
   width: 100%;
-  gap: 8px;
   border: 0;
   border-radius: 6px;
   background: transparent;
   color: inherit;
-  margin-bottom: 4px;
   padding: 0;
 }
 
@@ -745,15 +728,19 @@ function openNewInstanceFromTemporaryList() {
 
 .instance-row-content {
   display: grid;
-  grid-template-columns: 12px minmax(0, 1fr);
+  grid-template-columns: var(--instance-icon-size) minmax(0, 1fr);
   min-width: 0;
-  gap: 2px 9px;
+  gap: 1px var(--instance-icon-gap);
   border: 0;
   background: transparent;
   color: inherit;
   cursor: pointer;
-  padding: 8px;
+  padding: 5px 4px 5px 8px;
   text-align: left;
+}
+
+.instance-rows-content.grouped .instance-row-content {
+  padding-inline-start: calc(var(--node-inset) + 16px);
 }
 
 .instance-row-content:focus-visible {
@@ -766,7 +753,7 @@ function openNewInstanceFromTemporaryList() {
   display: grid;
   align-self: center;
   justify-self: end;
-  padding-right: 8px;
+  padding-right: 4px;
 }
 
 .instance-menu-trigger {
@@ -812,11 +799,11 @@ function openNewInstanceFromTemporaryList() {
 
 .instance-group-label {
   display: grid;
-  grid-template-columns: 20px minmax(0, 1fr) auto 16px;
+  grid-template-columns: var(--instance-icon-size) minmax(0, 1fr) auto 16px;
   align-items: center;
   width: 100%;
   min-height: 28px;
-  gap: 6px;
+  gap: var(--instance-icon-gap);
   border: 0;
   border-radius: 6px;
   background: transparent;
@@ -825,8 +812,8 @@ function openNewInstanceFromTemporaryList() {
   font: inherit;
   font-size: 13px;
   font-weight: 500;
-  margin: 3px 0 2px;
-  padding: 0 4px 0 0;
+  margin: 4px 0 2px;
+  padding: 0 4px 0 var(--node-inset);
   text-align: left;
 }
 
@@ -849,11 +836,6 @@ function openNewInstanceFromTemporaryList() {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-.instance-group-icon {
-  justify-self: center;
-  color: var(--text-muted);
 }
 
 .instance-group-name {
@@ -885,6 +867,9 @@ function openNewInstanceFromTemporaryList() {
 }
 
 .instance-group-collapse-inner {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 2px;
   min-height: 0;
   overflow: hidden;
 }
@@ -906,44 +891,15 @@ function openNewInstanceFromTemporaryList() {
   padding: 5px;
 }
 
-.status-dot {
-  width: 9px;
-  height: 9px;
-  border-radius: 999px;
-  background: var(--text-subtle);
-  margin-top: 5px;
-}
-
-.status-dot[data-state="online"] {
-  background: var(--status-success);
-  box-shadow: 0 0 14px color-mix(in srgb, var(--status-success) 58%, transparent);
-}
-
-.status-dot[data-state="offline"] {
-  background: var(--status-warning);
-}
-
-.status-dot[data-state="endpoint-unreachable"] {
-  background: var(--status-danger);
+.instance-row-content > .connection-status-icon {
+  align-self: start;
+  margin-top: 2px;
 }
 
 .instance-row-main {
   display: grid;
   min-width: 0;
-  gap: 2px;
-}
-
-.instance-row-title {
-  display: flex;
-  align-items: center;
-  min-width: 0;
-  gap: 6px;
-}
-
-.instance-runtime-icon {
-  display: inline-flex;
-  flex: 0 0 auto;
-  color: var(--text-muted);
+  gap: 1px;
 }
 
 .instance-row-main strong,
@@ -956,12 +912,10 @@ function openNewInstanceFromTemporaryList() {
 
 .instance-row-main strong {
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
   color: var(--instance-list-title);
   font-size: 13px;
   font-weight: 500;
+  line-height: 18px;
 }
 
 .instance-row-main small,

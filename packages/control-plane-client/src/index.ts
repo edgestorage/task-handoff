@@ -1,6 +1,7 @@
 export * from "./transport.ts";
 export * from "./mobile-routes.ts";
 export * from "./ai-sessions.ts";
+export * from "./notification-center.ts";
 export * from "./ai-session-search.ts";
 export * from "./ai-session-commands.ts";
 export * from "./ai-session-mentions.ts";

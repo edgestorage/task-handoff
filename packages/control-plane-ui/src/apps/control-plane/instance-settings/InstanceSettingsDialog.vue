@@ -47,7 +47,7 @@
                           :aria-current="candidate.id === instance.id ? 'true' : undefined"
                           @select="requestInstanceSwitch(candidate.id)"
                         >
-                          <span class="status-dot" :data-state="candidate.connectionStatus" />
+                          <ConnectionStatusIcon kind="instance" :runtime-type="candidate.runtime?.type" :state="candidate.connectionStatus" />
                           <span class="control-plane-instance-menu-copy">
                             <strong>{{ switchableInstanceName(candidate) }}</strong>
                             <small v-if="!switchInstancesGrouped">{{ switchableInstanceNodeName(candidate) }}</small>
@@ -651,6 +651,7 @@ import { resolveGitCredential, type GitCredentialPublic } from "@task-handoff/pr
 import type { AppManagementJob, AppManagementOperation, AppManagementSnapshot, CodexInstanceSettings, InstanceBoardItem, ManagedAppProjection, ModelConfig, ModelSelection, UpdateControlledInstanceInput } from "../../../api/types";
 import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "../../../components/ui/alert-dialog";
 import { Badge } from "../../../components/ui/badge";
+import ConnectionStatusIcon from "../../../components/ConnectionStatusIcon.vue";
 import { Button } from "../../../components/ui/button";
 import AiAgentIcon from "../../../components/AiAgentIcon.vue";
 import { isAiAgentId } from "../../../components/aiAgentIcon";

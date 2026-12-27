@@ -46,27 +46,34 @@ const mockFolders = ['root', 'last', 'bound', 'one'].map((id) => ({
   id, name: id, path: id === 'root' ? '/projects' : `/projects/${id}`, origin: 'user',
 }));
 const mockApi = {
+  admin: { getSettings: jest.fn(async () => ({ mentionTrigger: '@' })) },
   resources: {
     nodeLocalFolders: jest.fn(async () => mockFolders),
     instanceWorkspaceSource: jest.fn(async () => ({ type: 'local-folder', path: '/projects', localFolderId: 'root' })),
     models: jest.fn(async () => ({ models: [] })),
   },
-  aiSessions: { workspace: jest.fn(async () => ({ availability: 'not-worktree' })) },
+  aiSessions: {
+    workspace: jest.fn(async () => ({ availability: 'not-worktree' })),
+    create: jest.fn(async () => ({ aiSessionId: 'created' })),
+  },
 };
 
 jest.mock('expo-router', () => ({ router: { replace: jest.fn() }, useLocalSearchParams: () => mockParams }));
 jest.mock('../src/directories/use-directories', () => ({ useActiveDirectories: () => mockDirectory }));
+const mockSessions = { instances: [] };
+jest.mock('../src/ai-sessions/use-active-sessions', () => ({ useActiveAiSessionsSnapshot: () => mockSessions }));
 jest.mock('../src/stories/use-active-stories', () => ({ useActiveStories: () => ({ state: mockStoryState }) }));
 jest.mock('../src/instance-scope/use-instance-scope', () => ({ useInstanceScope: () => ({ scope: { kind: 'all' } }) }));
 jest.mock('../src/components/MobileToast', () => ({ useMobileToast: () => ({ show: jest.fn() }) }));
 jest.mock('../src/components/ThAssistantPortrait', () => ({ ThAssistantPortrait: () => null, useAssistantPortraitFollow: () => ({ follow: false, touchHandlers: {} }) }));
 jest.mock('../src/ai-sessions/use-story-session-folders', () => ({ useStorySessionFolders: (folders: unknown[]) => folders }));
 jest.mock('../src/control-plane/use-mobile-control-plane-runtime', () => ({
-  useMobileControlPlaneRuntime: () => ({ api: mockApi, coordinator: { register: jest.fn(() => () => undefined) } }),
+  useMobileControlPlaneRuntime: () => ({ api: mockApi, controlPlaneId: 'cp-1', phase: 'connected', coordinator: { register: jest.fn(() => () => undefined) } }),
   useOptionalMobileControlPlaneRuntime: () => ({ api: mockApi, coordinator: { register: jest.fn(() => () => undefined) } }),
 }));
 jest.mock('../src/control-plane/client', () => ({ createMobileControlPlaneClient: () => ({ api: mockApi }) }));
 jest.mock('../src/control-plane/runtime', () => ({
+  mobileCreateRequestStore: { getOrCreate: async () => 'request', clear: jest.fn() },
   mobileProfileStore: { active: async () => ({ identity: { controlPlaneId: 'cp-1' } }) },
   mobileSecureStore: {},
 }));
@@ -77,6 +84,7 @@ jest.mock('../src/ai-sessions/NewSessionForm', () => ({ NewSessionForm: (props: 
 
 beforeEach(async () => {
   jest.clearAllMocks();
+  mockInstances[0].capabilities = {};
   for (const key of Object.keys(mockParams)) delete mockParams[key];
   mockStoryState.stories = [];
   mockStoryState.localAssistant = undefined;
@@ -94,6 +102,42 @@ async function openComposer() {
   const props = () => form().props as NewSessionFormProps;
   return { screen, form, props };
 }
+
+test.each([true, false])('new session allows session mentions independently of workspace file support (%s)', async (files) => {
+  mockInstances[0].capabilities = {
+    aiSessionCreationMentions: files, aiSessionResourceMentions: true,
+    aiSessionProviders: [{ agent: 'codex', actions: {}, timeline: {}, mentions: { files: true, aiSessions: true, references: { aiSessions: true } } }],
+  };
+  mockApi.resources.instanceWorkspaceSource.mockRejectedValueOnce(new Error('no local folder source'));
+  Object.assign(mockParams, { instanceId: 'local', message: '@' });
+  const { props } = await openComposer();
+  await waitFor(() => expect(props().mentionContext?.cwd).toBe('/projects'));
+  expect(props().mentionTrigger).toBe('@');
+  expect(props().mentionContext).toMatchObject({
+    capabilities: { files, aiSessions: true }, sessions: mockSessions,
+    creation: { workspaceSelection: { type: 'current' } },
+  });
+  expect(props().busy).toBe(false);
+  expect(props().disabled).toBe(false);
+  expect(mockApi.aiSessions.workspace).not.toHaveBeenCalled();
+});
+
+test('first message sends the selected session reference and its trimmed text range', async () => {
+  mockInstances[0].capabilities = {
+    aiSessionMessageMentions: true, aiSessionResourceMentions: true,
+    aiSessionProviders: [{ agent: 'codex', actions: {}, timeline: {}, mentions: { aiSessions: true, references: { aiSessions: true } } }],
+  };
+  Object.assign(mockParams, { instanceId: 'local' });
+  const { form, props } = await openComposer();
+  await waitFor(() => expect(props().selectedFolderId).toBe('root'));
+  await waitFor(() => expect(props().busy).toBe(false));
+  const reference = { kind: 'ai-session', name: 'Planner', path: 'session://ins_0000000000001/ses_0000000000001' };
+  await fireEvent(form(), 'messageChange', '  @Planner follow up', [{ start: 2, end: 10, reference }]);
+  await fireEvent(form(), 'create');
+  await waitFor(() => expect(mockApi.aiSessions.create).toHaveBeenCalledWith('local', expect.objectContaining({
+    message: '@Planner follow up', references: [reference], mentions: [{ start: 0, end: 8, reference }],
+  })));
+});
 
 test('Story new session restores the inherited agent and only offers instances on the Story owner node', async () => {
   mockStoryState.stories = [{ id: 'story-1', ownerNodeId: 'node-1' }];

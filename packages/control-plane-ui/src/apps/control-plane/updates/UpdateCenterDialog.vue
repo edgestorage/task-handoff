@@ -109,7 +109,8 @@
 <script setup lang="ts">
 import { computed, nextTick, reactive, ref, watch, type ComponentPublicInstance } from "vue";
 import { useI18n } from "vue-i18n";
-import { AppWindow, Download, Laptop, LoaderCircle, Network, PackageCheck, RefreshCw, Server, X } from "@lucide/vue";
+import { AppWindow, Download, Laptop, LoaderCircle, PackageCheck, RefreshCw, Server, X } from "@lucide/vue";
+import { NodeIcon } from "../../../components/nodeIcon";
 import type { UpdateCenterSummary, UpdateCenterTarget } from "@task-handoff/protocol/update-center";
 import { checkNodeUpdate, applyNodeUpdate, updateInstanceApp } from "../../../api/queries";
 import { translateApiError } from "../../../i18n/apiError";
@@ -145,7 +146,7 @@ const local = computed(() => desktopUpdateStatus(desktopState.value));
 const pending = reactive(new Set<string>());
 const rowErrors = reactive(new Map<string, string>());
 const rows = new Map<string, HTMLElement>();
-const groupIcons = { active: LoaderCircle, desktop: Laptop, server: Server, node: Network, app: AppWindow };
+const groupIcons = { active: LoaderCircle, desktop: Laptop, server: Server, node: NodeIcon, app: AppWindow };
 const filters: UpdateFilter[] = ["updates", "attention", "all"];
 const filter = ref<UpdateFilter>("all");
 type Confirmation = { target: UpdateCenterTarget; message: string; check?: Awaited<ReturnType<typeof checkNodeUpdate>> };

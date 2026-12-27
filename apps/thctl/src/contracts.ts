@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { instanceInspect, instanceInspectSchema, nodeInspect, nodeInspectSchema, overview, overviewSchema } from "./commands/topology.ts";
 import {
   AiSessionUploadedAttachmentSchema,
   ControlPlaneAiSessionsSchema,
@@ -170,7 +171,7 @@ const profileLabelInput = inputOf({ label: z.string() });
 
 const profileGroup = group("profile", "Manage Control Plane profiles", [
   {
-    id: "profile add", group: "profile", name: "add", stage: "A",
+    id: "profile add", group: "profile", name: "add", effect: "profile", stage: "A",
     summary: "Add a Control Plane profile and pin its identity fingerprint",
     args: [{ name: "origin", description: "Control Plane origin, for example https://control.example.com", required: true }],
     options: [{ flags: "--label <label>", description: "Profile label (defaults to the host name)" }],
@@ -187,7 +188,7 @@ const profileGroup = group("profile", "Manage Control Plane profiles", [
     handler: profileList,
   },
   {
-    id: "profile use", group: "profile", name: "use", stage: "A",
+    id: "profile use", group: "profile", name: "use", effect: "profile", stage: "A",
     summary: "Set the default profile",
     args: [{ name: "label", description: "Profile label", required: true }],
     input: profileLabelInput,
@@ -222,7 +223,7 @@ const profileGroup = group("profile", "Manage Control Plane profiles", [
 
 const sessionGroup = group("auth", "Authenticate the CLI against a Control Plane", [
   {
-    id: "login", group: "auth", name: "login", stage: "A",
+    id: "login", group: "auth", name: "login", effect: "session", stage: "A",
     summary: "Authorize this CLI through the Control Plane web login",
     options: [{ flags: "--device", description: "Use the device authorization flow for machines without a browser" }],
     input: inputOf({ device: z.boolean().optional() }),
@@ -231,7 +232,7 @@ const sessionGroup = group("auth", "Authenticate the CLI against a Control Plane
     handler: loginCommand,
   },
   {
-    id: "logout", group: "auth", name: "logout", stage: "A",
+    id: "logout", group: "auth", name: "logout", effect: "session", stage: "A",
     summary: "Revoke the stored CLI session on the server and locally",
     input: emptyInput,
     output: z.object({ profile: z.string(), revoked: z.boolean() }),
@@ -246,6 +247,13 @@ const sessionGroup = group("auth", "Authenticate the CLI against a Control Plane
   },
 ], { flat: true });
 
+const overviewGroup = group("overview", "Show visible resource topology", [{
+  id: "overview", group: "overview", name: "overview", stage: "B",
+  summary: "Show visible nodes and their instances in one compact snapshot",
+  input: emptyInput, output: overviewSchema, handler: overview,
+}], { flat: true });
+
+const inspectTarget: CliArgument = { name: "target", description: "ID or exact, unique display name", required: true };
 const instanceIdArg: CliArgument = { name: "instanceId", description: "Controlled instance ID", required: true };
 
 const instanceGroup = group("instance", "Inspect and control instances", [
@@ -266,7 +274,12 @@ const instanceGroup = group("instance", "Inspect and control instances", [
     handler: instanceShow,
   },
   {
-    id: "instance shell", group: "instance", name: "shell", stage: "A",
+    id: "instance inspect", group: "instance", name: "inspect", stage: "B",
+    summary: "Inspect an instance and its node by instance ID or exact name",
+    args: [inspectTarget], input: inputOf({ target: z.string() }), output: instanceInspectSchema, handler: instanceInspect,
+  },
+  {
+    id: "instance shell", group: "instance", name: "shell", effect: "execute", stage: "A",
     summary: "Open an interactive shell inside a controlled instance",
     args: [instanceIdArg],
     input: inputOf({ instanceId: z.string() }),
@@ -276,7 +289,7 @@ const instanceGroup = group("instance", "Inspect and control instances", [
     handler: instanceShell,
   },
   {
-    id: "instance exec", group: "instance", name: "exec", stage: "A",
+    id: "instance exec", group: "instance", name: "exec", effect: "execute", stage: "A",
     summary: "Execute one command inside a controlled instance with raw argv and streams",
     args: [
       instanceIdArg,
@@ -307,7 +320,7 @@ const instanceGroup = group("instance", "Inspect and control instances", [
     handler: instanceCreate,
   },
   {
-    id: "instance delete", group: "instance", name: "delete", stage: "B", write: true,
+    id: "instance delete", group: "instance", name: "delete", approvalProtocolRequired: true, stage: "B", write: true,
     summary: "Delete a controlled instance, optionally deleting its volumes",
     args: [instanceIdArg],
     options: [{ flags: "--volumes", description: "Also delete the instance's managed volumes (irreversible)" }],
@@ -428,7 +441,7 @@ const instanceGroup = group("instance", "Inspect and control instances", [
     handler: instanceAppUpdate,
   },
   {
-    id: "instance app check-update", group: "instance", name: "app check-update", stage: "B",
+    id: "instance app check-update", group: "instance", name: "app check-update", effect: "probe", stage: "B",
     summary: "Check whether a managed app has an available update (read-only)",
     args: [
       { name: "instanceId", description: "Controlled instance ID", required: true },
@@ -1094,7 +1107,7 @@ const appSessionGroup = group("app-session", "Inspect and control app sessions",
     handler: appSessionTerminal,
   },
   {
-    id: "app-session terminal-input", group: "app-session", name: "terminal-input", stage: "B", write: true,
+    id: "app-session terminal-input", group: "app-session", name: "terminal-input", explicitYes: true, stage: "B", write: true,
     summary: `Send up to ${APP_TERMINAL_INPUT_MAX_BYTES} UTF-8 bytes to a running TTY with --yes; acceptance does not imply command completion`,
     args: [
       { name: "instanceId", description: "Controlled instance ID", required: true },
@@ -1210,6 +1223,11 @@ const nodeGroup = group("node", "Inspect nodes", [
     input: inputOf({ nodeId: z.string() }),
     output: ControlPlaneNodeDirectoryEntrySchema,
     handler: nodeShow,
+  },
+  {
+    id: "node inspect", group: "node", name: "inspect", stage: "B",
+    summary: "Inspect a node and its visible instances by node ID or exact name",
+    args: [inspectTarget], input: inputOf({ target: z.string() }), output: nodeInspectSchema, handler: nodeInspect,
   },
   {
     id: "node rename", group: "node", name: "rename", stage: "B", write: true,
@@ -1722,6 +1740,7 @@ const schemaGroup = group("schema", "Export the machine-readable CLI contract", 
 export const CLI_GROUPS: readonly CliGroup[] = [
   profileGroup,
   sessionGroup,
+  overviewGroup,
   instanceGroup,
   aiSessionGroup,
   appSessionGroup,

@@ -4,6 +4,7 @@ import { useI18n } from "vue-i18n";
 import type { NotificationPolicy as Policy } from "@task-handoff/protocol/node-notifications";
 import { sharedControlPlaneClient } from "../../../api/sharedClient";
 import { Switch } from "../../../components/ui/switch";
+import { ToggleGroup, ToggleGroupItem } from "../../../components/ui/toggle-group";
 import NotificationPolicy from "./NotificationPolicy.vue";
 import type { useDesktopNotifications } from "./useDesktopNotifications";
 
@@ -65,6 +66,12 @@ function setCompletion(sessionCompletion: boolean) {
   }
 }
 
+function setSystemMode(mode: unknown) {
+  if (props.desktop?.notifyWhenAway && (mode === "background" || mode === "away")) {
+    props.desktop.notifyWhenAway.value = mode === "away";
+  }
+}
+
 watch(() => new Map(props.nodes.map(node => [node.id, {
   supportsCompletion: node.supportsCompletion, revision: props.policyVersions[node.id],
 }])), (nodes, previous) => {
@@ -92,6 +99,15 @@ onBeforeUnmount(() => states.forEach(state => state.controller?.abort()));
       <label v-if="desktop" class="preference">{{ t('navigation.notifications.system') }}
         <Switch v-model="desktop.enabled.value" :aria-label="t('navigation.notifications.system')" />
       </label>
+      <div v-if="desktop?.notifyWhenAway" class="preference system-mode">
+        <span>{{ t('navigation.notifications.systemMode') }}</span>
+        <ToggleGroup type="single" class="setup-modes" :disabled="!desktop.enabled.value"
+          :aria-label="t('navigation.notifications.systemMode')" :model-value="desktop.notifyWhenAway.value ? 'away' : 'background'"
+          @update:model-value="setSystemMode">
+          <ToggleGroupItem value="background">{{ t('navigation.notifications.backgroundOnly') }}</ToggleGroupItem>
+          <ToggleGroupItem value="away">{{ t('navigation.notifications.whenAway') }}</ToggleGroupItem>
+        </ToggleGroup>
+      </div>
       <label v-if="desktop" class="preference">{{ t('navigation.notifications.preview') }}
         <Switch v-model="desktop.preview.value" :disabled="!desktop.enabled.value" :aria-label="t('navigation.notifications.preview')" />
       </label>
@@ -115,6 +131,7 @@ onBeforeUnmount(() => states.forEach(state => state.controller?.abort()));
 </template>
 
 <style scoped src="../settings/SettingsFormLayout.css"></style>
+<style scoped src="../settings/NodeSetupModes.css"></style>
 <style scoped>
 .notification-settings { font-size: 13px; line-height: 1.5; color: var(--text-strong); }
 .notification-settings:not(.basic-settings-page) .preferences { padding-block: 5px; }
@@ -123,4 +140,6 @@ onBeforeUnmount(() => states.forEach(state => state.controller?.abort()));
 .group-surface .preference + .preference, .group-surface .policy + .policy { border-top: 1px solid var(--line); }
 .preference, .policy { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 12px; min-height: 38px; padding: 6px 14px; overflow-wrap: anywhere; }
 .group-surface > :is(.preference, .policy) { min-height: 46px; padding-inline: 16px; }
+.system-mode { grid-template-columns: minmax(0, 1fr); gap: 6px; }
+.system-mode .setup-modes { max-width: 380px; }
 </style>

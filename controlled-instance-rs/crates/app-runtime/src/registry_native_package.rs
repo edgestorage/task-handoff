@@ -3,7 +3,7 @@ use std::{collections::HashMap, fmt, path::Path, sync::LazyLock, time::Duration}
 use controlled_instance_protocol::{
     FinalComputerArch, FinalComputerCapabilities, FinalComputerPlatform,
 };
-use semver::Version;
+use semver::{Version, VersionReq};
 use serde_json::Value;
 
 use crate::{
@@ -207,6 +207,8 @@ fn latest_version(
     value: &Value,
     package_name: &str,
     dist_tag: &str,
+    range: Option<&ManagedVersionRange>,
+    suffix: &str,
 ) -> Result<String, RegistryNativePackageError> {
     let metadata = value
         .as_object()
@@ -241,7 +243,31 @@ fn latest_version(
             "npm metadata has no manifest for {package_name}@{latest}."
         )));
     }
-    Ok(latest.to_string())
+    let Some(range) = range else {
+        return Ok(latest.to_string());
+    };
+    if range.allows(latest) {
+        return Ok(latest.to_string());
+    }
+    if let Some(max) = range.exceeded_max(latest) {
+        let requirement = VersionReq::parse(&format!(">={}, <={max}", range.min))
+            .expect("validated managed version range");
+        let versions = metadata["versions"].as_object().expect("checked versions");
+        if let Some(selected) = versions
+            .keys()
+            .filter_map(|key| managed_version(key))
+            .filter(|version| {
+                requirement.matches(version)
+                    && (suffix.is_empty() || versions.contains_key(&format!("{version}{suffix}")))
+            })
+            .max()
+        {
+            return Ok(selected.to_string());
+        }
+    }
+    Err(RegistryNativePackageError::new(format!(
+        "Expected {package_name} version {range}."
+    )))
 }
 
 fn parse_resolved_manifest(
@@ -287,16 +313,12 @@ fn parse_resolved_manifest(
     })
 }
 
-async fn registry_package(
+async fn registry_index(
     client: &reqwest::Client,
-    registry: &str,
-    package_name: &str,
-    dist_tag: &str,
-) -> Result<ResolvedPackage, RegistryNativePackageError> {
-    let encoded = encoded_package_name(package_name);
-    let package_url = format!("{registry}/{encoded}");
+    package_url: &str,
+) -> Result<Value, RegistryNativePackageError> {
     let response = client
-        .get(&package_url)
+        .get(package_url)
         .header(
             reqwest::header::ACCEPT,
             "application/vnd.npm.install-v1+json",
@@ -314,11 +336,22 @@ async fn registry_package(
             response.status()
         )));
     }
-    let metadata = response
+    response
         .json::<Value>()
         .await
-        .map_err(|error| RegistryNativePackageError::new(format!("{package_url}: {error}")))?;
-    let version = latest_version(&metadata, package_name, dist_tag)?;
+        .map_err(|error| RegistryNativePackageError::new(format!("{package_url}: {error}")))
+}
+
+async fn registry_package(
+    client: &reqwest::Client,
+    registry: &str,
+    package_name: &str,
+    dist_tag: &str,
+    range: Option<&ManagedVersionRange>,
+) -> Result<ResolvedPackage, RegistryNativePackageError> {
+    let encoded = encoded_package_name(package_name);
+    let metadata = registry_index(client, &format!("{registry}/{encoded}")).await?;
+    let version = latest_version(&metadata, package_name, dist_tag, range, "")?;
     let exact_url = format!("{registry}/{encoded}/{version}");
     let exact_response = client
         .get(&exact_url)
@@ -379,6 +412,15 @@ pub async fn resolve_registry_native_package(
     capabilities: &FinalComputerCapabilities,
     primary_registry: Option<&str>,
 ) -> Result<InstallRecipe, RegistryNativePackageError> {
+    resolve_registry_recipe(recipe, capabilities, primary_registry, None).await
+}
+
+async fn resolve_registry_recipe(
+    recipe: &InstallRecipe,
+    capabilities: &FinalComputerCapabilities,
+    primary_registry: Option<&str>,
+    range: Option<&ManagedVersionRange>,
+) -> Result<InstallRecipe, RegistryNativePackageError> {
     let InstallRecipe::RegistryNativePackage {
         platforms,
         arches,
@@ -408,7 +450,7 @@ pub async fn resolve_registry_native_package(
     let client = registry_client()?;
     let mut failures = Vec::new();
     for registry in registry_candidates(primary_registry) {
-        match registry_package(&client, &registry, &package, dist_tag).await {
+        match registry_package(&client, &registry, &package, dist_tag, range).await {
             Ok(resolved) => {
                 return Ok(InstallRecipe::NativePackage {
                     platforms: vec![capabilities.platform],
@@ -452,10 +494,64 @@ fn registry_client() -> Result<reqwest::Client, RegistryNativePackageError> {
         })
 }
 
-pub(crate) fn version_minimum(app_id: &str, recipe: &InstallRecipe) -> Option<&'static str> {
-    static MINIMUMS: LazyLock<HashMap<String, String>> = LazyLock::new(|| {
-        serde_json::from_str(include_str!("../../../../shared/managed-app-minimums.json"))
-            .expect("managed app minimums")
+#[derive(Debug, serde::Deserialize)]
+pub(crate) struct ManagedVersionRange {
+    min: String,
+    max: Option<String>,
+}
+
+fn managed_version(value: &str) -> Option<Version> {
+    if value.len() > 120 {
+        return None;
+    }
+    Version::parse(value)
+        .ok()
+        .filter(|version| version.build.is_empty())
+}
+
+impl ManagedVersionRange {
+    pub(crate) fn allows(&self, value: &str) -> bool {
+        managed_version(value).is_some_and(|version| {
+            managed_version(&self.min).is_some_and(|min| version >= min)
+                && self
+                    .max
+                    .as_deref()
+                    .is_none_or(|max| managed_version(max).is_some_and(|max| version <= max))
+        })
+    }
+
+    fn exceeded_max(&self, value: &str) -> Option<&str> {
+        let max = self.max.as_deref()?;
+        (managed_version(value)? > managed_version(max)?).then_some(max)
+    }
+}
+
+impl fmt::Display for ManagedVersionRange {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(formatter, ">= {}", self.min)?;
+        if let Some(max) = &self.max {
+            write!(formatter, " and <= {max}")?;
+        }
+        Ok(())
+    }
+}
+
+pub(crate) fn version_range(
+    app_id: &str,
+    recipe: &InstallRecipe,
+) -> Option<&'static ManagedVersionRange> {
+    static RANGES: LazyLock<HashMap<String, ManagedVersionRange>> = LazyLock::new(|| {
+        let ranges: HashMap<String, ManagedVersionRange> = serde_json::from_str(include_str!(
+            "../../../../shared/managed-app-version-ranges.json"
+        ))
+        .expect("managed app version ranges");
+        for (key, range) in &ranges {
+            assert!(
+                range.allows(&range.min),
+                "Invalid managed version range for {key}."
+            );
+        }
+        ranges
     });
     if !matches!(
         recipe,
@@ -464,22 +560,13 @@ pub(crate) fn version_minimum(app_id: &str, recipe: &InstallRecipe) -> Option<&'
     {
         return None;
     }
-    let platform_minimum = match recipe.platforms() {
+    let platform_range = match recipe.platforms() {
         [platform] => {
-            platform_name(*platform).and_then(|name| MINIMUMS.get(&format!("{app_id}:{name}")))
+            platform_name(*platform).and_then(|name| RANGES.get(&format!("{app_id}:{name}")))
         }
         _ => None,
     };
-    platform_minimum
-        .or_else(|| MINIMUMS.get(app_id))
-        .map(String::as_str)
-}
-
-pub(crate) fn allowed_version(value: &str, minimum: &str) -> bool {
-    value.len() <= 120
-        && Version::parse(value).is_ok_and(|version| {
-            version.build.is_empty() && Version::parse(minimum).is_ok_and(|floor| version >= floor)
-        })
+    platform_range.or_else(|| RANGES.get(app_id))
 }
 
 pub(crate) fn installed_selection(
@@ -487,7 +574,7 @@ pub(crate) fn installed_selection(
     app_id: &str,
     recipe: &InstallRecipe,
 ) -> Option<(String, bool)> {
-    version_minimum(app_id, recipe)?;
+    version_range(app_id, recipe)?;
     if recipe.is_managed_node_package() {
         let path = root
             .join("node-package")
@@ -529,19 +616,11 @@ pub(crate) async fn resolve_app_recipe(
     primary: Option<&str>,
     target: &str,
 ) -> Result<InstallRecipe, RegistryNativePackageError> {
-    let minimum = version_minimum(app_id, recipe);
+    let range = version_range(app_id, recipe);
     if matches!(recipe, InstallRecipe::RegistryNativePackage { .. }) && target == "latest" {
-        let resolved = resolve_registry_native_package(recipe, capabilities, primary).await?;
-        if minimum
-            .is_some_and(|floor| !allowed_version(resolved.version().unwrap_or_default(), floor))
-        {
-            return Err(RegistryNativePackageError::new(
-                "Latest version is below the supported minimum.",
-            ));
-        }
-        return Ok(resolved);
+        return resolve_registry_recipe(recipe, capabilities, primary, range).await;
     }
-    let Some(minimum) = minimum else {
+    let Some(range) = range else {
         return Ok(recipe.clone());
     };
     let (package, suffix) = match recipe {
@@ -572,17 +651,30 @@ pub(crate) async fn resolve_app_recipe(
                 None
             };
             let version = match &latest {
-                Some(metadata) => exact_version(metadata, &package)?,
+                Some(metadata) => {
+                    let tagged = exact_version(metadata, &package)?;
+                    match range.exceeded_max(&tagged) {
+                        Some(max) if recipe.version() == Some(max) => max.to_owned(),
+                        Some(_) => latest_version(
+                            &registry_index(&client, &base).await?,
+                            &package,
+                            target,
+                            Some(range),
+                            suffix,
+                        )?,
+                        None => tagged,
+                    }
+                }
                 None => target.to_string(),
             };
-            if !allowed_version(&version, minimum) {
+            if !range.allows(&version) {
                 return Err(RegistryNativePackageError::new(format!(
-                    "Expected {package} version >= {minimum}."
+                    "Expected {package} version {range}."
                 )));
             }
             let artifact = format!("{version}{suffix}");
             let metadata = match latest {
-                Some(value) if suffix.is_empty() => value,
+                Some(value) if value["version"].as_str() == Some(&artifact) => value,
                 _ => version_metadata(&client, &base, &artifact).await?,
             };
             let exact = parse_resolved_manifest(&metadata, &package, &artifact)?;
@@ -652,22 +744,46 @@ mod tests {
     use super::*;
 
     #[test]
-    fn version_minimum_is_inclusive_and_compares_prereleases_numerically() {
-        assert!(allowed_version("0.164.0", "0.164.0"));
-        assert!(!allowed_version("0.164.0-rc.1", "0.164.0"));
-        assert!(allowed_version("0.2.1-rc.10", "0.2.1-rc.3"));
-        assert!(!allowed_version("0.2.1-rc.2", "0.2.1-rc.3"));
-        assert!(!allowed_version("^1.2.3", "1.2.3"));
+    fn version_ranges_are_inclusive_and_compare_prereleases_numerically() {
         let desktop = crate::remote_desktop::definition();
         let windows = desktop
             .recipes
             .iter()
             .find(|recipe| recipe.platforms() == [FinalComputerPlatform::Win32])
             .unwrap();
-        assert_eq!(
-            version_minimum(&desktop.launcher.id, windows),
-            Some("0.0.55")
-        );
+        let platform = version_range(&desktop.launcher.id, windows).unwrap();
+        assert_eq!(platform.min, "0.0.55");
+        assert!(platform.allows("99.0.0"));
+        let codex = crate::managed::find_builtin_managed_app("codex").unwrap();
+        let range = version_range("codex", &codex.recipes[0]).unwrap();
+        assert!(range.allows("0.164.0"));
+        assert!(range.allows("0.165.0"));
+        assert!(!range.allows("0.164.0-rc.1"));
+        assert!(!range.allows("0.180.0"));
+        assert_eq!(range.exceeded_max("0.180.0"), Some("0.165.0"));
+        let dsh = crate::managed::find_builtin_managed_app("dsh").unwrap();
+        let prerelease = version_range("dsh", &dsh.recipes[0]).unwrap();
+        assert!(prerelease.allows("0.2.1-rc.10"));
+        assert!(!prerelease.allows("0.2.1-rc.2"));
+        assert!(!prerelease.allows("^1.2.3"));
+    }
+
+    #[test]
+    fn capped_latest_selects_a_published_version_with_the_target_artifact() {
+        let range = ManagedVersionRange {
+            min: "0.164.0".into(),
+            max: Some("0.165.0".into()),
+        };
+        let metadata = serde_json::json!({
+            "name": "@openai/codex", "dist-tags": {"latest": "0.180.0"},
+            "versions": {"0.180.0": {}, "0.165.0-rc.1": {}, "0.164.9": {},
+                "0.164.9-linux-x64": {}, "0.164.10": {}, "0.164.0": {}}
+        });
+        let select =
+            |suffix| latest_version(&metadata, "@openai/codex", "latest", Some(&range), suffix);
+        assert_eq!(select("").unwrap(), "0.164.10");
+        assert_eq!(select("-linux-x64").unwrap(), "0.164.9");
+        assert!(select("-linux-arm64").is_err());
     }
     use base64::Engine as _;
 

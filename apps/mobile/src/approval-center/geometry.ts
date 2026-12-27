@@ -48,8 +48,8 @@ export function floatingTabBarOffset(platform: string) {
   return platform === 'android' ? 88 : 56;
 }
 
-export function approvalCenterHeaderFallback(platform: string, topInset: number) {
-  return Math.max(0, topInset) + (platform === 'ios' ? 96 : 56);
+export function approvalCenterHeaderFallback(platform: string, topInset: number, largeTitle = true) {
+  return Math.max(0, topInset) + (platform === 'ios' && largeTitle ? 96 : 56);
 }
 
 export function resistedApprovalCenterDrag(value: number, min: number, max: number) {
@@ -84,6 +84,7 @@ export function mobileApprovalCenterLayout(input: {
   adaptiveInsets: AdaptiveHorizontalInsets;
   bottomInset: number;
   contentWidth: number;
+  hasTabBar?: boolean;
   headerHeight: number;
   obstructionHeight: number;
   placement?: ApprovalCenterFabPlacement;
@@ -94,16 +95,17 @@ export function mobileApprovalCenterLayout(input: {
   const safeLeft = Math.max(0, input.adaptiveInsets.left);
   const safeRight = Math.max(0, input.adaptiveInsets.right);
   const placement = input.placement ?? DEFAULT_APPROVAL_CENTER_PLACEMENT;
-  const tabBarReserved = Math.max(input.bottomInset, 8)
-    + floatingTabBarOffset(input.platform)
-    + Math.max(0, input.obstructionHeight);
+  const bottomReserved = Math.max(
+    Math.max(input.bottomInset, 8) + (input.hasTabBar === false ? 0 : floatingTabBarOffset(input.platform)),
+    input.obstructionHeight,
+  );
 
   const minX = safeLeft + HORIZONTAL_MARGIN;
   const maxX = Math.max(minX, input.windowWidth - safeRight - HORIZONTAL_MARGIN - APPROVAL_CENTER_FAB_SIZE);
   const minY = Math.max(0, input.headerHeight) + VERTICAL_MARGIN;
   const maxY = Math.max(
     minY,
-    input.windowHeight - tabBarReserved - VERTICAL_MARGIN - APPROVAL_CENTER_FAB_SIZE,
+    input.windowHeight - bottomReserved - VERTICAL_MARGIN - APPROVAL_CENTER_FAB_SIZE,
   );
   const bounds = { maxX, maxY, minX, minY };
   const verticalRatio = clampApprovalCenter(placement.verticalRatio, 0, 1);
@@ -116,7 +118,7 @@ export function mobileApprovalCenterLayout(input: {
   const fabX = placement.visibility === 'edge-hidden' ? hiddenX[placement.dockSide] : visibleX;
 
   const panelWidth = Math.max(0, Math.min(380, input.contentWidth - HORIZONTAL_MARGIN * 2));
-  const contentBottom = input.windowHeight - tabBarReserved - VERTICAL_MARGIN;
+  const contentBottom = input.windowHeight - bottomReserved - VERTICAL_MARGIN;
   const above = y - minY - APPROVAL_CENTER_GAP;
   const below = contentBottom - (y + APPROVAL_CENTER_FAB_SIZE) - APPROVAL_CENTER_GAP;
   const placeAbove = above >= below;
@@ -138,6 +140,6 @@ export function mobileApprovalCenterLayout(input: {
     hiddenX,
     panel,
     panelPlacement: placeAbove ? 'above' as const : 'below' as const,
-    tabBarReserved,
+    bottomReserved,
   };
 }

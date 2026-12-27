@@ -505,7 +505,7 @@
   <Dialog v-model:open="editorOpen">
     <DialogContent class="story-editor-dialog story-details-dialog"><DialogHeader class="story-dialog-header story-details-header"><div>
       <DialogTitle>{{ t(editing ? "stories.editor.editTitle" : "stories.editor.newTitle") }}</DialogTitle>
-      <DialogDescription v-if="editing" class="story-node-meta"><Boxes :size="14" aria-hidden="true" /><span>{{ t('stories.editor.ownerNode') }}</span><span class="story-node-name">{{ nodeById(draftNodeId)?.name || draftNodeId }}</span></DialogDescription>
+      <DialogDescription v-if="editing" class="story-node-meta"><NodeIcon :size="14" aria-hidden="true" /><span>{{ t('stories.editor.ownerNode') }}</span><span class="story-node-name">{{ nodeById(draftNodeId)?.name || draftNodeId }}</span></DialogDescription>
       <DialogDescription v-else>{{ t('stories.editor.description') }}</DialogDescription>
     </div><DialogClose as-child><button type="button" class="story-dialog-close" :aria-label="t('stories.close')"><X :size="16" /></button></DialogClose></DialogHeader>
     <ScrollArea class="story-editor-scroll" :horizontal="false" fade-top><div class="story-editor-fields">
@@ -643,6 +643,7 @@ import { useI18n } from "vue-i18n";
 import { useStorage } from "@vueuse/core";
 import { useQueries, useQuery, useQueryClient } from "@tanstack/vue-query";
 import { Archive, BookOpen, Boxes, CalendarClock, ChevronLeft, ChevronRight, CircleAlert, CircleHelp, CircleX, Download, Eye, EyeOff, FileText, History, Link, LoaderCircle, MessageSquare, MessageSquarePlus, MoreHorizontal, Pause, Pencil, Play, Plus, RefreshCw, RotateCcw, Trash2, X } from "@lucide/vue";
+import { NodeIcon } from "../../../components/nodeIcon";
 import ThAssistantPortrait from "../../../components/ThAssistantPortrait.vue";
 import StoryProjectField from "./StoryProjectField.vue";
 import StoryTreeGroups from "./StoryTreeGroups.vue";

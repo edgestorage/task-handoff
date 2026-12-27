@@ -36,6 +36,7 @@ const modules = {
   "../../../components/ui/popover": { Popover: reka.PopoverRoot, PopoverAnchor: reka.PopoverAnchor, PopoverTrigger: reka.PopoverTrigger, PopoverContent: reka.PopoverContent },
   "../../../components/ui/sonner/toastRegion": await import("../src/components/ui/sonner/toastRegion.ts"),
   "../../../components/ui/switch": { Switch: reka.SwitchRoot },
+  "../../../components/ui/toggle-group": { ToggleGroup: reka.ToggleGroupRoot, ToggleGroupItem: reka.ToggleGroupItem },
   "../../../api/sharedClient": { sharedControlPlaneClient: { nodeAdmin: {} } },
 };
 function compile(name) {
@@ -138,6 +139,7 @@ test("desktop preferences are personal, hide previews by default and reject clic
   let click;
   let desktop;
   const bridge = {
+    setViewedSessions: context.mock.fn(),
     show: async (input) => { sent.push(input); return true; },
     clear: context.mock.fn(),
     onOpen(listener) { click = listener; return () => { click = undefined; }; },
@@ -157,6 +159,7 @@ test("desktop preferences are personal, hide previews by default and reject clic
     title: "Private title", message: "Private body", sessionId: "private-session" };
   assert.equal(await desktop.present(item), true);
   assert.equal(sent[0].body, "New notification");
+  assert.equal(sent[0].whenAway, undefined);
   assert.doesNotMatch(JSON.stringify(sent[0]), /private/i);
   click(sent[0].target);
   assert.equal(opened.length, 1);
@@ -167,26 +170,44 @@ test("desktop preferences are personal, hide previews by default and reject clic
   await flush();
   const [, enabled, preview] = document.querySelectorAll('.notification-panel .preference [role="switch"]');
   const [, pageEnabled, pagePreview] = document.querySelectorAll('.basic-settings-page .preference [role="switch"]');
+  const [background, away] = document.querySelectorAll(".notification-panel .system-mode button");
+  const [pageBackground, pageAway] = document.querySelectorAll(".basic-settings-page .system-mode button");
+  assert.equal(background.dataset.state, "on");
+  pageAway.click();
+  await flush();
+  assert.equal(away.dataset.state, "on");
+  assert.equal(window.localStorage.getItem("task-handoff.notifications.first.notifyWhenAway"), "true");
+  away.click();
+  await flush();
+  assert.equal(pageAway.dataset.state, "on");
   assert.equal(enabled.getAttribute("aria-checked"), "true");
   assert.equal(preview.getAttribute("aria-checked"), "false");
   pageEnabled.click();
   await flush();
   assert.equal(enabled.getAttribute("aria-checked"), "false");
+  assert.equal(pageBackground.disabled, true);
   assert.equal(preview.disabled, true);
   pageEnabled.click();
   await flush();
   preview.click();
   await flush();
   assert.equal(pagePreview.getAttribute("aria-checked"), "true");
-  await desktop.present({ ...item, sessionCompletion: true });
+  const presentation = { completionKey: "session-key", viewed: true };
+  await desktop.present({ ...item, sessionCompletion: true }, presentation);
+  assert.deepEqual(sent[1].whenAway, presentation);
   assert.equal(sent[1].title, item.title);
   assert.equal(sent[1].body, item.message);
   user.value = "second";
   click(sent[1].target);
   assert.equal(opened.length, 1);
   assert.equal(desktop.preview.value, false);
+  assert.equal(desktop.notifyWhenAway.value, false);
   user.value = "first";
   assert.equal(desktop.preview.value, true);
+  assert.equal(desktop.notifyWhenAway.value, true);
+  background.click();
+  await flush();
+  assert.equal(pageBackground.dataset.state, "on");
   enabled.click();
   await flush();
   assert.equal(preview.disabled, true);

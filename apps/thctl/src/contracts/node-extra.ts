@@ -57,7 +57,7 @@ export const nodeExtraLeaves: readonly CliLeaf[] = [
     handler: nodeCreate,
   },
   {
-    id: "node remove", group: "node", name: "remove", stage: "B", write: true,
+    id: "node remove", group: "node", name: "remove", approvalProtocolRequired: true, stage: "B", write: true,
     summary: "Remove a node and revoke its proxied pairing",
     args: [nodeIdArg],
     options: [{ flags: "--force", description: "Force removal when the node is still reachable" }],
@@ -66,7 +66,7 @@ export const nodeExtraLeaves: readonly CliLeaf[] = [
     handler: nodeRemove,
   },
   {
-    id: "node check", group: "node", name: "check", stage: "B",
+    id: "node check", group: "node", name: "check", effect: "probe", stage: "B",
     summary: "Probe a node's agent and report its health",
     args: [nodeIdArg],
     input: inputOf({ nodeId: z.string() }),
@@ -166,7 +166,7 @@ export const nodeExtraLeaves: readonly CliLeaf[] = [
     handler: nodeRuntimesRemove,
   },
   {
-    id: "node runtimes check", group: "node", name: "runtimes check", stage: "B",
+    id: "node runtimes check", group: "node", name: "runtimes check", effect: "probe", stage: "B",
     summary: "Probe a node runtime and report its health",
     args: [nodeIdArg, { name: "runtimeId", description: "Runtime ID", required: true }],
     input: inputOf({ nodeId: z.string(), runtimeId: z.string() }),
@@ -200,7 +200,7 @@ export const nodeExtraLeaves: readonly CliLeaf[] = [
     handler: nodeExternalListenerShow,
   },
   {
-    id: "node settings external-listener set", group: "node", name: "settings external-listener set", stage: "B", write: true,
+    id: "node settings external-listener set", group: "node", name: "settings external-listener set", approvalProtocolRequired: true, stage: "B", write: true,
     summary: "Update a node's external listener settings",
     args: [nodeIdArg],
     options: [configOption],
@@ -234,7 +234,7 @@ export const nodeExtraLeaves: readonly CliLeaf[] = [
     handler: nodeUpdatesJobs,
   },
   {
-    id: "node updates check", group: "node", name: "updates check", stage: "B",
+    id: "node updates check", group: "node", name: "updates check", effect: "probe", stage: "B",
     summary: "Check whether a node update is available",
     args: [nodeIdArg],
     options: [{ flags: "--config <file>", description: "Update check request JSON (optional)" }],
@@ -243,7 +243,7 @@ export const nodeExtraLeaves: readonly CliLeaf[] = [
     handler: nodeUpdatesCheck,
   },
   {
-    id: "node updates apply", group: "node", name: "updates apply", stage: "B", write: true,
+    id: "node updates apply", group: "node", name: "updates apply", approvalProtocolRequired: true, stage: "B", write: true,
     summary: "Apply a node update and optionally wait for it to finish",
     args: [nodeIdArg],
     options: [

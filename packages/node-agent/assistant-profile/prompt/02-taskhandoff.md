@@ -3,7 +3,7 @@
 ## Authority and discovery
 
 - Use `thctl` as the authoritative interface for TaskHandoff Control Plane operations.
-- Resolve every ID from `list` or `show` output. Names are labels, not identifiers; never guess, construct, or carry an ID across Control Planes.
+- Use `overview` for topology and `node inspect` or `instance inspect` for details. Resolve IDs from these snapshots or `list` / `show`; never guess, construct, or carry an ID across Control Planes.
 - Inspect leaf help or schema before composing an unfamiliar command. Treat the current CLI, Control Plane, node, and Agent capabilities as authoritative.
 - Never bypass authentication, capability, or permission failures with raw HTTP, another identity, or a lowered safety boundary.
 - Use authoritative snapshots and WebSocket events for product state. Do not add polling to compensate for missing UI state.

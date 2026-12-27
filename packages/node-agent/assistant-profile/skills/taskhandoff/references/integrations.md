@@ -5,7 +5,7 @@
 把 Telegram、微信、钉钉、飞书/Lark 消息接入并路由到指定实例的 AI 会话。
 
 - 入口：`thctl chat status --json`、`chat bridges list|create|update|start|stop|remove`、`chat sessions list|show`。
-- 创建需要平台凭据（App ID、Client ID、Token 等）和默认目标。不同平台所需的回调、机器人权限和连接参数不同，以 `thctl schema chat bridges create --format json` 和平台后台为准。
+- 创建需要平台凭据（App ID、Client ID、Token 等）和默认目标。不同平台所需的回调、机器人权限和连接参数不同，以 `thctl schema chat "bridges create" --format json` 和平台后台为准。
 - 一个入口不能同时绑定多个 Control Plane、多个实例或两者组合。应限制允许的用户，并选择可信实例作为默认目标。
 - 聊天消息可能触发 Agent 读写工作区，其权限最终受目标会话和实例配置约束；高权限操作保持“询问”审批。
 - Secret 保存后不回显；不要在聊天中发送 API Key、Git Token 或一次性节点令牌。
@@ -26,16 +26,16 @@ Control Plane 通过出站连接接入云端，不需要开放 Control Plane 或
 - 断开绑定：`thctl cloud disconnect --yes`。它会撤销当前 Control Plane 的云绑定，之后重新接入需要再次完成浏览器审批。
 - 中转由 Control Plane 后台进程持有，不依赖设置页或浏览器保持打开。
 
-### 独立连接 scope
+### 连接 scope
 
-- 统一设置两个 scope：
+- 当前 CLI 的 `cloud scopes set` 暴露 `--device-access`；先用 schema 核对当前部署支持的参数：
 
   ```bash
-  thctl cloud scopes set --device-access true --node-relay true --yes
+  thctl schema cloud "scopes set" --format json
+  thctl cloud scopes set --device-access true --yes
   ```
 
-- `deviceAccess` 允许云账号中的已授权设备访问这个 Control Plane；`nodeRelay` 允许这个 Control Plane 领取并连接云账号节点。
-- 两个 scope 独立。只关闭其中一个会停用对应能力，只有两个都关闭才会停止整个云连接。
+- `deviceAccess` 允许云账号中的已授权设备访问这个 Control Plane；`nodeRelay` 允许这个 Control Plane 领取并连接云账号节点。不要向当前 `cloud scopes set` 传入不存在的 `--node-relay` 选项；以 `thctl schema`、`thctl cloud show --json` 和 `cloud account-nodes list --json` 的返回为准。
 - 旧命令 `cloud remote-access --enabled <true|false>` 只适合兼容旧脚本。它使用旧 wire 字段，服务端会将其归一为 `deviceAccess=enabled, nodeRelay=false`；如果当前已启用 node relay，当前 CLI 会以冲突退出，避免意外关闭节点中转。新脚本应使用 `cloud scopes set`。
 
 ### 云账号节点

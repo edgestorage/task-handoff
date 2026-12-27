@@ -34,12 +34,11 @@ import { computed, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { useQueryClient } from "@tanstack/vue-query";
 import { Check, Cloud } from "@lucide/vue";
-import { cloudNodePublication } from "./cloudAccountNodeCandidates";
 import CloudNodeReplacementDialog from "./CloudNodeReplacementDialog.vue";
 import { useCloudNodeBindings, type Replacement } from "./useCloudNodeBindings";
 import { Button } from "../../../components/ui/button";
 import { Badge } from "../../../components/ui/badge";
-import { bindCloudRelayNode, controlPlaneQueryKeys, useCloudAccountNodesQuery, useCloudAccountQuery, useCloudConnectivityQuery } from "../../../api/queries";
+import { bindCloudRelayNode, controlPlaneQueryKeys, useCloudAccountQuery, useCloudConnectivityQuery } from "../../../api/queries";
 import type { Node } from "../../../api/types";
 import { translateApiError } from "../../../i18n/apiError";
 import { showControlPlaneToast } from "../useControlPlaneToasts";
@@ -54,14 +53,10 @@ const account = useCloudAccountQuery();
 const connectivity = useCloudConnectivityQuery();
 const available = computed(() => Boolean(account.data.value?.signedIn)
   && connectivity.data.value?.status === "active" && !connectivity.data.value.originConflict);
-const directory = useCloudAccountNodesQuery({ enabled: () => available.value });
-const { bindings, label: bindingLabel, confirmation, confirm, refreshBinding } = useCloudNodeBindings(
-  () => [props.selectedNode], () => account.data.value);
-const publication = computed(() => {
-  const binding = bindings.value.get(props.selectedNode.id);
-  return cloudNodePublication(props.selectedNode, binding && available.value && !directory.error.value && !directory.isFetching.value ? directory.data.value : undefined, binding);
-});
-const linkedHandle = computed(() => publication.value.handle);
+const { directory, publication: nodePublication, label: bindingLabel, confirmation, confirm, refreshBinding } = useCloudNodeBindings(
+  () => [props.selectedNode], () => account.data.value, () => available.value);
+const publication = computed(() => nodePublication(props.selectedNode));
+const linkedHandle = computed(() => publication.value.label === "nodeAdded" ? publication.value.handle : undefined);
 watch(() => props.selectedNode.id, () => {
   confirmation.value = undefined;
   error.value = "";

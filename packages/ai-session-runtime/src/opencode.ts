@@ -175,28 +175,25 @@ export class OpenCodeSessionBridge implements AiSessionControlProvider, AiSessio
     await this.ensureReady();
     const roots = (await this.options.workspaceRoots()).map((root) => path.resolve(root));
     const activeSessionIds = new Set<string>();
+    const discover = async (session: OpenCodeSession) => {
+      if (session.time.archived || activeSessionIds.has(session.id)) return;
+      const tracked = this.registry.getByProviderSessionId(this.agent, session.id);
+      if (!inSessionScope(session.directory, roots, tracked?.cwd)) return;
+      await this.reconcile(session.id, session.directory, session, "ai-session");
+      activeSessionIds.add(session.id);
+    };
     try {
       let cursor: string | undefined;
       do {
         const page = await this.client.listGlobalSessions(cursor);
-        for (const session of page.data) {
-          if (!session.time.archived && withinRoots(session.directory, roots)) {
-            activeSessionIds.add(session.id);
-            await this.reconcile(session.id, session.directory, session, "ai-session");
-          }
-        }
+        for (const session of page.data) await discover(session);
         cursor = page.nextCursor;
       } while (cursor);
     } catch (error) {
       this.options.onDiagnostic?.({ code: "OPENCODE_GLOBAL_DISCOVERY_FAILED", error: errorText(error) });
       for (const root of roots) {
         const sessions = await this.client.listSessions(root);
-        for (const session of sessions) {
-          if (!session.time.archived && withinRoots(session.directory, roots)) {
-            activeSessionIds.add(session.id);
-            await this.reconcile(session.id, session.directory, session, "ai-session");
-          }
-        }
+        for (const session of sessions) await discover(session);
       }
     }
     await this.reconcileMissingSessions(activeSessionIds, roots);
@@ -706,17 +703,12 @@ export class OpenCodeSessionBridge implements AiSessionControlProvider, AiSessio
       const title = stringValue(info.title);
       if (title && !isDefaultOpenCodeSessionTitle(title)) this.cancelTitleGeneration(sessionID);
     }
-    const directory = event.directory || this.directoryBySession.get(sessionID);
+    const projectedSession = this.registry.getByProviderSessionId(this.agent, sessionID);
+    const directory = event.directory || projectedSession?.cwd || this.directoryBySession.get(sessionID);
     if (!directory) return;
     const roots = (await this.options.workspaceRoots()).map((root) => path.resolve(root));
-    if (!withinRoots(directory, roots)) {
-      const projected = this.registry.getByProviderSessionId(this.agent, sessionID);
-      if (projected) this.registry.discard(projected.id);
-      this.forget(sessionID);
-      return;
-    }
+    if (!inSessionScope(directory, roots, projectedSession?.cwd)) return;
     this.directoryBySession.set(sessionID, directory);
-    const projectedSession = this.registry.getByProviderSessionId(this.agent, sessionID);
     if (event.payload.type === "session.status" && projectedSession) {
       const parsed = OpenCodeSessionStatusEventPropertiesSchema.safeParse(properties);
       const status = parsed.success ? parsed.data.status : undefined;
@@ -934,10 +926,10 @@ export class OpenCodeSessionBridge implements AiSessionControlProvider, AiSessio
   private async reconcileMissingSessions(activeSessionIds: Set<string>, roots: string[]) {
     for (const session of this.registry.all()) {
       if (session.agent !== this.agent || !session.providerSessionId || !session.cwd) continue;
-      if (!withinRoots(session.cwd, roots) || activeSessionIds.has(session.providerSessionId)) continue;
+      if (activeSessionIds.has(session.providerSessionId)) continue;
       try {
         const providerSession = await this.client.getSession(session.providerSessionId, session.cwd);
-        if (providerSession.time.archived || !withinRoots(providerSession.directory, roots)) {
+        if (providerSession.time.archived || !inSessionScope(providerSession.directory, roots, session.cwd)) {
           await this.discardSession(session.providerSessionId, "closed");
           continue;
         }
@@ -1114,8 +1106,9 @@ function nextUserMessageId(messages: OpenCodeMessage[], throughUserMessageId: st
   return ordered.slice(index + 1).find((message) => message.info.role === "user")?.info.id;
 }
 
-function withinRoots(directory: string, roots: string[]) {
+function inSessionScope(directory: string, roots: string[], trackedCwd?: string) {
   const resolved = path.resolve(directory);
+  if (trackedCwd && path.isAbsolute(directory) && path.resolve(trackedCwd) === resolved) return true;
   return roots.some((root) => {
     const relative = path.relative(root, resolved);
     return relative === "" || (!relative.startsWith("..") && !path.isAbsolute(relative));

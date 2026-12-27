@@ -30,7 +30,7 @@
               </span>
               <span class="story-resource-target-separator" aria-hidden="true">·</span>
               <span class="story-resource-target-node">
-                <Server :size="14" aria-hidden="true" />
+                <NodeIcon :size="14" aria-hidden="true" />
                 <span>{{ targetInstance?.node?.name || targetInstance?.nodeId }}</span>
               </span>
             </DropdownMenuLabel>
@@ -216,7 +216,8 @@
 import { computed, onBeforeUnmount, ref, watch, type Component } from "vue";
 import { isAiSessionRootSession } from "@task-handoff/protocol/ai-sessions";
 import { useI18n } from "vue-i18n";
-import { Boxes, CircleAlert, FileDiff, FolderTree, GitBranch, Globe2, LayoutGrid, LoaderCircle, MessageCircle, Monitor, PanelRight, Server, Star } from "@lucide/vue";
+import { Boxes, CircleAlert, FileDiff, FolderTree, GitBranch, Globe2, LayoutGrid, LoaderCircle, MessageCircle, Monitor, PanelRight, Star } from "@lucide/vue";
+import { NodeIcon } from "../../../components/nodeIcon";
 import { normalizeControlledInstanceCapabilities, supportsBrowserTunnel } from "@task-handoff/protocol/control-plane";
 import { supportsDirectoryBrowserTunnel } from "@task-handoff/protocol/control-plane-directory";
 import type { ThMiniAppRecord } from "@task-handoff/protocol/th-mini-apps";

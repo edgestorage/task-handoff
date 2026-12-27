@@ -40,7 +40,7 @@ export const userAccessLeaves: readonly CliLeaf[] = [
     options: [configOption], input: inputOf({ userId: z.string(), config: z.string() }), output: ControlPlaneUserDetailSchema, handler: userUpdate,
   },
   {
-    id: "user access", group: "user", name: "access", stage: "B", write: true, summary: "Replace a user's access grant",
+    id: "user access", group: "user", name: "access", approvalProtocolRequired: true, stage: "B", write: true, summary: "Replace a user's access grant",
     args: [{ name: "userId", description: "User ID", required: true }],
     options: [configOption], input: inputOf({ userId: z.string(), config: z.string() }), output: ControlPlaneUserDetailSchema, handler: userAccess,
   },
@@ -59,12 +59,12 @@ export const userAccessLeaves: readonly CliLeaf[] = [
     options: [configOption], input: inputOf({ config: z.string() }), output: ControlPlaneRoleSummarySchema, handler: userRoleCreate,
   },
   {
-    id: "user role update", group: "user", name: "role update", stage: "B", write: true, summary: "Update a role",
+    id: "user role update", group: "user", name: "role update", approvalProtocolRequired: true, stage: "B", write: true, summary: "Update a role",
     args: [{ name: "roleId", description: "Role ID", required: true }],
     options: [configOption], input: inputOf({ roleId: z.string(), config: z.string() }), output: ControlPlaneRoleSummarySchema, handler: userRoleUpdate,
   },
   {
-    id: "user role remove", group: "user", name: "role remove", stage: "B", write: true, summary: "Archive a role",
+    id: "user role remove", group: "user", name: "role remove", approvalProtocolRequired: true, stage: "B", write: true, summary: "Archive a role",
     args: [{ name: "roleId", description: "Role ID", required: true }],
     input: inputOf({ roleId: z.string() }), output: ControlPlaneRoleSummarySchema, handler: userRoleRemove,
   },
@@ -81,12 +81,12 @@ export const userAccessLeaves: readonly CliLeaf[] = [
     options: [configOption], input: inputOf({ config: z.string() }), output: ControlPlaneIdentityProviderSummarySchema, handler: userIdentityProviderCreate,
   },
   {
-    id: "user identity-provider update", group: "user", name: "identity-provider update", stage: "B", write: true, summary: "Update an identity provider",
+    id: "user identity-provider update", group: "user", name: "identity-provider update", approvalProtocolRequired: true, stage: "B", write: true, summary: "Update an identity provider",
     args: [{ name: "providerId", description: "Identity provider ID", required: true }],
     options: [configOption], input: inputOf({ providerId: z.string(), config: z.string() }), output: ControlPlaneIdentityProviderSummarySchema, handler: userIdentityProviderUpdate,
   },
   {
-    id: "user identity-provider remove", group: "user", name: "identity-provider remove", stage: "B", write: true, summary: "Remove an identity provider",
+    id: "user identity-provider remove", group: "user", name: "identity-provider remove", approvalProtocolRequired: true, stage: "B", write: true, summary: "Remove an identity provider",
     args: [{ name: "providerId", description: "Identity provider ID", required: true }],
     input: inputOf({ providerId: z.string() }), output: z.looseObject({ deleted: z.boolean() }), handler: userIdentityProviderRemove,
   },

@@ -8,6 +8,7 @@ import { MobileThemeProvider, useMobileTheme } from '../src/components/theme';
 import { iosSessionHeaderOptions, iosTransparentHeaderOptions } from '../src/components/navigation-header';
 import { ActiveAiSessionsProvider } from '../src/ai-sessions/use-active-sessions';
 import { ActiveAppSessionsProvider } from '../src/app-sessions/use-active-app-sessions';
+import { MobileApprovalCenterLayout } from '../src/approval-center/MobileApprovalCenterLayout';
 import { ActiveDirectoriesProvider } from '../src/directories/use-directories';
 import { InstanceScopeProvider } from '../src/instance-scope/use-instance-scope';
 import { MobileI18nProvider, useI18n } from '../src/i18n';
@@ -86,6 +87,7 @@ function LocalizedRootLayout() {
                   <ActiveTriggersProvider>
                   <TaskStatusSurface />
                   <CarPlaySurface />
+                  <MobileApprovalCenterLayout>
                   <Stack
                     screenOptions={{
                       contentStyle: { backgroundColor: colors.background },
@@ -140,6 +142,7 @@ function LocalizedRootLayout() {
                     <Stack.Screen name="icon-gallery" options={{ title: 'Ionicons 图标选择' }} />
                     <Stack.Screen name="markdown-demo" options={{ title: 'Markdown Demo', ...iosTransparentHeaderOptions(dark) }} />
                   </Stack>
+                  </MobileApprovalCenterLayout>
                   <NotificationSurface />
                   </ActiveTriggersProvider>
                   </ActiveAppSessionsProvider>

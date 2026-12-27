@@ -30,6 +30,14 @@ test('registry native recipes resolve latest to an exact package, URL and integr
  assert.notEqual(result.packageVersion,'latest');
 });
 
+test('registry native packages select the highest published stable version within the cap',async()=>{
+ const listed={...metadata,versions:{...metadata.versions,'1.2.2-rc.1':{},'1.2.1':{},'1.1.9':{}}};
+ const options={fetch:async url=>Response.json(url.endsWith('/1.2.1')?{...exactMetadata,version:'1.2.1'}:listed)};
+ const result=await resolveRegistryNativePackage(recipe,capabilities,options,{min:'1.0.0',max:'1.2.2'});
+ assert.equal(result.version,'1.2.1');
+ await assert.rejects(resolveRegistryNativePackage(recipe,capabilities,options,{min:'1.2.2',max:'1.2.2'}),/1\.2\.2/);
+});
+
 test('registry native package discovery falls back only after a complete primary failure',async()=>{
  const requested=[];
  const result=await resolveRegistryNativePackage(recipe,capabilities,{registries:['https://primary.example','https://fallback.example'],fetch:async url=>{

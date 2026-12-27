@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
+import { type ReactNode, useEffect, useRef, useState } from 'react';
+import { Platform, Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Icon } from '../components/Icon';
 import { useI18n } from '../i18n';
@@ -11,12 +12,11 @@ import {
   lockRemoteDesktopModifier,
   releaseArmedRemoteDesktopModifiers,
   remoteDesktopModifierBitMask,
-  remoteDesktopModifierKeys,
   tapRemoteDesktopModifier,
   type RemoteDesktopKeyboardMode,
   type RemoteDesktopModifierState,
   type RemoteDesktopVirtualKey,
-  type RemoteDesktopVirtualKeyboardPage,
+  type RemoteDesktopVirtualKeyboardPageDefinition,
 } from './virtual-keyboard';
 
 const ACCENT = '#9fd2ff';
@@ -27,11 +27,12 @@ type SendKey = (code: string, down: boolean, modifiers?: number, repeat?: boolea
 
 type KeyboardBarProps = {
   mode: RemoteDesktopKeyboardMode;
+  pageTabs?: ReactNode;
   onCollapse(): void;
   onMode(mode: RemoteDesktopKeyboardMode): void;
 };
 
-export function RemoteDesktopKeyboardBar({ mode, onCollapse, onMode }: KeyboardBarProps) {
+export function RemoteDesktopKeyboardBar({ mode, onCollapse, onMode, pageTabs }: KeyboardBarProps) {
   const { t } = useI18n();
   return <View style={styles.bar}>
     <View accessibilityRole="tablist" style={styles.modeSwitch}>
@@ -54,6 +55,7 @@ export function RemoteDesktopKeyboardBar({ mode, onCollapse, onMode }: KeyboardB
         <Text numberOfLines={1} style={[styles.modeLabel, mode === 'virtual' && styles.modeLabelActive]}>{t('remoteDesktop.virtualKeyboard')}</Text>
       </Pressable>
     </View>
+    {pageTabs}
     <Pressable
       accessibilityLabel={t('remoteDesktop.hideKeyboard')}
       accessibilityRole="button"
@@ -68,7 +70,6 @@ export function RemoteDesktopKeyboardBar({ mode, onCollapse, onMode }: KeyboardB
 }
 
 type VirtualKeyboardProps = {
-  bottomInset: number;
   enabled: boolean;
   mode?: RemoteDesktopKeyboardMode;
   onCollapse(): void;
@@ -77,44 +78,69 @@ type VirtualKeyboardProps = {
 };
 
 export function RemoteDesktopVirtualKeyboard(props: VirtualKeyboardProps) {
+  const { width, height } = useWindowDimensions();
+  const insets = useSafeAreaInsets();
+  const compact = height < 500;
+  const inlineTabs = width - insets.left - insets.right >= 560;
+  const [page, setPage] = useState(REMOTE_DESKTOP_VIRTUAL_KEYBOARD_PAGES[0]);
+  const pageTabs = <View accessibilityRole="tablist" style={inlineTabs ? styles.inlinePages : styles.pages}>
+    {REMOTE_DESKTOP_VIRTUAL_KEYBOARD_PAGES.map((candidate) => <Pressable
+      accessibilityRole="tab"
+      accessibilityState={{ selected: candidate === page }}
+      key={candidate.id}
+      onPress={() => setPage(candidate)}
+      style={({ pressed }) => [styles.pageButton, candidate === page && styles.pageButtonActive, pressed && styles.pressed]}
+    >
+      <Text numberOfLines={1} style={[styles.pageLabel, candidate === page && styles.pageLabelActive]}>{candidate.label}</Text>
+    </Pressable>)}
+  </View>;
+
+  return <View style={[styles.dock, {
+    paddingBottom: Math.max(4, insets.bottom), paddingLeft: insets.left, paddingRight: insets.right,
+  }]} testID="remote-desktop-virtual-keyboard">
+    <RemoteDesktopKeyboardBar mode={props.mode ?? 'virtual'} onCollapse={props.onCollapse} onMode={props.onMode} pageTabs={inlineTabs ? pageTabs : null} />
+    {!inlineTabs && pageTabs}
+    <VirtualKeyGrid
+      compact={compact}
+      enabled={props.enabled}
+      key={props.enabled ? 'interactive' : 'disabled'}
+      page={page}
+      sendKey={props.sendKey}
+    />
+  </View>;
+}
+
+function VirtualKeyGrid(props: {
+  compact: boolean;
+  enabled: boolean;
+  page: RemoteDesktopVirtualKeyboardPageDefinition;
+  sendKey: SendKey;
+}) {
   const { t } = useI18n();
-  const [page, setPage] = useState<RemoteDesktopVirtualKeyboardPage>('fn');
   const [modifiers, setModifiers] = useState<RemoteDesktopModifierState>(EMPTY_REMOTE_DESKTOP_MODIFIER_STATE);
   const modifiersRef = useRef(modifiers);
   const pressedKeys = useRef(new Set<string>());
   const sendKeyRef = useRef(props.sendKey);
-  const enabledRef = useRef(props.enabled);
 
   useEffect(() => {
     sendKeyRef.current = props.sendKey;
   }, [props.sendKey]);
 
-  const releaseModifierState = useCallback((state: RemoteDesktopModifierState) => {
-    const active = activeRemoteDesktopModifiers(state);
-    for (const modifier of active) {
-      sendKeyRef.current(REMOTE_DESKTOP_MODIFIER_KEYS[modifier].code, false, 0);
-    }
-  }, []);
-
-  const resetRemoteKeys = useCallback(() => {
-    for (const code of pressedKeys.current) sendKeyRef.current(code, false, 0);
-    pressedKeys.current.clear();
-    releaseModifierState(modifiersRef.current);
-    modifiersRef.current = EMPTY_REMOTE_DESKTOP_MODIFIER_STATE;
-  }, [releaseModifierState]);
-
-  useEffect(() => {
-    const wasEnabled = enabledRef.current;
-    enabledRef.current = props.enabled;
-    if (wasEnabled && !props.enabled) resetRemoteKeys();
-  }, [props.enabled, resetRemoteKeys]);
-
-  useEffect(() => () => resetRemoteKeys(), [resetRemoteKeys]);
-
   const updateModifiers = (next: RemoteDesktopModifierState) => {
     modifiersRef.current = next;
     setModifiers(next);
   };
+
+  useEffect(() => {
+    const held = pressedKeys.current;
+    return () => {
+      for (const code of held) sendKeyRef.current(code, false, 0);
+      held.clear();
+      for (const modifier of activeRemoteDesktopModifiers(modifiersRef.current)) {
+        sendKeyRef.current(REMOTE_DESKTOP_MODIFIER_KEYS[modifier].code, false, 0);
+      }
+    };
+  }, []);
 
   const pressModifier = (key: RemoteDesktopVirtualKey) => {
     if (!props.enabled || !key.modifier) return;
@@ -148,68 +174,49 @@ export function RemoteDesktopVirtualKeyboard(props: VirtualKeyboardProps) {
     }
   };
 
-  const pageDefinition = REMOTE_DESKTOP_VIRTUAL_KEYBOARD_PAGES.find((candidate) => candidate.id === page)
-    ?? REMOTE_DESKTOP_VIRTUAL_KEYBOARD_PAGES[0];
-
-  return <View style={[styles.dock, { paddingBottom: Math.max(4, props.bottomInset) }]} testID="remote-desktop-virtual-keyboard">
-    <RemoteDesktopKeyboardBar mode={props.mode ?? 'virtual'} onCollapse={props.onCollapse} onMode={props.onMode} />
-    <View accessibilityRole="tablist" style={styles.pages}>
-      {REMOTE_DESKTOP_VIRTUAL_KEYBOARD_PAGES.map((candidate) => <Pressable
-        accessibilityRole="tab"
-        accessibilityState={{ selected: candidate.id === page }}
-        key={candidate.id}
-        onPress={() => setPage(candidate.id)}
-        style={({ pressed }) => [styles.pageButton, candidate.id === page && styles.pageButtonActive, pressed && styles.pressed]}
-      >
-        <Text style={[styles.pageLabel, candidate.id === page && styles.pageLabelActive]}>{candidate.label}</Text>
-      </Pressable>)}
-    </View>
-    <View style={styles.modifierRow}>
-      {remoteDesktopModifierKeys().map((key) => {
+  return <View style={styles.keys}>
+    {props.page.rows.map((row, rowIndex) => <View key={rowIndex} style={[
+      styles.keyRow, props.compact && styles.compactRow, props.page.id === 'abc' && rowIndex === 3 && styles.homeRow,
+    ]}>
+      {row.map((key) => {
         const modifierState = key.modifier ? modifiers[key.modifier] : undefined;
-        const keyDefinition = key.modifier === 'meta'
-          ? { ...key, label: Platform.OS === 'ios' ? '⌘' : 'Win', accessibilityLabel: Platform.OS === 'ios' ? 'Command' : 'Windows' }
-          : key;
         return <KeyButton
           accessibilityHint={key.modifier ? t('remoteDesktop.modifierKeyHint') : undefined}
           active={Boolean(modifierState && modifierState !== 'off')}
           disabled={!props.enabled}
           key={key.code}
-          keyDefinition={keyDefinition}
+          keyDefinition={key}
           locked={modifierState === 'locked'}
+          shifted={modifiers.shift !== 'off'}
           onLongPress={key.modifier ? () => lockModifier(key) : undefined}
           onPressIn={() => key.modifier ? pressModifier(key) : pressKey(key)}
           onPressOut={key.modifier ? undefined : () => releaseKey(key)}
         />;
       })}
-    </View>
-    <View style={styles.keys}>
-      {pageDefinition.rows.map((row, rowIndex) => <View key={`${pageDefinition.id}-${rowIndex}`} style={styles.keyRow}>
-        {row.map((key) => <KeyButton
-          disabled={!props.enabled}
-          key={`${pageDefinition.id}-${rowIndex}-${key.code}`}
-          keyDefinition={key}
-          onPressIn={() => pressKey(key)}
-          onPressOut={() => releaseKey(key)}
-        />)}
-      </View>)}
-    </View>
+    </View>)}
   </View>;
 }
 
-function KeyButton({ accessibilityHint, active = false, disabled, keyDefinition, locked = false, onLongPress, onPressIn, onPressOut }: {
+function KeyButton({ accessibilityHint, active, disabled, keyDefinition, locked, shifted, onLongPress, onPressIn, onPressOut }: {
   accessibilityHint?: string;
-  active?: boolean;
+  active: boolean;
   disabled: boolean;
   keyDefinition: RemoteDesktopVirtualKey;
-  locked?: boolean;
+  locked: boolean;
+  shifted: boolean;
   onLongPress?(): void;
   onPressIn(): void;
   onPressOut?(): void;
 }) {
+  const meta = keyDefinition.modifier === 'meta';
+  const label = meta ? (Platform.OS === 'ios' ? '⌘' : 'Win')
+    : shifted && keyDefinition.shiftedLabel ? keyDefinition.shiftedLabel : keyDefinition.label;
+  const accessibilityLabel = meta ? (Platform.OS === 'ios' ? 'Command' : 'Windows') : keyDefinition.accessibilityLabel ?? label;
+  const character = Boolean(keyDefinition.shiftedLabel) || (keyDefinition.code.startsWith('Numpad') && label.length === 1);
+  const enter = keyDefinition.code === 'Enter' || keyDefinition.code === 'NumpadEnter';
   return <Pressable
     accessibilityHint={accessibilityHint}
-    accessibilityLabel={keyDefinition.accessibilityLabel ?? keyDefinition.label}
+    accessibilityLabel={accessibilityLabel}
     accessibilityRole="button"
     accessibilityState={{ disabled, selected: active }}
     delayLongPress={450}
@@ -217,10 +224,20 @@ function KeyButton({ accessibilityHint, active = false, disabled, keyDefinition,
     onLongPress={onLongPress}
     onPressIn={onPressIn}
     onPressOut={onPressOut}
-    style={({ pressed }) => [styles.key, { flex: keyDefinition.flex ?? 1 }, active && styles.keyActive, locked && styles.keyLocked, pressed && styles.keyPressed, disabled && styles.disabled]}
+    style={[styles.keyTarget, { flex: keyDefinition.flex ?? 1 }, disabled && styles.disabled]}
   >
-    <Text numberOfLines={1} style={[styles.keyLabel, active && styles.keyLabelActive]}>{keyDefinition.label}</Text>
-    {locked ? <View style={styles.lockDot} /> : null}
+    {({ pressed }) => <View style={[
+      styles.key, character && styles.character, enter && styles.enter,
+      active && styles.keyActive, locked && styles.keyLocked, pressed && styles.keyPressed,
+    ]}>
+      {keyDefinition.code === 'Backspace' ? <Icon name="backspace-outline" color={KEY_LABEL} size={21} />
+        : enter ? <Icon name="return-down-back" color={KEY_LABEL} size={21} />
+        : <Text adjustsFontSizeToFit numberOfLines={1} style={[
+        styles.keyLabel, character && styles.characterLabel, !character && label.length === 1 && styles.glyph,
+        active && styles.keyLabelActive,
+      ]}>{label}</Text>}
+      {locked && <Icon name="lock-closed" color={ACCENT} size={10} style={styles.lockIcon} />}
+    </View>}
   </Pressable>;
 }
 
@@ -234,20 +251,27 @@ const styles = StyleSheet.create({
   modeLabelActive: { color: ACCENT },
   collapseButton: { alignItems: 'center', borderRadius: 10, height: 36, justifyContent: 'center', width: 40 },
   pages: { flexDirection: 'row', gap: 4, paddingBottom: 4, paddingHorizontal: 6 },
-  pageButton: { alignItems: 'center', borderRadius: 7, flex: 1, justifyContent: 'center', minHeight: 30 },
-  pageButtonActive: { backgroundColor: 'rgba(255,255,255,0.1)' },
-  pageLabel: { color: KEY_MUTED, fontSize: 12, fontWeight: '500', lineHeight: 16 },
-  pageLabelActive: { color: KEY_LABEL },
-  modifierRow: { flexDirection: 'row', gap: 3, paddingBottom: 3, paddingHorizontal: 6 },
-  keys: { gap: 3, paddingBottom: 3, paddingHorizontal: 6 },
-  keyRow: { flexDirection: 'row', gap: 3 },
-  key: { alignItems: 'center', backgroundColor: 'rgba(255,255,255,0.09)', borderColor: 'rgba(255,255,255,0.08)', borderRadius: 7, borderWidth: StyleSheet.hairlineWidth, height: 38, justifyContent: 'center', minWidth: 0, paddingHorizontal: 2 },
+  inlinePages: { flex: 1, flexDirection: 'row', gap: 4 },
+  pageButton: { alignItems: 'center', borderRadius: 7, flex: 1, justifyContent: 'center', minHeight: 34 },
+  pageButtonActive: { backgroundColor: 'rgba(159,210,255,0.13)' },
+  pageLabel: { color: KEY_MUTED, fontSize: 14, fontWeight: '500', lineHeight: 18 },
+  pageLabelActive: { color: ACCENT },
+  keys: { paddingHorizontal: 4 },
+  keyRow: { flexDirection: 'row', height: 44 },
+  compactRow: { height: 32 },
+  homeRow: { marginHorizontal: '5%' },
+  keyTarget: { minWidth: 0, padding: 2 },
+  key: { alignItems: 'center', backgroundColor: 'rgba(255,255,255,0.11)', borderColor: 'rgba(255,255,255,0.08)', borderRadius: 7, borderWidth: StyleSheet.hairlineWidth, flex: 1, justifyContent: 'center' },
+  character: { backgroundColor: 'rgba(255,255,255,0.2)' },
+  enter: { backgroundColor: 'rgba(91,161,255,0.32)' },
   keyActive: { backgroundColor: 'rgba(91,161,255,0.24)', borderColor: 'rgba(159,210,255,0.36)' },
   keyLocked: { borderColor: ACCENT },
-  keyPressed: { backgroundColor: 'rgba(255,255,255,0.2)' },
-  keyLabel: { color: KEY_LABEL, fontSize: 12, fontWeight: '400', lineHeight: 16, textAlign: 'center' },
+  keyPressed: { backgroundColor: 'rgba(255,255,255,0.36)' },
+  keyLabel: { color: KEY_LABEL, fontSize: 14, fontWeight: '400', lineHeight: 18, textAlign: 'center' },
+  characterLabel: { color: '#fff', fontSize: 20, lineHeight: 24 },
+  glyph: { fontSize: 19, lineHeight: 22 },
   keyLabelActive: { color: ACCENT },
-  lockDot: { backgroundColor: ACCENT, borderRadius: 2, height: 4, position: 'absolute', right: 5, top: 5, width: 4 },
+  lockIcon: { position: 'absolute', right: 2, top: 2 },
   disabled: { opacity: 0.34 },
   pressed: { opacity: 0.58 },
 });

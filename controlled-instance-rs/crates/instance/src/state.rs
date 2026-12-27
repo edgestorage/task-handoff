@@ -6,7 +6,7 @@ use controlled_instance_ai_session::{
     AiSessionRuntime, AiSessionTimelineStore, ClaudeControlClient, ClaudeControlSockProvider,
     CodexAppServerClient, CodexAppServerProvider, CodexAppServerTarget,
     CodexAppServerTargetResolver, OpenCodeConnection, OpenCodeConnectionProvider,
-    OpenCodeSessionProvider, OpenCodeTrackedSession, ProviderError, ProviderEvent,
+    OpenCodeSessionProvider, ProviderError, ProviderEvent,
 };
 use controlled_instance_app_runtime::{
     AppInstallEnvironmentManager, AppManagementManager, AppManagementSession, AppPackageLifecycle,
@@ -586,17 +586,7 @@ impl AppState {
         }));
         let tracked_opencode_sessions = ai_sessions.clone();
         ai_session_opencode.set_tracked_sessions(Arc::new(move || {
-            tracked_opencode_sessions
-                .list()
-                .into_iter()
-                .filter(|session| session.agent == "opencode")
-                .filter_map(|session| {
-                    Some(OpenCodeTrackedSession {
-                        provider_session_id: session.provider_session_id?,
-                        cwd: session.cwd?,
-                    })
-                })
-                .collect()
+            tracked_opencode_sessions.tracked_opencode_sessions()
         }));
         let ai_session_controller = AiSessionController::new(
             ai_sessions.clone(),

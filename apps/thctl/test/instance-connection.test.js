@@ -192,6 +192,42 @@ test("whoami reports the approved instance actor without a stored CLI token", as
   assert.match(human.stdout(), /Connected through the approved instance connection as admin\./);
 });
 
+test("unsupported previews never connect, even with --yes; managed probes require explicit confirmation", async () => {
+  const requests = [];
+  const context = contextWith(createFakeControlPlane({ origin: ENDPOINT }), requests);
+  for (const args of [["node", "check", "node_fake0000001"], ["instance", "exec", "instance_fake001", "--", "whoami"], ["node", "updates", "check", "node_fake0000001"]]) {
+    for (const flags of [["--dry-run"], ["--yes", "--dry-run"], []]) {
+      const errors = [];
+      const code = await runCli(["node", "thctl", ...flags, ...args], {
+        ...context, streams: { stdout() {}, stderr(text) { errors.push(text); } }, isTty: false,
+      });
+      assert.equal(code, flags.length ? 2 : 4, errors.join(""));
+      assert.equal(JSON.parse(errors.join("")).error.code, flags.length ? "CLI_DRY_RUN_UNSUPPORTED" : "CLI_CONFIRMATION_REQUIRED");
+      assert.equal(requests.length, 0);
+    }
+  }
+});
+
+test("interactive confirmation authorizes one managed request, not server permissions", async () => {
+  const forwarded = [];
+  const context = contextWith(createFakeControlPlane(), [], {
+    broker: async (request) => {
+      forwarded.push(request);
+      return Response.json({ error: { code: "FORBIDDEN", message: "role denied" } }, { status: 403 });
+    },
+  });
+  let prompts = 0;
+  const output = capture();
+  const code = await runCli(["node", "thctl", "instance", "stop", "instance_fake001"], {
+    ...context, streams: output.streams, isTty: true, confirm: async () => { prompts += 1; return true; },
+  });
+  assert.equal(code, 6, output.stderr());
+  assert.equal(prompts, 1);
+  assert.equal(forwarded.length, 1);
+  assert.equal(forwarded[0].writeConfirmed, true);
+  assert.equal(forwarded[0].path, "/api/controlled-instances/instance_fake001/stop");
+});
+
 test("mutating requests require --yes and forward the verified control plane and write confirmation", async () => {
   const fake = createFakeControlPlane();
   const requests = [];

@@ -64,7 +64,7 @@
                   </span>
                 </div>
                 <div class="instance-directory-location">
-                  <span :title="nodeName(instance)"><Server :size="14" aria-hidden="true" /><span>{{ nodeName(instance) }}</span></span>
+                  <span :title="nodeName(instance)"><NodeIcon :size="14" aria-hidden="true" /><span>{{ nodeName(instance) }}</span></span>
                   <span v-if="instance.runtime" :title="runtimeDisplayName(instance.runtime, t)"><Box :size="14" aria-hidden="true" /><span>{{ translateStatus(runtimeTypeKeys, instance.runtime.type, t) }} · {{ runtimeDisplayName(instance.runtime, t) }}</span></span>
                 </div>
                 <div class="instance-directory-actions">
@@ -100,7 +100,8 @@
 
 <script setup lang="ts">
 import { useI18n } from "vue-i18n";
-import { AlertTriangle, Box, Boxes, MoreHorizontal, Plus, Search, Server, Settings } from "@lucide/vue";
+import { AlertTriangle, Box, Boxes, MoreHorizontal, Plus, Search, Settings } from "@lucide/vue";
+import { NodeIcon } from "../../../components/nodeIcon";
 import type { InstanceBoardItem, Node } from "../../../api/types";
 import { Badge } from "../../../components/ui/badge";
 import { Button } from "../../../components/ui/button";

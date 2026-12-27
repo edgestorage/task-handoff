@@ -21,7 +21,7 @@ import type { SessionTriggerView } from '@task-handoff/protocol/triggers';
 import { mobileAiSessionBusyKey, MobileAiSessionActionCoordinator, MobileAiSessionDraftStore, type MobileActionResult, type MobileAiSessionDraft, type MobileAiSessionGoalCommand } from './actions';
 import { rememberAiSessionCreationPreferences } from './creation-preferences';
 import { useToolActivityWindow } from './use-tool-activity-window';
-import { aiSessionDisplayTurns, sessionActivityText, SessionDetail, type SessionDetailMode } from './SessionDetail';
+import { aiSessionDisplayTurns, sessionActivityText, SESSION_SCROLL_CONTROL_HEIGHT, SessionDetail, type SessionDetailMode } from './SessionDetail';
 import { mobileAiSessionStore, type MobileStreamingMessage, type MobileTurnTimelineState } from './store';
 import { isCameraPermissionDeniedError, pickCamera, pickDocument, pickImage, type MobileLocalFile } from '../platform/file-picker';
 import { mobilePastedImage, mobilePastedText, runtimeAttachmentFromServerCandidate, uploadingMobileAttachment, uploadMobileAttachment, usableQueueEditRefs, usableUploadRefs, type MobilePendingAttachment } from './attachments';
@@ -213,7 +213,7 @@ export function SessionWorkspace({
   const [composerOverlayHeight, setComposerOverlayHeight] = useState(
     () => SESSION_COMPOSER_COLLAPSED_HEIGHT + 16 + composerBottomInset,
   );
-  useApprovalCenterOcclusion('composer', true, composerOverlayHeight);
+  useApprovalCenterOcclusion('composer', focused && Boolean(session), composerOverlayHeight + SESSION_SCROLL_CONTROL_HEIGHT);
   const [, rerender] = useState(0);
   const [attachments, setAttachments] = useState<MobilePendingAttachment[]>([]);
   const attachmentsRef = useRef(attachments);

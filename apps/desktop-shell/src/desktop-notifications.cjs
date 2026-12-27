@@ -1,5 +1,25 @@
 const maxActiveNotices = 64;
 
+function createNotificationPresentation({ focusedWindow, mainWindow }) {
+  const viewedSessions = new WeakMap();
+
+  function setViewedSessions(sender, keys) {
+    if (!Array.isArray(keys) || !keys.every(key => typeof key === "string")) return;
+    if (keys.length) viewedSessions.set(sender, new Set(keys));
+    else viewedSessions.delete(sender);
+  }
+
+  function canPresent({ whenAway }) {
+    const focused = focusedWindow();
+    if (!focused) return true;
+    if (typeof whenAway?.viewed !== "boolean") return false;
+    if (focused === mainWindow()) return !whenAway.viewed;
+    return !viewedSessions.get(focused.webContents)?.has(whenAway.completionKey);
+  }
+
+  return { canPresent, setViewedSessions };
+}
+
 function createDesktopNotifications({ Notification, canPresent, open, reportFailure }) {
   const active = new Map();
 
@@ -29,7 +49,7 @@ function createDesktopNotifications({ Notification, canPresent, open, reportFail
       || typeof body !== "string" || !body.trim() || body.length > 500
       || ![target?.scope, target?.nodeId, target?.instanceId, target?.id].every((value) => typeof value === "string" && value)
       || !Number.isSafeInteger(target.revision) || target.revision < 1
-      || !canPresent(target.instanceId) || !Notification.isSupported()) return false;
+      || !canPresent(input) || !Notification.isSupported()) return false;
 
     let notice;
     try {
@@ -57,4 +77,4 @@ function createDesktopNotifications({ Notification, canPresent, open, reportFail
   return { show, dismiss, clear };
 }
 
-module.exports = { createDesktopNotifications };
+module.exports = { createDesktopNotifications, createNotificationPresentation };

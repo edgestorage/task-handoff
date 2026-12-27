@@ -119,6 +119,8 @@ test("failed completion reads stay unread without showing a banner for the open 
 });
 
 test("an open conversation suppresses only its own completions before the latest reply is readable", async () => {
+  const contexts = [];
+  const views = [];
   const delta = page(3, [1, 2, 3]);
   const [current, other] = delta.shards[0].items;
   current.sessionCompletion = true;
@@ -126,7 +128,7 @@ test("an open conversation suppresses only its own completions before the latest
   const center = useNotificationCenter({
     notifications: async ({ after }) => after === undefined ? page(0, []) : delta,
     readNotification: async () => assert.fail("not at the latest reply"),
-  });
+  }, async (_item, context) => { contexts.push(context); return false; }, undefined, undefined, keys => views.push(keys));
   await center.recover();
   const leave = center.viewSession({ ...scope, sessionId: "session", canRead: false });
   center.applyEvent(hint(1));
@@ -135,7 +137,11 @@ test("an open conversation suppresses only its own completions before the latest
   center.applyEvent(hint(3));
   await flush();
   assert.deepEqual(center.banners.value.map(item => item.id), ["ntf2", "ntf3"]);
+  assert.deepEqual(contexts.map(context => context.viewed), [true, false, false]);
+  assert.deepEqual(views, [[contexts[0].completionKey], []]);
+  assert.equal(contexts[2].completionKey, undefined);
   const leaveOther = center.viewSession({ ...scope, sessionId: "other", canRead: false });
+  assert.deepEqual(views.at(-1), [contexts[1].completionKey]);
   leaveOther();
   await flush();
   assert.deepEqual(center.banners.value.map(item => item.id), ["ntf3"]);

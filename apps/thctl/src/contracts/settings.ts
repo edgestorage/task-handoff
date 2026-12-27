@@ -154,11 +154,11 @@ export const modelExtraLeaves: readonly CliLeaf[] = [
     options: [configOption], input: inputOf({ modelId: z.string(), config: z.string() }), ...loose, handler: modelCopy,
   },
   {
-    id: "model discover", group: "model", name: "discover", stage: "B", summary: "Discover models behind an endpoint",
+    id: "model discover", group: "model", name: "discover", effect: "probe", stage: "B", summary: "Discover models behind an endpoint",
     options: [configOption], input: inputOf({ config: z.string() }), ...loose, handler: modelDiscover,
   },
   {
-    id: "model test", group: "model", name: "test", stage: "B", summary: "Test a model endpoint",
+    id: "model test", group: "model", name: "test", effect: "probe", stage: "B", summary: "Test a model endpoint",
     options: [configOption], input: inputOf({ config: z.string() }), ...loose, handler: modelTest,
   },
   {
@@ -213,12 +213,12 @@ export const modelExtraLeaves: readonly CliLeaf[] = [
     input: inputOf({ nodeId: z.string(), modelId: z.string() }), output: z.looseObject({ deleted: z.boolean() }), handler: modelNodeRemove,
   },
   {
-    id: "model node discover", group: "model", name: "node discover", stage: "B", summary: "Discover models from a node",
+    id: "model node discover", group: "model", name: "node discover", effect: "probe", stage: "B", summary: "Discover models from a node",
     args: [{ name: "nodeId", description: "Node ID", required: true }],
     options: [configOption], input: inputOf({ nodeId: z.string(), config: z.string() }), ...loose, handler: modelNodeDiscover,
   },
   {
-    id: "model node test", group: "model", name: "node test", stage: "B", summary: "Test a node model endpoint",
+    id: "model node test", group: "model", name: "node test", effect: "probe", stage: "B", summary: "Test a node model endpoint",
     args: [{ name: "nodeId", description: "Node ID", required: true }],
     options: [configOption], input: inputOf({ nodeId: z.string(), config: z.string() }), ...loose, handler: modelNodeTest,
   },
@@ -280,7 +280,7 @@ export const gitCredentialGroup = group("git-credential", "Manage managed git cr
     input: inputOf({ instanceId: z.string() }), output: z.array(InstanceGitCredentialAssignmentSchema), handler: gitCredentialAssignmentsList,
   },
   {
-    id: "git-credential assignments assign", group: "git-credential", name: "assignments assign", stage: "B", write: true, summary: "Assign a git credential to an instance",
+    id: "git-credential assignments assign", group: "git-credential", name: "assignments assign", approvalProtocolRequired: true, stage: "B", write: true, summary: "Assign a git credential to an instance",
     args: [{ name: "instanceId", description: "Controlled instance ID", required: true }],
     options: [{ flags: "--credential <credentialId>", description: "Git credential ID" }],
     input: inputOf({ instanceId: z.string(), credential: z.string() }), output: InstanceGitCredentialAssignmentSchema, handler: gitCredentialAssign,

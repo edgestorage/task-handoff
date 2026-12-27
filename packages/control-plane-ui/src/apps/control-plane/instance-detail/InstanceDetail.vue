@@ -70,7 +70,7 @@
               <span class="detail-meta-separator" aria-hidden="true">·</span>
               <Tooltip>
                 <TooltipTrigger as-child>
-                  <span class="detail-meta-item"><Server :size="14" aria-hidden="true" /><span>{{ instanceNodeLabel(instance) }}</span></span>
+                  <span class="detail-meta-item"><NodeIcon :size="14" aria-hidden="true" /><span>{{ instanceNodeLabel(instance) }}</span></span>
                 </TooltipTrigger>
                 <TooltipContent class="instance-detail-meta-tooltip" side="top" :side-offset="8">{{ instance.nodeId }}</TooltipContent>
               </Tooltip>
@@ -296,7 +296,8 @@
 <script setup lang="ts">
 import { isManagedWorkspace } from "@task-handoff/protocol/control-plane";
 import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
-import { Box, ExternalLink, Folder, FolderOpen, Package, Play, Plus, RotateCw, Server, Settings, Square, Trash2 } from "@lucide/vue";
+import { Box, ExternalLink, Folder, FolderOpen, Package, Play, Plus, RotateCw, Settings, Square, Trash2 } from "@lucide/vue";
+import { NodeIcon } from "../../../components/nodeIcon";
 import { useI18n } from "vue-i18n";
 import type { AiSessionSummary, InstanceBoardItem, InstanceResourceMetrics, InstanceWithAiSessions, NodeLocalFolder } from "../../../api/types";
 import type { ConfigSyncDirection } from "@task-handoff/protocol/config-sync";

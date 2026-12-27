@@ -33,12 +33,27 @@ export type CliLeaf = {
   outputMode?: "document" | "json-lines";
   examples?: readonly string[];
   write?: boolean;
+  effect?: "probe" | "execute" | "profile" | "session";
+  approvalProtocolRequired?: boolean;
+  explicitYes?: boolean;
   /** Shell/exec 自行把本机 SIGINT/SIGTERM 转成终端输入或远端信号。 */
   ownsProcessSignals?: boolean;
   /** Secret material is read from the process stdin and cannot cross MCP input. */
   secretInput?: "stdin";
   handler?: CliHandler;
 };
+
+export function commandPolicy(leaf: CliLeaf) {
+  const effect = leaf.effect ?? (leaf.write ? "write" : "read");
+  const managedOnly = effect === "probe" || effect === "execute";
+  return {
+    effect,
+    write: effect !== "read",
+    confirmation: leaf.explicitYes ? "explicit" : managedOnly ? "managed" : leaf.write ? "prompt-or-yes" : "none",
+    dryRunSupported: effect === "write" && Boolean(leaf.handler),
+    approvalProtocolRequired: leaf.approvalProtocolRequired === true,
+  } as const;
+}
 
 export type CliGroup = {
   name: string;

@@ -1,11 +1,21 @@
 import type {
+  AiSessionSummary,
   AiSessionMentionCandidate,
   AiSessionReference,
   AiSessionReferenceKind,
   AiSessionBrowserTargetMentionCandidate,
   AiSessionResourceMentionCandidate,
 } from '@task-handoff/protocol/ai-sessions';
-import { AI_SESSION_RESOURCE_MENTION_MAX_CANDIDATES, createAiSessionInstanceMentionPath, parseAiSessionResourceMentionPath } from '@task-handoff/protocol/ai-sessions';
+import {
+  AI_SESSION_RESOURCE_MENTION_DESCRIPTION_MAX_LENGTH,
+  AI_SESSION_RESOURCE_MENTION_MAX_CANDIDATES,
+  AI_SESSION_RESOURCE_MENTION_SUMMARY_MAX_LENGTH,
+  AiSessionResourceMentionStatusSchema,
+  createAiSessionInstanceMentionPath,
+  createAiSessionResourceMentionPath,
+  isAiSessionSideChat,
+  parseAiSessionResourceMentionPath,
+} from '@task-handoff/protocol/ai-sessions';
 import { normalizeAppSessionStatus } from '@task-handoff/protocol/app-sessions';
 
 export type AiSessionMentionToken = { start: number; end: number; query: string };
@@ -52,6 +62,61 @@ export function searchInstanceMentionCandidates(instances: readonly InstanceMent
     .sort((left, right) => rank(right) - rank(left) || left.name.localeCompare(right.name) || left.id.localeCompare(right.id))
     .slice(0, search ? AI_SESSION_RESOURCE_MENTION_MAX_CANDIDATES : 5)
     .map((instance) => instanceMentionCandidate(instance, (counts.get(instance.name) ?? 0) > 1));
+}
+
+function truncate(value: string, maxLength: number) {
+  const characters = Array.from(value);
+  return characters.length <= maxLength ? value : characters.slice(0, maxLength).join('');
+}
+
+export function aiSessionMentionCandidate(input: {
+  instanceId: string;
+  instanceName?: string;
+  session: AiSessionSummary;
+}): AiSessionResourceMentionCandidate | undefined {
+  const id = input.session.id.trim();
+  const cwd = input.session.cwd?.trim();
+  if (!id || !cwd) return undefined;
+  let path: string;
+  try {
+    path = createAiSessionResourceMentionPath('ai-session', input.instanceId, id);
+  } catch {
+    return undefined;
+  }
+  const name = truncate(input.session.title?.trim() || input.session.userPrompt?.trim() || input.session.summary?.trim() || id, 240);
+  const description = truncate([
+    input.instanceName?.trim() || input.instanceId,
+    input.session.agent,
+  ].filter(Boolean).join(' · '), AI_SESSION_RESOURCE_MENTION_DESCRIPTION_MAX_LENGTH);
+  const parsedStatus = AiSessionResourceMentionStatusSchema.safeParse(input.session.status);
+  return {
+    kind: 'ai-session',
+    name,
+    ...(description ? { description } : {}),
+    path,
+    status: parsedStatus.success ? parsedStatus.data : 'unknown',
+    cwd,
+    ...(input.session.summary?.trim() ? { summary: truncate(input.session.summary.trim(), AI_SESSION_RESOURCE_MENTION_SUMMARY_MAX_LENGTH) } : {}),
+  };
+}
+
+export function searchAiSessionMentionCandidates(
+  instances: readonly { id: string; name: string; aiSessions: { sessions: readonly AiSessionSummary[] } }[],
+  currentInstanceId: string,
+  query: string,
+) {
+  const search = query.trim().toLowerCase();
+  return instances.flatMap((instance) => instance.aiSessions.sessions.flatMap((session) => {
+    if (isAiSessionSideChat(session)) return [];
+    const candidate = aiSessionMentionCandidate({ instanceId: instance.id, instanceName: instance.name, session });
+    if (!candidate || (search && ![candidate.name, candidate.description, instance.id, session.cwd, session.status, session.phase, session.summary]
+      .some((value) => value?.toLowerCase().includes(search)))) return [];
+    return [{ candidate, currentInstance: instance.id === currentInstanceId, updatedAt: session.updatedAt }];
+  })).sort((left, right) => (
+    Date.parse(right.updatedAt) - Date.parse(left.updatedAt)
+    || Number(right.currentInstance) - Number(left.currentInstance)
+    || left.candidate.path.localeCompare(right.candidate.path)
+  )).slice(0, search ? AI_SESSION_RESOURCE_MENTION_MAX_CANDIDATES : 5).map(({ candidate }) => candidate);
 }
 
 export function aiSessionMentionDescription(candidate: AiSessionResourceMentionCandidate, status: string = candidate.status) {
