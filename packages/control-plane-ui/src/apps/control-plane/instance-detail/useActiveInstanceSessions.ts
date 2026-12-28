@@ -18,6 +18,7 @@ import {
 } from "../useInstanceSessions";
 import { hasInstanceStatusPage, isInstanceAppReady, isInstanceConnecting } from "../useInstanceStatus";
 import { reorderSessionTabKeys } from "./sessionTabOrder";
+import { orderedResourceTabs, resolveResourceTabKey, TabOpeners } from "../shared/resourceTabOrder.ts";
 import type { Translate } from "../../../i18n/status";
 import { supportsBrowserTunnel } from "@task-handoff/protocol/control-plane";
 import { supportsControlledInstanceThMiniAppDebug } from "@task-handoff/protocol/control-plane";
@@ -142,7 +143,7 @@ export function useActiveInstanceSessions({
   const focusedSessionPanes = reactive<Record<string, SessionPaneId>>({});
   const rightPaneSessionKeys = reactive<Record<string, Record<string, true>>>({});
   const sessionSplitRatios = reactive<Record<string, number>>({});
-  const recentSessionKeys = reactive<Record<string, string[]>>({});
+  const openersByInstance = new Map<string, TabOpeners>();
   const sessionTabOrderKeys = reactive<Record<string, string[]>>({});
   const selectedAiSessionKeys = reactive<Record<string, string>>({});
   const selectedAiSessionSnapshots = reactive<Record<string, AiSessionSummary | undefined>>({});
@@ -156,6 +157,7 @@ export function useActiveInstanceSessions({
   const thMiniAppSessionTabs = reactive<Record<string, SessionTab[]>>({});
   const thMiniAppCatalogSessionTabs = reactive<Record<string, SessionTab>>({});
   const pendingAiSessionAppSelections = new Map<string, AiSessionSummary>();
+  const pendingLaunchedApps = new Map<string, string>();
   const thMiniAppDebugHostRef = `desktop_host_${createBrowserUuid()}`;
 
   const remoteDesktopEnabled = computed(() => Boolean(
@@ -340,18 +342,16 @@ export function useActiveInstanceSessions({
   );
 
   watch(
-    () => [activeInstance.value?.id || "", sessionTabs.value.map((session) => session.key).join("\n")] as const,
-    () => {
-      if (!sessionTabs.value.length) {
-        leftSessionKey.value = "overview";
-        sessionMenuOpen.value = false;
-        pruneSessionTabOrder();
-        return;
-      }
-      pruneSessionTabOrder();
-      normalizeSessionLayout();
+    [() => activeInstance.value?.id, () => sessionTabs.value.map((session) => session.key).join("\n")],
+    ([instanceId]) => {
+      const pending = instanceId && pendingLaunchedApps.get(instanceId);
+      if (instanceId && pending && sessionTabs.value.some((tab) => tab.key === pending)) {
+        pendingLaunchedApps.delete(instanceId);
+        activateOpenedTab(instanceId, pending, true);
+      } else normalizeSessionLayout();
       applyPendingAiSessionAppSelection();
     },
+    { immediate: true },
   );
 
   function isPinnedLeft(session: SessionTab) {
@@ -372,29 +372,27 @@ export function useActiveInstanceSessions({
     const instanceId = activeInstance.value?.id;
     if (!instanceId) return;
     const assignments = ensurePaneAssignments(instanceId);
-    const availableKeys = new Set(sessionTabs.value.map((session) => session.key));
+    const available = new Map(sessionTabs.value.map((session) => [session.key, session]));
     for (const key of Object.keys(assignments)) {
-      const session = sessionTabs.value.find((item) => item.key === key);
-      if (!availableKeys.has(key) || !session || isPinnedLeft(session)) delete assignments[key];
+      const session = available.get(key);
+      if (!session || isPinnedLeft(session)) delete assignments[key];
     }
-    if (!sessionTabs.value.length) {
-      selectedSessionKeys[instanceId] = "overview";
+    const previous = sessionTabOrderKeys[instanceId] || [];
+    const next = orderedSessionTabs.value.map((session) => session.key);
+    const openers = openersByInstance.get(instanceId);
+    const resolve = (key: string | undefined, tabs: SessionTab[]) =>
+      resolveResourceTabKey(key, previous, tabs.map((tab) => tab.key), openers?.get(key));
+    selectedSessionKeys[instanceId] = resolve(selectedSessionKeys[instanceId], leftOrderedSessionTabs.value) || "overview";
+    const rightKey = resolve(rightSelectedSessionKeys[instanceId], rightOrderedSessionTabs.value);
+    if (rightKey) rightSelectedSessionKeys[instanceId] = rightKey;
+    else {
       delete rightSelectedSessionKeys[instanceId];
       focusedSessionPanes[instanceId] = "left";
-      sessionMenuOpen.value = false;
-      return;
     }
-    const leftTabs = orderedTabsForInstance(instanceId, sessionTabs.value).filter((session) => sessionPane(session) === "left");
-    const rightTabs = orderedTabsForInstance(instanceId, sessionTabs.value).filter((session) => sessionPane(session) === "right");
-    if (!leftTabs.some((session) => session.key === selectedSessionKeys[instanceId])) {
-      const recentLeft = (recentSessionKeys[instanceId] || []).find((key) => leftTabs.some((session) => session.key === key));
-      selectedSessionKeys[instanceId] = recentLeft || leftTabs.find((session) => session.kind === "ai")?.key || leftTabs[0]?.key || "overview";
-    }
-    if (!rightTabs.length) {
-      delete rightSelectedSessionKeys[instanceId];
-      focusedSessionPanes[instanceId] = "left";
-    } else if (!rightTabs.some((session) => session.key === rightSelectedSessionKeys[instanceId])) {
-      rightSelectedSessionKeys[instanceId] = rightTabs[0]!.key;
+    if (!next.length) sessionMenuOpen.value = false;
+    if (next.length !== previous.length || next.some((key, index) => key !== previous[index])) {
+      sessionTabOrderKeys[instanceId] = next;
+      openers?.prune(next);
     }
   }
 
@@ -404,11 +402,20 @@ export function useActiveInstanceSessions({
     focusedSessionPanes[instanceId] = pane;
   }
 
-  function rememberSessionKey(instanceId: string, sessionKey: string) {
-    recentSessionKeys[instanceId] = [
-      sessionKey,
-      ...(recentSessionKeys[instanceId] || []).filter((key) => key !== sessionKey),
-    ].slice(0, 12);
+  function activateOpenedTab(instanceId: string, key: string, created: boolean) {
+    const pane = created
+      ? (focusedSessionPanes[instanceId] === "right" && rightSelectedSessionKeys[instanceId] ? "right" : "left")
+      : (rightPaneSessionKeys[instanceId]?.[key] ? "right" : "left");
+    const selection = pane === "right" ? rightSelectedSessionKeys : selectedSessionKeys;
+    if (created) {
+      const openers = openersByInstance.get(instanceId) ?? new TabOpeners();
+      openersByInstance.set(instanceId, openers);
+      openers.remember(key, selection[instanceId]);
+      if (pane === "right") ensurePaneAssignments(instanceId)[key] = true;
+    } else if (selection[instanceId] !== key) openersByInstance.get(instanceId)?.forget(key);
+    selection[instanceId] = key;
+    focusedSessionPanes[instanceId] = pane;
+    if (activeInstance.value?.id === instanceId && sessionTabs.value.some((tab) => tab.key === key)) normalizeSessionLayout();
   }
 
   function setAppLaunchMenuOpen(open: boolean) {
@@ -440,11 +447,7 @@ export function useActiveInstanceSessions({
     const session = sessionTabs.value.find((item) => item.key === nextSessionKey);
     if (!session) return;
     if (requestedPane && requestedPane !== sessionPane(session) && !isPinnedLeft(session)) moveSessionToPane(session.key, requestedPane);
-    const pane = sessionPane(session);
-    if (pane === "right") rightSelectedSessionKeys[instanceId] = nextSessionKey;
-    else selectedSessionKeys[instanceId] = nextSessionKey;
-    focusedSessionPanes[instanceId] = pane;
-    rememberSessionKey(instanceId, nextSessionKey);
+    activateOpenedTab(instanceId, nextSessionKey, false);
     sessionMenuOpen.value = false;
   }
 
@@ -458,7 +461,7 @@ export function useActiveInstanceSessions({
     if (pane === "right") rightSelectedSessionKeys[instanceId] = sessionKey;
     else selectedSessionKeys[instanceId] = sessionKey;
     focusedSessionPanes[instanceId] = pane;
-    rememberSessionKey(instanceId, sessionKey);
+    openersByInstance.get(instanceId)?.forget(sessionKey);
     normalizeSessionLayout();
   }
 
@@ -486,26 +489,7 @@ export function useActiveInstanceSessions({
   }
 
   function orderedTabsForInstance(instanceId: string, tabs: SessionTab[]) {
-    const byKey = new Map(tabs.map((session) => [session.key, session]));
-    const order = sessionTabOrderKeys[instanceId] || [];
-    return [
-      ...order.map((key) => byKey.get(key)).filter((session): session is SessionTab => Boolean(session)),
-      ...tabs.filter((session) => !order.includes(session.key)),
-    ];
-  }
-
-  function pruneSessionTabOrder() {
-    const instanceId = activeInstance.value?.id;
-    if (!instanceId) {
-      return;
-    }
-    const availableKeys = new Set(sessionTabs.value.map((session) => session.key));
-    const pruned = (sessionTabOrderKeys[instanceId] || []).filter((key) => availableKeys.has(key));
-    if (pruned.length) {
-      sessionTabOrderKeys[instanceId] = pruned;
-    } else {
-      delete sessionTabOrderKeys[instanceId];
-    }
+    return orderedResourceTabs(tabs, sessionTabOrderKeys[instanceId] || [], (session) => session.key);
   }
 
   function moveSessionTab(sourceKey: string, targetKey: string, placement: "before" | "after", targetPane?: SessionPaneId) {
@@ -563,14 +547,9 @@ export function useActiveInstanceSessions({
         ...(cwdFolderId ? { cwdFolderId } : {}),
         ...(options ? { options } : {}),
       });
-      const pane = focusedSessionPanes[instance.id] === "right" && rightSelectedSessionKeys[instance.id] ? "right" : "left";
-      if (pane === "right") {
-        ensurePaneAssignments(instance.id)[session.id] = true;
-        rightSelectedSessionKeys[instance.id] = session.id;
-      } else {
-        selectedSessionKeys[instance.id] = session.id;
-      }
-      rememberSessionKey(instance.id, session.id);
+      if (activeInstance.value?.id === instance.id && sessionTabs.value.some((tab) => tab.key === session.id)) {
+        activateOpenedTab(instance.id, session.id, true);
+      } else pendingLaunchedApps.set(instance.id, session.id);
       boardSessionKeys[instance.id] = session.id;
     } catch (error) {
       // 同一 Profile 只能有一个运行会话：实例返回 409 时直接聚焦已有会话。
@@ -630,67 +609,33 @@ export function useActiveInstanceSessions({
     if (session.kind === "remote-desktop") {
       // Closing a presentation keeps the last capture target, as on mobile.
       remoteDesktopSessionTabs[instance.id] = (remoteDesktopSessionTabs[instance.id] || []).filter((tab) => tab.key !== session.key);
-      if (selectedSessionKeys[instance.id] === session.key) delete selectedSessionKeys[instance.id];
-      if (rightSelectedSessionKeys[instance.id] === session.key) delete rightSelectedSessionKeys[instance.id];
-      delete rightPaneSessionKeys[instance.id]?.[session.key];
-      normalizeSessionLayout();
-      return;
-    }
-    if (session.kind === "th-mini-app-catalog") {
+    } else if (session.kind === "th-mini-app-catalog") {
       delete thMiniAppCatalogSessionTabs[instance.id];
-      if (selectedSessionKeys[instance.id] === session.key) delete selectedSessionKeys[instance.id];
-      if (rightSelectedSessionKeys[instance.id] === session.key) delete rightSelectedSessionKeys[instance.id];
-      delete rightPaneSessionKeys[instance.id]?.[session.key];
-      normalizeSessionLayout();
-      return;
-    }
-    if (session.kind === "th-mini-app") {
+    } else if (session.kind === "th-mini-app") {
       thMiniAppSessionTabs[instance.id] = (thMiniAppSessionTabs[instance.id] || []).filter((tab) => tab.key !== session.key);
-      if (selectedSessionKeys[instance.id] === session.key) delete selectedSessionKeys[instance.id];
-      if (rightSelectedSessionKeys[instance.id] === session.key) delete rightSelectedSessionKeys[instance.id];
-      delete rightPaneSessionKeys[instance.id]?.[session.key];
-      normalizeSessionLayout();
-      return;
-    }
-    if (session.kind === "embedded-browser") {
+    } else if (session.kind === "embedded-browser") {
       const pageKey = browserPageKeyOf(session);
       browserTabSlots[instance.id] = (browserTabSlots[instance.id] || []).filter((slot) => slot.key !== session.key);
       removeBrowserPageIfUnused(instance.id, pageKey);
-      if (selectedSessionKeys[instance.id] === session.key) delete selectedSessionKeys[instance.id];
-      if (rightSelectedSessionKeys[instance.id] === session.key) delete rightSelectedSessionKeys[instance.id];
-      delete rightPaneSessionKeys[instance.id]?.[session.key];
-      normalizeSessionLayout();
-      return;
-    }
-    if (session.kind === "repository") {
+    } else if (session.kind === "repository") {
       repositorySessionTabs[instance.id] = (repositorySessionTabs[instance.id] || []).filter((tab) => tab.key !== session.key);
-      if (selectedSessionKeys[instance.id] === session.key) delete selectedSessionKeys[instance.id];
-      if (rightSelectedSessionKeys[instance.id] === session.key) delete rightSelectedSessionKeys[instance.id];
-      delete rightPaneSessionKeys[instance.id]?.[session.key];
-      normalizeSessionLayout();
-      return;
-    }
-    const sessionId = typeof session.source?.id === "string" ? session.source.id : session.key;
-    if (stoppingSessionId.value || !sessionId) {
-      return;
-    }
-    stoppingSessionId.value = session.key;
-    sessionMenuOpen.value = false;
-    try {
-      await stopAppSession(instance.id, sessionId);
-      if (selectedSessionKeys[instance.id] === session.key) delete selectedSessionKeys[instance.id];
-      if (rightSelectedSessionKeys[instance.id] === session.key) delete rightSelectedSessionKeys[instance.id];
-      delete rightPaneSessionKeys[instance.id]?.[session.key];
-      normalizeSessionLayout();
-      if (boardSessionKeys[instance.id] === session.key) {
-        delete boardSessionKeys[instance.id];
+    } else {
+      const sessionId = typeof session.source?.id === "string" ? session.source.id : session.key;
+      if (stoppingSessionId.value || !sessionId) return;
+      stoppingSessionId.value = session.key;
+      sessionMenuOpen.value = false;
+      try {
+        await stopAppSession(instance.id, sessionId);
+        if (boardSessionKeys[instance.id] === session.key) delete boardSessionKeys[instance.id];
+      } catch (error) {
+        notifyError?.(errorText(error));
+        await refresh();
+      } finally {
+        stoppingSessionId.value = "";
       }
-    } catch (error) {
-      notifyError?.(errorText(error));
-      await refresh();
-    } finally {
-      stoppingSessionId.value = "";
+      return;
     }
+    if (instance.id === activeInstance.value?.id) normalizeSessionLayout();
   }
 
   function selectAiSession(instanceId: string, sessionId: string) {
@@ -737,9 +682,7 @@ export function useActiveInstanceSessions({
   }
 
   function selectAiSessionAppTab(instanceId: string, tab: SessionTab, session?: AiSessionSummary) {
-    selectedSessionKeys[instanceId] = tab.key;
-    focusedSessionPanes[instanceId] = "left";
-    rememberSessionKey(instanceId, tab.key);
+    activateOpenedTab(instanceId, tab.key, false);
     // Opening the session's app surface does not display its conversation, so it
     // cannot mark the last turn as read. The conversation surface owns that transition.
   }
@@ -773,16 +716,7 @@ export function useActiveInstanceSessions({
     } else {
       existingTab.source = source;
     }
-    const pane = focusedSessionPanes[instanceId] === "right" && rightSelectedSessionKeys[instanceId] ? "right" : "left";
-    if (pane === "right") {
-      ensurePaneAssignments(instanceId)[key] = true;
-      rightSelectedSessionKeys[instanceId] = key;
-    } else {
-      selectedSessionKeys[instanceId] = key;
-    }
-    focusedSessionPanes[instanceId] = pane;
-    rememberSessionKey(instanceId, key);
-    normalizeSessionLayout();
+    activateOpenedTab(instanceId, key, !existingTab);
   }
 
   function openBrowserTab(
@@ -801,15 +735,7 @@ export function useActiveInstanceSessions({
     const slots = browserTabSlots[instanceId] ||= reactive<BrowserTabSlot[]>([]);
     slots.push({ key, pageKey: page.key });
     if (options.activate === false) return;
-    const pane = focusedSessionPanes[instanceId] === "right" && rightSelectedSessionKeys[instanceId] ? "right" : "left";
-    if (pane === "right") {
-      ensurePaneAssignments(instanceId)[key] = true;
-      rightSelectedSessionKeys[instanceId] = key;
-    } else {
-      selectedSessionKeys[instanceId] = key;
-    }
-    focusedSessionPanes[instanceId] = pane;
-    rememberSessionKey(instanceId, key);
+    activateOpenedTab(instanceId, key, true);
   }
 
   /**
@@ -842,17 +768,7 @@ export function useActiveInstanceSessions({
     const opened = ensureBrowserPageSlot(slots, pageKey, `${BROWSER_TAB_SLOT_PREFIX}${createBrowserUuid()}`);
     if (!opened) return "";
     const key = opened.slot.key;
-    const pane = opened.created
-      ? (focusedSessionPanes[instanceId] === "right" && rightSelectedSessionKeys[instanceId] ? "right" : "left")
-      : (rightPaneSessionKeys[instanceId]?.[key] ? "right" : "left");
-    if (pane === "right") {
-      ensurePaneAssignments(instanceId)[key] = true;
-      rightSelectedSessionKeys[instanceId] = key;
-    } else {
-      selectedSessionKeys[instanceId] = key;
-    }
-    focusedSessionPanes[instanceId] = pane;
-    rememberSessionKey(instanceId, key);
+    activateOpenedTab(instanceId, key, opened.created);
     return key;
   }
 
@@ -889,16 +805,7 @@ export function useActiveInstanceSessions({
         source,
       });
     }
-    const pane = focusedSessionPanes[instanceId] === "right" && rightSelectedSessionKeys[instanceId] ? "right" : "left";
-    if (pane === "right") {
-      ensurePaneAssignments(instanceId)[key] = true;
-      rightSelectedSessionKeys[instanceId] = key;
-    } else {
-      selectedSessionKeys[instanceId] = key;
-    }
-    focusedSessionPanes[instanceId] = pane;
-    rememberSessionKey(instanceId, key);
-    normalizeSessionLayout();
+    activateOpenedTab(instanceId, key, !existing);
   }
 
   function setThMiniAppTabRenderMode(instanceId: string, appId: string, renderMode: "iframe" | "electron-debug") {
@@ -915,16 +822,14 @@ export function useActiveInstanceSessions({
       && (!debugSessionRef || candidate.source?.debugSessionRef === debugSessionRef));
     if (!tab) return false;
     thMiniAppSessionTabs[instanceId] = tabs.filter((candidate) => candidate.key !== tab.key);
-    if (selectedSessionKeys[instanceId] === tab.key) delete selectedSessionKeys[instanceId];
-    if (rightSelectedSessionKeys[instanceId] === tab.key) delete rightSelectedSessionKeys[instanceId];
-    delete rightPaneSessionKeys[instanceId]?.[tab.key];
-    normalizeSessionLayout();
+    if (instanceId === activeInstance.value?.id) normalizeSessionLayout();
     return true;
   }
 
   function openThMiniAppsTab(instanceId: string) {
     if (!instanceId) return;
     const key = `th-mini-app-catalog:${instanceId}`;
+    const created = !thMiniAppCatalogSessionTabs[instanceId];
     const label = t("sessions.tabs.allThMiniApps");
     thMiniAppCatalogSessionTabs[instanceId] ||= {
       key,
@@ -933,17 +838,8 @@ export function useActiveInstanceSessions({
       title: label,
       status: "open",
     };
-    const pane = focusedSessionPanes[instanceId] === "right" && rightSelectedSessionKeys[instanceId] ? "right" : "left";
-    if (pane === "right") {
-      ensurePaneAssignments(instanceId)[key] = true;
-      rightSelectedSessionKeys[instanceId] = key;
-    } else {
-      selectedSessionKeys[instanceId] = key;
-    }
-    focusedSessionPanes[instanceId] = pane;
-    rememberSessionKey(instanceId, key);
+    activateOpenedTab(instanceId, key, created);
     appLaunchMenuOpen.value = false;
-    normalizeSessionLayout();
   }
 
   watch(
@@ -985,7 +881,8 @@ export function useActiveInstanceSessions({
     if (!remoteDesktopEnabled.value || activeInstance.value?.id !== instanceId) return;
     const key = `${REMOTE_DESKTOP_APP_ID}:${instanceId}${aiSessionId ? `:${aiSessionId}` : ""}`;
     const tabs = remoteDesktopSessionTabs[instanceId] ||= reactive<SessionTab[]>([]);
-    if (!tabs.some((tab) => tab.key === key)) {
+    const created = !tabs.some((tab) => tab.key === key);
+    if (created) {
       tabs.push({
         key,
         kind: "remote-desktop",
@@ -995,15 +892,7 @@ export function useActiveInstanceSessions({
         ...(aiSessionId ? { source: { aiSessionId } } : {}),
       });
     }
-    const pane = focusedSessionPanes[instanceId] === "right" && rightSelectedSessionKeys[instanceId] ? "right" : "left";
-    if (pane === "right") {
-      ensurePaneAssignments(instanceId)[key] = true;
-      rightSelectedSessionKeys[instanceId] = key;
-    } else {
-      selectedSessionKeys[instanceId] = key;
-    }
-    focusedSessionPanes[instanceId] = pane;
-    rememberSessionKey(instanceId, key);
+    activateOpenedTab(instanceId, key, created);
     appLaunchMenuOpen.value = false;
   }
 
@@ -1039,10 +928,7 @@ export function useActiveInstanceSessions({
     removeSessionRemoteDesktopLink(detail.instanceId, detail.sessionId);
     const key = `${REMOTE_DESKTOP_APP_ID}:${detail.instanceId}:${detail.sessionId}`;
     remoteDesktopSessionTabs[detail.instanceId] = (remoteDesktopSessionTabs[detail.instanceId] || []).filter((tab) => tab.key !== key);
-    if (selectedSessionKeys[detail.instanceId] === key) delete selectedSessionKeys[detail.instanceId];
-    if (rightSelectedSessionKeys[detail.instanceId] === key) delete rightSelectedSessionKeys[detail.instanceId];
-    delete rightPaneSessionKeys[detail.instanceId]?.[key];
-    normalizeSessionLayout();
+    if (detail.instanceId === activeInstance.value?.id) normalizeSessionLayout();
   }
 
   onMounted(() => {

@@ -162,6 +162,111 @@ test("desktop browser contexts retire a closed relay before recreating the parti
   assert.equal(sessions[1].closed, true);
 });
 
+test("ordinary downloads stay in their live browser context without enabling CDP events", async (testContext) => {
+  const changes = [];
+  const cdp = [];
+  const destination = path.join(os.tmpdir(), "report (1).csv");
+  const manager = managerForFailureTests({
+    chooseDownloadPath: () => destination,
+    onDownloadEvent: event => cdp.push(event),
+    onDownloadChange: (senderId, partition, change) => changes.push({ senderId, partition, ...change }),
+  });
+  testContext.after(() => manager.close());
+  const input = { controlPlaneUrl: "https://cp.example/", instanceId: "instance_1", senderId: 10 };
+  const first = await manager.prepare(input);
+  const second = await manager.prepare(input);
+  const other = await manager.prepare({ ...input, instanceId: "instance_2" });
+  const downloads = manager.downloadsForReference(first.contextId, 10);
+  assert.equal(downloads, manager.downloadsForReference(second.contextId, 10));
+  assert.equal(manager.downloadsForReference(first.contextId, 11), undefined);
+  let paused = false;
+  const item = Object.assign(new EventEmitter(), {
+    getFilename: () => "report.csv", setSavePath: value => assert.equal(value, destination),
+    getTotalBytes: () => 100, getReceivedBytes: () => 20, getCurrentBytesPerSecond: () => 5,
+    isPaused: () => paused, pause: () => { paused = true; }, resume: () => { paused = false; },
+    cancel: () => item.emit("done", {}, "cancelled"),
+  });
+  const context = manager.references.get(first.contextId).context;
+  context.downloadHandler({}, item, { id: 77 });
+  assert.equal(changes.length, 1);
+  const { guid } = changes[0].item;
+  assert.deepEqual(changes[0], { senderId: 10, partition: first.partition, revision: 1, unreadRevision: 0, removedGuid: undefined,
+    item: { guid, filename: "report (1).csv", state: "progressing", receivedBytes: 20, totalBytes: 100, bytesPerSecond: 5 } });
+  assert.equal(await manager.downloadsForReference(other.contextId, 10).act("pause", guid), false);
+  await downloads.act("pause", guid);
+  assert.equal(changes.at(-1).item.state, "paused");
+  await downloads.act("resume", guid);
+  assert.equal(changes.at(-1).item.state, "progressing");
+  item.emit("done", {}, "completed");
+  assert.deepEqual(downloads.snapshot(), { revision: 4, unreadRevision: 4, items: [changes.at(-1).item] });
+  assert.equal(changes.at(-1).item.state, "completed");
+  const revealed = [];
+  await downloads.act("reveal", guid, { showItemInFolder: file => revealed.push(file) });
+  assert.deepEqual(revealed, [destination]);
+  assert.equal(await downloads.act("pause", guid), false);
+  assert.deepEqual(cdp, []);
+  await manager.release(first.contextId, 10);
+  assert.equal(manager.downloadsForReference(first.contextId, 10), undefined);
+  manager.chooseDownloadPath = () => undefined;
+  context.downloadHandler({}, item);
+  assert.equal(downloads.snapshot().items.length, 1);
+});
+
+test("the download button shares one unread state and only acknowledges observed completions", async () => {
+  const { DesktopBrowserDownloads } = require("../src/desktop-browser-downloads.cjs");
+  const changes = [];
+  const downloads = new DesktopBrowserDownloads(change => changes.push(change));
+  function finish(guid, state) {
+    const item = Object.assign(new EventEmitter(), { getTotalBytes: () => 1, getReceivedBytes: () => 1 });
+    downloads.track(guid, item, "/tmp/report.csv", "report.csv", () => {});
+    item.emit("done", {}, state);
+    return changes.at(-1).unreadRevision;
+  }
+  assert.equal(finish("cancelled", "cancelled"), 0);
+  assert.equal(finish("failed", "interrupted"), 0);
+  const first = finish("first", "completed");
+  const latest = finish("second", "completed");
+  assert.ok(latest > first && first > 0);
+  await downloads.act("markRead", first);
+  assert.equal(downloads.snapshot().unreadRevision, latest);
+  assert.equal(finish("another", "cancelled"), latest);
+  const { revision, items } = downloads.snapshot();
+  await downloads.act("markRead", latest);
+  await downloads.act("markRead", latest);
+  assert.deepEqual(changes.at(-1), { revision: revision + 1, unreadRevision: 0 });
+  assert.deepEqual(downloads.snapshot(), { revision: revision + 1, unreadRevision: 0, items });
+});
+
+test("download history evicts the earliest finish even when the oldest download finishes last", async () => {
+  const { DesktopBrowserDownloads } = require("../src/desktop-browser-downloads.cjs");
+  const changes = [];
+  const downloads = new DesktopBrowserDownloads(change => changes.push(change));
+  function start(guid) {
+    const item = Object.assign(new EventEmitter(), { getTotalBytes: () => 1, getReceivedBytes: () => 1 });
+    downloads.track(guid, item, path.join(os.tmpdir(), guid), guid, () => {});
+    return item;
+  }
+  const slow = start("slow");
+  start("active");
+  for (let index = 0; index < 30; index++) start(`fast-${index}`).emit("done", {}, "completed");
+  assert.equal(downloads.snapshot().items.length, 32);
+
+  slow.emit("done", {}, "completed");
+  const change = changes.at(-1);
+  assert.equal(change.item.guid, "slow");
+  assert.equal(change.removedGuid, "fast-0");
+  const { items } = downloads.snapshot();
+  assert.equal(items.length, 31);
+  assert.deepEqual(items.find(item => item.guid === "slow"), change.item);
+  assert.equal(items.find(item => item.guid === "active").state, "progressing");
+  assert.equal(items.some(item => item.guid === "fast-0"), false);
+  const revealed = [];
+  const shell = { showItemInFolder: file => revealed.push(file) };
+  assert.equal(await downloads.act("reveal", "slow", shell), true);
+  assert.equal(await downloads.act("reveal", "fast-0", shell), false);
+  assert.deepEqual(revealed, [path.join(os.tmpdir(), "slow")]);
+});
+
 test("desktop browser downloads follow CDP behavior and emit Chrome progress events", async () => {
   const downloadDir = fs.mkdtempSync(path.join(os.tmpdir(), "th-browser-downloads-"));
   const events = [];

@@ -18,6 +18,7 @@ const MULTITOUCH_SCROLL_MIN_FINGER_TRAVEL_PX = 3;
 
 /** The visible video rectangle produced by `objectFit: contain`. */
 export function remoteDesktopContainRect(viewport: RemoteDesktopSize, content: RemoteDesktopSize): RemoteDesktopRect {
+  'worklet';
   if (viewport.width <= 0 || viewport.height <= 0 || content.width <= 0 || content.height <= 0) {
     return { x: 0, y: 0, width: 0, height: 0 };
   }
@@ -83,22 +84,13 @@ export function remoteDesktopPinchTransform(
   }, viewport, rect);
 }
 
-export function constrainRemoteDesktopTransform(
-  transform: RemoteDesktopTransform,
-  viewport: RemoteDesktopSize,
-  rect: RemoteDesktopRect = remoteDesktopContainRect(viewport, viewport),
-): RemoteDesktopTransform {
-  const scale = clamp(transform.scale, MIN_REMOTE_DESKTOP_ZOOM, MAX_REMOTE_DESKTOP_ZOOM);
-  const centerX = viewport.width / 2;
-  const centerY = viewport.height / 2;
-  return {
-    scale,
-    translateX: constrainAxis(transform.translateX, viewport.width, rect.x, rect.width, centerX, scale),
-    translateY: constrainAxis(transform.translateY, viewport.height, rect.y, rect.height, centerY, scale),
-  };
+function clamp(value: number, min: number, max: number) {
+  'worklet';
+  return Math.max(min, Math.min(max, Number.isFinite(value) ? value : min));
 }
 
 function constrainAxis(translate: number, viewportSize: number, rectStart: number, rectSize: number, center: number, scale: number) {
+  'worklet';
   const left = center + scale * (rectStart - center);
   const transformedSize = rectSize * scale;
   const centered = viewportSize / 2 - center - scale * (rectStart + rectSize / 2 - center);
@@ -118,8 +110,34 @@ function constrainAxis(translate: number, viewportSize: number, rectStart: numbe
   );
 }
 
-function clamp(value: number, min: number, max: number) {
-  return Math.max(min, Math.min(max, Number.isFinite(value) ? value : min));
+function remoteDesktopCursorViewPoint(
+  cursor: RemoteDesktopPoint,
+  transform: RemoteDesktopTransform,
+  viewport: RemoteDesktopSize,
+  rect: RemoteDesktopRect,
+): RemoteDesktopPoint {
+  'worklet';
+  return {
+    x: viewport.width / 2 + transform.translateX + (cursor.x - 0.5) * rect.width * transform.scale,
+    y: viewport.height / 2 + transform.translateY + (cursor.y - 0.5) * rect.height * transform.scale,
+  };
+}
+
+export function constrainRemoteDesktopTransform(
+  transform: RemoteDesktopTransform,
+  viewport: RemoteDesktopSize,
+  contentRect?: RemoteDesktopRect,
+): RemoteDesktopTransform {
+  'worklet';
+  const rect = contentRect ?? remoteDesktopContainRect(viewport, viewport);
+  const scale = clamp(transform.scale, MIN_REMOTE_DESKTOP_ZOOM, MAX_REMOTE_DESKTOP_ZOOM);
+  const centerX = viewport.width / 2;
+  const centerY = viewport.height / 2;
+  return {
+    scale,
+    translateX: constrainAxis(transform.translateX, viewport.width, rect.x, rect.width, centerX, scale),
+    translateY: constrainAxis(transform.translateY, viewport.height, rect.y, rect.height, centerY, scale),
+  };
 }
 
 export function remoteDesktopTouchDistance(a: RemoteDesktopPoint, b: RemoteDesktopPoint) {
@@ -163,8 +181,9 @@ export function remoteDesktopTrackpadMove(
   transform: RemoteDesktopTransform,
   viewport: RemoteDesktopSize,
   content: RemoteDesktopSize,
-  edgeInset = REMOTE_DESKTOP_TRACKPAD_EDGE_INSET,
+  requestedInset?: number,
 ): { cursor: RemoteDesktopPoint; transform: RemoteDesktopTransform } {
+  'worklet';
   const nextCursor = {
     x: clamp(cursor.x + delta.x, 0, 1),
     y: clamp(cursor.y + delta.y, 0, 1),
@@ -174,6 +193,7 @@ export function remoteDesktopTrackpadMove(
   if (constrained.scale <= MIN_REMOTE_DESKTOP_ZOOM + 0.001 || rect.width <= 0 || rect.height <= 0) {
     return { cursor: nextCursor, transform: constrained };
   }
+  const edgeInset = requestedInset ?? REMOTE_DESKTOP_TRACKPAD_EDGE_INSET;
   const insetX = Math.min(edgeInset, viewport.width / 2);
   const insetY = Math.min(edgeInset, viewport.height / 2);
   const cursorView = remoteDesktopCursorViewPoint(nextCursor, constrained, viewport, rect);
@@ -213,18 +233,6 @@ export function keepRemoteDesktopCursorVisible(
   return {
     x: clamp((unscaledX - rect.x) / rect.width, 0, 1),
     y: clamp((unscaledY - rect.y) / rect.height, 0, 1),
-  };
-}
-
-function remoteDesktopCursorViewPoint(
-  cursor: RemoteDesktopPoint,
-  transform: RemoteDesktopTransform,
-  viewport: RemoteDesktopSize,
-  rect: RemoteDesktopRect,
-): RemoteDesktopPoint {
-  return {
-    x: viewport.width / 2 + transform.translateX + (cursor.x - 0.5) * rect.width * transform.scale,
-    y: viewport.height / 2 + transform.translateY + (cursor.y - 0.5) * rect.height * transform.scale,
   };
 }
 

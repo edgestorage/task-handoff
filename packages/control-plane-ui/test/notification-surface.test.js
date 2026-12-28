@@ -100,8 +100,8 @@ test("web-only users can toggle banners in either settings surface, with a defau
   const user = vue.ref("banner-first");
   const app = vue.createApp({ setup() {
     const bannersEnabled = useNotificationPreference(user, "banners", true);
-    const preferences = { bannersEnabled, nodes: [], policyVersions: {} };
     const center = useNotificationCenter({}, undefined, undefined, bannersEnabled);
+    const preferences = { bannersEnabled, personal: center.preferences };
     return () => [vue.h(exports.default, { center, preferences, sources: [] }),
       vue.h(modules["./NotificationSettings.vue"].default, { ...preferences, page: true })];
   } });
@@ -147,7 +147,7 @@ test("desktop preferences are personal, hide previews by default and reject clic
   const center = useNotificationCenter({});
   const app = vue.createApp({ setup() {
     desktop = useDesktopNotifications(bridge, access, user, () => "New notification", (target) => opened.push(target));
-    const preferences = { bannersEnabled: vue.ref(true), desktop, nodes: [], policyVersions: center.policyVersions.value };
+    const preferences = { bannersEnabled: vue.ref(true), desktop, personal: center.preferences };
     return () => [
       vue.h(exports.default, { center, preferences, sources: [] }),
       vue.h(modules["./NotificationSettings.vue"].default, { ...preferences, page: true }),
@@ -233,59 +233,42 @@ test("a multiline notification opens from the preview without a separate expand 
   assert.equal(opened.mock.callCount(), 1);
 });
 
-test("one completion switch updates supported nodes without changing individual agent permissions", async (context) => {
-  const api = modules["../../../api/sharedClient"].sharedControlPlaneClient.nodeAdmin;
+test("personal switches share one revision across views and do not edit node policy", async context => {
+  let preferences = { agent: true, sessionCompletion: true, revision: 0 };
   const updates = [];
-  const policies = {
-    one: { enabled: false, revision: 3, sessionCompletion: false },
-    two: { enabled: true, revision: 7, sessionCompletion: false },
-    old: { enabled: true, revision: 1 },
-  };
-  api.getNotificationPolicy = async (id) => policies[id];
-  api.updateNotificationPolicy = async (id, input) => {
-    updates.push([id, input]);
-    if (input.expectedRevision !== policies[id].revision) throw new Error("conflict");
-    return policies[id] = { ...policies[id], ...input, revision: input.expectedRevision + 1 };
-  };
-  const nodes = Object.keys(policies).map((id) => ({ id, name: id, supportsCompletion: id !== "old" }));
-  const policyVersions = vue.reactive({});
-  const app = vue.createApp(modules["./NotificationSettings.vue"].default, { page: true, bannersEnabled: vue.ref(true), nodes, policyVersions });
+  const center = useNotificationCenter({
+    notifications: async () => ({ shards: [], unavailable: [], preferences }),
+    notificationPreferences: async () => preferences,
+    updateNotificationPreferences: async input => {
+      updates.push(input);
+      if (input.expectedRevision !== preferences.revision) throw new Error("conflict");
+      return preferences = { agent: input.agent, sessionCompletion: input.sessionCompletion, revision: preferences.revision + 1 };
+    },
+  });
+  await center.recover();
+  const app = vue.createApp({ render: () => [true, false].map(page => vue.h(modules["./NotificationSettings.vue"].default,
+    { personal: center.preferences, page, bannersEnabled: vue.ref(true) })) });
   app.mount("#app");
   context.after(() => app.unmount());
-  const flush = () => new Promise((resolve) => setImmediate(resolve));
+  const flush = () => new Promise(resolve => setImmediate(resolve));
+  const toggles = () => Array.from(document.querySelectorAll('[aria-label="navigation.notifications.completion"]'));
+  const states = () => toggles().map(toggle => toggle.getAttribute('aria-checked'));
+  assert.equal(document.querySelector('.policy'), null);
+  assert.deepEqual(states(), ['true', 'true']);
+  toggles()[0].click();
   await flush();
-  const switches = document.querySelectorAll('.policy [role="switch"]');
-  assert.equal(switches.length, 3);
-  assert.equal(document.querySelectorAll('.notification-settings h3').length, 1);
-  const nodeLabels = document.querySelectorAll('.policy .name label');
-  assert.deepEqual(Array.from(nodeLabels, label => label.textContent), ["one", "two", "old"]);
-  assert.deepEqual(Array.from(nodeLabels, label => label.control), Array.from(switches));
-  const master = document.querySelectorAll('[aria-label="navigation.notifications.completion"]');
-  assert.equal(master.length, 1);
-  master[0].click();
+  assert.deepEqual(updates, [{ sessionCompletion: false, agent: true, expectedRevision: 0 }]);
+  assert.deepEqual(states(), ['false', 'false']);
+  preferences = { ...preferences, sessionCompletion: true, revision: 2 };
+  center.applyEvent({ type: 'ai-session.notification.preferences-changed', payload: { revision: 2 } });
   await flush();
-  assert.equal(master[0].getAttribute("aria-checked"), "true");
-  assert.equal(switches[0].getAttribute("aria-checked"), "false");
-  assert.equal(switches[1].getAttribute("aria-checked"), "true");
-  nodeLabels[0].click();
+  assert.deepEqual(states(), ['true', 'true']);
+  preferences = { ...preferences, agent: false, revision: 3 };
+  toggles()[1].click();
   await flush();
-  assert.deepEqual(updates, [["one", { enabled: false, sessionCompletion: true, expectedRevision: 3 }],
-    ["two", { enabled: true, sessionCompletion: true, expectedRevision: 7 }],
-    ["one", { enabled: true, expectedRevision: 4 }]]);
-  assert.equal(master[0].getAttribute("aria-checked"), "true");
-  policies.two = { enabled: true, sessionCompletion: false, revision: 9 };
-  policyVersions.two = 9;
-  await flush();
-  assert.match(document.querySelector(".notification-settings").textContent, /completionPartial/);
-  master[0].click();
-  await flush();
-  assert.deepEqual(updates.slice(3), [["two", { enabled: true, sessionCompletion: true, expectedRevision: 9 }]]);
-  master[0].click();
-  await flush();
-  assert.equal(master[0].getAttribute("aria-checked"), "false");
-  assert.equal(policies.one.sessionCompletion, false);
-  assert.equal(policies.two.sessionCompletion, false);
-  assert.equal(policies.old.sessionCompletion, undefined);
+  assert.deepEqual(states(), ['true', 'true']);
+  assert.ok(document.querySelector('.notification-settings [role="alert"]'));
+  assert.equal(document.querySelector('[aria-label="navigation.notifications.agent"]').getAttribute('aria-checked'), 'false');
 });
 
 test("node switches work independently, recover conflicts and disappear when management is revoked", async (context) => {
@@ -307,17 +290,14 @@ test("node switches work independently, recover conflicts and disappear when man
   await center.recover();
   const manage = vue.ref(true);
   const nodes = Object.keys(policies).map((id) => ({ id, name: id }));
-  const app = vue.createApp({ render: () => vue.h(exports.default, {
-    center, sources: [], preferences: manage.value ? { bannersEnabled: vue.ref(true), nodes, policyVersions: center.policyVersions.value } : undefined,
-  }) });
+  const app = vue.createApp({ render: () => manage.value ? nodes.map(node => vue.h(modules['./NotificationPolicy.vue'].default, {
+    node, key: node.id, version: center.policyVersions.value[node.id],
+  })) : null });
   app.mount("#app");
   context.after(() => app.unmount());
   const flush = () => new Promise((resolve) => setImmediate(resolve));
   const switches = () => Array.from(document.querySelectorAll('.policy [role="switch"]'));
   const states = () => switches().map((element) => element.getAttribute("aria-checked"));
-  document.querySelector(".notification-trigger").click();
-  await flush();
-  document.querySelector(".notification-panel header button[aria-label='navigation.notifications.settings']").click();
   await flush();
   assert.deepEqual(states(), ["false"]);
   document.querySelector('.policy button:not([role="switch"])').click();
@@ -341,8 +321,6 @@ test("node switches work independently, recover conflicts and disappear when man
   manage.value = false;
   await flush();
   assert.deepEqual(states(), []);
-  assert.equal(document.querySelector(".notification-panel header button[aria-label='navigation.notifications.settings']"), null);
-  assert.equal(document.querySelector(".read-all").disabled, true);
 });
 
 test("the menu before dismiss turns off banners without opening or reading a notification", async (context) => {
@@ -356,7 +334,7 @@ test("the menu before dismiss turns off banners without opening or reading a not
     return { unavailable: [], shards: [{ ...scope, revision, readRevision: 0, hasMore: false, items }] };
   } }, undefined, undefined, bannersEnabled);
   const opened = context.mock.fn();
-  const preferences = { bannersEnabled, nodes: [], policyVersions: {} };
+  const preferences = { bannersEnabled, personal: center.preferences };
   const app = vue.createApp(exports.default, { center, preferences, sources: [], onOpen: opened });
   app.mount("#app");
   context.after(() => app.unmount());

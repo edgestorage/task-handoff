@@ -1,7 +1,8 @@
 import type { createControlPlaneAiSessionsApi } from "./ai-sessions.ts";
 import { NotificationChangedEvent, NotificationChangedSchema, NotificationExpiredEvent, NotificationExpiredSchema,
   NotificationPolicyChangedEvent, NotificationPolicyChangedSchema } from "@task-handoff/protocol/node-notifications";
-import { NotificationReadChangedEvent, NotificationReadResultSchema, type NotificationShard } from "@task-handoff/protocol/notification-center";
+import { NotificationPreferencesChangedEvent, NotificationPreferencesChangedSchema, NotificationReadChangedEvent,
+  NotificationReadResultSchema, type NotificationPreferences, type NotificationShard } from "@task-handoff/protocol/notification-center";
 
 export type CenterItem = NotificationShard["items"][number] & { instanceId: string; nodeId: string };
 type Hint = { type?: string; payload?: unknown; replay?: boolean; scope?: { nodeId?: string; instanceId?: string } };
@@ -25,14 +26,69 @@ function completionKey(item: CenterItem) {
   return item.sessionCompletion ? sessionKey(item) : undefined;
 }
 
+type PreferencesApi = Pick<ReturnType<typeof createControlPlaneAiSessionsApi>, "notifications" | "notificationPreferences" | "updateNotificationPreferences">;
+
+export function createNotificationPreferences(api: PreferencesApi) {
+  let state = { value: undefined as NotificationPreferences | undefined, busy: false, failed: false };
+  const listeners = new Set<() => void>();
+  let controller: AbortController | undefined;
+  function update(change: Partial<typeof state>) {
+    state = { ...state, ...change };
+    for (const listener of listeners) listener();
+  }
+  function commit(value?: NotificationPreferences) {
+    if (value && value.revision >= (state.value?.revision ?? 0)) update({ value });
+  }
+  function reset() {
+    controller?.abort();
+    controller = undefined;
+    update({ value: undefined, failed: false, busy: false });
+  }
+  async function refresh() {
+    const signal = (controller ??= new AbortController()).signal;
+    try {
+      const value = state.value ? await api.notificationPreferences(signal) : (await api.notifications({ limit: 1 }, signal)).preferences;
+      if (!signal.aborted) { commit(value); update({ failed: false }); }
+    } catch {
+      if (!signal.aborted) update({ failed: true });
+    }
+  }
+  async function change(kind: "agent" | "sessionCompletion", enabled: boolean) {
+    if (!state.value || state.busy || state.value[kind] === enabled) return;
+    const { revision, agent, sessionCompletion } = state.value;
+    const signal = (controller ??= new AbortController()).signal;
+    update({ busy: true, failed: false });
+    try {
+      const result = await api.updateNotificationPreferences({ agent, sessionCompletion, expectedRevision: revision, [kind]: enabled }, signal);
+      if (!signal.aborted) commit(result);
+    } catch {
+      if (!signal.aborted) await refresh();
+      if (!signal.aborted) update({ failed: true });
+    } finally {
+      if (!signal.aborted) update({ busy: false });
+    }
+  }
+  function applyEvent(event: Hint) {
+    if (event.type !== NotificationPreferencesChangedEvent) return false;
+    const { revision } = NotificationPreferencesChangedSchema.parse(event.payload);
+    if (revision > (state.value?.revision ?? 0)) void refresh();
+    return true;
+  }
+  return { snapshot: () => state, reset, commit, refresh, change, applyEvent, subscribe(listener: () => void) {
+    listeners.add(listener);
+    return () => { listeners.delete(listener); };
+  } };
+}
+
 export function createNotificationCenter(
-  api: Pick<ReturnType<typeof createControlPlaneAiSessionsApi>, "notifications" | "readNotification" | "readAllNotifications">,
+  api: PreferencesApi & Pick<ReturnType<typeof createControlPlaneAiSessionsApi>, "readNotification" | "readAllNotifications">,
   present?: (item: CenterItem, context: NotificationPresentationContext) => Promise<boolean>,
   dismissDesktop?: (target: NotificationTarget) => void,
   bannersEnabled = () => true,
   viewedSessionsChanged?: (keys: string[]) => void,
 ) {
   const views = new Set<SessionView>();
+  const preferences = createNotificationPreferences(api);
   let shards = new Map<string, NotificationShard>();
   let pending: NotificationTarget[] = [];
   const listeners = new Set<() => void>();
@@ -87,6 +143,7 @@ export function createNotificationCenter(
   }
 
   function clearData() {
+    preferences.reset();
     controller?.abort();
     controller = undefined;
     hinted.clear();
@@ -130,6 +187,7 @@ export function createNotificationCenter(
       do {
         const page = await api.notifications({ instanceId, cursor }, signal);
         if (signal.aborted) return;
+        preferences.commit(page.preferences);
         for (const shard of page.shards) next.set(shard.instanceId, shard);
         unavailable ||= page.unavailable.length > 0;
         if (cursor && page.nextCursor && page.nextCursor <= cursor) throw new Error("Invalid notification cursor.");
@@ -163,12 +221,13 @@ export function createNotificationCenter(
         replace({ ...current, items: [...current.items, ...page.items], hasMore: page.hasMore });
         return;
       }
-      const revision = page.items.at(-1)?.revision ?? current.revision;
+      const revision = page.hasMore ? page.items.at(-1)?.revision ?? current.revision : page.revision;
       if (revision === current.revision && page.hasMore) throw new Error("Empty notification delta.");
-      if (page.items.some((item, index) => item.revision !== after! + index + 1)) return sync(instanceId, "latest", signal);
+      if (page.items.some((item, index) => item.revision <= (page.items[index - 1]?.revision ?? after!))) return sync(instanceId, "latest", signal);
       const completed = new Set(page.items.filter(item => item.sessionCompletion).map(item => item.sessionId));
       const replaced = current.items.filter(item => item.sessionCompletion && completed.has(item.sessionId));
-      if (page.readRevision !== current.readRevision + replaced.filter(item => !item.read).length) return sync(instanceId, "latest", signal);
+      const excluded = revision - current.revision - page.items.length;
+      if (excluded < 0 || page.readRevision !== current.readRevision + excluded + replaced.filter(item => !item.read).length) return sync(instanceId, "latest", signal);
       const retained = current.items.filter(item => !replaced.includes(item));
       current = { ...current, revision, readRevision: page.readRevision, items: [...page.items].reverse().concat(retained) };
       for (const item of replaced) dismissDesktop?.({ nodeId: current.nodeId, instanceId, id: item.id, revision: item.revision });
@@ -196,9 +255,14 @@ export function createNotificationCenter(
       }
     }
     if (shard && revision <= shard.readRevision) return;
-    if (shard && through === shard.revision && revision === shard.revision) {
-      replace({ ...shard, readRevision: revision, items: shard.items.map((item) => ({ ...item, read: true })) });
-      return;
+    if (shard && through !== undefined && through <= shard.revision
+      && (!shard.hasMore || (shard.items.at(-1)?.revision ?? Infinity) <= through)) {
+      const unread = shard.items.filter(item => !item.read && item.revision > through).length;
+      if (unread === shard.revision - revision) {
+        replace({ ...shard, readRevision: revision,
+          items: shard.items.map(item => item.revision <= through ? { ...item, read: true } : item) });
+        return;
+      }
     }
     if (!shard || through !== undefined || revision !== shard.readRevision + 1) return sync(instanceId, "latest", signal);
     replace({ ...shard, readRevision: revision, items: shard.items.map((item) => item.id === id ? { ...item, read: true } : item) });
@@ -254,12 +318,13 @@ export function createNotificationCenter(
     const targets = [...shards.values()].filter((shard) => shard.readRevision < shard.revision);
     return enqueue(async (signal) => {
       update({ readAllFailed: false });
-      for (const { instanceId, nodeId, revision, items } of targets) {
+      for (const { instanceId, nodeId, items } of targets) {
         if (signal.aborted) return;
         const current = shards.get(instanceId);
         if (current?.nodeId !== nodeId || current.readRevision === current.revision) continue;
         const latest = items[0];
-        if (!latest || latest.revision !== revision) { update({ readAllFailed: true }); continue; }
+        if (!latest) { update({ readAllFailed: true }); continue; }
+        const revision = latest.revision;
         try {
           const result = await api.readAllNotifications({ instanceId, revision, notificationId: latest.id }, signal);
           if (signal.aborted) return;
@@ -272,14 +337,15 @@ export function createNotificationCenter(
   }
 
   function applyEvent(event: Hint) {
+    if (controller && preferences.applyEvent(event)) return true;
     const { instanceId, nodeId } = event.scope ?? {};
-    if (!nodeId || !controller) return false;
+    if (!nodeId) return false;
     if (event.type === NotificationPolicyChangedEvent) {
       const { revision } = NotificationPolicyChangedSchema.parse(event.payload);
       update({ policyVersions: { ...state.policyVersions, [nodeId]: Math.max(revision, state.policyVersions[nodeId] ?? 0) } });
       return true;
     }
-    if (!instanceId || (scopedInstance && instanceId !== scopedInstance)) return false;
+    if (!controller || !instanceId || (scopedInstance && instanceId !== scopedInstance)) return false;
     if (event.type === NotificationReadChangedEvent) {
       const { notificationId, readRevision, throughRevision } = NotificationReadResultSchema.parse(event.payload);
       void enqueue((signal) => applyRead(instanceId, notificationId, readRevision, signal, throughRevision));
@@ -329,5 +395,5 @@ export function createNotificationCenter(
     return true;
   }
 
-  return { snapshot: () => state, subscribe, setExpanded, clearBanners, dismiss, read, readAll, earlier, reset, recover, applyEvent, resolve, viewSession };
+  return { snapshot: () => state, preferences, subscribe, setExpanded, clearBanners, dismiss, read, readAll, earlier, reset, recover, applyEvent, resolve, viewSession };
 }

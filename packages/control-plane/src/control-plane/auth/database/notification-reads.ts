@@ -1,18 +1,41 @@
 import { and, eq, gt, inArray, lte } from "drizzle-orm";
-import type { ControlPlaneDatabaseRepository, NotificationReadRepository, NotificationReadScope } from "../../persistence/database/repository.ts";
+import { NotificationPreferencesSchema } from "@task-handoff/protocol/notification-center";
+import { z } from "zod";
+import { currentPreferences, type NotificationReadScope } from "../../notifications/preferences.ts";
+import type { ControlPlaneDatabaseRepository, NotificationReadRepository } from "../../persistence/database/repository.ts";
 import type * as sqlite from "./schema-sqlite.ts";
 import type * as postgres from "./schema-postgresql.ts";
 
-type Tables = Pick<typeof sqlite | typeof postgres, "notificationReads" | "notificationReadCursors" | "notificationSparseReads">;
+type Tables = Pick<typeof sqlite | typeof postgres, "notificationReads" | "notificationReadCursors" | "notificationSparseReads" | "notificationPreferences">;
+const preferenceEntry = NotificationPreferencesSchema.extend({ effectiveAt: z.iso.datetime(), through: z.record(z.string(), z.int().nonnegative()) });
 
 export function notificationReadRepository(
   db: any, tables: Tables, dialect: "sqlite" | "postgresql", transaction?: ControlPlaneDatabaseRepository["transaction"],
 ): NotificationReadRepository {
   const { notificationReads: legacy, notificationReadCursors: cursors, notificationSparseReads: sparse } = tables;
-  const match = (table: Tables[keyof Tables], scope: NotificationReadScope) => and(
+  const preferences = tables.notificationPreferences;
+  const match = (table: typeof legacy | typeof cursors | typeof sparse, scope: NotificationReadScope) => and(
     eq(table.userId, scope.userId), eq(table.nodeId, scope.nodeId), eq(table.instanceId, scope.instanceId),
   );
   return {
+    async preferences(userId) {
+      const rows: (typeof sqlite.notificationPreferences.$inferSelect)[] = await db.select().from(preferences)
+        .where(eq(preferences.userId, userId)).orderBy(preferences.revision);
+      return rows.map(row => preferenceEntry.parse({ ...row, through: JSON.parse(row.throughJson) }));
+    },
+    async updatePreferences(userId, input, through = {}) {
+      if (transaction) return transaction(({ notificationReads }) => notificationReads.updatePreferences(userId, input, through));
+      const history = await this.preferences(userId);
+      const current = currentPreferences(history);
+      const conflict = () => Object.assign(new Error("Notification preferences changed."), { statusCode: 409, code: "NOTIFICATION_PREFERENCES_CONFLICT" });
+      if (current.revision !== input.expectedRevision) throw conflict();
+      if (current.agent === input.agent && current.sessionCompletion === input.sessionCompletion) return current;
+      const effectiveAt = new Date(Math.max(Date.now(), history.length ? Date.parse(history.at(-1)!.effectiveAt) : 0)).toISOString();
+      const [row] = await db.insert(preferences).values({ userId, revision: current.revision + 1, effectiveAt,
+        throughJson: JSON.stringify(through), agent: input.agent, sessionCompletion: input.sessionCompletion }).onConflictDoNothing().returning();
+      if (!row) throw conflict();
+      return NotificationPreferencesSchema.parse(row);
+    },
     async hasLegacy(scope) {
       return (await db.select({ id: legacy.notificationId }).from(legacy).where(match(legacy, scope)).limit(1)).length > 0;
     },

@@ -34,8 +34,10 @@ test("history expands the same grid and the inset star does not open its resourc
   };
 
   const recent = vue.ref(Array.from({ length: 5 }, (_, index) => ({ title: `Page ${index}`, url: `https://example.com/${index}` })));
+  recent.value[0].faviconDataUrl = "data:image/png;base64,AAAA";
   const modules = {
     vue,
+    "./browserFavicon.ts": await import("../src/apps/control-plane/shared/browserFavicon.ts"),
     "@vueuse/core": { useResizeObserver: (_target, callback) => { resize = callback; } },
     "@lucide/vue": await import("@lucide/vue"),
     "vue-i18n": { useI18n: () => ({ t: (key, values) => values?.label ? `${key} ${values.label}` : key }) },
@@ -45,6 +47,7 @@ test("history expands the same grid and the inset star does not open its resourc
     "../instance-detail/browserPreferences": { useBrowserPreferences: () => vue.ref({ recent: true }) },
     "../instance-detail/useBrowserStartPageData": { useBrowserStartPageData: () => ({ pinned: vue.ref([]), recent }) },
   };
+  modules["../shared/BrowserTabIcon.vue"] = compileComponent("../shared/BrowserTabIcon.vue", modules);
   modules["./StoryResourceHomeRow.vue"] = compileComponent("StoryResourceHomeRow.vue", modules);
   const QuickOpen = compileComponent("StoryBrowserQuickOpen.vue", modules);
   const opened = [];
@@ -66,6 +69,12 @@ test("history expands the same grid and the inset star does not open its resourc
   assert.equal(toggle.getAttribute("aria-expanded"), "false");
 
   const [open, favorite] = pages[0].querySelectorAll("button");
+  const image = open.querySelector("img");
+  assert.equal(image.src, recent.value[0].faviconDataUrl);
+  assert.equal(clip.querySelectorAll("img").length, 1);
+  image.dispatchEvent(new window.Event("error"));
+  await vue.nextTick();
+  assert.ok(open.querySelector(".browser-tab-icon svg"));
   assert.equal(favorite.getAttribute("aria-label"), "stories.resources.addFavorite Page 0");
   assert.ok(favorite.querySelector("svg"));
   favorite.click();

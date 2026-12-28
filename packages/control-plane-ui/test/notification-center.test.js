@@ -17,6 +17,29 @@ function hint(revision) {
 }
 const flush = () => new Promise((resolve) => setImmediate(resolve));
 
+test("muted trailing revisions advance the delta cursor but read-all targets the latest visible record", async () => {
+  const initial = page(1, [1]);
+  const muted = page(2, [], false, 1);
+  const read = page(2, [1], false, 2);
+  const requests = [];
+  const center = useNotificationCenter({
+    notifications: async ({ after }) => after === 1 ? muted : requests.length ? read : initial,
+    readAllNotifications: async input => {
+      requests.push(input);
+      return { notificationId: input.notificationId, readRevision: 2, throughRevision: 1 };
+    },
+  });
+  await center.recover();
+  center.applyEvent(hint(2));
+  await flush();
+  assert.equal(center.unread.value, 1);
+  assert.deepEqual(center.banners.value, []);
+  await center.readAll();
+  assert.deepEqual(requests, [{ instanceId: 'inst', notificationId: 'ntf1', revision: 1 }]);
+  assert.equal(center.unread.value, 0);
+  assert.equal(center.readAllFailed.value, false);
+});
+
 test("viewing the latest reply acknowledges only that session's completions, including older pages", async () => {
   const reads = [];
   const acknowledged = Promise.withResolvers();
@@ -271,6 +294,40 @@ test("mark all uses the click-time boundary, includes unloaded history and leave
   assert.equal(center.hasMore.value, true);
   assert.deepEqual(center.items.value.filter((item) => !item.read).map((item) => item.id), ["ntf52"]);
   assert.equal(center.unread.value, 1);
+});
+
+test("mark all applies a queued click boundary offline after a newer notification arrives", async () => {
+  const requests = [];
+  const center = useNotificationCenter({
+    notifications: async ({ after }) => {
+      requests.push(after);
+      if (requests.length > 2) throw new Error("offline");
+      return after === undefined ? page(51, [51, 50], true) : page(52, [52]);
+    },
+    readAllNotifications: async ({ notificationId, revision }) => ({ notificationId, readRevision: revision, throughRevision: revision }),
+  });
+  await center.recover();
+  center.applyEvent(hint(52));
+  await center.readAll();
+  assert.deepEqual(requests, [undefined, 51]);
+  assert.equal(center.readAllFailed.value, false);
+  assert.equal(center.unread.value, 1);
+  assert.deepEqual(center.items.value.filter(item => !item.read).map(item => item.id), ["ntf52"]);
+});
+
+test("a remote read-all outside the loaded window recovers unread gaps from the server", async () => {
+  let requests = 0;
+  const fresh = page(5, [5, 4], true, 3);
+  fresh.shards[0].items[0].read = true;
+  const center = useNotificationCenter({
+    notifications: async () => ++requests === 1 ? page(5, [5, 4], true) : fresh,
+  });
+  await center.recover();
+  center.applyEvent({ type: NotificationReadChangedEvent, scope, payload: { notificationId: "ntf2", readRevision: 3, throughRevision: 2 } });
+  await flush();
+  assert.equal(requests, 2);
+  assert.equal(center.items.value[0].read, true);
+  assert.equal(center.unread.value, 2);
 });
 
 test("mark all keeps failed sources unread and retries only those sources", async () => {

@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { PanResponder, Pressable, StyleSheet, Text, View, type GestureResponderEvent, type LayoutChangeEvent, type NativeTouchEvent } from 'react-native';
+import { Pressable, StyleSheet, Text, View, type LayoutChangeEvent } from 'react-native';
+import { GestureDetector, type TouchData } from 'react-native-gesture-handler';
+import { useSharedValue } from 'react-native-reanimated';
 import { Hand } from 'lucide-react-native';
 import { RemoteDesktopWheelPump } from '@task-handoff/control-plane-client';
 
@@ -21,7 +23,6 @@ import {
   remoteDesktopScrollAnchor,
   remoteDesktopTouchDistance,
   remoteDesktopTouchMidpoint,
-  remoteDesktopTrackpadMove,
   type RemoteDesktopPoint,
   type RemoteDesktopSize,
   type RemoteDesktopTransform,
@@ -38,6 +39,7 @@ import {
 } from './touch-sequence';
 import type { RemoteDesktopSnapshot } from './types';
 import { useLatestRef } from './use-latest-ref';
+import { useRemoteDesktopGesture, type TrackpadMotion } from './use-remote-desktop-gesture';
 import { RemoteDesktopVideoSurface } from './RemoteDesktopVideoSurface';
 
 const TRACKPAD_DRAG_DELAY_MS = 420;
@@ -68,14 +70,14 @@ export function RemoteDesktopTouchSurface({ controller, mouseMode, snapshot }: P
     ? `${snapshot.target.kind}:${snapshot.target.sourceRef}`
     : `${snapshot.target.kind}:visible`;
   const [zoom, setZoom] = useState<ZoomState>({ targetKey, transform: IDENTITY_REMOTE_DESKTOP_TRANSFORM });
-  const [cursor, setCursor] = useState<RemoteDesktopPoint>({ x: 0.5, y: 0.5 });
-  const cursorRef = useRef(cursor);
+  const cursor = useSharedValue<RemoteDesktopPoint>({ x: 0.5, y: 0.5 });
+  const cursorRef = useRef({ x: 0.5, y: 0.5 });
   const controllerRef = useLatestRef(controller);
   const snapshotRef = useLatestRef(snapshot);
   const viewportRef = useLatestRef(viewport);
   const streamSizeRef = useLatestRef(streamSize);
   const contentSize = useMemo(
-    () => snapshot.path === 'websocket'
+    () => snapshot.path === 'websocket' && snapshot.videoWidth > 0 && snapshot.videoHeight > 0
       ? { width: snapshot.videoWidth, height: snapshot.videoHeight }
       : streamSize,
     [snapshot.path, snapshot.videoHeight, snapshot.videoWidth, streamSize],
@@ -97,8 +99,8 @@ export function RemoteDesktopTouchSurface({ controller, mouseMode, snapshot }: P
   const [trackpadDragging, setTrackpadDragging] = useState(false);
   const multiTouchRef = useRef<{
     start: RemoteDesktopTransform;
-    firstIdentifier: string;
-    secondIdentifier: string;
+    firstIdentifier: number;
+    secondIdentifier: number;
     startFirst: RemoteDesktopPoint;
     startSecond: RemoteDesktopPoint;
     startMidpoint: RemoteDesktopPoint;
@@ -112,6 +114,8 @@ export function RemoteDesktopTouchSurface({ controller, mouseMode, snapshot }: P
   const touchSequenceRef = useRef<RemoteDesktopTouchSequence>(EMPTY_REMOTE_DESKTOP_TOUCH_SEQUENCE);
 
   const inputReady = snapshot.inputEnabled && snapshot.isController && !snapshot.paused;
+  const showCursor = mouseMode === 'trackpad' && snapshot.isController && !snapshot.paused
+    && (inputReady || (snapshot.inputRequested && (snapshot.inputPending || snapshot.transportStates.websocket === 'pending')));
   const inputReadyRef = useLatestRef(inputReady);
   const contentRect = remoteDesktopContainRect(viewport, contentSize);
   const transform = zoom.targetKey === targetKey
@@ -137,11 +141,6 @@ export function RemoteDesktopTouchSurface({ controller, mouseMode, snapshot }: P
     transformRef.current,
     clampToContent,
   ), [contentSizeRef, transformRef, viewportRef]);
-
-  const mapTouchClamped = useCallback((touch: NativeTouchEvent) => mapViewportPoint({
-    x: touch.locationX,
-    y: touch.locationY,
-  }, true), [mapViewportPoint]);
 
   const updateTransform = useCallback((next: RemoteDesktopTransform) => {
     const constrained = constrainRemoteDesktopTransform(
@@ -222,7 +221,7 @@ export function RemoteDesktopTouchSurface({ controller, mouseMode, snapshot }: P
     controllerRef.current?.sendButton(point.x, point.y, RIGHT_MOUSE_BUTTON, false);
   }, [controllerRef, inputReadyRef]);
 
-  const beginMultiTouch = useCallback((touches: readonly NativeTouchEvent[]) => {
+  const beginMultiTouch = useCallback((touches: readonly TouchData[]) => {
     if (gestureRef.current === 'multi') return;
     const interruptedPrimaryGesture = gestureRef.current === 'direct' || trackpadDraggingRef.current;
     clearDirectPressTimer();
@@ -235,14 +234,14 @@ export function RemoteDesktopTouchSurface({ controller, mouseMode, snapshot }: P
     gestureRef.current = 'multi';
     const [first, second] = touches;
     if (!first || !second) return;
-    const firstPoint = { x: first.locationX, y: first.locationY };
-    const secondPoint = { x: second.locationX, y: second.locationY };
+    const firstPoint = first;
+    const secondPoint = second;
     const midpoint = remoteDesktopTouchMidpoint(firstPoint, secondPoint);
     const directPoint = mapViewportPoint(midpoint, true);
     multiTouchRef.current = {
       start: transformRef.current,
-      firstIdentifier: first.identifier,
-      secondIdentifier: second.identifier,
+      firstIdentifier: first.id,
+      secondIdentifier: second.id,
       startFirst: firstPoint,
       startSecond: secondPoint,
       startMidpoint: midpoint,
@@ -263,14 +262,12 @@ export function RemoteDesktopTouchSurface({ controller, mouseMode, snapshot }: P
     };
   }, [clearDirectPressTimer, clearWheelPump, controllerRef, finishTrackpadDrag, inputReadyRef, mapViewportPoint, mouseModeRef, transformRef]);
 
-  const updateMultiTouch = useCallback((touches: readonly NativeTouchEvent[]) => {
+  const updateMultiTouch = useCallback((touches: readonly TouchData[]) => {
     const multiTouch = multiTouchRef.current;
     if (!multiTouch) return;
-    const first = touches.find((touch) => touch.identifier === multiTouch.firstIdentifier);
-    const second = touches.find((touch) => touch.identifier === multiTouch.secondIdentifier);
-    if (!first || !second) return;
-    const firstPoint = { x: first.locationX, y: first.locationY };
-    const secondPoint = { x: second.locationX, y: second.locationY };
+    const firstPoint = touches.find((touch) => touch.id === multiTouch.firstIdentifier);
+    const secondPoint = touches.find((touch) => touch.id === multiTouch.secondIdentifier);
+    if (!firstPoint || !secondPoint) return;
     const midpoint = remoteDesktopTouchMidpoint(firstPoint, secondPoint);
     const distance = remoteDesktopTouchDistance(firstPoint, secondPoint);
     if (multiTouch.intent === 'pending') {
@@ -311,7 +308,7 @@ export function RemoteDesktopTouchSurface({ controller, mouseMode, snapshot }: P
         );
         if (nextCursor.x !== cursorRef.current.x || nextCursor.y !== cursorRef.current.y) {
           cursorRef.current = nextCursor;
-          setCursor(nextCursor);
+          cursor.set(nextCursor);
           if (inputReadyRef.current) controllerRef.current?.sendPointer(nextCursor.x, nextCursor.y);
         }
       }
@@ -326,7 +323,7 @@ export function RemoteDesktopTouchSurface({ controller, mouseMode, snapshot }: P
       }
     }
     multiTouch.lastMidpoint = midpoint;
-  }, [contentSizeRef, controllerRef, inputReadyRef, mouseModeRef, queueWheel, transformRef, updateTransform, viewportRef]);
+  }, [contentSizeRef, controllerRef, cursor, inputReadyRef, mouseModeRef, queueWheel, transformRef, updateTransform, viewportRef]);
 
   const commitDirectPress = useCallback(() => {
     clearDirectPressTimer();
@@ -337,20 +334,18 @@ export function RemoteDesktopTouchSurface({ controller, mouseMode, snapshot }: P
     controllerRef.current?.sendButton(point.x, point.y, 0, true);
   }, [clearDirectPressTimer, controllerRef, inputReadyRef]);
 
-  const finishGesture = useCallback((event: GestureResponderEvent) => {
+  const finishGesture = useCallback((cancelled: boolean) => {
     clearTrackpadDragTimer();
     clearDirectPressTimer();
-    touchSequenceRef.current = updateRemoteDesktopTouchSequence(
-      touchSequenceRef.current,
-      event.nativeEvent.touches.length,
-    );
-    if (event.nativeEvent.touches.length === 0) commitMultiTouchTap();
-    const tapSuppressed = suppressRemoteDesktopTap(touchSequenceRef.current)
-      || event.nativeEvent.touches.length > 0;
+    touchSequenceRef.current = updateRemoteDesktopTouchSequence(touchSequenceRef.current, 0);
+    if (cancelled) multiTouchTapRef.current = undefined;
+    else commitMultiTouchTap();
+    const tapSuppressed = cancelled || !inputReadyRef.current || suppressRemoteDesktopTap(touchSequenceRef.current);
     const mode = gestureRef.current;
     diagnosticLog.info('remote.desktop.touch.end', {
       mode,
-      touchCount: event.nativeEvent.touches.length,
+      touchCount: 0,
+      cancelled,
       tapSuppressed,
       inputReady: inputReadyRef.current,
       trackpadMoved: trackpadMovedRef.current,
@@ -361,13 +356,11 @@ export function RemoteDesktopTouchSurface({ controller, mouseMode, snapshot }: P
     });
     gestureRef.current = 'none';
     if (mode === 'direct-pending' && !tapSuppressed && lastMappedRef.current) {
-      const point = event.nativeEvent.touches[0] ? mapTouchClamped(event.nativeEvent.touches[0]) : lastMappedRef.current;
-      const releasePoint = point ?? lastMappedRef.current;
+      const releasePoint = lastMappedRef.current;
       controllerRef.current?.sendButton(releasePoint.x, releasePoint.y, 0, true);
       controllerRef.current?.sendButton(releasePoint.x, releasePoint.y, 0, false);
     } else if (mode === 'direct' && lastMappedRef.current) {
-      const point = event.nativeEvent.touches[0] ? mapTouchClamped(event.nativeEvent.touches[0]) : lastMappedRef.current;
-      controllerRef.current?.sendButton((point ?? lastMappedRef.current).x, (point ?? lastMappedRef.current).y, 0, false);
+      controllerRef.current?.sendButton(lastMappedRef.current.x, lastMappedRef.current.y, 0, false);
     } else if (mode === 'trackpad' && !trackpadMovedRef.current && !tapSuppressed) {
       if (trackpadDraggingRef.current) finishTrackpadDrag(true);
       else {
@@ -382,10 +375,9 @@ export function RemoteDesktopTouchSurface({ controller, mouseMode, snapshot }: P
     multiTouchRef.current = undefined;
     lastTouchRef.current = undefined;
     trackpadMovedRef.current = false;
-  }, [clearDirectPressTimer, clearTrackpadDragTimer, commitMultiTouchTap, controllerRef, finishTrackpadDrag, mapTouchClamped]);
+  }, [clearDirectPressTimer, clearTrackpadDragTimer, commitMultiTouchTap, controllerRef, finishTrackpadDrag, inputReadyRef, snapshotRef]);
 
-  const onPanResponderGrant = useCallback((event: GestureResponderEvent) => {
-    const touches = event.nativeEvent.touches;
+  const onDown = useCallback((touches: TouchData[]) => {
     touchSequenceRef.current = startRemoteDesktopTouchSequence(touchSequenceRef.current, touches.length);
     diagnosticLog.info('remote.desktop.touch.start', {
       touchCount: touches.length,
@@ -398,6 +390,7 @@ export function RemoteDesktopTouchSurface({ controller, mouseMode, snapshot }: P
     clearWheelPump();
     if (touches.length > 1) {
       beginMultiTouch(touches);
+      if (touches.length > 2 && multiTouchTapRef.current) multiTouchTapRef.current.eligible = false;
       return;
     }
     if (suppressRemoteDesktopTap(touchSequenceRef.current)) {
@@ -417,9 +410,9 @@ export function RemoteDesktopTouchSurface({ controller, mouseMode, snapshot }: P
     }
     const touch = touches[0];
     if (!touch) return;
-    const point = mapTouchClamped(touch);
+    const point = mapViewportPoint(touch, true);
     lastMappedRef.current = point;
-    lastTouchRef.current = { x: touch.locationX, y: touch.locationY };
+    lastTouchRef.current = touch;
     if (mouseModeRef.current === 'trackpad') {
       gestureRef.current = 'trackpad';
       trackpadMovedRef.current = false;
@@ -441,10 +434,18 @@ export function RemoteDesktopTouchSurface({ controller, mouseMode, snapshot }: P
     controllerRef.current?.sendPointer(point.x, point.y);
     clearDirectPressTimer();
     directPressTimerRef.current = setTimeout(commitDirectPress, DIRECT_PRESS_DELAY_MS);
-  }, [beginMultiTouch, clearDirectPressTimer, clearTrackpadDragTimer, clearWheelPump, commitDirectPress, controllerRef, inputReadyRef, mapTouchClamped, mouseModeRef, showControlHint]);
+  }, [beginMultiTouch, clearDirectPressTimer, clearTrackpadDragTimer, clearWheelPump, commitDirectPress, controllerRef, inputReadyRef, mapViewportPoint, mouseModeRef, showControlHint, snapshotRef]);
 
-  const onPanResponderMove = useCallback((event: GestureResponderEvent) => {
-    const touches = event.nativeEvent.touches;
+  const onMotion = useCallback((motion: TrackpadMotion) => {
+    if (gestureRef.current !== 'trackpad' || !inputReadyRef.current) return;
+    clearTrackpadDragTimer();
+    trackpadMovedRef.current ||= motion.moved;
+    cursorRef.current = motion.cursor;
+    updateTransform(motion.transform);
+    controllerRef.current?.sendPointer(motion.cursor.x, motion.cursor.y);
+  }, [clearTrackpadDragTimer, controllerRef, inputReadyRef, updateTransform]);
+
+  const onMove = useCallback((touches: TouchData[]) => {
     touchSequenceRef.current = updateRemoteDesktopTouchSequence(touchSequenceRef.current, touches.length);
     if (touches.length > 1) {
       if (gestureRef.current !== 'multi') beginMultiTouch(touches);
@@ -455,71 +456,24 @@ export function RemoteDesktopTouchSurface({ controller, mouseMode, snapshot }: P
     if (!inputReadyRef.current) return;
     const touch = touches[0];
     if (!touch) return;
-    const point = mapTouchClamped(touch);
+    const point = mapViewportPoint(touch, true);
     if (!point) return;
     lastMappedRef.current = point;
-    if (gestureRef.current === 'trackpad') {
-      clearTrackpadDragTimer();
-      const currentTouch = { x: touch.locationX, y: touch.locationY };
-      const previousTouch = lastTouchRef.current ?? currentTouch;
-      lastTouchRef.current = currentTouch;
-      const rect = remoteDesktopContainRect(viewportRef.current, contentSizeRef.current);
-      const transformedWidth = rect.width * transformRef.current.scale;
-      const transformedHeight = rect.height * transformRef.current.scale;
-      if (transformedWidth <= 0 || transformedHeight <= 0) return;
-      const deltaX = (currentTouch.x - previousTouch.x) / transformedWidth;
-      const deltaY = (currentTouch.y - previousTouch.y) / transformedHeight;
-      if (Math.abs(deltaX) + Math.abs(deltaY) > 0.0015) trackpadMovedRef.current = true;
-      const moved = remoteDesktopTrackpadMove(
-        cursorRef.current,
-        { x: deltaX * 1.35, y: deltaY * 1.35 },
-        transformRef.current,
-        viewportRef.current,
-        contentSizeRef.current,
-      );
-      cursorRef.current = moved.cursor;
-      setCursor(moved.cursor);
-      updateTransform(moved.transform);
-      controllerRef.current?.sendPointer(moved.cursor.x, moved.cursor.y);
-      return;
-    }
     if (gestureRef.current === 'direct-pending') {
       directPressPointRef.current = point;
       const startTouch = lastTouchRef.current;
-      const moved = startTouch ? Math.hypot(touch.locationX - startTouch.x, touch.locationY - startTouch.y) : 0;
+      const moved = startTouch ? Math.hypot(touch.x - startTouch.x, touch.y - startTouch.y) : 0;
       if (moved >= DIRECT_MOVE_THRESHOLD) commitDirectPress();
     }
     if (gestureRef.current === 'direct') {
       controllerRef.current?.sendPointer(point.x, point.y);
     }
-  }, [beginMultiTouch, clearTrackpadDragTimer, commitDirectPress, controllerRef, contentSizeRef, inputReadyRef, mapTouchClamped, transformRef, updateMultiTouch, updateTransform, viewportRef]);
+  }, [beginMultiTouch, commitDirectPress, controllerRef, inputReadyRef, mapViewportPoint, updateMultiTouch]);
 
-  const onTouchStart = useCallback((event: GestureResponderEvent) => {
-    const touches = event.nativeEvent.touches;
-    touchSequenceRef.current = startRemoteDesktopTouchSequence(touchSequenceRef.current, touches.length);
-    if (touches.length > 1) beginMultiTouch(touches);
-    if (touches.length > 2 && multiTouchTapRef.current) multiTouchTapRef.current.eligible = false;
-  }, [beginMultiTouch]);
-
-  const onTouchEnd = useCallback((event: GestureResponderEvent) => {
-    touchSequenceRef.current = updateRemoteDesktopTouchSequence(
-      touchSequenceRef.current,
-      event.nativeEvent.touches.length,
-    );
-    if (event.nativeEvent.touches.length === 0) commitMultiTouchTap();
-  }, [commitMultiTouchTap]);
-
-  const onTouchCancel = useCallback((event: GestureResponderEvent) => {
-    touchSequenceRef.current = updateRemoteDesktopTouchSequence(
-      touchSequenceRef.current,
-      event.nativeEvent.touches.length,
-    );
-    multiTouchTapRef.current = undefined;
-  }, []);
-
-  // PanResponder stores these callbacks; it never invokes them during render.
-  // eslint-disable-next-line react-hooks/refs
-  const panResponder = createPanResponder(onPanResponderGrant, onPanResponderMove, finishGesture);
+  const gesture = useRemoteDesktopGesture({
+    cursor, trackpad: mouseMode === 'trackpad', inputReady, viewport, content: contentSize, transform,
+    onDown, onMove, onMotion, onFinish: finishGesture,
+  });
 
   const onLayout = (event: LayoutChangeEvent) => {
     const { width, height } = event.nativeEvent.layout;
@@ -532,6 +486,8 @@ export function RemoteDesktopTouchSurface({ controller, mouseMode, snapshot }: P
 
   useEffect(() => {
     if (inputReady) return;
+    gestureRef.current = 'none';
+    multiTouchTapRef.current = undefined;
     clearTrackpadDragTimer();
     clearDirectPressTimer();
     clearWheelPump();
@@ -589,9 +545,9 @@ export function RemoteDesktopTouchSurface({ controller, mouseMode, snapshot }: P
         }}
         snapshot={snapshot}
       />
-      {inputReady && mouseMode === 'trackpad' ? <RemoteDesktopCursor accentColor={colors.primary} dragging={trackpadDragging} point={cursor} /> : null}
+      {showCursor ? <RemoteDesktopCursor accentColor={colors.primary} dragging={trackpadDragging} point={cursor} width={contentRect.width * scale} height={contentRect.height * scale} /> : null}
     </View>
-    <View {...panResponder.panHandlers} onTouchStart={onTouchStart} onTouchEnd={onTouchEnd} onTouchCancel={onTouchCancel} style={StyleSheet.absoluteFill} />
+    <GestureDetector gesture={gesture}><View style={StyleSheet.absoluteFill} /></GestureDetector>
     {activeControlHint ? <View pointerEvents="box-none" style={styles.controlHintHost}>
       <View accessibilityLiveRegion="polite" style={[styles.controlHint, { backgroundColor: colors.surface, borderColor: colors.border }]}>
         <Hand color={colors.text} size={18} strokeWidth={1.9} />
@@ -609,22 +565,6 @@ export function RemoteDesktopTouchSurface({ controller, mouseMode, snapshot }: P
     </View> : null}
     {scale > 1.01 ? <View pointerEvents="none" style={[styles.zoomBadge, { backgroundColor: colors.surface, borderColor: colors.border }]}><Text style={[styles.zoomText, { color: colors.text }]}>{scale.toFixed(1)}×</Text></View> : null}
   </View>;
-}
-
-function createPanResponder(
-  onPanResponderGrant: (event: GestureResponderEvent) => void,
-  onPanResponderMove: (event: GestureResponderEvent) => void,
-  onPanResponderRelease: (event: GestureResponderEvent) => void,
-) {
-  return PanResponder.create({
-    onStartShouldSetPanResponder: () => true,
-    onMoveShouldSetPanResponder: () => true,
-    onPanResponderTerminationRequest: () => false,
-    onPanResponderGrant,
-    onPanResponderMove,
-    onPanResponderRelease,
-    onPanResponderTerminate: onPanResponderRelease,
-  });
 }
 
 const styles = StyleSheet.create({

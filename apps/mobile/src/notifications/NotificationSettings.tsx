@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react';
+import { createNotificationPreferences } from '@task-handoff/control-plane-client';
+import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { Alert, Linking } from 'react-native';
 import { useOptionalMobileControlPlaneRuntime, type MobileControlPlaneRuntimeValue } from '../control-plane/use-mobile-control-plane-runtime';
 import { useI18n } from '../i18n';
@@ -6,16 +7,32 @@ import { isMobileStagingMode } from '../platform/build-variant';
 import { nativePush, removeSubscriptions, subscribeDevice, subscriptions, watchSubscriptions, type Subscription } from './devices';
 import { NotificationSection } from './NotificationSection';
 
-export function NotificationSettings({ drawer = false }: { drawer?: boolean }) {
+type Personal = ReturnType<typeof createNotificationPreferences>;
+
+export function NotificationSettings({ drawer = false, personal }: { drawer?: boolean; personal?: Personal }) {
   const runtime = useOptionalMobileControlPlaneRuntime();
-  if (!nativePush?.configured || !runtime?.notificationCapability || !runtime.profile || !runtime.api) return null;
-  const { profile, api } = runtime;
+  if (!runtime?.notificationCapability || !runtime.profile || !runtime.api || !runtime.coordinator) return null;
+  const { profile, api, coordinator } = runtime;
   return <DeviceSettings key={`${profile.access.kind}:${profile.identity.controlPlaneId}:${profile.identity.publicKeyFingerprint}`}
-    drawer={drawer} profile={profile} api={api} />;
+    drawer={drawer} profile={profile} api={api} coordinator={coordinator} personal={personal} />;
 }
 
-function DeviceSettings({ drawer, profile, api }: { drawer: boolean; profile: NonNullable<MobileControlPlaneRuntimeValue['profile']>; api: NonNullable<MobileControlPlaneRuntimeValue['api']> }) {
+function DeviceSettings({ drawer, profile, api, coordinator, personal }: {
+  drawer: boolean; profile: NonNullable<MobileControlPlaneRuntimeValue['profile']>;
+  api: NonNullable<MobileControlPlaneRuntimeValue['api']>; coordinator: NonNullable<MobileControlPlaneRuntimeValue['coordinator']>;
+  personal?: Personal;
+}) {
   const { t } = useI18n();
+  const store = useMemo(() => personal ?? createNotificationPreferences(api.aiSessions), [api, personal]);
+  const preferences = useSyncExternalStore(store.subscribe, store.snapshot);
+  useEffect(() => {
+    if (personal) return;
+    const unregister = coordinator.register({
+      key: 'notification-preferences', scope: 'page', topics: ['ai.sessions'], snapshotTopics: [],
+      start: store.refresh, onEvent: store.applyEvent, stop: store.reset, offline: store.reset, onConnectionError: store.reset,
+    });
+    return () => { unregister(); store.reset(); };
+  }, [coordinator, personal, store]);
   const name = profile.access.kind === 'direct' ? profile.access.origin : profile.identity.displayName || t('profiles.defaultName');
   const [busy, setBusy] = useState(false);
   const [loaded, setLoaded] = useState<{ profile: typeof profile; item?: Subscription }>();
@@ -24,6 +41,7 @@ function DeviceSettings({ drawer, profile, api }: { drawer: boolean; profile: No
   const [failed, setFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
   useEffect(() => {
+    if (!nativePush?.configured) return;
     let revision = 0;
     const refresh = async () => {
       const request = ++revision;
@@ -62,9 +80,15 @@ function DeviceSettings({ drawer, profile, api }: { drawer: boolean; profile: No
       } else setFailed(true);
     } finally { setBusy(false); }
   };
-  return <NotificationSection drawer={drawer} name={name} busy={busy} ready={ready} failed={failed}
-    retry={() => setAttempt((value) => value + 1)} test={isMobileStagingMode && item ? () => void update('test', true) : undefined}
-    rows={(['enabled', 'preview', 'sound'] as const).map((key) => ({
+  if (!nativePush?.configured && !preferences.value && !preferences.failed) return null;
+  return <NotificationSection drawer={drawer} name={name} busy={busy || preferences.busy} ready={ready || !nativePush?.configured} failed={failed || preferences.failed}
+    retry={() => { if (preferences.failed) void store.refresh(); if (failed) setAttempt((value) => value + 1); }}
+    test={isMobileStagingMode && item ? () => void update('test', true) : undefined}
+    personal={preferences.value ? (['sessionCompletion', 'agent'] as const).map(key => ({
+      key, label: t(`notifications.${key}`), value: preferences.value![key], disabled: preferences.busy,
+      change: value => void store.change(key, value),
+    })) : []}
+    rows={!nativePush?.configured ? [] : (['enabled', 'preview', 'sound'] as const).map((key) => ({
       key, label: t(`notifications.${key}`), value: key === 'enabled' ? !!item : !!item?.[key],
       disabled: busy || (!item && key !== 'enabled'), change: (value) => void update(key, value),
     }))} />;

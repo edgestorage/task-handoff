@@ -1,4 +1,6 @@
 import type { z } from "zod";
+import type { NotificationReadScope, PreferenceHistory, SourceRevisions } from "../../notifications/preferences.ts";
+import type { NotificationPreferences, NotificationPreferencesMutation } from "@task-handoff/protocol/notification-center";
 import type { SessionTriggerMemberDirectorySnapshot, TriggerTemplate } from "@task-handoff/protocol/triggers";
 import type { DesktopTurnRepository } from "../../remote-desktop/turn-record.ts";
 import { databaseStartupError } from "./migrations.ts";
@@ -160,8 +162,9 @@ export type ControlPlaneTriggerCatalogRepository = {
 
 export type ControlPlaneTriggerTemplateCollection = ControlPlaneRecordCollection<ControlPlaneTriggerTemplateRecord>;
 
-export type NotificationReadScope = { userId: string; nodeId: string; instanceId: string };
 export type NotificationReadRepository = {
+  preferences(userId: string): Promise<PreferenceHistory>;
+  updatePreferences(userId: string, input: NotificationPreferencesMutation, through?: SourceRevisions): Promise<NotificationPreferences>;
   hasLegacy(scope: NotificationReadScope): Promise<boolean>;
   sparseSources(nodeId?: string): Promise<Omit<NotificationReadScope, "userId">[]>;
   prune(source: Omit<NotificationReadScope, "userId">, expiredThrough: number): Promise<void>;

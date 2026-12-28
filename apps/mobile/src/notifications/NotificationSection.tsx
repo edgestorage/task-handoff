@@ -13,22 +13,24 @@ export type NotificationSectionProps = {
   failed: boolean;
   retry(): void;
   test?(): void;
-  rows: {
-    key: 'enabled' | 'preview' | 'sound';
+  personal: NotificationRow[];
+  rows: NotificationRow[];
+};
+
+type NotificationRow = {
+    key: 'enabled' | 'preview' | 'sound' | 'sessionCompletion' | 'agent';
     label: string;
     value: boolean;
     disabled: boolean;
     change(value: boolean): void;
-  }[];
 };
 
-const icons = { enabled: 'notifications-outline', preview: 'eye-outline', sound: 'volume-high-outline' } as const;
+const icons = { enabled: 'notifications-outline', preview: 'eye-outline', sound: 'volume-high-outline', sessionCompletion: 'checkmark-circle-outline', agent: 'chatbubble-outline' } as const;
 
-export function NotificationSection({ drawer, name, busy, ready, failed, retry, test, rows }: NotificationSectionProps) {
+export function NotificationSection({ drawer, name, busy, ready, failed, retry, test, rows, personal }: NotificationSectionProps) {
   const { colors } = useMobileTheme();
   const { t } = useI18n();
-  const section = <SettingsSection title={drawer ? name : t('notifications.title')} footer={drawer ? undefined : name}>
-    {ready ? rows.map((row, index) => <Fragment key={row.key}>
+  const toggles = (items: NotificationRow[]) => items.map((row, index) => <Fragment key={row.key}>
       {index > 0 && <SettingsDivider />}
       <FieldRow icon={icons[row.key]}>
         <View style={styles.row}>
@@ -37,15 +39,19 @@ export function NotificationSection({ drawer, name, busy, ready, failed, retry, 
             trackColor={{ false: colors.border, true: colors.primary }} />
         </View>
       </FieldRow>
-    </Fragment>) : null}
+    </Fragment>);
+  const section = <>
+    {!!personal.length && <SettingsSection title={t('notifications.center')}>{toggles(personal)}</SettingsSection>}
+    {(!!rows.length || failed || busy) && <SettingsSection title={drawer ? name : t('notifications.device')} footer={drawer ? undefined : name}>
+    {ready && toggles(rows)}
     {test && <>
       <SettingsDivider />
       <CommandRow icon="paper-plane-outline" label={t('notifications.test')} disabled={busy} onPress={test} />
     </>}
     {(busy || (!ready && !failed)) && <ActivityIndicator style={styles.status} accessibilityLabel={t('common.loading')} />}
     {failed && <Text accessibilityRole="alert" style={[styles.status, { color: colors.error }]}>{t('notifications.error')}</Text>}
-    {failed && !ready && <CommandRow icon="refresh" label={t('common.retry')} onPress={retry} />}
-  </SettingsSection>;
+    {failed && <CommandRow icon="refresh" label={t('common.retry')} onPress={retry} />}
+  </SettingsSection>}</>;
   return drawer ? <ScrollView contentContainerStyle={styles.sheet}>{section}</ScrollView> : section;
 }
 

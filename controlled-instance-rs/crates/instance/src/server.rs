@@ -315,6 +315,10 @@ pub fn router(state: AppState) -> Router {
         )
         .route("/api/internal/codex-settings", put(update_codex_settings))
         .route(
+            "/api/internal/opencode-settings",
+            put(update_opencode_settings),
+        )
+        .route(
             "/api/internal/codex-builtin-provider",
             get(get_codex_builtin_provider).put(update_codex_builtin_provider),
         )
@@ -6602,6 +6606,24 @@ async fn update_managed_model_catalog(
         }
         Err(error) => managed_model_error(error),
     }
+}
+
+async fn update_opencode_settings(
+    State(state): State<AppState>,
+    JsonValueBody(value): JsonValueBody,
+) -> Response {
+    let Some(enabled) = value.get("briefToolUpdates").and_then(Value::as_bool) else {
+        return api_error(
+            StatusCode::BAD_REQUEST,
+            "OPENCODE_SETTINGS_INVALID",
+            "briefToolUpdates must be a boolean.",
+        );
+    };
+    state.ai_session_opencode.set_brief_tool_updates(enabled);
+    Json(ApiEnvelope {
+        data: json!({ "applied": true }),
+    })
+    .into_response()
 }
 
 async fn update_codex_settings(
@@ -17588,6 +17610,7 @@ async fn auth_middleware(State(state): State<AppState>, request: Request, next: 
         "/api/internal/model-environment" => Some("MANAGED_MODEL_ENVIRONMENT_FORBIDDEN"),
         "/api/internal/model-catalog" => Some("MANAGED_MODEL_CATALOG_FORBIDDEN"),
         "/api/internal/codex-settings" => Some("CODEX_SETTINGS_FORBIDDEN"),
+        "/api/internal/opencode-settings" => Some("OPENCODE_SETTINGS_FORBIDDEN"),
         "/api/internal/codex-builtin-provider" | "/api/internal/codex-builtin-provider/apply" => {
             Some("CODEX_BUILTIN_PROVIDER_FORBIDDEN")
         }
@@ -24149,6 +24172,32 @@ mod tests {
             config["model_providers"]["task-handoff-route-primary"]["base_url"].as_str(),
             Some("https://models.example/v1")
         );
+    }
+
+    #[tokio::test]
+    async fn opencode_settings_require_registration_and_a_boolean() {
+        let (state, _root) = test_state();
+        let app = router(state);
+        for (authorized, enabled, status) in [
+            (false, json!(true), StatusCode::FORBIDDEN),
+            (true, json!("false"), StatusCode::BAD_REQUEST),
+            (true, json!(false), StatusCode::OK),
+        ] {
+            let mut request = Request::builder()
+                .method("PUT")
+                .uri("/api/internal/opencode-settings")
+                .header(header::CONTENT_TYPE, "application/json");
+            if authorized {
+                request = request.header(header::AUTHORIZATION, "Bearer test-registration-token");
+            }
+            let body = json!({"briefToolUpdates": enabled, "future": true});
+            let response = app
+                .clone()
+                .oneshot(request.body(Body::from(body.to_string())).unwrap())
+                .await
+                .unwrap();
+            assert_eq!(response.status(), status);
+        }
     }
 
     #[tokio::test]

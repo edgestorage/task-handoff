@@ -85,10 +85,16 @@ test("both placements share the AI session list toggle and its drawer behavior",
   assert.match(workbench, /<DefineAiSessionListToggle>\s*<TooltipProvider v-if="aiSessionListToggleVisible"[\s\S]*?:aria-expanded="aiSessionListVisible"[\s\S]*?@click\.stop="toggleAiSessionList"[\s\S]*?<PanelLeftClose v-if="aiSessionListVisible"[\s\S]*?<PanelLeftOpen v-else[\s\S]*?<\/DefineAiSessionListToggle>/);
   assert.match(workbench, /<AiSessionListScope\s+v-else-if="instanceViewMode && !settingsMode && !workbenchLoadingOverlayVisible"[\s\S]*?:controller="aiSessionList"[\s\S]*?<InstanceDetail/);
   assert.doesNotMatch(workbench, /:controller="aiSessionList"\s*:enabled=/);
-  assert.match(workbench, /const aiSessionListToggleVisible = computed\(\(\) => instanceViewMode\.value\s*&& !settingsMode\.value\s*&& \(activeSession\.value\?\.kind === "ai" \|\| Boolean\(homeAppKey\.value\)\)\s*&& Boolean\(activeInstanceWithAiSessions\.value\)\);/);
   assert.match(workbench, /if \(homeAppKey\.value\) homeDock\.drawerOpen\.value = !homeDock\.drawerOpen\.value;\s*else aiSessionList\.toggle\(\)/);
   assert.doesNotMatch(workbench, /:class="\{ active: aiSessionListVisible \}"/);
   assert.doesNotMatch(workbenchStyles, /\.ai-session-list-toggle\.active/);
+});
+
+test("unsupported home tabs keep the list toggle in place, disabled and not expanded", () => {
+  assert.match(workbench, /const aiSessionListToggleVisible = computed\(\(\) => instanceViewMode\.value\s*&& !settingsMode\.value\s*&& Boolean\(activeInstanceWithAiSessions\.value\)\);/);
+  assert.match(workbench, /class="ai-session-list-toggle"\s*:disabled="!aiSessionListToggleEnabled"/);
+  assert.match(workbench, /const aiSessionListToggleEnabled = computed\(\(\) => activeSession\.value\?\.kind === "ai" \|\| Boolean\(homeAppKey\.value\)\);/);
+  assert.match(workbench, /const aiSessionListVisible = computed\(\(\) => aiSessionListToggleEnabled\.value\s*&&/);
 });
 
 test("AI session panel consumes the shared controller while retaining the detail fallback only without one", () => {

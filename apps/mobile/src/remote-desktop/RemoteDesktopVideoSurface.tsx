@@ -1,4 +1,4 @@
-import { StyleSheet, type StyleProp, type ViewStyle } from 'react-native';
+import { Platform, StyleSheet, type StyleProp, type ViewStyle } from 'react-native';
 import { RTCView } from 'react-native-webrtc';
 
 import RemoteDesktopSurface from '../../modules/task-handoff-remote-desktop/src/RemoteDesktopSurface';
@@ -14,16 +14,19 @@ export function RemoteDesktopVideoSurface({
   snapshot: RemoteDesktopSnapshot;
   style?: StyleProp<ViewStyle>;
 }) {
-  if (snapshot.path === 'websocket') return <RemoteDesktopSurface style={style} />;
-  if (!snapshot.streamURL) return null;
-  return <RTCView
-    mirror={false}
-    objectFit="contain"
-    onDimensionsChange={(event) => {
-      const size = { width: event.nativeEvent.width, height: event.nativeEvent.height };
-      if (size.width > 0 && size.height > 0) onStreamSizeChange?.(size);
-    }}
-    streamURL={snapshot.streamURL}
-    style={style}
-  />;
+  const fallback = snapshot.path === 'websocket';
+  return <>
+    {snapshot.streamURL && (!fallback || Platform.OS === 'ios') ? <RTCView
+      mirror={false}
+      objectFit="contain"
+      onDimensionsChange={(event) => {
+        const { width, height } = event.nativeEvent;
+        if (Platform.OS === 'ios' && width === 2 && height === 2) return;
+        if (width > 0 && height > 0) onStreamSizeChange?.({ width, height });
+      }}
+      streamURL={snapshot.streamURL}
+      style={style}
+    /> : null}
+    {fallback ? <RemoteDesktopSurface style={style} /> : null}
+  </>;
 }

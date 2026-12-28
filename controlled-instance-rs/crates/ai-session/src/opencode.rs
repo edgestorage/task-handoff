@@ -595,6 +595,8 @@ struct OpenCodeAuxState {
     title_generations: HashMap<String, u64>,
 }
 
+const BRIEF_TOOL_UPDATES: &str = "Before every tool call, write one short sentence in the user's language describing your next action. Immediately call the tool in the same response without waiting for confirmation. Never chain tool calls silently; briefly announce each new step. This overrides default instructions to skip preambles or minimize output.";
+
 pub struct OpenCodeSessionProvider {
     client: OpenCodeClient,
     events: broadcast::Sender<ProviderEvent>,
@@ -607,6 +609,7 @@ pub struct OpenCodeSessionProvider {
     conversation_attachment_resolver: RwLock<Option<Arc<ConversationAttachmentResolver>>>,
     title_generator: RwLock<Option<Arc<dyn AiSessionTitleGenerator>>>,
     story_instructions: RwLock<HashMap<String, String>>,
+    brief_tool_updates: AtomicBool,
     story_instruction_snapshot_path: RwLock<Option<PathBuf>>,
     closed_session_ids: RwLock<Option<OpenCodeClosedSessionIds>>,
     tracked_sessions: RwLock<Option<OpenCodeTrackedSessions>>,
@@ -635,6 +638,7 @@ impl OpenCodeSessionProvider {
             conversation_attachment_resolver: RwLock::new(None),
             title_generator: RwLock::new(None),
             story_instructions: RwLock::new(HashMap::new()),
+            brief_tool_updates: AtomicBool::new(true),
             story_instruction_snapshot_path: RwLock::new(None),
             closed_session_ids: RwLock::new(None),
             tracked_sessions: RwLock::new(None),
@@ -655,6 +659,10 @@ impl OpenCodeSessionProvider {
             runtime.spawn(async move { worker.reconcile_loop(reconcile_rx).await });
         }
         provider
+    }
+
+    pub fn set_brief_tool_updates(&self, enabled: bool) {
+        self.brief_tool_updates.store(enabled, Ordering::Relaxed);
     }
 
     #[cfg(test)]
@@ -2391,7 +2399,15 @@ impl OpenCodeSessionProvider {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .get(provider_session_id)
             .cloned();
-        if skill_names.len() == 1 && story_instruction.is_none() {
+        let system = if self.brief_tool_updates.load(Ordering::Relaxed) {
+            Some(match story_instruction {
+                Some(story) => format!("{story}\n\n{BRIEF_TOOL_UPDATES}"),
+                None => BRIEF_TOOL_UPDATES.to_string(),
+            })
+        } else {
+            story_instruction
+        };
+        if skill_names.len() == 1 && system.is_none() {
             let text = parts
                 .iter()
                 .find(|part| part.get("type").and_then(Value::as_str) == Some("text"))
@@ -2427,7 +2443,7 @@ impl OpenCodeSessionProvider {
                     &message_id,
                     parts,
                     model.as_ref(),
-                    story_instruction.as_deref(),
+                    system.as_deref(),
                 )
                 .await?;
         }
@@ -4702,7 +4718,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn skill_references_use_command_for_one_skill_and_prompt_content_for_many() {
+    async fn skills_use_command_only_for_one_skill_without_system_instructions() {
         let root = tempfile::tempdir().unwrap();
         let docs_dir = root.path().join("skills/docs");
         let audit_dir = root.path().join("skills/audit");
@@ -4745,19 +4761,36 @@ mod tests {
             }
         };
 
-        provider
-            .submit_message(
-                &session,
-                input(
-                    "Review this",
-                    "msg_single_skill",
-                    vec![AiSessionReference {
-                        kind: "skill".to_string(),
-                        name: "docs".to_string(),
-                        path: docs.display().to_string(),
-                    }],
-                ),
+        let single_skill = |id| {
+            input(
+                "Review this",
+                id,
+                vec![AiSessionReference {
+                    kind: "skill".to_string(),
+                    name: "docs".to_string(),
+                    path: docs.display().to_string(),
+                }],
             )
+        };
+        provider
+            .submit_message(&session, single_skill("msg_announced_skill"))
+            .await
+            .expect("single skill with brief tool updates");
+        {
+            let mut captured = requests.lock().unwrap();
+            let prompt = captured
+                .iter()
+                .find(|request| request.path == "/session/s1/prompt_async")
+                .expect("prompt with system instructions");
+            assert_eq!(prompt.body["system"], BRIEF_TOOL_UPDATES);
+            let text = prompt.body["parts"][0]["text"].as_str().unwrap();
+            assert!(text.contains("Use the docs workflow."));
+            assert!(text.ends_with("Review this"));
+            captured.clear();
+        }
+        provider.set_brief_tool_updates(false);
+        provider
+            .submit_message(&session, single_skill("msg_single_skill"))
             .await
             .expect("single skill");
         {
@@ -5306,7 +5339,10 @@ mod tests {
                     request.method == "POST" && request.path == "/session/s1/prompt_async"
                 })
                 .expect("prompt request");
-            assert_eq!(prompt.body["system"], parity["appendedPrompt"]);
+            assert_eq!(
+                prompt.body["system"],
+                format!("{appended_prompt}\n\n{BRIEF_TOOL_UPDATES}")
+            );
             assert_eq!(prompt.body["parts"][0]["text"], user_message);
             assert!(!prompt.body["parts"]
                 .as_array()
@@ -5320,6 +5356,7 @@ mod tests {
 
         let restored = OpenCodeSessionProvider::new(connections);
         restored.set_story_instruction_snapshot_path(snapshot);
+        restored.set_brief_tool_updates(false);
         restored
             .submit_message(
                 &session,
@@ -5392,6 +5429,7 @@ mod tests {
             conversation_attachment_resolver: RwLock::new(None),
             title_generator: RwLock::new(None),
             story_instructions: RwLock::new(HashMap::new()),
+            brief_tool_updates: AtomicBool::new(true),
             story_instruction_snapshot_path: RwLock::new(None),
             closed_session_ids: RwLock::new(None),
             tracked_sessions: RwLock::new(None),

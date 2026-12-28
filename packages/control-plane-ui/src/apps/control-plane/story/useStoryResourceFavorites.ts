@@ -1,6 +1,5 @@
 import { useStorage } from "@vueuse/core";
 import { computed, toValue, type MaybeRefOrGetter } from "vue";
-import { createBrowserUuid } from "../../../lib/random-id.ts";
 import { MAX_PINNED, normalizeDesktopBrowserUrl } from "../instance-detail/browserAddressSuggestions.ts";
 import { useBrowserStartPageData } from "../instance-detail/useBrowserStartPageData.ts";
 import { reorderStoryResourceKeys } from "./storyResourceOrder.ts";
@@ -23,7 +22,7 @@ function useStoredFavoriteKeys(key: () => string) {
 }
 
 export function useStoryResourceFavorites(instanceId: MaybeRefOrGetter<string>, ownerId: MaybeRefOrGetter<string>) {
-  const { pinned, update } = useBrowserStartPageData(instanceId);
+  const { pinned, togglePinned } = useBrowserStartPageData(instanceId);
   const scope = () => JSON.stringify([toValue(ownerId), toValue(instanceId)]);
   const shortcutKeys = useStoredFavoriteKeys(() => `task-handoff.control-plane.story-resources.favorites.${scope()}`);
   const displayOrder = useStoredFavoriteKeys(() => `task-handoff.control-plane.story-resources.favorites-order.${scope()}`);
@@ -68,10 +67,7 @@ export function useStoryResourceFavorites(instanceId: MaybeRefOrGetter<string>, 
     if (!toValue(instanceId)) return;
     const url = favoriteWebsiteUrl(input);
     if (!url) return;
-    if (websiteUrls.value.has(url)) {
-      update({ pinned: pinned.value.filter((item) => item.url !== url) });
-      forgetOrder(favoriteWebsiteKey(url));
-    } else if (!websiteLimitReached.value) update({ pinned: [...pinned.value, { id: createBrowserUuid(), name: title.trim() || url, url }] });
+    if (togglePinned(url, title) === "removed") forgetOrder(favoriteWebsiteKey(url));
   }
 
   return { shortcutKeys, websites, websiteUrls, websiteLimitReached, orderedFavoriteKeys, setFavoriteOrder, moveFavorite, toggleShortcut, toggleWebsite };

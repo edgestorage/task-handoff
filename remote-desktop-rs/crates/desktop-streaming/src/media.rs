@@ -1,9 +1,11 @@
 //! WebRTC boundary for the G1 synthetic vertical slice. No host input/OS capture.
 use crate::{
     channel::{Channel, MAX_CLIPBOARD_WIRE, MAX_MESSAGE},
+    error::MediaStage,
     synthetic::SyntheticInput,
     traits::{CapturePrecision, PointerMapping},
 };
+use anyhow::Context;
 use async_trait::async_trait;
 use bytes::Bytes;
 use rtc::{
@@ -988,13 +990,16 @@ impl MediaPeer {
             encoded_fps: self.control.encoded_fps.load(Ordering::Relaxed),
         }
     }
-    pub async fn clipboard_supported(&self) -> bool {
+    pub async fn clipboard_supported(&self, session: &str) -> bool {
         let Some(sctp) = self.pc.sctp().await else {
+            eprintln!(
+                "REMOTE_DESKTOP_CLIPBOARD_TRACE phase=negotiate session={session} sctp=false"
+            );
             return false;
         };
-        sctp.max_message_size()
-            .await
-            .is_ok_and(|size| size as usize >= MAX_CLIPBOARD_WIRE)
+        let limit = sctp.max_message_size().await.ok();
+        eprintln!("REMOTE_DESKTOP_CLIPBOARD_TRACE phase=negotiate session={session} sctp=true maxMessageBytes={limit:?} requiredBytes={MAX_CLIPBOARD_WIRE}");
+        limit.is_some_and(|size| size as usize >= MAX_CLIPBOARD_WIRE)
     }
     pub async fn start(
         &mut self,
@@ -1013,12 +1018,16 @@ impl MediaPeer {
         let track = self.track.clone();
         let target = self.target.clone();
         if !self.tasks.spawn(async move {
+            let mut index = 0;
+            let mut capture_size = source.capture_dimensions();
+            let mut encoder_name = "uninitialized";
             let result = async {
                 let mut format = control
                     .format
                     .lock()
                     .unwrap()
-                    .ok_or_else(|| anyhow::anyhow!("missing negotiated format"))?;
+                    .ok_or_else(|| anyhow::anyhow!("missing negotiated format"))
+                    .context(MediaStage("format"))?;
                 let policy = if matches!(&source, crate::capture::Source::Synthetic) {
                     crate::encoder::Policy::Software
                 } else {
@@ -1030,8 +1039,8 @@ impl MediaPeer {
                     0,
                     policy,
                     format.codec,
-                )?;
-                let mut index = 0;
+                ).context(MediaStage("encoder.init"))?;
+                encoder_name = if encoder.is_software() { encoder.name() } else { "automatic" };
                 let mut previous_sample = Instant::now();
                 let mut frame_pressure = crate::video::FramePressure::default();
                 let mut observed_pacing_resets =
@@ -1044,7 +1053,6 @@ impl MediaPeer {
                 let mut fallback_frame_id = 0u32;
                 let mut geometry = source.geometry();
                 let mut pointer_mapping = source.pointer_mapping();
-                let mut capture_size = source.capture_dimensions();
                 let mut geometry_unstable = None;
                 let mut next_geometry_probe = Instant::now();
                 let mut resolution = control.resolution_limit();
@@ -1077,9 +1085,9 @@ impl MediaPeer {
                             let result = source.pause();
                             (source, result)
                         })
-                        .await?;
+                        .await.context(MediaStage("pause.worker"))?;
                         source = next;
-                        result?;
+                        result.context(MediaStage("pause"))?;
                         #[cfg(not(target_os = "macos"))]
                         {
                             pending = None;
@@ -1113,7 +1121,7 @@ impl MediaPeer {
                                 let capture_size = source.capture_dimensions();
                                 (source, precision_changed, refreshed, capture_size)
                             })
-                            .await?;
+                            .await.context(MediaStage("geometry.worker"))?;
                         source = next_source;
                         if precision_changed || next_capture_size != capture_size {
                             frame_pressure = crate::video::FramePressure::default();
@@ -1144,10 +1152,9 @@ impl MediaPeer {
                                 == Some(&crate::error::BackendError::GeometryChanged) =>
                         {
                             let since = geometry_unstable.get_or_insert_with(Instant::now);
-                            anyhow::ensure!(
-                                since.elapsed() < Duration::from_secs(2),
-                                crate::error::BackendError::GeometryChanged
-                            );
+                            if since.elapsed() >= Duration::from_secs(2) {
+                                return Err(error.context(MediaStage("geometry.unstable")));
+                            }
                             let (acknowledged, wait) = tokio::sync::oneshot::channel();
                             events
                                 .send(PeerEvent::GeometryUnstable {
@@ -1155,10 +1162,11 @@ impl MediaPeer {
                                     acknowledged,
                                 })
                                 .await?;
-                            tokio::time::timeout(Duration::from_secs(2), wait).await??;
+                            tokio::time::timeout(Duration::from_secs(2), wait).await
+                                .context(MediaStage("geometry.timeout"))?.context(MediaStage("geometry.ack"))?;
                             continue;
                         }
-                        Err(error) => return Err(error),
+                        Err(error) => return Err(error.context(MediaStage("geometry.refresh"))),
                     };
                     if refreshed != geometry {
                         eprintln!(
@@ -1189,7 +1197,7 @@ impl MediaPeer {
                                 "REMOTE_DESKTOP_GEOMETRY_TRACE phase=media.ack session={session} result=timeout"
                             ),
                         }
-                        if !acknowledged?? {
+                        if !acknowledged.context(MediaStage("geometry.timeout"))?.context(MediaStage("geometry.ack"))? {
                             continue;
                         }
                         geometry = refreshed;
@@ -1200,7 +1208,8 @@ impl MediaPeer {
                         .format
                         .lock()
                         .unwrap()
-                        .ok_or_else(|| anyhow::anyhow!("missing negotiated format"))?;
+                        .ok_or_else(|| anyhow::anyhow!("missing negotiated format"))
+                        .context(MediaStage("format"))?;
                     let min_qp = quality.floor(Instant::now());
                     if next_format != format || min_qp != encoder.min_qp() {
                         format = next_format;
@@ -1209,7 +1218,7 @@ impl MediaPeer {
                             format.limits,
                             min_qp,
                             format.codec,
-                        )?;
+                        ).context(MediaStage("encoder.reconfigure"))?;
                         control.idr.store(true, Ordering::SeqCst);
                     }
                     let idr = control.idr.swap(false, Ordering::SeqCst)
@@ -1227,7 +1236,8 @@ impl MediaPeer {
                     if last_rate.elapsed() >= Duration::from_secs(1)
                         && encoder.bitrate().abs_diff(desired) > encoder.bitrate() / 5
                     {
-                        encoder.reconfigure(desired, format.limits, min_qp, format.codec)?;
+                        encoder.reconfigure(desired, format.limits, min_qp, format.codec)
+                            .context(MediaStage("encoder.bitrate"))?;
                         last_rate = Instant::now();
                     }
                     let next_resolution = control.resolution_limit();
@@ -1502,15 +1512,16 @@ impl MediaPeer {
                                 if skip_capture {
                                     return Ok(None);
                                 }
-                                let Some(frame) = source.frame(index, &input, idr, budget)? else {
+                                let Some(frame) = source.frame(index, &input, idr, budget).context(MediaStage("capture.frame"))? else {
                                     return Ok(None);
                                 };
                                 encoder.encode(frame, budget, idr)
                             })();
                             (encoder, source, result)
                         })
-                        .await?;
+                        .await.context(MediaStage("frame.worker"))?;
                         encoder = next;
+                        encoder_name = encoder.name();
                         source = next_source;
                         let frame = match frame {
                             Ok(frame) => {
@@ -1537,14 +1548,16 @@ impl MediaPeer {
                                 control.idr.store(true, Ordering::SeqCst);
                                 None
                             }
-                            Err(error) => return Err(error),
+                            Err(error) if error.is::<MediaStage>() => return Err(error),
+                            Err(error) => return Err(error.context(MediaStage("encode"))),
                         };
                         if frame.is_none() && idr {
                             control.idr.store(true, Ordering::SeqCst);
                         }
                         frame
                     };
-                    *control.encoder_name.lock().unwrap() = Some(encoder.name());
+                    encoder_name = encoder.name();
+                    *control.encoder_name.lock().unwrap() = Some(encoder_name);
                     if let Some(next_pointer_mapping) = source.pointer_mapping() {
                         if pointer_mapping != Some(next_pointer_mapping) {
                             pointer_mapping = Some(next_pointer_mapping);
@@ -1655,10 +1668,10 @@ impl MediaPeer {
                             .await;
                         match track_result {
                             Ok(Ok(())) => delivered = true,
-                            Ok(Err(error)) if !fallback_path => return Err(error.into()),
+                            Ok(Err(error)) if !fallback_path => return Err(anyhow::Error::from(error).context(MediaStage("webrtc.write"))),
                             Ok(Err(_)) => {}
                             Err(_) if !fallback_path => {
-                                anyhow::bail!("WebRTC sample write timed out")
+                                return Err(anyhow::anyhow!("WebRTC sample write timed out").context(MediaStage("webrtc.timeout")));
                             }
                             Err(_) => {}
                         }
@@ -1682,6 +1695,11 @@ impl MediaPeer {
                 // Only typed adapter codes cross the media boundary. Native
                 // library errors can contain titles, paths or device details.
                 let cause = crate::error::BackendError::from_error(&error);
+                let stage = error.downcast_ref::<MediaStage>().map_or("media", |stage| stage.0);
+                eprintln!("REMOTE_DESKTOP_MEDIA_FAILED session={session} stage={stage} cause={cause} typed={} frame={index} capture={}x{} budget={}x{} encoder={encoder_name} codec={:?} paused={}",
+                    error.is::<crate::error::BackendError>(), capture_size.0, capture_size.1,
+                    control.encoded_width.load(Ordering::Relaxed), control.encoded_height.load(Ordering::Relaxed),
+                    control.video_codec(), control.paused.load(Ordering::SeqCst));
                 let _ = events
                     .send(PeerEvent::BackendFailed { session, cause })
                     .await;
@@ -1734,6 +1752,29 @@ fn ice_generation(description: &RTCSessionDescription) -> anyhow::Result<Vec<(St
 #[cfg(test)]
 mod capture_suspension_tests {
     use super::*;
+
+    #[test]
+    fn media_stage_preserves_typed_capture_recovery_and_public_code() {
+        use crate::error::BackendError;
+        let error =
+            anyhow::Error::new(BackendError::CaptureFailed).context(MediaStage("capture.frame"));
+        assert!(transient_capture_error(&error));
+        assert_eq!(
+            BackendError::from_error(&error),
+            BackendError::CaptureFailed
+        );
+        assert_eq!(
+            error.downcast_ref::<MediaStage>().unwrap().0,
+            "capture.frame"
+        );
+        let conversion = anyhow::anyhow!("private details").context(MediaStage("convert.i420"));
+        assert!(!transient_capture_error(&conversion));
+        assert_eq!(
+            BackendError::from_error(&conversion),
+            BackendError::CaptureUnavailable
+        );
+        assert_eq!(conversion.to_string(), "convert.i420");
+    }
 
     #[test]
     fn repeated_failures_rearm_the_retry_window() {

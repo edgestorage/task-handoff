@@ -5,7 +5,7 @@ import type { ControlPlanePermissionId } from "@task-handoff/protocol/control-pl
 import type { AppManagementEvent, AppManagementDelta } from "@task-handoff/protocol/control-plane";
 import { OPERATION_APPROVAL_PERMISSION } from "@task-handoff/protocol/operation-approvals";
 import { NotificationChangedEvent, NotificationExpiredEvent, NotificationPolicyChangedEvent } from "@task-handoff/protocol/node-notifications";
-import { NotificationReadChangedEvent } from "@task-handoff/protocol/notification-center";
+import { NotificationPreferencesChangedEvent, NotificationReadChangedEvent } from "@task-handoff/protocol/notification-center";
 
 export type ControlPlaneEvent<T = unknown> = {
   v: 1;
@@ -130,9 +130,9 @@ export class ControlPlaneEventBus {
   }
 
   publish<T>(type: string, payload: T, options: { scope?: EventScope; topic?: string; sourceEvent?: Pick<EventEnvelope, "id" | "createdAt" | "replay" | "messagePosition">; audienceUserId?: string; principalUserId?: string; aiSessionProjection?: AiSessionConsumerProjectionContext } = {}): ControlPlaneEvent<T> {
-    if (type === NotificationReadChangedEvent && !options.principalUserId) throw new Error("Personal notification event requires a principal.");
+    if ((type === NotificationReadChangedEvent || type === NotificationPreferencesChangedEvent) && !options.principalUserId) throw new Error("Personal notification event requires a principal.");
     const event = this.createEvent(type, payload, options);
-    if (NODE_DERIVED_EVENT_TOPICS.has(event.topic) && !event.scope?.nodeId && !event.scope?.instanceId) {
+    if (type !== NotificationPreferencesChangedEvent && NODE_DERIVED_EVENT_TOPICS.has(event.topic) && !event.scope?.nodeId && !event.scope?.instanceId) {
       this.droppedUnscopedNodeEvents += 1;
       this.lastUnscopedNodeEvent = { type: event.type, topic: event.topic, createdAt: event.createdAt };
     }
@@ -444,6 +444,7 @@ const NODE_DERIVED_EVENT_TOPICS = new Set([
 export function authorizedEvent(authorization: (Pick<EventAuthorizationBinding, "permissionIds" | "allowedNodeIds"> & {
   allowedInstanceIds?: Pick<ReadonlySet<string>, "has">;
 }) | undefined, event: EventEnvelope) {
+  if (event.type === NotificationPreferencesChangedEvent) return authorization?.permissionIds.includes("ai-sessions:read") === true;
   if ((event.type === NotificationChangedEvent || event.type === NotificationExpiredEvent || event.type === NotificationReadChangedEvent)
     && (!event.scope?.instanceId || !authorization?.permissionIds.includes("ai-sessions:read"))) return false;
   if (event.type === NotificationPolicyChangedEvent && (!event.scope?.nodeId || !authorization?.permissionIds.includes("secrets:manage"))) return false;

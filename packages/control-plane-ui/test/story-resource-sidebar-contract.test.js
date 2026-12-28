@@ -311,7 +311,7 @@ test("Story terminal uses instance-scoped cache and only mounts for the active r
 test("resource menu exposes Apps, TH Mini Apps, Files, Review Changes, and Worktrees", () => {
   assert.match(sidebar, /<AppLaunchMenuItems/);
   assert.match(resourceAddMenu, /<DropdownMenuContent\s+class="app-launch-menu story-resource-add-menu"\s+align="end"\s+:collision-padding="12"\s+:side-offset="8"[\s\S]*?<ScrollArea type="auto" :horizontal="false" class="app-launch-menu-scroll"/);
-  assert.match(sidebar, /<StoryResourceAddMenu[\s\S]*?:expanded="newTabVisible && !storyTabActive"[\s\S]*?@home="emit\('select', ''\)"[\s\S]*?@close-home="closeNewTab"[\s\S]*?>\s*<DropdownMenuLabel class="story-resource-target-label">/);
+  assert.match(sidebar, /<StoryResourceAddMenu[\s\S]*?:expanded="newTabVisible && !storyTabActive"[\s\S]*?@home="emit\('select', ''\)"[\s\S]*?@close-home="emit\('closeNewTab'\)"[\s\S]*?>\s*<DropdownMenuLabel class="story-resource-target-label">/);
   assert.match(sidebar, /:th-mini-apps="thMiniApps"/);
   assert.match(sidebar, /:has-app-actions="desktopAvailable"[\s\S]*?single-line-apps[\s\S]*?<template v-if="desktopAvailable" #app-actions>[\s\S]*?openDesktop/);
   assert.match(sidebar, /@launch="launchTargetApp"/);
@@ -344,7 +344,7 @@ test("the new tab action expands the plus into a closeable selected tab", () => 
   );
   assert.doesNotMatch(plusButton, /:title="label"/);
   assert.match(sidebar, /const newTabVisible = computed\(\(\) => !resourceOpenBlocked\.value && !activeResource\.value\);/);
-  assert.match(sidebar, /function closeNewTab\(\) \{\s*const fallback = props\.resources\.at\(-1\);\s*if \(fallback\) emit\("select", storyResourceKey\(fallback\)\);\s*else emit\("collapse"\);\s*\}/);
+  assert.equal(workbench.match(/@close-new-tab="storyResourceSidebar\.closeNewTab"/g)?.length, 2);
   assert.doesNotMatch(sidebar, /newTabExpanded/);
   assert.match(sidebar, /:has-leading-tabs="tabItems\.length > 0"/);
   assert.match(workbench, /@collapse="storyResourceSidebar\.visible\.value = false"/);

@@ -2293,6 +2293,29 @@ fn read_private_config_root(
     }
 }
 
+pub(crate) fn read_opencode_brief_tool_updates(
+    process_environment: &BTreeMap<String, String>,
+) -> bool {
+    if let Some(value) = process_environment.get("TASK_HANDOFF_PRIVATE_OPENCODE_BRIEF_TOOL_UPDATES")
+    {
+        return value != "0";
+    }
+    if process_environment
+        .get("TASK_HANDOFF_PRIVATE_CONFIG_LOADED")
+        .is_some_and(|value| value == "1")
+    {
+        return true;
+    }
+    read_private_config_root(process_environment)
+        .ok()
+        .flatten()
+        .and_then(|root| {
+            root.get("openCodeBriefToolUpdates")
+                .and_then(Value::as_bool)
+        })
+        .unwrap_or(true)
+}
+
 pub(crate) fn read_ai_session_next_input_suggestion_enabled(
     process_environment: &BTreeMap<String, String>,
 ) -> bool {

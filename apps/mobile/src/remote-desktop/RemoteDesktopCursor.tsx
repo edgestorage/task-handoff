@@ -1,4 +1,5 @@
-import { StyleSheet, View } from 'react-native';
+import { StyleSheet } from 'react-native';
+import Animated, { useAnimatedStyle, type SharedValue } from 'react-native-reanimated';
 import Svg, { Path } from 'react-native-svg';
 
 import type { RemoteDesktopPoint } from './geometry';
@@ -11,13 +12,19 @@ const CURSOR_PATH = 'M1 1 L1 15.1 L4.05 12.2 L6.35 17.25 C6.5 17.6 6.85 17.75 7.
 type Props = {
   accentColor: string;
   dragging: boolean;
-  point: RemoteDesktopPoint;
+  point: SharedValue<RemoteDesktopPoint>;
+  width: number;
+  height: number;
 };
 
-export function RemoteDesktopCursor({ accentColor, dragging, point }: Props) {
-  return <View
+export function RemoteDesktopCursor({ accentColor, dragging, point, width, height }: Props) {
+  const position = useAnimatedStyle(() => {
+    const cursor = point.get();
+    return { transform: [{ translateX: cursor.x * width }, { translateY: cursor.y * height }] };
+  });
+  return <Animated.View
     pointerEvents="none"
-    style={[styles.cursor, { left: `${point.x * 100}%`, top: `${point.y * 100}%` }]}
+    style={[styles.cursor, position]}
     testID="remote-desktop-cursor"
   >
     <Svg
@@ -29,9 +36,9 @@ export function RemoteDesktopCursor({ accentColor, dragging, point }: Props) {
       <Path d={CURSOR_PATH} fill="rgba(0,0,0,0.24)" transform="translate(0.55 0.8)" />
       <Path d={CURSOR_PATH} fill={dragging ? accentColor : '#111217'} stroke={dragging ? '#eef7ff' : '#ffffff'} strokeLinejoin="round" strokeWidth={1.05} />
     </Svg>
-  </View>;
+  </Animated.View>;
 }
 
 const styles = StyleSheet.create({
-  cursor: { height: REMOTE_DESKTOP_CURSOR_SIZE.height, marginLeft: -CURSOR_INSET, marginTop: -CURSOR_INSET, position: 'absolute', width: REMOTE_DESKTOP_CURSOR_SIZE.width },
+  cursor: { height: REMOTE_DESKTOP_CURSOR_SIZE.height, left: -CURSOR_INSET, top: -CURSOR_INSET, position: 'absolute', width: REMOTE_DESKTOP_CURSOR_SIZE.width },
 });

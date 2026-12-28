@@ -32,6 +32,17 @@ export type DesktopThMiniAppFrontendCacheBridge = {
 export type DesktopBrowserAgentControl = { ok: boolean; code?: string; sourceRef?: string; ready?: boolean };
 
 export type DesktopBrowserContextResult = { ok: boolean; code?: string; message?: string; contextId?: string; partition?: string; agentControl?: DesktopBrowserAgentControl };
+export type BrowserDownload = {
+  guid: string;
+  filename: string;
+  state: "progressing" | "paused" | "completed" | "cancelled" | "interrupted";
+  totalBytes: number;
+  receivedBytes: number;
+  bytesPerSecond: number;
+};
+export type BrowserDownloadAction = "pause" | "resume" | "cancel" | "folder" | "reveal";
+type BrowserDownloadStatus = { revision: number; unreadRevision?: number };
+export type BrowserDownloadChange = BrowserDownloadStatus & { item?: BrowserDownload; removedGuid?: string };
 
 export type DesktopBrowserLoadFailure = { instanceId?: string; host?: string; port?: number; code?: string; message?: string };
 
@@ -117,6 +128,7 @@ export type DesktopBrowserCaptureSurface = {
 };
 
 type DesktopBridge = {
+  showTerminalSelectionMenu?: () => Promise<boolean>;
   thMiniAppFrameNavigationGuard?: boolean;
   thMiniAppDebug?: unknown;
   prepareThMiniAppDebugSurface?: (input: { instanceId: string; appId: string; entryDocumentUrl: string }) => Promise<DesktopThMiniAppDebugSurfaceResult>;
@@ -135,6 +147,9 @@ type DesktopBridge = {
   clearBrowserSiteData?: (instanceId: string) => Promise<{ ok: boolean }>;
   releaseBrowserContext?: (contextId: string) => Promise<{ ok: boolean }>;
   touchBrowserContext?: (contextId: string) => Promise<{ ok: boolean }>;
+  listBrowserDownloads?: (contextId: string) => Promise<(BrowserDownloadStatus & { items: BrowserDownload[] }) | undefined>;
+  browserDownloadAction?: (contextId: string, ...args: [action: BrowserDownloadAction, guid?: string] | [action: "markRead", revision: number]) => Promise<boolean>;
+  onBrowserDownloadChange?: (partition: string, listener: (change: BrowserDownloadChange) => void) => () => void;
   getBrowserControlInfo?: (instanceId?: string) => Promise<DesktopBrowserControlInfo>;
   ensureBrowserAgentControl?: (instanceId: string) => Promise<DesktopBrowserAgentControl>;
   registerBrowserTab?: (input: { webContentsId: number; instanceId: string; sessionKey: string; creationRef?: string; title?: string; url?: string; state?: string }) => Promise<DesktopBrowserTabResult>;
@@ -145,6 +160,7 @@ type DesktopBridge = {
   attachBrowserTarget?: (tabRef: string) => Promise<DesktopBrowserTabResult>;
   detachBrowserTarget?: (tabRef: string) => Promise<{ ok: boolean; code?: string }>;
   sendBrowserCdpCommand?: (input: { tabRef: string; method: string; params?: unknown }) => Promise<{ ok: boolean; code?: string; message?: string; result?: unknown }>;
+  readBrowserTabFavicon?: (webContentsId: number, url: string) => Promise<string | undefined>;
   setBrowserTabThrottled?: (webContentsId: number, throttled: boolean) => Promise<{ ok: boolean }>;
   ackBrowserCaptureSurface?: (requestId: string) => void;
   onBrowserCaptureSurface?: (listener: (input: DesktopBrowserCaptureSurface) => void) => () => void;
@@ -187,6 +203,10 @@ function desktopBridge() {
 
 export function desktopThMiniAppFrontendCacheBridge() {
   return desktopBridge()?.thMiniAppFrontendCache;
+}
+
+export function desktopTerminalSelectionMenu() {
+  return desktopBridge()?.showTerminalSelectionMenu;
 }
 
 export function desktopThMiniAppDebugCapability(): DesktopThMiniAppDebugCapabilities | undefined {
@@ -271,6 +291,12 @@ export function clearBrowserSiteData(instanceId: string) {
   return desktopBridge()?.clearBrowserSiteData?.(instanceId) ?? Promise.resolve({ ok: false });
 }
 
+export function desktopBrowserDownloads() {
+  const bridge = desktopBridge();
+  if (!bridge?.listBrowserDownloads || !bridge.onBrowserDownloadChange || !bridge.browserDownloadAction) return undefined;
+  return { list: bridge.listBrowserDownloads, subscribe: bridge.onBrowserDownloadChange, act: bridge.browserDownloadAction };
+}
+
 export function canUseDesktopBrowserContext() {
   const bridge = desktopBridge();
   return typeof bridge?.prepareBrowserContext === "function" && typeof bridge.releaseBrowserContext === "function";
@@ -334,6 +360,10 @@ export function detachDesktopBrowserTarget(tabRef: string) {
 
 export function sendDesktopBrowserCdpCommand(input: { tabRef: string; method: string; params?: unknown }) {
   return desktopBridge()?.sendBrowserCdpCommand?.(input) ?? Promise.resolve({ ok: false, code: "desktop-bridge-unavailable" });
+}
+
+export function readDesktopBrowserTabFavicon(webContentsId: number, url: string) {
+  return desktopBridge()?.readBrowserTabFavicon?.(webContentsId, url);
 }
 
 export function setDesktopBrowserTabThrottled(webContentsId: number, throttled: boolean) {

@@ -8,6 +8,7 @@ import type {
   MobileControlPlaneTransport,
 } from '../src/control-plane/transport';
 import { MobileControlPlaneTransportError } from '../src/control-plane/transport';
+import { diagnosticLog } from '../src/observability/diagnostic-logs';
 import { RemoteDesktopController } from '../src/remote-desktop/controller';
 import {
   configureRemoteDesktopDecoder,
@@ -225,7 +226,7 @@ async function openFallbackController(options: { clipboardSupported?: boolean } 
   return { ...current, control, media };
 }
 
-function sentMessages(control: OpenedSocket) {
+function sentMessages(control: Pick<OpenedSocket, 'send'>) {
   return control.send.mock.calls.map(([data]) => JSON.parse(String(data)));
 }
 
@@ -291,6 +292,27 @@ test('mobile clipboard sends local changes and writes remote changes without ech
   await flushMicrotasks();
   expect(sentMessages(control).some((message) => message.type === 'clipboard.write')).toBe(false);
 
+  await controller.close();
+});
+
+test('clipboard diagnostics correlate both directions without clipboard or native error text', async () => {
+  const { controller, control } = await openFallbackController();
+  await enableClipboard(controller, control);
+  const listener = (Clipboard.addClipboardListener as jest.Mock).mock.calls[0][0];
+  (Clipboard.getStringAsync as jest.Mock).mockResolvedValueOnce('私密');
+  listener({ contentTypes: [Clipboard.ContentType.PLAIN_TEXT] });
+  await flushMicrotasks();
+  const write = sentMessages(control).find((message) => message.type === 'clipboard.write');
+  expect(diagnosticLog.info).toHaveBeenCalledWith('remote.desktop.clipboard.local.send', expect.objectContaining({
+    viewerSessionId: 'rdv_1', seq: write.seq, bytes: 6, sent: true, transport: 'websocket',
+  }));
+  control.handlers.onMessage(JSON.stringify({ type: 'clipboard.written', seq: 34 }));
+  expect(diagnosticLog.info).toHaveBeenCalledWith('remote.desktop.clipboard.local.ack', expect.objectContaining({ replySeq: 34 }));
+  (Clipboard.setStringAsync as jest.Mock).mockRejectedValueOnce(new Error('private-native-error'));
+  control.handlers.onMessage(JSON.stringify({ type: 'clipboard.text', seq: 35, payload: { text: 'private-host' } }));
+  await flushMicrotasks();
+  expect(diagnosticLog.warn).toHaveBeenCalledWith('remote.desktop.clipboard.remote.apply.failed', expect.objectContaining({ bytes: 12 }));
+  expect(JSON.stringify([(diagnosticLog.info as jest.Mock).mock.calls, (diagnosticLog.warn as jest.Mock).mock.calls])).not.toMatch(/私密|private-host|private-native-error/);
   await controller.close();
 });
 
@@ -394,6 +416,103 @@ function installFakePeerConnection() {
   };
   return { channels, emit, peer, transceiver };
 }
+
+async function startRacingTransports() {
+  const { peer, emit, channels } = installFakePeerConnection();
+  const { controller, sockets, api } = setup({ p2p: true, turn: true, websocket: true });
+  await controller.start();
+  const signal = sockets[0];
+  const snapshot = (sessionRevision: number, transport: string) => signal.handlers.onMessage(JSON.stringify({
+    type: 'snapshot', snapshot: { ...createdSession().snapshot, sessionRevision, transport, phase: sessionRevision === 3 ? 'negotiating' : 'active' },
+  }));
+  signal.handlers.onOpen?.();
+  signal.handlers.onMessage(JSON.stringify({ type: 'ready' }));
+  await flushMicrotasks();
+  snapshot(3, 'webrtc');
+  emit('track', { streams: [{ toURL: () => 'rtc-video' }] });
+  await jest.advanceTimersByTimeAsync(1200);
+  const [, media, control] = sockets;
+  for (const socket of [media, control]) {
+    socket.close.mockImplementation(() => socket.handlers.onClose?.({ code: 1000, reason: 'Client closed' }));
+  }
+  peer.iceConnectionState = 'connected';
+  emit('iceconnectionstatechange');
+  const rtcControl = channels.get('control')!;
+  rtcControl.readyState = 'open';
+  rtcControl.onopen?.();
+  const ready = () => control.handlers.onMessage(JSON.stringify({ type: 'fallback.ready', payload: { fallbackGeneration: 'fgen_test' } }));
+  return { controller, media, control, rtcControl, snapshot, ready, api, peer };
+}
+
+describe('competing WebRTC and fallback transports', () => {
+  beforeEach(() => { jest.useFakeTimers(); });
+  afterEach(() => { jest.useRealTimers(); });
+
+  test('keeps the pair until the host confirms an upgrade, even if the first WebRTC snapshot arrives late', async () => {
+    const { controller, media, control, snapshot, ready, rtcControl } = await startRacingTransports();
+    snapshot(4, 'webrtc');
+    expect(media.close).not.toHaveBeenCalled();
+    snapshot(5, 'websocket-fallback');
+    ready();
+    expect(controller.getSnapshot()).toMatchObject({ path: 'websocket', streamURL: 'rtc-video' });
+    expect(sentMessages(control).some(message => message.type === 'transport.upgrade')).toBe(false);
+    controller.setVideoDimensions(2560, 1080);
+    expect(sentMessages(control).filter(message => message.type === 'transport.upgrade')).toHaveLength(1);
+    snapshot(4, 'webrtc');
+    expect(controller.getSnapshot().session?.sessionRevision).toBe(5);
+    expect(control.close).not.toHaveBeenCalled();
+    snapshot(6, 'webrtc');
+    expect(controller.getSnapshot()).toMatchObject({ path: 'p2p', streamURL: 'rtc-video', videoWidth: 2560, videoHeight: 1080 });
+    expect(media.close).toHaveBeenCalledTimes(1);
+    expect(control.close).toHaveBeenCalledTimes(1);
+    expect(diagnosticLog.warn).not.toHaveBeenCalledWith('remote.desktop.fallback.failure.trigger', expect.anything());
+    expect(sentMessages(rtcControl)).toContainEqual(expect.objectContaining({ type: 'input.resume', payload: { sessionRevision: 6 } }));
+    await controller.close();
+  });
+
+  test('accepts an explicit upgrade ack but not an initial WebRTC snapshot after fallback.ready', async () => {
+    const { controller, control, snapshot, ready } = await startRacingTransports();
+    ready();
+    controller.setVideoDimensions(1920, 810);
+    snapshot(4, 'webrtc');
+    expect(control.close).not.toHaveBeenCalled();
+    control.handlers.onMessage(JSON.stringify({ type: 'transport.upgraded', payload: { transport: 'webrtc' } }));
+    expect(controller.getSnapshot()).toMatchObject({ path: 'p2p', streamURL: 'rtc-video' });
+    expect(resetRemoteDesktopDecoder).not.toHaveBeenCalled();
+    await controller.close();
+  });
+
+  test('a connected peer and stats alone do not replace the foreground path until video advances and the host agrees', async () => {
+    const { controller, control, snapshot, ready, peer } = await startRacingTransports();
+    snapshot(5, 'websocket-fallback');
+    ready();
+    const stats = new Map([
+      ['pair', { type: 'candidate-pair', state: 'succeeded', nominated: true, localCandidateId: 'local' }],
+      ['local', { type: 'local-candidate', candidateType: 'relay' }],
+      ['video', { type: 'inbound-rtp', kind: 'video', framesDecoded: 0 }],
+    ]);
+    peer.getStats.mockResolvedValue(stats);
+    await jest.advanceTimersByTimeAsync(2000);
+    expect(controller.getSnapshot().path).toBe('websocket');
+    expect(sentMessages(control).some(message => message.type === 'transport.upgrade')).toBe(false);
+    stats.set('video', { type: 'inbound-rtp', kind: 'video', framesDecoded: 2 });
+    await jest.advanceTimersByTimeAsync(2000);
+    expect(sentMessages(control).some(message => message.type === 'transport.upgrade')).toBe(true);
+    expect(controller.getSnapshot().path).toBe('websocket');
+    snapshot(6, 'webrtc');
+    expect(controller.getSnapshot().path).toBe('turn');
+    await controller.close();
+  });
+
+  test('a real pair failure retries despite connected ICE when the host has switched', async () => {
+    const { controller, media, snapshot, api } = await startRacingTransports();
+    snapshot(5, 'websocket-fallback');
+    media.handlers.onClose?.({ code: 1006, reason: 'connection lost' });
+    await jest.advanceTimersByTimeAsync(3000);
+    expect(api.fallback).toHaveBeenCalledTimes(2);
+    await controller.close();
+  });
+});
 
 test('WebSocket-only startup attaches signaling before requesting fallback', async () => {
   const { api, controller, openAuthenticatedWebSocket, sockets } = setup({ p2p: false, turn: false, websocket: true });

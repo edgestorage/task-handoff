@@ -127,6 +127,11 @@
                 <strong>{{ resources.localFolders.length }}</strong>
               </div>
             </div>
+            <div v-if="canManageSecrets && supportsNodeNotifications(storageCapabilities)" class="node-detail-section">
+              <div class="section-head"><span>{{ t('navigation.notifications.permissions') }}</span></div>
+              <NotificationPolicy :key="selectedNode.id" :node="selectedNode" :version="notificationPolicyVersion"
+                :legacy="supportsSessionCompletionNotifications(storageCapabilities)" />
+            </div>
             <div class="node-detail-section">
               <div class="section-head">
                 <span>{{ t("settings.nodeDetail.diagnostics") }}</span>
@@ -888,11 +893,15 @@ type NodeDetailStatus = {
 };
 
 import { updateCenterNodeKey } from "@task-handoff/protocol/update-center";
+import { supportsNodeNotifications, supportsSessionCompletionNotifications } from "@task-handoff/protocol/node-agent-capabilities";
+import NotificationPolicy from "../notifications/NotificationPolicy.vue";
 
 const props = defineProps<{
   actions: NodeDetailActions;
   busy: NodeDetailBusy;
   canManageSettings: boolean;
+  canManageSecrets?: boolean;
+  notificationPolicyVersion?: number;
   resources: NodeDetailResources;
   selectedNode?: Node;
   status: NodeDetailStatus;

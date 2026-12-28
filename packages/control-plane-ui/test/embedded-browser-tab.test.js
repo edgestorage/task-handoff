@@ -25,6 +25,7 @@ test("browser tab icons consume page favicons with a safe fallback", () => {
   assert.match(browser, /publishTabPatch\(\{ faviconUrl \}\)/);
   assert.match(browser, /const navigationStarted = [\s\S]*?faviconUrl: ""/);
   assert.match(browser, /<BrowserTabIcon :src="page\.faviconUrl"/);
+  assert.match(browser, /<BrowserTabIcon :src="item\.faviconDataUrl"/);
   assert.match(favicon, /data:image/);
   assert.match(favicon, /url\.protocol === "http:" \|\| url\.protocol === "https:"/);
   assert.match(icon, /@error="failed = true"/);
@@ -140,7 +141,7 @@ test("Agent-created pages follow the requester Session without stealing the curr
   assert.match(workbench, /storyResourceSidebar\.openBrowserForAiSession\(instanceId, requesterSessionRef, url, \{ title, creationRef \}\)/);
   assert.match(workbench, /openBrowserTab\(instanceId, url, \{ title, creationRef, activate: false \}\)/);
   assert.match(sidebar, /function openBrowserForAiSession\(/);
-  assert.match(sidebar, /if \(resourceContextKey === contextKey\.value\) select\(resource\)/);
+  assert.match(sidebar, /if \(resourceContextKey === contextKey\.value\) select\(resource, true\)/);
   assert.match(sessions, /if \(options\.activate === false\) return;/);
   assert.match(bridge, /requesterSessionRef\?: string/);
 });
@@ -295,12 +296,14 @@ test("embedded browser device mode resizes the real guest and mirrors Agent emul
   const browser = source("instance-detail/EmbeddedBrowserTab.vue");
   const bridge = fs.readFileSync(new URL("../src/lib/desktopBridge.ts", import.meta.url), "utf8");
   const preload = fs.readFileSync(new URL("../../../apps/desktop-shell/src/preload.cjs", import.meta.url), "utf8");
-  assert.match(browser, /class="embedded-browser-device-toggle"[\s\S]*?@click="toggleDeviceMode"[\s\S]*?<MonitorSmartphone/);
+  const tools = source("instance-detail/BrowserTools.vue");
+  assert.match(browser, /<BrowserTools[\s\S]*?@toggle-device="toggleDeviceMode"/);
+  assert.match(tools, /<DropdownMenuItem :disabled="deviceDisabled" @select="emit\('toggleDevice'\)"[\s\S]*?<MonitorSmartphone/);
   assert.match(browser, /class="embedded-browser-device-toolbar"[\s\S]*?sessions\.browser\.deviceWidth[\s\S]*?sessions\.browser\.deviceHeight[\s\S]*?sessions\.browser\.deviceZoomFit[\s\S]*?@click="rotateDevice"/);
   assert.match(browser, /const fixedScale = browserDeviceZoomScale\(selectedDeviceZoomId\.value\);/);
   assert.match(browser, /\.embedded-browser-device-toolbar :deep\(\.embedded-browser-device-zoom-select\) \{ width: 124px/);
   assert.match(browser, /\.embedded-browser-device-stage \{[^}]*align-items: safe center;[^}]*justify-content: safe center;[^}]*overflow: auto;/);
-  assert.match(browser, /\.embedded-browser-pages-active, \.embedded-browser-device-toggle-active, \.embedded-browser-agent-access-active \{ color: var\(--text\); background: var\(--surface-hover\); \}/);
+  assert.doesNotMatch(browser, /embedded-browser-device-toggle/);
   assert.doesNotMatch(browser, /:value="deviceMetrics\.(?:width|height)"[\s\S]{0,120}?:disabled="deviceControlBusy"/);
   assert.match(browser, /class="embedded-browser-surface" :class="\{ 'device-mode': deviceMode \}"/);
   assert.match(browser, /\.embedded-browser-surface\.device-mode \.embedded-browser-device-stage \{[^}]*background: var\(--surface-subtle\)/);
@@ -360,7 +363,8 @@ test("the Agent access popover exposes only the current panel's default switch",
   assert.match(browser, /v-else-if="canRevokeCreationPanel\(panel\)"/);
   assert.match(browser, /creationContextTakeOver/);
   assert.match(browser, /creationContextRequestDefault/);
-  assert.match(browser, /\.embedded-browser-pages-active, \.embedded-browser-device-toggle-active, \.embedded-browser-agent-access-active \{ color: var\(--text\); background: var\(--surface-hover\); \}/);
+  assert.match(browser, /<template #trailing>[\s\S]*?<Star [\s\S]*?<Bot [\s\S]*?<\/BrowserAddressBar>/);
+  assert.match(browser, /\.embedded-browser-pages-active, \.embedded-browser-agent-access-active \{ color: var\(--text\); background: var\(--surface-hover\); \}/);
 });
 
 test("creation-context changes refresh the authoritative snapshot and explain default handoff", () => {

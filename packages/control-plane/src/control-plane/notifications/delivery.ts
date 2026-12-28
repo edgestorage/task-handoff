@@ -1,5 +1,6 @@
 import { NotificationChangedEvent, NotificationChangedSchema, NotificationExpiredEvent, NotificationExpiredSchema,
-  NotificationPolicyChangedEvent } from "@task-handoff/protocol/node-notifications";
+} from "@task-handoff/protocol/node-notifications";
+import { acceptsNotification } from "./preferences.ts";
 import type { ControlPlaneService } from "../application/service.ts";
 import type { PushTask } from "../auth/database/notification-push.ts";
 import type { ControlPlaneEventBus } from "../events/bus.ts";
@@ -53,7 +54,7 @@ export class NotificationDelivery {
         void pending.catch(this.warn).finally(() => {
           if (this.devices.enqueuing.get(notificationId) === pending) this.devices.enqueuing.delete(notificationId);
         });
-      } else if (event.type === "node.deleted" || event.type === NotificationPolicyChangedEvent) {
+      } else if (event.type === "node.deleted") {
         void this.store.cancelNode(nodeId).catch(this.warn);
       }
     });
@@ -102,6 +103,8 @@ export class NotificationDelivery {
     const allowed = [];
     for (const row of rows) if (this.devices.grant(row) && await allows(row, source)) allowed.push(row);
     if (!allowed.length) return;
+    const histories = new Map(await Promise.all([...new Set(allowed.map(row => row.principal))].map(async principal =>
+      [principal, await database.notificationReads.preferences(principal)] as const)));
     let after = await this.store.cursor(key);
     if (after === undefined) {
       const first = await this.inbox.notificationPage(source.nodeId, source.instanceId, { limit: 1 });
@@ -133,7 +136,7 @@ export class NotificationDelivery {
         const received = live && item.id === live.notificationId && item.revision === live.revision ? live.receivedAt : Date.parse(item.createdAt);
         const expires = received + day;
         for (const row of allowed) {
-          if (expires <= Date.now() || received < Date.parse(row.activatedAt)) continue;
+          if (expires <= Date.now() || received < Date.parse(row.activatedAt) || !acceptsNotification(histories.get(row.principal)!, source.nodeId, item, true)) continue;
           tasks.push({ ...source, grantRevision: row.revision, notificationId: item.id, revision: item.revision,
             dueAt: new Date(Date.now() + (this.devices.isForeground(row.revision) ? 2500 : 0)).toISOString(),
             expiresAt: new Date(expires).toISOString(), attempts: 0 });
@@ -193,11 +196,11 @@ export class NotificationDelivery {
     const page = await this.inbox.notificationPage(task.nodeId, task.instanceId, { after: task.revision - 1, limit: 1 });
     const notification = page.items[0];
     if (notification?.id !== task.notificationId || notification.revision !== task.revision || notification.instanceId !== task.instanceId) return "rejected";
-    const policy = await this.inbox.getNodeNotificationPolicy(task.nodeId);
-    if (!(notification.sessionCompletion ? policy.sessionCompletion : policy.enabled)) return "rejected";
+    if (!notification.sessionCompletion && !(await this.inbox.getNodeNotificationPolicy(task.nodeId)).enabled) return "rejected";
     const submit = notificationGateway({ origin: row.origin, fetchImpl, authorize: async () => {
       const recipient = this.devices.grant(row);
-      if (recipient && await allows(row, task) && await this.store.pending(row.revision, notification.id)) return { signer, recipient };
+      if (recipient && await allows(row, task) && await this.store.pending(row.revision, notification.id)
+        && acceptsNotification(await this.devices.options.database.notificationReads.preferences(row.principal), task.nodeId, notification, true)) return { signer, recipient };
     } });
     return submit({ notification, delivery: { ...task, installationId: row.installationId }, expiresAt: Date.parse(task.expiresAt), signal: this.abort.signal });
   }

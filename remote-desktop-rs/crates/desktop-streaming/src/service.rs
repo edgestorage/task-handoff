@@ -103,11 +103,37 @@ impl LivePeer {
                 self.native_clipboard = Some(native);
             }
             Ok(_) => self.native_clipboard = Some(native),
-            Err(error) => {
-                eprintln!("REMOTE_DESKTOP_CLIPBOARD_BASELINE_FAILED {error}");
+            Err(_) => {
+                eprintln!(
+                    "REMOTE_DESKTOP_CLIPBOARD_BASELINE_FAILED session={}",
+                    self.id
+                );
                 self.clipboard_enabled = false;
             }
         }
+    }
+
+    fn reply_transport(&self, kind: Channel) -> &'static str {
+        if self.fallback_control.is_some() {
+            "fallback"
+        } else if self.channels.contains_key(&kind) {
+            "webrtc"
+        } else {
+            "none"
+        }
+    }
+
+    async fn clipboard_reply(
+        &mut self,
+        kind: Channel,
+        message: serde_json::Value,
+    ) -> anyhow::Result<()> {
+        let transport = self.reply_transport(kind);
+        let bytes = message["payload"]["text"].as_str().map_or(0, str::len);
+        let reply_type = message["type"].as_str().unwrap_or("unknown").to_owned();
+        let result = self.reply(kind, message).await;
+        eprintln!("REMOTE_DESKTOP_CLIPBOARD_TRACE phase=reply session={} type={reply_type} replySeq={} bytes={bytes} transport={transport} queued={}", self.id, self.reply_seq, transport != "none" && result.is_ok());
+        result
     }
 
     async fn reply(&mut self, kind: Channel, message: serde_json::Value) -> anyhow::Result<()> {
@@ -1631,9 +1657,7 @@ impl Service {
                     && *TRACE.get_or_init(|| std::env::var_os("G1_DESKTOP_INPUT_TRACE").is_some())
                     && TRACE_COUNT.fetch_add(1, Ordering::Relaxed) < 1024
                 {
-                    serde_json::from_slice::<serde_json::Value>(&bytes)
-                        .ok()
-                        .and_then(|v| v.get("seq").and_then(|v| v.as_u64()))
+                    live.decoder.last_sequence(kind)
                 } else {
                     None
                 };
@@ -2383,13 +2407,7 @@ impl Service {
                         .live
                         .get_mut(&id)
                         .ok_or_else(|| anyhow::anyhow!("peer closed"))?;
-                    let transport = if peer.fallback_control.is_some() {
-                        "fallback"
-                    } else if peer.channels.contains_key(&Channel::Control) {
-                        "webrtc"
-                    } else {
-                        "none"
-                    };
+                    let transport = peer.reply_transport(Channel::Control);
                     let result = peer.reply(Channel::Control, response).await;
                     eprintln!("REMOTE_DESKTOP_INPUT_TRACE phase=control.resume.reply session={id} type={reply_type} transport={transport} queued={}", transport != "none" && result.is_ok());
                     result?;
@@ -2585,13 +2603,14 @@ impl Service {
                 Control::Clipboard { enabled } => {
                     // Negotiation gates the whole native clipboard boundary,
                     // including worker creation and OS clipboard initialization.
-                    let enabled = enabled
+                    let requested = enabled;
+                    let enabled = requested
                         && self
                             .live
                             .get(&id)
                             .ok_or_else(|| anyhow::anyhow!("peer closed"))?
                             .peer
-                            .clipboard_supported()
+                            .clipboard_supported(&id)
                             .await;
                     let native = if enabled && self.mode != crate::capture::Mode::Synthetic {
                         let (display, authority) = self.input_environment();
@@ -2601,6 +2620,11 @@ impl Service {
                             authority,
                         )
                         .await
+                        .inspect_err(|_| {
+                            eprintln!(
+                                "REMOTE_DESKTOP_CLIPBOARD_TRACE phase=worker.failed session={id}"
+                            );
+                        })
                         .ok()
                     } else {
                         None
@@ -2618,7 +2642,8 @@ impl Service {
                         live.clipboard.clear();
                         live.clipboard_baseline_ready = false;
                     }
-                    live.reply(Channel::Control, serde_json::json!({"type":"clipboard.enabled","payload":{"enabled":live.clipboard_enabled}})).await?;
+                    eprintln!("REMOTE_DESKTOP_CLIPBOARD_TRACE phase=enable session={id} seq={:?} requested={requested} negotiated={enabled} worker={} baseline={} enabled={} clipboardTransport={}", live.decoder.last_sequence(Channel::Control), live.native_clipboard.is_some(), live.clipboard_baseline_ready, live.clipboard_enabled, live.reply_transport(Channel::Clipboard));
+                    live.clipboard_reply(Channel::Control, serde_json::json!({"type":"clipboard.enabled","payload":{"enabled":live.clipboard_enabled}})).await?;
                 }
             },
             Message::Input(input) => {
@@ -2749,14 +2774,17 @@ impl Service {
                 }
             }
             Message::Clipboard(clipboard) => {
-                if !self.registry.snapshot(&id, &owner)?.is_controller {
-                    return Ok(());
-                }
+                let controller = self.registry.snapshot(&id, &owner)?.is_controller;
                 let live = self
                     .live
                     .get_mut(&id)
                     .ok_or_else(|| anyhow::anyhow!("peer closed"))?;
-                if !live.clipboard_enabled {
+                let (operation, bytes) = match &clipboard {
+                    Clipboard::Write { text } => ("write", text.len()),
+                    Clipboard::Read => ("read", 0),
+                };
+                eprintln!("REMOTE_DESKTOP_CLIPBOARD_TRACE phase=request session={id} seq={:?} operation={operation} bytes={bytes} controller={controller} enabled={} worker={}", live.decoder.last_sequence(Channel::Clipboard), live.clipboard_enabled, live.native_clipboard.is_some());
+                if !controller || !live.clipboard_enabled {
                     return Ok(());
                 }
                 let command = match &clipboard {
@@ -2785,8 +2813,8 @@ impl Service {
                             live.clipboard_baseline_ready = true;
                             serde_json::json!({"type":"clipboard.text","payload":{"text":text}})
                         }
-                        Err(error) => {
-                            eprintln!("REMOTE_DESKTOP_CLIPBOARD_COMMAND_FAILED {error}");
+                        Err(_) => {
+                            eprintln!("REMOTE_DESKTOP_CLIPBOARD_COMMAND_FAILED session={id} operation={operation}");
                             live.clipboard_enabled = false;
                             live.native_clipboard = None;
                             live.clipboard.clear();
@@ -2809,9 +2837,9 @@ impl Service {
                         }
                     }
                 };
-                live.reply(Channel::Clipboard, response).await?;
+                live.clipboard_reply(Channel::Clipboard, response).await?;
                 if worker_failed {
-                    live.reply(
+                    live.clipboard_reply(
                         Channel::Control,
                         serde_json::json!({"type":"clipboard.enabled","payload":{"enabled":false}}),
                     )
@@ -2841,20 +2869,20 @@ impl Service {
             let text = match reply {
                 Ok(crate::clipboard::Reply::Text { text }) => text,
                 Ok(_) => continue,
-                Err(error) => {
-                    eprintln!("REMOTE_DESKTOP_CLIPBOARD_POLL_FAILED {error}");
+                Err(_) => {
+                    eprintln!("REMOTE_DESKTOP_CLIPBOARD_POLL_FAILED session={id} phase=read");
                     live.clipboard_enabled = false;
                     live.native_clipboard = None;
                     live.clipboard.clear();
                     live.clipboard_baseline_ready = false;
                     let _ = live
-                        .reply(
+                        .clipboard_reply(
                             Channel::Clipboard,
                             serde_json::json!({"type":"error","payload":{"code":"REMOTE_DESKTOP_CLIPBOARD_UNAVAILABLE"}}),
                         )
                         .await;
                     let _ = live
-                        .reply(
+                        .clipboard_reply(
                             Channel::Control,
                             serde_json::json!({"type":"clipboard.enabled","payload":{"enabled":false}}),
                         )
@@ -2873,15 +2901,14 @@ impl Service {
             if live.fallback_control.is_none() && !live.channels.contains_key(&Channel::Clipboard) {
                 continue;
             }
-            if let Err(error) = live
-                .reply(
+            if live
+                .clipboard_reply(
                     Channel::Clipboard,
                     serde_json::json!({"type":"clipboard.text","payload":{"text":text}}),
                 )
                 .await
+                .is_ok()
             {
-                eprintln!("REMOTE_DESKTOP_CLIPBOARD_POLL_FAILED {error}");
-            } else {
                 live.clipboard = text;
             }
         }
@@ -4070,8 +4097,13 @@ mod tests {
             .is_ok());
     }
 
-    #[tokio::test]
-    async fn fallback_activates_capture_without_webrtc_connected_and_survives_pair_reconnect() {
+    async fn synthetic_fallback_peer() -> (
+        Service,
+        String,
+        Owner,
+        crate::session::CaptureSelection,
+        mpsc::Receiver<PeerEvent>,
+    ) {
         let (events, _receiver) = mpsc::channel(16);
         let mut service = Service {
             registry: Registry::new(),
@@ -4146,6 +4178,53 @@ mod tests {
             },
         );
 
+        (service, viewer, owner, target, _receiver)
+    }
+
+    #[tokio::test]
+    async fn synthetic_clipboard_correlates_writes_and_reads_without_a_native_worker() {
+        let (mut service, viewer, _, _, _receiver) = synthetic_fallback_peer().await;
+        let (sender, mut replies) = mpsc::channel(4);
+        let peer = service.live.get_mut(&viewer).unwrap();
+        peer.fallback_control = Some(sender);
+        peer.clipboard_enabled = true;
+        peer.seed_clipboard_baseline().await;
+        for (seq, kind, payload, expected) in [
+            (
+                11,
+                "clipboard.write",
+                serde_json::json!({"text":"private-test-value"}),
+                "clipboard.written",
+            ),
+            (
+                12,
+                "clipboard.read",
+                serde_json::json!({}),
+                "clipboard.text",
+            ),
+        ] {
+            let bytes = serde_json::to_vec(&serde_json::json!({"v":CHANNEL_VERSION, "seq":seq, "type":kind, "payload":payload})).unwrap();
+            let peer = service.live.get_mut(&viewer).unwrap();
+            let (message, _) = peer.decoder.decode(Channel::Clipboard, &bytes).unwrap();
+            service
+                .message(viewer.clone(), message, None)
+                .await
+                .unwrap();
+            let reply: serde_json::Value =
+                serde_json::from_str(&replies.try_recv().unwrap()).unwrap();
+            assert_eq!(reply["type"], expected);
+            assert_eq!(reply["seq"], seq - 10);
+            if kind == "clipboard.read" {
+                assert_eq!(reply["payload"]["text"], "private-test-value");
+            }
+        }
+        assert!(service.live[&viewer].native_clipboard.is_none());
+    }
+
+    #[tokio::test]
+    async fn fallback_activates_capture_without_webrtc_connected_and_survives_pair_reconnect() {
+        let (mut service, viewer, owner, target, _receiver) = synthetic_fallback_peer().await;
+        let control = service.live[&viewer].control.clone();
         let (media, mut media_rx) = mpsc::channel(4);
         let (control_ws, mut control_rx) = mpsc::channel(8);
         let (reply, reply_rx) = tokio::sync::oneshot::channel();

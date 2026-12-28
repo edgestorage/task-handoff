@@ -163,7 +163,7 @@ test("application menu labels follow the desktop locale", () => {
 });
 
 test("edit context menu follows the clicked frame and current editor capabilities", () => {
-  const window = { webContents: new EventEmitter(), isDestroyed: () => false };
+  const window = { webContents: Object.assign(new EventEmitter(), { ipc: { handle() {} } }), isDestroyed: () => false };
   const popups = [];
   const Menu = {
     buildFromTemplate: (template) => ({ popup: (options) => popups.push({ template, options }) }),
@@ -195,6 +195,37 @@ test("edit context menu follows the clicked frame and current editor capabilitie
   open({ isEditable: true, editFlags: { ...editFlags, canCut: true, canCopy: true, canDelete: true, canPaste: false } });
   assert.deepEqual(popups[1].template.filter((item) => item.enabled).map((item) => item.role),
     ["undo", "cut", "copy", "delete", "selectAll"]);
+});
+
+test("only the originating main frame can open the terminal selection menu and confirm the insertion", async () => {
+  const frame = {};
+  let open;
+  let popup;
+  const webContents = Object.assign(new EventEmitter(), {
+    mainFrame: frame,
+    ipc: { handle(channel, handler) {
+      assert.equal(channel, "task-handoff:terminal-selection-menu");
+      open = handler;
+    } },
+  });
+  const window = { webContents, isDestroyed: () => false };
+  const Menu = { buildFromTemplate: (items) => ({ popup: (options) => { popup = { items, options }; } }) };
+  installDesktopEditContextMenu({ window, Menu, locale: "zh-CN" });
+  assert.equal(await open({ senderFrame: {} }), false);
+  assert.equal(popup, undefined);
+  const accepted = open({ senderFrame: frame }, { canUndo: true });
+  assert.equal(popup.options.frame, frame);
+  assert.equal(popup.options.window, window);
+  assert.equal(popup.items[0].label, "添加到 Composer");
+  assert.equal(desktopApplicationMenuLabels("en-US").addToComposer, "Add to Composer");
+  assert.deepEqual(popup.items.filter((item) => item.role).map((item) => item.role),
+    ["undo", "redo", "cut", "copy", "paste", "delete", "selectAll"]);
+  popup.options.callback();
+  popup.items[0].click();
+  assert.equal(await accepted, true);
+  const dismissed = open({ senderFrame: frame });
+  popup.options.callback();
+  assert.equal(await dismissed, false);
 });
 
 test("installing the application menu replaces Electron's focus-dependent default menu", () => {

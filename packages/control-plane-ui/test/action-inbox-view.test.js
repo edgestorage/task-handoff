@@ -47,7 +47,7 @@ test("compact and standalone shells reuse one approval panel and place the trigg
   const sidebarToggle = actions.indexOf('story-resource-toggle', storyTrigger);
   assert.ok(fullscreenToggle >= 0 && storyTrigger > fullscreenToggle && sidebarToggle > storyTrigger);
   assert.equal(actions.match(/<ActionInboxTrigger/g)?.length, 1);
-  assert.match(actions, /<NotificationCenter\b[^>]*\/>\s*<ActionInboxTrigger\s+v-if="actionInboxVisible"\s+:items="actionInboxItems"[\s\S]*?@toggle="toggleActionInbox"/);
+  assert.match(actions, /<ActionInboxTrigger\s+v-if="actionInboxVisible"\s+:items="actionInboxItems"[\s\S]*?@toggle="toggleActionInbox"/);
   assert.doesNotMatch(actions, /<Teleport\b/);
 });
 

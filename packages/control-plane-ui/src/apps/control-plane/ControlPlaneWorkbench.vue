@@ -13,6 +13,7 @@
               variant="ghost"
               size="icon"
               class="ai-session-list-toggle"
+              :disabled="!aiSessionListToggleEnabled"
               :aria-label="aiSessionListToggleLabel"
               :aria-expanded="aiSessionListVisible"
               :title="aiSessionListToggleLabel"
@@ -594,6 +595,7 @@
       </template>
       <template #actions>
         <div id="workbench-floating-panel-actions" class="contents" />
+        <NotificationCenter v-if="notificationAccess" v-bind="notificationProps" @open="openNotification" @retry="recoverNotifications" />
         <template v-if="storyResourceSidebar.panelVisible.value">
           <TooltipProvider :delay-duration="120">
             <Tooltip>
@@ -616,7 +618,6 @@
             </Tooltip>
           </TooltipProvider>
         </template>
-        <NotificationCenter v-if="notificationAccess" v-bind="notificationProps" @open="openNotification" @retry="recoverNotifications" />
         <ActionInboxTrigger
           v-if="actionInboxVisible"
           :items="actionInboxItems"
@@ -852,6 +853,7 @@
             :rename-resource="renameStoryResource"
             @select="storyResourceSidebar.activeKey.value = $event"
             @close="closeStoryResource"
+            @close-new-tab="storyResourceSidebar.closeNewTab"
             @collapse="storyResourceSidebar.visible.value = false"
             @open-remote-desktop="(instanceId, sessionId) => routeStoryRemoteDesktop({ instanceId, sessionId })"
             @reorder="storyResourceSidebar.reorder"
@@ -888,6 +890,7 @@
           :rename-resource="renameStoryResource"
           @select="storyResourceSidebar.activeKey.value = $event"
           @close="closeStoryResource"
+          @close-new-tab="storyResourceSidebar.closeNewTab"
           @collapse="storyResourceSidebar.collapse"
           @open-remote-desktop="(instanceId, sessionId) => routeStoryRemoteDesktop({ instanceId, sessionId })"
           @reorder="storyResourceSidebar.reorder"
@@ -950,6 +953,7 @@
         :choose-project-folder="desktopBridge?.chooseProjectFolder"
         :desktop-updates="desktopUpdates"
         :notification-preferences="notificationPreferences"
+        :notification-policy-versions="notificationCenter.policyVersions.value"
         :update-center-supported="updateCenter.supported.value === true"
         :update-center-disabled="updateCenter.disabled.value"
         :node-update-signal="nodeUpdateSignal"
@@ -991,9 +995,8 @@
         :controller="aiSessionList"
       >
         <InstanceDetail
-          :class="{ 'preview-expanded': sessionPreviewExpanded }"
+          preview-expanded
           v-model:app-launch-menu-open="appLaunchMenuOpen"
-          v-model:preview-expanded="sessionPreviewExpanded"
           v-model:session-menu-open="sessionMenuOpen"
           :active-action-label="activeActionLabel"
           :active-instance-action="activeInstanceAction"
@@ -1334,7 +1337,7 @@ import NotificationCenter from "./notifications/NotificationCenter.vue";
 import { notificationSessionViewKey, useNotificationCenter, type CenterItem } from "./notifications/useNotificationCenter";
 import { useNotificationPreference } from "./notifications/useNotificationPreference";
 import { useDesktopNotifications, type DesktopNotificationBridge } from "./notifications/useDesktopNotifications";
-import { nodeAgentCapabilitiesFromPublicNode, supportsNodeNotifications, supportsSessionCompletionNotifications } from "@task-handoff/protocol/node-agent-capabilities";
+import { nodeAgentCapabilitiesFromPublicNode, supportsAutomaticCompletionNotifications, supportsNodeNotifications } from "@task-handoff/protocol/node-agent-capabilities";
 import { aiSessionApprovalItems, type AiSessionApprovalDecision } from "./action-inbox/aiSessionApprovals";
 import { mergeActionInboxItems } from "./action-inbox/items";
 import { applyStoryDecisionUpdate, isStoryDecisionResumePending, storyDecisionItemsOutsideSessionDisplay, type StoryDecisionList } from "./action-inbox/storyDecisionItems";
@@ -1390,6 +1393,7 @@ import ConfigSyncDialog from "./instance-list/ConfigSyncDialog.vue";
 import InstanceDeleteDialog from "./instance-list/InstanceDeleteDialog.vue";
 import SaveEnvironmentTemplateDialog from "./instance-list/SaveEnvironmentTemplateDialog.vue";
 import InstanceSettingsDialog from "./instance-settings/InstanceSettingsDialog.vue";
+import type { InstanceSettingsTab } from "./instance-settings/instanceSettingsState";
 import { useInstanceAppManagement } from "./instance-settings/useInstanceAppManagement";
 import NewInstanceModal from "./NewInstanceModal.vue";
 import AccountSecurityDialog from "./settings/AccountSecurityDialog.vue";
@@ -1436,6 +1440,7 @@ import WorkbenchPreferenceMenuItems from "./shared/WorkbenchPreferenceMenuItems.
 import { closeAiSessionBatch } from "./closeAiSessionBatch";
 import type { InstanceActionMenuState, InstanceContextMenuCommandEvent } from "./shared/instanceContextMenu";
 import { provideComposerHoverMentionController, terminalTabMentionCandidate } from "../../components/ai-session/hoverMention";
+import { createTerminalSelection, terminalSelectionKey } from "../../components/ai-session/terminalSelection";
 import { aiSessionMentionInstancesKey } from "../../components/ai-session/useAiSessionMentions";
 
 type ProjectFolderSelection = string | { path: string; ownerNodeId?: string };
@@ -1532,7 +1537,6 @@ watch([compactShellMode, workbenchView], async ([compact]) => {
 type BoardSize = "small" | "medium" | "large";
 const BOARD_SIZE_STORAGE_KEY = "task-handoff.control-plane.board-size";
 const BOARD_INTERACTIVE_STORAGE_KEY = "task-handoff.control-plane.board-interactive";
-const MAIN_SESSION_PREVIEW_EXPANDED_STORAGE_KEY = "task-handoff.control-plane.session-preview-expanded";
 const ALL_BOARD_FILTER_VALUE = "__all__";
 const STORY_RESOURCE_LAYOUT_ANIMATION_MS = 200;
 const BOARD_SIZE_VALUES = new Set<BoardSize>(["small", "medium", "large"]);
@@ -1544,11 +1548,6 @@ function storedBoardSize(): BoardSize {
 
 function storedBoardInteractive() {
   return window.localStorage?.getItem(BOARD_INTERACTIVE_STORAGE_KEY) === "true";
-}
-
-function storedSessionPreviewExpanded() {
-  const stored = window.localStorage?.getItem(MAIN_SESSION_PREVIEW_EXPANDED_STORAGE_KEY);
-  return stored === null || stored === undefined ? true : stored === "true";
 }
 
 const queryClient = useQueryClient();
@@ -1783,13 +1782,6 @@ const boardStatusFilter = ref(ALL_BOARD_FILTER_VALUE);
 const boardBulkAppFilter = ref(ALL_BOARD_FILTER_VALUE);
 const boardSize = ref<BoardSize>(storedBoardSize());
 const boardInteractive = ref(storedBoardInteractive());
-const mainSessionPreviewExpanded = ref(storedSessionPreviewExpanded());
-const sessionPreviewExpanded = computed({
-  get: () => standaloneMode.value || mainSessionPreviewExpanded.value,
-  set: (expanded: boolean) => {
-    if (!standaloneMode.value) mainSessionPreviewExpanded.value = expanded;
-  },
-});
 const newInstanceOpen = ref(false);
 const saveTemplateInstance = ref<InstanceBoardItem>();
 const savingEnvironmentTemplate = ref(false);
@@ -1803,7 +1795,7 @@ const configSyncDialogOpen = computed({
   },
 });
 const instanceSettingsId = ref("");
-const instanceSettingsSection = ref<"general" | "ai" | "browser" | "codex" | "models" | "subscriptions" | "git-credentials" | "remote-desktop" | "apps" | "th-mini-apps">("general");
+const instanceSettingsSection = ref<InstanceSettingsTab>("general");
 const instanceSettingsOpen = computed({
   get: () => Boolean(instanceSettingsId.value),
   set: (open: boolean) => {
@@ -2815,7 +2807,6 @@ const notificationNodes = computed(() => (nodes.data.value ?? []).filter((node) 
 const notificationAccess = computed(() => {
   const access = currentAccess.data.value;
   if (!authSession.data.value?.authenticated || !access?.permissionIds.includes("ai-sessions:read")) return "";
-  if (access.permissionIds.includes("nodes:read") && !notificationNodes.value.length) return "";
   return currentAccessEpoch(access);
 });
 const notificationUserId = computed(() => currentAccess.data.value?.userId);
@@ -2839,15 +2830,11 @@ const notificationCenter = useNotificationCenter(sharedControlPlaneClient.aiSess
 provide(notificationSessionViewKey, notificationCenter.viewSession);
 const notificationPreferences = computed(() => {
   if (!notificationAccess.value) return;
-  const managedNodes = currentAccess.data.value?.permissionIds.includes("secrets:manage") ? notificationNodes.value : [];
   return {
     bannersEnabled,
     desktop: desktopNotifications,
-    nodes: managedNodes.map((node) => ({
-      id: node.id, name: node.name,
-      supportsCompletion: supportsSessionCompletionNotifications(nodeAgentCapabilitiesFromPublicNode(node.capabilities)),
-    })),
-    policyVersions: notificationCenter.policyVersions.value,
+    personal: notificationCenter.preferences,
+    legacyNodes: notificationNodes.value.some(node => !supportsAutomaticCompletionNotifications(nodeAgentCapabilitiesFromPublicNode(node.capabilities))),
   };
 });
 const notificationProps = computed(() => ({
@@ -3009,7 +2996,6 @@ const {
 });
 const compactSessionToolbarVisible = computed(() => compactShellMode.value
   && instanceViewMode.value
-  && sessionPreviewExpanded.value
   && !hasSessionSplit.value
   && !settingsMode.value
   && !workbenchLoadingOverlayVisible.value
@@ -3091,12 +3077,13 @@ function beginHomeDockCreation() {
   };
 }
 const [DefineAiSessionListToggle, AiSessionListToggle] = createReusableTemplate();
-const aiSessionListVisible = computed(() => homeAppKey.value ? homeDock.drawerOpen.value : aiSessionList.visible.value);
-const aiSessionListToggleLabel = computed(() => t(aiSessionListVisible.value ? "sessions.panel.collapseList" : "sessions.panel.expandList"));
 const aiSessionListToggleVisible = computed(() => instanceViewMode.value
   && !settingsMode.value
-  && (activeSession.value?.kind === "ai" || Boolean(homeAppKey.value))
   && Boolean(activeInstanceWithAiSessions.value));
+const aiSessionListToggleEnabled = computed(() => activeSession.value?.kind === "ai" || Boolean(homeAppKey.value));
+const aiSessionListVisible = computed(() => aiSessionListToggleEnabled.value
+  && (homeAppKey.value ? homeDock.drawerOpen.value : aiSessionList.visible.value));
+const aiSessionListToggleLabel = computed(() => t(aiSessionListVisible.value ? "sessions.panel.collapseList" : "sessions.panel.expandList"));
 function toggleAiSessionList() {
   if (homeAppKey.value) homeDock.drawerOpen.value = !homeDock.drawerOpen.value;
   else aiSessionList.toggle();
@@ -3456,10 +3443,6 @@ watch(boardBulkAppFilter, (appId) => {
   applyBoardAppSelection(appId);
 });
 
-watch(mainSessionPreviewExpanded, (expanded) => {
-  window.localStorage?.setItem(MAIN_SESSION_PREVIEW_EXPANDED_STORAGE_KEY, String(expanded));
-});
-
 watch(boardInteractive, (interactive) => {
   window.localStorage?.setItem(BOARD_INTERACTIVE_STORAGE_KEY, String(interactive));
 });
@@ -3594,7 +3577,23 @@ provide(workbenchOpenFiles, workbenchFileReaders);
 provide(repositoryComposerKey, createRepositoryComposer(
   ({ instanceId, sessionId }) => boardInstancesWithAiSessions.value.find((instance) => instance.id === instanceId)?.aiSessions.sessions.find((session) => session.id === sessionId),
   selectAiSessionTarget,
+  storyResourceFloatingDockSession,
 ));
+provide(terminalSelectionKey, createTerminalSelection(() => {
+  if (storyMode.value) {
+    if (!storyResourceTargetAiSessionId.value) return;
+    return {
+      instanceId: storyResourceTargetInstanceId.value,
+      sessionId: storyResourceTargetAiSessionId.value,
+      floating: Boolean(storyResourceFloatingDockSession.value),
+    };
+  }
+  const instance = activeInstanceWithAiSessions.value;
+  if (!instance || !instanceViewMode.value) return;
+  if (homeAppKey.value) return { instanceId: instance.id, sessionId: homeDock.sessionId.value, floating: true };
+  const session = selectedAiSession(instance, instance.aiSessions.sessions);
+  if (session) return { instanceId: instance.id, sessionId: session.id, floating: false };
+}));
 let workbenchSearchPreviousFocus: HTMLElement | undefined;
 let workbenchSearchResultActivated = false;
 
@@ -4161,7 +4160,7 @@ async function runInstanceAppUpdateCheck(instanceId: string, appId: string) {
   await checkInstanceAppUpdate(instanceId, appId);
 }
 
-function openInstanceSettings(instanceId: string, section: "general" | "ai" | "browser" | "codex" | "models" | "subscriptions" | "git-credentials" | "remote-desktop" | "apps" | "th-mini-apps" = "general") {
+function openInstanceSettings(instanceId: string, section: InstanceSettingsTab = "general") {
   if (!boardInstancesWithAppSessions.value.some((instance) => instance.id === instanceId)) return;
   instanceSettingsSection.value = section;
   instanceSettingsId.value = instanceId;
@@ -4554,7 +4553,7 @@ async function launchStoryResourceApp(instance: InstanceBoardItem, appId: string
       ...(options ? { options } : {}),
     });
     if (storyResourceTargetAiSessionId.value === aiSessionId && storyResourceTargetInstanceId.value === instance.id) {
-      storyResourceSidebar.focusApp(instance.id, session.id);
+      storyResourceSidebar.focusApp(instance.id, session.id, true);
     }
   } catch (error) {
     showToast(errorText(error), storyResourceErrorToast);

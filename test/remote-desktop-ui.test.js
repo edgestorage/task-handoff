@@ -21,8 +21,9 @@ test('remote desktop opens from the app tab launcher instead of an instance-deta
   assert.match(activeSessions, /id: REMOTE_DESKTOP_APP_ID/);
   assert.match(activeSessions, /function openRemoteDesktopTab/);
   assert.match(activeSessions, /const key = `\$\{REMOTE_DESKTOP_APP_ID\}:\$\{instanceId\}[^`]*`/);
-  assert.match(activeSessions, /if \(!tabs\.some\(\(tab\) => tab\.key === key\)\)/);
-  assert.match(activeSessions, /kind: "remote-desktop"/);
+  const openDesktop = activeSessions.slice(activeSessions.indexOf('function openRemoteDesktopTab'), activeSessions.indexOf('function handleMarkdownBrowserRequest'));
+  assert.match(openDesktop, /const created = !tabs\.some\(\(tab\) => tab\.key === key\);\s*if \(created\) \{\s*tabs\.push\(\{\s*key,\s*kind: "remote-desktop"/);
+  assert.match(openDesktop, /activateOpenedTab\(instanceId, key, created\)/);
   assert.match(activeSessions, /remoteDesktopSessionTabs\[instance\.id\] = .*filter\(\(tab\) => tab\.key !== session\.key\)/);
   assert.match(pane, /session\?\.kind === 'remote-desktop'/);
   assert.match(pane, /data-remote-desktop-surface/);

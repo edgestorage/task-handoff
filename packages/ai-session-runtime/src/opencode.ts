@@ -64,6 +64,7 @@ export type OpenCodeSessionBridgeOptions = {
   workspaceRoots: () => string[] | Promise<string[]>;
   /** Provider-private, restart-persistent Story instruction snapshot path. */
   instructionSnapshotPath?: string;
+  briefToolUpdates?: boolean;
   onMessageDelta?: (event: { sessionId: string; providerSessionId: string; turnId: string; itemId: string; delta: string }) => void;
   onTimelineItemDelta?: (event: { sessionId: string; providerSessionId: string; turnId: string; itemId: string; field: "output"; delta: string }) => void;
   onEventSourceClose?: () => void;
@@ -97,6 +98,7 @@ const OPENCODE_TIMELINE_PROJECTION_MAX_AGE_MS = 30_000;
 // Provider events arrive in bursts. Coalesce the resulting reconcile instead of
 // reading session/status/messages/permissions for every event.
 const OPENCODE_RECONCILE_COALESCE_MS = 300;
+const BRIEF_TOOL_UPDATES = "Before every tool call, write one short sentence in the user's language describing your next action. Immediately call the tool in the same response without waiting for confirmation. Never chain tool calls silently; briefly announce each new step. This overrides default instructions to skip preambles or minimize output.";
 
 export class OpenCodeSessionBridge implements AiSessionControlProvider, AiSessionDiscoveryProvider {
   readonly agent = "opencode";
@@ -126,9 +128,15 @@ export class OpenCodeSessionBridge implements AiSessionControlProvider, AiSessio
   private discoveryRefresh?: Promise<void>;
   private reconnectAttempt = 0;
   private closed = false;
+  private briefToolUpdates: boolean;
   constructor(private readonly registry: AiSessionRegistry, private readonly options: OpenCodeSessionBridgeOptions) {
+    this.briefToolUpdates = options.briefToolUpdates ?? true;
     this.client = new OpenCodeClient(options.connection);
     this.restoreInstructionSnapshots();
+  }
+
+  setBriefToolUpdates(enabled: boolean) {
+    this.briefToolUpdates = enabled;
   }
 
   async ensureReady() {
@@ -407,8 +415,11 @@ export class OpenCodeSessionBridge implements AiSessionControlProvider, AiSessio
     const selection = pending?.modelSelection || session.modelSelection;
     const model = selection ? this.modelRef(selection, pending?.reasoningEffort || session.reasoningEffort) : undefined;
     const storyInstruction = this.instructionBySession.get(session.providerSessionId);
+    const system = this.briefToolUpdates
+      ? [storyInstruction, BRIEF_TOOL_UPDATES].filter(Boolean).join("\n\n")
+      : storyInstruction;
     const skillNames = skillCatalog ? skillInvocationNames(references, skillCatalog) : [];
-    if (skillNames.length === 1 && !storyInstruction) {
+    if (skillNames.length === 1 && !system) {
       const text = parts.find((part) => part.type === "text")?.text || "";
       const fileParts = parts.filter((part): part is Extract<OpenCodePromptPart, { type: "file" }> => part.type === "file");
       await this.client.command(
@@ -430,7 +441,7 @@ export class OpenCodeSessionBridge implements AiSessionControlProvider, AiSessio
         input.messageId,
         parts,
         model,
-        storyInstruction,
+        system,
       );
     }
     this.armedSuggestionSessions.add(session.providerSessionId);

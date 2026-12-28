@@ -164,6 +164,13 @@ function createRequestId() {
   return `req_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
 }
 
+function reverseTunnelOfflineError(nodeId: string, reason: "disconnected" | "is not connected" = "is not connected") {
+  return Object.assign(new Error(`Reverse tunnel for node ${nodeId} ${reason}.`), {
+    statusCode: 503,
+    code: "NODE_AGENT_REVERSE_TUNNEL_OFFLINE",
+  });
+}
+
 const usedTunnelNonces = new Map<string, number>();
 
 function verifyTunnelHmac(node: Node, request: { headers: Record<string, unknown>; url?: string }) {
@@ -366,7 +373,7 @@ export class ControlPlaneNodeAgentTunnelTransport implements NodeAgentTransport 
       this.connectionRuntime?.disconnected(nodeId, current.runtimeGeneration, { error: current.failureReason || "Reverse tunnel disconnected." });
     }
     this.invalidateInstanceScope({ nodeId });
-    this.finalizeConnection(current, new Error(`Reverse tunnel for node ${nodeId} disconnected.`), "Reverse tunnel disconnected.", true);
+    this.finalizeConnection(current, reverseTunnelOfflineError(nodeId, "disconnected"), "Reverse tunnel disconnected.", true);
   }
 
   disconnect(nodeId: string, reason = "Node connection disabled locally.") {
@@ -476,11 +483,7 @@ export class ControlPlaneNodeAgentTunnelTransport implements NodeAgentTransport 
 
   async request(node: { id: string }, route: string, init: RequestInit = {}) {
     const current = this.sockets.get(node.id);
-    if (!current) {
-      const error = new Error(`Reverse tunnel for node ${node.id} is not connected.`);
-      Object.assign(error, { statusCode: 503, code: "NODE_AGENT_REVERSE_TUNNEL_OFFLINE" });
-      throw error;
-    }
+    if (!current) throw reverseTunnelOfflineError(node.id);
     const requestId = createRequestId();
     const body = encodeNodeTunnelRequestBody(init.body);
     const payload = {
@@ -553,9 +556,7 @@ export class ControlPlaneNodeAgentTunnelTransport implements NodeAgentTransport 
 
   async requestStream(node: { id: string }, route: string, init: RequestInit = {}) {
     const current = this.sockets.get(node.id);
-    if (!current) {
-      throw Object.assign(new Error(`Reverse tunnel for node ${node.id} is not connected.`), { statusCode: 503, code: "NODE_AGENT_REVERSE_TUNNEL_OFFLINE" });
-    }
+    if (!current) throw reverseTunnelOfflineError(node.id);
     const streamId = createRequestId();
     const body = encodeNodeTunnelRequestBody(init.body);
     return new Promise<Response>((resolve, reject) => {

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, provide, ref, watch } from "vue";
+import { computed, inject, nextTick, onBeforeUnmount, onMounted, provide, ref, watch } from "vue";
 import { createReusableTemplate } from "@vueuse/core";
 import { useI18n } from "vue-i18n";
 import { Boxes } from "@lucide/vue";
@@ -48,6 +48,7 @@ import { composerInputOverflowsSingleRow, fitComposerInputHeight } from "./compo
 import { composerHoverMentionSupported, hoverMentionListEntries, useComposerHoverMentionController } from "./hoverMention";
 import { composerMentionNavigationKey, type AiSessionMentionReferenceAction, type ComposerMentionNavigation } from "./resourceMentionNavigation";
 import { registerComposerTypeToFocus } from "./composerTypeToFocus";
+import { appendTerminalSelection, restoreComposerDockKey, terminalSelectionKey } from "./terminalSelection";
 
 export type AiSessionComposerAttachment = {
   id: string;
@@ -661,6 +662,24 @@ function focus() {
 
 defineExpose({ focus });
 
+const restoreDock = inject(restoreComposerDockKey, undefined);
+const unregisterTerminalSelection = inject(terminalSelectionKey, undefined)?.register({
+  floating: () => Boolean(props.floating),
+  context: () => !props.busy && !editing.value && inputEl.value?.element()?.isConnected ? props.mentionContext : undefined,
+  append(candidate, selection) {
+    const input = inputEl.value;
+    const draft = input?.read();
+    if (!input || !draft) return;
+    const next = appendTerminalSelection(draft, props.automaticMentionId, mentionTrigger.value, candidate, selection);
+    if (!next) return;
+    restoreDock?.();
+    input.replaceRange(0, draft.value.length, next.value, next.bindings);
+    hoverMentions?.clear();
+    focus();
+  },
+});
+onBeforeUnmount(() => unregisterTerminalSelection?.());
+
 let stopComposerTypeToFocus: (() => void) | undefined;
 
 onMounted(() => {
@@ -1035,7 +1054,7 @@ function handleInputKeydown(event: KeyboardEvent) {
     if (selectActive) {
       if (command && !(props.sessionBusy && command.kind === "provider" && command.requiresIdle)) {
         event.preventDefault();
-        executeComposerCommand(command);
+        selectComposerCommand(command);
       } else if (event.key === "Enter") {
         event.preventDefault();
       }
@@ -1194,13 +1213,23 @@ function openCommandMenu() {
   activeCommandIndex.value = 0;
 }
 
-function executeComposerCommand(command: AiSessionComposerCommandCandidate, event?: Event) {
+function selectComposerCommand(command: AiSessionComposerCommandCandidate, event?: Event) {
   event?.preventDefault();
   if (props.busy) return;
   if (props.sessionBusy && command.kind === "provider" && command.requiresIdle) return;
   commandOpen.value = false;
   commandQuery.value = "";
   activeCommandIndex.value = 0;
+  if (command.selection === "complete") {
+    const trigger = commandTrigger.value;
+    const text = userText.value;
+    const token = commandTokenAt(text, trigger.length, trigger);
+    if (!token) return;
+    const offset = props.modelValue.length - text.length;
+    const end = token.end + Number(text[token.end] === " ");
+    inputEl.value?.replaceRange(offset + token.start, offset + end, `${trigger}${command.name} `);
+    return;
+  }
   inputEl.value?.replaceRange(0, props.modelValue.length, "");
   if (command.kind === "local") emit("localCommand", { action: command.name });
   else emit("command", { command: command.name });
@@ -1501,7 +1530,7 @@ watch(() => props.busy, (busy) => {
                 :aria-selected="activeCommandIndex === index"
                 @mouseenter="activeCommandIndex = index"
                 @mousedown.prevent
-                @click="executeComposerCommand(command, $event)"
+                @click="selectComposerCommand(command, $event)"
               >
                 <span class="ai-session-mention-popover__icon"><component :is="commandIcon(command)" :size="12" /></span>
                 <span class="ai-session-mention-popover__copy">

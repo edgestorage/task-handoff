@@ -136,6 +136,10 @@ class CachedTerminalPreview {
     if (this.terminal) applyTerminalTheme(this.terminal);
   }
 
+  selection(host: HTMLElement) {
+    return this.host === host ? this.terminal?.getSelection() : undefined;
+  }
+
   private async ensureTerminal(host: HTMLElement) {
     if (this.terminal || this.initialization) return this.initialization;
     this.initialization = (async () => {
@@ -423,5 +427,7 @@ export function useTerminalPreview(
   return {
     detachTerminalPreview,
     mountTerminalPreview,
+    selection: () => active.value && host.value && attachedEntry?.scope === cacheScope.value && attachedEntry.key === cacheKey.value
+      ? attachedEntry.selection(host.value) : undefined,
   };
 }

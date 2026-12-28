@@ -54,7 +54,7 @@ final class RemoteDesktopDecoderEngine {
     parameterSets = nil
     lastTimestampUs = 0
     lastReportedDimensions = nil
-    flushLayer()
+    flushLayer(keepImage: true)
   }
 
   func reset() {
@@ -148,14 +148,15 @@ final class RemoteDesktopDecoderEngine {
     return (sample, layer, generation)
   }
 
-  private func flushLayer() {
+  private func flushLayer(keepImage: Bool = false) {
     guard let layer else { return }
     let revision = generation
     DispatchQueue.main.async { [weak self] in
       guard let self else { return }
       self.lock.lock(); defer { self.lock.unlock() }
       guard self.generation == revision, self.layer === layer else { return }
-      layer.flushAndRemoveImage()
+      if keepImage { layer.flush() }
+      else { layer.flushAndRemoveImage() }
     }
   }
 

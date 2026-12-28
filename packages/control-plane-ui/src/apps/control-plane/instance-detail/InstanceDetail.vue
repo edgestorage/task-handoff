@@ -1,7 +1,7 @@
 <template>
-  <section class="instance-detail" :aria-label="t('instances.detail.label')">
+  <section class="instance-detail" :class="{ 'preview-expanded': previewExpanded }" :aria-label="t('instances.detail.label')">
     <div v-if="error" class="detail-empty error">{{ error }}</div>
-    <div v-else-if="instance" class="instance-detail-layout" :class="{ 'preview-expanded': previewExpanded }">
+    <div v-else-if="instance" class="instance-detail-layout">
       <header v-if="!previewExpanded" ref="detailHeadEl" class="detail-head">
         <div class="detail-identity">
           <div
@@ -272,7 +272,6 @@
         @stop-session="(target, session) => $emit('stopSession', target, session)"
         @update:app-launch-menu-open="$emit('update:appLaunchMenuOpen', $event)"
         @update:instance-sidebar-visible="$emit('update:instanceSidebarVisible', $event)"
-        @update:preview-expanded="$emit('update:previewExpanded', $event)"
         @update:session-menu-open="$emit('update:sessionMenuOpen', $event)"
       >
         <template #before-ai-tab>
@@ -408,7 +407,6 @@ const emit = defineEmits<{
   stopSession: [instance: InstanceBoardItem, session: SessionTab];
   "update:appLaunchMenuOpen": [open: boolean];
   "update:instanceSidebarVisible": [visible: boolean];
-  "update:previewExpanded": [expanded: boolean];
   "update:sessionMenuOpen": [open: boolean];
 }>();
 

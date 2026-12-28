@@ -35,6 +35,7 @@ export const InstancePrivateConfigSchema = z.object({
   environment: PrivateEnvironmentSchema,
   modelCatalog: InstancePrivateModelCatalogSchema.optional(),
   codexSettings: CodexInstanceSettingsSchema.optional(),
+  openCodeBriefToolUpdates: z.boolean().default(true),
   codexBuiltinProviderEnabled: z.boolean().default(false),
   aiSessionNextInputSuggestionEnabled: z.boolean().optional(),
   aiSessionNextInputSuggestionReasoningEffort: AiSessionNextInputSuggestionReasoningEffortSchema.default(AI_SESSION_NEXT_INPUT_SUGGESTION_DEFAULT_REASONING_EFFORT),
@@ -71,6 +72,7 @@ function samePrivateConfigPayload(left: InstancePrivateConfig, right: InstancePr
     environment: value.environment,
     modelCatalog: value.modelCatalog,
     codexSettings: value.codexSettings,
+    openCodeBriefToolUpdates: value.openCodeBriefToolUpdates,
     codexBuiltinProviderEnabled: value.codexBuiltinProviderEnabled,
     aiSessionNextInputSuggestionEnabled: value.aiSessionNextInputSuggestionEnabled,
     aiSessionNextInputSuggestionReasoningEffort: value.aiSessionNextInputSuggestionReasoningEffort,
@@ -124,6 +126,7 @@ export class InstancePrivateConfigStore {
       environment: source.environment,
       modelCatalog: source.modelCatalog === undefined ? undefined : sanitizeInstancePrivateModelCatalog(source.modelCatalog),
       codexSettings: source.codexSettings === undefined ? undefined : parseCodexInstanceSettings(source.codexSettings),
+      openCodeBriefToolUpdates: source.openCodeBriefToolUpdates,
       codexBuiltinProviderEnabled: source.codexBuiltinProviderEnabled === true,
       aiSessionNextInputSuggestionEnabled: source.aiSessionNextInputSuggestionEnabled === true,
       aiSessionNextInputSuggestionReasoningEffort: AiSessionNextInputSuggestionReasoningEffortSchema.safeParse(source.aiSessionNextInputSuggestionReasoningEffort).data ?? AI_SESSION_NEXT_INPUT_SUGGESTION_DEFAULT_REASONING_EFFORT,
@@ -189,6 +192,7 @@ export class InstancePrivateConfigStore {
     aiSessionNextInputSuggestionModelSelection?: AiSessionEntityModelSelection,
     fileAccessScope: InstanceFileAccessScope = { mode: "unrestricted" },
     codexBuiltinProviderEnabled = false,
+    openCodeBriefToolUpdates = true,
   ) {
     if (!instanceCredential) {
       throw Object.assign(new Error(`Instance ${instanceId} does not have a long-lived credential.`), {
@@ -204,6 +208,7 @@ export class InstancePrivateConfigStore {
       ...(modelCatalog ? { modelCatalog } : {}),
       ...(codexSettings ? { codexSettings } : {}),
       codexBuiltinProviderEnabled,
+      openCodeBriefToolUpdates,
       aiSessionNextInputSuggestionEnabled,
       aiSessionNextInputSuggestionReasoningEffort,
       ...(aiSessionNextInputSuggestionModelSelection ? { aiSessionNextInputSuggestionModelSelection } : {}),

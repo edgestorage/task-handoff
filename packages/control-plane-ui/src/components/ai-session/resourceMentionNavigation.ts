@@ -15,11 +15,14 @@ export type ComposerMentionNavigation = {
 
 export const composerMentionNavigationKey: InjectionKey<ComputedRef<ComposerMentionNavigation | undefined>> = Symbol("composer-mention-navigation");
 
-export function instanceMentionDescription(candidate: InstanceMentionCandidate, translate: Translate) {
-  const status = candidate.status === "running"
+export function instanceMentionStatus(candidate: Pick<InstanceMentionCandidate, "status" | "connectionStatus">, translate: Translate) {
+  return candidate.status === "running"
     ? translateStatus(connectionStatusKeys, candidate.connectionStatus, translate)
     : translateStatus(instanceStatusKeys, candidate.status, translate);
-  return `${status} · ${candidate.description}`;
+}
+
+export function instanceMentionDescription(candidate: InstanceMentionCandidate, translate: Translate) {
+  return `${instanceMentionStatus(candidate, translate)} · ${candidate.description}`;
 }
 
 type TerminalMentionInstance = {

@@ -48,7 +48,7 @@ async function setup(context: import("node:test").TestContext) {
 
 test("untouched nodes accept authenticated notifications by default and reject scoped writes", async (context) => {
   const { send, patch, app, events } = await setup(context);
-  assert.deepEqual((await app.inject(settings)).json().data, { enabled: true, sessionCompletion: false, revision: 1 });
+  assert.deepEqual((await app.inject(settings)).json().data, { enabled: true, sessionCompletion: true, revision: 1 });
   assert.equal((await patch(0, true, session)).statusCode, 400);
   assert.equal((await patch(0, false)).statusCode, 409);
   assert.equal((await patch(1, false, session)).statusCode, 400);
@@ -90,13 +90,13 @@ test("0037 restricted grants never migrate to node-wide consent or lose history"
   assert.equal((await patch(1, false)).statusCode, 200);
   const defaults = nodeAgentMigrations.find((migration) => migration.id === "0039_enable_unconfigured_notifications")!.sql;
   database.client.exec(defaults);
-  assert.deepEqual(store.policy(), { enabled: false, sessionCompletion: false, revision: 2 });
+  assert.deepEqual(store.policy(), { enabled: false, sessionCompletion: true, revision: 2 });
   assert.equal((await patch(2, true)).statusCode, 200);
   database.client.prepare("INSERT INTO na_notification_sessions VALUES (?, ?, ?)").run("inst", "session", startedAt);
   assert.equal((await send()).statusCode, 200);
   database.client.exec(nodeAgentMigrations.find((migration) => migration.id === "0038_node_only_notification_policy")!.sql);
   database.client.exec(defaults);
-  assert.deepEqual(store.policy(), { enabled: false, sessionCompletion: false, revision: 4 });
+  assert.deepEqual(store.policy(), { enabled: false, sessionCompletion: true, revision: 4 });
   assert.equal(database.client.prepare("SELECT * FROM na_notification_sessions").get(), undefined);
   assert.equal(store.page({ instanceId: "inst" }).items.length, 1);
   assert.equal((await send()).statusCode, 403);
@@ -127,8 +127,8 @@ test("authoritative live completion writes one notification per root turn, indep
   publish(1, "running", "first", { snapshot: true });
   publish(2, "idle", "first");
   assert.equal(forwarder.aiSessionSummary("inst", "session")?.status, "idle");
-  assert.equal(store.page(session).revision, 0);
-  const update = await app.inject({ method: "PATCH", url: settings, payload: { enabled: false, sessionCompletion: true, expectedRevision: 1 } });
+  assert.equal(store.page(session).revision, 1);
+  const update = await patch(1, false);
   assert.deepEqual(update.json().data, { enabled: false, sessionCompletion: true, revision: 2 });
   assert.equal((await send()).statusCode, 403);
   publish(3, "running", "second");
@@ -147,31 +147,31 @@ test("authoritative live completion writes one notification per root turn, indep
   publish(16, "idle", "sixth");
   assert.equal(forwarder.aiSessionSummary("inst", "session")?.status, "running");
   const page = (await app.inject("/api/node-agent/instances/inst/notifications?after=0")).json().data;
-  assert.equal(page.revision, 1);
+  assert.equal(page.revision, 2);
   assert.equal(page.items[0].sessionCompletion, true);
   assert.equal(page.items[0].title, "Build check");
   assert.equal(page.items[0].message, "Private response");
   assert.equal(page.items[0].sessionId, "session");
   assert.doesNotMatch(JSON.stringify(page), /invocationId/);
   assert.doesNotMatch(JSON.stringify(events), /Private response|Build check/);
-  assert.deepEqual(events.at(-1), [NotificationChangedEvent, { notificationId: page.items[0].id, revision: 1 }, "inst"]);
+  assert.deepEqual(events.at(-1), [NotificationChangedEvent, { notificationId: page.items[1].id, revision: 2 }, "inst"]);
   assert.deepEqual((await patch(2, true)).json().data, { enabled: true, sessionCompletion: true, revision: 3 });
   publish(15, "idle", "sixth");
-  assert.equal(store.page(session).revision, 2);
+  assert.equal(store.page(session).revision, 3);
   const center = (await app.inject("/api/node-agent/instances/inst/notifications?view=center")).json().data;
-  assert.deepEqual(center.supersededRevisions, [1]);
-  assert.deepEqual(center.items.map((item: { revision: number }) => item.revision), [2]);
+  assert.deepEqual(center.supersededRevisions, [1, 2]);
+  assert.deepEqual(center.items.map((item: { revision: number }) => item.revision), [3]);
   for (const [revision, kind] of [[16, "subagent"], [18, "side-chat"]] as const) {
     const lineage = { kind, parentProviderSessionId: "parent" };
     publish(revision, "running", kind, { lineage });
     publish(revision + 1, "idle", kind, { lineage });
   }
   assert.equal(forwarder.aiSessionSummary("inst", "session")?.lineage?.kind, "side-chat");
-  assert.equal(store.page(session).revision, 2);
-  await app.inject({ method: "PATCH", url: settings, payload: { enabled: true, sessionCompletion: false, expectedRevision: 3 } });
+  assert.equal(store.page(session).revision, 3);
+  assert.equal((await app.inject({ method: "PATCH", url: settings, payload: { enabled: true, sessionCompletion: false, expectedRevision: 3 } })).statusCode, 409);
   publish(20, "running", "seventh");
   publish(21, "idle", "seventh");
-  assert.equal(store.page(session).revision, 2);
+  assert.equal(store.page(session).revision, 4);
   assert.equal((await send()).statusCode, 200);
-  assert.equal(store.page(session).revision, 3);
+  assert.equal(store.page(session).revision, 5);
 });

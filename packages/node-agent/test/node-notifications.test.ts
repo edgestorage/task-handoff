@@ -55,7 +55,7 @@ function fixture(context: TestContext, beforeMigration?: string) {
 
 test("v0.0.79 and v0.0.81 upgrade, offline acceptance, durable replay and conflicting invocation", async (context) => {
   const { store, restart } = fixture(context, "0035_node_notifications");
-  assert.deepEqual(store.policy(), { enabled: true, sessionCompletion: false, revision: 1 });
+  assert.deepEqual(store.policy(), { enabled: true, sessionCompletion: true, revision: 1 });
   const first = store.accept(source, message);
   assert.equal(first.created, true);
   assert.equal(first.notification.revision, 1);
@@ -80,8 +80,8 @@ test("existing completion titles migrate once, leaving agent content and deliver
 test("completion policy and per-turn dedup survive restart without consuming agent quota or accepting spoofed origins", async (context) => {
   const { store, restart } = fixture(context);
   const complete = (target: NodeNotificationStore, title: string) => target.acceptCompletion(source.instanceId, source.sessionId, "turn", title);
-  assert.equal(complete(store, "Before"), undefined);
-  store.updatePolicy({ enabled: true, sessionCompletion: true, expectedRevision: 1 });
+  assert.throws(() => store.updatePolicy({ enabled: false, sessionCompletion: false, expectedRevision: 1 }), { statusCode: 409 });
+  assert.equal(store.policy().enabled, true);
   const first = complete(store, "Original")!;
   const reopened = await restart();
   assert.equal(reopened.policy().sessionCompletion, true);

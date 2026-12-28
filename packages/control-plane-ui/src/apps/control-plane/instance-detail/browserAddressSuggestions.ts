@@ -1,5 +1,7 @@
+import { normalizeHistoryFavicon } from "../shared/browserFavicon.ts";
+
 export type PinnedBrowserShortcut = { id: string; name: string; url: string };
-export type RecentBrowserPage = { title: string; url: string; visitedAt: number };
+export type RecentBrowserPage = { title: string; url: string; visitedAt: number; faviconDataUrl?: string };
 
 export type BrowserAddressSuggestion = {
   id: string;
@@ -7,6 +9,7 @@ export type BrowserAddressSuggestion = {
   title: string;
   url: string;
   host: string;
+  faviconDataUrl?: string;
 };
 
 export type BrowserStartPageData = {
@@ -51,7 +54,7 @@ export function browserAddressSuggestions(
   const candidates = [
     ...(typed ? [typed] : []),
     ...pinned.map((item, index) => suggestionCandidate("pinned", item.id, item.name, item.url, index)),
-    ...recent.map((item, index) => suggestionCandidate("recent", item.url, item.title || item.url, item.url, index)),
+    ...recent.map((item, index) => suggestionCandidate("recent", item.url, item.title || item.url, item.url, index, item.faviconDataUrl)),
   ];
   const deduplicated = new Map<string, ReturnType<typeof suggestionCandidate>>();
   for (const candidate of candidates) {
@@ -87,17 +90,18 @@ function sanitizeRecentPage(input: unknown): RecentBrowserPage[] {
     const url = normalizeDesktopBrowserUrl(input.url);
     const title = typeof input.title === "string" && input.title.trim() ? input.title.trim() : url;
     const visitedAt = typeof input.visitedAt === "number" && Number.isFinite(input.visitedAt) ? input.visitedAt : 0;
-    return [{ title, url, visitedAt }];
+    const faviconDataUrl = normalizeHistoryFavicon(input.faviconDataUrl);
+    return [{ title, url, visitedAt, ...(faviconDataUrl ? { faviconDataUrl } : {}) }];
   } catch {
     return [];
   }
 }
 
-function suggestionCandidate(kind: BrowserAddressSuggestion["kind"], id: string, title: string, url: string, order: number) {
+function suggestionCandidate(kind: BrowserAddressSuggestion["kind"], id: string, title: string, url: string, order: number, faviconDataUrl?: string) {
   const parsed = new URL(url);
   const host = parsed.hostname.replace(/^www\./i, "");
   return {
-    suggestion: { id: `${kind}:${id}`, kind, title, url, host } satisfies BrowserAddressSuggestion,
+    suggestion: { id: `${kind}:${id}`, kind, title, url, host, ...(faviconDataUrl ? { faviconDataUrl } : {}) } satisfies BrowserAddressSuggestion,
     fields: [title, host, url, url.replace(/^[a-z]+:\/\/(?:www\.)?/i, "")].map(searchable),
     order,
   };

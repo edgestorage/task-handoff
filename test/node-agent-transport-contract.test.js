@@ -200,6 +200,22 @@ function createTunnelHarness() {
   };
 }
 
+test("reverse tunnel reports the same offline error before dispatch and while awaiting a response", async () => {
+  const transport = new ControlPlaneNodeAgentTunnelTransport();
+  const node = reverseNode();
+  const socket = new ContractSocket();
+  transport.attach(node.id, socket);
+  const requests = () => [transport.request(node, "/local-folders"), transport.requestStream(node, "/stream")];
+  const pending = requests();
+  assert.equal(socket.sent.length, 2);
+  socket.emit("close", 1006, "offline");
+  await Promise.all([...pending, ...requests()].map((request) => assert.rejects(request, {
+    statusCode: 503,
+    code: "NODE_AGENT_REVERSE_TUNNEL_OFFLINE",
+  })));
+  assert.equal(socket.sent.length, 2);
+});
+
 function createProxyHarness() {
   const requests = [];
   const websockets = [];

@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
+import { createServer } from "vite";
+import { createRenderer, nextTick, ref } from "vue";
 import { reorderSessionTabKeys } from "../src/apps/control-plane/instance-detail/sessionTabOrder.ts";
 
 const source = async (path) => fs.readFile(new URL(`../src/${path}`, import.meta.url), "utf8");
@@ -16,15 +19,67 @@ test("instance session split assigns every session to exactly one pane and pins 
   assert.match(state, /for \(const key of Object\.keys\(assignments\)\)[\s\S]*isPinnedLeft\(session\)\) delete assignments\[key\]/);
 });
 
-test("session split follows the focused pane for selection and new app sessions", async () => {
-  const state = await source("apps/control-plane/instance-detail/useActiveInstanceSessions.ts");
-
-  assert.match(state, /focusedSessionPanes\[instanceId\] = pane/);
-  assert.match(state, /focusedSessionPanes\[instance\.id\] === "right" && rightSelectedSessionKeys\[instance\.id\]/);
-  assert.match(state, /ensurePaneAssignments\(instance\.id\)\[session\.id\] = true/);
-  assert.match(state, /\.\.\.tabs\.filter\(\(session\) => !order\.includes\(session\.key\)\)/);
-  assert.match(state, /rightSelectedSessionKeys\[instance\.id\] = session\.id[\s\S]*selectedSessionKeys\[instance\.id\] = session\.id/);
-  assert.match(state, /function closeSessionSplit\(\)[\s\S]*delete rightSelectedSessionKeys\[instanceId\][\s\S]*focusedSessionPanes\[instanceId\] = "left"/);
+test("instance tabs append across resource kinds and resolve closes in displayed pane order", async (context) => {
+  const server = await createServer({
+    root: fileURLToPath(new URL("../", import.meta.url)), appType: "custom", logLevel: "silent",
+    server: { middlewareMode: true, hmr: false, watch: null },
+  });
+  context.after(() => server.close());
+  const { useActiveInstanceSessions } = await server.ssrLoadModule("/src/apps/control-plane/instance-detail/useActiveInstanceSessions.ts");
+  const sessions = (...keys) => keys.map((id) => ({ id, appId: "terminal-tty" }));
+  const activeInstance = ref({
+    id: "instance", status: "running", connectionStatus: "online", access: { status: "reachable" },
+    workspace: {}, apps: { sessions: sessions("first", "second") }, aiSessions: { sessions: [] },
+  });
+  const renderer = createRenderer({ createComment: () => ({}), insert() {}, remove() {}, parentNode: () => null, nextSibling: () => null });
+  globalThis.window = new EventTarget();
+  let tabs;
+  const app = renderer.createApp({
+    setup() {
+      tabs = useActiveInstanceSessions({
+        activeInstance, boardSessionKeys: {}, canInteractRemoteDesktop: ref(false), sessionMenuOpen: ref(false),
+        appLaunchMenuOpen: ref(false), t: (key) => key,
+      });
+      return () => null;
+    },
+  });
+  context.after(() => { app.unmount(); delete globalThis.window; });
+  app.mount({});
+  const order = () => tabs.orderedSessionTabs.value.map((tab) => tab.key);
+  const close = (key) => tabs.stopSelectedAppSession(activeInstance.value, tabs.orderedSessionTabs.value.find((tab) => tab.key === key));
+  tabs.selectSession("first");
+  tabs.openThMiniAppsTab("instance");
+  const catalog = tabs.activeSessionKey.value;
+  activeInstance.value.apps.sessions = sessions("third", "second", "first");
+  await nextTick();
+  assert.deepEqual(order(), ["ai-sessions", "first", "second", catalog, "third"]);
+  await close(catalog);
+  assert.equal(tabs.activeSessionKey.value, "first");
+  tabs.openThMiniAppsTab("instance");
+  tabs.selectSession("first");
+  tabs.selectSession("second");
+  tabs.moveSessionTab(catalog, "third", "before");
+  activeInstance.value.apps.sessions = sessions("first", "third");
+  await nextTick();
+  assert.equal(tabs.activeSessionKey.value, catalog);
+  tabs.selectSession("first");
+  await close(catalog);
+  assert.equal(tabs.activeSessionKey.value, "first");
+  tabs.moveSessionToPane("third", "right");
+  tabs.openThMiniAppsTab("instance");
+  tabs.openBrowserTab("instance");
+  const browser = tabs.activeSessionKey.value;
+  assert.deepEqual(tabs.rightOrderedSessionTabs.value.map((tab) => tab.key), ["third", catalog, browser]);
+  tabs.selectSession("third");
+  tabs.selectSession(catalog);
+  await close(catalog);
+  assert.equal(tabs.rightSessionKey.value, browser);
+  assert.equal(tabs.leftSessionKey.value, "first");
+  await close(browser);
+  assert.equal(tabs.rightSessionKey.value, "third");
+  tabs.closeSessionSplit();
+  assert.equal(tabs.activeSessionKey.value, "third");
+  assert.equal(tabs.focusedSessionPane.value, "left");
 });
 
 test("session preview splits the original tab row into pane-aligned tab groups", async () => {

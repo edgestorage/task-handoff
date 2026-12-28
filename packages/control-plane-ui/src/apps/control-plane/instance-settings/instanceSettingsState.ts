@@ -1,5 +1,7 @@
 import type { ModelApp, ModelConfig, ModelSelection } from "../../../api/types";
 
+export type InstanceSettingsTab = "general" | "ai" | "browser" | "codex" | "opencode" | "models" | "subscriptions" | "git-credentials" | "remote-desktop" | "apps" | "th-mini-apps";
+
 export function instanceSelectionIds(selection: ModelSelection) {
   const ids = selection.modelEntityIds ?? [selection.codexModelHash, selection.claudeModelHash, selection.opencodeModelHash]
     .filter((id): id is string => typeof id === "string" && id.length > 0);

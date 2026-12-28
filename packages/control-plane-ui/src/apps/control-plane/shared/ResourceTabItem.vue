@@ -7,8 +7,8 @@
     :tabindex="tabindex"
     :aria-selected="active"
     @click="$emit('select', $event)"
-    @keydown.enter.prevent="$emit('select', $event)"
-    @keydown.space.prevent="$emit('select', $event)"
+    @keydown.enter.self.prevent="$emit('select', $event)"
+    @keydown.space.self.prevent="$emit('select', $event)"
   >
     <span class="session-tab-button">
       <slot name="icon" />

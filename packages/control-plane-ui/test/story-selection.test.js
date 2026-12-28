@@ -72,6 +72,26 @@ test("authoritative Story refreshes preserve an open new-session surface", () =>
   assert.match(storyView, /const refreshed = refreshResource\(resource\);/);
 });
 
+test("explicit Story session jumps center the active row while passive restores only ensure visibility", () => {
+  const source = storyView.slice(storyView.indexOf("function restoreStorySelection("), storyView.indexOf("watch(() => storySelectionKey(props.selection)"));
+  const script = ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
+  const blocks = [];
+  const resource = { kind: "session", story: {} };
+  const scope = {
+    resolveSelection: () => resource, sessionIsOnline: () => true, setStoryExpanded() {}, selectedResource: {},
+    nextTick: (callback) => callback(), resourceKey: (value) => value, storyScrollBehavior: () => "auto",
+    storyScrollViewport: () => ({ querySelector(selector) {
+      assert.equal(selector, ".story-session-tree-row.active");
+      return { scrollIntoView: ({ block }) => blocks.push(block) };
+    } }),
+  };
+  const { focusStorySession, restoreStorySelection } = new Function(...Object.keys(scope), `${script}\nreturn { focusStorySession, restoreStorySelection };`)(...Object.values(scope));
+  restoreStorySelection(resource);
+  focusStorySession({ kind: "session" });
+  focusStorySession({ kind: "session" });
+  assert.deepEqual(blocks, ["nearest", "center", "center"]);
+});
+
 test("notifications reveal the exact Story session, including repeat clicks, and fall back only for a valid source", async () => {
   const source = workbench.slice(workbench.indexOf("let sessionTargetRequest"), workbench.indexOf("function openMentionAppSession"));
   const script = ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;

@@ -9614,6 +9614,15 @@ test("controlled instance refreshes managed model auth through its registration-
       claudeAuthConfigured: true,
       configUpdated: true,
     });
+    for (const [authorized, briefToolUpdates, status] of [[false, true, 403], [true, "false", 400], [true, false, 200]]) {
+      const result = await app.inject({
+        method: "PUT",
+        url: "/api/internal/opencode-settings",
+        headers: authorized ? { authorization: "Bearer instance-registration-token" } : {},
+        payload: { briefToolUpdates, future: true },
+      });
+      assert.equal(result.statusCode, status, result.body);
+    }
     const forbiddenCodexSettings = await app.inject({
       method: "PUT",
       url: "/api/internal/codex-settings",

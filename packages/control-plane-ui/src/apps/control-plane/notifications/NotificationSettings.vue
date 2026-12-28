@@ -1,70 +1,25 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, reactive, watch, type Ref } from "vue";
+import { shallowRef, watch, type Ref } from "vue";
 import { useI18n } from "vue-i18n";
-import type { NotificationPolicy as Policy } from "@task-handoff/protocol/node-notifications";
-import { sharedControlPlaneClient } from "../../../api/sharedClient";
+import type { createNotificationPreferences } from "@task-handoff/control-plane-client";
 import { Switch } from "../../../components/ui/switch";
 import { ToggleGroup, ToggleGroupItem } from "../../../components/ui/toggle-group";
-import NotificationPolicy from "./NotificationPolicy.vue";
 import type { useDesktopNotifications } from "./useDesktopNotifications";
 
 export type NotificationPreferences = {
   bannersEnabled: Ref<boolean>;
   desktop?: ReturnType<typeof useDesktopNotifications>;
-  nodes: { id: string; name: string; supportsCompletion?: boolean }[];
-  policyVersions: Record<string, number>;
-};
-
-type PolicyState = {
-  policy?: Policy;
-  controller?: AbortController;
-  error?: "updateFailed" | "policyFailed";
+  personal: ReturnType<typeof createNotificationPreferences>;
+  legacyNodes?: boolean;
 };
 
 const props = defineProps<NotificationPreferences & { page?: boolean }>();
 const { t } = useI18n();
-const states = reactive(new Map<string, PolicyState>());
-const completionNodes = computed(() => props.nodes.filter(node => node.supportsCompletion && states.get(node.id)?.policy?.sessionCompletion !== undefined));
-const enabledCount = computed(() => completionNodes.value.filter(node => states.get(node.id)?.policy?.sessionCompletion).length);
-const completionBusy = computed(() => props.nodes.some(node => node.supportsCompletion && states.get(node.id)?.controller));
-
-async function request(nodeId: string, change?: Partial<Pick<Policy, "enabled" | "sessionCompletion">>) {
-  const state = states.get(nodeId);
-  if (!state) return;
-  state.controller?.abort();
-  const controller = new AbortController();
-  state.controller = controller;
-  state.error = undefined;
-  const { signal } = controller;
-  const api = sharedControlPlaneClient.nodeAdmin;
-  try {
-    if (change && state.policy) {
-      try {
-        const result = await api.updateNotificationPolicy(nodeId, { enabled: state.policy.enabled, ...change, expectedRevision: state.policy.revision });
-        if (!signal.aborted) state.policy = result;
-        return;
-      } catch {
-        if (signal.aborted) return;
-        state.error = "updateFailed";
-      }
-    }
-    const result = await api.getNotificationPolicy(nodeId, signal);
-    if (!signal.aborted) state.policy = result;
-  } catch {
-    if (signal.aborted) return;
-    state.policy = undefined;
-    state.error = "policyFailed";
-  } finally {
-    if (!signal.aborted) state.controller = undefined;
-  }
-}
-
-function setCompletion(sessionCompletion: boolean) {
-  if (completionBusy.value) return;
-  for (const { id } of completionNodes.value) {
-    if (states.get(id)?.policy?.sessionCompletion !== sessionCompletion) void request(id, { sessionCompletion });
-  }
-}
+const state = shallowRef(props.personal?.snapshot());
+watch(() => props.personal, (store, _previous, cleanup) => {
+  state.value = store?.snapshot();
+  if (store) cleanup(store.subscribe(() => { state.value = store.snapshot(); }));
+}, { immediate: true });
 
 function setSystemMode(mode: unknown) {
   if (props.desktop?.notifyWhenAway && (mode === "background" || mode === "away")) {
@@ -72,26 +27,29 @@ function setSystemMode(mode: unknown) {
   }
 }
 
-watch(() => new Map(props.nodes.map(node => [node.id, {
-  supportsCompletion: node.supportsCompletion, revision: props.policyVersions[node.id],
-}])), (nodes, previous) => {
-  for (const [id, state] of states) {
-    if (nodes.has(id)) continue;
-    state.controller?.abort();
-    states.delete(id);
-  }
-  for (const [id, { supportsCompletion, revision }] of nodes) {
-    const prior = previous?.get(id);
-    if (!states.has(id)) states.set(id, {});
-    if (!prior || prior.supportsCompletion !== supportsCompletion || (prior.revision !== revision
-      && (revision === undefined || revision > (states.get(id)?.policy?.revision ?? -1)))) void request(id);
-  }
-}, { immediate: true });
-onBeforeUnmount(() => states.forEach(state => state.controller?.abort()));
 </script>
 
 <template>
   <div class="notification-settings" :class="{ 'basic-settings-page': page }">
+    <template v-if="state?.value">
+      <div :class="{ 'group-heading': page }"><h3>{{ t('navigation.notifications.title') }}</h3></div>
+      <div class="preferences" :class="{ 'group-surface': page }">
+        <label class="preference">
+          <span class="setting-copy">{{ t('navigation.notifications.completion') }}
+            <small v-if="legacyNodes">{{ t('navigation.notifications.legacyNodes') }}</small>
+            <small v-else-if="!state.value.revision">{{ t('navigation.notifications.defaultOn') }}</small>
+          </span>
+          <Switch :model-value="state.value.sessionCompletion" :disabled="state.busy" :aria-label="t('navigation.notifications.completion')"
+            @update:model-value="personal.change('sessionCompletion', $event)" />
+        </label>
+        <label class="preference">{{ t('navigation.notifications.agent') }}
+          <Switch :model-value="state.value.agent" :disabled="state.busy" :aria-label="t('navigation.notifications.agent')"
+            @update:model-value="personal.change('agent', $event)" />
+        </label>
+        <p v-if="state.failed" class="error" role="alert">{{ t('navigation.notifications.preferenceFailed') }}</p>
+      </div>
+      <div :class="{ 'group-heading': page }"><h3>{{ t('navigation.notifications.device') }}</h3></div>
+    </template>
     <div class="preferences" :class="{ 'group-surface': page }">
       <label class="preference">{{ t('navigation.notifications.banners') }}
         <Switch v-model="bannersEnabled.value" :aria-label="t('navigation.notifications.banners')" />
@@ -111,22 +69,7 @@ onBeforeUnmount(() => states.forEach(state => state.controller?.abort()));
       <label v-if="desktop" class="preference">{{ t('navigation.notifications.preview') }}
         <Switch v-model="desktop.preview.value" :disabled="!desktop.enabled.value" :aria-label="t('navigation.notifications.preview')" />
       </label>
-      <label v-if="completionNodes.length" class="preference">
-        <span class="setting-copy">{{ t('navigation.notifications.completion') }}
-          <small v-if="enabledCount && enabledCount < completionNodes.length">{{ t('navigation.notifications.completionPartial') }}</small>
-        </span>
-        <Switch :model-value="enabledCount === completionNodes.length" :disabled="completionBusy"
-          :aria-label="t('navigation.notifications.completion')" @update:model-value="setCompletion" />
-      </label>
     </div>
-    <section v-if="nodes.length" :class="{ 'settings-group': page }">
-      <div :class="{ 'group-heading': page }"><h3>{{ t('navigation.notifications.nodes') }}</h3></div>
-      <ul :class="{ 'group-surface': page }">
-        <NotificationPolicy v-for="node in nodes" :key="node.id" :node="node" :policy="states.get(node.id)?.policy"
-          :busy="Boolean(states.get(node.id)?.controller)" :error="states.get(node.id)?.error"
-          @retry="request(node.id)" @update-enabled="request(node.id, { enabled: $event })" />
-      </ul>
-    </section>
   </div>
 </template>
 
@@ -135,11 +78,13 @@ onBeforeUnmount(() => states.forEach(state => state.controller?.abort()));
 <style scoped>
 .notification-settings { font-size: 13px; line-height: 1.5; color: var(--text-strong); }
 .notification-settings:not(.basic-settings-page) .preferences { padding-block: 5px; }
-.notification-settings:not(.basic-settings-page) section { border-top: 1px solid var(--line); padding-bottom: 5px; }
+.setting-copy { display: grid; gap: 2px; }
+.setting-copy small { font-size: 12px; color: var(--text-muted); }
+.error { color: hsl(var(--destructive)); padding: 6px 14px; }
 .notification-settings:not(.basic-settings-page) h3 { padding: 10px 14px 2px; color: var(--text-muted); font-size: 12px; font-weight: 400; }
-.group-surface .preference + .preference, .group-surface .policy + .policy { border-top: 1px solid var(--line); }
-.preference, .policy { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 12px; min-height: 38px; padding: 6px 14px; overflow-wrap: anywhere; }
-.group-surface > :is(.preference, .policy) { min-height: 46px; padding-inline: 16px; }
+.group-surface .preference + .preference { border-top: 1px solid var(--line); }
+.preference { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 12px; min-height: 38px; padding: 6px 14px; overflow-wrap: anywhere; }
+.group-surface > .preference { min-height: 46px; padding-inline: 16px; }
 .system-mode { grid-template-columns: minmax(0, 1fr); gap: 6px; }
 .system-mode .setup-modes { max-width: 380px; }
 </style>

@@ -4,6 +4,14 @@ import { SendNotificationInputSchema } from "./notification-agent-tools.ts";
 const id = z.string().min(1);
 const version = z.int().nonnegative();
 export const NotificationReadChangedEvent = "ai-session.notification.read";
+export const NotificationPreferencesChangedEvent = "ai-session.notification.preferences-changed";
+export const NotificationPreferencesChangedSchema = z.object({ revision: z.int().positive() });
+export const NotificationPreferencesSchema = z.object({
+  sessionCompletion: z.boolean(), agent: z.boolean(), revision: version,
+});
+export const NotificationPreferencesMutationSchema = NotificationPreferencesSchema.omit({ revision: true }).extend({ expectedRevision: version });
+export type NotificationPreferences = z.infer<typeof NotificationPreferencesSchema>;
+export type NotificationPreferencesMutation = z.infer<typeof NotificationPreferencesMutationSchema>;
 export const NotificationReadRequestSchema = z.object({
   instanceId: id, notificationId: id, revision: z.int().positive(),
 });
@@ -26,6 +34,7 @@ export const NotificationShardSchema = z.object({
   items: z.array(NotificationCenterItemSchema), hasMore: z.boolean(),
 });
 export const NotificationCenterPageSchema = z.object({
+  preferences: NotificationPreferencesSchema.optional(),
   shards: z.array(NotificationShardSchema), unavailable: z.array(id), nextCursor: id.optional(),
 });
 export type NotificationShard = z.infer<typeof NotificationShardSchema>;

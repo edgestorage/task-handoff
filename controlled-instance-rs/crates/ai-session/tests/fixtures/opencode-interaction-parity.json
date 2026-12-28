@@ -422,6 +422,7 @@
             ],
             "body": {
               "messageID": "$user",
+              "system": "Before every tool call, write one short sentence in the user's language describing your next action. Immediately call the tool in the same response without waiting for confirmation. Never chain tool calls silently; briefly announce each new step. This overrides default instructions to skip preambles or minimize output.",
               "parts": [
                 {
                   "type": "text",
@@ -1189,6 +1190,7 @@
             ],
             "body": {
               "messageID": "$rejectedUser",
+              "system": "Before every tool call, write one short sentence in the user's language describing your next action. Immediately call the tool in the same response without waiting for confirmation. Never chain tool calls silently; briefly announce each new step. This overrides default instructions to skip preambles or minimize output.",
               "parts": [
                 {
                   "type": "text",
@@ -1208,6 +1210,7 @@
             ],
             "body": {
               "messageID": "$user",
+              "system": "Before every tool call, write one short sentence in the user's language describing your next action. Immediately call the tool in the same response without waiting for confirmation. Never chain tool calls silently; briefly announce each new step. This overrides default instructions to skip preambles or minimize output.",
               "parts": [
                 {
                   "type": "text",
@@ -1729,6 +1732,7 @@
             ],
             "body": {
               "messageID": "$user",
+              "system": "Before every tool call, write one short sentence in the user's language describing your next action. Immediately call the tool in the same response without waiting for confirmation. Never chain tool calls silently; briefly announce each new step. This overrides default instructions to skip preambles or minimize output.",
               "parts": [
                 {
                   "type": "text",

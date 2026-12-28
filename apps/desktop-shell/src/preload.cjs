@@ -10,6 +10,10 @@ const thMiniAppDebugEnabled = !["0", "false", "off", "no"].includes(
 );
 
 contextBridge.exposeInMainWorld("taskHandoffDesktop", {
+  showTerminalSelectionMenu: () => ipcRenderer.invoke("task-handoff:terminal-selection-menu", {
+    canUndo: document.queryCommandEnabled("undo"),
+    canRedo: document.queryCommandEnabled("redo"),
+  }),
   notifications: {
     setViewedSessions: (keys) => ipcRenderer.send("task-handoff:notification-views", keys),
     show: (input) => ipcRenderer.invoke("task-handoff:notification-show", input),
@@ -98,6 +102,13 @@ contextBridge.exposeInMainWorld("taskHandoffDesktop", {
   clearBrowserSiteData: (instanceId) => ipcRenderer.invoke("task-handoff:browser-clear-site-data", instanceId),
   releaseBrowserContext: (contextId) => ipcRenderer.invoke("task-handoff:browser-context-release", contextId),
   touchBrowserContext: (contextId) => ipcRenderer.invoke("task-handoff:browser-context-touch", contextId),
+  listBrowserDownloads: (contextId) => ipcRenderer.invoke("task-handoff:browser-downloads", contextId),
+  browserDownloadAction: (contextId, action, target) => ipcRenderer.invoke("task-handoff:browser-download-action", contextId, action, target),
+  onBrowserDownloadChange: (partition, listener) => {
+    const handler = (_event, source, change) => { if (source === partition) listener(change); };
+    ipcRenderer.on("task-handoff:browser-download-change", handler);
+    return () => ipcRenderer.removeListener("task-handoff:browser-download-change", handler);
+  },
   getBrowserControlInfo: (instanceId) => ipcRenderer.invoke("task-handoff:browser-control-info", instanceId ? { instanceId } : {}),
   ensureBrowserAgentControl: (instanceId) => ipcRenderer.invoke("task-handoff:browser-agent-control-ensure", instanceId),
   registerBrowserTab: (input) => ipcRenderer.invoke("task-handoff:browser-tab-register", input),
@@ -108,6 +119,7 @@ contextBridge.exposeInMainWorld("taskHandoffDesktop", {
   attachBrowserTarget: (tabRef) => ipcRenderer.invoke("task-handoff:browser-target-attach", tabRef),
   detachBrowserTarget: (tabRef) => ipcRenderer.invoke("task-handoff:browser-target-detach", tabRef),
   sendBrowserCdpCommand: (input) => ipcRenderer.invoke("task-handoff:browser-cdp-send", input),
+  readBrowserTabFavicon: (webContentsId, url) => ipcRenderer.invoke("task-handoff:browser-tab-favicon", webContentsId, url),
   setBrowserTabThrottled: (webContentsId, throttled) => ipcRenderer.invoke("task-handoff:browser-tab-throttled", webContentsId, throttled),
   ackBrowserCaptureSurface: (requestId) => ipcRenderer.send("task-handoff:browser-capture-surface-ready", requestId),
   onBrowserCaptureSurface: (listener) => {

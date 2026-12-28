@@ -22,7 +22,8 @@ test("node detail tabs reuse the shared settings directory list pattern", () => 
 
   // The taller bar is opt-in per header, not a blanket height on every card.
   assert.equal((panel.match(/class="section-head has-actions"/g) || []).length, 7);
-  assert.equal((panel.match(/class="section-head"/g) || []).length, 7);
+  assert.equal((panel.match(/class="section-head"/g) || []).length, 8);
+  assert.match(panel, /class="section-head">\s*<span>\{\{ t\(["']navigation\.notifications\.permissions["']\)/);
   for (const headingKey of ["retainedStorage", "managedUpdates", "updateJobs", "localFolderCount", "dockerImages", "pairedKeys", "activeConnections"]) {
     assert.match(
       panel,

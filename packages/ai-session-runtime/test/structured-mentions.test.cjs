@@ -170,7 +170,7 @@ test("Claude projects skills as slash invocations and rejects non-skill structur
   }
 });
 
-test("OpenCode uses the command API for one skill and injects content for multiple skills", async () => {
+test("OpenCode uses commands only for one skill without system instructions", async () => {
   const root = temporaryRoot();
   const docsPath = writeSkill(root, "skills/docs", "docs", "Read docs", "Use the docs workflow.");
   const auditPath = writeSkill(root, "skills/audit", "audit", "Audit", "Audit every change.");
@@ -198,6 +198,16 @@ test("OpenCode uses the command API for one skill and injects content for multip
     assert.deepEqual(catalog.candidates.map((candidate) => candidate.name), ["audit", "docs"]);
     assert.deepEqual(catalog.diagnostics, []);
 
+    await bridge.startMessage(current, {
+      message: "Review this",
+      messageId: "msg_announced_skill",
+      references: [skillReference("docs", docsPath)],
+    });
+    assert.equal(commandCalls.length, 0);
+    const announced = promptCalls.shift();
+    assert.match(announced[5], /Before every tool call/);
+    assert.match(announced[3][0].text, /Use the docs workflow\.[\s\S]*Review this$/);
+    bridge.setBriefToolUpdates(false);
     await bridge.startMessage(current, {
       message: "Review this",
       messageId: "msg_single_skill",

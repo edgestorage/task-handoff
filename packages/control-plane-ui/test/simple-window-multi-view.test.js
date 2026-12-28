@@ -176,7 +176,7 @@ test("standalone renders Home, Story, Board, AI, and Agent without main workbenc
 });
 
 test("compact and standalone approvals sit left of the titlebar sidebar button or at the far right", () => {
-  assert.match(workbench, /const compactSessionToolbarVisible = computed\(\(\) => compactShellMode\.value[\s\S]*?instanceViewMode\.value[\s\S]*?sessionPreviewExpanded\.value[\s\S]*?!hasSessionSplit\.value[\s\S]*?!settingsMode\.value[\s\S]*?!workbenchLoadingOverlayVisible\.value[\s\S]*?standaloneOwnershipReady\.value[\s\S]*?activeInstanceWithAiSessions\.value[\s\S]*?!standaloneDetailError\.value[\s\S]*?!board\.error\.value\);/);
+  assert.match(workbench, /const compactSessionToolbarVisible = computed\(\(\) => compactShellMode\.value[\s\S]*?instanceViewMode\.value\s*&& !hasSessionSplit\.value[\s\S]*?!settingsMode\.value[\s\S]*?!workbenchLoadingOverlayVisible\.value[\s\S]*?standaloneOwnershipReady\.value[\s\S]*?activeInstanceWithAiSessions\.value[\s\S]*?!standaloneDetailError\.value[\s\S]*?!board\.error\.value\);/);
   assert.match(workbench, /const compactSessionToolbarTarget = computed\(\(\) => compactSessionToolbarVisible\.value\s*\? "#instance-detail-titlebar-tabs"\s*: undefined\);/);
   assert.match(workbench, /const actionInboxVisible = computed\(\(\) => actionInboxItems\.value\.length > 0 \|\| Boolean\(actionInboxError\.value\)\);/);
   assert.doesNotMatch(workbench, /compactApprovalInSessionTools/);
@@ -187,7 +187,7 @@ test("compact and standalone approvals sit left of the titlebar sidebar button o
   const storyTrigger = actions.indexOf('<ActionInboxTrigger');
   const storyToggle = actions.indexOf('story-resource-toggle', storyTrigger);
   assert.ok(fullscreenToggle >= 0 && storyTrigger > fullscreenToggle && storyToggle > storyTrigger);
-  assert.match(actions, /<NotificationCenter\s+v-if="notificationAccess"[^>]*\/>\s*<ActionInboxTrigger\s+v-if="actionInboxVisible"/);
+  assert.match(actions, /<ActionInboxTrigger\s+v-if="actionInboxVisible"/);
   assert.match(titlebar, /\.simple-window-titlebar-actions:not\(:has\(> \.windows-native-window-control-space\)\)\s*\{\s*margin-right: 12px;/);
   assert.equal(actions.match(/<ActionInboxTrigger/g)?.length, 1);
   const instanceDetail = read("apps/control-plane/instance-detail/InstanceDetail.vue");
@@ -210,7 +210,7 @@ test("Story shows the fullscreen control only with the resource panel and hides 
   const fullscreenToggle = workbench.indexOf("story-resource-fullscreen-toggle");
   const sidebarToggle = workbench.indexOf("story-resource-toggle", fullscreenToggle + 1);
   assert.ok(fullscreenToggle >= 0 && sidebarToggle > fullscreenToggle);
-  assert.match(workbench, /<template #actions>\s*<div id="workbench-floating-panel-actions" class="contents" \/>\s*<template v-if="storyResourceSidebar\.panelVisible\.value">[\s\S]*?story-resource-fullscreen-toggle[\s\S]*?@click="storyResourceSidebar\.toggleFullscreen"/);
+  assert.match(workbench, /<template #actions>\s*<div id="workbench-floating-panel-actions" class="contents" \/>\s*<NotificationCenter\s+v-if="notificationAccess"[^>]*\/>\s*<template v-if="storyResourceSidebar\.panelVisible\.value">[\s\S]*?story-resource-fullscreen-toggle[\s\S]*?@click="storyResourceSidebar\.toggleFullscreen"/);
   assert.match(workbench, /:aria-label="t\(storyResourceFullscreen \? 'stories\.resources\.restore' : 'stories\.resources\.fullscreen'\)"/);
   const fullscreenButton = workbench.slice(
     workbench.lastIndexOf("<Button", fullscreenToggle),

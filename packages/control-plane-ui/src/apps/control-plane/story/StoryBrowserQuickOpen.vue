@@ -42,7 +42,7 @@
             @toggle-favorite="emit('toggleFavorite', page.url, page.title)"
           >
             <template #icon>
-              <Globe2 :size="14" aria-hidden="true" />
+              <BrowserTabIcon :src="page.faviconDataUrl" :size="14" />
             </template>
           </StoryResourceHomeRow>
         </ul>
@@ -52,7 +52,7 @@
 </template>
 
 <script setup lang="ts">
-import { ChevronDown, Globe2, History } from "@lucide/vue";
+import { ChevronDown, History } from "@lucide/vue";
 import { useResizeObserver } from "@vueuse/core";
 import { computed, ref, useId, watchPostEffect } from "vue";
 import { useI18n } from "vue-i18n";
@@ -61,6 +61,7 @@ import BrowserAddressBar from "../instance-detail/BrowserAddressBar.vue";
 import { normalizeDesktopBrowserUrl } from "../instance-detail/browserAddressSuggestions";
 import { useBrowserStartPageData } from "../instance-detail/useBrowserStartPageData";
 import { useBrowserPreferences } from "../instance-detail/browserPreferences";
+import BrowserTabIcon from "../shared/BrowserTabIcon.vue";
 import StoryResourceHomeRow from "./StoryResourceHomeRow.vue";
 
 const props = defineProps<{ instanceId: string; favoriteUrls: ReadonlySet<string>; websiteFavoritesFull: boolean }>();

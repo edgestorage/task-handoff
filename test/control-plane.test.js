@@ -8354,6 +8354,23 @@ test("node agent persists and live-syncs managed Codex settings", async (t) => {
   assert.equal(sync.headers.authorization, "Bearer instance-registration-secret");
   assert.deepEqual(app.nodeAgentState.instancePrivateConfigs.inspectMaterialized("inst_codex_settings_sync").codexSettings, settings);
 
+  assert.equal(updated.json().data.config.openCodeBriefToolUpdates, true);
+  for (const enabled of [false, true]) {
+    requests.length = 0;
+    const result = await app.inject({
+      method: "PATCH",
+      url: "/api/node-agent/instances/inst_codex_settings_sync",
+      headers: { authorization: "Bearer agent-secret" },
+      payload: { config: { openCodeBriefToolUpdates: enabled } },
+    });
+    assert.equal(result.statusCode, 200, result.body);
+    assert.equal(result.json().data.config.openCodeBriefToolUpdates, enabled);
+    assert.equal(app.nodeAgentState.instancePrivateConfigs.inspectMaterialized("inst_codex_settings_sync").openCodeBriefToolUpdates, enabled);
+    const openCodeSync = requests.find((request) => request.url.endsWith("/api/internal/opencode-settings"));
+    assert.deepEqual(openCodeSync.body, { briefToolUpdates: enabled });
+    assert.equal(openCodeSync.headers.authorization, "Bearer instance-registration-secret");
+  }
+
   requests.length = 0;
   const enabled = await app.inject({
     method: "PATCH",
@@ -8459,6 +8476,7 @@ test("node agent provisions one built-in local runtime and creates local instanc
     codexConfigEnabled: true,
     codexHomeMode: "taskhandoff",
     defaultCodexPermissionMode: "auto-review",
+    openCodeBriefToolUpdates: true,
     aiSessionHistoryLimit: 50,
     aiSessionAttachmentRetentionDays: 30,
     aiSessionMaxFileAttachmentBytes: 500 * 1024,
@@ -8479,6 +8497,7 @@ test("node agent provisions one built-in local runtime and creates local instanc
     codexConfigEnabled: true,
     codexHomeMode: "taskhandoff",
     defaultCodexPermissionMode: "auto-review",
+    openCodeBriefToolUpdates: true,
     aiSessionHistoryLimit: 50,
     aiSessionAttachmentRetentionDays: 30,
     aiSessionMaxFileAttachmentBytes: 500 * 1024,
@@ -12660,7 +12679,7 @@ test("control plane models deploy to the target node and instances store assignm
     config: { autoImportAgentConfigs: false },
   });
   assert.equal(generalUpdated.statusCode, 200);
-  assert.deepEqual(generalUpdated.body.data.config, { autoImportAgentConfigs: false, codexConfigEnabled: true, codexHomeMode: "taskhandoff", defaultCodexPermissionMode: "ask", aiSessionHistoryLimit: 50, aiSessionAttachmentRetentionDays: 30, aiSessionMaxFileAttachmentBytes: 500 * 1024, aiSessionNextInputSuggestionEnabled: false, aiSessionNextInputSuggestionReasoningEffort: "none" });
+  assert.deepEqual(generalUpdated.body.data.config, { autoImportAgentConfigs: false, codexConfigEnabled: true, codexHomeMode: "taskhandoff", defaultCodexPermissionMode: "ask", openCodeBriefToolUpdates: true, aiSessionHistoryLimit: 50, aiSessionAttachmentRetentionDays: 30, aiSessionMaxFileAttachmentBytes: 500 * 1024, aiSessionNextInputSuggestionEnabled: false, aiSessionNextInputSuggestionReasoningEffort: "none" });
   const generalUpdateRequest = mock.requests.findLast((request) => request.path === `/instances/${instance.body.data.id}` && request.method === "PATCH" && request.body.config);
   assert.deepEqual(generalUpdateRequest.body.config, { autoImportAgentConfigs: false });
 
@@ -13871,6 +13890,12 @@ test("control plane edits managed Codex settings only when both runtime peers ca
   assert.equal(rejected.statusCode, 409);
   assert.equal(rejected.body.error.code, "CODEX_MANAGED_SETTINGS_UNSUPPORTED");
 
+  const legacyOpenCode = await json(app, "PATCH", `/api/controlled-instances/${legacy.body.data.id}`, {
+    config: { openCodeBriefToolUpdates: false },
+  });
+  assert.equal(legacyOpenCode.statusCode, 409);
+  assert.equal(legacyOpenCode.body.error.code, "OPENCODE_BRIEF_TOOL_UPDATES_UNSUPPORTED");
+
   mockOptions.instanceCapabilities = { features: { codexManagedSettings: true } };
   const current = await json(app, "POST", "/api/controlled-instances", {
     name: "current-codex-settings",
@@ -13923,7 +13948,7 @@ test("control plane applies creation-time Codex settings after assigning models"
     multiAgent: { enabled: true, maxConcurrentThreads: 4 },
   };
   const mock = createMockNodeAgentFetch({
-    health: { capabilities: { codexManagedSettings: true } },
+    health: { capabilities: { codexManagedSettings: true, openCodeBriefToolUpdates: true } },
     instanceCapabilities: { features: { codexManagedSettings: true } },
   });
   const app = await createControlPlaneApp({
@@ -13942,7 +13967,7 @@ test("control plane applies creation-time Codex settings after assigning models"
     name: "ordered-codex-settings",
     projectId: project.body.data.id,
     imageSelection: { imageId: "market_taskhandoff_browser" },
-    config: { autoImportAgentConfigs: false, codexSettings: settings },
+    config: { autoImportAgentConfigs: false, codexSettings: settings, openCodeBriefToolUpdates: false },
   });
   assert.equal(created.statusCode, 201, JSON.stringify(created.body));
 
@@ -13950,9 +13975,14 @@ test("control plane applies creation-time Codex settings after assigning models"
   const assignmentIndex = mock.requests.findIndex((request) => request.path.endsWith("/model-assignment") && request.method === "PUT");
   const settingsIndex = mock.requests.findIndex((request) => request.path === `/instances/${created.body.data.id}` && request.method === "PATCH");
   assert.ok(createIndex >= 0 && assignmentIndex > createIndex && settingsIndex > assignmentIndex);
-  assert.deepEqual(mock.requests[createIndex].body.config, { autoImportAgentConfigs: false });
+  assert.deepEqual(mock.requests[createIndex].body.config, { autoImportAgentConfigs: false, openCodeBriefToolUpdates: false });
   assert.deepEqual(mock.requests[settingsIndex].body.config.codexSettings, settings);
   assert.deepEqual(created.body.data.config.codexSettings, settings);
+  const updated = await json(app, "PATCH", `/api/controlled-instances/${created.body.data.id}`, {
+    config: { openCodeBriefToolUpdates: true },
+  });
+  assert.equal(updated.statusCode, 200, JSON.stringify(updated.body));
+  assert.deepEqual(mock.requests.findLast((request) => request.method === "PATCH").body.config, { openCodeBriefToolUpdates: true });
 });
 
 test("control plane reports node-scoped image availability and preserves unknown inventory failures", async (t) => {

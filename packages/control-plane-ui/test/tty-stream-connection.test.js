@@ -102,6 +102,27 @@ test("a TTY stream reconnects immediately and then backs off through the shared 
   assert.deepEqual(harness.disconnects[2], { attempt: 3, delayMs: 500 });
 });
 
+test("TTY retry and cancellation do not pass the connection as the browser timer receiver", () => {
+  const socket = new FakeSocket("ws://control-plane.test/tty");
+  const receivers = [];
+  const connection = new TtyStreamConnection({
+    url: socket.url,
+    createSocket: () => socket,
+    handlers: { onMessage() {} },
+    setTimeoutFn() {
+      receivers.push(this);
+      return 1;
+    },
+    clearTimeoutFn() {
+      receivers.push(this);
+    },
+  });
+  connection.start();
+  socket.drop();
+  connection.stop();
+  assert.deepEqual(receivers, [undefined, undefined]);
+});
+
 test("a reopened TTY stream resets the reconnect backoff", () => {
   const harness = createHarness();
   harness.connection.start();

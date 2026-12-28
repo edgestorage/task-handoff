@@ -25,7 +25,7 @@ export class NodeNotificationService {
     const turn = current.turns?.find((item) => item.id === turnId);
     const message = turn?.lastMessage?.trim() || current.lastMessage?.trim() || current.summary?.trim();
     const result = this.options.store.acceptCompletion(instanceId, current.id, turnId, current.title?.trim() || current.agent, message);
-    if (result) this.publish(result);
+    this.publish(result);
   }
 
   private publish({ notification, created }: ReturnType<NodeNotificationStore["accept"]>) {

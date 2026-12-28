@@ -70,6 +70,15 @@ test("browser start page storage is sanitized before use", () => {
   ]);
 });
 
+test("v0.0.83 visits remain readable and only small inline PNGs survive history storage", () => {
+  const faviconDataUrl = "data:image/png;base64,AAAA";
+  for (const value of [undefined, "https://example.com/favicon.ico", "data:image/svg+xml,<svg/>", faviconDataUrl.repeat(2048)]) {
+    assert.deepEqual(sanitizeBrowserStartPageData({ recent: [{ ...recent[0], faviconDataUrl: value }] }).recent, [recent[0]]);
+  }
+  const visit = { ...recent[0], faviconDataUrl };
+  assert.deepEqual(sanitizeBrowserStartPageData({ recent: [visit] }).recent, [visit]);
+});
+
 test("desktop browser URL normalization uses HTTPS for domains and HTTP for local targets", () => {
   assert.equal(normalizeDesktopBrowserUrl("example.com"), "https://example.com/");
   assert.equal(normalizeDesktopBrowserUrl("example.com:8443/path"), "https://example.com:8443/path");

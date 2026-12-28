@@ -105,15 +105,18 @@ export class NodeNotificationStore {
   }
 
   policy() {
-    const row = this.client.prepare("SELECT enabled, session_completion, revision FROM na_notification_policy WHERE singleton = 1").get();
-    return NotificationPolicySchema.parse({ enabled: row?.enabled === 1, sessionCompletion: row?.session_completion === 1, revision: row?.revision });
+    const row = this.client.prepare("SELECT enabled, revision FROM na_notification_policy WHERE singleton = 1").get();
+    // Compatibility for v0.0.83: older Control Planes check this flag before delivering completion records.
+    return NotificationPolicySchema.parse({ enabled: row?.enabled === 1, sessionCompletion: true, revision: row?.revision });
   }
 
   updatePolicy({ enabled, sessionCompletion, expectedRevision }: NotificationPolicyMutation) {
+    if (sessionCompletion === false) throw Object.assign(new Error("Completion preferences belong to the Control Plane."), {
+      statusCode: 409, code: "SESSION_COMPLETION_NOTIFICATIONS_AUTOMATIC",
+    });
     const result = this.client.prepare(
-      `UPDATE na_notification_policy SET enabled = ?, session_completion = COALESCE(?, session_completion),
-        revision = revision + 1 WHERE singleton = 1 AND revision = ?`,
-    ).run(Number(enabled), sessionCompletion === undefined ? null : Number(sessionCompletion), expectedRevision);
+      `UPDATE na_notification_policy SET enabled = ?, revision = revision + 1 WHERE singleton = 1 AND revision = ?`,
+    ).run(Number(enabled), expectedRevision);
     if (!result.changes) {
       throw Object.assign(new Error("Notification policy changed."), { code: "NOTIFICATION_POLICY_CONFLICT", statusCode: 409 });
     }
@@ -125,7 +128,6 @@ export class NodeNotificationStore {
   }
 
   acceptCompletion(instanceId: string, sessionId: string, turnId: string, title: string, message?: string) {
-    if (!this.policy().sessionCompletion) return;
     const fields = SendNotificationInputSchema.shape;
     return this.insert({ instanceId, sessionId, invocationId: completionPrefix + turnId }, {
       title: excerpt(title, fields.title.maxLength!), message: excerpt(message || "Session completed", fields.message.maxLength!), level: "success",

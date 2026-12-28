@@ -780,6 +780,7 @@ export class NodeAgentState {
       instance.config.aiSessionNextInputSuggestionModelSelection,
       instance.config.fileAccessScope,
       usesInstanceCodexHome(this.requireRuntime(instance.runtimeId).type, instance.config),
+      instance.config.openCodeBriefToolUpdates,
     );
   }
 
@@ -901,6 +902,7 @@ export class NodeAgentState {
         codexHomeMode: input.config?.codexHomeMode ?? (runtime.type === "local" ? "taskhandoff" : "default"),
         defaultCodexPermissionMode: input.config?.defaultCodexPermissionMode ?? (runtime.type === "docker" ? "full-access" : "ask"),
         ...(input.config?.codexSettings ? { codexSettings: input.config.codexSettings } : {}),
+        openCodeBriefToolUpdates: input.config?.openCodeBriefToolUpdates,
         aiSessionHistoryLimit: input.config?.aiSessionHistoryLimit ?? AI_SESSION_HISTORY_DEFAULT_LIMIT,
         aiSessionAttachmentRetentionDays: input.config?.aiSessionAttachmentRetentionDays ?? 30,
         aiSessionMaxFileAttachmentBytes: input.config?.aiSessionMaxFileAttachmentBytes ?? AI_SESSION_DEFAULT_MAX_FILE_ATTACHMENT_BYTES,

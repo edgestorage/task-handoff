@@ -57,9 +57,11 @@ export const navigation = {
   notifications: {
     readAll: "Mark all as read", readAllFailed: "Some notifications could not be marked as read. Try again.",
     title: "Notifications", label: "Notifications, {count} unread", unread: "Unread", empty: "No notifications", more: "Load earlier notifications",
-    failed: "Some notifications could not be loaded.", retry: "Retry", loading: "Loading notifications", settings: "Notification settings", nodes: "Allow agents on these nodes to send notifications",
+    failed: "Some notifications could not be loaded.", retry: "Retry", loading: "Loading notifications", settings: "Notification settings",
     completion: "Add completed sessions to notifications", completed: "Session completed",
-    completionPartial: "Enabled on some nodes",
+    agent: "Receive notifications sent by agents", device: "On this device", permissions: "Agent permissions", allowAgent: "Allow agents to send notifications",
+    defaultOn: "Now on by default for your account only.", preferenceFailed: "Notification preferences were not updated. Try again.",
+    legacyNodes: "Some older nodes still require completion notifications to be enabled in node details.", legacyGeneration: "Generate session completion notifications (legacy node)",
     banners: "Show notification banners in the top right",
     bannerActions: "Notification banner options", disableBanners: "Turn off notification banners",
     system: "System notifications", systemMode: "Notify me", backgroundOnly: "Only in the background", whenAway: "When not viewing the session",

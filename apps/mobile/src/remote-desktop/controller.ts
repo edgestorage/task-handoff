@@ -124,6 +124,9 @@ export class RemoteDesktopController {
   private fallbackConfiguredHeight = 0;
   private fallbackDecodedDimensions?: { width: number; height: number };
   private fallbackUpgradeStartedAt = 0;
+  private webRTCFramesDecoded?: number;
+  private webRTCPath?: 'p2p' | 'turn';
+  private webRTCSize?: { width: number; height: number };
   private readonly fallbackRttProbe = new RemoteDesktopRttProbe();
   private readonly fallbackReceiveRate = new RemoteDesktopReceiveRateMeter();
   private fallbackDiagnosticsTimer?: ReturnType<typeof setInterval>;
@@ -228,7 +231,7 @@ export class RemoteDesktopController {
           height: event.height,
           state: this.fallbackState,
         });
-        if (this.fallbackState === 'active') this.setVideoDimensions(event.width, event.height);
+        if (this.fallbackState === 'active') this.publishVideoDimensions(event.width, event.height);
       });
     } catch {
       // Decoder geometry is optional; configure dimensions remain the fallback.
@@ -242,6 +245,15 @@ export class RemoteDesktopController {
    * mapping always consume one authoritative video geometry. */
   setVideoDimensions(width: number, height: number) {
     if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) return;
+    this.webRTCSize = { width, height };
+    if (this.snapshotValue.path === 'websocket') {
+      this.requestTransportUpgrade();
+      return;
+    }
+    this.publishVideoDimensions(width, height);
+  }
+
+  private publishVideoDimensions(width: number, height: number) {
     const nextWidth = Math.round(width);
     const nextHeight = Math.round(height);
     if (nextWidth === this.snapshotValue.videoWidth && nextHeight === this.snapshotValue.videoHeight) return;
@@ -295,7 +307,7 @@ export class RemoteDesktopController {
         return;
       }
       this.session = created;
-      diagnosticLog.info('remote.desktop.session.created', { viewerSessionId: created.snapshot.viewerSessionId, target: this.snapshotValue.target.kind });
+      diagnosticLog.info('remote.desktop.session.created', { viewerSessionId: created.snapshot.viewerSessionId, target: this.snapshotValue.target.kind, clipboardSupported: this.clipboardSupported });
       this.applySnapshot(created.snapshot);
       const availability = this.snapshotValue.transportAvailability;
       if (!availability.p2p && !availability.turn && !availability.websocket) {
@@ -455,10 +467,24 @@ export class RemoteDesktopController {
     }
   }
 
+  private logClipboard(event: string, details: Record<string, boolean | number | undefined> = {}, failed = false) {
+    const fallback = this.fallbackState === 'active';
+    diagnosticLog[failed ? 'warn' : 'info'](`remote.desktop.clipboard.${event}`, {
+      viewerSessionId: this.session?.snapshot.viewerSessionId,
+      transport: fallback ? 'websocket' : 'webrtc',
+      channelState: fallback ? this.fallbackControl?.readyState : this.channels.get('clipboard')?.readyState,
+      active: this.active,
+      enabled: this.snapshotValue.clipboardEnabled,
+      ...details,
+    });
+  }
+
   private requestClipboardEnabled(enabled: boolean, automatic = false) {
     this.clipboardRequestAutomatic = automatic;
     this.clipboardRequestedEnabled = enabled;
-    if (!this.wire('control', 'clipboard.enable', { enabled })) {
+    const seq = this.transmit('control', 'clipboard.enable', { enabled });
+    this.logClipboard('request', { requested: enabled, automatic, seq, sent: seq !== undefined }, seq === undefined);
+    if (seq === undefined) {
       this.clipboardRequestAutomatic = false;
       this.clipboardRequestedEnabled = false;
       this.update({
@@ -789,6 +815,8 @@ export class RemoteDesktopController {
           if (this.snapshotValue.inputRequested) this.resumeWanted();
         };
       } else if (label === 'clipboard') {
+        channel.onopen = () => { if (this.peer === peer) this.logClipboard('channel.open'); };
+        channel.onclose = () => { if (this.peer === peer) this.logClipboard('channel.close'); };
         channel.onmessage = (event: any) => this.handleControlMessage(event?.data, 'clipboard');
       }
     }
@@ -797,8 +825,9 @@ export class RemoteDesktopController {
       const stream = event?.streams?.[0];
       if (!stream) return;
       const url = typeof stream.toURL === 'function' ? stream.toURL() : undefined;
-      if (url) this.update({ streamURL: url, path: this.snapshotValue.path || 'p2p' });
-      this.applyPath(this.snapshotValue.path);
+      if (!url) return;
+      this.update({ streamURL: url });
+      if (this.fallbackState === 'idle') this.applyPath(this.webRTCPath ?? (this.snapshotValue.transportAvailability.p2p ? 'p2p' : 'turn'));
     });
     peer.addEventListener('icecandidate', (event: any) => {
       if (this.peer !== peer || !this.signalOpen || !event?.candidate) return;
@@ -820,7 +849,6 @@ export class RemoteDesktopController {
         this.clearStartupTimeout();
         this.update({ phase: this.snapshotValue.paused ? 'paused' : 'connected' });
         this.startStatsWatch(peer);
-        if (this.fallbackState === 'active' || this.fallbackState === 'switching') this.requestTransportUpgrade();
       } else if (state === 'failed') {
         void this.beginFallback('ice-failed', 'REMOTE_DESKTOP_ICE_FAILED', false);
       } else if (state === 'disconnected') {
@@ -834,7 +862,6 @@ export class RemoteDesktopController {
         this.clearStartupTimeout();
         this.update({ phase: this.snapshotValue.paused ? 'paused' : 'connected' });
         this.startStatsWatch(peer);
-        if (this.fallbackState === 'active' || this.fallbackState === 'switching') this.requestTransportUpgrade();
       } else if (peer.connectionState === 'failed') {
         void this.beginFallback('ice-failed', 'REMOTE_DESKTOP_ICE_FAILED', false);
       }
@@ -873,7 +900,10 @@ export class RemoteDesktopController {
   }
 
   private async applySnapshot(snapshot: DesktopSessionSnapshot) {
-    if (this.destroyed) return;
+    if (this.destroyed || snapshot.viewerSessionId !== this.session?.snapshot.viewerSessionId) return;
+    const previous = this.snapshotValue.session;
+    const sameViewer = previous?.viewerSessionId === snapshot.viewerSessionId;
+    if (sameViewer && snapshot.sessionRevision < previous.sessionRevision) return;
     if (snapshot.phase === 'stopped' || snapshot.phase === 'failed') {
       await this.fail(snapshot.reason || 'REMOTE_DESKTOP_SESSION_CLOSED', 'The remote desktop session ended.');
       return;
@@ -892,8 +922,11 @@ export class RemoteDesktopController {
       viewerCount: snapshot.viewerCount,
       viewerSources: Array.isArray(snapshot.viewerSources) ? snapshot.viewerSources : [],
     });
+    if (sameViewer && previous.transport === 'websocket-fallback' && snapshot.transport === 'webrtc'
+      && snapshot.sessionRevision > previous.sessionRevision && this.fallbackUpgradeStartedAt) {
+      this.commitTransportUpgrade('snapshot');
+    }
     if (this.active && this.snapshotValue.inputRequested) this.resumeWanted();
-    if (snapshot.transport === 'webrtc' && this.fallbackState !== 'idle') this.commitTransportUpgrade();
   }
 
   private async beginFallback(reason: 'ice-failed' | 'recovery-timeout', diagnosticCode: string | undefined, proactive: boolean) {
@@ -969,10 +1002,12 @@ export class RemoteDesktopController {
           else this.handleFallbackBinary(data, attempt);
         },
         onError: (cause) => {
+          if (attempt !== this.fallbackAttempt || this.fallbackMedia !== media) return;
           diagnosticLog.warn('remote.desktop.fallback.media.error', { attempt, code: cause.code, message: cause.message });
           this.handleFallbackTransportFailure(attempt, 'media-error');
         },
         onClose: (event) => {
+          if (attempt !== this.fallbackAttempt || this.fallbackMedia !== media) return;
           diagnosticLog.warn('remote.desktop.fallback.media.close', { attempt, code: event.code, reason: event.reason });
           this.handleFallbackTransportFailure(attempt, 'media-close');
         },
@@ -985,10 +1020,12 @@ export class RemoteDesktopController {
           catch { this.handleFallbackTransportFailure(attempt, 'control-message-parse'); }
         },
         onError: (cause) => {
+          if (attempt !== this.fallbackAttempt || this.fallbackControl !== control) return;
           diagnosticLog.warn('remote.desktop.fallback.control.error', { attempt, code: cause.code, message: cause.message });
           this.handleFallbackTransportFailure(attempt, 'control-error');
         },
         onClose: (event) => {
+          if (attempt !== this.fallbackAttempt || this.fallbackControl !== control) return;
           diagnosticLog.warn('remote.desktop.fallback.control.close', { attempt, code: event.code, reason: event.reason });
           this.handleFallbackTransportFailure(attempt, 'control-close');
         },
@@ -1175,8 +1212,8 @@ export class RemoteDesktopController {
       this.markFallbackReady();
       return;
     }
-    if (value?.type === 'transport.upgraded') {
-      this.commitTransportUpgrade();
+    if (value?.type === 'transport.upgraded' && value.payload?.transport === 'webrtc') {
+      this.commitTransportUpgrade('ack');
       return;
     }
     if (value?.type === 'fallback.error') {
@@ -1188,7 +1225,7 @@ export class RemoteDesktopController {
   }
 
   private markFallbackReady() {
-    if (!this.fallbackSession) return;
+    if (!this.fallbackSession || this.fallbackState !== 'switching') return;
     this.clearFallbackPairTimer();
     this.clearWebRTCTimers();
     this.clearStartupTimeout();
@@ -1197,19 +1234,17 @@ export class RemoteDesktopController {
     diagnosticLog.info('remote.desktop.fallback.ready', { attempt: this.fallbackAttempt });
     this.fallbackNeedsKeyframe = true;
     this.fallbackFirstFrame = false;
-    this.update({ phase: this.snapshotValue.paused ? 'paused' : 'connected', streamURL: undefined, error: undefined });
+    this.releaseInputState();
+    this.update({ phase: this.snapshotValue.paused ? 'paused' : 'connected', error: undefined });
     this.applyPath('websocket');
     this.applyFallbackVideoMetadata();
-    if (this.fallbackDecodedDimensions) this.setVideoDimensions(this.fallbackDecodedDimensions.width, this.fallbackDecodedDimensions.height);
+    if (this.fallbackDecodedDimensions) this.publishVideoDimensions(this.fallbackDecodedDimensions.width, this.fallbackDecodedDimensions.height);
     this.startFallbackDiagnostics();
     this.sendVisibility();
     this.applyStreamResolution();
     this.enableClipboardByDefault();
     this.requestFallbackKeyframe();
     if (this.active && this.snapshotValue.inputRequested) this.resumeWanted();
-    if (this.peer && (this.peer.connectionState === 'connected' || this.peer.iceConnectionState === 'connected' || this.peer.iceConnectionState === 'completed')) {
-      this.requestTransportUpgrade();
-    }
   }
 
   private startFallbackDiagnostics() {
@@ -1285,7 +1320,7 @@ export class RemoteDesktopController {
     diagnosticLog.warn('remote.desktop.fallback.failure.trigger', { attempt, trigger, state: this.fallbackState });
     this.clearFallbackPairTimer();
     this.closeFallbackSockets('transport-failure');
-    void resetRemoteDesktopDecoder().catch(() => undefined);
+    this.fallbackAssembler.reset();
     this.fallbackFirstFrame = false;
     this.clearFallbackVideoMetadata();
     this.fallbackNeedsKeyframe = true;
@@ -1295,12 +1330,6 @@ export class RemoteDesktopController {
       state: this.fallbackState,
       iceConnectionState: this.peer?.iceConnectionState,
     });
-    const progress = remoteDesktopWebRTCProgress(Boolean(this.peer), this.peer?.iceConnectionState);
-    if (progress === 'connected' && (this.fallbackState === 'switching' || this.fallbackState === 'reconnecting')) {
-      this.cancelFallbackAttempt();
-      if (this.snapshotValue.inputRequested) this.resumeWanted();
-      return;
-    }
     this.fallbackDeadline = nextRemoteDesktopFallbackDeadline(Date.now(), this.fallbackDeadline);
     if (Date.now() >= this.fallbackDeadline) {
       this.fallbackState = 'failed';
@@ -1317,19 +1346,21 @@ export class RemoteDesktopController {
       this.fallbackRetryTimer = undefined;
       if (next !== this.fallbackAttempt || this.destroyed) return;
       this.fallbackState = 'idle';
-      void this.beginFallback('recovery-timeout', 'REMOTE_DESKTOP_FALLBACK_RECOVERY', progress === 'recoverable');
+      void this.beginFallback('recovery-timeout', 'REMOTE_DESKTOP_FALLBACK_RECOVERY', false);
     }, REMOTE_DESKTOP_FALLBACK_RETRY_MS);
   }
 
   private requestTransportUpgrade() {
-    if (this.fallbackState === 'idle' || this.fallbackState === 'failed') return;
-    if (this.fallbackUpgradeStartedAt === 0) this.fallbackUpgradeStartedAt = Date.now();
+    if (this.fallbackState !== 'active' || this.fallbackUpgradeStartedAt || !this.snapshotValue.streamURL) return;
+    if (this.peer?.connectionState !== 'connected' && this.peer?.iceConnectionState !== 'connected' && this.peer?.iceConnectionState !== 'completed') return;
+    this.fallbackUpgradeStartedAt = Date.now();
+    diagnosticLog.info('remote.desktop.upgrade.request', { attempt: this.fallbackAttempt, sessionRevision: this.snapshotValue.session?.sessionRevision });
     this.sendTransportUpgrade();
   }
 
   private sendTransportUpgrade() {
     this.clearFallbackUpgrade();
-    if (this.destroyed || (this.fallbackState !== 'active' && this.fallbackState !== 'switching')) return;
+    if (this.destroyed || this.fallbackState !== 'active') return;
     this.wire('control', 'transport.upgrade');
     if (Date.now() - this.fallbackUpgradeStartedAt < FALLBACK_UPGRADE_TIMEOUT_MS) {
       this.fallbackUpgradeTimer = setTimeout(() => this.sendTransportUpgrade(), FALLBACK_UPGRADE_RETRY_MS);
@@ -1338,11 +1369,11 @@ export class RemoteDesktopController {
     }
   }
 
-  private commitTransportUpgrade() {
-    if (this.fallbackState === 'idle') return;
-    this.clearFallbackUpgrade();
+  private commitTransportUpgrade(confirmation: 'ack' | 'snapshot') {
+    if (this.fallbackState !== 'active' || !this.fallbackUpgradeStartedAt) return;
+    diagnosticLog.info('remote.desktop.upgrade.confirmed', { confirmation, attempt: this.fallbackAttempt, sessionRevision: this.snapshotValue.session?.sessionRevision });
+    this.releaseInputState();
     this.closeFallbackSockets('transport-upgraded');
-    void resetRemoteDesktopDecoder().catch(() => undefined);
     this.fallbackAssembler.reset();
     this.fallbackState = 'idle';
     this.fallbackAttempt += 1;
@@ -1350,8 +1381,9 @@ export class RemoteDesktopController {
     this.fallbackFirstFrame = false;
     this.clearFallbackVideoMetadata();
     this.fallbackNeedsKeyframe = true;
-    this.update({ path: this.snapshotValue.path === 'websocket' ? undefined : this.snapshotValue.path, transportDiagnostics: undefined, streamURL: this.snapshotValue.streamURL, phase: this.snapshotValue.paused ? 'paused' : 'connected' });
-    this.applyPath(this.snapshotValue.path);
+    this.applyPath(this.webRTCPath ?? (this.snapshotValue.transportAvailability.p2p ? 'p2p' : 'turn'));
+    if (this.webRTCSize) this.publishVideoDimensions(this.webRTCSize.width, this.webRTCSize.height);
+    this.applyStreamResolution();
     this.sendVisibility();
     this.requestKeyframe();
     if (this.snapshotValue.inputRequested) this.resumeWanted();
@@ -1367,6 +1399,7 @@ export class RemoteDesktopController {
     this.fallbackDeadline = 0;
     this.clearFallbackVideoMetadata();
     this.updateTransportState('websocket', 'idle');
+    if (this.snapshotValue.inputRequested) this.resumeWanted();
   }
 
   private requestFallbackKeyframe() {
@@ -1385,6 +1418,7 @@ export class RemoteDesktopController {
   }
 
   private handleControlValue(value: any, channel: 'control' | 'clipboard' = 'control') {
+    const replySeq = Number.isSafeInteger(value?.seq) ? Number(value.seq) : undefined;
     if (value?.type === 'clipboard.enabled') {
       const enabled = value.payload?.enabled === true;
       const wasPending = this.snapshotValue.clipboardPending;
@@ -1399,16 +1433,20 @@ export class RemoteDesktopController {
         ...(enabled ? { clipboardError: undefined } : {}),
         ...(failedExplicitRequest ? { clipboardError: { code: 'REMOTE_DESKTOP_CLIPBOARD_UNAVAILABLE', message: 'Clipboard unavailable.' } } : {}),
       });
+      this.logClipboard('enabled', { replySeq, wasPending, requested: requestedEnabled, automatic, showingError: !!this.snapshotValue.clipboardError }, requestedEnabled && !enabled);
       if (enabled) this.startClipboardSync();
       else this.stopClipboardSync(true);
     } else if (value?.type === 'clipboard.text') {
       const text = typeof value.payload?.text === 'string' ? value.payload.text : '';
-      if (utf8Length(text) > REMOTE_DESKTOP_MAX_CLIPBOARD_TEXT_BYTES) {
+      const bytes = utf8Length(text);
+      this.logClipboard('remote.received', { replySeq, bytes, duplicate: text === this.lastLocalClipboardText, busy: this.clipboardWriteInFlight, oversized: bytes > REMOTE_DESKTOP_MAX_CLIPBOARD_TEXT_BYTES });
+      if (bytes > REMOTE_DESKTOP_MAX_CLIPBOARD_TEXT_BYTES) {
         this.update({ clipboardError: { code: 'REMOTE_DESKTOP_CLIPBOARD_TOO_LARGE', message: 'Remote clipboard text is too large.' } });
         return;
       }
       this.queueRemoteClipboardText(text);
     } else if (value?.type === 'clipboard.written') {
+      this.logClipboard('local.ack', { replySeq });
       return;
     } else if (value?.type === 'input.resumed') {
       this.inputEpoch = Number(value.payload?.inputEpoch) || 0;
@@ -1464,6 +1502,7 @@ export class RemoteDesktopController {
     } else if (value?.type === 'error') {
       const code = typeof value.payload?.code === 'string' ? value.payload.code : 'REMOTE_DESKTOP_MESSAGE_INVALID';
       if (channel === 'clipboard' || code.startsWith('REMOTE_DESKTOP_CLIPBOARD')) {
+        this.logClipboard('remote.error', { replySeq, oversized: code === 'REMOTE_DESKTOP_CLIPBOARD_TOO_LARGE', unavailable: code === 'REMOTE_DESKTOP_CLIPBOARD_UNAVAILABLE' }, true);
         this.update({ clipboardPending: false, clipboardError: { code, message: code } });
         return;
       }
@@ -1492,6 +1531,7 @@ export class RemoteDesktopController {
   }
 
   private resumeWanted() {
+    if (this.fallbackState === 'switching' || this.fallbackState === 'reconnecting') return;
     if (this.destroyed || !this.active || this.snapshotValue.paused || this.snapshotValue.inputEnabled || this.snapshotValue.inputPending || this.inputResumeRetryTimer !== undefined) return;
     // mediaPaused is a snapshot projection and can be stale across fallback
     // reconnects. Visibility and input resume share one ordered control
@@ -1663,16 +1703,20 @@ export class RemoteDesktopController {
     if (this.destroyed || this.clipboardSubscription || !this.snapshotValue.clipboardEnabled) return;
     try {
       this.clipboardSubscription = Clipboard.addClipboardListener(({ contentTypes }) => {
-        if (!contentTypes.includes(Clipboard.ContentType.PLAIN_TEXT) && !contentTypes.includes(Clipboard.ContentType.HTML)) return;
+        const hasText = contentTypes.includes(Clipboard.ContentType.PLAIN_TEXT) || contentTypes.includes(Clipboard.ContentType.HTML);
+        this.logClipboard('local.changed', { hasText, busy: this.clipboardReadInFlight, pendingRemote: this.pendingRemoteClipboardText !== undefined });
+        if (!hasText) return;
         void this.syncLocalClipboard();
       });
-    } catch (cause) {
-      diagnosticLog.warn('remote.desktop.clipboard.listener.failed', { message: errorMessage(cause) });
+      this.logClipboard('listener.ready');
+    } catch {
+      this.logClipboard('listener.failed', {}, true);
       this.update({ clipboardError: { code: 'REMOTE_DESKTOP_CLIPBOARD_UNAVAILABLE', message: 'Clipboard unavailable.' } });
     }
   }
 
   private stopClipboardSync(reset = false) {
+    if (this.clipboardSubscription) this.logClipboard('listener.stop', { reset });
     this.clipboardSubscription?.remove();
     this.clipboardSubscription = undefined;
     this.clipboardWriteGeneration += 1;
@@ -1688,6 +1732,7 @@ export class RemoteDesktopController {
   }
 
   private async syncClipboardAfterActive() {
+    this.logClipboard('resume', { pendingRemote: this.pendingRemoteClipboardText !== undefined });
     await this.flushPendingRemoteClipboard();
     await this.syncLocalClipboard();
   }
@@ -1704,11 +1749,13 @@ export class RemoteDesktopController {
     }
     this.clipboardReadInFlight = true;
     try {
+      this.logClipboard('local.read');
       const text = await Clipboard.getStringAsync();
       this.clipboardReadFailed = false;
       this.sendLocalClipboardText(text);
     } catch (cause) {
       if (!this.clipboardReadFailed) {
+        this.logClipboard('local.read.failed', {}, true);
         this.clipboardReadFailed = true;
         this.update({ clipboardError: { code: 'REMOTE_DESKTOP_CLIPBOARD_UNAVAILABLE', message: errorMessage(cause) } });
       }
@@ -1723,14 +1770,18 @@ export class RemoteDesktopController {
 
   private sendLocalClipboardText(text: string) {
     if (this.destroyed || !this.snapshotValue.clipboardEnabled) return;
+    const bytes = utf8Length(text);
+    this.logClipboard('local.result', { bytes, duplicate: text === this.lastLocalClipboardText, echo: text === this.lastRemoteClipboardText, oversized: bytes > REMOTE_DESKTOP_MAX_CLIPBOARD_TEXT_BYTES });
     if (text === this.lastLocalClipboardText) return;
     this.lastLocalClipboardText = text;
     if (!text || text === this.lastRemoteClipboardText) return;
-    if (utf8Length(text) > REMOTE_DESKTOP_MAX_CLIPBOARD_TEXT_BYTES) {
+    if (bytes > REMOTE_DESKTOP_MAX_CLIPBOARD_TEXT_BYTES) {
       this.update({ clipboardError: { code: 'REMOTE_DESKTOP_CLIPBOARD_TOO_LARGE', message: 'Clipboard text is too large.' } });
       return;
     }
-    if (!this.wire('clipboard', 'clipboard.write', { text }, REMOTE_DESKTOP_MAX_CLIPBOARD_WIRE_BYTES)) {
+    const seq = this.transmit('clipboard', 'clipboard.write', { text }, REMOTE_DESKTOP_MAX_CLIPBOARD_WIRE_BYTES);
+    this.logClipboard('local.send', { bytes, seq, sent: seq !== undefined }, seq === undefined);
+    if (seq === undefined) {
       this.update({ clipboardError: { code: 'REMOTE_DESKTOP_CLIPBOARD_UNAVAILABLE', message: 'Clipboard channel unavailable.' } });
       return;
     }
@@ -1760,6 +1811,7 @@ export class RemoteDesktopController {
       const applied = await Clipboard.setStringAsync(text);
       if (!applied) throw new Error('REMOTE_DESKTOP_CLIPBOARD_UNAVAILABLE');
       if (generation !== this.clipboardWriteGeneration) return;
+      this.logClipboard('remote.applied', { bytes: utf8Length(text) });
       if (this.pendingRemoteClipboardText === text) this.pendingRemoteClipboardText = undefined;
       this.clipboardWriteFailed = false;
       this.update({ clipboardError: undefined });
@@ -1767,6 +1819,7 @@ export class RemoteDesktopController {
     } catch (cause) {
       if (generation !== this.clipboardWriteGeneration) return;
       if (!this.clipboardWriteFailed) {
+        this.logClipboard('remote.apply.failed', { bytes: utf8Length(text) }, true);
         this.clipboardWriteFailed = true;
         this.update({ clipboardError: { code: 'REMOTE_DESKTOP_CLIPBOARD_UNAVAILABLE', message: errorMessage(cause) } });
       }
@@ -2047,11 +2100,26 @@ export class RemoteDesktopController {
 
   private async refreshTransportPath(peer: RTCPeerConnection) {
     try {
+      const attempt = this.fallbackAttempt;
       const stats = await peer.getStats();
+      if (this.destroyed || this.peer !== peer || attempt !== this.fallbackAttempt) return;
+      let decoded = 0;
+      stats.forEach((report: { type: string; kind?: string; mediaType?: string; framesDecoded?: number }) => {
+        if (report.type === 'inbound-rtp' && (report.kind ?? report.mediaType) === 'video' && Number.isSafeInteger(report.framesDecoded)) {
+          decoded = Math.max(decoded, report.framesDecoded ?? 0);
+        }
+      });
+      const advanced = this.webRTCFramesDecoded !== undefined && decoded > this.webRTCFramesDecoded;
+      this.webRTCFramesDecoded = decoded;
       const receiveSample = parseRemoteDesktopWebRTCReceiveSample(stats as Parameters<typeof parseRemoteDesktopWebRTCReceiveSample>[0]);
       const diagnostics = parseRemoteDesktopWebRTCStats(stats as Parameters<typeof parseRemoteDesktopWebRTCStats>[0], this.webRTCReceiveSample);
       this.webRTCReceiveSample = receiveSample;
       const path = diagnostics?.path;
+      if (path && this.snapshotValue.transportAvailability[path]) this.webRTCPath = path;
+      if (this.fallbackState !== 'idle') {
+        if (advanced) this.requestTransportUpgrade();
+        return;
+      }
       if (!path) return;
       if (path === 'turn' && !this.snapshotValue.transportAvailability.turn) return;
       if (path === 'p2p' && !this.snapshotValue.transportAvailability.p2p) return;
@@ -2147,6 +2215,9 @@ export class RemoteDesktopController {
   private closePeer() {
     const peer = this.peer;
     this.peer = undefined;
+    this.webRTCFramesDecoded = undefined;
+    this.webRTCPath = undefined;
+    this.webRTCSize = undefined;
     this.webRTCReceiveSample = undefined;
     this.stopStatsWatch();
     try { peer?.close(); } catch { /* native close is best effort */ }
@@ -2154,6 +2225,8 @@ export class RemoteDesktopController {
   }
 
   private closeFallbackSockets(reason: string) {
+    this.clearFallbackUpgrade();
+    this.fallbackUpgradeStartedAt = 0;
     this.decodeQueue.clear();
     const media = this.fallbackMedia;
     const control = this.fallbackControl;
@@ -2253,7 +2326,13 @@ export class RemoteDesktopController {
 
   private async fail(code: string, message: string) {
     if (this.destroyed) return;
-    diagnosticLog.warn('remote.desktop.fail', { code, message });
+    diagnosticLog.warn('remote.desktop.fail', {
+      code, message, viewerSessionId: this.session?.snapshot.viewerSessionId,
+      target: this.snapshotValue.target.kind, path: this.snapshotValue.path,
+      sessionRevision: this.snapshotValue.session?.sessionRevision,
+      width: this.snapshotValue.videoWidth, height: this.snapshotValue.videoHeight,
+      codec: this.snapshotValue.videoCodec, inputEpoch: this.inputEpoch,
+    });
     this.stopClipboardSync(true);
     this.clipboardAutoEnableAttempted = false;
     this.clipboardRequestAutomatic = false;

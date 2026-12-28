@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import { stripTypeScriptTypes } from "node:module";
 import test from "node:test";
+import { commandTokenAt, parseAiSessionCommand } from "@task-handoff/control-plane-client";
 import {
   aiSessionComposerLocalActions,
   matchingComposerCommands,
@@ -37,11 +39,63 @@ test("local command parsing only accepts available actions and leaves unknown sl
   assert.equal(parseComposerLocalCommand("open /diff", "/", ["diff"]), undefined);
 });
 
-test("composer command selection executes directly and clears the command draft", () => {
-  assert.match(composer, /function executeComposerCommand[\s\S]*replaceRange\(0, props\.modelValue\.length, ""\)[\s\S]*command\.kind === "local"[\s\S]*emit\("localCommand", \{ action: command\.name \}\)[\s\S]*emit\("command", \{ command: command\.name \}\)/);
-  assert.match(composer, /executeComposerCommand\(command\);/);
-  assert.match(composer, /@click="executeComposerCommand\(command, \$event\)"/);
-  assert.doesNotMatch(composer, /command\.argumentHintKey|replaceComposerCommandToken|function selectCommand/);
+function commandMenu(text, trigger = "/", prefix = "") {
+  const props = { modelValue: prefix + text, mentionContext: { provider: "codex" } };
+  const events = [];
+  const scope = {
+    props, commandTokenAt, parseAiSessionCommand, parseComposerLocalCommand,
+    commandOpen: { value: true }, commandTrigger: { value: trigger }, activeCommandIndex: { value: 0 },
+    commandQuery: { value: text.slice(trigger.length).split(" ")[0] },
+    localActions: { value: ["files"] }, automaticMention: {}, mentions: { open: { value: false } },
+    editing: { value: false }, hasDraft: { value: true }, canRun: { value: true },
+    userText: { get value() { return props.modelValue.slice(prefix.length); } },
+    inputEl: { value: { replaceRange(start, end, inserted) {
+      props.modelValue = props.modelValue.slice(0, start) + inserted + props.modelValue.slice(end);
+    } } },
+    emit: (...args) => events.push(args), retainFocusAfterAction() {},
+  };
+  scope.commandCandidates = { value: matchingComposerCommands(scope.commandQuery.value, "codex", scope.localActions.value) };
+  const handlers = stripTypeScriptTypes(
+    composer.slice(composer.indexOf("function submit()"), composer.indexOf("function acceptNextInputSuggestion"))
+    + composer.slice(composer.indexOf("function selectComposerCommand"), composer.indexOf("function commandIcon")),
+  );
+  const { handleInputKeydown, selectComposerCommand } = new Function(...Object.keys(scope),
+    `${handlers}\nreturn { handleInputKeydown, selectComposerCommand };`)(...Object.values(scope));
+  return { props, events, select(key) {
+    const event = new Event(key === "click" ? "click" : "keydown", { cancelable: true });
+    if (key === "click") selectComposerCommand(scope.commandCandidates.value[0], event);
+    else handleInputKeydown(Object.assign(event, { key }));
+    assert.equal(event.defaultPrevented, true);
+  } };
+}
+
+test("goal selection completes the draft and only a subsequent Enter submits the objective", () => {
+  assert.match(composer, /@click="selectComposerCommand\(command, \$event\)"/);
+  for (const [text, key] of [["/go", "Enter"], ["/goal", "Enter"], ["/go", "Tab"], ["/go", "click"]]) {
+    const menu = commandMenu(text);
+    menu.select(key);
+    assert.equal(menu.props.modelValue, "/goal ");
+    assert.deepEqual(menu.events, []);
+    menu.props.modelValue += "finish the migration";
+    menu.select("Enter");
+    assert.deepEqual(menu.events, [["command", { command: "goal", argument: "finish the migration" }]]);
+  }
+});
+
+test("goal completion preserves the trigger, automatic mention and existing argument", () => {
+  const menu = commandMenu("!go pause", "!", "@repo ");
+  menu.select("Enter");
+  assert.equal(menu.props.modelValue, "@repo !goal pause");
+  assert.deepEqual(menu.events, []);
+});
+
+test("rename, idle actions and local commands still execute immediately", () => {
+  for (const name of ["rename", "review", "compact", "files"]) {
+    const menu = commandMenu(`/${name}`);
+    menu.select("Enter");
+    assert.equal(menu.props.modelValue, "");
+    assert.deepEqual(menu.events, [name === "files" ? ["localCommand", { action: name }] : ["command", { command: name }]]);
+  }
 });
 
 test("browser command accepts only http and https URLs", () => {

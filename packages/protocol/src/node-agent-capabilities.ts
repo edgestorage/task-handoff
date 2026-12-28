@@ -160,6 +160,7 @@ export const NodeAgentCapabilitiesSchema = z.object({
   cloudRelayReplacement: z.boolean().optional(),
   notifications: z.boolean().optional(),
   sessionCompletionNotifications: z.boolean().optional(),
+  automaticCompletionNotifications: z.boolean().optional(),
   retainedStorage: z.boolean().optional(),
   kubernetes: NodeAgentKubernetesCapabilitiesSchema.optional(),
   modelEndpointProbe: z.boolean().optional(),
@@ -183,6 +184,7 @@ export const NodeAgentCapabilitiesSchema = z.object({
   stories: NodeAgentStoryCapabilitiesSchema.optional(),
   // Compatibility for v0.0.28: absent node-agents reject codexSettings in instance patches.
   codexManagedSettings: z.boolean().optional(),
+  openCodeBriefToolUpdates: z.boolean().optional(),
   // Additive capability: older Node Agents expose neither the trust snapshot
   // nor its decision routes, so readers close this feature domain instead of
   // polling an endpoint that returns 404.
@@ -226,6 +228,7 @@ export function normalizeNodeAgentCapabilities(capabilities: unknown): NodeAgent
     retainedStorage: source.retainedStorage === true,
     notifications: source.notifications === true,
     sessionCompletionNotifications: source.notifications === true && source.sessionCompletionNotifications === true,
+    automaticCompletionNotifications: source.notifications === true && source.automaticCompletionNotifications === true,
     cloudRelayReplacement: source.cloudRelayReplacement === true,
     updateObservation: typeof source.updateObservation === "boolean" ? source.updateObservation : undefined,
     ...(rawStories ? { stories: { ...rawStories, contextSettings, assistantStories } } : {}),
@@ -344,6 +347,10 @@ export function supportsNodeCodexManagedSettings(capabilities: unknown) {
   return normalizeNodeAgentCapabilities(capabilities).codexManagedSettings === true;
 }
 
+export function supportsNodeOpenCodeBriefToolUpdates(capabilities: unknown) {
+  return normalizeNodeAgentCapabilities(capabilities).openCodeBriefToolUpdates === true;
+}
+
 /** 缺失即不支持；旧 Node Agent 不提供控制面信任快照与撤销接口。 */
 export function supportsNodeCloudRelayReplacement(capabilities: unknown) {
   return normalizeNodeAgentCapabilities(capabilities).cloudRelayReplacement === true;
@@ -419,6 +426,10 @@ export function supportsNodeNotifications(capabilities: unknown) {
 
 export function supportsSessionCompletionNotifications(capabilities: unknown) {
   return normalizeNodeAgentCapabilities(capabilities).sessionCompletionNotifications === true;
+}
+
+export function supportsAutomaticCompletionNotifications(capabilities: unknown) {
+  return normalizeNodeAgentCapabilities(capabilities).automaticCompletionNotifications === true;
 }
 
 /** 缺失即不支持TH小程序 Agent 工具域；只关闭该域，不影响已有 Story 工具。 */

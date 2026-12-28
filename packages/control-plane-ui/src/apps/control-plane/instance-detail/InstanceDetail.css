@@ -15,10 +15,6 @@
   min-height: 0;
 }
 
-.instance-detail-layout.preview-expanded {
-  display: flex;
-}
-
 .detail-empty {
   display: grid;
   min-height: 300px;

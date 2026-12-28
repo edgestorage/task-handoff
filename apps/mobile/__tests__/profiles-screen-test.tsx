@@ -11,7 +11,7 @@ import {
 import { mobileProfileStore } from '../src/control-plane/runtime';
 import { useCloudAccountState } from '../src/control-plane/use-cloud-account-state';
 import { subscribeDevice, subscriptions, watchSubscriptions, type Subscription } from '../src/notifications/devices';
-import { useOptionalMobileControlPlaneRuntime } from '../src/control-plane/use-mobile-control-plane-runtime';
+import { useOptionalMobileControlPlaneRuntime, type MobileControlPlaneDomain } from '../src/control-plane/use-mobile-control-plane-runtime';
 
 const mockPush = jest.fn();
 jest.mock('expo-router', () => ({
@@ -64,11 +64,24 @@ beforeEach(() => {
 test('Settings follows the current Control Plane subscription without requiring a cloud account', async () => {
   mockStore.list.mockResolvedValue([direct]);
   mockStore.active.mockResolvedValue(direct);
-  const runtime = { profile: direct, api: {}, notificationCapability: true } as ReturnType<typeof useOptionalMobileControlPlaneRuntime>;
+  const unregister = jest.fn();
+  const runtime = {
+    profile: direct,
+    notificationCapability: true,
+    coordinator: { register(domain: MobileControlPlaneDomain) {
+      void domain.start(new AbortController().signal);
+      return unregister;
+    } },
+    api: { aiSessions: { notifications: async () => ({
+      shards: [], unavailable: [], preferences: { agent: true, sessionCompletion: false, revision: 1 },
+    }) } },
+  } as unknown as ReturnType<typeof useOptionalMobileControlPlaneRuntime>;
   jest.mocked(useOptionalMobileControlPlaneRuntime).mockReturnValue(runtime);
   jest.mocked(subscriptions).mockResolvedValue([]);
   const screen = await render(<SafeAreaProvider initialMetrics={metrics}><ProfilesScreen /></SafeAreaProvider>);
-  expect(await screen.findByText('Agent notifications')).toBeTruthy();
+  expect(await screen.findByLabelText('Receive notifications sent by agents')).toHaveProp('on', true);
+  expect(screen.getByLabelText('Add completed sessions to the notification center')).toHaveProp('on', false);
+  expect(screen.getByText('On this device')).toBeTruthy();
   expect(await screen.findByLabelText('Sound')).toBeDisabled();
   expect(subscribeDevice).not.toHaveBeenCalled();
   jest.mocked(subscriptions).mockResolvedValue([{ preview: true, sound: true } as Subscription]);
@@ -77,7 +90,9 @@ test('Settings follows the current Control Plane subscription without requiring 
   expect(screen.queryByLabelText('Test on this device')).toBeNull();
   jest.mocked(useOptionalMobileControlPlaneRuntime).mockReturnValue({ ...runtime!, notificationCapability: false });
   await screen.rerender(<SafeAreaProvider initialMetrics={metrics}><ProfilesScreen /></SafeAreaProvider>);
-  expect(screen.queryByText('Agent notifications')).toBeNull();
+  expect(screen.queryByText('Notification center')).toBeNull();
+  expect(screen.queryByText('On this device')).toBeNull();
+  expect(unregister).toHaveBeenCalled();
 });
 
 test('keeps diagnostic logging out of the initial profile screen', async () => {

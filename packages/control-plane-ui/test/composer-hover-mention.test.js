@@ -16,6 +16,7 @@ import {
   terminalTabMentionCandidate,
 } from "../src/components/ai-session/hoverMention.ts";
 import { mentionMessageForBindings, replaceMentionToken } from "../src/components/ai-session/mentions.ts";
+import { appendTerminalSelection, createTerminalSelection } from "../src/components/ai-session/terminalSelection.ts";
 
 const composer = fs.readFileSync(new URL("../src/components/ai-session/AiSessionComposer.vue", import.meta.url), "utf8");
 
@@ -360,6 +361,59 @@ test("fullscreen dock does not take ownership of an existing manual mention", as
   candidate.value = browserTargetCandidate;
   await nextTick();
   assert.deepEqual(dock.userDraft.value.bindings, manual.bindings);
+});
+
+test("adding terminal output pins its automatic mention in the draft and preserves other bindings", async () => {
+  const manual = replaceMentionToken({ value: "check @", cursor: 7, trigger: "@", candidate: aiSessionCandidate, bindings: [] });
+  const value = ref(manual.value);
+  const bindings = ref(manual.bindings);
+  const candidate = ref(terminalCandidate);
+  const dock = useDockMention({ value, bindings, candidate: () => candidate.value, context: mentionContext, trigger: () => "#", editing: () => false });
+  const append = (selection) => {
+    const draft = appendTerminalSelection({ value: value.value, bindings: bindings.value }, dock.automaticId.value, "#", terminalCandidate, selection);
+    value.value = draft.value;
+    bindings.value = draft.bindings;
+  };
+  append("  first\r\n  @literal");
+  append("second");
+  assert.equal(value.value, `${manual.value}\n#Build-shell\n  first\n  @literal\nsecond`);
+  candidate.value = undefined;
+  await nextTick();
+  const sent = mentionMessageForBindings(dock.userDraft.value.value, dock.userDraft.value.bindings);
+  assert.deepEqual(sent.mentions.map((item) => item.reference.path), [aiSessionCandidate.path, terminalCandidate.path]);
+  assert.equal(sent.message.slice(sent.mentions[1].start, sent.mentions[1].end), "#Build-shell");
+  assert.deepEqual(bindings.value[0], manual.bindings[0]);
+});
+
+test("terminal selection targets the current panel or dock and never redirects an open menu", () => {
+  const context = mentionContext();
+  const target = { ...context, floating: false };
+  const bridge = createTerminalSelection(() => target);
+  const received = [];
+  const register = (floating) => bridge.register({
+    floating: () => floating,
+    context: () => context,
+    append: (candidate, selection) => received.push([floating, candidate.path, selection]),
+  });
+  register(false);
+  const unregisterDock = register(true);
+  assert.equal(bridge.prepare(terminalCandidate, "  \n"), undefined);
+  assert.equal(bridge.prepare(undefined, "text"), undefined);
+  assert.equal(bridge.prepare({ ...terminalCandidate, path: "terminal://inst_0000000000002/app_0000000000001" }, "text"), undefined);
+  assert.equal(bridge.prepare(terminalCandidate, "panel")(), true);
+  const stale = bridge.prepare(terminalCandidate, "stale");
+  target.floating = true;
+  assert.equal(stale(), false);
+  const switched = bridge.prepare(terminalCandidate, "wrong session");
+  context.sessionId = target.sessionId = "another";
+  assert.equal(switched(), false);
+  context.kind = "creation";
+  target.sessionId = undefined;
+  assert.equal(bridge.prepare(terminalCandidate, "new")(), true);
+  const unmounted = bridge.prepare(terminalCandidate, "gone");
+  unregisterDock();
+  assert.equal(unmounted(), false);
+  assert.deepEqual(received, [[false, terminalCandidate.path, "panel"], [true, terminalCandidate.path, "new"]]);
 });
 
 test("composer exposes focused hover mentions with a Tab insertion shortcut", () => {

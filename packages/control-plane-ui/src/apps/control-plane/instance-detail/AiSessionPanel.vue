@@ -1711,7 +1711,7 @@ import { useSessionRemoteDesktopPreviewPresentation } from "./sessionRemoteDeskt
 import { loadAiSessionCreationPreferences, persistAiSessionCreationAgent, persistAiSessionCreationPreferences, preferredAiSessionCreationAgent } from "./aiSessionCreationPreferences";
 import { aiSessionCreationDraftKey, aiSessionMessageText, aiSessionStoryCreationDraftKey, clearAiSessionDraft, loadAiSessionDraftPayload, persistAiSessionDraftPayload } from "../useAiSessionDraft";
 import { clearAiSessionAttachmentDraft, useAiSessionAttachmentDraft } from "../useAiSessionAttachmentDraft";
-import { appendRepositoryInput, repositoryComposerKey } from "../repositoryComposer";
+import { repositoryComposerKey } from "../repositoryComposer";
 import {
   aiSessionPermissionKey,
   clearAiSessionPermissionMode,
@@ -3036,23 +3036,15 @@ let compactTurnWheelDelta = 0;
 let compactTurnWheelResetTimer: ReturnType<typeof setTimeout> | undefined;
 let sidebarResizeCleanup: (() => void) | undefined;
 const aiSessionActionBusy = ref(false);
-const repositoryComposer = inject(repositoryComposerKey, undefined);
-watch([() => repositoryComposer?.pending.value, composerEl, () => selectedSession.value?.id, () => props.instance.id], async ([input, composer, sessionId, instanceId], _previous, onCleanup) => {
-  if (!input || !composer || input.instanceId !== instanceId || input.sessionId !== sessionId) return;
-  let cancelled = false;
-  onCleanup(() => { cancelled = true; });
-  await attachmentDraftReady;
-  if (cancelled || repositoryComposer?.pending.value !== input || composerEl.value !== composer) return;
-  const result = appendRepositoryInput(input, {
-    instanceId: props.instance.id, sessionId: selectedSession.value?.id || "", cwd: selectedSession.value?.cwd,
-    busy: aiSessionActionBusy.value || !!queueComposerEdit.value || !!goalComposerEdit.value,
-    text: messageDraft.value, attachments: messageAttachments.value,
-  });
-  if (result.attachments) messageAttachments.value = result.attachments;
-  if (result.text !== undefined) messageDraft.value = result.text;
-  input.finish(result.error);
-  if (!result.error) void nextTick(() => composer.focus());
-}, { immediate: true, flush: "post" });
+inject(repositoryComposerKey, undefined)?.receive({
+  surface: "panel",
+  composer: composerEl,
+  target: () => selectedSession.value && { instanceId: props.instance.id, sessionId: selectedSession.value.id, cwd: selectedSession.value.cwd },
+  busy: () => aiSessionActionBusy.value || !!queueComposerEdit.value || !!goalComposerEdit.value,
+  text: messageDraft,
+  attachments: messageAttachments,
+  attachmentsReady: () => attachmentDraftReady,
+});
 const stoppingAppSessionId = ref("");
 const markingUnreadSessionId = ref("");
 const renameSessionTarget = ref<AiSessionSummary>();

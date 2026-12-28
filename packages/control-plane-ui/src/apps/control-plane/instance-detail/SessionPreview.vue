@@ -289,10 +289,6 @@
           session-kind="app-session"
           @open-workspace="$emit('openRepositoryWorkspace', $event)"
         />
-        <button v-if="compactShell && !standalone" type="button" class="preview-expand-button" :aria-label="previewExpanded ? t('sessions.tabs.restore') : t('sessions.tabs.expand')" :title="previewExpanded ? t('sessions.tabs.restoreShort') : t('sessions.tabs.expandShort')" @click="$emit('update:previewExpanded', !previewExpanded)">
-          <Minimize2 v-if="previewExpanded" :size="15" />
-          <Maximize2 v-else :size="15" />
-        </button>
       </div>
     </div>
     </ContextMenuTrigger>
@@ -438,7 +434,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch, type ComponentPublicInstance } from "vue";
 import { useI18n } from "vue-i18n";
 import { useMediaQuery, useNow, useStorage } from "@vueuse/core";
-import { Activity, AppWindow, Bot, Boxes, ChevronDown, Folder, FolderGit2, FolderTree, LoaderCircle, Maximize2, Minimize2, Monitor, Pencil, Plus, X } from "@lucide/vue";
+import { Activity, AppWindow, Bot, Boxes, ChevronDown, Folder, FolderGit2, FolderTree, LoaderCircle, Monitor, Pencil, Plus, X } from "@lucide/vue";
 import type { ThMiniAppRecord } from "@task-handoff/protocol/th-mini-apps";
 import type { AiSessionSummary, InstanceBoardItem, InstanceResourceMetrics, InstanceWithAiSessions, NodeLocalFolder } from "../../../api/types";
 import { Button } from "../../../components/ui/button";
@@ -565,7 +561,6 @@ const emit = defineEmits<{
   stopSession: [instance: InstanceBoardItem, session: SessionTab];
   "update:appLaunchMenuOpen": [open: boolean];
   "update:instanceSidebarVisible": [visible: boolean];
-  "update:previewExpanded": [expanded: boolean];
   "update:sessionMenuOpen": [open: boolean];
 }>();
 

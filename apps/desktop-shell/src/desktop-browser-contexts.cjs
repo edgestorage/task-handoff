@@ -3,6 +3,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { BrowserTunnelChannel } = require("./browser-tunnel-channel.cjs");
 const { BrowserSocksServer } = require("./browser-socks-server.cjs");
+const { DesktopBrowserDownloads } = require("./desktop-browser-downloads.cjs");
 
 class DesktopBrowserContextManager {
   constructor(options) {
@@ -19,6 +20,7 @@ class DesktopBrowserContextManager {
     this.configureWebAuthnSession = options.configureWebAuthnSession;
     this.onBrowserFailure = options.onBrowserFailure;
     this.onDownloadEvent = options.onDownloadEvent;
+    this.onDownloadChange = options.onDownloadChange;
     this.now = options.now || Date.now;
     this.leaseTimeoutMs = options.leaseTimeoutMs ?? 60_000;
     this.contexts = new Map();
@@ -200,7 +202,14 @@ class DesktopBrowserContextManager {
         socks,
         senderIds: new Set(),
         downloadConfig: { behavior: "default", eventsEnabled: false },
-        activeDownloads: new Map(),
+        downloads: new DesktopBrowserDownloads(change => {
+          if (!this.isCurrentContext(context)) return;
+          const senders = new Set();
+          for (const reference of this.references.values()) {
+            if (reference.context === context) senders.add(reference.senderId);
+          }
+          for (const senderId of senders) this.onDownloadChange?.(senderId, context.partition, change);
+        }),
         downloadHandler: undefined,
         invalidated: false,
         disposed: false,
@@ -288,11 +297,14 @@ class DesktopBrowserContextManager {
   cancelDownload({ senderId, instanceId, guid }) {
     const context = this.contextForSenderInstance(senderId, instanceId);
     if (!context) throw browserContextError("BROWSER_SOURCE_NOT_FOUND", "The browser context for downloads is unavailable.");
-    const download = context.activeDownloads.get(guid);
-    if (!download) return {};
-    try { download.item.cancel(); } catch { /* The download may have already finished. */ }
-    context.activeDownloads.delete(guid);
+    try { context.downloads.cancel(guid); } catch { /* The download may have already finished. */ }
     return {};
+  }
+
+  downloadsForReference(contextId, senderId) {
+    const reference = this.references.get(contextId);
+    if (!reference || reference.senderId !== senderId) return undefined;
+    return this.contextForReference(reference)?.downloads;
   }
 
   handleDownload(context, _event, item, webContents) {
@@ -303,18 +315,15 @@ class DesktopBrowserContextManager {
     }
     const guid = crypto.randomUUID();
     const suggestedFilename = item.getFilename();
-    if (config.behavior === "allowAndName") {
+    let savePath;
+    if (config.behavior === "allowAndName" || config.behavior === "allow") {
       fs.mkdirSync(config.downloadPath, { recursive: true });
-      item.setSavePath(path.join(config.downloadPath, guid));
-    } else if (config.behavior === "allow") {
-      fs.mkdirSync(config.downloadPath, { recursive: true });
-      item.setSavePath(path.join(config.downloadPath, safeDownloadFilename(suggestedFilename)));
+      savePath = path.join(config.downloadPath, config.behavior === "allowAndName" ? guid : safeDownloadFilename(suggestedFilename));
     } else {
-      const savePath = this.chooseDownloadPath?.(suggestedFilename);
-      if (savePath) item.setSavePath(savePath);
-      else item.cancel();
+      savePath = this.chooseDownloadPath?.(suggestedFilename);
+      if (!savePath) return item.cancel();
     }
-    context.activeDownloads.set(guid, { item, webContentsId: webContents?.id, guid });
+    item.setSavePath(savePath);
     const send = (method, params) => {
       try {
         this.onDownloadEvent?.({
@@ -333,23 +342,13 @@ class DesktopBrowserContextManager {
         suggestedFilename,
       });
     }
-    item.on?.("updated", (_downloadEvent, state) => {
-      if (!config.eventsEnabled || state !== "progressing") return;
+    const filename = config.behavior === "allowAndName" ? suggestedFilename : path.basename(savePath);
+    context.downloads.track(guid, item, savePath, filename, ({ state, totalBytes, receivedBytes }) => {
+      if (!config.eventsEnabled) return;
       send("Browser.downloadProgress", {
-        totalBytes: Math.max(0, Number(item.getTotalBytes()) || 0),
-        receivedBytes: Math.max(0, Number(item.getReceivedBytes()) || 0),
-        state: "inProgress",
+        totalBytes, receivedBytes,
+        state: state === "progressing" || state === "paused" ? "inProgress" : state === "completed" ? "completed" : "canceled",
       });
-    });
-    item.once?.("done", (_downloadEvent, state) => {
-      if (config.eventsEnabled) {
-        send("Browser.downloadProgress", {
-          totalBytes: Math.max(0, Number(item.getTotalBytes()) || 0),
-          receivedBytes: Math.max(0, Number(item.getReceivedBytes()) || 0),
-          state: state === "completed" ? "completed" : "canceled",
-        });
-      }
-      context.activeDownloads.delete(guid);
     });
   }
 
@@ -483,10 +482,7 @@ class DesktopBrowserContextManager {
     context.removeChannelCloseListener?.();
     context.removeChannelCloseListener = undefined;
     context.disposalPromise = (async () => {
-      for (const download of context.activeDownloads?.values?.() ?? []) {
-        try { download.item.cancel(); } catch { /* The download may have already finished. */ }
-      }
-      context.activeDownloads?.clear?.();
+      context.downloads?.dispose();
       context.channel.close();
       context.removeWebAuthnAccountSelection?.();
       context.removeWebAuthnAccountSelection = undefined;

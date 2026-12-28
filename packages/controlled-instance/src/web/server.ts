@@ -20,6 +20,7 @@ import type { FastifyServerOptions } from "fastify";
 import { aiSessionSenderControlPlaneId } from "../ai-session-sender.ts";
 import { proxyFetch } from "httpxy";
 import { z } from "zod";
+import { readControlledPrivateOpenCodeBriefToolUpdates } from "./private-model-catalog";
 import { appendJsonl, processSnapshot } from "@task-handoff/core/core/diagnostics";
 import {
   modelNameEntryIdentity,
@@ -1716,6 +1717,7 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
   });
   const openCode = new OpenCodeSessionBridge(aiSessions, {
     instructionSnapshotPath: path.join(storagePaths.dataDir, "opencode-story-instructions.json"),
+    briefToolUpdates: readControlledPrivateOpenCodeBriefToolUpdates(managedModelEnv),
     resolveModelSelection: (selection) => {
       const resolved = resolveControlledPrivateModelSelection(privateModelCatalog, "opencode", selection);
       // Same as Codex: the request model is the stable upstream name, so a
@@ -4671,6 +4673,18 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
       catalog: privateModelCatalog ? summarizeInstancePrivateModelCatalog(privateModelCatalog) : null,
     },
   }));
+
+  app.put<{ Body: unknown }>("/api/internal/opencode-settings", nodeAgentApiRoute({
+    code: "OPENCODE_SETTINGS_FORBIDDEN",
+    message: "Instance registration token is required.",
+  }), async (request, reply) => {
+    const settings = z.object({ briefToolUpdates: z.boolean() }).safeParse(request.body);
+    if (!settings.success) return reply.code(400).send({ error: {
+      code: "OPENCODE_SETTINGS_INVALID", message: "briefToolUpdates must be a boolean.",
+    } });
+    openCode.setBriefToolUpdates(settings.data.briefToolUpdates);
+    return { data: { applied: true } };
+  });
 
   app.put<{ Body: unknown }>("/api/internal/codex-settings", nodeAgentApiRoute({
     code: "CODEX_SETTINGS_FORBIDDEN",

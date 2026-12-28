@@ -628,26 +628,6 @@
   color: var(--text-strong);
 }
 
-.preview-expand-button {
-  display: grid;
-  width: 28px;
-  height: 28px;
-  place-items: center;
-  border: 0;
-  border-radius: 7px;
-  background: transparent;
-  color: var(--text-muted);
-  cursor: pointer;
-  padding: 0;
-}
-
-.preview-expand-button:hover,
-.preview-expand-button:focus-visible {
-  background: var(--surface-hover);
-  color: var(--text-strong);
-  outline: none;
-}
-
 .session-preview-body {
   display: grid;
   place-items: center;

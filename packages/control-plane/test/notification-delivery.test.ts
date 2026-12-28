@@ -143,6 +143,7 @@ test("one Control Plane grant follows live sources, isolates foreground acknowle
   await context.waitFor(async () => assert.equal(await database.notificationPush.first(), undefined));
   assert.equal(submitted.length, 5);
   policy.sessionCompletion = false;
+  await database.notificationReads.updatePreferences("user", { sessionCompletion: false, agent: true, expectedRevision: 0 });
   add("unbound", "first");
   pages.get("first")!.at(-1)!.sessionCompletion = true;
   await service.sync({ nodeId: "unbound", instanceId: "first" });

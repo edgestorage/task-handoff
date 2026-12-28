@@ -2,10 +2,12 @@
 //! fallback always starts a self-contained IDR before any dependent frames.
 use crate::{
     codec::{Limits, VideoCodec},
+    error::MediaStage,
     synthetic::SoftwareEncoder,
     traits::EncodedFrame,
     video::{Budget, Frame},
 };
+use anyhow::Context;
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 use openh264::formats::YUVSource;
 
@@ -313,7 +315,11 @@ impl Encoder {
         if self.codec == VideoCodec::H265 {
             anyhow::bail!("HEVC requires a D3D11 capture frame");
         }
-        let yuv = frame.into_i420(budget)?;
-        self.software.encode(&yuv, idr)
+        let yuv = frame
+            .into_i420(budget)
+            .context(MediaStage("convert.i420"))?;
+        self.software
+            .encode(&yuv, idr)
+            .context(MediaStage("encode.openh264"))
     }
 }

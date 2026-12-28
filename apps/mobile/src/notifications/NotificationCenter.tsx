@@ -48,6 +48,7 @@ function CenterSheet({ api, coordinator, close, openSession }: SheetProps) {
   const sources = useMemo(() => new Map(instances.map(instance => [instance.id, instance.name])), [instances]);
   const center = useMemo(() => createNotificationCenter(api.aiSessions, undefined, undefined, () => false), [api]);
   const state = useSyncExternalStore(center.subscribe, center.snapshot);
+  const personal = useSyncExternalStore(center.preferences.subscribe, center.preferences.snapshot);
   const [settings, setSettings] = useState(false);
   const [phase, setPhase] = useState<'loading' | 'ready' | 'offline'>('loading');
   const opening = useRef<AbortController | undefined>(undefined);
@@ -96,12 +97,12 @@ function CenterSheet({ api, coordinator, close, openSession }: SheetProps) {
           <Icon name={settings ? 'chevron-back' : 'close'} size={23} color={colors.text} />
         </Pressable>
         <Text accessibilityRole="header" style={[styles.heading, { color: colors.text }]}>{t(settings ? 'notifications.settings' : 'notifications.center')}</Text>
-        {!settings && nativePush?.configured ? <Pressable accessibilityRole="button" accessibilityLabel={t('notifications.settings')}
+        {!settings && (nativePush?.configured || personal.value) ? <Pressable accessibilityRole="button" accessibilityLabel={t('notifications.settings')}
           onPress={() => setSettings(true)} style={({ pressed }) => [styles.action, pressed && styles.pressed]}>
           <Icon name="settings-outline" size={21} color={colors.text} />
         </Pressable> : <View style={styles.action} />}
       </View>
-      {settings && <NotificationSettings drawer />}
+      {settings && <NotificationSettings drawer personal={center.preferences} />}
       <View style={settings ? styles.hidden : styles.screen}>
         {!!state.unread && <View style={[styles.bar, { borderBottomColor: colors.border }]}>
           <Text style={[styles.meta, { color: colors.textMuted }]}>{t('notifications.count', { count: state.unread })}</Text>

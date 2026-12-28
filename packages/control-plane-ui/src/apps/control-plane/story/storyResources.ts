@@ -3,6 +3,7 @@ import type { RepositorySessionKind } from "@task-handoff/protocol/repository";
 import { isAiSessionSideChat } from "@task-handoff/protocol/ai-sessions";
 import type { InstanceWithAiSessions } from "../../../api/types";
 import type { StorySelection } from "./storySelection";
+import { resolveResourceTabKey } from "../shared/resourceTabOrder.ts";
 
 export const StoryRepositoryPageSchema = z.enum(["files", "changes-review", "worktrees"]);
 export type StoryRepositoryPage = z.infer<typeof StoryRepositoryPageSchema>;
@@ -254,10 +255,9 @@ export function repositoryResource(
   });
 }
 
-export function activeStoryResourceKey(current: string | undefined, resources: readonly StoryResourceRef[]) {
+export function activeStoryResourceKey(current: string | undefined, resources: readonly StoryResourceRef[], previousOrder: readonly string[] = [], opener?: string) {
   if (current === "") return "";
-  if (current && resources.some((resource) => storyResourceKey(resource) === current)) return current;
-  return resources[0] ? storyResourceKey(resources[0]) : "";
+  return resolveResourceTabKey(current, previousOrder, resources.map(storyResourceKey), opener);
 }
 
 export async function closeStoryResourceTarget(

@@ -34,6 +34,7 @@ const RETAINED_NODE_AGENT_COMPAT_SITES = new Map([
   ["packages/node-agent/src/models/registry.ts", "历史数据与客户端边界：旧模型 id 与 assignment"],
   ["packages/node-agent/src/models/routes.ts", "客户端边界：旧控制面的严格响应解析"],
   ["packages/node-agent/src/node-update-controller.ts", "更新与救援链路"],
+  ["packages/node-agent/src/notifications/store.ts", "客户端边界：v0.0.83 控制面投递完成通知前读取节点策略的 sessionCompletion"],
   ["packages/node-agent/src/persistence/legacy-migration.ts", "历史数据：P0 JSON 迁移"],
   ["packages/node-agent/src/persistence/migrations.ts", "历史数据：已发布行的可读性"],
   ["packages/node-agent/src/persistence/topology-repository.ts", "历史数据：P0 SQLite 实例快照的当前协议清洗"],

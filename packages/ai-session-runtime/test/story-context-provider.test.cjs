@@ -127,8 +127,23 @@ test("OpenCode persists and restores the provider-private Story instruction snap
     });
 
     assert.equal(promptCalls.length, 1);
-    assert.equal(promptCalls[0][5], storyInstructions);
+    assert.ok(promptCalls[0][5].startsWith(`${storyInstructions}\n\nBefore every tool call`));
+    assert.match(promptCalls[0][5], /in the user's language/);
     assert.deepEqual(promptCalls[0][3], [{ type: "text", text: "after restart" }]);
+    restored.setBriefToolUpdates(false);
+    await restored.submitMessage({ providerSessionId: "s1", cwd: "/tmp/workspace" }, {
+      message: "next", messageId: "m3", attachments: [], references: [],
+    });
+    assert.equal(promptCalls[1][5], storyInstructions);
+    await restored.submitMessage({ providerSessionId: "s2", cwd: "/tmp/workspace" }, {
+      message: "plain", messageId: "m4", attachments: [], references: [],
+    });
+    assert.equal(promptCalls[2][5], undefined);
+    restored.setBriefToolUpdates(true);
+    await restored.submitMessage({ providerSessionId: "s1", cwd: "/tmp/workspace" }, {
+      message: "again", messageId: "m5", attachments: [], references: [],
+    });
+    assert.equal(promptCalls[3][5], promptCalls[0][5]);
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }

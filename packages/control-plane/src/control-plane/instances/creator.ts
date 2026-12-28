@@ -1,4 +1,4 @@
-import { supportsRuntimeWorkspace, type InstanceWorkspaceSource } from "@task-handoff/protocol/control-plane";
+import { supportsNodeOpenCodeBriefToolUpdates, supportsRuntimeWorkspace, type InstanceWorkspaceSource } from "@task-handoff/protocol/control-plane";
 import type {
   ControlledInstance,
   Node,
@@ -58,6 +58,9 @@ export class ControlledInstanceCreator {
     const agentCapabilities = agent && typeof agent === "object" && !Array.isArray(agent)
       ? (agent as Record<string, unknown>).capabilities
       : undefined;
+    if (parsedInput.config?.openCodeBriefToolUpdates !== undefined && !supportsNodeOpenCodeBriefToolUpdates(agentCapabilities)) {
+      throw publicError("This node does not support OpenCode tool updates.", 409, "OPENCODE_BRIEF_TOOL_UPDATES_UNSUPPORTED");
+    }
     if (parsedInput.config?.aiSessionMaxFileAttachmentBytes !== undefined) {
       if (!supportsNodeAiSessionFileAttachmentLimit(agentCapabilities)) {
         // Compatibility for v0.0.21: older node agents reject the additive instance config field.

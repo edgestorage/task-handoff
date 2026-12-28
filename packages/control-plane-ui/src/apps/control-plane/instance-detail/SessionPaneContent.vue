@@ -155,6 +155,7 @@
       active
       :cache-key="sessionKey"
       :cache-scope="instance.id"
+      :mention="terminalTabMentionCandidate(instance.id, session)"
       :socket-url="activeTerminalSocketUrl"
       class="session-preview-live session-terminal"
     />

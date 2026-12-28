@@ -1742,6 +1742,18 @@ ipcMain.handle("task-handoff:browser-clear-site-data", async (event, instanceId)
   }
 });
 
+function browserDownloadsForSender(event, contextId) {
+  if (!event.senderFrame || event.senderFrame !== event.sender.mainFrame) return undefined;
+  trustedControlPlaneSenderUrl(event.sender);
+  return desktopBrowserContexts?.downloadsForReference(contextId, event.sender.id);
+}
+
+ipcMain.handle("task-handoff:browser-downloads", (event, contextId) => browserDownloadsForSender(event, contextId)?.snapshot());
+ipcMain.handle("task-handoff:browser-download-action", async (event, contextId, action, target) => {
+  const downloads = browserDownloadsForSender(event, contextId);
+  return Boolean(downloads && await downloads.act(action, target, shell, app.getPath("downloads")));
+});
+
 ipcMain.handle("task-handoff:browser-context-release", async (event, contextId) => ({
   ok: Boolean(desktopBrowserContexts && await desktopBrowserContexts.release(String(contextId || ""), event.sender.id)),
 }));
@@ -1876,6 +1888,11 @@ ipcMain.handle("task-handoff:browser-cdp-send", async (event, input) => {
   } catch (error) {
     return browserControlFailure(error);
   }
+});
+
+ipcMain.handle("task-handoff:browser-tab-favicon", async (event, webContentsId, url) => {
+  trustedControlPlaneSenderUrl(event.sender);
+  return desktopBrowserRegistry?.readFavicon({ senderId: event.sender.id, webContentsId, url });
 });
 
 ipcMain.handle("task-handoff:browser-tab-throttled", (event, webContentsId, throttled) => {
@@ -2153,6 +2170,14 @@ if (!ownsDesktopInstanceLock) {
       configureWebAuthnSession: configureDesktopWebAuthnSession,
       onBrowserFailure: (failure) => broadcastBrowserLoadFailure(failure),
       onDownloadEvent: (event) => desktopBrowserChannelManager?.handleDownloadEvent(event),
+      onDownloadChange: (senderId, partition, change) => {
+        const sender = webContents.fromId(senderId);
+        if (!sender || sender.isDestroyed()) return;
+        try {
+          trustedControlPlaneSenderUrl(sender);
+          sender.send("task-handoff:browser-download-change", partition, change);
+        } catch { /* The window may have navigated or closed. */ }
+      },
       defaultDownloadPath: app.getPath("downloads"),
       chooseDownloadPath: (filename) => dialog.showSaveDialogSync({ defaultPath: path.join(app.getPath("downloads"), filename) }),
     });

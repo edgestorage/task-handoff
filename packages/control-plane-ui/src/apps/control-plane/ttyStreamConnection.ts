@@ -109,7 +109,8 @@ export class TtyStreamConnection {
     if (this.stopped || this.retryTimer) return;
     const { attempt, delay } = this.backoff.next();
     this.handlers.onDisconnect?.({ attempt, delayMs: delay });
-    this.retryTimer = this.setTimeoutFn(() => {
+    const { setTimeoutFn } = this;
+    this.retryTimer = setTimeoutFn(() => {
       this.retryTimer = undefined;
       this.open();
     }, delay);
@@ -117,7 +118,8 @@ export class TtyStreamConnection {
 
   private cancelRetry() {
     if (this.retryTimer === undefined) return;
-    this.clearTimeoutFn(this.retryTimer);
+    const { clearTimeoutFn } = this;
+    clearTimeoutFn(this.retryTimer);
     this.retryTimer = undefined;
   }
 }

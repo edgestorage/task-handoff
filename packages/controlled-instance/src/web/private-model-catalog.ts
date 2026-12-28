@@ -62,6 +62,16 @@ export function readControlledPrivateCodexSettings(env: NodeJS.ProcessEnv = proc
   return root.codexSettings === undefined ? undefined : parseCodexInstanceSettings(root.codexSettings);
 }
 
+export function readControlledPrivateOpenCodeBriefToolUpdates(env: NodeJS.ProcessEnv = process.env) {
+  const projected = env.TASK_HANDOFF_PRIVATE_OPENCODE_BRIEF_TOOL_UPDATES;
+  if (projected !== undefined) return projected !== "0";
+  if (env.TASK_HANDOFF_PRIVATE_CONFIG_LOADED === "1") return true;
+  const filePath = privateConfigFilePath(env);
+  if (!filePath || !fs.existsSync(filePath)) return true;
+  const root = JSON.parse(fs.readFileSync(filePath, "utf8")) as Record<string, unknown>;
+  return root.openCodeBriefToolUpdates !== false;
+}
+
 export function readControlledPrivateCodexBuiltinProviderEnabled(env: NodeJS.ProcessEnv = process.env) {
   const projected = env.TASK_HANDOFF_PRIVATE_CODEX_BUILTIN_PROVIDER_ENABLED;
   if (projected !== undefined) {

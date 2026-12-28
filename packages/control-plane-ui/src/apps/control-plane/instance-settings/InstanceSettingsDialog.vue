@@ -75,6 +75,7 @@
                 <TabsTrigger value="ai"><Bot :size="14" />{{ t("instances.settings.ai") }}</TabsTrigger>
                 <TabsTrigger value="browser"><Globe2 :size="14" />{{ t("instances.settings.browser") }}</TabsTrigger>
                 <TabsTrigger value="codex"><AiAgentIcon agent="codex" :size="14" />{{ t("instances.settings.codex") }}</TabsTrigger>
+                <TabsTrigger value="opencode"><AiAgentIcon agent="opencode" :size="14" />{{ t("instances.settings.openCode") }}</TabsTrigger>
                 <TabsTrigger value="models"><Cpu :size="14" />{{ t("instances.settings.models") }}</TabsTrigger>
                 <TabsTrigger value="subscriptions"><BadgeCheck :size="14" />{{ t("settings.codexSubscription.navigation") }}</TabsTrigger>
               </div>
@@ -266,6 +267,36 @@
                   <label class="instance-settings-select-control"><span><strong>{{ t("instances.settings.codexSubagentReasoning") }}</strong><small>{{ t("instances.settings.codexSubagentReasoningDescription") }}</small></span><ControlPlaneSelect v-model="codexSubagentReasoning" :disabled="codexControlsDisabled || !codexMultiAgentEnabled"><ControlPlaneSelectItem value="default">{{ t("instances.settings.followCodexDefault") }}</ControlPlaneSelectItem><ControlPlaneSelectItem v-for="effort in codexReasoningEfforts" :key="effort" :value="effort">{{ t(`instances.settings.codexReasoning.${effort}`) }}</ControlPlaneSelectItem></ControlPlaneSelect></label>
                 </div>
                 <div class="instance-settings-general-actions"><Button size="sm" :disabled="savingCodex || !codexChanged || (codexSettingsSupported && !validCodexMaxThreads)" @click="saveCodex">{{ savingCodex ? t("instances.settings.saving") : t("instances.settings.saveChanges") }}</Button></div>
+              </div>
+            </section>
+          </TabsContent>
+
+          <TabsContent value="opencode" class="instance-settings-section">
+            <section class="instance-settings-card instance-settings-group">
+              <div class="instance-settings-section-heading">
+                <h3>{{ t("instances.settings.openCodeConfigurationTitle") }}</h3>
+                <p>{{ t("instances.settings.openCodeConfigurationDescription") }}</p>
+              </div>
+              <div class="instance-settings-control-surface instance-settings-surface">
+                <div v-if="!openCodeInstalled" class="instance-settings-state instance-settings-app-missing">
+                  <p>{{ t("instances.settings.openCodeNotInstalled") }}</p>
+                  <Button size="sm" variant="outline" @click="requestSectionChange('apps')">{{ t("instances.settings.browserGoToApps") }}</Button>
+                </div>
+                <div v-else-if="!openCodeSettingsSupported" class="instance-settings-state">{{ t("instances.settings.openCodeSettingsUnsupported") }}</div>
+                <template v-else>
+                  <div class="instance-settings-general-controls">
+                    <label class="instance-settings-checkbox">
+                      <Checkbox :model-value="openCodeBriefToolUpdates" :disabled="savingOpenCode" @update:model-value="openCodeDraft = $event === true" />
+                      <span>
+                        <strong>{{ t("instances.settings.openCodeBriefToolUpdates") }}</strong>
+                        <small>{{ t("instances.settings.openCodeBriefToolUpdatesDescription") }}</small>
+                      </span>
+                    </label>
+                  </div>
+                  <div class="instance-settings-general-actions">
+                    <Button size="sm" :disabled="savingOpenCode || !openCodeChanged" @click="saveOpenCode">{{ savingOpenCode ? t("instances.settings.saving") : t("instances.settings.saveChanges") }}</Button>
+                  </div>
+                </template>
               </div>
             </section>
           </TabsContent>
@@ -642,7 +673,7 @@
 <script setup lang="ts">
 import { computed, nextTick, reactive, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
-import { ManagedAppVersionTargetSchema, supportsControlledInstanceAppVersionSelection } from "@task-handoff/protocol/control-plane";
+import { ManagedAppVersionTargetSchema, nodeAgentCapabilitiesFromPublicNode, supportsControlledInstanceAppVersionSelection, supportsNodeOpenCodeBriefToolUpdates } from "@task-handoff/protocol/control-plane";
 import { Accessibility, AppWindow, BadgeCheck, Bot, Box, Boxes, Check, ChevronDown, ChevronRight, Clock3, Cpu, Globe2, KeyRound, LoaderCircle, Monitor, MoreHorizontal, RefreshCw, SlidersHorizontal, TerminalSquare, X } from "@lucide/vue";
 import { AI_SESSION_ATTACHMENT_RETENTION_MAX_DAYS, AI_SESSION_HISTORY_MAX_LIMIT, AI_SESSION_MAX_CONFIGURABLE_FILE_ATTACHMENT_BYTES, AI_SESSION_NEXT_INPUT_SUGGESTION_DEFAULT_REASONING_EFFORT, type AiSessionEntityModelSelection, type AiSessionNextInputSuggestionReasoningEffort, type AiSessionPermissionMode, type AiSessionReasoningEffort } from "@task-handoff/protocol/ai-sessions";
 import { controlledInstanceAppInstallEnvironmentCapabilities, supportsAiSessionFileSizeLimitSettings, supportsAiSessionNextInputSuggestion, supportsAiSessionNextInputSuggestionModelSelection, supportsAiSessionNextInputSuggestionReasoningEffort, supportsControlledInstanceAppInstallEnvironment, supportsControlledInstanceCodexManagedSettings, supportsControlledInstanceThMiniApps, supportsGitCredentialProxy, supportsNodeAiSessionFileAttachmentLimit, supportsNodeAiSessionNextInputSuggestion, supportsNodeAiSessionNextInputSuggestionModelSelection, supportsNodeAiSessionNextInputSuggestionReasoningEffort, supportsNodeCodexManagedSettings } from "@task-handoff/protocol/control-plane";
@@ -679,7 +710,7 @@ import { translateApiError } from "../../../i18n/apiError";
 import { runtimeDisplayName } from "../shared/runtimeDisplay";
 import { authorizeInstanceGitCredential, revokeInstanceGitCredential, useGitCredentialsQuery, useInstanceGitCredentialAssignmentsQuery } from "../../../api/queries";
 import { showControlPlaneToast } from "../useControlPlaneToasts";
-import { instanceModelEntityId, instanceModelIdMatches, instanceSelectionIds } from "./instanceSettingsState";
+import { instanceModelEntityId, instanceModelIdMatches, instanceSelectionIds, type InstanceSettingsTab as InstanceSettingsSection } from "./instanceSettingsState";
 import { instanceSourceLabel, instanceSourceLocation, instanceStatusBadgeLabel } from "../useInstanceStatus";
 import { remoteDesktopCapabilities, remoteDesktopVisibleForPlatform } from "../remoteDesktopCapability";
 import { getRemoteDesktopPermissions, getRemoteDesktopSettings, requestRemoteDesktopPermission as postRemoteDesktopPermission, updateRemoteDesktopSettings, type RemoteDesktopSettings } from "../../../api/remoteDesktop";
@@ -689,7 +720,6 @@ import { isFeatureEnabled } from "../../../lib/featureFlags";
 const { t } = useI18n();
 const connectionStatusLabel = (status: string) => translateStatus(connectionStatusKeys, status, t);
 
-type InstanceSettingsSection = "general" | "ai" | "browser" | "codex" | "models" | "subscriptions" | "git-credentials" | "remote-desktop" | "apps" | "th-mini-apps";
 type AppFilter = "all" | "available" | "installed";
 type PendingLeave =
   | { type: "section"; section: InstanceSettingsSection }
@@ -757,6 +787,7 @@ const sectionLabelKeys: Record<InstanceSettingsSection, string> = {
   ai: "instances.settings.ai",
   browser: "instances.settings.browser",
   codex: "instances.settings.codex",
+  opencode: "instances.settings.openCode",
   models: "instances.settings.models",
   subscriptions: "settings.codexSubscription.navigation",
   "git-credentials": "instances.settings.gitCredentials",
@@ -807,6 +838,11 @@ const installEnvironmentDirty = ref(false);
 const thMiniAppsDirty = ref(false);
 const savingGeneral = ref(false);
 const savingCodex = ref(false);
+const savingOpenCode = ref(false);
+const openCodeDraft = ref<boolean>();
+const storedOpenCodeBriefToolUpdates = computed(() => props.instance?.config.openCodeBriefToolUpdates ?? true);
+const openCodeBriefToolUpdates = computed(() => openCodeDraft.value ?? storedOpenCodeBriefToolUpdates.value);
+const openCodeChanged = computed(() => openCodeBriefToolUpdates.value !== storedOpenCodeBriefToolUpdates.value);
 const savingModels = ref(false);
 const operationSubmitting = ref("");
 const checkingApps = reactive(new Set<string>());
@@ -1029,19 +1065,17 @@ const aiChanged = computed(() => Boolean(props.instance && (
   || (nextInputSuggestionReasoningEffortSupported.value && aiSessionNextInputSuggestionReasoningEffort.value !== props.instance.config.aiSessionNextInputSuggestionReasoningEffort)
   || (nextInputSuggestionModelSelectionSupported.value && !sameNextInputSuggestionModelSelection())
 )));
-const codexSettingsSupported = computed(() => {
-  const agent = props.instance?.node?.capabilities?.agent;
-  const nodeCapabilities = agent && typeof agent === "object" && !Array.isArray(agent)
-    ? (agent as { capabilities?: unknown }).capabilities
-    : undefined;
-  return supportsNodeCodexManagedSettings(nodeCapabilities)
-    && supportsControlledInstanceCodexManagedSettings(props.instance?.capabilities);
-});
+const providerNodeCapabilities = computed(() => nodeAgentCapabilitiesFromPublicNode(props.instance?.node?.capabilities));
+const codexSettingsSupported = computed(() => supportsNodeCodexManagedSettings(providerNodeCapabilities.value)
+  && supportsControlledInstanceCodexManagedSettings(props.instance?.capabilities));
+const openCodeSettingsSupported = computed(() => supportsNodeOpenCodeBriefToolUpdates(providerNodeCapabilities.value));
 // 未安装时展示安装引导而不是无效表单；没有权威快照时保持现有设置界面。
-const codexInstalled = computed(() => {
-  const app = props.appManagement?.apps.find((candidate) => candidate.id === "codex");
+function providerInstalled(id: string) {
+  const app = props.appManagement?.apps.find((candidate) => candidate.id === id);
   return !app || app.state === "installed";
-});
+}
+const codexInstalled = computed(() => providerInstalled("codex"));
+const openCodeInstalled = computed(() => providerInstalled("opencode"));
 const codexControlsDisabled = computed(() => savingCodex.value || !codexConfigEnabled.value || !codexSettingsSupported.value);
 function codexModelValue(selection: AiSessionEntityModelSelection) {
   return [selection.modelEntityId, selection.modelUpstreamName || selection.modelName, selection.modelName]
@@ -1287,6 +1321,7 @@ const currentSectionDirty = computed(() => {
     case "general": return generalChanged.value;
     case "ai": return aiChanged.value;
     case "codex": return codexChanged.value;
+    case "opencode": return openCodeChanged.value;
     case "models": return modelSelectionDirty.value;
     case "browser": return browserProfilesDirty.value;
     case "apps": return installEnvironmentDirty.value;
@@ -1328,6 +1363,7 @@ function hydrateDrafts() {
   fileAccessScopeMode.value = props.instance.config.fileAccessScope?.mode ?? "unrestricted";
   autoImportAgentConfigs.value = props.instance.config.autoImportAgentConfigs;
   codexConfigEnabled.value = props.instance.config.codexConfigEnabled;
+  openCodeDraft.value = undefined;
   codexHomeMode.value = props.instance.config.codexHomeMode;
   defaultCodexPermissionMode.value = props.instance.config.defaultCodexPermissionMode;
   const codexSettings = props.instance.config.codexSettings;
@@ -1380,7 +1416,7 @@ watch(() => props.instance, (instance) => {
 watch(
   [() => props.open, () => props.instance?.id, () => section.value, instanceAppManagementReachable],
   ([open, instanceId, activeSection, reachable]) => {
-    if (open && instanceId && reachable && (activeSection === "apps" || activeSection === "browser" || activeSection === "codex" || activeSection === "remote-desktop")) {
+    if (open && instanceId && reachable && (activeSection === "apps" || activeSection === "browser" || activeSection === "codex" || activeSection === "opencode" || activeSection === "remote-desktop")) {
       void props.refreshAppManagement(instanceId);
     }
   },
@@ -1580,6 +1616,21 @@ async function saveCodex() {
     showControlPlaneToast(translateApiError(cause, t), "error");
   } finally {
     savingCodex.value = false;
+  }
+}
+
+async function saveOpenCode() {
+  const instance = props.instance;
+  if (!instance || savingOpenCode.value || !openCodeSettingsSupported.value || !openCodeChanged.value) return;
+  savingOpenCode.value = true;
+  try {
+    await props.updateInstance(instance, { config: { openCodeBriefToolUpdates: openCodeBriefToolUpdates.value } });
+    if (instance.id === props.instance?.id) openCodeDraft.value = undefined;
+    showControlPlaneToast(t("instances.settings.openCodeSettingsSaved"), "success");
+  } catch (cause) {
+    showControlPlaneToast(translateApiError(cause, t), "error");
+  } finally {
+    savingOpenCode.value = false;
   }
 }
 

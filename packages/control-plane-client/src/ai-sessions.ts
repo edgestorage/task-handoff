@@ -2,6 +2,7 @@ import { z } from "zod";
 import { NotificationDeviceRequestSchema, NotificationDeviceResultSchema, type NotificationDeviceRequest } from "@task-handoff/protocol/node-notifications";
 import {
   NotificationCenterPageSchema, NotificationCenterQuerySchema, NotificationReadRequestSchema, NotificationReadResultSchema,
+  NotificationPreferencesSchema, NotificationPreferencesMutationSchema, type NotificationPreferencesMutation,
   type NotificationCenterQuery, type NotificationReadRequest,
 } from "@task-handoff/protocol/notification-center";
 import {
@@ -201,6 +202,13 @@ export function createControlPlaneAiSessionsApi(transport: ControlPlaneClientTra
         if (value !== undefined) query.set(key, String(value));
       }
       return requestData(`/api/ai-sessions/notifications${query.size ? `?${query}` : ""}`, NotificationCenterPageSchema, { signal });
+    },
+    notificationPreferences(signal?: AbortSignal) {
+      return requestData("/api/ai-sessions/notifications/preferences", NotificationPreferencesSchema, { signal });
+    },
+    updateNotificationPreferences(input: NotificationPreferencesMutation, signal?: AbortSignal) {
+      return requestData("/api/ai-sessions/notifications/preferences", NotificationPreferencesSchema,
+        jsonRequest("PATCH", NotificationPreferencesMutationSchema.parse(input), signal));
     },
     notificationDevice(input: NotificationDeviceRequest, signal?: AbortSignal) {
       return requestData("/api/ai-sessions/notifications/device", NotificationDeviceResultSchema,

@@ -1,5 +1,6 @@
 import { act, fireEvent, render, within } from '@testing-library/react-native';
 import { router } from 'expo-router';
+import { useState } from 'react';
 import { Alert, StyleSheet } from 'react-native';
 import { DirectoryNotificationCapability } from '@task-handoff/protocol/control-plane-directory';
 import { nativePush, removeSubscriptions, subscribeDevice, subscriptions, type Subscription } from '../src/notifications/devices';
@@ -51,6 +52,8 @@ const mockInstanceScope = jest.mocked(useInstanceScope);
 const mockStoryNodeFilter = jest.mocked(useStoryNodeFilter);
 const closeDrawer = jest.fn();
 const notifications = jest.fn();
+const notificationPreferences = jest.fn();
+const updateNotificationPreferences = jest.fn();
 const readNotification = jest.fn();
 const readAllNotifications = jest.fn();
 let domain: MobileControlPlaneDomain;
@@ -78,7 +81,7 @@ beforeEach(() => {
   jest.mocked(subscriptions).mockResolvedValue([]);
   notifications.mockResolvedValue({ unavailable: [], shards: [] });
   mockRuntime.mockReturnValue({ triggerCapability: false, notificationCapability: true, coordinator,
-    api: { aiSessions: { notifications, readNotification, readAllNotifications, detail: jest.fn() } },
+    api: { aiSessions: { notifications, notificationPreferences, updateNotificationPreferences, readNotification, readAllNotifications, detail: jest.fn() } },
     profile: { identity: { controlPlaneId: 'cp_a' }, access: { kind: 'direct', origin: 'https://control.example' } },
   } as unknown as ReturnType<typeof useMobileControlPlaneRuntime>);
   mockCloudAccount.mockReturnValue({ phase: 'signed-out' } as ReturnType<typeof useCloudAccountState>);
@@ -163,6 +166,26 @@ test('notification history truncates titles to one line and previews to three li
   await fireEvent.press(screen.getByLabelText('Notification center'));
   expect(screen.getByText(item.title).props).toMatchObject({ numberOfLines: 1, ellipsizeMode: 'tail' });
   expect(screen.getByText(item.message).props).toMatchObject({ numberOfLines: 3, ellipsizeMode: 'tail' });
+});
+
+test('personal preferences work without device push and follow remote changes', async () => {
+  nativePush!.configured = false;
+  const preferences = { agent: true, sessionCompletion: true, revision: 0 };
+  notifications.mockResolvedValueOnce({ ...page(0, []), preferences });
+  updateNotificationPreferences.mockResolvedValueOnce({ ...preferences, sessionCompletion: false, revision: 1 });
+  const screen = await render(<InstanceDrawerContent {...drawerProps} />);
+  await fireEvent.press(screen.getByLabelText('Notification center'));
+  await fireEvent.press(screen.getByLabelText('Notification settings'));
+  const completion = () => screen.getByLabelText('Add completed sessions to the notification center');
+  expect(completion().props.value).toBe(true);
+  await fireEvent(completion(), 'valueChange', false);
+  expect(updateNotificationPreferences).toHaveBeenCalledWith({ sessionCompletion: false, agent: true, expectedRevision: 0 }, expect.anything());
+  expect(completion().props.value).toBe(false);
+  notificationPreferences.mockResolvedValueOnce({ ...preferences, revision: 3 });
+  await act(async () => domain.onEvent({ type: 'ai-session.notification.preferences-changed', payload: { revision: 3 } }));
+  expect(completion().props.value).toBe(true);
+  expect(screen.queryByText('Notify this device')).toBeNull();
+  expect(subscribeDevice).not.toHaveBeenCalled();
 });
 
 test('history works without native push and opens an older notification in the right session', async () => {
@@ -280,7 +303,7 @@ test('drawer top-right search icon closes the drawer and opens global search', a
   await screen.unmount();
 });
 
-test('Story drawer switches to node multi-select without changing other tab instance scope', async () => {
+test('Story drawer selects only the tapped node and closes without changing instance scope', async () => {
   const setFilter = jest.fn();
   mockStoryNodeFilter.mockReturnValue({ filter: { kind: 'all' }, setFilter });
   const storyScreen = await render(<InstanceDrawerContent {...drawerProps} />);
@@ -289,8 +312,11 @@ test('Story drawer switches to node multi-select without changing other tab inst
   expect(StyleSheet.flatten(storyScreen.getByTestId('drawer-all-nodes').props.style).backgroundColor).toBe(mobileLightColors.workbenchSelectionBackground);
   expect(storyScreen.getAllByRole('checkbox')).toHaveLength(2);
   expect(storyScreen.queryByText('Instance A')).toBeNull();
+  mockStoryNodeFilter.mockReturnValue({ filter: { kind: 'selected', nodeIds: ['node-b'] }, setFilter });
+  await storyScreen.rerender(<InstanceDrawerContent {...drawerProps} />);
   await fireEvent.press(storyScreen.getByText('Node A'));
   expect(setFilter).toHaveBeenCalledWith({ kind: 'selected', nodeIds: ['node-a'] });
+  expect(closeDrawer).toHaveBeenCalledTimes(1);
   await storyScreen.unmount();
 
   mockPathname = '/inbox';
@@ -298,15 +324,45 @@ test('Story drawer switches to node multi-select without changing other tab inst
   expect(instanceScreen.getByText('All Instances')).toBeTruthy();
   expect(instanceScreen.getByText('Instance A')).toBeTruthy();
   expect(instanceScreen.queryByText('All Nodes')).toBeNull();
+  expect(instanceScreen.queryByRole('checkbox')).toBeNull();
+  await fireEvent.press(instanceScreen.getByText('Node A'));
+  expect(instanceScreen.queryByText('Instance A')).toBeNull();
   await instanceScreen.unmount();
+});
+
+test('Story drawer circles add and remove nodes without closing, including the last selection', async () => {
+  const directories = mockDirectories();
+  const nodes = [...directories.state.nodes, { ...directories.state.nodes[0], id: 'node-c', name: 'Node C' }];
+  mockDirectories.mockReturnValue({ ...directories, state: { ...directories.state, nodes } });
+  mockStoryNodeFilter.mockImplementation(function useTestFilter() {
+    const [filter, setFilter] = useState<ReturnType<typeof useStoryNodeFilter>['filter']>({ kind: 'all' });
+    return { filter, setFilter };
+  });
+  const screen = await render(<InstanceDrawerContent {...drawerProps} />);
+  const circle = (name: string) => screen.getByRole('checkbox', { name });
+  await fireEvent.press(circle('Node A'));
+  await fireEvent.press(circle('Node B'));
+  expect(circle('Node A')).toBeChecked();
+  expect(circle('Node B')).toBeChecked();
+  expect(screen.getByText('Nodes · 2 selected')).toBeTruthy();
+  await fireEvent.press(circle('Node A'));
+  expect(circle('Node A')).not.toBeChecked();
+  expect(circle('Node B')).toBeChecked();
+  expect(screen.queryByText('Nodes · 2 selected')).toBeNull();
+  await fireEvent.press(circle('Node B'));
+  expect(screen.getByRole('button', { name: /All Nodes/, selected: true })).toBeTruthy();
+  expect(closeDrawer).not.toHaveBeenCalled();
+  await fireEvent.press(circle('Node A'));
+  await fireEvent.press(screen.getByText('All Nodes'));
+  expect(circle('Node A')).not.toBeChecked();
 });
 
 test('Story drawer node checkboxes share the workbench selection background', async () => {
   mockStoryNodeFilter.mockReturnValue({ filter: { kind: 'selected', nodeIds: ['node-a'] }, setFilter: jest.fn() });
   const screen = await render(<InstanceDrawerContent {...drawerProps} />);
 
-  expect(StyleSheet.flatten(screen.getByTestId('drawer-node-node-a').props.style).backgroundColor).toBe(mobileLightColors.workbenchSelectionBackground);
-  expect(StyleSheet.flatten(screen.getByTestId('drawer-node-node-b').props.style).backgroundColor).toBeUndefined();
+  expect(StyleSheet.flatten(screen.getByTestId('drawer-node-row-node-a').props.style).backgroundColor).toBe(mobileLightColors.workbenchSelectionBackground);
+  expect(StyleSheet.flatten(screen.getByTestId('drawer-node-row-node-b').props.style).backgroundColor).toBeUndefined();
   await screen.unmount();
 });
 

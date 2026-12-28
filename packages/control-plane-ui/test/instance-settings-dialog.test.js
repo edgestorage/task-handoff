@@ -19,7 +19,7 @@ test("instance settings is one top-level dialog with three independent entry poi
   assert.match(workbench, /@open-instance-settings="openInstanceSettings"/);
   assert.match(list, /\$emit\('openSettings', instance\.id\)/);
   assert.match(detail, /\$emit\('openSettings', instance\.id\)/);
-  assert.match(settings, /openInstanceSettings: \[instanceId: string, section\?: "general" \| "ai" \| "browser" \| "codex" \| "models" \| "subscriptions" \| "git-credentials" \| "remote-desktop" \| "apps" \| "th-mini-apps"\]/);
+  assert.match(settings, /openInstanceSettings: \[instanceId: string, section\?: InstanceSettingsTab\]/);
   assert.match(nodeDetail, /actions\.openInstanceSettings\(instance\.id\)/);
 });
 
@@ -33,7 +33,7 @@ test("the instance App menu opens settings directly on app management", () => {
   assert.match(preview, /\$emit\('openSettings', instance\.id, 'apps'\)/);
   assert.match(detail, /\$emit\('openSettings', instanceId, section\)/);
   assert.match(workbench, /:initial-section="instanceSettingsSection"/);
-  assert.match(workbench, /function openInstanceSettings\(instanceId: string, section: "general" \| "ai" \| "browser" \| "codex" \| "models" \| "subscriptions" \| "git-credentials" \| "remote-desktop" \| "apps" \| "th-mini-apps" = "general"\)/);
+  assert.match(workbench, /function openInstanceSettings\(instanceId: string, section: InstanceSettingsTab = "general"\)/);
   assert.match(dialog, /section\.value = props\.initialSection \|\| "general"/);
 });
 
@@ -186,6 +186,16 @@ test("instance settings sections use a grouped vertical navigation", () => {
   assert.match(dialog, /const activeSectionLabel = computed/);
   for (const group of ["instance", "agent", "provisioning"]) assert.match(dialog, new RegExp(`sectionGroups\\.${group}`));
   for (const locale of [zh, en]) assert.match(locale, /sectionGroups: \{ instance: /);
+});
+
+test("OpenCode has a separate capability-gated tool update preference", () => {
+  const dialog = read("src/apps/control-plane/instance-settings/InstanceSettingsDialog.vue");
+  assert.match(dialog, /<TabsTrigger value="opencode"><AiAgentIcon agent="opencode"/);
+  assert.match(dialog, /<TabsContent value="opencode"[\s\S]*?<Checkbox :model-value="openCodeBriefToolUpdates"/);
+  assert.match(dialog, /supportsNodeOpenCodeBriefToolUpdates\(providerNodeCapabilities.value\)/);
+  assert.match(dialog, /case "opencode": return openCodeChanged.value/);
+  assert.match(dialog, /config: \{ openCodeBriefToolUpdates: openCodeBriefToolUpdates.value \}/);
+  assert.match(read("src/i18n/locales/zh-CN/instances.ts"), /openCodeBriefToolUpdates: "输出简短说明"/);
 });
 
 test("instance settings exposes managed Codex behavior and multi-agent defaults", () => {

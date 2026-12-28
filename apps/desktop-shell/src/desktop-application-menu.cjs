@@ -2,6 +2,7 @@ const { changeDesktopZoom, DESKTOP_ZOOM_STEP } = require("./desktop-zoom.cjs");
 
 const APPLICATION_MENU_LABELS = Object.freeze({
   zh: Object.freeze({
+    addToComposer: "添加到 Composer",
     undo: "撤销",
     redo: "重做",
     cut: "剪切",
@@ -19,6 +20,7 @@ const APPLICATION_MENU_LABELS = Object.freeze({
     toggleFullScreen: "切换全屏",
   }),
   en: Object.freeze({
+    addToComposer: "Add to Composer",
     undo: "Undo",
     redo: "Redo",
     cut: "Cut",
@@ -110,10 +112,9 @@ function installDesktopApplicationMenu(options) {
 
 function installDesktopEditContextMenu({ window, Menu, locale }) {
   const labels = desktopApplicationMenuLabels(locale);
-  window.webContents.on("context-menu", (_event, { isEditable, editFlags, frame, menuSourceType }) => {
-    if (!isEditable || window.isDestroyed()) return;
+  function editItems(editFlags) {
     const item = (role, enabled) => ({ role, label: labels[role], enabled });
-    Menu.buildFromTemplate([
+    return [
       item("undo", editFlags.canUndo),
       item("redo", editFlags.canRedo),
       { type: "separator" },
@@ -123,7 +124,24 @@ function installDesktopEditContextMenu({ window, Menu, locale }) {
       item("delete", editFlags.canDelete),
       { type: "separator" },
       item("selectAll", editFlags.canSelectAll),
-    ]).popup({ window, frame, sourceType: menuSourceType });
+    ];
+  }
+  window.webContents.on("context-menu", (_event, { isEditable, editFlags, frame, menuSourceType }) => {
+    if (!isEditable || window.isDestroyed()) return;
+    Menu.buildFromTemplate(editItems(editFlags)).popup({ window, frame, sourceType: menuSourceType });
+  });
+  window.webContents.ipc.handle("task-handoff:terminal-selection-menu", ({ senderFrame }, flags) => {
+    if (window.isDestroyed() || !senderFrame || senderFrame !== window.webContents.mainFrame) return false;
+    return new Promise((resolve) => {
+      Menu.buildFromTemplate([
+        { label: labels.addToComposer, click: () => resolve(true) },
+        { type: "separator" },
+        ...editItems({
+          canUndo: flags?.canUndo === true, canRedo: flags?.canRedo === true,
+          canCut: true, canCopy: true, canPaste: true, canDelete: true, canSelectAll: true,
+        }),
+      ]).popup({ window, frame: senderFrame, callback: () => setImmediate(() => resolve(false)) });
+    });
   });
 }
 

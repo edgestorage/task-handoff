@@ -98,6 +98,8 @@ class DesktopBrowserGuestRegistry {
       captureTimeoutMs: this.captureTimeoutMs,
     };
     this.byGuestId.set(guest.id, entry);
+    guest.on?.("did-navigate", () => { entry.favicons = undefined; });
+    guest.on?.("page-favicon-updated", (_event, urls) => { entry.favicons = urls; });
     guest.once?.("destroyed", () => {
       entry.guestDestroyed = true;
       this.removeEntry(entry, "destroyed");
@@ -179,6 +181,28 @@ class DesktopBrowserGuestRegistry {
     const entry = this.byGuestId.get(Number(webContentsId));
     if (!entry || (senderId !== undefined && entry.host.id !== senderId)) return undefined;
     return entry;
+  }
+
+  async readFavicon({ webContentsId, senderId, url }) {
+    const entry = this.getByGuestId(webContentsId, senderId);
+    if (!entry?.favicons?.includes(url) || !/^https?:\/\//i.test(url)) return undefined;
+    const response = await entry.guest.session.fetch(url, {
+      credentials: "omit", redirect: "error", signal: AbortSignal.timeout(5000),
+    });
+    const mime = response.headers.get("content-type")?.split(";")[0].trim().toLowerCase();
+    const limit = 256 * 1024;
+    if (!response.ok || !response.body || !/^image\/[a-z0-9.+-]+$/.test(mime) || Number(response.headers.get("content-length")) > limit) {
+      await response.body?.cancel();
+      return undefined;
+    }
+    const chunks = [];
+    let size = 0;
+    for await (const chunk of response.body) {
+      size += chunk.byteLength;
+      if (size > limit) return undefined;
+      chunks.push(chunk);
+    }
+    return `data:${mime};base64,${Buffer.concat(chunks).toString("base64")}`;
   }
 
   setBackgroundThrottled({ webContentsId, senderId, throttled }) {

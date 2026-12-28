@@ -358,9 +358,11 @@ const queryClient = useQueryClient();
 const target = computed(() => ({ instanceId: props.instanceId, sessionKind: props.sessionKind, sessionId: props.sessionId }));
 const composer = inject(repositoryComposerKey, undefined);
 const composerSession = computed(() => props.sessionKind === "ai-session" ? composer?.findSession(target.value) : undefined);
+let handingOffMenuFocus = false;
 
 async function sendToComposer(path: string, attach: boolean) {
   if (!composer || !composerSession.value) return;
+  handingOffMenuFocus = true;
   const destination = target.value;
   try {
     let attachment;
@@ -533,7 +535,8 @@ function goToParentDirectory() {
 }
 
 function holdFileDialogFocus(event: Event) {
-  if (editingPath.value || newFileDialogOpen.value || renameDialogOpen.value || deleteDialogOpen.value) event.preventDefault();
+  if (handingOffMenuFocus || editingPath.value || newFileDialogOpen.value || renameDialogOpen.value || deleteDialogOpen.value) event.preventDefault();
+  handingOffMenuFocus = false;
 }
 
 function restoreFileActionsFocus(event: Event) {

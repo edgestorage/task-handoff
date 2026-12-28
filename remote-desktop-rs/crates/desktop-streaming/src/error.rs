@@ -1,5 +1,9 @@
 //! Stable backend failures cross the private IPC boundary as codes. Native
 //! library messages stay inside their adapter and must not become API text.
+#[derive(Debug, thiserror::Error)]
+#[error("{0}")]
+pub(crate) struct MediaStage(pub &'static str);
+
 #[derive(
     Debug, Clone, Copy, PartialEq, Eq, thiserror::Error, serde::Serialize, serde::Deserialize,
 )]

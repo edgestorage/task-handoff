@@ -60,9 +60,11 @@ export const navigation = {
   notifications: {
     readAll: "全部已读", readAllFailed: "部分通知未能标为已读，请重试。",
     title: "通知中心", label: "通知中心，{count} 条未读", unread: "未读", empty: "暂无通知", more: "加载更早的通知",
-    failed: "部分通知未能加载。", retry: "重试", loading: "正在加载通知", settings: "通知设置", nodes: "允许以下节点的 Agent 发送通知",
+    failed: "部分通知未能加载。", retry: "重试", loading: "正在加载通知", settings: "通知设置",
     completion: "会话完成时加入通知中心", completed: "会话已完成",
-    completionPartial: "部分节点已开启",
+    agent: "接收 Agent 主动发送的通知", device: "本机通知", permissions: "Agent 权限", allowAgent: "允许 Agent 主动发送通知",
+    defaultOn: "现已默认开启，仅影响你的账号。", preferenceFailed: "通知偏好未更新，请重试。",
+    legacyNodes: "部分旧节点仍需在节点详情中开启完成通知。", legacyGeneration: "生成会话完成通知（旧版节点）",
     banners: "右上角通知浮层",
     bannerActions: "通知浮层选项", disableBanners: "关闭通知浮层",
     system: "系统通知", systemMode: "通知时机", backgroundOnly: "仅后台", whenAway: "未查看该会话时",

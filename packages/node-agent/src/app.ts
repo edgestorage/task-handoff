@@ -1086,31 +1086,41 @@ export async function createNodeAgentApp(options: CreateNodeAgentAppOptions = {}
     aiSessionPersistenceSyncKeys.set(id, syncKey);
     return true;
   };
-  const syncCodexManagedSettings = async (id: string) => {
-    const instance = state.requireInstance(id);
-    state.materializeInstancePrivateConfig(instance);
-    if (!instance.config.codexSettings) return true;
+  const openCodeSettingsSyncKeys = new Map<string, string>();
+  const syncProviderSettings = async (instance: ControlledInstance, provider: "codex" | "opencode", settings: object) => {
+    const id = instance.id;
     if ((instance.runtime?.kind === "kubernetes" && instance.status !== "running")
       || instance.targetStatus !== "reachable"
       || !instance.registrationToken) return false;
     try {
-      const response = await fetchWithTimeout(fetchImpl, `${await resolveInstanceWeb(instance)}/api/internal/codex-settings`, {
+      const response = await fetchWithTimeout(fetchImpl, `${await resolveInstanceWeb(instance)}/api/internal/${provider}-settings`, {
         method: "PUT",
         headers: {
           "content-type": "application/json",
           authorization: `Bearer ${instance.registrationToken}`,
         },
-        body: JSON.stringify(instance.config.codexSettings || {}),
+        body: JSON.stringify(settings),
       }, DEFAULT_AUTO_IMPORT_AGENT_CONFIG_TIMEOUT_MS);
       if (!response.ok) {
-        lifecycleLoggers.warn({ instanceId: id, statusCode: response.status }, "node instance Codex settings live sync deferred");
+        lifecycleLoggers.warn({ instanceId: id, provider, statusCode: response.status }, "node instance provider settings live sync deferred");
         return false;
       }
       return true;
     } catch (error) {
-      lifecycleLoggers.warn({ instanceId: id, error: error instanceof Error ? error.message : String(error) }, "node instance Codex settings live sync deferred");
+      lifecycleLoggers.warn({ instanceId: id, provider, error: error instanceof Error ? error.message : String(error) }, "node instance provider settings live sync deferred");
       return false;
     }
+  };
+  const syncManagedProviderSettings = async (id: string) => {
+    const instance = state.requireInstance(id);
+    state.materializeInstancePrivateConfig(instance);
+    const { codexSettings, openCodeBriefToolUpdates } = instance.config;
+    const syncKey = `${instance.processIncarnationId}:${openCodeBriefToolUpdates}`;
+    await Promise.all([
+      codexSettings && syncProviderSettings(instance, "codex", codexSettings),
+      openCodeSettingsSyncKeys.get(id) !== syncKey && syncProviderSettings(instance, "opencode", { briefToolUpdates: openCodeBriefToolUpdates })
+        .then((applied) => { if (applied) openCodeSettingsSyncKeys.set(id, syncKey); }),
+    ]);
   };
   const aiSessionNextInputSuggestionSyncKeys = new Map<string, string>();
   const syncAiSessionNextInputSuggestionSettings = async (id: string) => {
@@ -2201,7 +2211,7 @@ export async function createNodeAgentApp(options: CreateNodeAgentAppOptions = {}
 
   const nodeAgentCapabilityDocument = () => ({
     notifications: true,
-    sessionCompletionNotifications: true,
+    automaticCompletionNotifications: true,
     cloudRelayReplacement: true,
     modelEndpointProbe: true,
     managedModels: {
@@ -2224,6 +2234,7 @@ export async function createNodeAgentApp(options: CreateNodeAgentAppOptions = {}
     aiSessionNextInputSuggestionReasoningEffort: true,
     aiSessionNextInputSuggestionModelSelection: true,
     codexManagedSettings: true,
+    openCodeBriefToolUpdates: true,
     controlPlaneTrust: true,
     folderPlaces: true,
     folderPages: true,
@@ -2513,7 +2524,7 @@ export async function createNodeAgentApp(options: CreateNodeAgentAppOptions = {}
       eventForwarder.syncNow();
       await Promise.all([
         syncAiSessionPersistenceSettings(instance.id),
-        syncCodexManagedSettings(instance.id),
+        syncManagedProviderSettings(instance.id),
         syncAiSessionNextInputSuggestionSettings(instance.id),
       ]);
     },
@@ -2522,7 +2533,7 @@ export async function createNodeAgentApp(options: CreateNodeAgentAppOptions = {}
       void storyScheduler.reconcileInstances(report === "heartbeat" ? instance.id : undefined).catch((error) => app.log.warn({ error, instanceId: instance.id }, "Story scheduler reconciliation failed"));
       reconcileReportedEndpoint(instance);
       void syncAiSessionPersistenceSettings(instance.id);
-      void syncCodexManagedSettings(instance.id);
+      void syncManagedProviderSettings(instance.id);
       void syncAiSessionNextInputSuggestionSettings(instance.id);
       // Registration is the first report that carries the instance's declared
       // capabilities, so it is also the first moment the assigned catalog can be
@@ -2608,6 +2619,7 @@ export async function createNodeAgentApp(options: CreateNodeAgentAppOptions = {}
     completeSuppressedRecovery: (id) => recoverySupervisor.completeSuppressedOperation(id),
     deleteMetadata: (id) => {
       aiSessionPersistenceSyncKeys.delete(id);
+      openCodeSettingsSyncKeys.delete(id);
       state.modelRegistry.deleteInstanceMetadata(id);
       state.gitCredentials.removeInstance(id);
       state.gitCredentials.collectUnreferencedPayloads();

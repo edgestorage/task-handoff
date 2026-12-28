@@ -48,6 +48,7 @@ import {
   supportsNodeAiSessionNextInputSuggestionModelSelection,
   supportsNodeAiSessionNextInputSuggestionReasoningEffort,
   supportsNodeCodexManagedSettings,
+  supportsNodeOpenCodeBriefToolUpdates,
   supportsNodeManagedGitCredentialRegistry,
   supportsNodeGitCredentialRuntimeBroker,
   NodeSchema,
@@ -2493,6 +2494,11 @@ export class ControlPlaneService {
     }
     if (parsedInput.config?.codexSettings !== undefined) {
       requireCodexManagedSettingsSupport(node, current);
+    }
+    if (parsedInput.config?.openCodeBriefToolUpdates !== undefined && !supportsNodeOpenCodeBriefToolUpdates(nodeAgentCapabilityDocument(node))) {
+      throw Object.assign(new Error("This node does not support OpenCode tool updates."), {
+        statusCode: 409, code: "OPENCODE_BRIEF_TOOL_UPDATES_UNSUPPORTED",
+      });
     }
     if (parsedInput.config?.aiSessionNextInputSuggestionEnabled !== undefined) {
       requireAiSessionNextInputSuggestionSupport(node, current);

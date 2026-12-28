@@ -16,7 +16,6 @@ const matrixPath = path.join(root, "controlled-instance-rs", "docs", "http-route
 const BASELINE_HEADING = "## `v0.0.47` compatibility baseline";
 const TARGET_HEADING = "## Target-current Node extensions after `v0.0.47`";
 const BASELINE_ROUTE_COUNT = 202;
-const TARGET_ROUTE_COUNT = 332;
 const FEATURE_DISABLED_FALLBACKS = new Set([
   "ANY /api/internal/node-agent/th-mini-apps",
   "ANY /api/internal/node-agent/th-mini-apps/*",
@@ -97,6 +96,7 @@ const POST_BASELINE_ROUTES = new Set([
   "GET /api/internal/remote-desktop/permissions",
   "GET /api/internal/remote-desktop/settings",
   "PUT /api/internal/ai-session-next-input-suggestion-settings",
+  "PUT /api/internal/opencode-settings",
   "POST /api/internal/remote-desktop/force-stop",
   "POST /api/internal/remote-desktop/permissions/request",
   "POST /api/internal/remote-desktop/preflight",
@@ -153,6 +153,7 @@ const POST_BASELINE_ROUTES = new Set([
   "PUT /api/internal/codex-builtin-provider",
   "POST /api/internal/codex-builtin-provider/apply",
 ]);
+const TARGET_ROUTE_COUNT = BASELINE_ROUTE_COUNT + POST_BASELINE_ROUTES.size;
 const WEB_PROXY_METHODS = ["DELETE", "GET", "OPTIONS", "PATCH", "POST", "PUT"];
 const WEB_PROXY_ALIAS_PATH = "/api/apps/sessions/{}/web/";
 const WEB_PROXY_PATH = "/api/apps/sessions/{}/web/*";

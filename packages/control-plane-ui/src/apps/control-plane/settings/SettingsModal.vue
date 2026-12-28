@@ -313,6 +313,8 @@
             :busy="nodeDetailBusy"
             :can-manage-settings="canManageSettings"
             :update-center-supported="updateCenterSupported"
+            :notification-policy-version="selectedNode && notificationPolicyVersions?.[selectedNode.id]"
+            :can-manage-secrets="canManageSecrets"
             :resources="nodeDetailResources"
             :selected-node="selectedNode"
             :status="nodeDetailStatus"
@@ -523,7 +525,7 @@ import ControlPlaneInput from "../shared/ControlPlaneInput.vue";
 import ControlPlaneSelect from "../shared/ControlPlaneSelect.vue";
 import ControlPlaneSelectItem from "../shared/ControlPlaneSelectItem.vue";
 import ControlPlaneTriggersView from "../triggers/ControlPlaneTriggersView.vue";
-import { modelSupportsApp } from "../instance-settings/instanceSettingsState";
+import { modelSupportsApp, type InstanceSettingsTab } from "../instance-settings/instanceSettingsState";
 import { isNodeConnectionEnabled } from "../nodeConnectionActions";
 import type { InstanceActionMenuState, InstanceContextMenuCommandEvent } from "../shared/instanceContextMenu";
 import BasicSettingsSection from "./AppearanceSettingsSection.vue";
@@ -581,6 +583,7 @@ const props = withDefaults(defineProps<{
   chooseProjectFolder?: () => Promise<string | { path: string; ownerNodeId?: string } | undefined>;
   desktopUpdates: ReturnType<typeof useDesktopUpdates>;
   notificationPreferences?: NotificationPreferences;
+  notificationPolicyVersions?: Record<string, number>;
   updateCenterSupported?: boolean;
   updateCenterDisabled?: boolean;
   nodeUpdateSignal?: { nodeId?: string };
@@ -601,7 +604,7 @@ const emit = defineEmits<{
   "open-update-center": [event: Event, targetId?: string];
   instanceContextMenuCommand: [event: InstanceContextMenuCommandEvent];
   newInstance: [];
-  openInstanceSettings: [instanceId: string, section?: "general" | "ai" | "browser" | "codex" | "models" | "subscriptions" | "git-credentials" | "remote-desktop" | "apps" | "th-mini-apps"];
+  openInstanceSettings: [instanceId: string, section?: InstanceSettingsTab];
   "section-change": [section: SettingsSection];
 }>();
 
@@ -1773,6 +1776,10 @@ function errorText(error: unknown) {
   margin-inline: auto;
   gap: 9px;
   color: var(--brand-accent-muted);
+}
+
+.settings-heading:has(+ .node-management-grid) {
+  width: 100%;
 }
 
 .settings-heading h1 {

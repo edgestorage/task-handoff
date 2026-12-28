@@ -19,6 +19,115 @@ function instance(id, sessions = []) {
   return { id, apps: { sessions }, aiSessions: { sessions: [] } };
 }
 
+function tabState(context, compact = false) {
+  const scope = effectScope();
+  context.after(() => scope.stop());
+  const aiSessionId = ref("ai-a");
+  const instances = ref([instance("instance-a", ["first", "second", "third"].map((id) => ({ id })))]);
+  const sidebar = scope.run(() => useStoryResourceSidebar({
+    aiSessionId, instanceId: ref("instance-a"), instances, compactShellMode: ref(compact),
+  }));
+  const publish = (...keys) => { instances.value = [instance("instance-a", keys.map((id) => ({ id })))]; };
+  const order = () => sidebar.resources.value.map((resource) => resource.sessionId ?? resource.kind);
+  return { sidebar, aiSessionId, publish, order };
+}
+
+test("Story app changes keep drag order, select the next survivor and fall back to the last", (context) => {
+  const { sidebar, publish, order } = tabState(context);
+  const [first, second, third] = sidebar.resources.value;
+  sidebar.reorder(storyResourceKey(third), storyResourceKey(second), "before");
+  sidebar.select(third);
+  publish("added", "second", "first", "third");
+  assert.deepEqual(order(), ["first", "third", "second", "added"]);
+  publish("first", "second", "added");
+  assert.equal(sidebar.activeKey.value, storyResourceKey(second));
+  publish("first", "second");
+  assert.equal(sidebar.activeKey.value, storyResourceKey(second));
+  publish("first");
+  assert.equal(sidebar.activeKey.value, storyResourceKey(first));
+});
+
+test("Story appends mixed tabs opened in one turn and only direct closes return to the opener", (context) => {
+  const { sidebar, order } = tabState(context);
+  const [first, second, third] = sidebar.resources.value;
+  sidebar.select(first);
+  sidebar.openRemoteDesktop("instance-a", "ai-a");
+  const desktop = sidebar.activeResource.value;
+  sidebar.openThMiniApp("instance-a", "mini");
+  assert.deepEqual(order(), ["first", "second", "third", "remote-desktop", "th-mini-app"]);
+  sidebar.removeThMiniApp(sidebar.activeResource.value);
+  assert.equal(sidebar.activeKey.value, storyResourceKey(desktop));
+  sidebar.removeRemoteDesktop(desktop);
+  assert.equal(sidebar.activeKey.value, storyResourceKey(first));
+  sidebar.openRemoteDesktop("instance-a", "ai-a");
+  sidebar.select(second);
+  sidebar.select(desktop);
+  sidebar.removeRemoteDesktop(desktop);
+  assert.equal(sidebar.activeKey.value, storyResourceKey(third));
+});
+
+test("closing the Story new tab restores its own session's opener or the last surviving tab", (context) => {
+  const { sidebar, aiSessionId, publish } = tabState(context);
+  const [first, second, third] = sidebar.resources.value;
+  sidebar.select(second);
+  sidebar.activeKey.value = "";
+  aiSessionId.value = "ai-b";
+  sidebar.select(first);
+  sidebar.activeKey.value = "";
+  aiSessionId.value = "ai-a";
+  sidebar.closeNewTab();
+  assert.equal(sidebar.activeKey.value, storyResourceKey(second));
+  sidebar.activeKey.value = "";
+  publish("first", "third");
+  assert.equal(sidebar.activeKey.value, "");
+  sidebar.closeNewTab();
+  assert.equal(sidebar.activeKey.value, storyResourceKey(third));
+  aiSessionId.value = "ai-b";
+  sidebar.closeNewTab();
+  assert.equal(sidebar.activeKey.value, storyResourceKey(first));
+});
+
+test("the compact Story tab can open and dismiss a new tab without selecting a resource", (context) => {
+  const { sidebar } = tabState(context, true);
+  assert.equal(sidebar.storyTabActive.value, true);
+  sidebar.activeKey.value = "";
+  assert.equal(sidebar.storyTabActive.value, false);
+  sidebar.closeNewTab();
+  assert.equal(sidebar.storyTabActive.value, true);
+});
+
+test("a pending side chat keeps its position and return target when its key changes", (context) => {
+  const { sidebar, order } = tabState(context);
+  const [first] = sidebar.resources.value;
+  const pending = sidebar.beginSideChat("instance-a", "ai-a");
+  sidebar.openBrowser("instance-a");
+  const browser = sidebar.activeResource.value;
+  sidebar.completeSideChat(pending, "side-a");
+  assert.deepEqual(order(), ["first", "second", "third", "side-chat", "embedded-browser"]);
+  sidebar.removeBrowser(browser);
+  assert.equal(sidebar.activeResource.value.sideChatSessionId, "side-a");
+  sidebar.removeSideChat(sidebar.activeResource.value);
+  assert.equal(sidebar.activeKey.value, storyResourceKey(first));
+});
+
+test("a launched app returns to the opener whether its snapshot or launch response arrives first", (context) => {
+  const { sidebar, publish } = tabState(context);
+  const [first] = sidebar.resources.value;
+  for (const snapshotFirst of [true, false]) {
+    sidebar.select(first);
+    sidebar.activeKey.value = "";
+    if (snapshotFirst) publish("terminal", "first", "second", "third");
+    sidebar.focusApp("instance-a", "terminal", true);
+    if (!snapshotFirst) {
+      publish("first", "second", "third", "background");
+      publish("terminal", "first", "second", "third", "background");
+    }
+    assert.equal(sidebar.activeResource.value.sessionId, "terminal");
+    publish("first", "second", "third");
+    assert.equal(sidebar.activeKey.value, storyResourceKey(first));
+  }
+});
+
 function localStorageWindow() {
   const values = new Map();
   return {

@@ -865,6 +865,7 @@ export type ControlledInstance = {
     codexHomeMode: "default" | "taskhandoff";
     defaultCodexPermissionMode: AiSessionPermissionMode;
     codexSettings?: CodexInstanceSettings;
+    openCodeBriefToolUpdates?: boolean;
     aiSessionHistoryLimit: number;
     aiSessionAttachmentRetentionDays: number;
     aiSessionMaxFileAttachmentBytes: number;
@@ -1212,6 +1213,7 @@ export type CreateControlledInstanceInput = {
     codexHomeMode?: "default" | "taskhandoff";
     defaultCodexPermissionMode?: AiSessionPermissionMode;
     codexSettings?: CodexInstanceSettings;
+    openCodeBriefToolUpdates?: boolean;
     aiSessionHistoryLimit?: number;
     aiSessionAttachmentRetentionDays?: number;
     aiSessionMaxFileAttachmentBytes?: number;
@@ -1240,6 +1242,7 @@ export type UpdateControlledInstanceInput = {
     codexHomeMode?: "default" | "taskhandoff";
     defaultCodexPermissionMode?: AiSessionPermissionMode;
     codexSettings?: CodexInstanceSettings;
+    openCodeBriefToolUpdates?: boolean;
     aiSessionHistoryLimit?: number;
     aiSessionAttachmentRetentionDays?: number;
     aiSessionMaxFileAttachmentBytes?: number;

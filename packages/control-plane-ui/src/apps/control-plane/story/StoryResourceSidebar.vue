@@ -20,7 +20,7 @@
         :close-label="t('stories.resources.closeTab')"
         :context-key="targetAiSessionId"
         @home="emit('select', '')"
-        @close-home="closeNewTab"
+        @close-home="emit('closeNewTab')"
       >
             <DropdownMenuLabel class="story-resource-target-label">
               <span class="story-resource-instance-status" :data-state="targetInstance?.connectionStatus" />
@@ -269,6 +269,7 @@ const emit = defineEmits<{
   select: [key: string];
   openRemoteDesktop: [instanceId: string, aiSessionId: string];
   close: [key: string];
+  closeNewTab: [];
   collapse: [];
   reorder: [sourceKey: string, targetKey: string, placement: StoryResourceDropPlacement];
   launchApp: [instance: InstanceBoardItem, appId: string, cwdFolderId?: string, options?: Record<string, unknown>];
@@ -462,11 +463,6 @@ watch([resourceKeys, activeResource], ([keys, resource], [previousKeys, previous
   }, RESOURCE_TAB_REPLACE_SEQUENCE_MS);
 });
 onBeforeUnmount(clearDeferResourceTabEnterTimer);
-function closeNewTab() {
-  const fallback = props.resources.at(-1);
-  if (fallback) emit("select", storyResourceKey(fallback));
-  else emit("collapse");
-}
 const activeInstance = computed(() => props.instances.find((instance) => instance.id === activeResource.value?.instanceId));
 const activeThMiniApp = computed(() => activeResource.value?.kind === "th-mini-app" ? thMiniAppById(activeResource.value.appId) : undefined);
 const activeSession = computed<SessionTab | undefined>(() => {

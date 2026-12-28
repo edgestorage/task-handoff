@@ -42,12 +42,14 @@ export type AiSessionComposerCommandCandidate =
   | {
       key: string;
       kind: "local";
+      selection: "execute";
       name: AiSessionComposerLocalActionName;
       descriptionKey: string;
     }
   | {
       key: string;
       kind: "provider";
+      selection: "complete" | "execute";
       name: AiSessionCommandName;
       descriptionKey: string;
       requiresIdle?: boolean;
@@ -77,6 +79,7 @@ function localActionCandidate(action: AiSessionComposerLocalActionName): AiSessi
   return {
     key: `local:${action}`,
     kind: "local",
+    selection: "execute",
     name: action,
     descriptionKey: definition.descriptionKey,
   };
@@ -86,6 +89,7 @@ function providerActionCandidate(command: AiSessionCommandCandidate): AiSessionC
   return {
     key: `provider:${command.name}`,
     kind: "provider",
+    selection: command.name === "goal" ? "complete" : "execute",
     name: command.name,
     descriptionKey: command.descriptionKey,
     ...(command.requiresIdle ? { requiresIdle: true } : {}),

@@ -11,7 +11,131 @@
         <X v-if="loading" :size="15" />
         <RotateCw v-else :size="15" />
       </Button>
-      <BrowserAddressBar ref="addressBar" v-model="address" :pinned="pinned" :recent="recent" :inactive="backgroundThrottled" @submit="navigate" />
+      <BrowserAddressBar ref="addressBar" v-model="address" :pinned="pinned" :recent="recent" :inactive="backgroundThrottled" @submit="navigate">
+        <template #trailing>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            class="embedded-browser-bookmark"
+            :disabled="!bookmarkUrl"
+            :aria-pressed="bookmarked"
+            :title="bookmarkTitle"
+            :aria-label="bookmarkTitle"
+            @click="toggleBookmark"
+          >
+            <Star :size="15" :fill="bookmarked ? 'currentColor' : 'none'" />
+          </Button>
+          <Popover :open="agentAccessOpen" @update:open="handleAgentAccessOpenChange">
+            <PopoverTrigger as-child>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                class="embedded-browser-agent-access"
+                :disabled="policy?.automationEnabled === false"
+                :class="{ 'embedded-browser-agent-access-active': browserControlAccess.active }"
+                :title="agentAccessTitle"
+                :aria-label="agentAccessTitle"
+              >
+                <Bot :size="15" />
+              </Button>
+            </PopoverTrigger>
+            <PopoverContent class="embedded-browser-agent-access-menu p-0" align="end" side="bottom" :side-offset="6" :collision-padding="10" :aria-label="agentAccessTitle">
+              <div class="embedded-browser-agent-access-summary">
+                <div class="embedded-browser-agent-access-head">
+                  <strong><Bot :size="15" aria-hidden="true" />{{ agentAccessTitle }}</strong>
+                  <Badge variant="outline" class="embedded-browser-agent-access-state" :data-active="browserControlAccess.active">
+                    <span class="embedded-browser-agent-access-state-dot" aria-hidden="true" />
+                    {{ t(!accessConfirmed ? "settings.browser.unknown" : browserControlAccess.active ? "sessions.browser.agentAccessActive" : "sessions.browser.agentAccessInactive") }}
+                  </Badge>
+                </div>
+                <p>{{ agentAccessHint }}</p>
+                <Button
+                  size="sm"
+                  class="embedded-browser-agent-access-action"
+                  :variant="browserControlAccess.active ? 'outline' : 'default'"
+                  :disabled="agentAccessBusy || agentAccessLoading || !accessConfirmed"
+                  @click="browserControlAccess.active ? revokeBrowserControlAccessForInstance() : grantBrowserControlAccessForInstance()"
+                >
+                  {{ t(browserControlAccess.active ? "sessions.browser.agentAccessRevoke" : "sessions.browser.agentAccessGrant") }}
+                </Button>
+              </div>
+              <section v-if="!creationContextUnsupported && policy?.allowPageCreation !== false" class="embedded-browser-creation-context">
+                <div class="embedded-browser-creation-context-head">
+                  <strong class="embedded-browser-creation-context-title">{{ t("sessions.browser.creationContextLabel") }}</strong>
+                  <div class="embedded-browser-creation-context-value">
+                    <strong v-if="hasDefaultCreationContext">{{ defaultCreationLabel }}</strong>
+                    <span v-else>{{ t("sessions.browser.creationContextNoDefault") }}</span>
+                    <span v-if="defaultCreationOffline" class="embedded-browser-context-badge offline">{{ t("sessions.browser.creationContextCannotCreate") }}</span>
+                  </div>
+                </div>
+                <p v-if="creationContextNotice" class="embedded-browser-creation-context-notice" role="status">{{ creationContextNotice }}</p>
+                <p v-if="creationContextError" class="embedded-browser-creation-context-error" role="alert">
+                  {{ creationContextError }}
+                  <Button size="sm" variant="link" class="embedded-browser-creation-context-retry" @click="refreshBrowserCreationContext">{{ t("sessions.browser.retry") }}</Button>
+                </p>
+                <p v-else-if="creationContextLoading && !creationContext" class="embedded-browser-creation-context-empty">{{ t("sessions.browser.creationContextLoading") }}</p>
+                <ScrollArea v-else-if="creationPanels.length" class="embedded-browser-creation-panel-scroll" :horizontal="false">
+                  <TooltipProvider :delay-duration="250">
+                    <ul class="embedded-browser-creation-panel-list" role="list" :aria-label="t('sessions.browser.creationContextLabel')">
+                      <li v-for="panel in creationPanels" :key="panel.sourceRef" class="embedded-browser-creation-panel" :data-default="panel.isDefault">
+                        <Monitor class="embedded-browser-creation-panel-icon" :size="15" aria-hidden="true" />
+                        <div class="embedded-browser-creation-panel-copy">
+                          <span class="embedded-browser-creation-panel-name" :title="panel.panelLabel">{{ panel.panelLabel }}</span>
+                          <span class="embedded-browser-creation-panel-meta" :title="creationPanelMeta(panel)">{{ creationPanelMeta(panel) }}</span>
+                        </div>
+                        <div class="embedded-browser-creation-panel-trailing">
+                          <Badge v-if="panel.isDefault" variant="outline" class="embedded-browser-context-badge default border-transparent">{{ t("sessions.browser.creationContextDefault") }}</Badge>
+                          <Tooltip v-if="canClaimCreationPanel(panel)">
+                            <TooltipTrigger as-child>
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                class="embedded-browser-creation-panel-action"
+                                :disabled="creationContextBusy"
+                                @click="claimCreationContextForPanel(panel)"
+                              >
+                                {{ t(hasDefaultCreationContext ? "sessions.browserDefaultActions.takeOver" : "sessions.browserDefaultActions.set") }}
+                              </Button>
+                            </TooltipTrigger>
+                            <TooltipContent side="bottom" :collision-padding="10" class="max-w-56">
+                              {{ claimCreationLabel }}
+                              <div v-if="!hasDefaultCreationContext" class="mt-1 text-muted-foreground">{{ t("sessions.browser.creationContextClaimHint") }}</div>
+                            </TooltipContent>
+                          </Tooltip>
+                          <Tooltip v-else-if="canRevokeCreationPanel(panel)">
+                            <TooltipTrigger as-child>
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                class="embedded-browser-creation-panel-action"
+                                :disabled="creationContextBusy"
+                                @click="revokeCreationContextForOwnPanel(panel)"
+                              >
+                                {{ t("sessions.browserDefaultActions.clear") }}
+                              </Button>
+                            </TooltipTrigger>
+                            <TooltipContent side="bottom" :collision-padding="10">{{ t("sessions.browser.creationContextRevoke") }}</TooltipContent>
+                          </Tooltip>
+                        </div>
+                      </li>
+                    </ul>
+                  </TooltipProvider>
+                </ScrollArea>
+                <p v-else class="embedded-browser-creation-context-empty">{{ t("sessions.browser.creationContextNoPanels") }}</p>
+                <div v-if="creationContext?.pendingCreation" class="embedded-browser-creation-pending">
+                  <span>{{ t("sessions.browser.creationContextPending") }}</span>
+                  <small :title="creationContext.pendingCreation.url">{{ creationContext.pendingCreation.url }}</small>
+                </div>
+                <p v-if="!browserSourceRef" class="embedded-browser-creation-context-hint">
+                  {{ t("sessions.browser.creationContextWebReadOnly") }}
+                </p>
+              </section>
+            </PopoverContent>
+          </Popover>
+        </template>
+      </BrowserAddressBar>
       <Popover :open="pagesOpen" @update:open="pagesOpen = $event">
         <PopoverAnchor as-child>
           <Button
@@ -82,126 +206,13 @@
           </section>
         </PopoverContent>
       </Popover>
-      <Button
-        variant="ghost"
-        size="icon"
-        class="embedded-browser-device-toggle"
-        :class="{ 'embedded-browser-device-toggle-active': deviceMode }"
-        :disabled="deviceControlBusy || !browserTabReady"
-        :title="t(deviceMode ? 'sessions.browser.exitDeviceMode' : 'sessions.browser.deviceMode')"
-        :aria-label="t(deviceMode ? 'sessions.browser.exitDeviceMode' : 'sessions.browser.deviceMode')"
-        :aria-pressed="deviceMode"
-        @click="toggleDeviceMode"
-      >
-        <MonitorSmartphone :size="15" />
-      </Button>
-      <Popover :open="agentAccessOpen" @update:open="handleAgentAccessOpenChange">
-        <PopoverTrigger as-child>
-          <Button
-            variant="ghost"
-            size="icon"
-            class="embedded-browser-agent-access"
-            :disabled="policy?.automationEnabled === false"
-            :class="{ 'embedded-browser-agent-access-active': browserControlAccess.active }"
-            :title="agentAccessTitle"
-            :aria-label="agentAccessTitle"
-          >
-            <Bot :size="15" />
-          </Button>
-        </PopoverTrigger>
-        <PopoverContent class="embedded-browser-agent-access-menu p-0" align="end" side="bottom" :side-offset="6" :collision-padding="10" :aria-label="agentAccessTitle">
-          <div class="embedded-browser-agent-access-summary">
-            <div class="embedded-browser-agent-access-head">
-              <strong><Bot :size="15" aria-hidden="true" />{{ agentAccessTitle }}</strong>
-              <Badge variant="outline" class="embedded-browser-agent-access-state" :data-active="browserControlAccess.active">
-                <span class="embedded-browser-agent-access-state-dot" aria-hidden="true" />
-                {{ t(!accessConfirmed ? "settings.browser.unknown" : browserControlAccess.active ? "sessions.browser.agentAccessActive" : "sessions.browser.agentAccessInactive") }}
-              </Badge>
-            </div>
-            <p>{{ agentAccessHint }}</p>
-            <Button
-              size="sm"
-              class="embedded-browser-agent-access-action"
-              :variant="browserControlAccess.active ? 'outline' : 'default'"
-              :disabled="agentAccessBusy || agentAccessLoading || !accessConfirmed"
-              @click="browserControlAccess.active ? revokeBrowserControlAccessForInstance() : grantBrowserControlAccessForInstance()"
-            >
-              {{ t(browserControlAccess.active ? "sessions.browser.agentAccessRevoke" : "sessions.browser.agentAccessGrant") }}
-            </Button>
-          </div>
-          <section v-if="!creationContextUnsupported && policy?.allowPageCreation !== false" class="embedded-browser-creation-context">
-            <div class="embedded-browser-creation-context-head">
-              <strong class="embedded-browser-creation-context-title">{{ t("sessions.browser.creationContextLabel") }}</strong>
-              <div class="embedded-browser-creation-context-value">
-                <strong v-if="hasDefaultCreationContext">{{ defaultCreationLabel }}</strong>
-                <span v-else>{{ t("sessions.browser.creationContextNoDefault") }}</span>
-                <span v-if="defaultCreationOffline" class="embedded-browser-context-badge offline">{{ t("sessions.browser.creationContextCannotCreate") }}</span>
-              </div>
-            </div>
-            <p v-if="creationContextNotice" class="embedded-browser-creation-context-notice" role="status">{{ creationContextNotice }}</p>
-            <p v-if="creationContextError" class="embedded-browser-creation-context-error" role="alert">
-              {{ creationContextError }}
-              <Button size="sm" variant="link" class="embedded-browser-creation-context-retry" @click="refreshBrowserCreationContext">{{ t("sessions.browser.retry") }}</Button>
-            </p>
-            <p v-else-if="creationContextLoading && !creationContext" class="embedded-browser-creation-context-empty">{{ t("sessions.browser.creationContextLoading") }}</p>
-            <ScrollArea v-else-if="creationPanels.length" class="embedded-browser-creation-panel-scroll" :horizontal="false">
-              <TooltipProvider :delay-duration="250">
-                <ul class="embedded-browser-creation-panel-list" role="list" :aria-label="t('sessions.browser.creationContextLabel')">
-                  <li v-for="panel in creationPanels" :key="panel.sourceRef" class="embedded-browser-creation-panel" :data-default="panel.isDefault">
-                    <Monitor class="embedded-browser-creation-panel-icon" :size="15" aria-hidden="true" />
-                    <div class="embedded-browser-creation-panel-copy">
-                      <span class="embedded-browser-creation-panel-name" :title="panel.panelLabel">{{ panel.panelLabel }}</span>
-                      <span class="embedded-browser-creation-panel-meta" :title="creationPanelMeta(panel)">{{ creationPanelMeta(panel) }}</span>
-                    </div>
-                    <div class="embedded-browser-creation-panel-trailing">
-                      <Badge v-if="panel.isDefault" variant="outline" class="embedded-browser-context-badge default border-transparent">{{ t("sessions.browser.creationContextDefault") }}</Badge>
-                      <Tooltip v-if="canClaimCreationPanel(panel)">
-                        <TooltipTrigger as-child>
-                          <Button
-                            size="sm"
-                            variant="ghost"
-                            class="embedded-browser-creation-panel-action"
-                            :disabled="creationContextBusy"
-                            @click="claimCreationContextForPanel(panel)"
-                          >
-                            {{ t(hasDefaultCreationContext ? "sessions.browserDefaultActions.takeOver" : "sessions.browserDefaultActions.set") }}
-                          </Button>
-                        </TooltipTrigger>
-                        <TooltipContent side="bottom" :collision-padding="10" class="max-w-56">
-                          {{ claimCreationLabel }}
-                          <div v-if="!hasDefaultCreationContext" class="mt-1 text-muted-foreground">{{ t("sessions.browser.creationContextClaimHint") }}</div>
-                        </TooltipContent>
-                      </Tooltip>
-                      <Tooltip v-else-if="canRevokeCreationPanel(panel)">
-                        <TooltipTrigger as-child>
-                          <Button
-                            size="sm"
-                            variant="ghost"
-                            class="embedded-browser-creation-panel-action"
-                            :disabled="creationContextBusy"
-                            @click="revokeCreationContextForOwnPanel(panel)"
-                          >
-                            {{ t("sessions.browserDefaultActions.clear") }}
-                          </Button>
-                        </TooltipTrigger>
-                        <TooltipContent side="bottom" :collision-padding="10">{{ t("sessions.browser.creationContextRevoke") }}</TooltipContent>
-                      </Tooltip>
-                    </div>
-                  </li>
-                </ul>
-              </TooltipProvider>
-            </ScrollArea>
-            <p v-else class="embedded-browser-creation-context-empty">{{ t("sessions.browser.creationContextNoPanels") }}</p>
-            <div v-if="creationContext?.pendingCreation" class="embedded-browser-creation-pending">
-              <span>{{ t("sessions.browser.creationContextPending") }}</span>
-              <small :title="creationContext.pendingCreation.url">{{ creationContext.pendingCreation.url }}</small>
-            </div>
-            <p v-if="!browserSourceRef" class="embedded-browser-creation-context-hint">
-              {{ t("sessions.browser.creationContextWebReadOnly") }}
-            </p>
-          </section>
-        </PopoverContent>
-      </Popover>
+      <BrowserTools
+        :context="context"
+        :inactive="backgroundThrottled"
+        :device-mode="deviceMode"
+        :device-disabled="deviceControlBusy || !browserTabReady"
+        @toggle-device="toggleDeviceMode"
+      />
     </div>
     <div class="embedded-browser-surface" :class="{ 'device-mode': deviceMode }">
       <p v-if="pageHostNotice" class="embedded-browser-host-notice" role="status">{{ pageHostNotice }}</p>
@@ -305,7 +316,12 @@
         </section>
         <section v-if="preferences.recent" class="embedded-browser-start-section">
           <div class="embedded-browser-start-heading"><h2>{{ t("sessions.browser.recent") }}</h2><button v-if="recent.length" type="button" class="embedded-browser-clear" @click="clearRecent">{{ t("sessions.browser.clearRecent") }}</button></div>
-          <div v-if="recent.length" class="embedded-browser-start-list"><button v-for="item in recent" :key="item.url" type="button" class="embedded-browser-recent-item" @click="navigate(item.url)"><span>{{ item.title || item.url }}</span><small>{{ item.url }}</small></button></div>
+          <div v-if="recent.length" class="embedded-browser-start-list">
+            <button v-for="item in recent" :key="item.url" type="button" class="embedded-browser-recent-item" @click="navigate(item.url)">
+              <BrowserTabIcon :src="item.faviconDataUrl" :size="16" />
+              <span class="embedded-browser-recent-copy"><span>{{ item.title || item.url }}</span><small>{{ item.url }}</small></span>
+            </button>
+          </div>
           <p v-else class="embedded-browser-start-empty">{{ t("sessions.browser.noRecent") }}</p>
         </section>
             </div>
@@ -345,7 +361,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch, type CSSProperties } from "vue";
 import { useI18n } from "vue-i18n";
-import { ArrowLeft, ArrowRight, Bot, CircleAlert, Layers, LoaderCircle, Monitor, MonitorSmartphone, Plus, RotateCcw, RotateCw, X } from "@lucide/vue";
+import { ArrowLeft, ArrowRight, Bot, CircleAlert, Layers, LoaderCircle, Monitor, MonitorSmartphone, Plus, RotateCcw, RotateCw, Star, X } from "@lucide/vue";
 import { Badge } from "../../../components/ui/badge";
 import { Button } from "../../../components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "../../../components/ui/dialog";
@@ -369,7 +385,7 @@ import {
   revokeBrowserControlAccess,
   revokeBrowserCreationContext,
 } from "../../../api/browserControl";
-import { attachDesktopBrowserTarget, canRenewDesktopBrowserContext, getDesktopBrowserControlInfo, getDesktopZoomState, logDesktopBrowserDiagnostic, onDesktopBrowserDeviceMetricsChanged, onDesktopBrowserFocusAddress, onDesktopBrowserLoadFailure, onDesktopBrowserTabClosed, onDesktopZoomChanged, prepareDesktopBrowserContext, registerDesktopBrowserTab, releaseDesktopBrowserContext, sendDesktopBrowserCdpCommand, setDesktopBrowserTabThrottled, touchDesktopBrowserContext, unregisterDesktopBrowserTab, updateDesktopBrowserTab } from "../../../lib/desktopBridge";
+import { attachDesktopBrowserTarget, canRenewDesktopBrowserContext, getDesktopBrowserControlInfo, getDesktopZoomState, logDesktopBrowserDiagnostic, onDesktopBrowserDeviceMetricsChanged, onDesktopBrowserFocusAddress, onDesktopBrowserLoadFailure, onDesktopBrowserTabClosed, onDesktopZoomChanged, prepareDesktopBrowserContext, readDesktopBrowserTabFavicon, registerDesktopBrowserTab, releaseDesktopBrowserContext, sendDesktopBrowserCdpCommand, setDesktopBrowserTabThrottled, touchDesktopBrowserContext, unregisterDesktopBrowserTab, updateDesktopBrowserTab } from "../../../lib/desktopBridge";
 import {
   BROWSER_ACCESS_CHANGED_EVENT,
   BROWSER_CREATION_CONTEXT_CHANGED_EVENT,
@@ -379,10 +395,11 @@ import { createBrowserUuid } from "../../../lib/random-id";
 import { browserFailureTarget, browserLoadFailureKey, isBrowserPageLoadFailure } from "./browserLoadFailure";
 import { browserDeviceEmulationParams, browserDevicePreset, browserDevicePresetForMetrics, browserDeviceZoomScale, BROWSER_DEVICE_MAX_DIMENSION, BROWSER_DEVICE_PRESETS, BROWSER_DEVICE_ZOOM_FIT, BROWSER_DEVICE_ZOOM_PERCENTAGES, CUSTOM_BROWSER_DEVICE_ID, DEFAULT_BROWSER_DEVICE_PRESET, normalizeBrowserDeviceDimension, rotateBrowserDeviceMetrics, type BrowserDeviceMetrics } from "./browserDeviceMetrics";
 import BrowserAddressBar from "./BrowserAddressBar.vue";
+import BrowserTools from "./BrowserTools.vue";
 import BrowserTabIcon from "../shared/BrowserTabIcon.vue";
-import { firstBrowserFaviconUrl } from "../shared/browserFavicon.ts";
-import { normalizeDesktopBrowserUrl } from "./browserAddressSuggestions";
-import { useBrowserStartPageData } from "./useBrowserStartPageData";
+import { firstBrowserFaviconUrl, snapshotBrowserFavicon } from "../shared/browserFavicon.ts";
+import { MAX_PINNED, normalizeDesktopBrowserUrl } from "./browserAddressSuggestions";
+import { createBrowserVisitRecorder, useBrowserStartPageData } from "./useBrowserStartPageData";
 import { useBrowserPreferences, validBrowserPreferenceUrl } from "./browserPreferences";
 import { useControlPlaneSettingsQuery } from "../../../api/queries";
 import { translateApiError } from "../../../i18n/apiError";
@@ -425,6 +442,7 @@ const deviceStage = ref<HTMLElement>();
 const addressBar = ref<InstanceType<typeof BrowserAddressBar>>();
 const context = ref<{ contextId: string; partition: string }>();
 const address = ref("");
+const committedUrl = ref("");
 const currentPageTitle = ref("");
 const currentPageHost = ref<"renderer-webview" | "main-page-pool">();
 const currentBrowserTargetId = ref("");
@@ -487,7 +505,8 @@ const defaultCreationOffline = computed(() => Boolean(creationContext.value?.def
   && (!defaultCreationPanel.value || !defaultCreationPanel.value.canCreate));
 const currentPageKey = computed(() => props.pageKey || "");
 const loading = ref(false);
-const { pinned, recent, update: updateStartPageData } = useBrowserStartPageData(() => props.instanceId);
+const startPageData = useBrowserStartPageData(() => props.instanceId);
+const { pinned, recent, update: updateStartPageData } = startPageData;
 const preferences = useBrowserPreferences();
 const settings = useControlPlaneSettingsQuery();
 const policy = computed(() => settings.data.value?.embeddedBrowser);
@@ -515,6 +534,9 @@ const deviceGuestStyle = computed<CSSProperties>(() => (
 ));
 const blankTab = preferences.value.newTab === "blank" && !props.creationRef;
 const showStartPage = ref(!blankTab);
+const bookmarkUrl = computed(() => !showStartPage.value && state.value === "ready" && validBrowserPreferenceUrl(committedUrl.value) ? committedUrl.value : "");
+const bookmarked = computed(() => pinned.value.some(item => item.url === bookmarkUrl.value));
+const bookmarkTitle = computed(() => t(bookmarked.value ? "sessions.browserBookmarks.remove" : "sessions.browserBookmarks.add"));
 const pinnedDialogOpen = ref(false);
 const pinnedName = ref("");
 const pinnedUrl = ref("");
@@ -1126,8 +1148,15 @@ onBeforeUnmount(() => {
 function bindGuest() {
   const view = guest.value;
   if (!view) return;
+  const instanceId = props.instanceId;
+  const visits = createBrowserVisitRecorder(startPageData, () => preferences.value.record && props.instanceId === instanceId,
+    url => snapshotBrowserFavicon(url, () => {
+      const id = view.getWebContentsId?.();
+      return id === undefined ? undefined : readDesktopBrowserTabFavicon(id, url);
+    }));
   const sync = () => {
     const url = view.getURL();
+    committedUrl.value = url;
     if ((!url || url === "about:blank") && !suppressBlankNavigation && !pendingNavigation.value && !loading.value) showStartPage.value = !blankTab;
     if (!url || url === "about:blank") {
       address.value = "";
@@ -1150,7 +1179,7 @@ function bindGuest() {
     if (!registeredTabRef) scheduleGuestRegistration("did-finish-load");
     const url = view.getURL();
     const title = view.getTitle?.()?.trim();
-    if (url && url !== "about:blank") addRecent(url, title || url);
+    if (url && url !== "about:blank") visits.record(url, title || url);
     logDesktopBrowserDiagnostic(`browser finish title=${(title || "").slice(0, 160)}`, props.instanceId);
     if (state.value === "error") return;
     publishTabPatch({ status: "running", ...(title ? { title } : {}) });
@@ -1165,9 +1194,11 @@ function bindGuest() {
     const faviconUrl = firstBrowserFaviconUrl(event.favicons) || "";
     logDesktopBrowserDiagnostic(`browser favicon event count=${Array.isArray(event.favicons) ? event.favicons.length : 0} selected=${Boolean(faviconUrl)}`, props.instanceId);
     publishTabPatch({ faviconUrl });
+    void visits.favicon(faviconUrl);
   };
-  const navigationStarted = (event: Event & { isMainFrame?: boolean }) => {
-    if (event.isMainFrame === false) return;
+  const navigationStarted = (event: Event & { isMainFrame?: boolean; isInPlace?: boolean }) => {
+    if (event.isMainFrame === false || event.isInPlace) return;
+    visits.reset();
     publishTabPatch({ faviconUrl: "" });
   };
   const failed = (event: Event & { errorCode?: number; errorDescription?: string; validatedURL?: string; isMainFrame?: boolean }) => {
@@ -1188,6 +1219,7 @@ function bindGuest() {
   view.addEventListener("page-favicon-updated", faviconUpdated as EventListener);
   view.addEventListener("did-start-navigation", navigationStarted as EventListener);
   removeGuestListeners = () => {
+    visits.reset();
     view.removeEventListener("did-start-loading", start);
     view.removeEventListener("did-stop-loading", stopLoading);
     view.removeEventListener("did-finish-load", finishLoading);
@@ -1276,10 +1308,15 @@ async function dispatchPendingNavigation(sequence: number) {
   }
 }
 
-function addRecent(url: string, title: string) {
-  if (!preferences.value.record) return;
-  updateStartPageData({ recent: [{ url, title, visitedAt: Date.now() }, ...recent.value.filter((item) => item.url !== url)] });
+function toggleBookmark() {
+  const url = bookmarkUrl.value;
+  if (!url) return;
+  const name = guest.value?.getTitle?.()?.trim() || new URL(url).hostname;
+  if (startPageData.togglePinned(url, name) === "full") {
+    showControlPlaneToast(t("sessions.browserBookmarks.full", { count: MAX_PINNED }), "error");
+  }
 }
+
 function addPinned() {
   logDesktopBrowserDiagnostic("browser add pinned clicked", props.instanceId);
   pinnedName.value = "";
@@ -1292,7 +1329,13 @@ function savePinned() {
   const value = pinnedUrl.value.trim();
   if (!name || !value) return;
   try {
-    updateStartPageData({ pinned: [...pinned.value, { id: createBrowserUuid(), name, url: normalizeDesktopBrowserUrl(value) }] });
+    const result = startPageData.addPinned(normalizeDesktopBrowserUrl(value), name);
+    if (result !== "added") {
+      pinnedDialogError.value = result === "duplicate"
+        ? t("sessions.browserBookmarks.duplicate")
+        : t("sessions.browserBookmarks.full", { count: MAX_PINNED });
+      return;
+    }
     pinnedDialogOpen.value = false;
   } catch {
     pinnedDialogError.value = t("sessions.browser.invalidUrl");
@@ -1470,8 +1513,10 @@ async function revokeCreationContextForOwnPanel(panel: EmbeddedBrowserCreationPa
 <style scoped>
 .embedded-browser { display: grid; width: 100%; height: 100%; grid-template-rows: 40px minmax(0, 1fr); min-width: 0; min-height: 0; overflow: hidden; pointer-events: auto; background: var(--surface); }
 .embedded-browser-toolbar { display: flex; align-items: center; gap: 2px; min-width: 0; border-bottom: 1px solid var(--line); padding: 4px 6px; }
-.embedded-browser-toolbar button { width: 30px; height: 30px; flex: 0 0 30px; }
-.embedded-browser-pages-active, .embedded-browser-device-toggle-active, .embedded-browser-agent-access-active { color: var(--text); background: var(--surface-hover); }
+.embedded-browser-toolbar > button { width: 30px; height: 30px; flex: 0 0 30px; }
+.embedded-browser-bookmark, .embedded-browser-agent-access { width: 25px; height: 25px; padding: 0; border-radius: 50%; }
+.embedded-browser-bookmark[aria-pressed="true"] { color: var(--brand-accent); }
+.embedded-browser-pages-active, .embedded-browser-agent-access-active { color: var(--text); background: var(--surface-hover); }
 .embedded-browser-pages-menu { display: flex; width: min(360px, var(--reka-popover-content-available-width)); max-height: min(480px, var(--reka-popover-content-available-height)); flex-direction: column; overflow: hidden; }
 .embedded-browser-pages-context { display: grid; flex: 0 0 auto; gap: 2px; padding-bottom: 5px; }
 .embedded-browser-pages-section { display: flex; min-height: 0; flex: 1 1 auto; flex-direction: column; border-top: 1px solid var(--line); }
@@ -1571,9 +1616,10 @@ async function revokeCreationContextForOwnPanel(panel: EmbeddedBrowserCreationPa
 .embedded-browser-start-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
 .embedded-browser-unpin { position: absolute; top: 4px; right: 4px; padding: 3px; }
 .embedded-browser-start-list { display: grid; gap: 6px; }
-.embedded-browser-recent-item { flex-direction: column; gap: 3px; padding: 9px 11px; }
-.embedded-browser-recent-item span { overflow: hidden; max-width: 100%; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
-.embedded-browser-recent-item small { overflow: hidden; max-width: 100%; color: var(--text-muted); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
+.embedded-browser-recent-item { align-items: center; gap: 9px; padding: 9px 11px; }
+.embedded-browser-recent-copy { display: grid; min-width: 0; gap: 3px; font-size: 13px; }
+.embedded-browser-recent-copy > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.embedded-browser-recent-copy small { color: var(--text-muted); font-size: 12px; }
 .embedded-browser-open-page-row { align-items: stretch; padding: 0; }
 .embedded-browser-open-page-main { display: grid; min-width: 0; flex: 1; gap: 3px; border: 0; background: transparent; color: inherit; cursor: pointer; padding: 9px 4px 9px 11px; text-align: left; }
 .embedded-browser-open-page-main span, .embedded-browser-open-page-main small { overflow: hidden; max-width: 100%; text-overflow: ellipsis; white-space: nowrap; }

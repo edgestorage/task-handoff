@@ -569,6 +569,9 @@ impl AppState {
                 repository_service: repository_service.clone(),
                 fallback_root: config.workspace_path.clone(),
             }));
+        ai_session_opencode.set_brief_tool_updates(
+            crate::private_model::read_opencode_brief_tool_updates(&std::env::vars().collect()),
+        );
         ai_session_opencode.set_story_instruction_snapshot_path(
             config
                 .storage_paths

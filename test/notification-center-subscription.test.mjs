@@ -4,7 +4,7 @@ import test from "node:test";
 import { setImmediate } from "node:timers/promises";
 import { COMPACT_EVENT_ENVELOPE_VERSION, normalizeEventEnvelope } from "../packages/protocol/src/events.ts";
 import { NotificationChangedEvent } from "../packages/protocol/src/node-notifications.ts";
-import { NotificationReadChangedEvent } from "../packages/protocol/src/notification-center.ts";
+import { NotificationPreferencesChangedEvent, NotificationReadChangedEvent } from "../packages/protocol/src/notification-center.ts";
 import { ControlPlaneEventBus } from "../packages/control-plane/src/control-plane/events/bus.ts";
 import { useNotificationCenter } from "../packages/control-plane-ui/src/apps/control-plane/notifications/useNotificationCenter.ts";
 
@@ -66,4 +66,10 @@ test("compact workbench subscriptions deliver notifications but only the reader 
   assert.deepEqual(denied, []);
   assert.equal(center.unread.value, 0);
   assert.deepEqual(center.banners.value, []);
+  bus.publish(NotificationPreferencesChangedEvent, { revision: 1 }, { principalUserId: "reader", topic: "ai.sessions" });
+  await setImmediate();
+  assert.equal(reader.at(-1).type, NotificationPreferencesChangedEvent);
+  assert.deepEqual(reader.at(-1).payload, { revision: 1 });
+  assert.deepEqual(other.map(frame => frame.type), [NotificationChangedEvent]);
+  assert.deepEqual(denied, []);
 });

@@ -254,6 +254,12 @@ export const notificationSparseReads = pgTable("cp_notification_sparse_reads", {
 }, (table) => [primaryKey({ columns: [table.userId, table.nodeId, table.instanceId, table.revision] }),
   index("cp_notification_sparse_expiry").on(table.nodeId, table.instanceId, table.revision)]);
 
+export const notificationPreferences = pgTable("cp_notification_preferences", {
+  throughJson: text("through_json").notNull(),
+  userId: text("user_id").notNull(), revision: bigint("revision", { mode: "number" }).notNull(), effectiveAt: text("effective_at").notNull(),
+  sessionCompletion: boolean("session_completion").notNull(), agent: boolean("agent").notNull(),
+}, (table) => [primaryKey({ columns: [table.userId, table.revision] })]);
+
 export const notificationReads = pgTable("cp_notification_reads", {
   userId: text("user_id").notNull(),
   nodeId: text("node_id").notNull(),

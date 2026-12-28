@@ -1870,7 +1870,7 @@ function refreshResource(resource: Resource): Resource | undefined {
   return resolveSelection(selectionForResource(resource));
 }
 watch(() => resourceKey(selectedResource.value), cancelStoryTitleEdit);
-function restoreStorySelection(resource: Resource) {
+function restoreStorySelection(resource: Resource, sessionBlock: ScrollLogicalPosition = "nearest") {
   // 外部入口（审批中心跳转、恢复的深链）选中会话或文档时展开左树，让目标在树里可见。
   if (resource.kind !== "story") setStoryExpanded(resource.story, true);
   selectedResource.value = resource;
@@ -1880,13 +1880,13 @@ function restoreStorySelection(resource: Resource) {
   }
   if (resource.kind === "session") void nextTick(() => {
     if (resourceKey(selectedResource.value) !== resourceKey(resource)) return;
-    storyScrollViewport()?.querySelector<HTMLElement>(".story-session-tree-row.active")?.scrollIntoView({ behavior: storyScrollBehavior(), block: "nearest" });
+    storyScrollViewport()?.querySelector<HTMLElement>(".story-session-tree-row.active")?.scrollIntoView({ behavior: storyScrollBehavior(), block: sessionBlock });
   });
 }
 function focusStorySession(selection: Extract<StorySelection, { kind: "session" }>) {
   const resource = resolveSelection(selection);
   if (resource?.kind !== "session" || !sessionIsOnline(resource.story, resource.entry)) return false;
-  restoreStorySelection(resource);
+  restoreStorySelection(resource, "center");
   return true;
 }
 watch(() => storySelectionKey(props.selection), () => {

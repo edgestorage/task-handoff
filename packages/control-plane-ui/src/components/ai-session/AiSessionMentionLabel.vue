@@ -1,14 +1,15 @@
 <script setup lang="ts">
-import { AppWindow, Boxes, File, Folder, Globe2, MessagesSquare, Puzzle, SquareTerminal, WandSparkles } from "@lucide/vue";
+import { AppWindow, ArrowUpRight, Boxes, File, Folder, Globe2, MessagesSquare, Puzzle, SquareTerminal, WandSparkles } from "@lucide/vue";
 import { computed, inject } from "vue";
 import { useI18n } from "vue-i18n";
-import { parseAiSessionBrowserTargetMentionPath, parseAiSessionInstanceMentionPath, type AiSessionReference } from "@task-handoff/protocol/ai-sessions";
-import { instanceMentionCandidate } from "@task-handoff/control-plane-client";
+import { parseAiSessionInstanceMentionPath, type AiSessionReference } from "@task-handoff/protocol/ai-sessions";
 import { aiSessionMentionInstancesKey } from "./useAiSessionMentions";
 import { Button } from "../ui/button";
 import { HoverCard, HoverCardContent, HoverCardTrigger } from "../ui/hover-card";
+import { tooltipSurface } from "../ui/tooltip";
+import { mentionDisplayName, mentionTooltipDetail } from "./mentionPresentation";
 import type { AiSessionMentionPreview } from "./mentions";
-import { instanceMentionDescription, type AiSessionMentionReferenceAction } from "./resourceMentionNavigation";
+import type { AiSessionMentionReferenceAction } from "./resourceMentionNavigation";
 
 const props = defineProps<{
   reference: AiSessionReference;
@@ -42,9 +43,8 @@ const actionable = computed(() => openable.value || canGoToResource.value);
 const resourceUnavailable = computed(() => props.reference.kind === "instance"
   ? !targetInstance.value
   : resourceAction.value?.available === false);
-const browserTargetId = computed(() => props.reference.kind === "browser-tab"
-  ? parseAiSessionBrowserTargetMentionPath(props.reference.path)?.resourceId
-  : undefined);
+const displayName = computed(() => mentionDisplayName(props.reference, t));
+const detail = computed(() => mentionTooltipDetail(props.reference, props.preview, targetInstance.value, t));
 const icons = {
   app: AppWindow,
   directory: Folder,
@@ -73,28 +73,22 @@ function activate() {
           :data-kind="reference.kind"
           :type="actionable ? 'button' : undefined"
           :tabindex="actionable ? undefined : 0"
-          :aria-label="reference.name"
+          :aria-label="displayName"
           @click="activate"
         >
           <component :is="icons[reference.kind]" :size="14" aria-hidden="true" />
-          <span>{{ reference.name }}</span>
+          <span>{{ displayName }}</span>
         </component>
       </HoverCardTrigger>
-      <HoverCardContent class="ai-session-mention-tooltip" side="top" align="start" :side-offset="8" :collision-padding="8">
-        <span class="ai-session-mention-tooltip__name">{{ reference.name }}</span>
-        <span v-if="targetInstance" class="ai-session-mention-tooltip__meta">{{ instanceMentionDescription(instanceMentionCandidate(targetInstance), t) }}</span>
-        <span v-if="preview?.status || preview?.pageHost" class="ai-session-mention-tooltip__meta">
-          <span v-if="preview?.status">{{ preview.status }}</span>
-          <span v-if="preview?.pageHost">{{ preview.pageHost }}</span>
+      <HoverCardContent :class="[tooltipSurface, 'ai-session-mention-tooltip w-auto']" side="top" align="start" :side-offset="8" :collision-padding="8">
+        <span class="flex items-center gap-2">
+          <span class="min-w-0">{{ displayName }}</span>
+          <Button v-if="actionable" type="button" variant="link" size="xs" class="ml-auto h-auto gap-0.5 p-0 text-xs font-normal" @click.stop="activate">
+            {{ t("sessions.composer.goTo") }}<ArrowUpRight aria-hidden="true" />
+          </Button>
         </span>
-        <span v-if="browserTargetId" class="ai-session-mention-tooltip__meta">
-          {{ t("sessions.composer.browserTargetId", { targetId: browserTargetId }) }}
-        </span>
-        <span class="ai-session-mention-tooltip__path">{{ reference.path }}</span>
-        <span v-if="resourceUnavailable" class="ai-session-mention-tooltip__unavailable" role="status">{{ unavailableLabel }}</span>
-        <span v-if="actionable" class="ai-session-mention-tooltip__actions">
-          <Button variant="outline" size="sm" @click.stop="activate">{{ t("sessions.composer.goTo") }}</Button>
-        </span>
+        <span v-if="resourceUnavailable" class="text-muted-foreground" role="status">{{ unavailableLabel }}</span>
+        <span v-else-if="detail" class="text-muted-foreground">{{ detail }}</span>
       </HoverCardContent>
     </HoverCard>
   </span>
@@ -131,53 +125,11 @@ function activate() {
 :global(.ai-session-mention-tooltip) {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  width: auto;
-  min-width: min(200px, var(--reka-hover-card-content-available-width, 200px));
-  max-width: min(360px, var(--reka-hover-card-content-available-width, calc(100vw - 24px)));
-  max-height: var(--reka-hover-card-content-available-height, calc(100vh - 24px));
-  padding: 10px 12px;
-  gap: 4px;
+  max-width: min(360px, var(--reka-hover-card-content-available-width));
+  max-height: var(--reka-hover-card-content-available-height);
+  gap: 2px;
+  overflow-wrap: anywhere;
   overflow-y: auto;
   overscroll-behavior: contain;
-}
-:global(.ai-session-mention-tooltip__name) {
-  min-width: 0;
-  color: var(--text);
-  font-size: 12px;
-  font-weight: 500;
-  line-height: 1.4;
-  overflow-wrap: anywhere;
-}
-:global(.ai-session-mention-tooltip__meta) {
-  display: flex;
-  flex-wrap: wrap;
-  min-width: 0;
-  gap: 6px;
-  color: var(--text-muted);
-  font-size: 12px;
-  line-height: 1.4;
-  overflow-wrap: anywhere;
-}
-:global(.ai-session-mention-tooltip__path) {
-  min-width: 0;
-  color: var(--text-muted);
-  font-size: 12px;
-  font-weight: 400;
-  line-height: 1.45;
-  overflow-wrap: anywhere;
-}
-:global(.ai-session-mention-tooltip__unavailable) {
-  min-width: 0;
-  color: hsl(var(--destructive));
-  font-size: 12px;
-  line-height: 1.45;
-  overflow-wrap: anywhere;
-}
-:global(.ai-session-mention-tooltip__actions) {
-  display: flex;
-  flex-wrap: wrap;
-  min-width: 0;
-  justify-content: flex-end;
-  margin-top: 4px;
 }
 </style>

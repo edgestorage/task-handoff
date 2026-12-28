@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react';
 import { DrawerContentScrollView, type DrawerContentComponentProps } from 'expo-router/drawer';
 import { router, usePathname } from 'expo-router';
 import { ActivityIndicator, Image, Pressable, StyleSheet, Text, View } from 'react-native';
-import { allNodesVisible, nodeIsSelected, toggleNodeVisibility } from '@task-handoff/control-plane-client';
+import { allNodesVisible, nodeIsSelected, selectOnlyNode, toggleNodeVisibility } from '@task-handoff/control-plane-client';
 import { type ControlPlaneNodeDirectoryEntry } from '@task-handoff/protocol/control-plane-directory';
 
 import { Icon, type IconName } from '../components/Icon';
@@ -64,16 +64,24 @@ export function InstanceDrawerContent(props: DrawerContentComponentProps) {
       </View>
       {storyMode ? <>
         <DrawerRow active={storyNodeFilter.kind === 'all'} count={state.nodes.length} icon="nodes" label={t('directories.allNodes')} onPress={() => setStoryNodeFilter(allNodesVisible())} testID="drawer-all-nodes" />
-        <Text style={[styles.sectionLabel, { color: colors.textMuted }]}>{t('nav.node')}</Text>
+        <Text style={[styles.sectionLabel, { color: colors.textMuted }]}>
+          {storyNodeFilter.kind === 'selected' && storyNodeFilter.nodeIds.length > 1
+            ? t('scope.nodesSelected', { count: storyNodeFilter.nodeIds.length })
+            : t('nav.node')}
+        </Text>
         <View style={styles.storyNodeList}>
           {state.nodes.map((node) => {
             const selected = nodeIsSelected(storyNodeFilter, node.id);
-            return <DrawerNodeRow node={node} selected={selected}
+            return <DrawerNodeRow
               key={node.id}
-              onPress={() => setStoryNodeFilter(toggleNodeVisibility(storyNodeFilter, node.id, !selected, state.nodes.map((candidate) => candidate.id)))}
-            >
-              <Icon color={selected ? colors.primary : colors.border} name={selected ? 'checkmark-circle' : 'ellipse-outline'} size={20} />
-            </DrawerNodeRow>;
+              node={node}
+              selected={selected}
+              onPress={() => {
+                setStoryNodeFilter(selectOnlyNode(node.id));
+                props.navigation.closeDrawer();
+              }}
+              onToggle={() => setStoryNodeFilter(toggleNodeVisibility(storyNodeFilter, node.id, !selected, state.nodes.map((candidate) => candidate.id)))}
+            />;
           })}
         </View>
       </> : <>
@@ -148,20 +156,24 @@ export function InstanceDrawerContent(props: DrawerContentComponentProps) {
   </View>;
 }
 
-function DrawerNodeRow({ node, selected, expanded, onPress, children }: {
-  node: ControlPlaneNodeDirectoryEntry; selected?: boolean; expanded?: boolean; onPress(): void; children: React.ReactNode;
-}) {
+type DrawerNodeRowProps = { node: ControlPlaneNodeDirectoryEntry; onPress(): void } & (
+  | { selected: boolean; onToggle(): void; expanded?: never; children?: never }
+  | { expanded: boolean; children: React.ReactNode; selected?: never; onToggle?: never }
+);
+
+function DrawerNodeRow({ node, selected, expanded, onPress, onToggle, children }: DrawerNodeRowProps) {
   const { colors } = useMobileTheme();
   const { t } = useI18n();
   const name = nodeDisplayName(node, t);
   const paused = node.connectionEnabled === false;
   const connecting = !paused && (node.connectionPhase === 'connecting' || node.connectionPhase === 'handshaking' || node.connectionPhase === 'reconnecting');
   const status = nodeStateLabel(node, t);
-  return <View style={styles.nodeActions}>
-    <Pressable accessibilityRole={selected === undefined ? 'button' : 'checkbox'}
-      accessibilityState={selected === undefined ? { expanded } : { checked: selected }}
+  return <View style={[styles.nodeActions, selected && { backgroundColor: colors.workbenchSelectionBackground }]} testID={`drawer-node-row-${node.id}`}>
+    <Pressable accessibilityRole="button"
+      accessibilityHint={onToggle ? t('scope.showOnlyNode') : undefined}
+      accessibilityState={onToggle ? { selected } : { expanded }}
       onPress={onPress} testID={`drawer-node-${node.id}`}
-      style={({ pressed }) => [styles.nodeRow, selected && { backgroundColor: colors.workbenchSelectionBackground }, pressed && styles.pressed]}>
+      style={({ pressed }) => [styles.nodeRow, pressed && styles.pressed]}>
       <Icon color={colors.textMuted} name="server-outline" size={16} />
       <View style={styles.nodeCopy}>
         <Text numberOfLines={1} style={[styles.nodeLabel, { color: colors.text }]}>{name}</Text>
@@ -172,6 +184,15 @@ function DrawerNodeRow({ node, selected, expanded, onPress, children }: {
       </View>
       {children}
     </Pressable>
+    {onToggle ? <Pressable
+      accessibilityRole="checkbox"
+      accessibilityLabel={name}
+      accessibilityState={{ checked: selected }}
+      onPress={onToggle}
+      style={({ pressed }) => [styles.nodeCheckbox, pressed && styles.pressed]}
+    >
+      <Icon color={selected ? colors.primary : colors.border} name={selected ? 'checkmark-circle' : 'ellipse-outline'} size={20} />
+    </Pressable> : null}
   </View>;
 }
 
@@ -209,8 +230,9 @@ const styles = StyleSheet.create({
   rowLabel: { fontSize: 16 },
   rowSubtitle: { fontSize: 12 },
   activeLabel: { fontWeight: '600' },
-  nodeActions: { alignItems: 'center', flexDirection: 'row', gap: 8 },
-  nodeRow: { flex: 1, minWidth: 0, alignItems: 'center', borderRadius: 10, flexDirection: 'row', gap: 10, minHeight: 48, paddingHorizontal: 9, paddingVertical: 4 },
+  nodeActions: { borderRadius: 10, flexDirection: 'row' },
+  nodeRow: { flex: 1, minWidth: 0, alignItems: 'center', flexDirection: 'row', gap: 10, minHeight: 48, paddingHorizontal: 9, paddingVertical: 4 },
+  nodeCheckbox: { alignItems: 'center', justifyContent: 'center', minHeight: 48, width: 48 },
   nodeCopy: { flex: 1, gap: 2, minWidth: 0 },
   nodeLabel: { fontSize: 15, fontWeight: '600' },
   nodeStatusRow: { alignItems: 'center', flexDirection: 'row', gap: 5, minHeight: 16 },

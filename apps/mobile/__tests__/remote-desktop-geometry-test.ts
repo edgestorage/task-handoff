@@ -1,3 +1,5 @@
+import { runInNewContext } from 'node:vm';
+
 import {
   IDENTITY_REMOTE_DESKTOP_TRANSFORM,
   REMOTE_DESKTOP_PAN_FULL_ZOOM,
@@ -19,6 +21,23 @@ import {
 
 const viewport = { width: 1_000, height: 1_000 };
 const content = { width: 1_920, height: 1_080 };
+
+function isolatedWorklet<Callback extends (...args: never[]) => unknown>(callback: Callback): Callback {
+  const worklet = callback as Callback & { __initData: { code: string }; __closure: object };
+  return runInNewContext(`(${worklet.__initData.code})`).bind({ __closure: worklet.__closure });
+}
+
+test('the first trackpad move resolves defaults in the isolated UI runtime', () => {
+  const move = isolatedWorklet(remoteDesktopTrackpadMove);
+  const result = move({ x: 0.5, y: 0.5 }, { x: 0.1, y: 0 }, IDENTITY_REMOTE_DESKTOP_TRANSFORM, viewport, content);
+  expect(result.cursor).toEqual({ x: 0.6, y: 0.5 });
+  const zoomed = { ...IDENTITY_REMOTE_DESKTOP_TRANSFORM, scale: 2 };
+  const edge = move(result.cursor, { x: 0.2, y: 0 }, zoomed, viewport, content);
+  expect(edge.transform.translateX).toBeCloseTo(-120);
+  expect(move(result.cursor, { x: 0.2, y: 0 }, zoomed, viewport, content, 0).transform.translateX).toBeCloseTo(-100);
+  const constrain = isolatedWorklet(constrainRemoteDesktopTransform);
+  expect(constrain(IDENTITY_REMOTE_DESKTOP_TRANSFORM, viewport)).toEqual(IDENTITY_REMOTE_DESKTOP_TRANSFORM);
+});
 
 test('maps only the visible contain rectangle and ignores letterbox touches', () => {
   const rect = remoteDesktopContainRect(viewport, content);

@@ -26,6 +26,9 @@
         <Button v-if="home" type="submit" variant="ghost" size="icon-sm" class="browser-address-go" :disabled="!address.trim() && !activeSuggestion" :aria-label="t('common.actions.open')" :title="t('common.actions.open')">
           <ArrowRight :size="16" aria-hidden="true" />
         </Button>
+        <span v-if="$slots.trailing" class="browser-address-trailing" @pointerdown="setSuggestionsOpen(false)" @focusin="setSuggestionsOpen(false)">
+          <slot name="trailing" />
+        </span>
       </form>
     </PopoverAnchor>
     <PopoverContent
@@ -55,6 +58,7 @@
           >
             <Globe2 v-if="suggestion.kind === 'typed'" :size="14" aria-hidden="true" />
             <Pin v-else-if="suggestion.kind === 'pinned'" :size="14" aria-hidden="true" />
+            <BrowserTabIcon v-else-if="suggestion.faviconDataUrl" :src="suggestion.faviconDataUrl" :size="14" />
             <History v-else :size="14" aria-hidden="true" />
             <span class="browser-address-suggestion-copy"><span>{{ suggestion.title }}</span><small>{{ suggestion.url }}</small></span>
           </button>
@@ -72,6 +76,7 @@ import { Button } from "../../../components/ui/button";
 import { Input } from "../../../components/ui/input";
 import { Popover, PopoverAnchor, PopoverContent } from "../../../components/ui/popover";
 import { ScrollArea } from "../../../components/ui/scroll-area";
+import BrowserTabIcon from "../shared/BrowserTabIcon.vue";
 import { browserAddressSuggestions, type PinnedBrowserShortcut, type RecentBrowserPage } from "./browserAddressSuggestions";
 import { browserDestination, useBrowserPreferences } from "./browserPreferences";
 
@@ -175,6 +180,7 @@ defineExpose({ focusAddress });
 .browser-address-form[data-home] { min-height:46px; height:auto; gap:10px; border-radius:24px; padding:4px 6px 4px 14px; box-shadow:var(--shadow-soft),0 0 0 0 transparent; }
 .browser-address-form[data-home]:focus-within { border-color:color-mix(in srgb,var(--brand-accent) 44%,var(--line)); background:var(--surface-inset); box-shadow:var(--shadow-soft),0 0 0 3px var(--brand-accent-soft); }
 .browser-address-icon { flex:none; color:var(--text-muted); }
+.browser-address-trailing { display:flex; flex:none; margin-inline-end:-7px; }
 .browser-address-input { flex:1; min-width:0; height:100%; border:0; border-radius:0; padding:0; background:transparent; box-shadow:none; color:var(--text); font-size:13px; }
 .browser-address-input:focus-visible { box-shadow:none; }
 .browser-address-form[data-home] .browser-address-input { height:34px; font-size:14px; }

@@ -60,6 +60,15 @@ test("Windows overlay mirrors the macOS flex spacer inside the titlebar", () => 
   assert.match(theme, /setWindowChromeTheme\?\.\(theme\)/);
 });
 
+test("image preview toolbar clears native controls beside the titlebar or below it in narrow windows", () => {
+  const preview = fs.readFileSync(path.join(root, "src/components/ai-session/AiSessionImagePreview.vue"), "utf8");
+  const toolbar = preview.match(/\.ai-session-image-preview__toolbar \{([^}]+)\}/)?.[1];
+  const narrowToolbar = preview.match(/@media \(max-width: 620px\) \{\s*\.ai-session-image-preview__toolbar \{([^}]+)\}/)?.[1];
+  assert.match(toolbar, /right: calc\(18px \+ var\(--native-titlebar-controls-right-width\)\);/);
+  assert.match(narrowToolbar, /top: calc\(12px \+ env\(titlebar-area-height, 0px\)\);/);
+  assert.match(narrowToolbar, /right: 12px;/);
+});
+
 test("open desktop windows follow theme changes made in another window", () => {
   assert.match(theme, /let themeSyncInitialized = false/);
   assert.match(theme, /window\.addEventListener\("storage", \(event\) => \{/);

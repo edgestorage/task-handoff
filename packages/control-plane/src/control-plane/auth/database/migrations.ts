@@ -416,6 +416,12 @@ CREATE TABLE IF NOT EXISTS cp_notification_outbox (
 CREATE INDEX IF NOT EXISTS cp_notification_due ON cp_notification_outbox(due_at);
 `;
 
+const notificationPreferences = `
+CREATE TABLE cp_notification_preferences (
+  user_id TEXT NOT NULL, revision BIGINT NOT NULL, effective_at TEXT NOT NULL,
+  session_completion BOOLEAN NOT NULL, agent BOOLEAN NOT NULL, through_json TEXT NOT NULL,
+  PRIMARY KEY (user_id, revision)
+);`;
 const notificationReads = `
 CREATE TABLE cp_notification_reads (
   user_id TEXT NOT NULL,
@@ -618,6 +624,7 @@ CREATE INDEX cp_thctl_instance_approvals_user_idx ON cp_thctl_instance_approvals
   migration("0021_live_activities", liveActivities),
   migration("0022_notification_cursors", notificationCursors),
   migration("0023_cloud_user_bindings", cloudUserBindings),
+  migration("0024_notification_preferences", notificationPreferences),
 ];
 export const postgresqlMigrations = [
   migration("0001_user_access", postgresqlInitial),
@@ -734,4 +741,5 @@ CREATE INDEX cp_thctl_instance_approvals_user_idx ON cp_thctl_instance_approvals
   migration("0021_live_activities", liveActivities),
   migration("0022_notification_cursors", notificationCursors),
   migration("0023_cloud_user_bindings", cloudUserBindings),
+  migration("0024_notification_preferences", notificationPreferences),
 ];

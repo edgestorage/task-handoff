@@ -371,6 +371,10 @@ fn decode_adjacent<T: serde::de::DeserializeOwned>(
     }
 }
 impl Decoder {
+    pub(crate) fn last_sequence(&self, channel: Channel) -> Option<u64> {
+        self.sequences[channel.index()]
+    }
+
     /// Call only after verifying channel label/order/retransmit settings. Binary
     /// messages are rejected by the transport before this JSON decoder.
     pub fn decode(
@@ -443,6 +447,19 @@ mod tests {
 
     fn decode(value: serde_json::Value) -> Result<(Message, bool), InvalidMessage> {
         Decoder::default().decode(Channel::Control, &serde_json::to_vec(&value).unwrap())
+    }
+
+    #[test]
+    fn clipboard_trace_uses_only_accepted_sequences_on_its_channel() {
+        let mut decoder = Decoder::default();
+        for (seq, valid) in [(7, true), (6, false)] {
+            let bytes = serde_json::to_vec(&serde_json::json!({
+                "v": CHANNEL_VERSION, "seq": seq, "type": "clipboard.write", "payload": {"text":"sample"}
+            })).unwrap();
+            assert_eq!(decoder.decode(Channel::Clipboard, &bytes).is_ok(), valid);
+            assert_eq!(decoder.last_sequence(Channel::Clipboard), Some(7));
+            assert_eq!(decoder.last_sequence(Channel::Control), None);
+        }
     }
 
     #[test]

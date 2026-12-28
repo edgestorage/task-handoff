@@ -55,6 +55,34 @@ test("register keeps a stable opaque tabRef and never exposes the renderer local
   });
 });
 
+test("history snapshots read only the owning guest's announced images through its session", async () => {
+  const store = registry();
+  const host = fakeHost();
+  const guest = fakeGuest();
+  const url = "https://cdn.example.com/favicon.ico";
+  const request = { webContentsId: guest.id, senderId: host.id, url };
+  const calls = [];
+  let response = new Response(new Uint8Array([1, 2, 3]), { headers: { "Content-Type": "image/x-icon" } });
+  guest.session = { fetch: async (...args) => { calls.push(args); return response; } };
+  store.addGuest({ host, guest, partition: "persist:instance-a" });
+  assert.equal(await store.readFavicon(request), undefined);
+  guest.emit("page-favicon-updated", {}, [url, "file:///secret"]);
+  assert.equal(await store.readFavicon({ ...request, senderId: 99 }), undefined);
+  assert.equal(await store.readFavicon({ ...request, url: "file:///secret" }), undefined);
+  assert.equal(await store.readFavicon({ ...request, url: "https://elsewhere.example/" }), undefined);
+  assert.equal(await store.readFavicon(request), "data:image/x-icon;base64,AQID");
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0][0], url);
+  assert.equal(calls[0][1].credentials, "omit");
+  response = new Response("<html></html>", { headers: { "Content-Type": "text/html" } });
+  assert.equal(await store.readFavicon(request), undefined);
+  response = new Response(new Uint8Array(256 * 1024 + 1), { headers: { "Content-Type": "image/png" } });
+  assert.equal(await store.readFavicon(request), undefined);
+  guest.emit("did-navigate");
+  assert.equal(await store.readFavicon(request), undefined);
+  assert.equal(calls.length, 3);
+});
+
 test("register keeps the Agent creation reference private for channel completion", () => {
   const changes = [];
   const store = registry({ onChanged: (change) => changes.push(change) });

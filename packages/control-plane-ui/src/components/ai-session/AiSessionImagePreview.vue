@@ -314,7 +314,7 @@ function handleKeydown(event: KeyboardEvent) {
 .ai-session-image-preview__toolbar {
   position: fixed;
   top: 18px;
-  right: 18px;
+  right: calc(18px + var(--native-titlebar-controls-right-width));
   z-index: 1;
   display: flex;
   align-items: center;
@@ -348,6 +348,9 @@ function handleKeydown(event: KeyboardEvent) {
 .ai-session-image-preview__toolbar i { width: 1px; height: 20px; background: rgb(255 255 255 / 18%); }
 
 @media (max-width: 620px) {
-  .ai-session-image-preview__toolbar { top: 12px; right: 12px; }
+  .ai-session-image-preview__toolbar {
+    top: calc(12px + env(titlebar-area-height, 0px));
+    right: 12px;
+  }
 }
 </style>

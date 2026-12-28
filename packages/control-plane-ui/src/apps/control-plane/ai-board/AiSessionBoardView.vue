@@ -294,7 +294,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, ref, shallowReactive, shallowRef, useTemplateRef, watch } from "vue";
+import { computed, inject, nextTick, provide, ref, shallowReactive, shallowRef, useTemplateRef, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { compareNaturalText, compareTechnicalIdentifiers } from "../../../i18n/presentation";
 import type { SupportedLocale } from "../../../i18n/locale";
@@ -318,6 +318,7 @@ import type { AiSessionComposerAttachment } from "../../../components/ai-session
 import { prepareQueuedMessageEditAttachments, queuedMessageComposerAttachments, uploadAiSessionComposerAttachment } from "../../../components/ai-session/attachmentUpload";
 import { mentionMessageForBindings, type AiSessionMentionBinding, type ComposerMentionCandidate } from "../../../components/ai-session/mentions";
 import { useDockMention } from "./useDockMention";
+import { restoreComposerDockKey } from "../../../components/ai-session/terminalSelection";
 import { aiSessionSessionMentionContext, desktopRuntimePathAccess } from "../../../components/ai-session/useAiSessionMentions";
 import { Button } from "../../../components/ui/button";
 import AiSessionForkConfirmDialog from "../../../components/ai-session/AiSessionForkConfirmDialog.vue";
@@ -341,6 +342,7 @@ import { useAiSessionConversationProjection } from "../useAiSessionConversationP
 import { useAiSessionMessageDeltaDemand, useAiSessionTimelineDemand } from "../useAiSessionEventDemand";
 import { aiSessionMessageText, clearAiSessionDraft, loadAiSessionDraftPayload, persistAiSessionDraftPayload } from "../useAiSessionDraft";
 import { useAiSessionAttachmentDraft } from "../useAiSessionAttachmentDraft";
+import { repositoryComposerKey } from "../repositoryComposer";
 import {
   aiSessionAppTab,
   aiSessionAppNavigationTarget,
@@ -420,6 +422,9 @@ const detailMode = ref<FloatingPanelMode>(
   props.dockOnly ? initialFloatingDockOnlyMode() : initialFloatingDockMode(),
 );
 watch(detailMode, (mode) => persistFloatingDockMinimized(mode === "minimized"), { flush: "sync" });
+if (props.dockOnly) provide(restoreComposerDockKey, () => {
+  if (detailMode.value === "minimized") detailMode.value = "composer";
+});
 function expandDock() {
   detailMode.value = "expanded";
 }
@@ -577,10 +582,25 @@ const selectedCardModelGroups = computed(() => {
 const selectedCardReasoningEffortEnabled = computed(() => normalizeAiSessionReasoningEffortCapabilities(
   directoryAiSessionProviderCapability(selectedCard.value?.instance.capabilities?.features, selectedCard.value?.session.agent || ""),
 ).updateDuringSession);
+let attachmentDraftReady = Promise.resolve();
 const messageAttachments = useAiSessionAttachmentDraft(
   computed(() => selectedCard.value?.session.id || ""),
-  { persistWhen: () => !queueComposerEdit.value && !goalComposerEdit.value },
+  { persistWhen: () => !queueComposerEdit.value && !goalComposerEdit.value, onRestore: (ready) => { attachmentDraftReady = ready; } },
 );
+if (props.dockOnly && !props.appDockKey) inject(repositoryComposerKey, undefined)?.receive({
+  surface: "floating",
+  composer: floatingDockEl,
+  mode: detailMode,
+  target: () => {
+    const card = selectedCard.value;
+    if (!card || card.key !== dockSessionKey.value) return undefined;
+    return { instanceId: card.instance.id, sessionId: card.session.id, cwd: card.session.cwd };
+  },
+  busy: () => aiSessionActionBusy.value || !!queueComposerEdit.value || !!goalComposerEdit.value,
+  text: messageDraft,
+  attachments: messageAttachments,
+  attachmentsReady: () => attachmentDraftReady,
+});
 useAiSessionMessageDeltaDemand(computed(() => ({ instanceIds: props.instances.map((instance) => instance.id) })));
 useAiSessionTimelineDemand(computed(() => selectedCard.value ? {
   instanceId: selectedCard.value.instance.id,

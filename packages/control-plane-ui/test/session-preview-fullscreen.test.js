@@ -4,6 +4,7 @@ import test from "node:test";
 
 const workbench = fs.readFileSync(new URL("../src/apps/control-plane/ControlPlaneWorkbench.vue", import.meta.url), "utf8");
 const workbenchStyles = fs.readFileSync(new URL("../src/apps/control-plane/ControlPlaneWorkbench.css", import.meta.url), "utf8");
+const detail = fs.readFileSync(new URL("../src/apps/control-plane/instance-detail/InstanceDetail.vue", import.meta.url), "utf8");
 const detailStyles = fs.readFileSync(new URL("../src/apps/control-plane/instance-detail/InstanceDetail.css", import.meta.url), "utf8");
 const preview = fs.readFileSync(new URL("../src/apps/control-plane/instance-detail/SessionPreview.vue", import.meta.url), "utf8");
 const previewStyles = fs.readFileSync(new URL("../src/apps/control-plane/instance-detail/SessionPreview.css", import.meta.url), "utf8");
@@ -13,7 +14,7 @@ const themeStyles = fs.readFileSync(new URL("../../web-theme/theme.css", import.
 test("expanded instance preview removes only the detail gutter", () => {
   assert.match(workbench, /<header class="control-plane-topbar"/);
   assert.match(workbench, /<InstanceList\s+[\s\S]*?v-if="!compactShellMode && instanceViewMode && !settingsMode && instancesSidebarVisible"/);
-  assert.match(workbench, /<InstanceDetail\s+[\s\S]*?:class="\{ 'preview-expanded': sessionPreviewExpanded \}"/);
+  assert.match(detail, /<section class="instance-detail" :class="\{ 'preview-expanded': previewExpanded \}"/);
   assert.doesNotMatch(workbench, /detailFullscreen|detail-fullscreen/);
   assert.doesNotMatch(workbenchStyles, /detail-fullscreen/);
   assert.match(detailStyles, /\.instance-detail\.preview-expanded\s*{[\s\S]*?padding: 0;/);
@@ -35,19 +36,17 @@ test("expanded instance preview removes only the detail gutter", () => {
   assert.match(themeStyles, /:root\.dark,\s*:root\[data-theme="dark"\] \{[\s\S]*?--titlebar-overflow-fade: #0b1519;/);
 });
 
-test("main window persists expanded preview while standalone window stays expanded", () => {
-  assert.match(workbench, /const MAIN_SESSION_PREVIEW_EXPANDED_STORAGE_KEY = "task-handoff\.control-plane\.session-preview-expanded";/);
-  assert.doesNotMatch(workbench, /STANDALONE_SESSION_PREVIEW_EXPANDED_STORAGE_KEY/);
-  assert.match(workbench, /const stored = window\.localStorage\?\.getItem\(MAIN_SESSION_PREVIEW_EXPANDED_STORAGE_KEY\);/);
-  assert.match(workbench, /return stored === null \|\| stored === undefined \? true : stored === "true";/);
-  assert.match(workbench, /const mainSessionPreviewExpanded = ref\(storedSessionPreviewExpanded\(\)\);/);
-  assert.match(workbench, /const sessionPreviewExpanded = computed\(\{\s*get: \(\) => standaloneMode\.value \|\| mainSessionPreviewExpanded\.value,\s*set: \(expanded: boolean\) => \{\s*if \(!standaloneMode\.value\) mainSessionPreviewExpanded\.value = expanded;\s*\},\s*\}\);/);
-  assert.match(workbench, /watch\(mainSessionPreviewExpanded, \(expanded\) => \{\s*window\.localStorage\?\.setItem\(MAIN_SESSION_PREVIEW_EXPANDED_STORAGE_KEY, String\(expanded\)\);/);
+test("standard, compact and standalone windows always expand the preview regardless of saved preferences", () => {
+  assert.match(workbench, /<InstanceDetail\s+preview-expanded\s/);
+  assert.doesNotMatch(workbench, /session-preview-expanded|sessionPreviewExpanded|v-model:preview-expanded/i);
+  assert.match(detail, /<header v-if="!previewExpanded"/);
+  assert.match(detail, /<SessionPreview\s[^>]*:preview-expanded="previewExpanded"/);
+  assert.match(preview, /expanded: previewExpanded/);
 });
 
-test("only the compact main window shows the expand/restore preview button", () => {
-  assert.match(preview, /<button v-if="compactShell && !standalone" type="button" class="preview-expand-button" :aria-label="previewExpanded \? t\('sessions\.tabs\.restore'\) : t\('sessions\.tabs\.expand'\)"/);
-  assert.match(preview, /<Minimize2 v-if="previewExpanded" :size="15" \/>\s*<Maximize2 v-else :size="15" \/>/);
+test("no window offers a preview size toggle or emits size changes", () => {
+  assert.doesNotMatch(preview, /preview-expand-button|update:previewExpanded/);
+  assert.doesNotMatch(detail, /update:preview-expanded|update:previewExpanded/);
 });
 
 test("online session preview keeps the neutral line border instead of the brand accent", () => {

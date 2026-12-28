@@ -423,9 +423,9 @@ fn from_native_420v(frame: Native420Frame, budget: Budget) -> anyhow::Result<YUV
     } else {
         resize(
             packed_uv,
-            width as u32,
+            (width / 2) as u32,
             (height / 2) as u32,
-            target_width as u32,
+            (target_width / 2) as u32,
             (target_height / 2) as u32,
             PixelType::U8x2,
         )?
@@ -610,6 +610,49 @@ mod native_tests {
     use apple_cf::cv::CVPixelBuffer;
     use openh264::formats::YUVSource;
     use std::time::Instant;
+
+    #[test]
+    fn native_420v_scales_ultrawide_chroma_for_software_fallback() {
+        let buffer = CVPixelBuffer::create(5120, 2160, u32::from_be_bytes(*b"420v")).unwrap();
+        {
+            let mut lock = buffer.lock_read_write().unwrap();
+            let luma_stride = lock.bytes_per_row_of_plane(0);
+            let luma = lock.base_address_of_plane_mut(0).unwrap();
+            unsafe { std::slice::from_raw_parts_mut(luma, luma_stride * 2160) }.fill(16);
+            let stride = lock.bytes_per_row_of_plane(1);
+            let chroma = lock.base_address_of_plane_mut(1).unwrap();
+            let plane = unsafe { std::slice::from_raw_parts_mut(chroma, stride * 1080) };
+            for pair in plane.chunks_exact_mut(2) {
+                pair.copy_from_slice(&[40, 140]);
+            }
+        }
+        let frame = Frame::Native420(Native420Frame {
+            buffer,
+            geometry: crate::traits::Geometry {
+                x: 0,
+                y: 0,
+                width: 2560,
+                height: 1080,
+                scale: 1.0,
+            },
+            captured_at: Instant::now(),
+        });
+        let budget = Budget {
+            width: 1920,
+            height: 810,
+            fps: 30,
+        };
+        let converted = frame.into_i420(budget).expect("scaled native frame");
+        assert_eq!(converted.dimensions(), (1920, 810));
+        assert!(converted.u().iter().all(|&sample| sample == 40));
+        assert!(converted.v().iter().all(|&sample| sample == 140));
+        let mut encoder = crate::synthetic::SoftwareEncoder::with_limits(
+            super::INITIAL_BITRATE,
+            super::FALLBACK_LIMITS,
+        )
+        .unwrap();
+        assert!(encoder.encode(&converted, true).unwrap().unwrap().keyframe);
+    }
 
     #[test]
     fn native_420v_copies_biplanar_planes_into_i420_without_color_conversion() {

@@ -7,7 +7,7 @@ import { DatabaseSync } from "node:sqlite";
 import Fastify from "fastify";
 import { registerNotificationCenter } from "../src/control-plane/http/notification-center.ts";
 import { setControlPlaneRequestActor } from "../src/control-plane/http/request-actor.ts";
-import { NotificationReadChangedEvent } from "@task-handoff/protocol/notification-center";
+import { NotificationPreferencesChangedEvent, NotificationReadChangedEvent } from "@task-handoff/protocol/notification-center";
 import { createControlPlaneDatabase } from "../src/control-plane/persistence/database/index.ts";
 import { controlPlaneStorePaths } from "../src/control-plane/persistence/paths.ts";
 import { nodeAgentCapabilitiesFromPublicNode, supportsNodeNotifications, supportsSessionCompletionNotifications, type Node } from "@task-handoff/protocol/control-plane";
@@ -156,6 +156,158 @@ test("HTTP recovery and personal read events never expose another user's notific
   assert.equal((await mark(107)).json().data.readRevision, 106);
   assert.equal((await shard("two")).readRevision, 105);
   assert.equal((await mark(105)).json().data.readRevision, 107);
+});
+
+test("v0.0.83 single and bulk reads use the observed notification window while the node is offline", async context => {
+  const root = fs.mkdtempSync(join(os.tmpdir(), "offline-notifications-"));
+  const database = await createControlPlaneDatabase(controlPlaneStorePaths(root));
+  const events = new ControlPlaneEventBus();
+  const app = Fastify();
+  context.after(async () => { await app.close(); await database.close(); fs.rmSync(root, { recursive: true, force: true }); });
+  const scope = { nodeId: "node", instanceId: "inst" };
+  const source = { id: scope.instanceId, nodeId: scope.nodeId } as never;
+  const received: unknown[] = [];
+  events.on(event => {
+    if (event.type === NotificationReadChangedEvent) received.push(event.payload);
+  }, { principalUserId: "one" });
+  app.addHook("onRequest", async request => setControlPlaneRequestActor(request, {
+    type: "user", userId: String(request.headers.user), identityId: "identity", roleIds: [], authorizationRevision: 1,
+    requiresPasswordChange: false, nodeScope: { kind: "all" }, permissionIds: ["ai-sessions:read"],
+    instanceScope: { kind: "selected", instanceIds: request.headers.denied ? [] : [scope.instanceId] },
+  }));
+  let online = true;
+  let requests = 0;
+  const items = [1, 2, 3, 4].map(revision => ({ id: `ntf${revision}`, revision, instanceId: scope.instanceId,
+    sessionId: "session", level: "info" as const, createdAt: new Date().toISOString(), title: "Done", message: "Body" }));
+  registerNotificationCenter(app, {
+    notificationReads: database.notificationReads,
+    notificationDevice: async () => { throw new Error("unexpected"); },
+    requireControlledInstance: async () => source, listControlledInstances: async () => [source],
+    async notificationPage(nodeId, instanceId, query) {
+      requests++;
+      assert.deepEqual({ nodeId, instanceId }, scope);
+      if (!online) throw Object.assign(new Error("offline"), { statusCode: 503 });
+      const visible = items.filter(item => item.revision !== 2);
+      const matches = query.after === undefined ? visible.reverse().filter(item => !query.before || item.revision < query.before)
+        : visible.filter(item => item.revision > query.after!);
+      return { revision: items.length, supersededRevisions: [2], hasMore: matches.length > query.limit, items: matches.slice(0, query.limit) };
+    },
+  }, events, async () => undefined);
+  const path = "/api/ai-sessions/notifications";
+  const page = async (query = "") => (await app.inject({ url: path + query, headers: { user: "one" } })).json().data.shards[0];
+  const mark = (action: string, revision: number, headers: Record<string, string> = {}, notificationId = `ntf${revision}`) =>
+    app.inject({ method: "POST", url: `${path}/${action}`, headers: { user: "one", ...headers },
+      payload: { instanceId: scope.instanceId, revision, notificationId } });
+  assert.equal((await page("?limit=1")).items[0].revision, 4);
+  assert.equal((await page("?instanceId=inst&before=4")).items[0].revision, 3);
+  items.push({ ...items[0], id: "ntf5", revision: 5 });
+  assert.equal((await page("?instanceId=inst&after=4")).revision, 5);
+  online = false;
+  events.publish("node.connection.updated", { connectionPhase: "offline" }, { scope: { nodeId: scope.nodeId } });
+  const before = requests;
+  const single = await mark("read", 3);
+  const bulk = await mark("read-all", 4);
+  assert.deepEqual([single.statusCode, bulk.statusCode, requests - before], [200, 200, 0]);
+  assert.equal(single.json().data.readRevision, 2);
+  assert.equal(bulk.json().data.throughRevision, 4);
+  assert.equal((await mark("read-all", 4)).statusCode, 200);
+  assert.equal((await mark("read", 5, { denied: "yes" })).statusCode, 404);
+  assert.notEqual((await mark("read", 5, { user: "two" })).statusCode, 200);
+  assert.notEqual((await mark("read-all", 5, {}, "ntf4")).statusCode, 200);
+  assert.notEqual((await mark("read-all", 99)).statusCode, 200);
+  assert.deepEqual(received, [single.json().data, bulk.json().data]);
+  assert.equal((await database.notificationReads.resolve({ ...scope, userId: "one" }, { expiredThrough: 0 })).through, 4);
+  online = true;
+  assert.equal((await page()).items[0].read, false);
+  events.publish(NotificationExpiredEvent, { expiredThrough: 4 }, { scope });
+  online = false;
+  assert.notEqual((await mark("read", 4)).statusCode, 200);
+  assert.equal((await mark("read", 5)).json().data.readRevision, 5);
+  events.publish("instance.deleted", { instanceId: scope.instanceId });
+  assert.equal((await mark("read", 5)).statusCode, 503);
+});
+
+test("v0.0.83 personal preferences preserve earlier completions and suppress muted revisions across restart", async context => {
+  const root = fs.mkdtempSync(join(os.tmpdir(), "personal-notifications-"));
+  const paths = controlPlaneStorePaths(root);
+  let database = await createControlPlaneDatabase(paths);
+  const events = new ControlPlaneEventBus();
+  const app = Fastify();
+  context.after(async () => { await app.close(); await database.close(); fs.rmSync(root, { recursive: true, force: true }); });
+  const received: unknown[] = [];
+  events.on(event => received.push(event.payload), { principalUserId: 'one' });
+  events.on(() => received.push('wrong principal'), { principalUserId: 'two' });
+  assert.throws(() => events.publish(NotificationPreferencesChangedEvent, { revision: 1 }), /principal/);
+  app.addHook('onRequest', async request => setControlPlaneRequestActor(request, {
+    type: 'user', userId: String(request.headers.user), identityId: 'identity', roleIds: [], authorizationRevision: 1,
+    requiresPasswordChange: false, nodeScope: { kind: 'all' }, instanceScope: { kind: 'inherit-node-scope' }, permissionIds: ['ai-sessions:read'],
+  }));
+  const source = { id: 'inst', nodeId: 'node' } as never;
+  const items: import('@task-handoff/protocol/node-notifications').NodeNotificationPage['items'] = [];
+  const add = (sessionCompletion: boolean) => {
+    const revision = items.length + 1;
+    items.push({ id: `ntf${revision}`, sessionCompletion, instanceId: 'inst', sessionId: 'session', revision,
+      createdAt: new Date().toISOString(), level: 'info', title: 'Title', message: 'Body' });
+  };
+  registerNotificationCenter(app, {
+    get notificationReads() { return database.notificationReads; },
+    notificationDevice: async () => { throw new Error('unexpected'); },
+    requireControlledInstance: async () => source, listControlledInstances: async () => [source],
+    async notificationPage(_nodeId, _instance, query) {
+      const matches = query.after === undefined ? [...items].reverse() : items.slice(query.after);
+      return { items: matches.slice(0, query.limit), revision: items.length, hasMore: matches.length > query.limit };
+    },
+  }, events, async () => undefined);
+  const path = '/api/ai-sessions/notifications';
+  const url = `${path}/preferences`;
+  const headers = { user: 'one' };
+  const patch = (expectedRevision: number, sessionCompletion: boolean, agent: boolean) => app.inject({ method: 'PATCH', url, headers,
+    payload: { expectedRevision, sessionCompletion, agent, userId: 'two' } });
+  const get = async (user: string) => (await app.inject({ url, headers: { user } })).json().data;
+  const page = async (query = '') => (await app.inject({ url: path + query, headers })).json().data.shards[0];
+  assert.equal(routeAuthorization('PATCH', url)?.action, 'read');
+  assert.deepEqual(await get('one'), { agent: true, sessionCompletion: true, revision: 0 });
+  context.mock.timers.enable({ apis: ['Date'], now: Date.now() });
+  add(true);
+  items[0].createdAt = new Date(Date.now() + 60_000).toISOString();
+  await page();
+  context.mock.timers.tick(100);
+  assert.equal((await patch(0, false, true)).statusCode, 200);
+  assert.equal((await patch(0, true, false)).statusCode, 409);
+  assert.deepEqual(received, [{ revision: 1 }]);
+  assert.deepEqual(await get('two'), { agent: true, sessionCompletion: true, revision: 0 });
+  context.mock.timers.tick(100);
+  add(true);
+  items[1].createdAt = new Date(Date.now() - 60_000).toISOString();
+  add(false);
+  assert.deepEqual((await page()).items.map((item: { revision: number }) => item.revision), [3, 1]);
+  context.mock.timers.tick(100);
+  events.publish('node.connection.updated', { connectionPhase: 'healthy' }, { scope: { nodeId: 'node' } });
+  assert.equal((await patch(1, true, false)).statusCode, 200);
+  context.mock.timers.tick(100);
+  add(false);
+  await database.close();
+  database = await createControlPlaneDatabase(paths);
+  assert.deepEqual(await get('one'), { agent: false, sessionCompletion: true, revision: 2 });
+  const result = await page('?instanceId=inst&limit=1');
+  assert.equal(result.items[0].revision, 3);
+  assert.equal(result.hasMore, true);
+  assert.equal(result.revision, 3);
+  assert.equal(result.readRevision, 1);
+  assert.equal((await page('?instanceId=inst&before=3')).items[0].revision, 1);
+  assert.equal((await app.inject({ method: 'POST', url: `${path}/read`, headers,
+    payload: { instanceId: 'inst', notificationId: 'ntf4', revision: 4 } })).statusCode, 404);
+  add(true);
+  assert.deepEqual((await page()).items.map((item: { revision: number }) => item.revision), [5, 3]);
+  assert.equal((await page()).readRevision, 3);
+  events.publish('node.connection.updated', { connectionPhase: 'offline' }, { scope: { nodeId: 'node' } });
+  context.mock.timers.tick(100);
+  await patch(2, false, false);
+  context.mock.timers.tick(100);
+  add(true);
+  context.mock.timers.tick(100);
+  await patch(3, true, true);
+  assert.deepEqual((await page()).items.map((item: { revision: number }) => item.revision), [5, 3]);
 });
 
 test("gateway only accepts declared center gaps and keeps delivery paging contiguous", async () => {
