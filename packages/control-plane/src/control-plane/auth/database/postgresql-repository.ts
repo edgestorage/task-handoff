@@ -553,7 +553,6 @@ function repositoryFor(db: any, close: () => Promise<void>, inTransaction = fals
     notificationPush: notificationPushRepository(db, schema),
     thMiniAppCatalog: createThMiniAppCatalogRepository(db, {
       sources: schema.thMiniAppCatalogSources,
-      snapshots: schema.thMiniAppCatalogSnapshots,
       revisions: schema.thMiniAppCatalogRevisions,
     }),
     browserPolicy: {

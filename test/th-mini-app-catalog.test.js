@@ -109,6 +109,26 @@ function withOfficialUrl(t, url) {
   });
 }
 
+test("catalog images stay on their version and never enter install metadata", () => {
+  const iconUrl = "https://images.example.test/icon.png";
+  const imageUrl = "https://images.example.test/demo.webp";
+  const item = entry("mini_store", "1.0.0");
+  const parsed = parseThMiniAppCatalogDocument(document([{ ...item, iconUrl, imageUrl }]));
+  const aggregate = aggregateThMiniAppCatalog([{ source: source("official"), document: parsed }], "en-US");
+  const version = aggregate.candidates[0].versions[0];
+  assert.equal(version.iconUrl, iconUrl);
+  assert.equal(version.imageUrl, imageUrl);
+  assert.equal(version.package, undefined);
+  assert.equal(aggregate.resolved.get(item.miniAppId).iconUrl, undefined);
+  assert.equal(aggregate.resolved.get(item.miniAppId).imageUrl, undefined);
+  for (const field of ["iconUrl", "imageUrl"]) {
+    assert.equal(parseThMiniAppCatalogDocument(document([{ ...item, [field]: iconUrl }])).entries[0][field], iconUrl);
+    for (const invalid of ["frontend/icon.png", "https://127.0.0.1/image", "data:image/png;base64,AA=="]) {
+      assert.throws(() => parseThMiniAppCatalogDocument(document([{ ...item, [field]: invalid }])));
+    }
+  }
+});
+
 test("SemVer 2.0.0 validates canonical identities and orders pre-release versions without build precedence", () => {
   for (const value of ["0.0.0", "1.2.3", "1.2.3-rc.1", "1.2.3-alpha.1+build.5", "9007199254740993.0.0"]) {
     assert.doesNotThrow(() => parseThMiniAppSemVer(value), value);

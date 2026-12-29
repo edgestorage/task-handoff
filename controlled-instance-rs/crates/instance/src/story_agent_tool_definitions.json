@@ -2500,7 +2500,7 @@
   },
   {
     "name": "th_mini_app_list",
-    "description": "Find existing TH Mini Apps on this instance, including apps bound to a Story. Browse pages for the appId, current revision and supported surfaces (tab or widget) without opening an app.",
+    "description": "Find existing TH Apps on this instance, including apps bound to a Story. Browse pages for the appId, current revision and supported surfaces (tab or widget) without opening an app.",
     "inputSchema": {
       "$schema": "http://json-schema.org/draft-07/schema#",
       "type": "object",
@@ -2680,7 +2680,7 @@
   },
   {
     "name": "th_mini_app_describe",
-    "description": "Inspect a TH Mini App by appId without opening it. Returns the current revision and declared tools with exact names, inputSchema and annotations.readOnlyHint. Use these to prepare th_mini_app_call.",
+    "description": "Inspect a TH App by appId without opening it. Returns the current revision and declared tools with exact names, inputSchema and annotations.readOnlyHint. Use these to prepare th_mini_app_call.",
     "inputSchema": {
       "$schema": "http://json-schema.org/draft-07/schema#",
       "type": "object",
@@ -2905,7 +2905,7 @@
   },
   {
     "name": "th_mini_app_present",
-    "description": "Open a TH Mini App as an interactive Widget in this AI Session without running an app tool. Requires the widget surface and replaces any current Widget. Tab-only apps cannot be presented here.",
+    "description": "Open a TH App as an interactive Widget in this AI Session without running an app tool. Requires the widget surface and replaces any current Widget. Tab-only apps cannot be presented here.",
     "inputSchema": {
       "$schema": "http://json-schema.org/draft-07/schema#",
       "type": "object",
@@ -2959,7 +2959,7 @@
   },
   {
     "name": "th_mini_app_call",
-    "description": "Run a TH Mini App's declared frontend or backend tool. Pass the name and arguments from th_mini_app_describe. The host derives read/write mode from the current revision and shows the Widget when supported, even for reads. Check isError before using structuredContent.",
+    "description": "Run a TH App's declared frontend or backend tool. Pass the name and arguments from th_mini_app_describe. The host derives read/write mode from the current revision and shows the Widget when supported, even for reads. Check isError before using structuredContent.",
     "inputSchema": {
       "$schema": "http://json-schema.org/draft-07/schema#",
       "type": "object",
@@ -3037,7 +3037,7 @@
   },
   {
     "name": "th_mini_app_close",
-    "description": "Dismiss the active TH Mini App Widget in this AI Session. No appId is needed. This does not delete the app or close Widgets in other sessions.",
+    "description": "Dismiss the active TH App Widget in this AI Session. No appId is needed. This does not delete the app or close Widgets in other sessions.",
     "inputSchema": {
       "$schema": "http://json-schema.org/draft-07/schema#",
       "type": "object",
@@ -3070,7 +3070,7 @@
   },
   {
     "name": "th_mini_app_create",
-    "description": "Create a TH Mini App from a project with th-mini-app.json, frontend/ and optional backend/. Defaults to temporary history. Use saved for tools the user wants to keep.",
+    "description": "Create a TH App from a project with thapp.json, frontend/ and optional backend/. Defaults to temporary history. Use saved for tools the user wants to keep.",
     "inputSchema": {
       "$schema": "http://json-schema.org/draft-07/schema#",
       "type": "object",
@@ -3086,7 +3086,7 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 4096,
-          "description": "Runtime directory with th-mini-app.json, frontend/ and optional backend/. Relative to Session cwd unless absolute."
+          "description": "Runtime directory with thapp.json, frontend/ and optional backend/. Relative to Session cwd unless absolute. Optional icon: frontend/assets/icon.png. Declare top-level tools with implementation frontend (Widget: window.thapp.tools.register) or backend (same-name backend.methods entry; export registerTools(tools) and call tools.register). window.thapp exposes app, backend, tools and session. Declare host.permissions for session.read, session.send and additionally session.steer for steering. Sending requires user confirmation."
         },
         "storyId": {
           "description": "Omit to create without a Story binding.",
@@ -3205,7 +3205,7 @@
   },
   {
     "name": "th_mini_app_update",
-    "description": "Replace an active TH Mini App from a complete runtime project directory, not a patch. Pass its current revision as expectedRevision. On conflict, inspect the latest revision before retrying. Omit storyId to preserve the binding or pass null to detach.",
+    "description": "Replace an active TH App from a complete runtime project directory, not a patch. Pass its current revision as expectedRevision. On conflict, inspect the latest revision before retrying. Omit storyId to preserve the binding or pass null to detach.",
     "inputSchema": {
       "$schema": "http://json-schema.org/draft-07/schema#",
       "type": "object",
@@ -3225,7 +3225,7 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 4096,
-          "description": "Runtime directory with th-mini-app.json, frontend/ and optional backend/. Relative to Session cwd unless absolute."
+          "description": "Runtime directory with thapp.json, frontend/ and optional backend/. Relative to Session cwd unless absolute. Optional icon: frontend/assets/icon.png. Declare top-level tools with implementation frontend (Widget: window.thapp.tools.register) or backend (same-name backend.methods entry; export registerTools(tools) and call tools.register). window.thapp exposes app, backend, tools and session. Declare host.permissions for session.read, session.send and additionally session.steer for steering. Sending requires user confirmation."
         },
         "storyId": {
           "description": "Omit to keep the binding, pass null to detach, or provide a Story id to bind.",
@@ -3650,7 +3650,7 @@
   },
   {
     "name": "th_mini_app_debug_access",
-    "description": "Debug a TH Mini App in an Electron webview via CDP. Start with appId and expectedRevision; if pending, continue with requestRef alone. Ready returns cdpWebSocketUrl, token and expiresAt for that revision. No browser tab or iframe fallback.",
+    "description": "Debug a TH App in an Electron webview via CDP. Start with appId and expectedRevision; if pending, continue with requestRef alone. Ready returns cdpWebSocketUrl, token and expiresAt for that revision. No browser tab or iframe fallback.",
     "inputSchema": {
       "$schema": "http://json-schema.org/draft-07/schema#",
       "type": "object",

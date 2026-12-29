@@ -160,7 +160,7 @@ describe('mobile release artifact manifest', () => {
     }
   });
 
-  test('rejects a production manifest with the wrong TH Mini Apps feature state', () => {
+  test('rejects a production manifest with the wrong TH Apps feature state', () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'task-handoff-mobile-manifest-'));
     const manifestPath = path.join(root, 'app.config');
     try {

@@ -17,6 +17,11 @@ export const DEFAULT_TH_MINI_APP_OFFICIAL_CATALOG_URL = "https://images.thandoff
 
 const CatalogLocaleSchema = z.string().trim().min(2).max(35);
 const CatalogLocalizedTextMapSchema = z.record(CatalogLocaleSchema, z.string().trim().min(1).max(500));
+const CatalogImageUrlSchema = z.string().trim().max(4_096).refine((url) => isAllowedThMiniAppStoreUrl(url), "Expected a public HTTPS image URL.");
+const catalogImages = {
+  iconUrl: CatalogImageUrlSchema.optional(),
+  imageUrl: CatalogImageUrlSchema.optional(),
+};
 
 export const ThMiniAppCatalogSourceKindSchema = z.enum(["official", "third-party"]);
 export type ThMiniAppCatalogSourceKind = z.infer<typeof ThMiniAppCatalogSourceKindSchema>;
@@ -42,6 +47,7 @@ export const ThMiniAppCatalogEntrySchema = z
     localizedNames: z.record(CatalogLocaleSchema, z.string().trim().min(1).max(120)).optional(),
     description: z.string().trim().max(500).optional(),
     localizedDescriptions: CatalogLocalizedTextMapSchema.optional(),
+    ...catalogImages,
     package: ThMiniAppCatalogPackageSchema,
   })
   .passthrough();
@@ -106,6 +112,7 @@ export const ThMiniAppCatalogCandidateVersionSchema = z
     localizedNames: z.record(CatalogLocaleSchema, z.string().trim().min(1).max(120)).optional(),
     description: z.string().trim().max(500).optional(),
     localizedDescriptions: CatalogLocalizedTextMapSchema.optional(),
+    ...catalogImages,
     sizeBytes: z.number().int().positive().max(TH_MINI_APP_MAX_PACKAGE_BYTES),
     sourceIds: z.array(z.string().trim().min(1).max(160)).min(1),
   })

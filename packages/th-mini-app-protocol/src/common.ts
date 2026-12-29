@@ -3,7 +3,7 @@ import { z } from "zod";
 export const TH_MINI_APP_PROTOCOL_VERSION = "2026-11-28";
 export const TH_MINI_APP_PACKAGE_SCHEMA_VERSION = 1;
 export const TH_MINI_APP_BACKEND_ABI_VERSION = 1;
-export const TH_MINI_APP_MANIFEST_FILE = "th-mini-app.json";
+export const TH_MINI_APP_MANIFEST_FILE = "thapp.json";
 export const TH_MINI_APP_MAX_METHODS = 128;
 export const TH_MINI_APP_MAX_FRONTEND_PAGES = 128;
 export const TH_MINI_APP_DEFAULT_WIDGET_MIN_HEIGHT = 200;

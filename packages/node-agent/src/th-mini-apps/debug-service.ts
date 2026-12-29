@@ -182,7 +182,7 @@ function errorDetails(error: unknown) {
 function normalizePublicOrigin(value: string) {
   const url = new URL(value);
   if (url.protocol !== "http:" && url.protocol !== "https:") {
-    throw Object.assign(new Error("TH Mini App debug requires an HTTP(S) public origin."), {
+    throw Object.assign(new Error("TH App debug requires an HTTP(S) public origin."), {
       code: "TH_MINI_APP_DEBUG_PUBLIC_ORIGIN_INVALID",
       statusCode: 400,
     });
@@ -193,7 +193,7 @@ function normalizePublicOrigin(value: string) {
 function requireControlPlaneId(value: string) {
   const controlPlaneId = typeof value === "string" ? value.trim() : "";
   if (!controlPlaneId || controlPlaneId.length > 160) {
-    throw Object.assign(new Error("A valid Control Plane identity is required for TH Mini App debug approval."), {
+    throw Object.assign(new Error("A valid Control Plane identity is required for TH App debug approval."), {
       code: "TH_MINI_APP_DEBUG_CONTROL_PLANE_REQUIRED",
       statusCode: 400,
     });
@@ -260,7 +260,7 @@ export class ThMiniAppDebugService {
         return ThMiniAppDebugAccessResultSchema.parse({
           status: "denied",
           code: "TH_MINI_APP_DEBUG_REQUEST_NOT_FOUND",
-          message: "The TH Mini App debug request was not found for this instance.",
+          message: "The TH App debug request was not found for this instance.",
           requestRef: parsed.requestRef,
         });
       }
@@ -268,7 +268,7 @@ export class ThMiniAppDebugService {
         return ThMiniAppDebugAccessResultSchema.parse({
           status: "denied",
           code: "TH_MINI_APP_DEBUG_REQUEST_FORBIDDEN",
-          message: "The TH Mini App debug request belongs to another AI Session.",
+          message: "The TH App debug request belongs to another AI Session.",
           requestRef: parsed.requestRef,
         });
       }
@@ -279,10 +279,10 @@ export class ThMiniAppDebugService {
 
     try {
       const record = await this.repository.get(instanceId, parsed.appId!);
-      if (!record) throw Object.assign(new Error("TH Mini App was not found."), { code: "TH_MINI_APP_NOT_FOUND", statusCode: 404 });
-      if (record.status !== "active") throw Object.assign(new Error("Archived TH Mini Apps cannot be debugged."), { code: "TH_MINI_APP_ARCHIVED", statusCode: 409 });
+      if (!record) throw Object.assign(new Error("TH App was not found."), { code: "TH_MINI_APP_NOT_FOUND", statusCode: 404 });
+      if (record.status !== "active") throw Object.assign(new Error("Archived TH Apps cannot be debugged."), { code: "TH_MINI_APP_ARCHIVED", statusCode: 409 });
       if (record.revision !== parsed.expectedRevision) {
-        throw Object.assign(new Error("TH Mini App changed since the expected revision."), {
+        throw Object.assign(new Error("TH App changed since the expected revision."), {
           code: "TH_MINI_APP_REVISION_CONFLICT",
           statusCode: 409,
         });
@@ -327,12 +327,12 @@ export class ThMiniAppDebugService {
     this.state.requireInstance(instanceId);
     this.prune();
     const record = await this.repository.get(instanceId, appId);
-    if (!record) throw Object.assign(new Error("TH Mini App was not found."), { code: "TH_MINI_APP_NOT_FOUND", statusCode: 404 });
+    if (!record) throw Object.assign(new Error("TH App was not found."), { code: "TH_MINI_APP_NOT_FOUND", statusCode: 404 });
     if (record.status !== "active") {
-      throw Object.assign(new Error("Archived TH Mini Apps cannot be debugged."), { code: "TH_MINI_APP_ARCHIVED", statusCode: 409 });
+      throw Object.assign(new Error("Archived TH Apps cannot be debugged."), { code: "TH_MINI_APP_ARCHIVED", statusCode: 409 });
     }
     if (record.revision !== parsed.expectedRevision) {
-      throw Object.assign(new Error("TH Mini App changed since the expected revision."), {
+      throw Object.assign(new Error("TH App changed since the expected revision."), {
         code: "TH_MINI_APP_REVISION_CONFLICT",
         statusCode: 409,
       });
@@ -395,8 +395,8 @@ export class ThMiniAppDebugService {
     this.state.requireInstance(instanceId);
     this.prune();
     const request = this.requireRequest(instanceId, appId, parsed.requestRef);
-    if (request.state === "expired") throw this.debugError("TH_MINI_APP_DEBUG_REQUEST_EXPIRED", "The TH Mini App debug request expired.", 410);
-    if (TERMINAL_REQUEST_STATES.has(request.state)) throw this.debugError("TH_MINI_APP_DEBUG_REQUEST_CLOSED", "The TH Mini App debug request is no longer active.", 409);
+    if (request.state === "expired") throw this.debugError("TH_MINI_APP_DEBUG_REQUEST_EXPIRED", "The TH App debug request expired.", 410);
+    if (TERMINAL_REQUEST_STATES.has(request.state)) throw this.debugError("TH_MINI_APP_DEBUG_REQUEST_CLOSED", "The TH App debug request is no longer active.", 409);
     if (request.controlPlaneId && request.controlPlaneId !== caller) {
       throw this.debugError(
         "TH_MINI_APP_DEBUG_REQUEST_CLAIMED_BY_OTHER_CONTROL_PLANE",
@@ -441,9 +441,9 @@ export class ThMiniAppDebugService {
     this.state.requireInstance(instanceId);
     this.prune();
     const request = this.requireRequest(instanceId, appId, requestRef);
-    if (request.state === "expired") throw this.debugError("TH_MINI_APP_DEBUG_REQUEST_EXPIRED", "The TH Mini App debug request expired.", 410);
+    if (request.state === "expired") throw this.debugError("TH_MINI_APP_DEBUG_REQUEST_EXPIRED", "The TH App debug request expired.", 410);
     if (TERMINAL_REQUEST_STATES.has(request.state)) {
-      throw this.debugError("TH_MINI_APP_DEBUG_REQUEST_CLOSED", "The TH Mini App debug request is no longer active.", 409);
+      throw this.debugError("TH_MINI_APP_DEBUG_REQUEST_CLOSED", "The TH App debug request is no longer active.", 409);
     }
     if (request.controlPlaneId && request.controlPlaneId !== caller) {
       throw this.debugError(
@@ -504,8 +504,8 @@ export class ThMiniAppDebugService {
     }
     const record = await this.repository.get(instanceId, appId);
     if (!record || record.status !== "active" || record.revision !== request.binding.revision || record.frontend.digest !== request.binding.frontendDigest) {
-      this.revokeRequest(request, "TH_MINI_APP_DEBUG_REVISION_CHANGED", "The TH Mini App changed before the debug surface was activated.");
-      throw this.debugError("TH_MINI_APP_DEBUG_REVISION_CHANGED", "The TH Mini App changed before the debug surface was activated.", 409);
+      this.revokeRequest(request, "TH_MINI_APP_DEBUG_REVISION_CHANGED", "The TH App changed before the debug surface was activated.");
+      throw this.debugError("TH_MINI_APP_DEBUG_REVISION_CHANGED", "The TH App changed before the debug surface was activated.", 409);
     }
     const lease = await this.repository.opening(instanceId, appId, parsed.openingLeaseId);
     if (!lease) throw this.debugError("TH_MINI_APP_DEBUG_LEASE_INVALID", "The opening lease is missing or expired.", 409);
@@ -581,8 +581,8 @@ export class ThMiniAppDebugService {
   }) {
     this.prune();
     const session = this.requireSessionByTarget(input.instanceId, input.appId, input.targetRef);
-    if (session.hostToken !== input.token) throw this.debugError("TH_MINI_APP_DEBUG_HOST_TOKEN_INVALID", "The TH Mini App debug host token is invalid or expired.", 401);
-    if (TERMINAL_SESSION_STATES.has(session.status)) throw this.debugError("TH_MINI_APP_DEBUG_SESSION_CLOSED", "The TH Mini App debug session is closed.", 410);
+    if (session.hostToken !== input.token) throw this.debugError("TH_MINI_APP_DEBUG_HOST_TOKEN_INVALID", "The TH App debug host token is invalid or expired.", 401);
+    if (TERMINAL_SESSION_STATES.has(session.status)) throw this.debugError("TH_MINI_APP_DEBUG_SESSION_CLOSED", "The TH App debug session is closed.", 410);
     if (session.hostSocket && session.hostSocket !== input.socket) {
       try { session.hostSocket.close(4001, "Replaced by a newer debug host connection."); } catch { /* best effort */ }
     }
@@ -612,9 +612,9 @@ export class ThMiniAppDebugService {
   }) {
     this.prune();
     const session = this.requireSessionByTarget(input.instanceId, input.appId, input.targetRef);
-    if (session.cdpToken !== input.token) throw this.debugError("TH_MINI_APP_DEBUG_CDP_TOKEN_INVALID", "The TH Mini App CDP token is invalid or expired.", 401);
+    if (session.cdpToken !== input.token) throw this.debugError("TH_MINI_APP_DEBUG_CDP_TOKEN_INVALID", "The TH App CDP token is invalid or expired.", 401);
     if (session.status !== "ready" || !session.hostRegistered || !session.hostSocket) {
-      throw this.debugError("TH_MINI_APP_DEBUG_TARGET_NOT_READY", "The TH Mini App debug target is not ready.", 409);
+      throw this.debugError("TH_MINI_APP_DEBUG_TARGET_NOT_READY", "The TH App debug target is not ready.", 409);
     }
     if (session.agentSocket && session.agentSocket !== input.socket) {
       try { session.agentSocket.close(4000, "Replaced by a newer CDP client."); } catch { /* best effort */ }
@@ -644,12 +644,12 @@ export class ThMiniAppDebugService {
     const session = this.sessionsByRef.get(debugSessionRef);
     if (!session) return false;
     if (controlPlaneId !== undefined && session.controlPlaneId !== requireControlPlaneId(controlPlaneId)) {
-      throw this.debugError("TH_MINI_APP_DEBUG_SESSION_FORBIDDEN", "The TH Mini App debug session belongs to another Control Plane.", 403);
+      throw this.debugError("TH_MINI_APP_DEBUG_SESSION_FORBIDDEN", "The TH App debug session belongs to another Control Plane.", 403);
     }
     if (hostActorRef && session.hostActorRef !== hostActorRef) {
-      throw this.debugError("TH_MINI_APP_DEBUG_SESSION_FORBIDDEN", "The TH Mini App debug session belongs to another host actor.", 403);
+      throw this.debugError("TH_MINI_APP_DEBUG_SESSION_FORBIDDEN", "The TH App debug session belongs to another host actor.", 403);
     }
-    this.revokeSession(session, "TH_MINI_APP_DEBUG_SESSION_CLOSED", `The TH Mini App debug session was ${reason}.`, false);
+    this.revokeSession(session, "TH_MINI_APP_DEBUG_SESSION_CLOSED", `The TH App debug session was ${reason}.`, false);
     return true;
   }
 
@@ -668,16 +668,16 @@ export class ThMiniAppDebugService {
   revokeApp(instanceId: string, appId: string) {
     for (const session of [...this.sessionsByRef.values()]) {
       if (session.binding.instanceId !== instanceId || session.binding.appId !== appId) continue;
-      this.revokeSession(session, "TH_MINI_APP_DEBUG_REVISION_CHANGED", "The TH Mini App changed, so the debug target was revoked.");
+      this.revokeSession(session, "TH_MINI_APP_DEBUG_REVISION_CHANGED", "The TH App changed, so the debug target was revoked.");
     }
     for (const request of [...this.requestsByRef.values()]) {
       if (request.binding.instanceId !== instanceId || request.binding.appId !== appId) continue;
-      this.revokeRequest(request, "TH_MINI_APP_DEBUG_REVISION_CHANGED", "The TH Mini App changed, so the debug request was revoked.");
+      this.revokeRequest(request, "TH_MINI_APP_DEBUG_REVISION_CHANGED", "The TH App changed, so the debug request was revoked.");
     }
   }
 
   revokeInstance(instanceId: string, code = "TH_MINI_APP_DEBUG_INSTANCE_UNAVAILABLE") {
-    const message = "The controlled instance is no longer available for TH Mini App debugging.";
+    const message = "The controlled instance is no longer available for TH App debugging.";
     for (const session of [...this.sessionsByRef.values()]) {
       if (session.binding.instanceId !== instanceId) continue;
       this.revokeSession(session, code, message);
@@ -698,7 +698,7 @@ export class ThMiniAppDebugService {
         this.revokeSession(
           session,
           "TH_MINI_APP_DEBUG_SESSION_CLOSED",
-          "The AI Session for this TH Mini App debug target was closed.",
+          "The AI Session for this TH App debug target was closed.",
         );
       }
     }
@@ -707,7 +707,7 @@ export class ThMiniAppDebugService {
         this.revokeRequest(
           request,
           "TH_MINI_APP_DEBUG_REQUEST_CLOSED",
-          "The AI Session for this TH Mini App debug request was closed.",
+          "The AI Session for this TH App debug request was closed.",
         );
       }
     }
@@ -729,7 +729,7 @@ export class ThMiniAppDebugService {
         this.revokeSession(
           session,
           "TH_MINI_APP_DEBUG_SESSION_CLOSED",
-          "The AI Session for this TH Mini App debug target was closed.",
+          "The AI Session for this TH App debug target was closed.",
         );
       }
     }
@@ -742,7 +742,7 @@ export class ThMiniAppDebugService {
         this.revokeRequest(
           request,
           "TH_MINI_APP_DEBUG_REQUEST_CLOSED",
-          "The AI Session for this TH Mini App debug request was closed.",
+          "The AI Session for this TH App debug request was closed.",
         );
       }
     }
@@ -766,11 +766,11 @@ export class ThMiniAppDebugService {
     const now = this.now();
     for (const request of [...this.requestsByRef.values()]) {
       if (request.expiresAtMs > now || TERMINAL_REQUEST_STATES.has(request.state)) continue;
-      this.revokeRequest(request, "TH_MINI_APP_DEBUG_REQUEST_EXPIRED", "The TH Mini App debug request expired.", true);
+      this.revokeRequest(request, "TH_MINI_APP_DEBUG_REQUEST_EXPIRED", "The TH App debug request expired.", true);
     }
     for (const session of [...this.sessionsByRef.values()]) {
       if (session.expiresAtMs > now || TERMINAL_SESSION_STATES.has(session.status)) continue;
-      this.revokeSession(session, "TH_MINI_APP_DEBUG_SESSION_EXPIRED", "The TH Mini App debug session expired.", true);
+      this.revokeSession(session, "TH_MINI_APP_DEBUG_SESSION_EXPIRED", "The TH App debug session expired.", true);
     }
   }
 
@@ -826,7 +826,7 @@ export class ThMiniAppDebugService {
         status: "expired",
         requestRef: request.requestRef,
         code: request.failure?.code || "TH_MINI_APP_DEBUG_REQUEST_EXPIRED",
-        message: request.failure?.message || "The TH Mini App debug request expired.",
+        message: request.failure?.message || "The TH App debug request expired.",
       });
     }
     if (TERMINAL_REQUEST_STATES.has(request.state)) {
@@ -834,7 +834,7 @@ export class ThMiniAppDebugService {
         status: "failed",
         requestRef: request.requestRef,
         code: request.failure?.code || "TH_MINI_APP_DEBUG_REQUEST_CLOSED",
-        message: request.failure?.message || "The TH Mini App debug request is no longer active.",
+        message: request.failure?.message || "The TH App debug request is no longer active.",
         retryable: false,
       });
     }
@@ -843,8 +843,8 @@ export class ThMiniAppDebugService {
       requestRef: request.requestRef,
       expiresAt: new Date(request.expiresAtMs).toISOString(),
       message: request.state === "claimed" || request.state === "opening"
-        ? "The Electron debug host is opening the TH Mini App."
-        : "Waiting for an Electron debug host to open the TH Mini App.",
+        ? "The Electron debug host is opening the TH App."
+        : "Waiting for an Electron debug host to open the TH App.",
     });
   }
 
@@ -1056,11 +1056,11 @@ export class ThMiniAppDebugService {
     try {
       normalizedMethod = assertThMiniAppDebugCdpMethod(command.data.method);
     } catch {
-      this.sendAgentError(session, inputId, -32601, "TH_MINI_APP_DEBUG_CDP_METHOD_DENIED", "The CDP method is outside the TH Mini App debug profile.");
+      this.sendAgentError(session, inputId, -32601, "TH_MINI_APP_DEBUG_CDP_METHOD_DENIED", "The CDP method is outside the TH App debug profile.");
       return;
     }
     if (!session.hostRegistered || !session.hostSocket) {
-      this.sendAgentError(session, inputId, -32000, "TH_MINI_APP_DEBUG_TARGET_NOT_READY", "The TH Mini App debug target is not ready.");
+      this.sendAgentError(session, inputId, -32000, "TH_MINI_APP_DEBUG_TARGET_NOT_READY", "The TH App debug target is not ready.");
       return;
     }
     this.sendHost(session, {
@@ -1104,13 +1104,16 @@ export class ThMiniAppDebugService {
       ok: false,
       error: {
         code: error.code,
-        message: String(error.message || "The TH Mini App Bridge request failed.").slice(0, 4_000),
+        message: String(error.message || "The TH App Bridge request failed.").slice(0, 4_000),
         retryable: error.retryable === true,
         ...(error.path ? { path: String(error.path).slice(0, 1_024) } : {}),
       },
     });
+    if (request.operation === "session.getState" || request.operation === "session.sendMessage") {
+      return failure({ code: "no_session_context", message: "Debug views have no AI session binding.", retryable: false });
+    }
     if (!this.bridgeOperations) {
-      return failure({ code: "bridge_request_failed", message: "The TH Mini App Bridge is unavailable for this debug session.", retryable: false });
+      return failure({ code: "bridge_request_failed", message: "The TH App Bridge is unavailable for this debug session.", retryable: false });
     }
     const capabilities = session.bridgeCapabilities;
     if (request.operation === "backend.invoke" && !capabilities.invoke
@@ -1132,7 +1135,7 @@ export class ThMiniAppDebugService {
       const record = error && typeof error === "object" ? error as { message?: unknown; code?: unknown } : {};
       return failure({
         code: typeof record.code === "string" && record.code ? record.code as ThMiniAppError["code"] : "bridge_request_failed",
-        message: typeof record.message === "string" ? record.message : "The TH Mini App Bridge request failed.",
+        message: typeof record.message === "string" ? record.message : "The TH App Bridge request failed.",
         retryable: false,
       });
     }
@@ -1229,7 +1232,7 @@ export class ThMiniAppDebugService {
   private requireRequest(instanceId: string, appId: string, requestRef: string) {
     const request = this.requestsByRef.get(requestRef);
     if (!request || request.binding.instanceId !== instanceId || request.binding.appId !== appId) {
-      throw this.debugError("TH_MINI_APP_DEBUG_REQUEST_NOT_FOUND", "The TH Mini App debug request was not found.", 404);
+      throw this.debugError("TH_MINI_APP_DEBUG_REQUEST_NOT_FOUND", "The TH App debug request was not found.", 404);
     }
     return request;
   }
@@ -1237,7 +1240,7 @@ export class ThMiniAppDebugService {
   private requireSessionByTarget(instanceId: string, appId: string, targetRef: string) {
     const session = this.sessionsByTarget.get(targetRef);
     if (!session || session.binding.instanceId !== instanceId || session.binding.appId !== appId) {
-      throw this.debugError("TH_MINI_APP_DEBUG_TARGET_NOT_FOUND", "The TH Mini App debug target was not found.", 404);
+      throw this.debugError("TH_MINI_APP_DEBUG_TARGET_NOT_FOUND", "The TH App debug target was not found.", 404);
     }
     return session;
   }
@@ -1304,7 +1307,7 @@ export class ThMiniAppDebugService {
     if (request.expiryTimer) clearTimeout(request.expiryTimer);
     request.expiryTimer = setTimeout(() => {
       if (TERMINAL_REQUEST_STATES.has(request.state)) return;
-      this.revokeRequest(request, "TH_MINI_APP_DEBUG_REQUEST_EXPIRED", "The TH Mini App debug request expired.", true);
+      this.revokeRequest(request, "TH_MINI_APP_DEBUG_REQUEST_EXPIRED", "The TH App debug request expired.", true);
     }, Math.max(0, request.expiresAtMs - this.now()));
     request.expiryTimer.unref?.();
   }
@@ -1313,7 +1316,7 @@ export class ThMiniAppDebugService {
     if (session.expiryTimer) clearTimeout(session.expiryTimer);
     session.expiryTimer = setTimeout(() => {
       if (TERMINAL_SESSION_STATES.has(session.status)) return;
-      this.revokeSession(session, "TH_MINI_APP_DEBUG_SESSION_EXPIRED", "The TH Mini App debug session expired.", true);
+      this.revokeSession(session, "TH_MINI_APP_DEBUG_SESSION_EXPIRED", "The TH App debug session expired.", true);
     }, Math.max(0, session.expiresAtMs - this.now()));
     session.expiryTimer.unref?.();
   }

@@ -49,7 +49,7 @@ const TASK_HANDOFF_MCP_INSTRUCTIONS = [
   "Use browser_cdp_access for the embedded browser and thctl_instance_connection for Control Plane access.",
 ].join("\n\n");
 
-const TH_MINI_APP_MCP_INSTRUCTIONS = "TH Mini Apps (TH小程序) are interactive apps on this TaskHandoff instance. No Story is required. Find an app with th_mini_app_list, inspect its tools and input schemas with th_mini_app_describe, then run a declared tool with th_mini_app_call. To show a Widget in this AI Session without running a tool, use th_mini_app_present. Use temporary previews by default. Use saved retention or th_mini_app_save when the user wants to keep an app. Use th_mini_app_fork for independent customizations and th_mini_app_checkout to edit a project before updating it. You can also dismiss Widgets and debug in Electron when available.";
+const TH_MINI_APP_MCP_INSTRUCTIONS = "TH Apps (TH应用) are interactive apps on this TaskHandoff instance. No Story is required. Find an app with th_mini_app_list, inspect its tools and input schemas with th_mini_app_describe, then run a declared tool with th_mini_app_call. To show a Widget in this AI Session without running a tool, use th_mini_app_present. Use temporary previews by default. Use saved retention or th_mini_app_save when the user wants to keep an app. Use th_mini_app_fork for independent customizations and th_mini_app_checkout to edit a project before updating it. You can also dismiss Widgets and debug in Electron when available.";
 
 const InvocationSchema = z.object({
   provider: z.literal("opencode"),
@@ -253,9 +253,9 @@ export class StoryAgentToolBridge {
         ...(TH_MINI_APP_AGENT_READ_ONLY_TOOLS.has(name) ? { annotations: { readOnlyHint: true } } : {}),
       }, async (args, extra) => {
         const threadId = typeof extra._meta?.threadId === "string" ? extra._meta.threadId : undefined;
-        if (!threadId) throw Object.assign(new Error("Codex did not provide a thread identity for the TH Mini App tool call."), { code: "AI_SESSION_IDENTITY_REQUIRED", statusCode: 400 });
+        if (!threadId) throw Object.assign(new Error("Codex did not provide a thread identity for the TH App tool call."), { code: "AI_SESSION_IDENTITY_REQUIRED", statusCode: 400 });
         const session = this.options.resolveSession("codex", threadId);
-        if (!session) throw Object.assign(new Error("AI Session was not found for the TH Mini App tool call."), { code: "AI_SESSION_NOT_FOUND", statusCode: 404 });
+        if (!session) throw Object.assign(new Error("AI Session was not found for the TH App tool call."), { code: "AI_SESSION_NOT_FOUND", statusCode: 404 });
         const result = TH_MINI_APP_AGENT_TOOL_SCHEMAS[name].output.parse(await this.options.thMiniAppService.invoke(session, name, args, extra.signal));
         return { content: [{ type: "text" as const, text: JSON.stringify(result) }], structuredContent: result };
       });

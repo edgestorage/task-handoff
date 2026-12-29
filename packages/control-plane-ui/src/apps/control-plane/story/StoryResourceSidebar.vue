@@ -492,6 +492,7 @@ const activeSession = computed<SessionTab | undefined>(() => {
       status: "open",
       source: {
         appId: app.id,
+        aiSessionId: resource.aiSessionId,
         appRevision: app.revision,
         frontendDigest: app.frontend.digest,
         ...(app.storyId ? { storyId: app.storyId } : {}),

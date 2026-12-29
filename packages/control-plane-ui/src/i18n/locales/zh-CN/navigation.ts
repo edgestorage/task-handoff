@@ -131,7 +131,7 @@ export const navigation = {
     deny: "拒绝",
   },
   thMiniAppDebugRequest: {
-    title: "TH小程序调试申请",
+    title: "TH应用调试申请",
     hint: "批准后当前控制面会占用此调试目标并在 Electron 调试视图中打开；在任一控制面批准前，其他控制面仍可独立批准。",
     instance: "实例",
     expires: "申请过期",

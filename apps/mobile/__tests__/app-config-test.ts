@@ -221,7 +221,7 @@ describe('mobile native feature variants', () => {
     expect(require('../app.config.js')().extra.featureFlags.officialAccount).toBe(false);
   });
 
-  test('TH Mini Apps use the shared build-time feature flag', () => {
+  test('TH Apps use the shared build-time feature flag', () => {
     delete process.env.TASK_HANDOFF_TH_MINI_APPS_ENABLED;
     expect(require('../app.config.js')().extra.featureFlags.thMiniApps).toBe(false);
     process.env.TASK_HANDOFF_TH_MINI_APPS_ENABLED = '1';

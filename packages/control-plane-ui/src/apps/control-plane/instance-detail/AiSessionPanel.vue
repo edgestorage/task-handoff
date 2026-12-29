@@ -1262,11 +1262,12 @@
             :key="`${instance.id}:${sessionThMiniAppWidgetSessionId}:${sessionThMiniAppWidget.appId}`"
             :app-id="sessionThMiniAppWidget.appId"
             :app-revision="sessionThMiniAppWidget.appRevision"
+            :ai-session="selectedSession"
             :instance-id="instance.id"
             :session-id="sessionThMiniAppWidgetSessionId"
             :switching="selectedSessionContentState === 'loading' || detailTransitioning"
             @resize="beginUserDetailLayoutChange"
-            @open-tab="emit('openThMiniApp', instance.id, $event)"
+            @open-tab="emit('openThMiniApp', instance.id, $event, sessionThMiniAppWidgetSessionId)"
           />
           <span ref="detailBottomAnchorEl" class="session-ai-detail-bottom-anchor" aria-hidden="true" />
           </section>
@@ -1885,7 +1886,7 @@ const emit = defineEmits<{
   openAppSession: [instanceId: string, sessionId: string];
   openBrowser: [instanceId: string, url?: string];
   openBrowserTarget: [instanceId: string, targetId: string];
-  openThMiniApp: [instanceId: string, appId: string];
+  openThMiniApp: [instanceId: string, appId: string, aiSessionId?: string];
   openRepositoryWorkspace: [target: RepositoryWorkspaceTabTarget];
   selectAiSession: [instanceId: string, sessionId: string];
   createDockSession: [defaults: { storyId?: string; cwdFolderId?: string; agent?: string }];

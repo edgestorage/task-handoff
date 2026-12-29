@@ -9,7 +9,7 @@ const {
   supportsThMiniAppDebugCdpEvent,
 } = require("../src/th-mini-app-debug-cdp-policy.cjs");
 
-test("the TH Mini App CDP profile exposes debugging and profiling domains", () => {
+test("the TH App CDP profile exposes debugging and profiling domains", () => {
   assert.equal(TH_MINI_APP_DEBUG_CDP_PROFILE, "th-mini-app-cdp@1");
   assert.equal(TH_MINI_APP_DEBUG_MAX_MESSAGE_BYTES, 2 * 1024 * 1024);
   for (const method of [
@@ -30,7 +30,7 @@ test("the TH Mini App CDP profile exposes debugging and profiling domains", () =
   }
 });
 
-test("the TH Mini App CDP profile rejects host, cross-target, interception, and navigation access", () => {
+test("the TH App CDP profile rejects host, cross-target, interception, and navigation access", () => {
   for (const method of [
     "Browser.getVersion",
     "Target.attachToTarget",

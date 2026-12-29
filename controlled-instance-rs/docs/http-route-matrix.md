@@ -248,7 +248,7 @@ This section freezes 202 explicit Node registrations at tag `v0.0.47`, including
 
 ## Target-current Node extensions after `v0.0.47`
 
-These 133 registrations are outside the pinned `v0.0.47` release snapshot. The `th_mini_app` MCP serves only Mini App tools, including `th_mini_app_call`. The `task_handoff` MCP neither lists nor accepts them. Both use the same instance token and resolve the current session from trusted thread metadata.
+These 133 registrations are outside the pinned `v0.0.47` release snapshot. The `th_mini_app` MCP serves only TH App tools, including `th_mini_app_call`. The `task_handoff` MCP neither lists nor accepts them. Both use the same instance token and resolve the current session from trusted thread metadata.
 
 | Method | Path | Auth | Transport | Success / notes |
 | --- | --- | --- | --- | --- |

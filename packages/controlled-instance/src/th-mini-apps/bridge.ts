@@ -269,6 +269,8 @@ export class ThMiniAppBridgeController {
       frontendDigest: input.frontendDigest,
       ...(input.storyId ? { storyId: input.storyId } : {}),
       bridge: { invoke: Boolean(backend), cancel: true, catalog: true },
+      hostPermissions: manifest.host?.permissions,
+      frontendTools: manifest.tools?.filter((tool) => tool.implementation === "frontend").map((tool) => tool.name),
       backend: backendStatus,
       expiresAt: new Date(this.now().getTime() + this.ttlMs).toISOString(),
     });
@@ -368,14 +370,14 @@ export class ThMiniAppBridgeController {
     if (!descriptor) {
       return thMiniAppToolErrorResult(publicThMiniAppToolError(
         "AGENT_TOOL_NOT_FOUND",
-        `TH Mini App tool ${input.tool} is not declared.`,
+        `TH App tool ${input.tool} is not declared.`,
         { appId: input.appId, appRevision: input.appRevision, tool: input.tool },
       ));
     }
     if (descriptor.implementation !== "backend") {
       return thMiniAppToolErrorResult(publicThMiniAppToolError(
         "AGENT_TOOL_UNAVAILABLE",
-        "This TH Mini App tool executes in the frontend Widget.",
+        "This TH App tool executes in the frontend Widget.",
         { appId: input.appId, appRevision: input.appRevision, tool: input.tool },
       ));
     }
@@ -390,7 +392,7 @@ export class ThMiniAppBridgeController {
     if (!validatedInput.success) {
       return thMiniAppToolErrorResult(publicThMiniAppToolError(
         "AGENT_TOOL_INPUT_INVALID",
-        "The TH Mini App tool arguments do not match its input schema.",
+        "The TH App tool arguments do not match its input schema.",
         { appId: input.appId, appRevision: input.appRevision, tool: input.tool },
       ));
     }
@@ -405,7 +407,7 @@ export class ThMiniAppBridgeController {
     if (!backend) {
       return thMiniAppToolErrorResult(publicThMiniAppToolError(
         "AGENT_TOOL_UNAVAILABLE",
-        "This TH Mini App has no backend package.",
+        "This TH App has no backend package.",
         { appId: input.appId, appRevision: input.appRevision, tool: input.tool },
       ));
     }
@@ -451,7 +453,7 @@ export class ThMiniAppBridgeController {
       } catch (error) {
         return thMiniAppToolErrorResult(publicThMiniAppToolError(
           "AGENT_TOOL_OUTPUT_INVALID",
-          error instanceof Error ? error.message : "The TH Mini App tool result is invalid.",
+          error instanceof Error ? error.message : "The TH App tool result is invalid.",
           { appId: input.appId, appRevision: input.appRevision, tool: input.tool },
         ));
       }

@@ -93,7 +93,7 @@ fn feature_disabled_response() -> Response {
         Json(json!({
             "error": {
                 "code": "feature_disabled",
-                "message": "TH Mini Apps are disabled for this TaskHandoff deployment."
+                "message": "TH Apps are disabled for this TaskHandoff deployment."
             }
         })),
     )
@@ -111,7 +111,7 @@ fn require_debug_enabled(state: &AppState) -> Option<Response> {
             Json(json!({
                 "error": {
                     "code": "th_mini_app_debug_disabled",
-                    "message": "TH Mini App debugging is disabled for this controlled instance."
+                    "message": "TH App debugging is disabled for this controlled instance."
                 }
             })),
         )
@@ -443,21 +443,10 @@ async fn invoke_agent_backend(
         };
         (manifest, backend)
     };
-    let Some(agent) = manifest.agent.as_ref() else {
+    let Some(tool) = manifest.tools.iter().flatten().find(|tool| tool.name() == input.tool) else {
         return Json(json!({ "data": agent_tool_error(
             "AGENT_TOOL_NOT_FOUND",
-            format!("TH Mini App tool {} is not declared.", input.tool),
-            &input.app_id,
-            input.app_revision,
-            &input.tool,
-            false,
-        ) }))
-        .into_response();
-    };
-    let Some(tool) = agent.tools.iter().find(|tool| tool.name() == input.tool) else {
-        return Json(json!({ "data": agent_tool_error(
-            "AGENT_TOOL_NOT_FOUND",
-            format!("TH Mini App tool {} is not declared.", input.tool),
+            format!("TH App tool {} is not declared.", input.tool),
             &input.app_id,
             input.app_revision,
             &input.tool,
@@ -468,7 +457,7 @@ async fn invoke_agent_backend(
     if matches!(tool, ThMiniAppAgentTool::Frontend { .. }) {
         return Json(json!({ "data": agent_tool_error(
             "AGENT_TOOL_UNAVAILABLE",
-            "This TH Mini App tool executes in the frontend Widget.",
+            "This TH App tool executes in the frontend Widget.",
             &input.app_id,
             input.app_revision,
             &input.tool,
@@ -489,7 +478,7 @@ async fn invoke_agent_backend(
     else {
         return Json(json!({ "data": agent_tool_error(
             "AGENT_TOOL_NOT_FOUND",
-            format!("TH Mini App backend method {} is not declared.", input.tool),
+            format!("TH App backend method {} is not declared.", input.tool),
             &input.app_id,
             input.app_revision,
             &input.tool,
@@ -512,7 +501,7 @@ async fn invoke_agent_backend(
     let Some(backend) = backend else {
         return Json(json!({ "data": agent_tool_error(
             "AGENT_TOOL_UNAVAILABLE",
-            "This TH Mini App has no backend package.",
+            "This TH App has no backend package.",
             &input.app_id,
             input.app_revision,
             &input.tool,

@@ -33,7 +33,6 @@ import {
   supportsAiSessionNextInputSuggestionReasoningEffort,
   supportsControlledInstanceCodexManagedSettings,
   supportsControlledInstanceAppVersionSelection,
-  supportsControlledInstanceThMiniAppAgentTools,
   supportsControlledInstanceThMiniApps,
   supportsGitCredentialProxy,
   supportsNodeFolderPlaces,
@@ -450,7 +449,7 @@ export class ControlPlaneService {
     frontendDigest: string;
     entryPath: string;
     hasBackend: boolean;
-    agentTools: string[];
+    appName: string;
     entryDocumentAuthorized: boolean;
     bridge?: { session: ThMiniAppBridgeSession; handshakeNonce: string };
     bridgeTransport: "message-port" | "electron-debug";
@@ -1864,13 +1863,13 @@ export class ControlPlaneService {
     const instance = await this.requireControlledInstance(parsed.instanceId, true) as ControlledInstance;
     const node = this.requireNode(instance.nodeId);
     if (!supportsControlledInstanceThMiniApps(instance.capabilities)) {
-      throw Object.assign(new Error("This controlled instance does not support TH Mini Apps."), {
+      throw Object.assign(new Error("This controlled instance does not support TH Apps."), {
         statusCode: 409,
         code: "TH_MINI_APP_STORE_CAPABILITY_UNAVAILABLE",
       });
     }
     if (!supportsNodeThMiniAppStoreInstall(nodeAgentCapabilityDocument(node))) {
-      throw Object.assign(new Error("The target node does not support TH Mini App store installation."), {
+      throw Object.assign(new Error("The target node does not support TH App Store installation."), {
         statusCode: 409,
         code: "TH_MINI_APP_STORE_CAPABILITY_UNAVAILABLE",
       });
@@ -2150,18 +2149,12 @@ export class ControlPlaneService {
   async createThMiniAppFrontendRuntimeSession(lease: ThMiniAppOpeningLease) {
     const delivery = await this.thMiniAppFrontendDelivery(lease.instanceId, lease.appId);
     if (delivery.ref.digest !== lease.frontendDigest) {
-      throw Object.assign(new Error("The frontend package changed while the TH Mini App was opening."), {
+      throw Object.assign(new Error("The frontend package changed while the TH App was opening."), {
         statusCode: 409,
         code: "TH_MINI_APP_REVISION_CONFLICT",
       });
     }
     this.releaseThMiniAppFrontendRuntimeSessions(lease.leaseId);
-    const instance = await this.requireNodeInstance(lease.instanceId);
-    const agentTools = supportsControlledInstanceThMiniAppAgentTools(instance.capabilities)
-      ? await this.thMiniAppAgentToolCatalog(lease.instanceId, lease.appId)
-        .then((catalog) => catalog.tools.map((tool) => tool.name))
-        .catch(() => [] as string[])
-      : [];
     const token = crypto.randomBytes(32).toString("base64url");
     this.thMiniAppFrontendRuntimeSessions.set(token, {
       instanceId: lease.instanceId,
@@ -2171,7 +2164,7 @@ export class ControlPlaneService {
       frontendDigest: lease.frontendDigest,
       entryPath: delivery.entry,
       hasBackend: lease.app.hasBackend,
-      agentTools,
+      appName: lease.app.name,
       entryDocumentAuthorized: false,
       bridgeTransport: "message-port",
       expiresAtMs: Date.parse(lease.expiresAt),
@@ -2189,27 +2182,22 @@ export class ControlPlaneService {
     const parsed = ThMiniAppEntryDocumentInputSchema.parse(input);
     const { token, session } = this.requireThMiniAppFrontendRuntimeSessionForLease(instanceId, appId, leaseId);
     const debugTransport = parsed.bridgeTransport === "electron-debug";
-    if (session.hasBackend || (session.agentTools?.length ?? 0) > 0 || debugTransport) {
+    if (session.hasBackend || parsed.bridgeSessionId || parsed.handshakeNonce || debugTransport) {
       if (!parsed.bridgeSessionId || !parsed.handshakeNonce) {
-        throw Object.assign(new Error("This TH Mini App requires a Bridge session before its entry document can be authorized."), {
+        throw Object.assign(new Error("This TH App requires a Bridge session before its entry document can be authorized."), {
           statusCode: 409,
           code: "TH_MINI_APP_BRIDGE_SESSION_REQUIRED",
         });
       }
       const bridge = this.requireThMiniAppBridgeSessionRecord(instanceId, appId, parsed.bridgeSessionId, actorRef);
       if (bridge.session.revision !== session.revision || bridge.binding.frontendDigest !== session.frontendDigest) {
-        throw Object.assign(new Error("The TH Mini App Bridge session does not match the opening revision."), {
+        throw Object.assign(new Error("The TH App Bridge session does not match the opening revision."), {
           statusCode: 409,
           code: "TH_MINI_APP_BRIDGE_SESSION_CONFLICT",
         });
       }
       session.bridge = { session: bridge.session, handshakeNonce: parsed.handshakeNonce };
       session.bridgeTransport = parsed.bridgeTransport || "message-port";
-    } else if (parsed.bridgeSessionId || parsed.handshakeNonce) {
-      throw Object.assign(new Error("This TH Mini App has no backend and cannot use a Bridge session."), {
-        statusCode: 400,
-        code: "TH_MINI_APP_BRIDGE_NOT_SUPPORTED",
-      });
     }
     session.entryDocumentAuthorized = true;
     return {
@@ -2229,7 +2217,7 @@ export class ControlPlaneService {
     const session = this.requireThMiniAppFrontendRuntimeSession(token);
     const entryDocument = filePath === session.entryPath;
     if (entryDocument && !session.entryDocumentAuthorized) {
-      throw Object.assign(new Error("The TH Mini App entry document has not been authorized for this opening."), {
+      throw Object.assign(new Error("The TH App entry document has not been authorized for this opening."), {
         statusCode: 403,
         code: "TH_MINI_APP_ENTRY_DOCUMENT_NOT_AUTHORIZED",
       });
@@ -2247,7 +2235,8 @@ export class ControlPlaneService {
             capabilities: session.bridge.session.bridge,
             handshakeNonce: session.bridge.handshakeNonce,
           } : {}),
-          ...(session.agentTools?.length ? { agentTools: session.agentTools } : {}),
+          app: { id: session.appId, name: session.appName, revision: session.revision },
+          agentTools: session.bridge?.session.frontendTools,
           bridgeTransport: session.bridgeTransport,
         },
       } : {}),
@@ -2264,7 +2253,7 @@ export class ControlPlaneService {
     this.pruneThMiniAppFrontendRuntimeSessions();
     const session = this.thMiniAppFrontendRuntimeSessions.get(token);
     if (!session) {
-      throw Object.assign(new Error("TH Mini App frontend runtime session was not found."), {
+      throw Object.assign(new Error("TH App frontend runtime session was not found."), {
         statusCode: 404,
         code: "TH_MINI_APP_RUNTIME_SESSION_NOT_FOUND",
       });
@@ -2277,7 +2266,7 @@ export class ControlPlaneService {
     for (const [token, session] of this.thMiniAppFrontendRuntimeSessions) {
       if (session.instanceId === instanceId && session.appId === appId && session.leaseId === leaseId) return { token, session };
     }
-    throw Object.assign(new Error("TH Mini App frontend runtime session was not found."), {
+    throw Object.assign(new Error("TH App frontend runtime session was not found."), {
       statusCode: 404,
       code: "TH_MINI_APP_RUNTIME_SESSION_NOT_FOUND",
     });
@@ -2465,7 +2454,7 @@ export class ControlPlaneService {
 
   private requireThMiniAppsEnabled() {
     if (process.env.TASK_HANDOFF_TH_MINI_APPS_ENABLED !== "1") {
-      throw Object.assign(new Error("TH Mini Apps are disabled for this TaskHandoff deployment."), {
+      throw Object.assign(new Error("TH Apps are disabled for this TaskHandoff deployment."), {
         statusCode: 403,
         code: "feature_disabled",
       });
@@ -2492,13 +2481,13 @@ export class ControlPlaneService {
     this.pruneThMiniAppBridgeSessions();
     const stored = this.thMiniAppBridgeSessions.get(sessionId);
     if (!stored || stored.instanceId !== instanceId || stored.binding.appId !== appId) {
-      throw Object.assign(new Error("TH Mini App Bridge session was not found."), {
+      throw Object.assign(new Error("TH App Bridge session was not found."), {
         statusCode: 404,
         code: "TH_MINI_APP_BRIDGE_SESSION_NOT_FOUND",
       });
     }
     if (stored.binding.actorRef !== actorRef) {
-      throw Object.assign(new Error("TH Mini App Bridge session belongs to another operator."), {
+      throw Object.assign(new Error("TH App Bridge session belongs to another operator."), {
         statusCode: 403,
         code: "TH_MINI_APP_BRIDGE_SESSION_FORBIDDEN",
       });

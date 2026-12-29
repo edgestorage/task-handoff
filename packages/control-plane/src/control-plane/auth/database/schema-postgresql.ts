@@ -321,14 +321,9 @@ export const thMiniAppCatalogSources = pgTable("cp_th_mini_app_catalog_sources",
   lastAttemptAt: text("last_attempt_at"),
   lastSuccessAt: text("last_success_at"),
   lastError: text("last_error"),
+  document: jsonb("document_json"),
   ...timestamps,
 }, (table) => [uniqueIndex("cp_th_mini_app_catalog_sources_url_uq").on(table.url)]);
-
-export const thMiniAppCatalogSnapshots = pgTable("cp_th_mini_app_catalog_snapshots", {
-  sourceId: text("source_id").primaryKey().references(() => thMiniAppCatalogSources.id, { onDelete: "cascade" }),
-  document: jsonb("document_json").notNull(),
-  fetchedAt: text("fetched_at").notNull(),
-});
 
 export const thMiniAppCatalogRevisions = pgTable("cp_th_mini_app_catalog_revisions", {
   scope: text("scope").primaryKey(),

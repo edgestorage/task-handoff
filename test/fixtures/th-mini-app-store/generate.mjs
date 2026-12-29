@@ -84,7 +84,7 @@ const javascript = Buffer.from("export const methods = {};\n");
 function packageEntries({ manifestValue = manifest(), backend = true, extra = [] } = {}) {
   return [
     { path: "./", type: "5" },
-    { path: "th-mini-app.json", body: Buffer.from(JSON.stringify(manifestValue)) },
+    { path: "thapp.json", body: Buffer.from(JSON.stringify(manifestValue)) },
     { path: "frontend/", type: "5" },
     { path: "frontend/index.html", body: html },
     ...(backend

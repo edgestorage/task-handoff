@@ -80,7 +80,7 @@ export const NodeAgentStoryAgentToolCapabilitiesSchema = z.object({
   // Compatibility for v0.0.33: 缺失即不支持 decision 功能域，只关闭该域。
   decisions: z.boolean().default(false),
   // Compatibility for v0.0.62: 旧 node-agent 没有 App 创建/更新工具。
-  // 缺失即不向会话提供TH小程序工具，也不接受策略写模型中的该字段。
+  // 缺失即不向会话提供TH应用工具，也不接受策略写模型中的该字段。
   thMiniApps: z.boolean().default(false),
 }).strip();
 
@@ -441,7 +441,7 @@ export function supportsAutomaticCompletionNotifications(capabilities: unknown) 
   return normalizeNodeAgentCapabilities(capabilities).automaticCompletionNotifications === true;
 }
 
-/** 缺失即不支持TH小程序 Agent 工具域；只关闭该域，不影响已有 Story 工具。 */
+/** 缺失即不支持TH应用 Agent 工具域；只关闭该域，不影响已有 Story 工具。 */
 export function supportsNodeStoryThMiniAppTools(capabilities: unknown) {
   return nodeStoryAgentToolCapabilities(capabilities).thMiniApps;
 }

@@ -365,7 +365,7 @@
           @open-app-session="(instanceId, sessionId) => $emit('openAppSession', instanceId, sessionId)"
           @open-browser="(instanceId, url) => $emit('openBrowser', instanceId, url)"
           @open-browser-target="(instanceId, targetId) => $emit('openBrowserTarget', instanceId, targetId)"
-          @open-th-mini-app="(instanceId, appId) => $emit('openThMiniApp', instanceId, appId)"
+          @open-th-mini-app="(instanceId, appId, aiSessionId) => $emit('openThMiniApp', instanceId, appId, aiSessionId)"
           @open-repository-workspace="$emit('openRepositoryWorkspace', $event)"
           @open-settings="(instanceId, section) => $emit('openSettings', instanceId, section)"
           @open-launch-menu="updateAppLaunchMenuOpen(pane.id, true)"
@@ -550,7 +550,7 @@ const emit = defineEmits<{
   openAppSession: [instanceId: string, sessionId: string];
   openBrowser: [instanceId: string, url?: string];
   openBrowserTarget: [instanceId: string, targetId: string];
-  openThMiniApp: [instanceId: string, appId: string];
+  openThMiniApp: [instanceId: string, appId: string, aiSessionId?: string];
   openThMiniAppsCatalog: [];
   openRepositoryWorkspace: [target: RepositoryWorkspaceTabTarget];
   openSettings: [instanceId: string, section?: "general" | "ai" | "browser" | "models" | "subscriptions" | "apps"];

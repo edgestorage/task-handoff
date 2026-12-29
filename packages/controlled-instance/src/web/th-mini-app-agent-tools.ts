@@ -25,7 +25,7 @@ export class ThMiniAppAgentToolService {
 
   async invoke(session: AiSessionStatus, tool: ThMiniAppAgentToolName, value: unknown, signal?: AbortSignal) {
     if (!this.nodeAgent.enabled()) {
-      throw agentToolError("TH_MINI_APP_NODE_AGENT_REQUIRED", "TH Mini App tools require a managed controlled instance.", 409);
+      throw agentToolError("TH_MINI_APP_NODE_AGENT_REQUIRED", "TH App tools require a managed controlled instance.", 409);
     }
     if (tool === "th_mini_app_list") {
       const input = ThMiniAppAgentListInputSchema.parse(value ?? {});

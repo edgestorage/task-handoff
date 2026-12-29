@@ -208,7 +208,7 @@ test("Bridge routes require interactive access for local and cloud-relayed calle
   }
 });
 
-test("TH Mini App debug routes require interactive access for local and cloud-relayed callers", () => {
+test("TH App debug routes require interactive access for local and cloud-relayed callers", () => {
   for (const [method, url] of [
     ["GET", "/api/controlled-instances/instance_one/th-mini-apps/debug/requests"],
     ["POST", "/api/controlled-instances/instance_one/th-mini-apps/th_mini_app_one/debug/requests"],
@@ -223,7 +223,7 @@ test("TH Mini App debug routes require interactive access for local and cloud-re
   }
 });
 
-test("TH Mini App debug WebSocket routes forward opaque target tokens and close fail-closed", async (t) => {
+test("TH App debug WebSocket routes forward opaque target tokens and close fail-closed", async (t) => {
   const app = Fastify({ logger: false });
   await app.register(websocket);
   const routes: string[] = [];

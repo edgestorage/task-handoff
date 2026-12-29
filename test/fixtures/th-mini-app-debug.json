@@ -78,7 +78,7 @@
       "status": "pending",
       "requestRef": "debug_request_1",
       "expiresAt": "2026-11-29T12:01:00.000Z",
-      "message": "Waiting for an Electron debug host to open the TH Mini App."
+      "message": "Waiting for an Electron debug host to open the TH App."
     },
     "claimInput": {
       "requestRef": "debug_request_1",
@@ -236,7 +236,7 @@
       {
         "type": "revoked",
         "code": "TH_MINI_APP_DEBUG_SESSION_CLOSED",
-        "message": "The TH Mini App debug session was closed."
+        "message": "The TH App debug session was closed."
       }
     ],
     "capabilities": {
@@ -275,7 +275,7 @@
       "type": "error",
       "id": 9,
       "code": "TH_MINI_APP_DEBUG_CDP_METHOD_DENIED",
-      "message": "The CDP method is outside the TH Mini App debug profile.",
+      "message": "The CDP method is outside the TH App debug profile.",
       "data": { "method": "Page.navigate" }
     },
     "traceStart": {

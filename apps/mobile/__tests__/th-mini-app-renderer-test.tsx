@@ -13,6 +13,7 @@ const mockRuntime = jest.fn();
 const mockTranslate = jest.fn((key: string) => key);
 
 jest.mock('expo-crypto', () => ({ randomUUID: () => 'mock-uuid' }));
+jest.mock('expo-router/react-navigation', () => ({ useIsFocused: () => true }));
 jest.mock('react-native-webview', () => ({ WebView: 'WebView' }));
 jest.mock('react-native-safe-area-context', () => ({ SafeAreaView: 'SafeAreaView' }));
 jest.mock('../src/control-plane/use-mobile-control-plane-runtime', () => ({
@@ -51,7 +52,7 @@ const app: ThMiniAppRecord = {
 
 function api() {
   return {
-    acquireOpening: jest.fn().mockResolvedValue({ leaseId: 'lease-1' }),
+    acquireOpening: jest.fn().mockResolvedValue({ leaseId: 'lease-1', app }),
     closeBridgeSession: jest.fn().mockResolvedValue({ closed: true }),
     createBridgeSession: jest.fn().mockRejectedValue(new Error('Bridge unavailable')),
     releaseOpening: jest.fn().mockResolvedValue({ released: true }),
@@ -106,8 +107,8 @@ test('renders the verified local frontend and releases the opening lease on clos
 test('shows an app-level failure and retries with a fresh frontend preparation', async () => {
   const thMiniApps = api();
   thMiniApps.acquireOpening
-    .mockResolvedValueOnce({ leaseId: 'lease-1' })
-    .mockResolvedValueOnce({ leaseId: 'lease-2' });
+    .mockResolvedValueOnce({ leaseId: 'lease-1', app })
+    .mockResolvedValueOnce({ leaseId: 'lease-2', app });
   jest.mocked(materializeThMiniAppFrontend)
     .mockRejectedValueOnce(new Error('download interrupted'))
     .mockResolvedValueOnce({

@@ -58,7 +58,7 @@ test("Agent invocation is projected into provider thread policy only when grante
   });
 });
 
-test("Codex separates Mini App permissions by MCP server while OpenCode uses exact plugin names", () => {
+test("Codex separates TH App permissions by MCP server while OpenCode uses exact plugin names", () => {
   const tools = ["th_mini_app_list", "th_mini_app_create", "browser_cdp_access"] as const;
   const rules = openCodeSessionPermissionRules(undefined, tools);
   assert.equal(rules.findLast((rule) => rule.permission === "th_mini_app_list")?.action, "allow");

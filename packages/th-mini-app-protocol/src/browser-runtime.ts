@@ -25,12 +25,16 @@ function safeJson(value: unknown) {
     .replace(/\u2029/g, "\\u2029");
 }
 
+export type ThMiniAppIdentity = Readonly<{ id: string; name: string; revision: number }>;
+
 function thMiniAppSdkFacadeSource(
   catalog: ThMiniAppBackendStatus,
   capabilities: ThMiniAppBrowserBridgeCapabilities,
   agentTools: readonly string[] = [],
+  app?: ThMiniAppIdentity,
 ) {
   const config = safeJson({
+    app: app && { id: app.id, name: app.name, revision: app.revision },
     channel: TH_MINI_APP_SDK_CHANNEL,
     version: TH_MINI_APP_SDK_CHANNEL_VERSION,
     agentChannel: TH_MINI_APP_AGENT_CHANNEL,
@@ -57,6 +61,7 @@ function thMiniAppSdkFacadeSource(
   const pending = new Map();
   const agentHandlers = new Map();
   const agentInvokedListeners = new Set();
+  const stateListeners = new Set();
   const activeAgentRequests = new Map();
   const declaredAgentTools = new Set(config.agentTools || []);
   let sequence = 0;
@@ -132,12 +137,19 @@ function thMiniAppSdkFacadeSource(
           payload,
         });
       } catch (error) {
-        settle(() => reject(sdkError("transport_unavailable", error instanceof Error ? error.message : "The th-mini-app bridge failed.")));
+        settle(() => reject(error && error.name === "ThMiniAppSdkError" ? error : sdkError("transport_unavailable", error instanceof Error ? error.message : "The th-mini-app bridge failed.")));
       }
     });
   }
   function receiveBridgeResponse(message) {
-    if (!message || message.channel !== config.channel || message.version !== config.version || message.type !== "response") return;
+    if (!message || message.channel !== config.channel || message.version !== config.version) return;
+    if (message.type === "session.stateChanged") {
+      for (const listener of stateListeners) {
+        try { listener(Object.freeze(message.state)); } catch (_) {}
+      }
+      return;
+    }
+    if (message.type !== "response") return;
     const entry = pending.get(message.requestId);
     if (!entry) return;
     if (message.ok === true) entry.resolve(message.result);
@@ -219,8 +231,8 @@ function thMiniAppSdkFacadeSource(
     hasMethod(method) { return methodIds.has(method); },
     catalog() { return catalogValue(); },
   });
-  const agent = Object.freeze({
-    tools: Object.freeze((config.agentTools || []).slice()),
+  const tools = Object.freeze({
+    names: Object.freeze((config.agentTools || []).slice()),
     register(tool, handler) {
       if (typeof tool !== "string" || !declaredAgentTools.has(tool)) {
         throw sdkError("agent_tool_not_declared", "This agent tool is not declared by the th-mini-app manifest.", { path: String(tool) });
@@ -241,7 +253,23 @@ function thMiniAppSdkFacadeSource(
     methods: catalog.methods,
     capabilities: available ? catalog.capabilities : Object.freeze([]),
     backend,
-    agent,
+    app: Object.freeze(config.app),
+    tools,
+    session: Object.freeze({
+      getState() { return call("session.getState", {}).then(Object.freeze); },
+      onStateChange(listener) {
+        if (typeof listener !== "function") throw sdkError("input_invalid", "Expected a session state listener.");
+        stateListeners.add(listener);
+        return () => stateListeners.delete(listener);
+      },
+      sendMessage(input) {
+        if (!input || typeof input.text !== "string" || !input.text.trim() ||
+          (input.mode !== undefined && !["auto", "queue", "steer", "immediate"].includes(input.mode))) {
+          return Promise.reject(sdkError("input_invalid", "Invalid message text or mode."));
+        }
+        return call("session.sendMessage", { text: input.text, mode: input.mode });
+      },
+    }),
     dispose() {
       if (disposed) return;
       disposed = true;
@@ -251,10 +279,11 @@ function thMiniAppSdkFacadeSource(
       pending.clear();
       agentHandlers.clear();
       agentInvokedListeners.clear();
+      stateListeners.clear();
       closeBridgeTransport();
     },
   });
-  Object.defineProperty(window, "thMiniApp", {
+  Object.defineProperty(window, "thapp", {
     value: sdk,
     configurable: false,
     enumerable: true,
@@ -400,6 +429,7 @@ export function createThMiniAppBridgePortBootstrapScript(
   capabilities: ThMiniAppBrowserBridgeCapabilities,
   handshakeNonce: string,
   agentTools: readonly string[] = [],
+  app?: ThMiniAppIdentity,
 ) {
   const handshake = safeJson({
     channel: TH_MINI_APP_BRIDGE_HANDSHAKE_CHANNEL,
@@ -413,7 +443,7 @@ export function createThMiniAppBridgePortBootstrapScript(
   const bridge = new MessageChannel();
   function sendBridgeRequest(message) { bridge.port1.postMessage(message); }
   function closeBridgeTransport() { bridge.port1.close(); }
-${thMiniAppSdkFacadeSource(catalog, capabilities, agentTools)}
+${thMiniAppSdkFacadeSource(catalog, capabilities, agentTools, app)}
   bridge.port1.onmessage = (event) => {
     if (receiveAgentHostMessage(event.data)) return;
     receiveBridgeResponse(event.data);
@@ -430,6 +460,7 @@ export function createThMiniAppWebViewBootstrapScript(
   capabilities: ThMiniAppBrowserBridgeCapabilities,
   token: string,
   agentTools: readonly string[] = [],
+  app?: ThMiniAppIdentity,
 ) {
   return `(() => {
   "use strict";
@@ -438,7 +469,7 @@ export function createThMiniAppWebViewBootstrapScript(
   const token = ${safeJson(token)};
   function sendBridgeRequest(message) { native.postMessage(JSON.stringify({ token, request: message })); }
   function closeBridgeTransport() {}
-${thMiniAppSdkFacadeSource(catalog, capabilities, agentTools)}
+${thMiniAppSdkFacadeSource(catalog, capabilities, agentTools, app)}
   window.addEventListener("message", (event) => {
     let message = event.data;
     if (typeof message === "string") {
@@ -458,6 +489,7 @@ export function createThMiniAppElectronDebugBootstrapScript(
   capabilities: ThMiniAppBrowserBridgeCapabilities,
   token: string,
   agentTools: readonly string[] = [],
+  app?: ThMiniAppIdentity,
 ) {
   return `(() => {
   "use strict";
@@ -466,11 +498,24 @@ export function createThMiniAppElectronDebugBootstrapScript(
   const token = ${safeJson(token)};
   function sendBridgeRequest(message) { transport.send({ token, request: message }); }
   function closeBridgeTransport() {}
-${thMiniAppSdkFacadeSource(catalog, capabilities, agentTools)}
+${thMiniAppSdkFacadeSource(catalog, capabilities, agentTools, app)}
   transport.onMessage((message) => {
     if (receiveAgentHostMessage(message)) return;
     receiveBridgeResponse(message);
   });
+${anchorNavigationSource()}
+})();`;
+}
+
+export function createThMiniAppStandaloneBootstrapScript(app: ThMiniAppIdentity) {
+  return `(() => {
+  "use strict";
+  function sendBridgeRequest(message) {
+    if (message.operation.startsWith("session.")) throw sdkError("no_session_context", "No AI session is bound to this view.");
+    throw sdkError("transport_unavailable", "No Bridge is available.");
+  }
+  function closeBridgeTransport() {}
+${thMiniAppSdkFacadeSource({ available: false, methods: [], capabilities: [] }, { invoke: false, cancel: false, catalog: false }, [], app)}
 ${anchorNavigationSource()}
 })();`;
 }

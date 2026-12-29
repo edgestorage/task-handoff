@@ -308,7 +308,7 @@ test("Story terminal uses instance-scoped cache and only mounts for the active r
   assert.match(workbench, /<StoryResourceSidebar[\s\S]*v-if="storyResourceSidebar\.visible\.value"/);
 });
 
-test("resource menu exposes Apps, TH Mini Apps, Files, Review Changes, and Worktrees", () => {
+test("resource menu exposes Apps, TH Apps, Files, Review Changes, and Worktrees", () => {
   assert.match(sidebar, /<AppLaunchMenuItems/);
   assert.match(resourceAddMenu, /<DropdownMenuContent\s+class="app-launch-menu story-resource-add-menu"\s+align="end"\s+:collision-padding="12"\s+:side-offset="8"[\s\S]*?<ScrollArea type="auto" :horizontal="false" class="app-launch-menu-scroll"/);
   assert.match(sidebar, /<StoryResourceAddMenu[\s\S]*?:expanded="newTabVisible && !storyTabActive"[\s\S]*?@home="emit\('select', ''\)"[\s\S]*?@close-home="emit\('closeNewTab'\)"[\s\S]*?>\s*<DropdownMenuLabel class="story-resource-target-label">/);

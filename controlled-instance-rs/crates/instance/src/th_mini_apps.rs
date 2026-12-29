@@ -21,7 +21,7 @@ use tar::{Archive, EntryType};
 use thiserror::Error;
 use uuid::Uuid;
 
-pub const TH_MINI_APP_PACKAGE_MANIFEST_FILE: &str = "th-mini-app.json";
+pub const TH_MINI_APP_PACKAGE_MANIFEST_FILE: &str = "thapp.json";
 pub const TH_MINI_APP_PACKAGE_SCHEMA_VERSION: u32 = 1;
 const TH_MINI_APP_DEFAULT_WIDGET_MIN_HEIGHT: u64 = 200;
 const TH_MINI_APP_DEFAULT_WIDGET_HEIGHT: u64 = 360;
@@ -274,10 +274,8 @@ impl ThMiniAppAgentTool {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct ThMiniAppAgentConfig {
-    #[serde(default)]
-    pub tools: Vec<ThMiniAppAgentTool>,
+pub struct ThMiniAppHostConfig {
+    pub permissions: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -292,11 +290,15 @@ pub struct ThMiniAppManifest {
     pub name: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
     pub frontend: ThMiniAppFrontendConfig,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub backend: Option<ThMiniAppBackendConfig>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub agent: Option<ThMiniAppAgentConfig>,
+    pub tools: Option<Vec<ThMiniAppAgentTool>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host: Option<ThMiniAppHostConfig>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -337,6 +339,7 @@ pub struct ThMiniAppStoredArtifact {
 
 #[derive(Debug, Clone)]
 pub struct ThMiniAppBackendPackage {
+    pub tool_names: Vec<String>,
     pub artifact: ThMiniAppStoredArtifact,
     pub manifest: ThMiniAppBackendConfig,
     pub entry_path: PathBuf,
@@ -991,15 +994,31 @@ fn valid_agent_tool_name(value: &str) -> bool {
         })
 }
 
-fn validate_agent_config(manifest: &ThMiniAppManifest) -> Result<(), ThMiniAppPackageError> {
-    let Some(agent) = manifest.agent.as_ref() else {
+fn validate_host_and_tools(manifest: &ThMiniAppManifest) -> Result<(), ThMiniAppPackageError> {
+    if let Some(host) = &manifest.host {
+        let mut seen = HashSet::new();
+        for permission in &host.permissions {
+            if !matches!(
+                permission.as_str(),
+                "session.read" | "session.send" | "session.steer"
+            ) || !seen.insert(permission)
+            {
+                return Err(ThMiniAppPackageError::at(
+                    ThMiniAppPackageErrorCode::InvalidManifest,
+                    "Unknown or duplicate host permission.",
+                    "host.permissions",
+                ));
+            }
+        }
+    }
+    let Some(tools) = manifest.tools.as_ref() else {
         return Ok(());
     };
-    if agent.tools.len() > TH_MINI_APP_MAX_METHODS {
+    if tools.len() > TH_MINI_APP_MAX_METHODS {
         return Err(ThMiniAppPackageError::at(
             ThMiniAppPackageErrorCode::InvalidManifest,
             format!("Agent catalog declares more than {TH_MINI_APP_MAX_METHODS} tools."),
-            "agent.tools",
+            "tools",
         ));
     }
     let method_ids = manifest
@@ -1018,13 +1037,13 @@ fn validate_agent_config(manifest: &ThMiniAppManifest) -> Result<(), ThMiniAppPa
         .surfaces
         .contains(&ThMiniAppSurface::Widget);
     let mut names = HashSet::new();
-    for (index, tool) in agent.tools.iter().enumerate() {
+    for (index, tool) in tools.iter().enumerate() {
         let name = tool.name();
         if !valid_agent_tool_name(name) || !names.insert(name) {
             return Err(ThMiniAppPackageError::at(
                 ThMiniAppPackageErrorCode::InvalidManifest,
                 format!("Agent tool name {name} is invalid or duplicated."),
-                format!("agent.tools[{index}].name"),
+                format!("tools[{index}].name"),
             ));
         }
         match tool {
@@ -1035,14 +1054,14 @@ fn validate_agent_config(manifest: &ThMiniAppManifest) -> Result<(), ThMiniAppPa
                         format!(
                             "Backend agent tool {name} must reference an existing backend method ID."
                         ),
-                        format!("agent.tools[{index}].name"),
+                        format!("tools[{index}].name"),
                     ));
                 }
                 if description.trim().is_empty() || description.chars().count() > 4_000 {
                     return Err(ThMiniAppPackageError::at(
                         ThMiniAppPackageErrorCode::InvalidManifest,
                         "Agent tool descriptions must contain between 1 and 4000 characters.",
-                        format!("agent.tools[{index}].description"),
+                        format!("tools[{index}].description"),
                     ));
                 }
             }
@@ -1058,30 +1077,30 @@ fn validate_agent_config(manifest: &ThMiniAppManifest) -> Result<(), ThMiniAppPa
                     return Err(ThMiniAppPackageError::at(
                         ThMiniAppPackageErrorCode::InvalidManifest,
                         format!("Frontend agent tool {name} requires the widget surface."),
-                        format!("agent.tools[{index}].implementation"),
+                        format!("tools[{index}].implementation"),
                     ));
                 }
                 if description.trim().is_empty() || description.chars().count() > 4_000 {
                     return Err(ThMiniAppPackageError::at(
                         ThMiniAppPackageErrorCode::InvalidManifest,
                         "Agent tool descriptions must contain between 1 and 4000 characters.",
-                        format!("agent.tools[{index}].description"),
+                        format!("tools[{index}].description"),
                     ));
                 }
-                validate_json_schema(input_schema, &format!("agent.tools[{index}].inputSchema"))?;
-                validate_json_schema(output_schema, &format!("agent.tools[{index}].outputSchema"))?;
+                validate_json_schema(input_schema, &format!("tools[{index}].inputSchema"))?;
+                validate_json_schema(output_schema, &format!("tools[{index}].outputSchema"))?;
                 if *timeout_ms == 0 || *timeout_ms > TH_MINI_APP_MAX_TIMEOUT_MS {
                     return Err(ThMiniAppPackageError::at(
                         ThMiniAppPackageErrorCode::InvalidManifest,
                         "Agent tool timeout is outside the supported range.",
-                        format!("agent.tools[{index}].timeoutMs"),
+                        format!("tools[{index}].timeoutMs"),
                     ));
                 }
                 if *max_output_bytes == 0 || *max_output_bytes > TH_MINI_APP_MAX_OUTPUT_BYTES {
                     return Err(ThMiniAppPackageError::at(
                         ThMiniAppPackageErrorCode::InvalidManifest,
                         "Agent tool output limit is outside the supported range.",
-                        format!("agent.tools[{index}].maxOutputBytes"),
+                        format!("tools[{index}].maxOutputBytes"),
                     ));
                 }
             }
@@ -1094,7 +1113,7 @@ fn validate_agent_config(manifest: &ThMiniAppManifest) -> Result<(), ThMiniAppPa
                 return Err(ThMiniAppPackageError::at(
                     ThMiniAppPackageErrorCode::InvalidManifest,
                     "Agent tool titles must contain between 1 and 120 characters.",
-                    format!("agent.tools[{index}].title"),
+                    format!("tools[{index}].title"),
                 ));
             }
         }
@@ -1264,6 +1283,22 @@ fn validate_backend_config(manifest: &ThMiniAppBackendConfig) -> Result<(), ThMi
 }
 
 fn parse_manifest(value: Value) -> Result<ThMiniAppManifest, ThMiniAppPackageError> {
+    for key in ["tools", "host"] {
+        if value.get(key).is_some_and(Value::is_null) {
+            return Err(ThMiniAppPackageError::at(
+                ThMiniAppPackageErrorCode::InvalidManifest,
+                "Optional fields cannot be null.",
+                key,
+            ));
+        }
+    }
+    if value.get("icon").is_some_and(Value::is_null) {
+        return Err(ThMiniAppPackageError::at(
+            ThMiniAppPackageErrorCode::InvalidManifest,
+            "Icon must be a project-relative image path inside frontend/.",
+            "icon",
+        ));
+    }
     let mut manifest: ThMiniAppManifest = serde_json::from_value(value).map_err(|error| {
         ThMiniAppPackageError::at(
             ThMiniAppPackageErrorCode::InvalidManifest,
@@ -1306,11 +1341,28 @@ fn parse_manifest(value: Value) -> Result<ThMiniAppManifest, ThMiniAppPackageErr
             TH_MINI_APP_PACKAGE_MANIFEST_FILE,
         ));
     }
+    if let Some(icon) = manifest.icon.as_mut() {
+        *icon = icon.trim().to_owned();
+        if !valid_relative_entry(icon)
+            || !icon.starts_with("frontend/")
+            || icon.contains(['?', '#', '%', ':'])
+            || !matches!(
+                icon.rsplit_once('.').map(|(_, ext)| ext.to_ascii_lowercase()).as_deref(),
+                Some("png" | "jpg" | "jpeg" | "webp" | "gif" | "svg" | "avif" | "ico")
+            )
+        {
+            return Err(ThMiniAppPackageError::at(
+                ThMiniAppPackageErrorCode::InvalidManifest,
+                "Icon must be a project-relative image path inside frontend/.",
+                "icon",
+            ));
+        }
+    }
     validate_frontend_config(&manifest.frontend)?;
     if let Some(backend) = manifest.backend.as_ref() {
         validate_backend_config(backend)?;
     }
-    validate_agent_config(&manifest)?;
+    validate_host_and_tools(&manifest)?;
     Ok(manifest)
 }
 
@@ -1351,11 +1403,21 @@ fn require_entry(
 }
 
 fn inspect_frontend_package(
-    manifest: &ThMiniAppFrontendConfig,
+    package: &ThMiniAppManifest,
     root: &Path,
     limits: ThMiniAppPackageLimits,
 ) -> Result<(Vec<ThMiniAppArtifactFile>, u64, String), ThMiniAppPackageError> {
     let (files, size_bytes, digest) = inspect_tree(root, limits)?;
+    let manifest = &package.frontend;
+    if let Some(icon) = package.icon.as_deref() {
+        if !files.iter().any(|file| icon.strip_prefix("frontend/") == Some(file.path.as_str())) {
+            return Err(ThMiniAppPackageError::at(
+                ThMiniAppPackageErrorCode::MissingEntry,
+                format!("Icon {icon} is missing."),
+                icon,
+            ));
+        }
+    }
     if !is_html_entry(&manifest.entry) {
         return Err(ThMiniAppPackageError::at(
             ThMiniAppPackageErrorCode::InvalidManifest,
@@ -2130,12 +2192,12 @@ impl ThMiniAppPackageStore {
                 )
             })?;
             let (frontend_files, frontend_size, frontend_digest) =
-                inspect_frontend_package(&manifest.frontend, &frontend_source, self.limits)?;
+                inspect_frontend_package(&manifest, &frontend_source, self.limits)?;
             let backend_root = project_entry(&staging, "backend", manifest.backend.is_some())?;
             if manifest.backend.is_none() && backend_root.is_some() {
                 return Err(ThMiniAppPackageError::at(
                     ThMiniAppPackageErrorCode::InvalidManifest,
-                    "The project contains backend/ but th-mini-app.json does not declare a backend.",
+                    "The project contains backend/ but thapp.json does not declare a backend.",
                     "backend",
                 ));
             }
@@ -2159,7 +2221,7 @@ impl ThMiniAppPackageStore {
                 _ => {
                     return Err(ThMiniAppPackageError::at(
                         ThMiniAppPackageErrorCode::InvalidManifest,
-                        "The backend package does not match th-mini-app.json.",
+                        "The backend package does not match thapp.json.",
                         "backend",
                     ));
                 }
@@ -2318,7 +2380,7 @@ impl ThMiniAppPackageStore {
         if manifest.mini_app_id.is_none() || manifest.version.is_none() {
             return Err(ThMiniAppPackageError::at(
                 ThMiniAppPackageErrorCode::InvalidManifest,
-                "Store packages must declare miniAppId and a canonical SemVer version in th-mini-app.json.",
+                "Store packages must declare miniAppId and a canonical SemVer version in thapp.json.",
                 TH_MINI_APP_PACKAGE_MANIFEST_FILE,
             ));
         }
@@ -2326,7 +2388,7 @@ impl ThMiniAppPackageStore {
         let frontend_root = project_entry(&project_directory, "frontend", true)?
             .expect("required frontend directory");
         let (frontend_files, frontend_size, frontend_digest) =
-            inspect_frontend_package(&manifest.frontend, &frontend_root, self.limits)?;
+            inspect_frontend_package(&manifest, &frontend_root, self.limits)?;
         let backend_root = project_entry(
             &project_directory,
             "backend",
@@ -2335,7 +2397,7 @@ impl ThMiniAppPackageStore {
         if manifest.backend.is_none() && backend_root.is_some() {
             return Err(ThMiniAppPackageError::at(
                 ThMiniAppPackageErrorCode::InvalidManifest,
-                "The package contains backend/ but th-mini-app.json does not declare a backend.",
+                "The package contains backend/ but thapp.json does not declare a backend.",
                 "backend",
             ));
         }
@@ -2348,7 +2410,7 @@ impl ThMiniAppPackageStore {
             _ => {
                 return Err(ThMiniAppPackageError::at(
                     ThMiniAppPackageErrorCode::InvalidManifest,
-                    "The backend package does not match th-mini-app.json.",
+                    "The backend package does not match thapp.json.",
                     "backend",
                 ));
             }
@@ -2629,6 +2691,15 @@ impl ThMiniAppPackageStore {
         digest: &str,
     ) -> Result<ThMiniAppBackendPackage, ThMiniAppPackageError> {
         let (manifest, _) = self.read_manifest(manifest_digest)?;
+        let tool_names = manifest
+            .tools
+            .into_iter()
+            .flatten()
+            .filter_map(|tool| match tool {
+                ThMiniAppAgentTool::Backend { name, .. } => Some(name),
+                _ => None,
+            })
+            .collect();
         let manifest = manifest.backend.ok_or_else(|| {
             ThMiniAppPackageError::new(
                 ThMiniAppPackageErrorCode::InvalidManifest,
@@ -2652,6 +2723,7 @@ impl ThMiniAppPackageStore {
             ));
         }
         Ok(ThMiniAppBackendPackage {
+            tool_names,
             artifact,
             manifest,
             entry_path,
@@ -2714,13 +2786,13 @@ impl ThMiniAppPackageStore {
         {
             return Err(ThMiniAppPackageError::new(
                 ThMiniAppPackageErrorCode::InvalidPackage,
-                "TH Mini App garbage collection has too many live digests.",
+                "TH App garbage collection has too many live digests.",
             ));
         }
         if input.minimum_age_ms > TH_MINI_APP_GC_MAX_MINIMUM_AGE_MS {
             return Err(ThMiniAppPackageError::new(
                 ThMiniAppPackageErrorCode::InvalidPackage,
-                "TH Mini App garbage collection grace period is too large.",
+                "TH App garbage collection grace period is too large.",
             ));
         }
         if input
@@ -2733,7 +2805,7 @@ impl ThMiniAppPackageStore {
         {
             return Err(ThMiniAppPackageError::new(
                 ThMiniAppPackageErrorCode::InvalidPackage,
-                "TH Mini App garbage collection live digests are invalid.",
+                "TH App garbage collection live digests are invalid.",
             ));
         }
         self.init()?;
@@ -3021,6 +3093,42 @@ mod tests {
     }
 
     #[test]
+    fn icon_is_an_existing_project_relative_frontend_image() {
+        let root = tempfile::tempdir().unwrap();
+        let project = tempfile::tempdir().unwrap();
+        project_source(project.path());
+        let mut store = ThMiniAppPackageStore::new(root.path().join("store"));
+        let file = TH_MINI_APP_PACKAGE_MANIFEST_FILE;
+        let mut manifest: Value =
+            serde_json::from_slice(&fs::read(project.path().join(file)).unwrap()).unwrap();
+        for invalid in [
+            Value::Null,
+            json!("https://example.test/icon.png"),
+            json!("/icon.png"),
+            json!("backend/icon.png"),
+            json!("frontend/../icon.png"),
+            json!("frontend/%2e%2e/icon.png"),
+            json!("frontend/index.html"),
+        ] {
+            manifest["icon"] = invalid;
+            assert_eq!(
+                parse_manifest(manifest.clone()).unwrap_err().code,
+                ThMiniAppPackageErrorCode::InvalidManifest
+            );
+        }
+        let icon = "frontend/assets/icon.svg";
+        manifest["icon"] = json!(icon);
+        write_file(project.path(), file, &manifest.to_string());
+        assert_eq!(
+            store.prepare_revision(1, project.path()).unwrap_err().code,
+            ThMiniAppPackageErrorCode::MissingEntry
+        );
+        write_file(project.path(), icon, "<svg/>");
+        let prepared = store.prepare_revision(1, project.path()).unwrap();
+        assert_eq!(prepared.manifest.icon.as_deref(), Some(icon));
+    }
+
+    #[test]
     fn prepares_frontend_and_backend_atomically() {
         let root = tempfile::tempdir().expect("tempdir");
         let project = tempfile::tempdir().expect("project");
@@ -3143,7 +3251,7 @@ mod tests {
         .expect("legacy manifest");
         assert_eq!(manifest.frontend.surfaces, vec![ThMiniAppSurface::Tab]);
         assert!(manifest.frontend.widget.is_none());
-        assert!(manifest.agent.is_none());
+        assert!(manifest.tools.is_none());
 
         let widget = parse_manifest(json!({
             "schemaVersion": 1,

@@ -43,7 +43,7 @@ function bridgeRecords() {
   return { session, binding, expiresAtMs: Date.parse(expiresAt) };
 }
 
-test("Electron debug transport authorizes a Bridge session for a frontend-only TH Mini App", async () => {
+test("Electron debug transport authorizes a Bridge session for a frontend-only TH App", async () => {
   const previous = process.env.TASK_HANDOFF_TH_MINI_APPS_ENABLED;
   process.env.TASK_HANDOFF_TH_MINI_APPS_ENABLED = "1";
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "control-plane-th-mini-app-debug-entry-"));
@@ -86,20 +86,18 @@ test("Electron debug transport authorizes a Bridge session for a frontend-only T
       frontendDigest: digest,
       entryPath: "index.html",
       hasBackend: false,
-      agentTools: [],
+      appName: "Panel",
       entryDocumentAuthorized: false,
       bridgeTransport: "message-port",
       expiresAtMs: Date.now() + 60_000,
     });
     bridgeSessions.set(bridgeSessionId, { instanceId, ...records });
 
-    await assert.rejects(
-      () => service.authorizeThMiniAppEntryDocument(instanceId, appId, leaseId, actorRef, {
-        bridgeSessionId,
-        handshakeNonce: "n".repeat(32),
-      }),
-      (error: unknown) => (error as { code?: string }).code === "TH_MINI_APP_BRIDGE_NOT_SUPPORTED",
-    );
+    await service.authorizeThMiniAppEntryDocument(instanceId, appId, leaseId, actorRef, {
+      bridgeSessionId,
+      handshakeNonce: "n".repeat(32),
+    });
+    assert.equal(frontendSessions.get("runtime_token")?.bridgeTransport, "message-port");
 
     const authorization = await service.authorizeThMiniAppEntryDocument(instanceId, appId, leaseId, actorRef, {
       bridgeSessionId,
@@ -116,6 +114,7 @@ test("Electron debug transport authorizes a Bridge session for a frontend-only T
     });
     const entry = await service.thMiniAppFrontendRuntimeFile("runtime_token", "index.html");
     assert.equal(entry.entryDocument?.bridgeTransport, "electron-debug");
+    assert.deepEqual(entry.entryDocument?.app, { id: appId, name: "Panel", revision: 1 });
     assert.equal(entry.entryDocument?.handshakeNonce, "n".repeat(32));
   } finally {
     service.dispose();

@@ -20648,7 +20648,7 @@ mod tests {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .prepare_revision(14, &fixture_root)
-            .expect("prepared TH Mini App");
+            .expect("prepared TH App");
         let manifest_digest = prepared.manifest_digest.clone();
         let frontend_digest = prepared.frontend.reference.digest.clone();
         let backend_digest = prepared
@@ -21095,7 +21095,7 @@ mod tests {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .prepare_revision(21, &fixture_root)
-            .expect("prepared TH Mini App");
+            .expect("prepared TH App");
         let manifest_digest = prepared.manifest_digest.clone();
         let frontend_digest = prepared.frontend.reference.digest.clone();
         let backend_digest = prepared

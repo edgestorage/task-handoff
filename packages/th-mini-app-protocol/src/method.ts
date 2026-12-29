@@ -68,7 +68,41 @@ export type ThMiniAppCancelInput = z.infer<typeof ThMiniAppCancelInputSchema>;
 export const TH_MINI_APP_SDK_CHANNEL = "task-handoff.th-mini-app-sdk";
 export const TH_MINI_APP_SDK_CHANNEL_VERSION = 1;
 
+export const ThMiniAppSessionStateSchema = z.object({
+  id: z.string().min(1),
+  title: z.string(),
+  agent: z.string(),
+  status: z.string(),
+  phase: z.string().optional(),
+  queueCount: z.number().int().nonnegative(),
+  canSend: z.boolean(),
+  canSteer: z.boolean(),
+  canInterrupt: z.boolean(),
+});
+export type ThMiniAppSessionState = z.infer<typeof ThMiniAppSessionStateSchema>;
+
+export const ThMiniAppSessionMessageSchema = z.object({
+  text: z.string().trim().min(1),
+  mode: z.enum(["auto", "queue", "steer", "immediate"]).default("auto"),
+});
+export type ThMiniAppSessionMessage = z.infer<typeof ThMiniAppSessionMessageSchema>;
+export const ThMiniAppSessionResultSchema = z.object({
+  action: z.enum(["send", "queue", "steer"]),
+  messageId: z.string().optional(),
+  queueId: z.string().optional(),
+});
+export type ThMiniAppSessionResult = z.infer<typeof ThMiniAppSessionResultSchema>;
+
+const sessionRequest = z.object({
+  channel: z.literal(TH_MINI_APP_SDK_CHANNEL),
+  version: z.literal(TH_MINI_APP_SDK_CHANNEL_VERSION),
+  type: z.literal("request"),
+  requestId: ThMiniAppRequestIdSchema,
+});
+
 export const ThMiniAppSdkRequestSchema = z.discriminatedUnion("operation", [
+  sessionRequest.extend({ operation: z.literal("session.getState"), payload: z.object({}) }),
+  sessionRequest.extend({ operation: z.literal("session.sendMessage"), payload: ThMiniAppSessionMessageSchema }),
   z
     .object({
       channel: z.literal(TH_MINI_APP_SDK_CHANNEL),
@@ -169,7 +203,7 @@ export type ThMiniAppInvokeOutcome = z.infer<typeof ThMiniAppInvokeOutcomeSchema
 export function requireInvokableMethod(methods: readonly ThMiniAppMethodDescriptor[], methodId: string) {
   const method = methods.find((candidate) => candidate.id === methodId);
   if (!method) {
-    throw new ThMiniAppProtocolError("method_not_found", `TH Mini App method ${methodId} is not declared.`);
+    throw new ThMiniAppProtocolError("method_not_found", `TH App method ${methodId} is not declared.`);
   }
   return method;
 }

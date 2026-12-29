@@ -22,7 +22,7 @@ const loader = createThMiniAppFrontendLoader({
   api: sharedControlPlaneClient.thMiniApps,
   cache,
   onCacheError(error) {
-    console.warn("TH Mini App frontend cache failed.", error);
+    console.warn("TH App frontend cache failed.", error);
   },
 });
 

@@ -142,7 +142,7 @@ export class ThMiniAppProviderRegistry {
 
   register(provider: BackendExecutionProvider) {
     ThMiniAppProviderIdSchema.parse(provider.id);
-    if (this.providers.has(provider.id)) throw new Error(`TH Mini App Provider ${provider.id} is already registered.`);
+    if (this.providers.has(provider.id)) throw new Error(`TH App Provider ${provider.id} is already registered.`);
     this.providers.set(provider.id, provider);
     this.probes.delete(provider.id);
     return this;
@@ -155,7 +155,7 @@ export class ThMiniAppProviderRegistry {
   async probe(providerId: string): Promise<ThMiniAppProviderProbe> {
     const provider = this.providers.get(providerId);
     if (!provider) {
-      throw new ThMiniAppProtocolError("provider_unavailable", `TH Mini App Provider ${providerId} is not registered.`);
+      throw new ThMiniAppProtocolError("provider_unavailable", `TH App Provider ${providerId} is not registered.`);
     }
     let probe = this.probes.get(providerId);
     if (!probe) {

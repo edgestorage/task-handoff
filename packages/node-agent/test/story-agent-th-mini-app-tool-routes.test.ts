@@ -131,7 +131,7 @@ async function fixture(options: {
       assert.notEqual(index, -1);
       const current = records[index]!;
       if (current.revision !== input.expectedRevision) {
-        throw Object.assign(new Error("TH Mini App changed since the expected revision."), { code: "TH_MINI_APP_REVISION_CONFLICT", statusCode: 409 });
+        throw Object.assign(new Error("TH App changed since the expected revision."), { code: "TH_MINI_APP_REVISION_CONFLICT", statusCode: 409 });
       }
       const updated = {
         ...current,
@@ -152,7 +152,7 @@ async function fixture(options: {
       assert.notEqual(index, -1);
       const current = records[index]!;
       if (current.stateRevision !== expectedStateRevision) {
-        throw Object.assign(new Error("TH Mini App state changed since the expected revision."), { code: "TH_MINI_APP_STATE_CONFLICT", statusCode: 409 });
+        throw Object.assign(new Error("TH App state changed since the expected revision."), { code: "TH_MINI_APP_STATE_CONFLICT", statusCode: 409 });
       }
       const { storyId: _previousStoryId, ...base } = current;
       const updated = {
@@ -393,7 +393,7 @@ test("missing debug support returns a structured unsupported result without expo
     assert.deepEqual(result.json().data, {
       status: "unsupported",
       code: "TH_MINI_APP_DEBUG_UNSUPPORTED",
-      message: "TH Mini App debugging is unavailable for this controlled instance.",
+      message: "TH App debugging is unavailable for this controlled instance.",
     });
   } finally {
     await context.close();

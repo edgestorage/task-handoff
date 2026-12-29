@@ -404,6 +404,10 @@ pub struct ThMiniAppBridgeSession {
     pub frontend_digest: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub story_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host_permissions: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub frontend_tools: Option<Vec<String>>,
     pub bridge: ThMiniAppBridgeCapabilities,
     pub backend: ThMiniAppBackendStatus,
     pub expires_at: String,

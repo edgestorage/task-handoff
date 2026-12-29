@@ -58,6 +58,6 @@ test("the workbench forwards th-mini-app opening from settings into the instance
   assert.match(workbench, /:th-mini-app-snapshot="instanceSettingsId \? thMiniAppCatalog\.snapshots\[instanceSettingsId\] : undefined"/);
   assert.match(workbench, /:refresh-th-mini-apps="thMiniAppCatalog\.refresh"/);
   assert.match(workbench, /@open-th-mini-app="openThMiniAppFromSettings"/);
-  assert.match(workbench, /async function openThMiniAppFromSettings\(instanceId: string, appId: string\)/);
-  assert.match(workbench, /instanceSettingsOpen\.value = false;[\s\S]*await nextTick\(\);[\s\S]*await launchBoardSelectedApp\(instance, appId\)/);
+  assert.match(workbench, /async function openThMiniAppFromSettings\(instanceId: string, appId: string, aiSessionId\?: string\)/);
+  assert.match(workbench, /instanceSettingsOpen\.value = false;[\s\S]*await nextTick\(\);[\s\S]*await launchBoardSelectedApp\(instance, appId, undefined, aiSessionId \? \{ aiSessionId \} : undefined\)/);
 });

@@ -161,14 +161,14 @@ export class ThMiniAppRuntime {
     let method: string | undefined = input.method;
     try {
       if (!ThMiniAppMethodDescriptorSchema.shape.id.safeParse(input.method).success) {
-        throw new ThMiniAppProtocolError("method_not_found", `TH Mini App method ${input.method} is not declared.`);
+        throw new ThMiniAppProtocolError("method_not_found", `TH App method ${input.method} is not declared.`);
       }
       const binding = ThMiniAppExecutionBindingSchema.parse(input.binding);
       if (binding.appId !== input.appId || binding.revision !== input.revision || binding.backendDigest !== input.backend.digest) {
         throw new ThMiniAppProtocolError("version_mismatch", "The execution binding does not match the selected App revision.");
       }
       const descriptor = input.backend.manifest.methods.find((candidate) => candidate.id === input.method);
-      if (!descriptor) throw new ThMiniAppProtocolError("method_not_found", `TH Mini App method ${input.method} is not declared.`);
+      if (!descriptor) throw new ThMiniAppProtocolError("method_not_found", `TH App method ${input.method} is not declared.`);
       const broker = this.brokerFor(
         input.appId,
         input.revision,

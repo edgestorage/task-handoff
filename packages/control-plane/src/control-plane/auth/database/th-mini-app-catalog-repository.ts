@@ -1,4 +1,4 @@
-import { and, eq, sql } from "drizzle-orm";
+import { and, eq, getTableColumns, isNotNull, sql } from "drizzle-orm";
 import type { ThMiniAppCatalogDocument } from "@task-handoff/protocol/th-mini-app-catalog";
 import type {
   ControlPlaneThMiniAppCatalogDeleteResult,
@@ -14,7 +14,6 @@ import {
 
 type ThMiniAppCatalogTables = {
   sources: any;
-  snapshots: any;
   revisions: any;
 };
 
@@ -55,17 +54,6 @@ async function advanceRevision(db: any, tables: ThMiniAppCatalogTables) {
   return Number(rows[0]?.revision ?? 1);
 }
 
-async function requireSource(db: any, tables: ThMiniAppCatalogTables, id: string) {
-  const rows = await db.select().from(tables.sources).where(eq(tables.sources.id, id)).limit(1);
-  if (!rows[0]) throw catalogRepositoryError("TH_MINI_APP_CATALOG_SOURCE_NOT_FOUND", "Catalog source was not found.", 404);
-  return sourceFromRow(rows[0]);
-}
-
-async function readSnapshot(db: any, tables: ThMiniAppCatalogTables, sourceId: string) {
-  const rows = await db.select().from(tables.snapshots).where(eq(tables.snapshots.sourceId, sourceId)).limit(1);
-  return rows[0] ? snapshotFromRow(rows[0]) : undefined;
-}
-
 function sameDocument(left: ThMiniAppCatalogDocument | undefined, right: ThMiniAppCatalogDocument) {
   return Boolean(left) && canonicalJson(left) === canonicalJson(right);
 }
@@ -95,10 +83,6 @@ function sourceValues(record: ThMiniAppCatalogSourceRecord) {
   };
 }
 
-function snapshotValues(sourceId: string, document: ThMiniAppCatalogDocument, fetchedAt: string) {
-  return { sourceId, document, fetchedAt };
-}
-
 function normalizeUniqueError(error: unknown) {
   const record = error && typeof error === "object" ? error as { code?: unknown; message?: unknown; cause?: unknown } : {};
   const code = typeof record.code === "string" ? record.code : "";
@@ -116,30 +100,43 @@ export function createThMiniAppCatalogRepository(
   tables: ThMiniAppCatalogTables,
 ): ControlPlaneThMiniAppCatalogRepository {
   const transaction = <T>(operation: (transaction: any) => Promise<T>) => db.transaction(operation);
+  const { document: documentColumn, ...sourceColumns } = getTableColumns(tables.sources);
+  const snapshotColumns = { sourceId: tables.sources.id, document: documentColumn, fetchedAt: tables.sources.lastSuccessAt };
+  async function requireSource(transactionDb: any, id: string, withSnapshot = false) {
+    const rows = await transactionDb.select(withSnapshot ? { ...sourceColumns, document: documentColumn } : sourceColumns)
+      .from(tables.sources).where(eq(tables.sources.id, id)).limit(1);
+    const row = rows[0];
+    if (!row) throw catalogRepositoryError("TH_MINI_APP_CATALOG_SOURCE_NOT_FOUND", "Catalog source was not found.", 404);
+    const source = sourceFromRow(row);
+    const snapshot = row.document == null ? undefined : snapshotFromRow({
+      sourceId: source.id, document: row.document, fetchedAt: source.lastSuccessAt,
+    });
+    return { source, snapshot };
+  }
   return {
     getRevision() {
       return readRevision(db, tables);
     },
 
     async listSources() {
-      const rows = await db.select().from(tables.sources);
+      const rows = await db.select(sourceColumns).from(tables.sources);
       return rows.map((row: Record<string, unknown>) => sourceFromRow(row));
     },
 
     async getSource(id) {
-      const rows = await db.select().from(tables.sources).where(eq(tables.sources.id, id)).limit(1);
+      const rows = await db.select(sourceColumns).from(tables.sources).where(eq(tables.sources.id, id)).limit(1);
       return rows[0] ? sourceFromRow(rows[0]) : undefined;
     },
 
     async listSnapshots() {
-      const rows = await db.select().from(tables.snapshots);
+      const rows = await db.select(snapshotColumns).from(tables.sources).where(isNotNull(documentColumn));
       return rows.map((row: Record<string, unknown>) => snapshotFromRow(row));
     },
 
     ensureOfficialSource(source) {
       return transaction(async (transactionDb: any) => {
         const currentRevision = await readRevision(transactionDb, tables);
-        const rows = await transactionDb.select().from(tables.sources).where(eq(tables.sources.id, source.id)).limit(1);
+        const rows = await transactionDb.select(sourceColumns).from(tables.sources).where(eq(tables.sources.id, source.id)).limit(1);
         if (rows[0]) {
           return { source: sourceFromRow(rows[0]), changed: false, revision: currentRevision };
         }
@@ -158,12 +155,10 @@ export function createThMiniAppCatalogRepository(
           throw catalogRepositoryError("TH_MINI_APP_CATALOG_SOURCE_DUPLICATE", "A catalog source with this normalized URL already exists.", 409);
         }
         try {
-          await transactionDb.insert(tables.sources).values(sourceValues(source));
-          if (document) {
-            await transactionDb.insert(tables.snapshots).values(snapshotValues(source.id, document, source.lastSuccessAt || source.updatedAt));
-          }
+          const stored = document ? { ...source, lastSuccessAt: source.lastSuccessAt ?? source.updatedAt } : source;
+          await transactionDb.insert(tables.sources).values({ ...sourceValues(stored), document });
           const revision = await advanceRevision(transactionDb, tables);
-          return { source, changed: true, revision };
+          return { source: stored, changed: true, revision };
         } catch (error) {
           return normalizeUniqueError(error);
         }
@@ -172,7 +167,7 @@ export function createThMiniAppCatalogRepository(
 
     updateSourceEnabled(id, enabled, updatedAt) {
       return transaction(async (transactionDb: any) => {
-        const source = await requireSource(transactionDb, tables, id);
+        const { source } = await requireSource(transactionDb, id);
         const currentRevision = await readRevision(transactionDb, tables);
         if (source.kind === "official") {
           throw catalogRepositoryError("TH_MINI_APP_CATALOG_SOURCE_IMMUTABLE", "The official catalog source cannot be changed.", 403);
@@ -188,16 +183,9 @@ export function createThMiniAppCatalogRepository(
 
     putSourceSnapshot(sourceId, document, fetchedAt) {
       return transaction(async (transactionDb: any) => {
-        const source = await requireSource(transactionDb, tables, sourceId);
-        const previous = await readSnapshot(transactionDb, tables, sourceId);
-        await transactionDb.insert(tables.snapshots)
-          .values(snapshotValues(sourceId, document, fetchedAt))
-          .onConflictDoUpdate({
-            target: tables.snapshots.sourceId,
-            set: { document, fetchedAt },
-          });
+        const { source, snapshot: previous } = await requireSource(transactionDb, sourceId, true);
         await transactionDb.update(tables.sources)
-          .set({ status: "ready", lastAttemptAt: fetchedAt, lastSuccessAt: fetchedAt, lastError: null, updatedAt: fetchedAt })
+          .set({ document, status: "ready", lastAttemptAt: fetchedAt, lastSuccessAt: fetchedAt, lastError: null, updatedAt: fetchedAt })
           .where(eq(tables.sources.id, sourceId));
         const changed = !sameDocument(previous?.document, document) || source.status !== "ready";
         const revision = changed ? await advanceRevision(transactionDb, tables) : await readRevision(transactionDb, tables);
@@ -211,8 +199,7 @@ export function createThMiniAppCatalogRepository(
 
     recordSourceRefreshFailure(sourceId, message, attemptedAt) {
       return transaction(async (transactionDb: any) => {
-        const source = await requireSource(transactionDb, tables, sourceId);
-        const snapshot = await readSnapshot(transactionDb, tables, sourceId);
+        const { source, snapshot } = await requireSource(transactionDb, sourceId, true);
         const status = snapshot?.document.entries.length ? "stale" : "error";
         const error = message.slice(0, 2_000);
         await transactionDb.update(tables.sources)
@@ -230,11 +217,10 @@ export function createThMiniAppCatalogRepository(
 
     removeSource(id): Promise<ControlPlaneThMiniAppCatalogDeleteResult> {
       return transaction(async (transactionDb: any) => {
-        const source = await requireSource(transactionDb, tables, id);
+        const { source } = await requireSource(transactionDb, id);
         if (source.kind === "official") {
           throw catalogRepositoryError("TH_MINI_APP_CATALOG_SOURCE_IMMUTABLE", "The official catalog source cannot be removed.", 403);
         }
-        await transactionDb.delete(tables.snapshots).where(eq(tables.snapshots.sourceId, id));
         await transactionDb.delete(tables.sources).where(eq(tables.sources.id, id));
         const revision = await advanceRevision(transactionDb, tables);
         return { deleted: true, revision };

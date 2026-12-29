@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { applyThMiniAppChangeToSnapshot } from '@task-handoff/control-plane-client';
+import { applyThMiniAppChangeToSnapshot, compareThMiniAppsForLaunch } from '@task-handoff/control-plane-client';
 import {
   ThMiniAppChangeEventSchema,
   canOpenThMiniAppTab,
@@ -94,12 +94,12 @@ export function useInstanceThMiniApps(instanceId: string, scope: string, enabled
     });
   }, [enabled, instanceId, load, runtime.controlPlaneId, runtime.coordinator, scope]);
 
+  const instanceSnapshot = enabled && snapshot?.instanceId === instanceId ? snapshot : undefined;
   return {
-    activeApps: snapshot?.apps.filter((app) => app.status === 'active' && canOpenThMiniAppTab(app)).sort((left, right) =>
-      Number(right.retention === 'saved') - Number(left.retention === 'saved') || right.idleSinceAt.localeCompare(left.idleSinceAt)) ?? [],
+    activeApps: instanceSnapshot?.apps.filter((app) => app.status === 'active' && canOpenThMiniAppTab(app)).sort(compareThMiniAppsForLaunch) ?? [],
     error,
     loading,
     refresh,
-    snapshot,
+    snapshot: instanceSnapshot,
   };
 }

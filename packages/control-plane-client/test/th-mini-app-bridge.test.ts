@@ -9,6 +9,8 @@ import {
   createThMiniAppBridgeHost,
   createThMiniAppBridgePortBootstrapScript,
   createThMiniAppBridgePortHost,
+  createThMiniAppStandaloneBootstrapScript,
+  type ThMiniAppSessionHost,
   createThMiniAppWebViewBootstrapScript,
   createThMiniAppWebViewResponseScript,
 } from "../src/th-mini-app-bridge.ts";
@@ -50,7 +52,7 @@ class TestMessagePort {
 }
 
 function sdkRequest(
-  operation: "backend.invoke" | "backend.cancel" | "backend.catalog",
+  operation: "backend.invoke" | "backend.cancel" | "backend.catalog" | "session.getState" | "session.sendMessage",
   payload: unknown,
   requestId = "sdk-request-1",
 ) {
@@ -81,6 +83,90 @@ function bridgeApi() {
     catalogBridge: async (..._args: unknown[]) => catalog,
   };
 }
+
+test("standalone apps get immutable metadata, no legacy aliases and a settled session error", async () => {
+  const guest: Record<string, any> = {};
+  const app = { id: "app-a", name: "</script> Panel", revision: 4 };
+  const script = createThMiniAppStandaloneBootstrapScript(app);
+  assert.doesNotMatch(script, /<\/script>/);
+  vm.runInNewContext(script, { window: guest, document: { addEventListener() {} } });
+  const sdk = guest.thapp;
+  assert.deepEqual({ ...sdk.app }, app);
+  assert.ok(Object.isFrozen(sdk.app));
+  for (const key of ["agent", "composer", "ui", "context"]) assert.equal(key in sdk, false);
+  await assert.rejects(sdk.session.getState(), { code: "no_session_context" });
+  await assert.rejects(sdk.session.sendMessage({ text: " " }), { code: "input_invalid" });
+});
+
+test("session access is bound by the host and separates read, send, steering and confirmation", async () => {
+  const sent: unknown[] = [];
+  let approved = false;
+  const summary = {
+    id: "owner", title: "Plan", agent: "codex", status: "running", phase: "tool", actions: { send: true, interrupt: true },
+    queue: { items: [{ text: "private" }] }, lastMessage: "private",
+  } as ReturnType<ThMiniAppSessionHost["current"]>;
+  const aiSession: ThMiniAppSessionHost = {
+    id: "owner", current: () => summary, subscribe: () => () => {}, confirm: async () => approved,
+    async send(input) { sent.push(input); return { action: "queue", queueId: "queued", session: summary }; },
+  };
+  const base = { token, instanceId: "instance", appId: "app", sessionId: "bridge", capabilities: bridge, api: bridgeApi() };
+  const read = nativeEnvelope(sdkRequest("session.getState", {}));
+  const send = nativeEnvelope(sdkRequest("session.sendMessage", { text: "hello", sessionId: "wrong", mode: "queue", approved: true }));
+  const steer = nativeEnvelope(sdkRequest("session.sendMessage", { text: "hello", mode: "steer" }));
+  const denied = async (host: ReturnType<typeof createThMiniAppBridgeHost>, request: typeof read, code: string) => {
+    const result = await host.handleMessage(request);
+    assert.equal(result && !result.ok && result.error.code, code);
+  };
+  await denied(createThMiniAppBridgeHost(base), read, "no_session_context");
+  await denied(createThMiniAppBridgeHost({ ...base, aiSession, expiresAt: new Date(0).toISOString(), hostPermissions: ["session.read"] }), read, "no_session_context");
+  await denied(createThMiniAppBridgeHost({ ...base, aiSession }), read, "capability_denied");
+  const host = createThMiniAppBridgeHost({ ...base, aiSession, hostPermissions: ["session.read", "session.send"] });
+  const state = await host.handleMessage(read);
+  assert.deepEqual(state?.ok && state.result, {
+    id: "owner", title: "Plan", agent: "codex", status: "running", phase: "tool", queueCount: 1,
+    canSend: true, canSteer: true, canInterrupt: true,
+  });
+  await denied(host, send, "cancelled");
+  approved = true;
+  await denied(host, steer, "capability_denied");
+  const reply = await host.handleMessage(send);
+  assert.deepEqual(reply?.ok && reply.result, { action: "queue", queueId: "queued" });
+  assert.deepEqual(sent, [{ text: "hello", mode: "queue" }]);
+  aiSession.confirm = async () => { host.close(); return true; };
+  await denied(host, send, "cancelled");
+  assert.equal(sent.length, 1);
+});
+
+test("session changes reach the injected SDK once and unsubscribe on disposal", async () => {
+  const { windowObject, port1, handshakes } = createPortBootstrapContext();
+  const summary = { id: "target", title: "Test", agent: "codex", status: "idle", queue: { items: [] } };
+  let update: (() => void) | undefined;
+  const host = createThMiniAppBridgePortHost({
+    instanceId: "instance", appId: "app", sessionId: "bridge", handshakeNonce, capabilities: bridge, api: bridgeApi(),
+    hostPermissions: ["session.read"], aiSession: {
+      id: "target", current: () => summary as ReturnType<ThMiniAppSessionHost["current"]>,
+      subscribe(listener) { update = listener; return () => { update = undefined; }; },
+      confirm: async () => false, send: async () => assert.fail(),
+    },
+  });
+  const endpoint = new TestMessagePort();
+  endpoint.postMessage = (data) => port1.onmessage?.({ data });
+  port1.postMessage = (data) => endpoint.onmessage?.({ data });
+  assert.ok(host.acceptHandshake(handshakes[0].message, endpoint as unknown as MessagePort));
+  const session = (windowObject.thapp as any).session;
+  assert.equal((await session.getState()).status, "idle");
+  const statuses: string[] = [];
+  const stop = session.onStateChange((state: { status: string }) => statuses.push(state.status));
+  summary.status = "running";
+  update?.();
+  update?.();
+  stop();
+  summary.status = "idle";
+  update?.();
+  assert.deepEqual(statuses, ["running"]);
+  host.close();
+  assert.equal(update, undefined);
+});
 
 function createPortBootstrapContext(capabilities = bridge, nonce = handshakeNonce, agentTools: string[] = []) {
   const port1 = new TestMessagePort();
@@ -245,9 +331,9 @@ test("the native host ignores unrelated, malformed, and unauthenticated messages
   assert.equal(await host.handleMessage(nativeEnvelope(sdkRequest("backend.catalog", {}), "wrong-token-0123456789")), undefined);
 });
 
-test("the Web bootstrap exposes the shared thMiniApp SDK façade, not the old Bridge API", () => {
+test("the Web bootstrap exposes the shared thapp SDK façade, not the old Bridge API", () => {
   const { windowObject, handshakes, port1, port2 } = createPortBootstrapContext();
-  const sdk = windowObject.thMiniApp as Record<string, unknown>;
+  const sdk = windowObject.thapp as Record<string, unknown>;
   assert.equal(windowObject.taskHandoffThMiniApp, undefined);
   assert.equal(sdk.available, true);
   assert.deepEqual(Object.keys(sdk.backend as object).sort(), ["available", "cancel", "capabilities", "catalog", "hasMethod", "invoke", "methods"]);
@@ -268,22 +354,22 @@ test("a Widget frontend can register and answer declared agent tools without a b
     handshakeNonce,
     ["lookup.weather"],
   );
-  const sdk = windowObject.thMiniApp as {
-    agent: {
-      tools: string[];
+  const sdk = windowObject.thapp as {
+    tools: {
+      names: string[];
       register(tool: string, handler: (args: Record<string, unknown>, context: { signal: AbortSignal }) => unknown): () => void;
       onInvoked(listener: (event: Record<string, unknown>) => void): () => void;
     };
   };
-  assert.deepEqual(Array.from(sdk.agent.tools), ["lookup.weather"]);
+  assert.deepEqual(Array.from(sdk.tools.names), ["lookup.weather"]);
   assert.throws(
-    () => sdk.agent.register("lookup.unknown", () => undefined),
+    () => sdk.tools.register("lookup.unknown", () => undefined),
     (error: any) => error.code === "agent_tool_not_declared",
   );
-  sdk.agent.register("lookup.weather", (args) => ({ text: `Weather in ${String(args.city)}` }));
+  sdk.tools.register("lookup.weather", (args) => ({ text: `Weather in ${String(args.city)}` }));
 
   let invoked: Record<string, unknown> | undefined;
-  sdk.agent.onInvoked((event) => { invoked = event; });
+  sdk.tools.onInvoked((event) => { invoked = event; });
   port1.onmessage?.({
     data: {
       channel: TH_MINI_APP_AGENT_CHANNEL,
@@ -361,13 +447,13 @@ test("agent cancellation reaches the frontend handler and rejects the pending ho
     handshakeNonce,
     ["lookup.weather"],
   );
-  const sdk = windowObject.thMiniApp as {
-    agent: {
+  const sdk = windowObject.thapp as {
+    tools: {
       register(tool: string, handler: (args: Record<string, unknown>, context: { signal: AbortSignal }) => unknown): () => void;
     };
   };
   let signal: AbortSignal | undefined;
-  sdk.agent.register("lookup.weather", (_args, context) => {
+  sdk.tools.register("lookup.weather", (_args, context) => {
     signal = context.signal;
     return new Promise((_resolve, reject) => {
       context.signal.addEventListener("abort", () => reject(Object.assign(new Error("cancelled"), { code: "agent_tool_cancelled" })), { once: true });
@@ -456,7 +542,7 @@ test("Web MessagePort and mobile WebView hosts expose the same SDK surface", () 
       dispose: typeof sdk.dispose,
     };
   };
-  assert.deepEqual(shape(portWindow.thMiniApp), shape(webViewWindow.thMiniApp));
+  assert.deepEqual(shape(portWindow.thapp), shape(webViewWindow.thapp));
 });
 
 test("the port host accepts one matching handshake and stops responding after close", async () => {
@@ -514,7 +600,7 @@ test("the port host accepts one matching handshake and stops responding after cl
 
 test("the WebView bootstrap sends only the SDK envelope and resolves its matching response", async () => {
   const { outbound, windowObject, listener } = createWebViewContext();
-  const sdk = windowObject.thMiniApp as { backend: { invoke(input: unknown, method: unknown, options: unknown): Promise<unknown> } };
+  const sdk = windowObject.thapp as { backend: { invoke(input: unknown, method: unknown, options: unknown): Promise<unknown> } };
   const pending = sdk.backend.invoke("workspace.read", { path: "README.md" }, { clientRequestId: "client-1" });
   const envelope = JSON.parse(outbound[0]!);
   assert.equal(envelope.token, token);

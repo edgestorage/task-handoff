@@ -7,14 +7,18 @@ function read(relativePath: string) {
   return fs.readFileSync(path.join(root, relativePath), 'utf8');
 }
 
-test('the mobile App entry is wired only into the instance detail page', () => {
+test('instance detail, apps and session resources share the mobile launch routes', () => {
   const detail = read('src/instances/InstanceDetailScreen.tsx');
   const content = read('src/instances/InstanceDetailContent.tsx');
   const nativeContent = read('src/instances/InstanceDetailContent.ios.tsx');
 
-  expect(detail).toContain('supportsDirectoryThMiniApps');
+  expect(detail).toContain('mobileThMiniAppsAvailable');
   expect(detail).toContain('useInstanceThMiniApps');
-  expect(detail).toContain("'/th-mini-apps/[instanceId]/[appId]' as never");
+  expect(detail).toContain('openThMiniApp(instanceId, app.id)');
+  expect(read('src/app-sessions/AppSessionList.tsx')).toContain('<ThMiniAppEntry');
+  const resources = read('src/ai-sessions/SessionResourcePanel.tsx');
+  expect(resources).toContain('openThMiniAppCatalog(instanceId)');
+  expect(resources).toContain('openThMiniApp(instanceId, target.id, { controlPlaneId, sessionId })');
   expect(detail).not.toContain('appSessions');
   expect(content).toContain('props.onOpenThMiniApp(app)');
   expect(nativeContent).toContain('props.onOpenThMiniApp(app)');
@@ -22,7 +26,7 @@ test('the mobile App entry is wired only into the instance detail page', () => {
   const references = sourceFiles(path.join(root, 'src'))
     .filter((file) => fs.readFileSync(file, 'utf8').includes('/th-mini-apps/[instanceId]/[appId]'))
     .map((file) => path.relative(root, file));
-  expect(references).toEqual([path.join('src', 'instances', 'InstanceDetailScreen.tsx')]);
+  expect(references).toEqual([path.join('src', 'th-mini-apps', 'launch.ts')]);
 });
 
 test('the standalone th-mini-app route is registered without creating an App Session', () => {

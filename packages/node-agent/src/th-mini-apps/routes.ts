@@ -88,7 +88,7 @@ export function registerThMiniAppRoutes(
 ) {
   if (!options.enabled) {
     const featureDisabled = async () => ({
-      error: { code: "feature_disabled", message: "TH Mini Apps are disabled for this TaskHandoff deployment." },
+      error: { code: "feature_disabled", message: "TH Apps are disabled for this TaskHandoff deployment." },
     });
     app.all("/api/node-agent/instances/:id/th-mini-apps", async (_request, reply) => reply.code(403).send(await featureDisabled()));
     app.all("/api/node-agent/instances/:id/th-mini-apps/*", async (_request, reply) => reply.code(403).send(await featureDisabled()));
@@ -310,7 +310,7 @@ export function registerThMiniAppRoutes(
       const { id, appId, debugSessionRef } = DebugSessionParamsSchema.parse(request.params);
       const session = debug.session(debugSessionRef);
       if (!session || session.binding.instanceId !== id || session.binding.appId !== appId) {
-        throw Object.assign(new Error("The TH Mini App debug session was not found."), {
+        throw Object.assign(new Error("The TH App debug session was not found."), {
           code: "TH_MINI_APP_DEBUG_SESSION_NOT_FOUND",
           statusCode: 404,
         });
@@ -333,7 +333,7 @@ export function registerThMiniAppRoutes(
         const { token } = DebugSocketQuerySchema.parse(request.query || {});
         debug.attachHostSocket({ instanceId: id, appId, targetRef, token, socket });
       } catch (error) {
-        socket.close(4001, error instanceof Error ? error.message.slice(0, 120) : "TH Mini App debug host rejected.");
+        socket.close(4001, error instanceof Error ? error.message.slice(0, 120) : "TH App debug host rejected.");
       }
     });
 
@@ -343,7 +343,7 @@ export function registerThMiniAppRoutes(
         const { token } = DebugSocketQuerySchema.parse(request.query || {});
         debug.attachCdpSocket({ instanceId: id, appId, targetRef, token, socket });
       } catch (error) {
-        socket.close(4001, error instanceof Error ? error.message.slice(0, 120) : "TH Mini App CDP target rejected.");
+        socket.close(4001, error instanceof Error ? error.message.slice(0, 120) : "TH App CDP target rejected.");
       }
     });
   }

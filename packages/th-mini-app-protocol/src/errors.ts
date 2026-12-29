@@ -6,6 +6,7 @@ export const ThMiniAppErrorCodeSchema = z.enum([
   "output_invalid",
   "capability_unavailable",
   "capability_denied",
+  "no_session_context",
   "provider_unavailable",
   "provider_failed",
   "backend_failed",

@@ -13,6 +13,7 @@ import { useI18n } from '../i18n';
 import type { MobileAppSessionProfileState } from './store';
 import { canCloseAppSession, canOpenAppSession } from './status';
 import { formatSessionUpdatedTime } from '../session-time';
+import { ThMiniAppEntry } from '../th-mini-apps/ThMiniAppEntry';
 
 type Entry = { instanceId: string; instanceName: string; session: AppSessionRecord };
 type Props = {
@@ -67,7 +68,11 @@ export function AppSessionList({ connection, state, directory, onCloseSession, o
     data={entries}
     itemContainerStyle={styles.cardContainer}
     keyExtractor={(entry) => `${entry.instanceId}:${entry.session.id}`}
-    ListHeaderComponent={<>{header}{statusMessage ? <Text accessibilityLiveRegion="polite" style={[styles.notice, { backgroundColor: colors.notice, color: colors.noticeText }]}>{statusMessage}</Text> : null}</>}
+    ListHeaderComponent={<>
+      {header}
+      <ThMiniAppEntry instances={directory.instances} instanceId={scope.kind === 'instance' ? scope.instanceId : undefined} />
+      {statusMessage ? <Text accessibilityLiveRegion="polite" style={[styles.notice, { backgroundColor: colors.notice, color: colors.noticeText }]}>{statusMessage}</Text> : null}
+    </>}
     ListEmptyComponent={<EmptyState
       icon={state.sync.phase === 'error' ? 'alert-circle-outline' : 'layers-outline'}
       iconColor={state.sync.phase === 'error' ? colors.error : undefined}

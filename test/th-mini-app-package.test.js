@@ -80,7 +80,7 @@ function thMiniAppManifest(options = {}) {
 }
 
 function projectSource(root, options = {}) {
-  write(root, "th-mini-app.json", JSON.stringify(thMiniAppManifest(options)));
+  write(root, "thapp.json", JSON.stringify(thMiniAppManifest(options)));
   write(root, "frontend/index.html", "<!doctype html><div id=\"app\"></div><script src=\"assets/app.js\"></script>");
   write(root, "frontend/assets/app.js", "document.querySelector('#app').textContent = 'workspace';");
   write(root, "frontend/assets/style.css", "#app { color: #111; }");
@@ -108,6 +108,24 @@ function setManifestStoredAt(root, digest, storedAt) {
   fs.writeFileSync(index, JSON.stringify(value));
 }
 
+test("manifest icon must reference an existing frontend image relative to the project", (context) => {
+  const root = workspace("task-handoff-th-mini-app-icon-");
+  context.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const store = new ThMiniAppPackageStore(path.join(root, "store"));
+  const projectDir = projectSource(path.join(root, "project"));
+  const prepare = (icon) => {
+    write(projectDir, "thapp.json", JSON.stringify({ ...thMiniAppManifest(), icon }));
+    return store.prepareRevision({ revision: 1, projectDir });
+  };
+  for (const icon of [null, "https://example.test/icon.png", "/icon.png", "backend/icon.png", "frontend/../icon.png", "frontend/%2e%2e/icon.png", "frontend/index.html"]) {
+    assert.throws(() => prepare(icon), packageError("invalid_manifest"));
+  }
+  const icon = "frontend/assets/icon.svg";
+  assert.throws(() => prepare(icon), packageError("missing_entry"));
+  write(projectDir, icon, "<svg/>");
+  assert.equal(prepare(icon).manifest.icon, icon);
+});
+
 test("one project manifest is stored with independent frontend and backend file trees", () => {
   const root = workspace("task-handoff-th-mini-app-store-");
   const store = new ThMiniAppPackageStore(root);
@@ -122,8 +140,8 @@ test("one project manifest is stored with independent frontend and backend file 
   assert.notEqual(prepared.frontend.ref.digest, prepared.backend.ref.digest);
   assert.ok(prepared.frontend.files.some((file) => file.path === "index.html"));
   assert.ok(prepared.backend.files.some((file) => file.path === "index.js"));
-  assert.equal(prepared.frontend.files.some((file) => file.path === "th-mini-app.json"), false);
-  assert.equal(prepared.backend.files.some((file) => file.path === "th-mini-app.json"), false);
+  assert.equal(prepared.frontend.files.some((file) => file.path === "thapp.json"), false);
+  assert.equal(prepared.backend.files.some((file) => file.path === "thapp.json"), false);
   assert.deepEqual(prepared.appRevision, ThMiniAppAppRevisionSchema.parse({
     revision: 7,
     manifestDigest: prepared.manifestDigest,
@@ -143,7 +161,7 @@ test("project file trees are deterministic while the manifest owns the revision 
   write(right, "frontend/assets/app.js", "document.querySelector('#app').textContent = 'workspace';");
   write(right, "frontend/index.html", "<!doctype html><div id=\"app\"></div><script src=\"assets/app.js\"></script>");
   write(right, "backend/index.js", "export const methods = { async 'workspace.read'(input, context) { return { path: input.path, content: await context.fs.readFile(input.path) }; } };");
-  write(right, "th-mini-app.json", JSON.stringify(thMiniAppManifest()));
+  write(right, "thapp.json", JSON.stringify(thMiniAppManifest()));
 
   const store = new ThMiniAppPackageStore(workspace("task-handoff-th-mini-app-digest-"));
   const preparedLeft = store.importProject(left);
@@ -187,7 +205,7 @@ test("project validation rejects missing manifests, split folders, unsafe links 
   assert.throws(() => store.prepareRevision({ revision: 1, projectDir: workspace("task-handoff-th-mini-app-empty-") }), packageError("invalid_manifest"));
 
   const split = workspace("task-handoff-th-mini-app-split-");
-  write(split, "frontend/th-mini-app.json", JSON.stringify({ schemaVersion: 1, kind: "frontend", entry: "index.html" }));
+  write(split, "frontend/thapp.json", JSON.stringify({ schemaVersion: 1, kind: "frontend", entry: "index.html" }));
   write(split, "frontend/index.html", "<html></html>");
   assert.throws(() => store.importProject(split), packageError("invalid_manifest"));
 

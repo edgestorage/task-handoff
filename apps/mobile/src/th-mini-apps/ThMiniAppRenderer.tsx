@@ -1,16 +1,20 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import * as Crypto from 'expo-crypto';
-import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Alert, AppState, Pressable, StyleSheet, Text, View } from 'react-native';
+import { useIsFocused } from 'expo-router/react-navigation';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { WebView } from 'react-native-webview';
 import {
   createThMiniAppBridgeHost,
+  createThMiniAppStandaloneBootstrapScript,
   createThMiniAppWebViewBootstrapScript,
   createThMiniAppWebViewResponseScript,
+  type ThMiniAppSessionHost,
 } from '@task-handoff/control-plane-client';
 import type { ThMiniAppBackendStatus, ThMiniAppRecord } from '@task-handoff/protocol/th-mini-apps';
 
 import { Icon } from '../components/Icon';
+import { mobileAiSessionStore } from '../ai-sessions/store';
 import { useMobileTheme } from '../components/theme';
 import { useMobileControlPlaneRuntime } from '../control-plane/use-mobile-control-plane-runtime';
 import { useI18n } from '../i18n';
@@ -23,8 +27,13 @@ import {
 
 const LEASE_RENEW_INTERVAL_MS = 60_000;
 
-export function ThMiniAppRenderer({ app, instanceId }: { app: ThMiniAppRecord; instanceId: string }) {
+export function ThMiniAppRenderer({ app, instanceId, origin }: { app: ThMiniAppRecord; instanceId: string; origin?: { controlPlaneId: string; sessionId: string } }) {
   const runtime = useMobileControlPlaneRuntime();
+  const focused = useIsFocused();
+  const isFocused = useRef(focused);
+  isFocused.current = focused;
+  const controlPlaneId = runtime.controlPlaneId;
+  const sessionId = origin?.controlPlaneId === controlPlaneId ? origin?.sessionId : undefined;
   const { colors } = useMobileTheme();
   const { t } = useI18n();
   const frontendDigest = app.frontend.digest;
@@ -53,6 +62,7 @@ export function ThMiniAppRenderer({ app, instanceId }: { app: ThMiniAppRecord; i
   const closeBridgeSession = useCallback(async (current = bridgeSessionId.current) => {
     if (bridgeSessionId.current === current) {
       bridgeSessionId.current = '';
+      bridgeHost.current?.close();
       bridgeHost.current = undefined;
     }
     if (!current || !runtime.api) return;
@@ -95,6 +105,7 @@ export function ThMiniAppRenderer({ app, instanceId }: { app: ThMiniAppRecord; i
 
       const token = `${Crypto.randomUUID()}${Crypto.randomUUID()}`;
       let bridgeCapabilities = { invoke: false, cancel: false, catalog: false };
+      let frontendTools: string[] = [];
       let backendCatalog: ThMiniAppBackendStatus = { available: false, methods: [], capabilities: [] };
       try {
         const session = await runtime.api.thMiniApps.createBridgeSession(instanceId, app.id, {
@@ -108,8 +119,39 @@ export function ThMiniAppRenderer({ app, instanceId }: { app: ThMiniAppRecord; i
         }
         bridgeSessionId.current = session.id;
         bridgeCapabilities = session.bridge;
+        frontendTools = session.frontendTools ?? [];
         backendCatalog = session.backend;
+        const api = runtime.api;
+        const active = () => current === generation.current && !signal.aborted && isFocused.current && AppState.currentState === 'active';
+        const aiSession: ThMiniAppSessionHost | undefined = controlPlaneId && sessionId ? {
+          id: sessionId,
+          current: () => mobileAiSessionStore.sessionSummary(controlPlaneId, instanceId, sessionId),
+          subscribe: listener => mobileAiSessionStore.subscribeSession(controlPlaneId, instanceId, sessionId, listener),
+          confirm: ({ text, mode }, abort) => new Promise(resolve => {
+            if (!active() || abort.aborted) return resolve(false);
+            const target = mobileAiSessionStore.sessionSummary(controlPlaneId, instanceId, sessionId);
+            const cancel = () => finish(false);
+            const finish = (allow: boolean) => {
+              abort.removeEventListener('abort', cancel);
+              subscription.remove();
+              resolve(allow && active());
+            };
+            const subscription = AppState.addEventListener('change', state => { if (state === 'background') cancel(); });
+            abort.addEventListener('abort', cancel, { once: true });
+            Alert.alert(t('thMiniApps.sendTitle', { name: lease.app.name }), `${target?.title || ''} · ${sessionId} · ${t(`thMiniApps.send.${mode}`)}\n\n${text}`, [
+              { text: t('common.cancel'), style: 'cancel', onPress: cancel },
+              { text: t('thMiniApps.sendOnce'), onPress: () => finish(true) },
+            ], { cancelable: true, onDismiss: cancel });
+          }),
+          send: ({ text, mode }) => api.aiSessions.sendMessage(instanceId, sessionId, { message: text, mode, clientRequestId: Crypto.randomUUID() }),
+        } : undefined;
         bridgeHost.current = createThMiniAppBridgeHost({
+          aiSession,
+          hostPermissions: session.hostPermissions,
+          expiresAt: session.expiresAt,
+          onSessionStateScript: script => {
+            if (current === generation.current && !signal.aborted) webView.current?.injectJavaScript(script);
+          },
           instanceId,
           appId: app.id,
           sessionId: session.id,
@@ -133,7 +175,11 @@ export function ThMiniAppRenderer({ app, instanceId }: { app: ThMiniAppRecord; i
       if (current !== generation.current || signal.aborted) return;
       setReadAccessUri(frontend.directory.uri);
       setBaseUrl(frontend.baseUrl);
-      setDocument(createThMiniAppHostDocument(html, createThMiniAppWebViewBootstrapScript(backendCatalog, bridgeCapabilities, token)));
+      const identity = { id: lease.app.id, name: lease.app.name, revision: lease.app.revision };
+      const script = bridgeHost.current
+        ? createThMiniAppWebViewBootstrapScript(backendCatalog, bridgeCapabilities, token, frontendTools, identity)
+        : createThMiniAppStandaloneBootstrapScript(identity);
+      setDocument(createThMiniAppHostDocument(html, script));
     } catch (cause) {
       if (current !== generation.current || signal.aborted) return;
       setError(cause instanceof Error ? cause.message : String(cause));
@@ -141,7 +187,7 @@ export function ThMiniAppRenderer({ app, instanceId }: { app: ThMiniAppRecord; i
       await closeBridgeSession();
       await releaseLease();
     }
-  }, [app.id, app.revision, closeBridgeSession, frontendDigest, frontendFileCount, frontendKind, frontendSizeBytes, instanceId, releaseLease, runtime.api, t]);
+  }, [app.id, app.revision, closeBridgeSession, controlPlaneId, frontendDigest, frontendFileCount, frontendKind, frontendSizeBytes, instanceId, releaseLease, runtime.api, sessionId, t]);
 
   useEffect(() => {
     let cancelled = false;
@@ -163,8 +209,9 @@ export function ThMiniAppRenderer({ app, instanceId }: { app: ThMiniAppRecord; i
     if (!bridgeHost.current) return;
     let message: unknown;
     try { message = JSON.parse(data); } catch { return; }
-    const response = await bridgeHost.current.handleMessage(message);
-    if (response) webView.current?.injectJavaScript(createThMiniAppWebViewResponseScript(response));
+    const host = bridgeHost.current;
+    const response = await host.handleMessage(message);
+    if (response && bridgeHost.current === host) webView.current?.injectJavaScript(createThMiniAppWebViewResponseScript(response));
   }, []);
 
   return <SafeAreaView edges={['left', 'right']} style={[styles.safeArea, { backgroundColor: colors.background }]}>

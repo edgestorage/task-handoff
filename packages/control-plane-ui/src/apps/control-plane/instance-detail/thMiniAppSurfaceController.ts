@@ -73,6 +73,7 @@ export type ThMiniAppSurfaceControllerOptions = {
   resolveEntryDocumentUrl: (url: string) => string;
   renderMode?: () => ThMiniAppRenderMode;
   requiresAgentChannel?: () => boolean;
+  sessionHost?: () => ThMiniAppBridgeHostOptions["aiSession"];
   debugRequest?: () => ThMiniAppDebugRequestRef | undefined;
   debugHost?: ThMiniAppDebugHostAdapter;
   onChange?: (snapshot: ThMiniAppSurfaceSnapshot) => void;
@@ -96,7 +97,7 @@ function errorMessage(cause: unknown) {
 }
 
 /**
- * Owns the non-visual TH Mini App lifecycle shared by every render host. Hosts only
+ * Owns the non-visual TH App lifecycle shared by every render host. Hosts only
  * render the authorized document and forward frame-originated messages.
  */
 export function createThMiniAppSurfaceController(options: ThMiniAppSurfaceControllerOptions) {
@@ -218,7 +219,7 @@ export function createThMiniAppSurfaceController(options: ThMiniAppSurfaceContro
     const binding = options.binding();
     const request = debugMode() ? options.debugRequest?.() : undefined;
     if (debugMode() && (!request || !options.debugHost)) {
-      publish({ phase: "error", error: "TH Mini App debugging is unavailable for this desktop host." });
+      publish({ phase: "error", error: "TH App debugging is unavailable for this desktop host." });
       return;
     }
     try {
@@ -240,7 +241,8 @@ export function createThMiniAppSurfaceController(options: ThMiniAppSurfaceContro
         void options.api.renewOpening(currentBinding.instanceId, currentBinding.appId, currentLease).catch(() => undefined);
       }, renewIntervalMs);
 
-      const needsBridgeSession = lease.app.hasBackend || debugMode() || options.requiresAgentChannel?.() === true;
+      const aiSession = debugMode() ? undefined : options.sessionHost?.();
+      const needsBridgeSession = lease.app.hasBackend || debugMode() || !!aiSession || options.requiresAgentChannel?.() === true;
       handshakeNonce = needsBridgeSession ? `${options.createId()}${options.createId()}` : "";
       const bridgeSession = needsBridgeSession
         ? await options.api.createBridgeSession(binding.instanceId, binding.appId, {
@@ -262,6 +264,9 @@ export function createThMiniAppSurfaceController(options: ThMiniAppSurfaceContro
           sessionId: bridgeSession.id,
           handshakeNonce,
           capabilities: bridgeSession.bridge,
+          hostPermissions: bridgeSession.hostPermissions,
+          expiresAt: bridgeSession.expiresAt,
+          aiSession,
           api: options.api,
         });
         publish({ bridgeSessionId });
@@ -285,7 +290,7 @@ export function createThMiniAppSurfaceController(options: ThMiniAppSurfaceContro
         publish({ entryDocumentUrl });
         return;
       }
-      if (!request || !bridgeSession) throw new Error("TH Mini App debugging requires a Bridge session.");
+      if (!request || !bridgeSession) throw new Error("TH App debugging requires a Bridge session.");
       await activateDebugSession({ binding, leaseId: lease.leaseId, bridgeSessionId: bridgeSession.id, request });
       const prepared = await options.debugHost!.prepareSurface({
         instanceId: binding.instanceId,
@@ -293,7 +298,7 @@ export function createThMiniAppSurfaceController(options: ThMiniAppSurfaceContro
         entryDocumentUrl,
       });
       if (!prepared.ok || !prepared.surfaceRef || !prepared.partition) {
-        throw new Error(prepared.message || prepared.code || "The TH Mini App debug surface could not be created.");
+        throw new Error(prepared.message || prepared.code || "The TH App debug surface could not be created.");
       }
       if (disposed || generation !== loadGeneration) {
         await options.debugHost!.releaseSurface(prepared.surfaceRef).catch(() => undefined);
@@ -331,7 +336,7 @@ export function createThMiniAppSurfaceController(options: ThMiniAppSurfaceContro
     if (!result.ok) {
       publish({
         phase: "error",
-        error: result.message || result.code || "The TH Mini App debug target could not be registered.",
+        error: result.message || result.code || "The TH App debug target could not be registered.",
         debugSurface: snapshot.debugSurface ? { ...snapshot.debugSurface, status: "error" } : undefined,
       });
       await releaseDebugSession();
@@ -351,7 +356,7 @@ export function createThMiniAppSurfaceController(options: ThMiniAppSurfaceContro
     if (!debugMode()) return;
     publish({
       phase: "error",
-      error: message || code || "The TH Mini App debug session ended.",
+      error: message || code || "The TH App debug session ended.",
       debugSurface: snapshot.debugSurface ? { ...snapshot.debugSurface, status: "revoked" } : undefined,
     });
   }
@@ -397,7 +402,7 @@ export function createThMiniAppSurfaceController(options: ThMiniAppSurfaceContro
     },
     invokeAgentTool(input: { requestId?: string; tool: string; arguments: Record<string, unknown>; timeoutMs?: number }) {
       if (!bridgeHost) {
-        return Promise.reject(Object.assign(new Error("The TH Mini App agent surface is not mounted."), { code: "AGENT_SURFACE_UNAVAILABLE" }));
+        return Promise.reject(Object.assign(new Error("The TH App agent surface is not mounted."), { code: "AGENT_SURFACE_UNAVAILABLE" }));
       }
       return bridgeHost.invokeAgentTool(input);
     },

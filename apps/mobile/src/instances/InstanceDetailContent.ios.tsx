@@ -1,5 +1,6 @@
 import { Fragment } from 'react';
-import { Button, Divider, HStack, Host, Image, Label, LabeledContent, List, ProgressView, Section, Spacer, Text, VStack } from '@expo/ui/swift-ui';
+import { Button, Divider, HStack, Host, Image, Label, LabeledContent, List, ProgressView, RNHostView, Section, Spacer, Text, VStack } from '@expo/ui/swift-ui';
+import { ThMiniAppIcon } from '../th-mini-apps/ThMiniAppIcon';
 import { accessibilityLabel, background, buttonStyle, controlSize, disabled as disabledModifier, font, foregroundStyle, frame, lineLimit, listStyle, padding, scrollContentBackground, shapes, tint } from '@expo/ui/swift-ui/modifiers';
 import { View } from 'react-native';
 
@@ -74,12 +75,12 @@ export function InstanceDetailContent(props: InstanceDetailContentProps) {
         </Section> : null}
 
         {props.thMiniAppsAvailable ? <Section title={t('thMiniApps.title').toLocaleUpperCase()}>
-          <Button onPress={props.onOpenThMiniAppStore}>
+          <Button onPress={props.onOpenThMiniAppCatalog}>
             <HStack spacing={10}>
-              <Image color={colors.primary} size={19} systemName="storefront" />
+              <Image color={colors.primary} size={19} systemName="square.grid.3x3" />
               <VStack alignment="leading" spacing={2} modifiers={[frame({ maxWidth: Infinity, alignment: 'leading' })]}>
-                <Text modifiers={[font({ weight: 'medium' })]}>{t('thMiniApps.store.open')}</Text>
-                <Text modifiers={[font({ size: 12 }), foregroundStyle('secondary'), lineLimit(2)]}>{t('thMiniApps.store.description')}</Text>
+                <Text modifiers={[font({ weight: 'medium' })]}>{t('thMiniApps.all')}</Text>
+                <Text modifiers={[font({ size: 12 }), foregroundStyle('secondary'), lineLimit(2)]}>{t('thMiniApps.sections')}</Text>
               </VStack>
               <Image color={colors.textMuted} size={12} systemName="chevron.right" />
             </HStack>
@@ -96,7 +97,7 @@ export function InstanceDetailContent(props: InstanceDetailContentProps) {
           </Button> : null}
           {props.thMiniApps.map((app) => <Button key={app.id} onPress={() => props.onOpenThMiniApp(app)}>
             <HStack spacing={10}>
-              <Image color={colors.primary} size={19} systemName="square.grid.2x2" />
+              {app.icon ? <RNHostView matchContents><ThMiniAppIcon app={app} size={24} /></RNHostView> : <Image color={colors.primary} size={19} systemName="square.grid.2x2" />}
               <VStack alignment="leading" spacing={2} modifiers={[frame({ maxWidth: Infinity, alignment: 'leading' })]}>
                 <Text modifiers={[font({ weight: 'medium' }), lineLimit(1)]}>{app.name}</Text>
                 <Text modifiers={[font({ size: 12 }), foregroundStyle('secondary'), lineLimit(1)]}>{app.storeOrigin ? `${t('thMiniApps.store.title')} · ${app.storeOrigin.version}` : app.retention === 'saved' ? t('thMiniApps.saved') : t('thMiniApps.temporary')} · {app.description || t('thMiniApps.revision', { revision: app.revision })}</Text>

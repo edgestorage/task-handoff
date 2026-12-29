@@ -84,7 +84,7 @@ export class ThMiniAppCatalogService {
     if (!resolved) {
       throw new ThMiniAppCatalogError(
         "TH_MINI_APP_STORE_ENTRY_NOT_FOUND",
-        "No enabled catalog source provides this TH Mini App.",
+        "No enabled catalog source provides this TH App.",
         404,
       );
     }

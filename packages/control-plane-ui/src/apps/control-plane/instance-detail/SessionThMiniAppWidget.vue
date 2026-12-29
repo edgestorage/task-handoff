@@ -7,20 +7,38 @@
   >
     <header class="session-th-mini-app-widget-header">
       <div class="session-th-mini-app-widget-heading">
+        <ThMiniAppIcon :app="app" :size="18" class="text-muted-foreground" />
         <strong>{{ app?.name || t("sessions.tabs.thMiniApps") }}</strong>
         <small>{{ t("sessions.widget.subtitle") }}</small>
       </div>
       <div class="session-th-mini-app-widget-actions">
         <ThMiniAppSaveButton :app="catalog?.app(instanceId, appId)" />
-        <Button v-if="supportsTab" variant="ghost" size="icon-sm" :aria-label="t('sessions.widget.openTab')" :title="t('sessions.widget.openTab')" @click="emit('openTab', appId)">
-          <ExternalLink :size="14" />
-        </Button>
-        <Button variant="ghost" size="icon-sm" :aria-label="t('sessions.widget.retry')" :title="t('sessions.widget.retry')" @click="retry">
-          <RefreshCw :size="14" />
-        </Button>
-        <Button variant="ghost" size="icon-sm" :aria-label="t('sessions.widget.dismiss')" :title="t('sessions.widget.dismiss')" @click="dismiss">
-          <X :size="14" />
-        </Button>
+        <TooltipProvider :delay-duration="120">
+          <Tooltip v-if="supportsTab">
+            <TooltipTrigger as-child>
+              <Button variant="ghost" size="icon-sm" :aria-label="t('sessions.widget.openTab')" @click="emit('openTab', appId)">
+                <ExternalLink :size="14" />
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent side="top">{{ t('sessions.widget.openTab') }}</TooltipContent>
+          </Tooltip>
+          <Tooltip>
+            <TooltipTrigger as-child>
+              <Button variant="ghost" size="icon-sm" :aria-label="t('sessions.widget.retry')" @click="retry">
+                <RefreshCw :size="14" />
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent side="top">{{ t('sessions.widget.retry') }}</TooltipContent>
+          </Tooltip>
+          <Tooltip>
+            <TooltipTrigger as-child>
+              <Button variant="ghost" size="icon-sm" :aria-label="t('sessions.widget.dismiss')" @click="dismiss">
+                <X :size="14" />
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent side="top">{{ t('sessions.widget.dismiss') }}</TooltipContent>
+          </Tooltip>
+        </TooltipProvider>
       </div>
     </header>
     <p v-if="storeError" class="session-th-mini-app-widget-error">{{ storeError }}</p>
@@ -31,6 +49,7 @@
         ref="surfaceRef"
         :app-id="app.id"
         :app-revision="appRevision"
+        :ai-session="!switching && aiSession?.id === sessionId ? aiSession : undefined"
         :frontend-digest="app.frontend.digest"
         :instance-id="instanceId"
         :requires-agent-channel="requiresAgentChannel"
@@ -39,45 +58,53 @@
       />
       <div v-else class="session-th-mini-app-widget-state">{{ t("sessions.widget.loading") }}</div>
     </div>
-    <div
-      v-if="app && preferences.minHeight < preferences.maxHeight"
-      class="session-th-mini-app-widget-resize"
-      role="separator"
-      aria-orientation="horizontal"
-      :aria-label="t('sessions.widget.resize')"
-      :title="t('sessions.widget.resize')"
-      :aria-valuemin="preferences.minHeight"
-      :aria-valuemax="preferences.maxHeight"
-      :aria-valuenow="height"
-      :tabindex="switching ? -1 : 0"
-      @pointerdown="startResize"
-      @pointermove="moveResize"
-      @pointerup="finishResize"
-      @pointercancel="finishResize"
-      @lostpointercapture="finishResize"
-      @dblclick.prevent.stop="resizeTo(preferences.defaultHeight)"
-      @keydown.up.prevent.stop="resizeTo(height - 10)"
-      @keydown.down.prevent.stop="resizeTo(height + 10)"
-      @keydown.home.prevent.stop="resizeTo(preferences.minHeight)"
-      @keydown.end.prevent.stop="resizeTo(preferences.maxHeight)"
-      @keydown.enter.prevent.stop="resizeTo(preferences.defaultHeight)"
-    />
+    <TooltipProvider v-if="app && preferences.minHeight < preferences.maxHeight" :delay-duration="120">
+      <Tooltip :disabled="!!drag || switching">
+        <TooltipTrigger as-child>
+          <div
+            class="session-th-mini-app-widget-resize"
+            role="separator"
+            aria-orientation="horizontal"
+            :aria-label="t('sessions.widget.resize')"
+            :aria-valuemin="preferences.minHeight"
+            :aria-valuemax="preferences.maxHeight"
+            :aria-valuenow="height"
+            :tabindex="switching ? -1 : 0"
+            @pointerdown="startResize"
+            @pointermove="moveResize"
+            @pointerup="finishResize"
+            @pointercancel="finishResize"
+            @lostpointercapture="finishResize"
+            @dblclick.prevent.stop="resizeTo(preferences.defaultHeight)"
+            @keydown.up.prevent.stop="resizeTo(height - 10)"
+            @keydown.down.prevent.stop="resizeTo(height + 10)"
+            @keydown.home.prevent.stop="resizeTo(preferences.minHeight)"
+            @keydown.end.prevent.stop="resizeTo(preferences.maxHeight)"
+            @keydown.enter.prevent.stop="resizeTo(preferences.defaultHeight)"
+          />
+        </TooltipTrigger>
+        <TooltipContent side="top">{{ t('sessions.widget.resize') }}</TooltipContent>
+      </Tooltip>
+    </TooltipProvider>
   </section>
 </template>
 
 <script setup lang="ts">
-import { computed, inject, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, inject, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { ExternalLink, RefreshCw, X } from "@lucide/vue";
 import { ThMiniAppWidgetPreferencesSchema, type ThMiniAppAgentInvocationRequestEvent } from "@task-handoff/protocol/th-mini-app-widget";
 import { Button } from "../../../components/ui/button";
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "../../../components/ui/tooltip";
 import { sharedControlPlaneClient } from "../../../api/sharedClient.ts";
 import ThMiniAppSurface from "./ThMiniAppSurface.vue";
+import ThMiniAppIcon from "../shared/ThMiniAppIcon.vue";
 import ThMiniAppSaveButton from "../shared/ThMiniAppSaveButton.vue";
 import { thMiniAppCatalogKey } from "../useThMiniAppCatalog.ts";
 import { useThMiniAppWidgetStore } from "./useThMiniAppWidgetStore.ts";
 
 const props = defineProps<{
+  aiSession?: import("@task-handoff/control-plane-client").ControlPlaneAiSessionSummary;
   appId: string;
   appRevision: number;
   instanceId: string;
@@ -108,7 +135,7 @@ const requiresAgentChannel = computed(() => {
 const storeError = computed(() => cardError.value || store.catalogs[appKey.value]?.error || "");
 const resizedHeight = ref<number>();
 const height = computed(() => clampHeight(resizedHeight.value ?? preferences.value.defaultHeight));
-let drag: { pointerId: number; startY: number; startHeight: number; handle: HTMLElement } | undefined;
+const drag = shallowRef<{ pointerId: number; startY: number; startHeight: number; handle: HTMLElement }>();
 
 function clampHeight(value: number) {
   const { minHeight, maxHeight } = preferences.value;
@@ -123,21 +150,22 @@ function resizeTo(value: number) {
 }
 
 function startResize(event: PointerEvent) {
-  if (event.button !== 0 || drag || props.switching) return;
+  if (event.button !== 0 || drag.value || props.switching) return;
   const handle = event.currentTarget as HTMLElement;
   event.preventDefault();
   handle.setPointerCapture(event.pointerId);
-  drag = { pointerId: event.pointerId, startY: event.clientY, startHeight: height.value, handle };
+  drag.value = { pointerId: event.pointerId, startY: event.clientY, startHeight: height.value, handle };
 }
 
 function moveResize(event: PointerEvent) {
-  if (drag && event.pointerId === drag.pointerId) resizeTo(drag.startHeight + event.clientY - drag.startY);
+  const active = drag.value;
+  if (active && event.pointerId === active.pointerId) resizeTo(active.startHeight + event.clientY - active.startY);
 }
 
 function finishResize(event?: PointerEvent) {
-  if (!drag || (event && event.pointerId !== drag.pointerId)) return;
-  const { handle, pointerId } = drag;
-  drag = undefined;
+  if (!drag.value || (event && event.pointerId !== drag.value.pointerId)) return;
+  const { handle, pointerId } = drag.value;
+  drag.value = undefined;
   if (handle.hasPointerCapture(pointerId)) handle.releasePointerCapture(pointerId);
 }
 
@@ -270,7 +298,7 @@ defineExpose({ processPending });
 }
 .session-th-mini-app-widget-heading {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   flex: 1 1 auto;
   flex-wrap: nowrap;
   gap: 2px 6px;

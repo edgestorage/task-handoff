@@ -8,6 +8,7 @@ import { useI18n } from '../i18n';
 import type { InstanceDetailContentProps } from './instance-detail-content-types';
 import { instanceControlActions, instanceLifecycleActionLabel } from './instance-lifecycle';
 import { InstanceOverview } from './InstanceNativeSections';
+import { ThMiniAppIcon } from '../th-mini-apps/ThMiniAppIcon';
 
 export function InstanceDetailContent(props: InstanceDetailContentProps) {
   const { colors } = useMobileTheme();
@@ -67,15 +68,15 @@ export function InstanceDetailContent(props: InstanceDetailContentProps) {
       </View>
       <View style={[styles.thMiniAppsGroup, { backgroundColor: colors.surface, borderColor: colors.border }]}>
         <Pressable
-          accessibilityLabel={t('thMiniApps.store.open')}
+          accessibilityLabel={t('thMiniApps.all')}
           accessibilityRole="button"
-          onPress={props.onOpenThMiniAppStore}
+          onPress={props.onOpenThMiniAppCatalog}
           style={({ pressed }) => [styles.thMiniAppRow, pressed && styles.pressed]}
         >
-          <View style={[styles.thMiniAppIcon, { backgroundColor: colors.primarySoft }]}><Icon color={colors.primary} name="storefront-outline" size={20} /></View>
+          <View style={[styles.thMiniAppIcon, { backgroundColor: colors.primarySoft }]}><Icon color={colors.primary} name="grid-outline" size={20} /></View>
           <View style={styles.thMiniAppCopy}>
-            <Text numberOfLines={1} style={[styles.thMiniAppTitle, { color: colors.text }]}>{t('thMiniApps.store.open')}</Text>
-            <Text numberOfLines={2} style={[styles.thMiniAppMetadata, { color: colors.textMuted }]}>{t('thMiniApps.store.description')}</Text>
+            <Text numberOfLines={1} style={[styles.thMiniAppTitle, { color: colors.text }]}>{t('thMiniApps.all')}</Text>
+            <Text numberOfLines={2} style={[styles.thMiniAppMetadata, { color: colors.textMuted }]}>{t('thMiniApps.sections')}</Text>
           </View>
           <Icon color={colors.textMuted} name="chevron-forward" size={14} />
         </Pressable>
@@ -87,7 +88,7 @@ export function InstanceDetailContent(props: InstanceDetailContentProps) {
             onPress={() => props.onOpenThMiniApp(app)}
             style={({ pressed }) => [styles.thMiniAppRow, pressed && styles.pressed]}
           >
-            <View style={[styles.thMiniAppIcon, { backgroundColor: colors.primarySoft }]}><Icon color={colors.primary} name="apps-outline" size={20} /></View>
+            <View style={[styles.thMiniAppIcon, { backgroundColor: colors.primarySoft }]}><ThMiniAppIcon app={app} /></View>
             <View style={styles.thMiniAppCopy}>
               <Text numberOfLines={1} style={[styles.thMiniAppTitle, { color: colors.text }]}>{app.name}</Text>
               <Text numberOfLines={1} style={[styles.thMiniAppMetadata, { color: colors.textMuted }]}>{app.storeOrigin ? `${t('thMiniApps.store.title')} · ${app.storeOrigin.version}` : app.retention === 'saved' ? t('thMiniApps.saved') : t('thMiniApps.temporary')} · {app.description || t('thMiniApps.revision', { revision: app.revision })}</Text>

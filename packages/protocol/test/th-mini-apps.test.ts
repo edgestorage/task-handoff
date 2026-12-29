@@ -15,7 +15,7 @@ import {
 import * as publicThMiniApps from "../src/th-mini-app-public.ts";
 import * as internalThMiniApps from "../src/th-mini-app-internal.ts";
 
-test("th-mini-app capability absence or malformed data disables only TH Mini Apps", () => {
+test("th-mini-app capability absence or malformed data disables only TH Apps", () => {
   for (const capabilities of [
     { features: { tty: true } },
     { features: { tty: true, thMiniApps: "unsupported" } },

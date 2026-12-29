@@ -101,7 +101,7 @@ class DesktopThMiniAppDebugRegistry {
   prepareSurface({ host, instanceId, appId, entryDocumentUrl }) {
     if (!host || host.isDestroyed?.()) return failure("TH_MINI_APP_DEBUG_HOST_UNAVAILABLE");
     const origin = originOf(entryDocumentUrl);
-    if (!origin) return failure("TH_MINI_APP_DEBUG_ENTRY_INVALID", "The TH Mini App debug entry document must use HTTP(S).");
+    if (!origin) return failure("TH_MINI_APP_DEBUG_ENTRY_INVALID", "The TH App debug entry document must use HTTP(S).");
     const partition = `${PARTITION_PREFIX}${crypto.randomBytes(18).toString("base64url")}`;
     const sessionApi = this.sessionApi || require("electron").session;
     const guestSession = sessionApi.fromPartition(partition);
@@ -159,22 +159,22 @@ class DesktopThMiniAppDebugRegistry {
         surface.navigationStarted = true;
         return;
       }
-      this.revoke(surface, "TH_MINI_APP_DEBUG_NAVIGATION", "The TH Mini App debug surface left its authorized entry document.");
+      this.revoke(surface, "TH_MINI_APP_DEBUG_NAVIGATION", "The TH App debug surface left its authorized entry document.");
     });
     listen("will-navigate", (event, url) => {
       if (url === surface.entryDocumentUrl) return;
       event.preventDefault();
-      this.revoke(surface, "TH_MINI_APP_DEBUG_NAVIGATION", "The TH Mini App debug surface left its authorized entry document.");
+      this.revoke(surface, "TH_MINI_APP_DEBUG_NAVIGATION", "The TH App debug surface left its authorized entry document.");
     });
     listen("did-fail-load", (_event, errorCode, errorDescription, _validatedUrl, isMainFrame) => {
       if (!isMainFrame) return;
-      this.revoke(surface, "TH_MINI_APP_DEBUG_LOAD_FAILED", `The TH Mini App debug surface failed to load (${errorCode}: ${String(errorDescription || "").slice(0, 160)}).`);
+      this.revoke(surface, "TH_MINI_APP_DEBUG_LOAD_FAILED", `The TH App debug surface failed to load (${errorCode}: ${String(errorDescription || "").slice(0, 160)}).`);
     });
     listen("render-process-gone", (_event, details) => {
-      this.revoke(surface, "TH_MINI_APP_DEBUG_RENDERER_GONE", `The TH Mini App debug renderer stopped (${String(details?.reason || "unknown")}).`);
+      this.revoke(surface, "TH_MINI_APP_DEBUG_RENDERER_GONE", `The TH App debug renderer stopped (${String(details?.reason || "unknown")}).`);
     });
     listen("destroyed", () => {
-      this.releaseSurface(surface.surfaceRef, "The TH Mini App debug surface was destroyed.");
+      this.releaseSurface(surface.surfaceRef, "The TH App debug surface was destroyed.");
     });
     this.sendHost(surface, "task-handoff:th-mini-app-debug-guest-attached", {
       surfaceRef: surface.surfaceRef,
@@ -229,7 +229,7 @@ class DesktopThMiniAppDebugRegistry {
     surface.status = "connecting";
     this.targets.set(targetRef, target);
     target.onMessage = (_event, method, params) => this.handleDebuggerMessage(target, method, params);
-    target.onDetach = (_event, reason) => this.revoke(target.surface, "TH_MINI_APP_DEBUG_DEBUGGER_DETACHED", `The TH Mini App debugger detached (${String(reason || "unknown")}).`);
+    target.onDetach = (_event, reason) => this.revoke(target.surface, "TH_MINI_APP_DEBUG_DEBUGGER_DETACHED", `The TH App debugger detached (${String(reason || "unknown")}).`);
     debuggerApi.on?.("message", target.onMessage);
     debuggerApi.on?.("detach", target.onDetach);
     const websocket = this.createWebSocket(relayUrl.toString(), { maxPayload: TH_MINI_APP_DEBUG_MAX_MESSAGE_BYTES });
@@ -239,7 +239,7 @@ class DesktopThMiniAppDebugRegistry {
     });
     websocket.on("message", (raw) => this.handleHostMessage(target, raw));
     websocket.on("close", () => {
-      if (!target.closing) this.revoke(surface, "TH_MINI_APP_DEBUG_HOST_DISCONNECTED", "The TH Mini App debug host disconnected.");
+      if (!target.closing) this.revoke(surface, "TH_MINI_APP_DEBUG_HOST_DISCONNECTED", "The TH App debug host disconnected.");
     });
     websocket.on("error", (error) => {
       this.logError(`[desktop-shell] th-mini-app debug websocket error surface=${surfaceRef} error=${error instanceof Error ? error.message : String(error)}`);
@@ -252,20 +252,20 @@ class DesktopThMiniAppDebugRegistry {
     if (target.closing) return;
     const rawBytes = Buffer.isBuffer(raw) ? raw.byteLength : Buffer.byteLength(String(raw || ""), "utf8");
     if (rawBytes > TH_MINI_APP_DEBUG_MAX_MESSAGE_BYTES) {
-      this.revoke(target.surface, "TH_MINI_APP_DEBUG_MESSAGE_TOO_LARGE", "The TH Mini App debug host sent an oversized message.");
+      this.revoke(target.surface, "TH_MINI_APP_DEBUG_MESSAGE_TOO_LARGE", "The TH App debug host sent an oversized message.");
       return;
     }
     let message;
     try {
       message = JSON.parse(Buffer.isBuffer(raw) ? raw.toString("utf8") : String(raw));
     } catch {
-      this.revoke(target.surface, "TH_MINI_APP_DEBUG_HOST_MESSAGE_INVALID", "The TH Mini App debug host sent an invalid message.");
+      this.revoke(target.surface, "TH_MINI_APP_DEBUG_HOST_MESSAGE_INVALID", "The TH App debug host sent an invalid message.");
       return;
     }
     if (!message || typeof message !== "object") return;
     if (message.type === "ready") {
       if (message.debugSessionRef !== target.debugSessionRef || message.targetRef !== target.targetRef) {
-        this.revoke(target.surface, "TH_MINI_APP_DEBUG_REGISTRATION_INVALID", "The TH Mini App debug host registered another target.");
+        this.revoke(target.surface, "TH_MINI_APP_DEBUG_REGISTRATION_INVALID", "The TH App debug host registered another target.");
         return;
       }
       target.ready = true;
@@ -287,7 +287,7 @@ class DesktopThMiniAppDebugRegistry {
     }
     if (message.type === "trace") {
       if (!isDebugInvocationTrace(message.trace)) {
-        this.revoke(target.surface, "TH_MINI_APP_DEBUG_HOST_MESSAGE_INVALID", "The TH Mini App debug host sent an invalid trace.");
+        this.revoke(target.surface, "TH_MINI_APP_DEBUG_HOST_MESSAGE_INVALID", "The TH App debug host sent an invalid trace.");
         return;
       }
       this.sendHost(target.surface, "task-handoff:th-mini-app-debug-trace", {
@@ -299,7 +299,7 @@ class DesktopThMiniAppDebugRegistry {
       return;
     }
     if (message.type === "revoked") {
-      this.revoke(target.surface, String(message.code || "TH_MINI_APP_DEBUG_REVOKED"), String(message.message || "The TH Mini App debug session was revoked."));
+      this.revoke(target.surface, String(message.code || "TH_MINI_APP_DEBUG_REVOKED"), String(message.message || "The TH App debug session was revoked."));
     }
   }
 
@@ -312,7 +312,7 @@ class DesktopThMiniAppDebugRegistry {
         id: id ?? 0,
         error: {
           code: -32601,
-          message: "The CDP method is outside the TH Mini App debug profile.",
+          message: "The CDP method is outside the TH App debug profile.",
           data: "TH_MINI_APP_DEBUG_CDP_METHOD_DENIED",
         },
       });
@@ -374,7 +374,7 @@ class DesktopThMiniAppDebugRegistry {
     }
   }
 
-  releaseSurface(surfaceRef, reason = "The TH Mini App debug surface was closed.") {
+  releaseSurface(surfaceRef, reason = "The TH App debug surface was closed.") {
     const surface = this.surfaces.get(surfaceRef);
     if (!surface) return { ok: true };
     this.revoke(surface, "TH_MINI_APP_DEBUG_SURFACE_CLOSED", reason);
@@ -426,7 +426,7 @@ class DesktopThMiniAppDebugRegistry {
       if (target.websocket?.readyState !== WebSocket.OPEN) return;
       const encoded = JSON.stringify(message);
       if (Buffer.byteLength(encoded, "utf8") > TH_MINI_APP_DEBUG_MAX_MESSAGE_BYTES) {
-        this.revoke(target.surface, "TH_MINI_APP_DEBUG_MESSAGE_TOO_LARGE", "The TH Mini App debug message exceeded the size limit.");
+        this.revoke(target.surface, "TH_MINI_APP_DEBUG_MESSAGE_TOO_LARGE", "The TH App debug message exceeded the size limit.");
         return;
       }
       target.websocket.send(encoded);

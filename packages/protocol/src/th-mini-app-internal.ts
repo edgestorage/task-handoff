@@ -11,6 +11,7 @@ import {
   ThMiniAppFrontendArtifactRefSchema,
   ThMiniAppInvokeOutcomeSchema,
   ThMiniAppManifestSchema,
+  ThMiniAppIconPathSchema,
   TH_MINI_APP_MANIFEST_FILE,
   ThMiniAppSemVerSchema,
   isSafeThMiniAppPackagePath,
@@ -25,7 +26,7 @@ import {
 } from "@task-handoff/th-mini-app-protocol";
 
 /**
- * Wire models for instance-owned TH Mini Apps. Package bytes and the private
+ * Wire models for instance-owned TH Apps. Package bytes and the private
  * storage layout stay inside the controlled instance; these schemas only
  * describe what crosses the API and Bridge boundaries.
  */
@@ -240,6 +241,7 @@ export const ThMiniAppRecordSchema = z
     retention: ThMiniAppRetentionSchema,
     hasProject: z.boolean().optional(),
     supportsTab: z.boolean().optional(),
+    icon: ThMiniAppIconPathSchema.optional(),
     frontend: ThMiniAppFrontendArtifactRefSchema,
     backend: ThMiniAppBackendArtifactRefSchema.optional(),
     storeOrigin: ThMiniAppStoreOriginRecordSchema.optional(),
@@ -312,7 +314,7 @@ export type ThMiniAppSnapshotChangedEvent = z.infer<typeof ThMiniAppSnapshotChan
 
 export const ThMiniAppPackageSourceSchema = z
   .object({
-    /** Project directory containing th-mini-app.json, frontend/, and optional backend/. */
+    /** Project directory containing thapp.json, frontend/, and optional backend/. */
     projectPath: z.string().trim().min(1).max(4_096),
   });
 export type ThMiniAppPackageSource = z.infer<typeof ThMiniAppPackageSourceSchema>;
@@ -384,6 +386,8 @@ export const ThMiniAppBridgeSessionSchema = z
     frontendDigest: ThMiniAppArtifactDigestSchema,
     storyId: z.string().trim().min(1).max(160).optional(),
     bridge: ThMiniAppBridgeCapabilitiesSchema,
+    hostPermissions: z.array(z.string()).optional(),
+    frontendTools: z.array(z.string()).optional(),
     backend: ThMiniAppBackendStatusSchema,
     expiresAt: z.string().datetime({ offset: true }),
   });
@@ -392,7 +396,8 @@ export type ThMiniAppBridgeSession = z.infer<typeof ThMiniAppBridgeSessionSchema
 export const ThMiniAppBridgeCloseResultSchema = z.object({ closed: z.boolean() });
 export type ThMiniAppBridgeCloseResult = z.infer<typeof ThMiniAppBridgeCloseResultSchema>;
 
-export const ThMiniAppBridgeInvokeInputSchema = ThMiniAppClientInvokeInputSchema.extend({
+export const ThMiniAppBridgeInvokeInputSchema = z.object({
+  ...ThMiniAppClientInvokeInputSchema.shape,
   requestId: z.string().trim().min(1).max(160),
 });
 export type ThMiniAppBridgeInvokeInput = z.infer<typeof ThMiniAppBridgeInvokeInputSchema>;

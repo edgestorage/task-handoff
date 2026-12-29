@@ -1,9 +1,9 @@
 import * as Crypto from 'expo-crypto';
-import { Stack } from 'expo-router';
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
+  Image,
   KeyboardAvoidingView,
   Modal,
   Platform,
@@ -13,19 +13,14 @@ import {
   TextInput,
   View,
 } from 'react-native';
-import { supportsDirectoryThMiniApps } from '@task-handoff/protocol/control-plane-directory';
 import type { ThMiniAppCatalogSource } from '@task-handoff/protocol/th-mini-app-catalog';
 
 import { useMobileControlPlaneRuntime } from '../control-plane/use-mobile-control-plane-runtime';
-import { EmptyState } from '../components/EmptyState';
 import { Icon } from '../components/Icon';
 import { useMobileToast } from '../components/MobileToast';
-import { Screen } from '../components/Screen';
 import { useAdaptiveContentLayout } from '../components/adaptive-layout';
 import { useMobileTheme } from '../components/theme';
-import { useActiveDirectories } from '../directories/use-directories';
 import { useI18n } from '../i18n';
-import { isMobileFeatureEnabled } from '../platform/build-variant';
 import {
   filterThMiniAppStoreCandidateViews,
   formatThMiniAppStoreBytes,
@@ -42,24 +37,25 @@ import {
   type ThMiniAppStoreCandidateView,
 } from './store-model';
 import { thMiniAppStoreErrorCode, thMiniAppStoreErrorMessage } from './store-error';
-import { useInstanceThMiniApps } from './use-instance-th-mini-apps';
+import type { useInstanceThMiniApps } from './use-instance-th-mini-apps';
 import { useThMiniAppStore } from './use-th-mini-app-store';
 
-export function ThMiniAppStoreScreen({ instanceId }: { instanceId: string }) {
+export function ThMiniAppStoreSection({ instance, thMiniApps, searchQuery, setSearchQuery }: {
+  instance: { id: string; name: string };
+  thMiniApps: ReturnType<typeof useInstanceThMiniApps>;
+  searchQuery: string;
+  setSearchQuery(value: string): void;
+}) {
   const { colors } = useMobileTheme();
   const { locale, t } = useI18n();
   const toast = useMobileToast();
   const adaptive = useAdaptiveContentLayout(560);
   const { api } = useMobileControlPlaneRuntime();
-  const { state } = useActiveDirectories();
-  const instance = state.instances.find((candidate) => candidate.id === instanceId);
-  const supported = Boolean(isMobileFeatureEnabled('thMiniApps') && instance && supportsDirectoryThMiniApps(instance.capabilities));
-  const scope = `store:${instanceId}`;
-  const store = useThMiniAppStore(scope, supported);
-  const thMiniApps = useInstanceThMiniApps(instanceId, scope, supported);
+  const instanceId = instance.id;
+  const store = useThMiniAppStore(`store:${instanceId}`, true);
 
   const [sourceUrlDraft, setSourceUrlDraft] = useState('');
-  const [searchQuery, setSearchQuery] = useState('');
+  const [sourcesOpen, setSourcesOpen] = useState(false);
   const [operation, setOperation] = useState('');
   const [operationError, setOperationError] = useState('');
   const [installTargetId, setInstallTargetId] = useState('');
@@ -67,22 +63,6 @@ export function ThMiniAppStoreScreen({ instanceId }: { instanceId: string }) {
   const [overwriteConfirmed, setOverwriteConfirmed] = useState(false);
   const [forceOverwriteRequired, setForceOverwriteRequired] = useState(false);
   const [installError, setInstallError] = useState('');
-
-  useEffect(() => {
-    if (!installTargetId || installPending) return;
-    if (store.snapshot?.candidates.some((candidate) => candidate.miniAppId === installTargetId)) return;
-    setInstallTargetId('');
-    setOverwriteConfirmed(false);
-    setForceOverwriteRequired(false);
-    setInstallError('');
-  }, [installPending, installTargetId, store.snapshot]);
-
-  if (!instance) {
-    return <><Stack.Screen options={{ title: t('thMiniApps.store.title') }} /><Screen contentContainerStyle={styles.emptyScreen}><EmptyState icon="layers-outline" message={t('instance.notFound')} /></Screen></>;
-  }
-  if (!supported) {
-    return <><Stack.Screen options={{ title: t('thMiniApps.store.title') }} /><Screen contentContainerStyle={styles.emptyScreen}><EmptyState icon="apps-outline" message={t('thMiniApps.unavailable')} /></Screen></>;
-  }
 
   const installedApps = thMiniApps.snapshot?.apps ?? [];
   const views = thMiniAppStoreCandidateViews(store.snapshot, installedApps, locale);
@@ -107,6 +87,7 @@ export function ThMiniAppStoreScreen({ instanceId }: { instanceId: string }) {
     setForceOverwriteRequired(false);
     setInstallError('');
   };
+  if (installTargetId && !installPending && !installView) resetInstall();
   const closeInstall = () => {
     if (installPending) return;
     resetInstall();
@@ -228,17 +209,13 @@ export function ThMiniAppStoreScreen({ instanceId }: { instanceId: string }) {
   };
 
   return <>
-    <Stack.Screen options={{ title: t('thMiniApps.store.title') }} />
-    <Screen testID="th-mini-app-store-screen">
-      <View style={styles.heading}>
-        <Text accessibilityRole="header" style={[styles.title, { color: colors.text }]}>{t('thMiniApps.store.title')}</Text>
-        <Text style={[styles.description, { color: colors.textMuted }]}>{t('thMiniApps.store.description')}</Text>
-      </View>
-
-      <Notice text={t('thMiniApps.store.trustNotice')} />
-
       <View style={styles.toolbar}>
-        <Text numberOfLines={1} style={[styles.toolbarInstance, { color: colors.textMuted }]}>{instance.name}</Text>
+        <Pressable accessibilityRole="button" accessibilityState={{ expanded: sourcesOpen, disabled: !store.snapshot }} disabled={!store.snapshot}
+          onPress={() => setSourcesOpen(!sourcesOpen)} style={({ pressed }) => [styles.sourcesToggle, pressed && styles.pressed]}>
+          <Icon color={colors.textMuted} name="options-outline" size={18} />
+          <Text style={[styles.toolbarButtonText, { color: colors.text }]}>{t('thMiniApps.store.sourcesTitle')}</Text>
+          <Icon color={colors.textMuted} name={sourcesOpen ? 'chevron-up' : 'chevron-down'} size={14} />
+        </Pressable>
         <Pressable
           accessibilityLabel={t('thMiniApps.store.refresh')}
           accessibilityRole="button"
@@ -256,9 +233,8 @@ export function ThMiniAppStoreScreen({ instanceId }: { instanceId: string }) {
         {displayedError ? <Notice error text={displayedError} /> : null}
         {staleSourceCount ? <Notice text={t('thMiniApps.store.staleNotice', { count: staleSourceCount })} /> : null}
 
-        <View style={styles.section}>
-          <Text accessibilityRole="header" style={[styles.sectionTitle, { color: colors.text }]}>{t('thMiniApps.store.sourcesTitle')}</Text>
-          <Text style={[styles.sectionDescription, { color: colors.textMuted }]}>{t('thMiniApps.store.sourcesDescription')}</Text>
+        {sourcesOpen ? <View style={styles.section}>
+          <Notice text={t('thMiniApps.store.trustNotice')} />
           <View style={styles.addRow}>
             <TextInput
               accessibilityLabel={t('thMiniApps.store.sourceAddLabel')}
@@ -341,7 +317,7 @@ export function ThMiniAppStoreScreen({ instanceId }: { instanceId: string }) {
               </View>
             </View>;
           })}
-        </View>
+        </View> : null}
 
         <View style={styles.section}>
           <View style={styles.sectionHeadingRow}>
@@ -386,7 +362,6 @@ export function ThMiniAppStoreScreen({ instanceId }: { instanceId: string }) {
           <Text style={[styles.toolbarButtonText, { color: colors.primary }]}>{t('common.retry')}</Text>
         </Pressable>
       </View>}
-    </Screen>
 
     {installView?.selected ? <Modal animationType="fade" onRequestClose={closeInstall} transparent visible>
       <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={styles.modalOverlay}>
@@ -454,6 +429,9 @@ function CandidateCard({ controlsDisabled, locale, onInstall, t, view }: {
 }) {
   const { colors } = useMobileTheme();
   const stateLabel = t(thMiniAppStoreCandidateStateKey(view.state));
+  const [failedIcon, setFailedIcon] = useState<string>();
+  const [failedPreview, setFailedPreview] = useState<string>();
+  const { iconUrl, imageUrl } = view.selected ?? {};
   const stateTone = view.state === 'current'
     ? colors.sessionActive
     : view.state === 'conflict' || view.state === 'downgrade'
@@ -463,6 +441,10 @@ function CandidateCard({ controlsDisabled, locale, onInstall, t, view }: {
         : colors.textMuted;
   return <View style={[styles.card, { backgroundColor: colors.surface, borderColor: colors.border }]} testID={`store-candidate-${view.candidate.miniAppId}`}>
     <View style={styles.cardHeader}>
+      <View style={[styles.appIcon, { backgroundColor: colors.primarySoft }]}>
+        {iconUrl && iconUrl !== failedIcon ? <Image key={iconUrl} accessible={false} source={{ uri: iconUrl }} resizeMode="contain" style={styles.appIcon}
+          onError={() => setFailedIcon(iconUrl)} testID={`store-icon-${view.candidate.miniAppId}`} /> : <Icon color={colors.primary} name="apps-outline" />}
+      </View>
       <View style={styles.candidateCopy}>
         <View style={styles.badgeRow}>
           <Text numberOfLines={1} style={[styles.cardTitle, styles.candidateName, { color: colors.text }]}>{view.name}</Text>
@@ -486,6 +468,8 @@ function CandidateCard({ controlsDisabled, locale, onInstall, t, view }: {
         <Text style={[styles.primaryButtonText, { color: colors.primary }]}>{stateLabel}</Text>
       </Pressable> : <Text style={[styles.stateLabel, { color: stateTone }]}>{stateLabel}</Text>}
     </View>
+    {imageUrl && imageUrl !== failedPreview ? <Image key={imageUrl} accessibilityLabel={view.name} source={{ uri: imageUrl }} resizeMode="contain"
+      style={[styles.preview, { backgroundColor: colors.background }]} onError={() => setFailedPreview(imageUrl)} testID={`store-preview-${view.candidate.miniAppId}`} /> : null}
     <View style={styles.metaWrap}>
       <Text selectable style={[styles.monoText, { color: colors.textMuted }]}>{view.candidate.miniAppId}</Text>
       {view.selected ? <Text style={[styles.metaText, { color: colors.textMuted }]}>{formatThMiniAppStoreBytes(view.selected.sizeBytes, locale)}</Text> : null}
@@ -532,14 +516,10 @@ function SummaryRow({ label, mono = false, value }: { label: string; mono?: bool
 }
 
 const styles = StyleSheet.create({
-  emptyScreen: { flexGrow: 1, justifyContent: 'center' },
-  heading: { gap: 3, paddingTop: 2 },
-  title: { fontSize: 26, fontWeight: '600', letterSpacing: -0.3, lineHeight: 32 },
-  description: { fontSize: 13, lineHeight: 19 },
   notice: { alignItems: 'flex-start', borderRadius: 12, flexDirection: 'row', gap: 9, padding: 12 },
   noticeText: { flex: 1, fontSize: 13, lineHeight: 18 },
   toolbar: { alignItems: 'center', flexDirection: 'row', gap: 10, justifyContent: 'space-between' },
-  toolbarInstance: { flex: 1, fontSize: 13 },
+  sourcesToggle: { flexShrink: 1, flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 48 },
   toolbarButton: { alignItems: 'center', borderRadius: 10, borderWidth: StyleSheet.hairlineWidth, flexDirection: 'row', gap: 6, minHeight: 38, paddingHorizontal: 12 },
   toolbarButtonText: { fontSize: 13, fontWeight: '500' },
   section: { gap: 9 },
@@ -557,6 +537,8 @@ const styles = StyleSheet.create({
   cardTitle: { fontSize: 15, fontWeight: '500', lineHeight: 20 },
   cardDescription: { fontSize: 12, lineHeight: 17 },
   candidateCopy: { flex: 1, gap: 4, minWidth: 0 },
+  appIcon: { width: 38, height: 38, borderRadius: 8, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' },
+  preview: { width: '100%', aspectRatio: 16 / 9, borderRadius: 6 },
   candidateName: { flexShrink: 1 },
   badgeRow: { alignItems: 'center', flexDirection: 'row', flexWrap: 'wrap', gap: 5 },
   badge: { borderRadius: 6, paddingHorizontal: 7, paddingVertical: 2 },
@@ -573,7 +555,7 @@ const styles = StyleSheet.create({
   emptyCandidates: { alignItems: 'center', gap: 8, justifyContent: 'center', minHeight: 96, paddingHorizontal: 16 },
   primaryButton: { alignItems: 'center', borderRadius: 9, flexDirection: 'row', gap: 5, minHeight: 34, paddingHorizontal: 10 },
   primaryButtonText: { fontSize: 13, fontWeight: '500' },
-  stateLabel: { fontSize: 12, fontWeight: '500', paddingVertical: 6 },
+  stateLabel: { flexShrink: 1, maxWidth: '40%', fontSize: 12, fontWeight: '500', paddingVertical: 6 },
   state: { alignItems: 'center', flexGrow: 1, gap: 10, justifyContent: 'center', padding: 20 },
   stateCard: { borderRadius: 12, flexGrow: 0, padding: 16 },
   stateText: { flexShrink: 1, fontSize: 13, lineHeight: 18, textAlign: 'center' },

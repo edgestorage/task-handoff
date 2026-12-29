@@ -599,7 +599,7 @@ mod tests {
         serde_json::from_str(include_str!(
             "../../../../test/fixtures/th-mini-app-debug.json"
         ))
-        .expect("the TH Mini App debug fixture is valid JSON")
+        .expect("the TH App debug fixture is valid JSON")
     }
 
     #[test]

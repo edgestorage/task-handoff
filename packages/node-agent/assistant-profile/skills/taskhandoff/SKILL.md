@@ -1,6 +1,6 @@
 ---
 name: taskhandoff
-description: Use the thctl CLI to operate TaskHandoff Control Plane instances, AI sessions, nodes, stories, and resources; locate the current context, run remote commands safely, and route project work to the right instance and session. Covers connection, safety, output discipline, orchestration, and feature-specific workflows through references; not for editing TaskHandoff source code.
+description: Use the thctl CLI to operate TaskHandoff Control Plane instances, AI sessions, nodes, stories, and resources; locate the current context, run remote commands safely, and route project work to the right instance and session. Also use for building, presenting, calling, saving, or updating TH Apps (TH应用) and session Widgets via MCP. Not for editing TaskHandoff source code.
 ---
 
 # TaskHandoff Control Plane CLI
@@ -8,6 +8,8 @@ description: Use the thctl CLI to operate TaskHandoff Control Plane instances, A
 Use `thctl` to operate TaskHandoff. The executable is **`thctl`** (package `@task-handoff/thctl`), not `thcli`. It talks to the Control Plane; do not treat local files or cached results as authoritative server state.
 
 ## Fast path
+
+For **TH Apps (TH应用)** and interactive session Widgets, start with [TH Apps](./references/mini-apps.md). Use the session's `th_mini_app_*` MCP tools and their advertised schemas. No CLI connection is required for these tools.
 
 Run familiar commands directly in the established connection. No routine help, schema, profile, identity or version preflight. Reuse the IDs and scope from the current task. Read a reference only for a workflow you need, especially before sensitive operations.
 
@@ -38,6 +40,7 @@ Only if the CLI reports an unknown subcommand, use the older projected `node lis
 | Story, documents, preset actions | [references/stories.md](./references/stories.md) |
 | Story automation and triggers | [references/automation.md](./references/automation.md) |
 | App sessions, managed apps, terminal capabilities | [references/apps.md](./references/apps.md) |
+| TH Apps, Widgets, `thapp.json`, `window.thapp`, and MCP tools | [references/mini-apps.md](./references/mini-apps.md) |
 | Chat bridges, Thandoff account, remote access | [references/integrations.md](./references/integrations.md) |
 | Users, roles, Control Plane settings, node updates, events | [references/administration.md](./references/administration.md) |
 | Routing project work to an instance and session | [references/orchestration.md](./references/orchestration.md) |

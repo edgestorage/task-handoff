@@ -128,7 +128,7 @@ export const navigation = {
     deny: "Deny",
   },
   thMiniAppDebugRequest: {
-    title: "TH Mini App debug request",
+    title: "TH App debug request",
     hint: "Approving claims the debug target for this Control Plane and opens it in the Electron debug view. Other Control Planes can still approve until one claims it.",
     instance: "Instance",
     expires: "Request expires",

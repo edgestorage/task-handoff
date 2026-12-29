@@ -9,13 +9,14 @@ import type { ThMiniAppRecord, ThMiniAppSnapshot } from '@task-handoff/protocol/
 import { TH_MINI_APP_PROTOCOL_VERSION } from '@task-handoff/protocol/th-mini-apps';
 
 import type { MobileControlPlaneDomain } from '../src/control-plane/use-mobile-control-plane-runtime';
-import { ThMiniAppStoreScreen } from '../src/th-mini-apps/ThMiniAppStoreScreen';
+import { ThMiniAppCatalogScreen } from '../src/th-mini-apps/ThMiniAppCatalogScreen';
 
 const mockRuntime = jest.fn();
 const mockDirectories = jest.fn();
 const mockShowToast = jest.fn();
 
-jest.mock('expo-router', () => ({ Stack: { Screen: () => null } }));
+const mockPush = jest.fn();
+jest.mock('expo-router', () => ({ router: { push: (...args: unknown[]) => mockPush(...args) } }));
 jest.mock('expo-crypto', () => ({ randomUUID: () => 'store-request-id' }));
 jest.mock('../src/platform/build-variant', () => ({ isMobileFeatureEnabled: () => true }));
 jest.mock('../src/components/MobileToast', () => ({ useMobileToast: () => ({ show: mockShowToast }) }));
@@ -151,6 +152,8 @@ function mockVerifiedDomain(options: {
   });
   mockRuntime.mockReturnValue({
     api: { thMiniApps: {
+      frontendFile: options.overrides?.frontendFile,
+      lifecycle: options.overrides?.lifecycle,
       addStoreCatalogSource,
       installFromStore,
       refreshStoreCatalogSource,
@@ -182,10 +185,74 @@ afterEach(() => {
   jest.restoreAllMocks();
 });
 
+async function renderStore() {
+  const screen = await render(<ThMiniAppCatalogScreen instanceId="ins_1" />);
+  await fireEvent.press(screen.getByTestId('mini-store'));
+  return screen;
+}
+
+test('the library loads only the declared frontend icon at the current revision', async () => {
+  const app = { ...installedApp(), icon: 'frontend/assets/icon.png' };
+  const frontendFile = jest.fn().mockResolvedValue({ contentType: 'image/png', body: new Uint8Array([2]) });
+  mockVerifiedDomain({ apps: [app, { ...installedApp(), id: 'no-icon' }], overrides: { frontendFile } });
+  const screen = await render(<ThMiniAppCatalogScreen instanceId="ins_1" />);
+  const icon = await screen.findByTestId('mini-icon-local_notes');
+  expect(frontendFile).toHaveBeenCalledTimes(1);
+  expect(frontendFile).toHaveBeenCalledWith(app.instanceId, app.id, 'assets/icon.png', {
+    revision: app.revision, digest: app.frontend.digest,
+  }, expect.anything());
+  expect(icon.props.source.uri).toBe('data:image/png;base64,Ag==');
+  await fireEvent(icon, 'error');
+  expect(screen.queryByTestId('mini-icon-local_notes')).toBeNull();
+});
+
+test('optional store media disappears independently on load errors', async () => {
+  const iconUrl = 'https://images.example.test/icon.png';
+  const imageUrl = 'https://images.example.test/preview.webp';
+  const candidate = { ...freshCandidate, versions: [{ ...freshCandidate.versions[0], iconUrl, imageUrl }] };
+  mockVerifiedDomain({ snapshot: catalogSnapshot([candidate, notesCandidate]) });
+  const screen = await renderStore();
+  const icon = await screen.findByTestId('store-icon-th_mini_app_fresh');
+  expect(icon.props.source.uri).toBe(iconUrl);
+  expect(screen.queryByTestId('store-preview-th_mini_app_notes')).toBeNull();
+  expect(screen.queryByTestId('store-icon-th_mini_app_notes')).toBeNull();
+  await fireEvent(icon, 'error');
+  expect(screen.queryByTestId('store-icon-th_mini_app_fresh')).toBeNull();
+  const preview = screen.getByTestId('store-preview-th_mini_app_fresh');
+  expect(preview.props.source.uri).toBe(imageUrl);
+  await fireEvent(preview, 'error');
+  expect(screen.queryByTestId('store-preview-th_mini_app_fresh')).toBeNull();
+});
+
+test('the library searches both sections, opens a standalone app and moves a saved draft after refresh', async () => {
+  const draft: ThMiniAppRecord = { ...installedApp({ storeOrigin: false }), id: 'draft', name: 'Draft', retention: 'temporary', hasProject: true };
+  const apps = [installedApp(), { ...draft, id: 'archived', status: 'archived' as const }, { ...draft, id: 'widget', supportsTab: false }];
+  const snapshot = jest.fn().mockResolvedValueOnce(thMiniAppSnapshot([...apps, draft]))
+    .mockResolvedValue(thMiniAppSnapshot([...apps, { ...draft, retention: 'saved' }]));
+  const lifecycle = jest.fn().mockResolvedValue({});
+  const api = mockVerifiedDomain({ overrides: { snapshot, lifecycle } });
+  const screen = await render(<ThMiniAppCatalogScreen instanceId="ins_1" />);
+  expect(within(await screen.findByTestId('mini-section-saved')).getByText('Notes')).toBeTruthy();
+  expect(within(screen.getByTestId('mini-section-temporary')).getByText('Draft')).toBeTruthy();
+  expect(api.storeCatalog).not.toHaveBeenCalled();
+  await fireEvent.press(screen.getByText('Notes'));
+  expect(mockPush).toHaveBeenCalledWith({ pathname: '/th-mini-apps/[instanceId]/[appId]', params: { instanceId: 'ins_1', appId: 'local_notes' } });
+  const search = screen.getByLabelText('Search apps');
+  await fireEvent.changeText(search, 'DRA');
+  expect(screen.queryByTestId('mini-section-saved')).toBeNull();
+  await fireEvent.press(screen.getByLabelText('Save: Draft'));
+  expect(lifecycle).toHaveBeenCalledWith('ins_1', 'draft', { action: 'save', expectedRevision: draft.revision });
+  await waitFor(() => expect(screen.queryByTestId('mini-section-temporary')).toBeNull());
+  expect(within(screen.getByTestId('mini-section-saved')).getByText('Draft')).toBeTruthy();
+  expect(screen.queryByText('Notes')).toBeNull();
+});
+
 test('locks the official source while adding, toggling, refreshing, and removing third-party sources', async () => {
   const api = mockVerifiedDomain();
   jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
-  const screen = await render(<ThMiniAppStoreScreen instanceId="ins_1" />);
+  const screen = await renderStore();
+  expect(screen.queryByTestId('store-source-source_official')).toBeNull();
+  await fireEvent.press(screen.getByText('Catalog sources'));
   await waitFor(() => expect(screen.getByTestId('store-source-source_official')).toBeTruthy());
 
   expect(screen.getByTestId('store-source-source_official-refresh')).toBeTruthy();
@@ -218,13 +285,14 @@ test('locks the official source while adding, toggling, refreshing, and removing
 
 test('surfaces stale sources, blocks conflicts, and never offers a package URL input', async () => {
   mockVerifiedDomain({ snapshot: catalogSnapshot([freshCandidate, conflictCandidate]) });
-  const screen = await render(<ThMiniAppStoreScreen instanceId="ins_1" />);
+  const screen = await renderStore();
   await waitFor(() => expect(screen.getByTestId('store-candidate-th_mini_app_conflict')).toBeTruthy());
 
   expect(screen.getByText(/catalog source needs attention/i)).toBeTruthy();
   expect(screen.getByText(/blocked by a catalog conflict/i)).toBeTruthy();
   expect(screen.getByText(/Entries disagree/)).toBeTruthy();
   expect(screen.queryByTestId('store-candidate-th_mini_app_conflict-action')).toBeNull();
+  await fireEvent.press(screen.getByText('Catalog sources'));
   expect(screen.getByLabelText('Catalog URL')).toBeTruthy();
   expect(screen.queryByPlaceholderText(/package/i)).toBeNull();
   expect(screen.queryByLabelText(/package url/i)).toBeNull();
@@ -233,7 +301,7 @@ test('surfaces stale sources, blocks conflicts, and never offers a package URL i
 
 test('installs a new App with only the catalog identity and client request id', async () => {
   const api = mockVerifiedDomain({ snapshot: catalogSnapshot([freshCandidate]), apps: [] });
-  const screen = await render(<ThMiniAppStoreScreen instanceId="ins_1" />);
+  const screen = await renderStore();
   await waitFor(() => expect(screen.getByTestId('store-candidate-th_mini_app_fresh-action')).toBeTruthy());
 
   await fireEvent.press(screen.getByTestId('store-candidate-th_mini_app_fresh-action'));
@@ -265,7 +333,7 @@ test('updates an installed App with expectedRevision and requires explicit overw
     snapshot: catalogSnapshot([notesCandidate]),
   });
   api.installFromStore.mockResolvedValue({ app: installedApp({ revision: 8 }), created: false, replayed: false });
-  const screen = await render(<ThMiniAppStoreScreen instanceId="ins_1" />);
+  const screen = await renderStore();
   await waitFor(() => expect(screen.getByTestId('store-candidate-th_mini_app_notes-action')).toBeTruthy());
 
   await fireEvent.press(screen.getByTestId('store-candidate-th_mini_app_notes-action'));
@@ -297,7 +365,7 @@ test('asks for overwrite confirmation after TH_MINI_APP_STORE_LOCAL_MODIFICATION
   api.installFromStore
     .mockRejectedValueOnce(Object.assign(new Error('Local modifications detected.'), { code: 'TH_MINI_APP_STORE_LOCAL_MODIFICATIONS' }))
     .mockResolvedValueOnce({ app: installedApp({ revision: 5 }), created: false, replayed: false });
-  const screen = await render(<ThMiniAppStoreScreen instanceId="ins_1" />);
+  const screen = await renderStore();
   await waitFor(() => expect(screen.getByTestId('store-candidate-th_mini_app_notes-action')).toBeTruthy());
 
   await fireEvent.press(screen.getByTestId('store-candidate-th_mini_app_notes-action'));
@@ -324,7 +392,7 @@ test('offers a fresh install instead of adopting a local App without storeOrigin
     apps: [installedApp({ storeOrigin: false })],
     snapshot: catalogSnapshot([notesCandidate]),
   });
-  const screen = await render(<ThMiniAppStoreScreen instanceId="ins_1" />);
+  const screen = await renderStore();
   await waitFor(() => expect(screen.getByTestId('store-candidate-th_mini_app_notes-action')).toBeTruthy());
   expect(screen.getByLabelText('Install: Notes')).toBeTruthy();
 

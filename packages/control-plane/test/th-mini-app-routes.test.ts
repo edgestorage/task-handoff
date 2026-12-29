@@ -125,7 +125,7 @@ function createFixture() {
     async thMiniAppFrontendRuntimeFile(runtimeToken: string, path: string) {
       calls.push({ method: "runtime-file", args: [runtimeToken, path] });
       if (path === "locked.html") {
-        throw Object.assign(new Error("The TH Mini App entry document has not been authorized for this opening."), {
+        throw Object.assign(new Error("The TH App entry document has not been authorized for this opening."), {
           statusCode: 403,
           code: "TH_MINI_APP_ENTRY_DOCUMENT_NOT_AUTHORIZED",
         });
@@ -235,7 +235,7 @@ test("th-mini-app entry authorization cannot be bypassed by a direct token docum
   await app.close();
 });
 
-test("TH Mini App debug routes project opaque requests and bind host actor and origin server-side", async () => {
+test("TH App debug routes project opaque requests and bind host actor and origin server-side", async () => {
   const { app, calls } = createFixture();
 
   const requests = await app.inject({

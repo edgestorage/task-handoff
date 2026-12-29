@@ -47,7 +47,7 @@ test("built-in projects are gated by their own flag and stay off by default", ()
   assert.equal(resolveFeatureFlags({ TASK_HANDOFF_AGENT_RUNS_ENABLED: "1" }).builtinProjects, false);
 });
 
-test("TH Mini Apps are gated by their own flag and stay off by default", () => {
+test("TH Apps are gated by their own flag and stay off by default", () => {
   assert.equal(FEATURE_FLAG_DEFINITIONS.thMiniApps.environmentVariable, "TASK_HANDOFF_TH_MINI_APPS_ENABLED");
   assert.equal(FEATURE_FLAG_DEFINITIONS.thMiniApps.legacyEnvironmentVariable, undefined);
   assert.equal(resolveFeatureFlags({ TASK_HANDOFF_TH_MINI_APPS_ENABLED: "1" }).thMiniApps, true);

@@ -80,7 +80,7 @@ async function fixture(t, options = {}) {
     projectDir = path.join(root, "static-project");
     fs.cpSync(fixturePackages, projectDir, { recursive: true });
     fs.rmSync(path.join(projectDir, "backend"), { recursive: true, force: true });
-    const manifestPath = path.join(projectDir, "th-mini-app.json");
+    const manifestPath = path.join(projectDir, "thapp.json");
     const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
     delete manifest.backend;
     fs.writeFileSync(manifestPath, JSON.stringify(manifest));

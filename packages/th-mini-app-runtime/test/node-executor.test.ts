@@ -38,6 +38,7 @@ function makeBackend() {
     schemaVersion: 1,
     kind: "th-mini-app",
     name: "Node executor fixture",
+    tools: [{ name: "safe.echo", implementation: "backend", description: "Echo the input." }],
     frontend: { entry: "index.html", renderer: "web" },
     backend: {
       runtime: { engine: "node", abiVersion: 1, entry: "index.js", node: { versionRange: ">=24.0.0 <25", dependencies: [] } },
@@ -72,8 +73,12 @@ import net from "node:net";
 const result = (value) => ({ value: String(value).slice(0, 2000) });
 const failureCode = (error) => String(error && error.code || error && error.message || "unknown");
 
+export function registerTools(tools) {
+  if (tools.names.join() !== "safe.echo") throw new Error("Wrong backend tool directory");
+  tools.register("safe.echo", async (input) => result(input.value));
+}
+
 export const methods = {
-  "safe.echo": async (input) => result(input.value),
   "files.read": async (_input, context) => result(await context.fs.readFile("/workspace/input.txt", "utf8")),
   "files.write": async (input, context) => {
     await context.fs.writeFile("/workspace/output.txt", input.value, "utf8");

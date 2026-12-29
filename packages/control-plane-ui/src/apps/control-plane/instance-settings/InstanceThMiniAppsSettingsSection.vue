@@ -4,7 +4,7 @@
       <header class="mini-header">
         <TabsList class="mini-groups" :aria-label="t('instances.settings.thMiniApps')">
           <TabsTrigger v-for="group in groups" :key="group.key" :value="group.key">
-            <component :is="group.icon" :size="14" aria-hidden="true" />{{ t(group.label) }}
+            <component :is="group.icon" :size="14" aria-hidden="true" />{{ t(group.labelKey) }}
             <span class="mini-count">{{ grouped[group.key].length }}</span>
           </TabsTrigger>
           <TabsTrigger value="store"><Store :size="14" aria-hidden="true" />{{ t('instances.settings.thMiniAppStoreTabStore') }}</TabsTrigger>
@@ -24,17 +24,19 @@
         </div>
         <template v-else>
           <div class="mini-tools">
-            <span>{{ t('instances.settings.thMiniAppStoreCandidateCount', { count: visibleApps.length }) }}</span>
+            <span>{{ t('instances.settings.thMiniAppStoreCandidateCount', { count: visibleCount }) }}</span>
             <Button size="icon-sm" variant="ghost" :title="t('instances.settings.thMiniAppsRefresh')" :aria-label="t('instances.settings.thMiniAppsRefresh')" :disabled="loading" @click="refreshSnapshot">
               <RefreshCw :size="15" :class="{ 'animate-spin motion-reduce:animate-none': loading }" />
             </Button>
             <Button size="sm" variant="ghost" @click="openPolicy"><Settings2 :size="15" />{{ t('instances.settings.miniPolicy') }}</Button>
           </div>
           <p v-if="error || refreshError" role="alert" class="mini-error">{{ error || refreshError }}</p>
-          <div v-if="visibleApps.length" class="mini-list">
-            <ThMiniAppCard v-for="app in visibleApps" :key="app.id" v-slot="{ canOpen }" management :app="app" @open="emit('open-app', app.id)" @update-package="beginUpdate(app)">
+          <template v-if="sections.length">
+          <section v-for="section in sections" :key="section.key" class="mini-list">
+            <h3 v-if="section.key !== 'archived'"><component :is="section.key === 'saved' ? Star : History" :size="15" aria-hidden="true" />{{ t(section.key === 'saved' ? 'instances.settings.miniMine' : 'instances.settings.miniHistory') }}<span class="mini-count">{{ section.apps.length }}</span></h3>
+            <ThMiniAppCard v-for="app in section.apps" :key="app.id" v-slot="{ canOpen }" management :app="app" @open="emit('open-app', app.id)" @update-package="beginUpdate(app)">
               <div class="mini-details">
-                <span class="mini-icon"><Boxes :size="18" aria-hidden="true" /></span>
+                <span class="mini-icon"><ThMiniAppIcon :app="app" :size="34" :fallback-size="18" /></span>
                 <div class="mini-copy">
                   <div class="mini-name">
                     <strong :title="app.name">{{ app.name }}</strong>
@@ -53,12 +55,13 @@
                 </div>
               </div>
             </ThMiniAppCard>
-          </div>
+          </section>
+          </template>
           <div v-else class="mini-state" role="status">
             <component :is="search.trim() ? Search : group.icon" :size="22" aria-hidden="true" />
             {{ t(search.trim() ? 'instances.settings.thMiniAppStoreCandidatesNoMatch' : group.empty) }}
             <Button v-if="search.trim()" size="sm" variant="outline" @click="search = ''">{{ t('instances.settings.miniClearSearch') }}</Button>
-            <Button v-else-if="group.key === 'saved'" size="sm" variant="outline" @click="view = 'store'"><Store :size="14" />{{ t('instances.settings.miniBrowseStore') }}</Button>
+            <Button v-else-if="group.key === 'library'" size="sm" variant="outline" @click="view = 'store'"><Store :size="14" />{{ t('instances.settings.miniBrowseStore') }}</Button>
           </div>
         </template>
       </TabsContent>
@@ -107,7 +110,7 @@
                 <label>
                   {{ t('instances.settings.thMiniAppsIdleArchive') }}
                   <ControlPlaneSelect v-model="idleArchive" :aria-label="t('instances.settings.thMiniAppsIdleArchive')" :disabled="busy">
-                    <ControlPlaneSelectItem v-for="option in idleOptions" :key="option.value" :value="option.value">{{ t(option.label) }}</ControlPlaneSelectItem>
+                    <ControlPlaneSelectItem v-for="option in idleOptions" :key="option.value" :value="option.value">{{ t(option.labelKey) }}</ControlPlaneSelectItem>
                     <ControlPlaneSelectItem v-if="!idleOptions.some(option => option.value === idleArchive)" :value="idleArchive">{{ t('instances.settings.miniIdleMinutes', { count: Number(idleArchive) / 60000 }) }}</ControlPlaneSelectItem>
                   </ControlPlaneSelect>
                 </label>
@@ -176,6 +179,8 @@ import ControlPlaneSelect from "../shared/ControlPlaneSelect.vue";
 import ControlPlaneSelectItem from "../shared/ControlPlaneSelectItem.vue";
 import InstanceThMiniAppsStoreSection from "./InstanceThMiniAppsStoreSection.vue";
 import ThMiniAppCard from "../shared/ThMiniAppCard.vue";
+import ThMiniAppIcon from "../shared/ThMiniAppIcon.vue";
+import { thMiniAppLibrarySections } from "../shared/thMiniAppLaunch";
 import { showControlPlaneToast } from "../useControlPlaneToasts";
 
 const props = defineProps<{
@@ -205,19 +210,18 @@ const dirty = defineModel<boolean>("dirty", { default: false });
 const { t } = useI18n();
 const { locale } = useControlPlaneLocale();
 const groups = [
-  { key: "saved", label: "instances.settings.miniMine", icon: Star, empty: "instances.settings.miniSavedEmpty" },
-  { key: "temporary", label: "instances.settings.miniHistory", icon: History, empty: "instances.settings.miniHistoryEmpty" },
-  { key: "archived", label: "instances.settings.thMiniAppStatusArchived", icon: Archive, empty: "instances.settings.miniArchivedEmpty" },
+  { key: "library", labelKey: "sessions.tabs.allThMiniApps", icon: Boxes, empty: "instances.settings.thMiniAppsEmptyTitle" },
+  { key: "archived", labelKey: "instances.settings.thMiniAppStatusArchived", icon: Archive, empty: "instances.settings.miniArchivedEmpty" },
 ] as const;
 const idleOptions = [
-  { value: "never", label: "instances.settings.thMiniAppsIdleNever" },
-  { value: "3600000", label: "instances.settings.thMiniAppsIdleHour" },
-  { value: "86400000", label: "instances.settings.thMiniAppsIdleDay" },
-  { value: "604800000", label: "instances.settings.thMiniAppsIdleWeek" },
-  { value: "2592000000", label: "instances.settings.thMiniAppsIdleMonth" },
+  { value: "never", labelKey: "instances.settings.thMiniAppsIdleNever" },
+  { value: "3600000", labelKey: "instances.settings.thMiniAppsIdleHour" },
+  { value: "86400000", labelKey: "instances.settings.thMiniAppsIdleDay" },
+  { value: "604800000", labelKey: "instances.settings.thMiniAppsIdleWeek" },
+  { value: "2592000000", labelKey: "instances.settings.thMiniAppsIdleMonth" },
 ];
 type Group = typeof groups[number]["key"];
-const view = ref<Group | "store">("saved");
+const view = ref<Group | "store">("library");
 const queries = ref<Record<string, string>>({});
 const search = computed({
   get: () => queries.value[view.value] ?? "",
@@ -225,16 +229,19 @@ const search = computed({
 });
 const searchLabel = computed(() => t(view.value === "store" ? "instances.settings.miniSearchStore" : "instances.settings.miniSearch"));
 const grouped = computed(() => {
-  const result: Record<Group, ThMiniAppRecord[]> = { saved: [], temporary: [], archived: [] };
-  for (const app of props.snapshot?.apps ?? []) result[app.status === "archived" ? "archived" : app.retention].push(app);
+  const result: Record<Group, ThMiniAppRecord[]> = { library: [], archived: [] };
+  for (const app of props.snapshot?.apps ?? []) result[app.status === "archived" ? "archived" : "library"].push(app);
   return result;
 });
-const visibleApps = computed(() => {
+const sections = computed(() => {
   if (view.value === "store") return [];
+  if (view.value === "library") return thMiniAppLibrarySections(grouped.value.library, search.value, locale.value);
   const query = search.value.trim().toLocaleLowerCase(locale.value);
-  return grouped.value[view.value].filter(app => [app.name, app.description].some(text => text?.toLocaleLowerCase(locale.value).includes(query)))
+  const apps = grouped.value.archived.filter(app => [app.name, app.description].some(text => text?.toLocaleLowerCase(locale.value).includes(query)))
     .sort((left, right) => Date.parse(right.updatedAt) - Date.parse(left.updatedAt));
+  return apps.length ? [{ key: "archived" as const, apps }] : [];
 });
+const visibleCount = computed(() => sections.value.reduce((count, section) => count + section.apps.length, 0));
 const editor = ref<"policy" | ThMiniAppRecord>();
 const editTarget = computed(() => editor.value === "policy" ? undefined : editor.value);
 const staleTarget = computed(() => {
@@ -260,7 +267,7 @@ const validPolicy = computed(() => {
 const canSubmit = computed(() => !busy.value && !!props.snapshot && draftDirty.value && (editTarget.value ? !staleTarget.value : validPolicy.value));
 watch(clearOpen, () => { operationError.value = ""; });
 watch(() => props.instance.id, () => {
-  view.value = "saved";
+  view.value = "library";
   queries.value = {};
   refreshError.value = "";
   closeEditor();
@@ -360,6 +367,7 @@ async function clearTemporary() {
 .mini-tools, .mini-cleanup, .mini-meta, .mini-state, .mini-name span { font-size: 12px; color: var(--text-muted); }
 .mini-tools { gap: 4px; padding-bottom: 8px; border-bottom: 1px solid var(--line); }
 .mini-tools > span { margin-right: auto; }
+.mini-list h3 { display: flex; align-items: center; gap: 7px; margin: 16px 8px 0; font-size: 14px; font-weight: 500; color: var(--text-strong); }
 .mini-details { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 10px; align-items: start; min-width: 0; }
 .mini-icon { display: grid; place-items: center; width: 34px; height: 34px; border-radius: 8px; background: var(--surface-inset); color: var(--brand-accent); }
 .mini-copy { display: grid; gap: 4px; min-width: 0; }

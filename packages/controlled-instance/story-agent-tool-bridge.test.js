@@ -371,7 +371,7 @@ test("browser CDP tool description stays aligned across Node and Rust", () => {
   }
 });
 
-test("Mini App MCP enforces server boundaries, debug visibility and trusted thread identity", async () => {
+test("TH App MCP enforces server boundaries, debug visibility and trusted thread identity", async () => {
   const app = Fastify();
   const invocations = [];
   testBridge(invocations, undefined, false).register(app);
@@ -384,7 +384,7 @@ test("Mini App MCP enforces server boundaries, debug visibility and trusted thre
     await mini.connect(bridgeTransport(app, "/th-mini-app/mcp"));
     assert.equal(main.getServerVersion().name, "task-handoff");
     assert.equal(mini.getServerVersion().name, "th-mini-app");
-    assert.doesNotMatch(main.getInstructions(), /Mini App/);
+    assert.doesNotMatch(main.getInstructions(), /TH App/);
     assert.equal(mini.getInstructions(), readFileSync(new URL(
       "../../controlled-instance-rs/crates/instance/tests/fixtures/mini-app-mcp-instructions.txt", import.meta.url,
     ), "utf8").trimEnd());

@@ -9,7 +9,7 @@ import {
 } from "../src/th-mini-app-agent-tools.ts";
 import { AI_SESSION_AGENT_TOOL_NAMES } from "../src/ai-session-agent-tools.ts";
 
-test("TH Mini App tool resolution ignores unknown future tools and deduplicates known tools", () => {
+test("TH App tool resolution ignores unknown future tools and deduplicates known tools", () => {
   const value = sanitizeThMiniAppAgentToolResolution({
     enabledTools: ["th_mini_app_list", "future_tool", "th_mini_app_debug_access", "th_mini_app_update", "th_mini_app_list"],
     future: true,
@@ -22,7 +22,7 @@ test("TH Mini App tool resolution ignores unknown future tools and deduplicates 
   assert.throws(() => sanitizeThMiniAppAgentToolResolution({ enabledTools: [1] }));
 });
 
-test("TH Mini App create and update expose Story binding as optional metadata", () => {
+test("TH App create and update expose Story binding as optional metadata", () => {
   assert.equal(ThMiniAppAgentCreateInputSchema.safeParse({ projectPath: "/workspace/app" }).success, true);
   assert.equal(ThMiniAppAgentCreateInputSchema.safeParse({
     projectPath: "/workspace/app",
@@ -48,7 +48,7 @@ test("TH Mini App create and update expose Story binding as optional metadata", 
   }), false);
 });
 
-test("TH Mini App tools are part of the generic agent tool union but not Story policy tools", () => {
+test("TH App tools are part of the generic agent tool union but not Story policy tools", () => {
   assert.deepEqual(TH_MINI_APP_AGENT_TOOL_NAMES, [
     "th_mini_app_list",
     "th_mini_app_describe",
@@ -66,7 +66,7 @@ test("TH Mini App tools are part of the generic agent tool union but not Story p
   assert.deepEqual(Object.keys(TH_MINI_APP_AGENT_TOOL_SCHEMAS), [...TH_MINI_APP_AGENT_TOOL_NAMES]);
 });
 
-test("TH Mini App debug access is a non-read-only MCP tool with an explicit result contract", () => {
+test("TH App debug access is a non-read-only MCP tool with an explicit result contract", () => {
   const schema = TH_MINI_APP_AGENT_TOOL_SCHEMAS.th_mini_app_debug_access;
   assert.equal(schema.input.safeParse({ appId: "th_mini_app_1", expectedRevision: 1 }).success, true);
   assert.equal(schema.input.safeParse({ requestRef: "request_1" }).success, true);

@@ -9,14 +9,14 @@ const DEFAULT_MAX_BYTES = 1024 * 1024 * 1024;
 const DIGEST_PATTERN = /^sha256:[a-f0-9]{64}$/;
 
 function assertKey(key) {
-  if (!key || typeof key !== "object") throw new Error("TH Mini App cache key is required.");
+  if (!key || typeof key !== "object") throw new Error("TH App cache key is required.");
   for (const field of ["instanceId", "appId", "digest"]) {
     if (typeof key[field] !== "string" || !key[field].trim() || key[field].length > 512) {
-      throw new Error(`TH Mini App cache key ${field} is invalid.`);
+      throw new Error(`TH App cache key ${field} is invalid.`);
     }
   }
-  if (!Number.isInteger(key.revision) || key.revision < 1) throw new Error("TH Mini App cache revision is invalid.");
-  if (!DIGEST_PATTERN.test(key.digest)) throw new Error("TH Mini App cache digest is invalid.");
+  if (!Number.isInteger(key.revision) || key.revision < 1) throw new Error("TH App cache revision is invalid.");
+  if (!DIGEST_PATTERN.test(key.digest)) throw new Error("TH App cache digest is invalid.");
 }
 
 function sameKey(left, right) {
@@ -28,37 +28,37 @@ function sameKey(left, right) {
 
 function assertSafeRelativePath(value) {
   if (typeof value !== "string" || !value || value.length > 4096 || value.includes("\\") || value.includes("\0")) {
-    throw new Error("TH Mini App cache path is invalid.");
+    throw new Error("TH App cache path is invalid.");
   }
   const segments = value.split("/");
   if (segments.some((segment) => !segment || segment === "." || segment === ".." || /[\u0000-\u001f]/.test(segment))) {
-    throw new Error("TH Mini App cache path escapes the package directory.");
+    throw new Error("TH App cache path escapes the package directory.");
   }
 }
 
 function assertDelivery(delivery, key) {
   if (!delivery || typeof delivery !== "object" || !delivery.ref || !Array.isArray(delivery.files)) {
-    throw new Error("TH Mini App cache delivery is invalid.");
+    throw new Error("TH App cache delivery is invalid.");
   }
   if (delivery.ref.kind !== "frontend" || delivery.ref.digest !== key.digest) {
-    throw new Error("TH Mini App cache delivery does not match the cache key.");
+    throw new Error("TH App cache delivery does not match the cache key.");
   }
   assertSafeRelativePath(delivery.entry);
   const paths = new Set();
   let totalBytes = 0;
   for (const file of delivery.files) {
-    if (!file || typeof file !== "object") throw new Error("TH Mini App cache file metadata is invalid.");
+    if (!file || typeof file !== "object") throw new Error("TH App cache file metadata is invalid.");
     assertSafeRelativePath(file.path);
-    if (paths.has(file.path)) throw new Error("TH Mini App cache delivery contains a duplicate file path.");
+    if (paths.has(file.path)) throw new Error("TH App cache delivery contains a duplicate file path.");
     if (!Number.isInteger(file.sizeBytes) || file.sizeBytes < 0 || !DIGEST_PATTERN.test(file.digest || "")) {
-      throw new Error("TH Mini App cache file metadata is invalid.");
+      throw new Error("TH App cache file metadata is invalid.");
     }
     paths.add(file.path);
     totalBytes += file.sizeBytes;
   }
-  if (!paths.has(delivery.entry)) throw new Error("TH Mini App cache delivery entry is missing.");
+  if (!paths.has(delivery.entry)) throw new Error("TH App cache delivery entry is missing.");
   if (delivery.ref.fileCount !== delivery.files.length || delivery.ref.sizeBytes !== totalBytes) {
-    throw new Error("TH Mini App cache delivery is incomplete.");
+    throw new Error("TH App cache delivery is incomplete.");
   }
   return new Map(delivery.files.map((file) => [file.path, file]));
 }
@@ -73,18 +73,18 @@ function resolveInside(root, relativePath) {
   assertSafeRelativePath(relativePath);
   const target = path.resolve(root, ...relativePath.split("/"));
   const prefix = `${path.resolve(root)}${path.sep}`;
-  if (!target.startsWith(prefix)) throw new Error("TH Mini App cache path escapes the package directory.");
+  if (!target.startsWith(prefix)) throw new Error("TH App cache path escapes the package directory.");
   return target;
 }
 
 function byteBuffer(value) {
   if (value instanceof Uint8Array) return Buffer.from(value.buffer, value.byteOffset, value.byteLength);
   if (value instanceof ArrayBuffer) return Buffer.from(value);
-  throw new Error("TH Mini App cache file bytes are invalid.");
+  throw new Error("TH App cache file bytes are invalid.");
 }
 
 function createThMiniAppFrontendCache(options) {
-  if (!options || typeof options.root !== "string" || !options.root) throw new Error("TH Mini App cache root is required.");
+  if (!options || typeof options.root !== "string" || !options.root) throw new Error("TH App cache root is required.");
   const root = path.resolve(options.root);
   const writesRoot = path.join(root, WRITES_DIRECTORY);
   const maxBytes = Number.isFinite(options.maxBytes) && options.maxBytes > 0 ? options.maxBytes : DEFAULT_MAX_BYTES;
@@ -218,13 +218,13 @@ function createThMiniAppFrontendCache(options) {
 
     async writeFile(writeId, relativePath, bytes) {
       const write = writes.get(writeId);
-      if (!write) throw new Error("TH Mini App cache write is not active.");
+      if (!write) throw new Error("TH App cache write is not active.");
       const expected = write.expectedFiles.get(relativePath);
-      if (!expected) throw new Error("TH Mini App cache file is not part of the package.");
+      if (!expected) throw new Error("TH App cache file is not part of the package.");
       const buffer = byteBuffer(bytes);
-      if (buffer.byteLength !== expected.sizeBytes) throw new Error("TH Mini App cache file size does not match the delivery.");
+      if (buffer.byteLength !== expected.sizeBytes) throw new Error("TH App cache file size does not match the delivery.");
       const digest = `sha256:${crypto.createHash("sha256").update(buffer).digest("hex")}`;
-      if (digest !== expected.digest) throw new Error("TH Mini App cache file digest does not match the delivery.");
+      if (digest !== expected.digest) throw new Error("TH App cache file digest does not match the delivery.");
       const target = resolveInside(write.temporaryDirectory, relativePath);
       await fs.mkdir(path.dirname(target), { recursive: true });
       await fs.writeFile(target, buffer);
@@ -233,11 +233,11 @@ function createThMiniAppFrontendCache(options) {
 
     async commitWrite(writeId) {
       const write = writes.get(writeId);
-      if (!write) throw new Error("TH Mini App cache write is not active.");
+      if (!write) throw new Error("TH App cache write is not active.");
       if (write.writtenPaths.size !== write.expectedFiles.size) {
         await fs.rm(write.temporaryDirectory, { recursive: true, force: true });
         writes.delete(writeId);
-        throw new Error("TH Mini App cache package is incomplete.");
+        throw new Error("TH App cache package is incomplete.");
       }
       await fs.writeFile(metadataPath(write.temporaryDirectory), JSON.stringify({
         version: CACHE_VERSION,

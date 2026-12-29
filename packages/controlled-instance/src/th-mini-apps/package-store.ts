@@ -536,6 +536,9 @@ function inspectArtifactRef(kind: ThMiniAppArtifactKind, files: readonly ThMiniA
 
 function assertFrontendFiles(manifest: ThMiniAppManifest, files: readonly ThMiniAppArtifactFile[]) {
   const { entry, pages } = manifest.frontend;
+  if (manifest.icon && !files.some((file) => `frontend/${file.path}` === manifest.icon)) {
+    throw new ThMiniAppPackageError("missing_entry", `Icon ${manifest.icon} is missing.`, manifest.icon);
+  }
   if (!files.some((file) => file.path === entry)) {
     throw new ThMiniAppPackageError("missing_entry", `Frontend entry ${entry} is missing.`, entry);
   }
@@ -585,7 +588,7 @@ function readProjectManifest(projectRoot: string, limits: ThMiniAppPackageLimits
   const manifestPath = path.join(projectRoot, TH_MINI_APP_MANIFEST_FILE);
   const stat = fs.lstatSync(manifestPath, { throwIfNoEntry: false });
   if (!stat || stat.isSymbolicLink() || !stat.isFile() || stat.nlink > 1) {
-    throw new ThMiniAppPackageError("invalid_manifest", "Project must contain a regular th-mini-app.json.", TH_MINI_APP_MANIFEST_FILE);
+    throw new ThMiniAppPackageError("invalid_manifest", "Project must contain a regular thapp.json.", TH_MINI_APP_MANIFEST_FILE);
   }
   if (stat.size > limits.maxFileBytes) {
     throw new ThMiniAppPackageError("file_too_large", "Project manifest exceeds the package file limit.", TH_MINI_APP_MANIFEST_FILE);
@@ -748,7 +751,7 @@ export class ThMiniAppPackageStore {
 
       const backendRoot = packageEntry(staging, "backend", Boolean(inspectedManifest.manifest.backend));
       if (!inspectedManifest.manifest.backend && backendRoot) {
-        throw new ThMiniAppPackageError("invalid_manifest", "The project contains backend/ but th-mini-app.json does not declare a backend.", "backend");
+        throw new ThMiniAppPackageError("invalid_manifest", "The project contains backend/ but thapp.json does not declare a backend.", "backend");
       }
       const backendTree = backendRoot ? inspectTree(backendRoot, this.limits) : undefined;
       if (inspectedManifest.manifest.backend && backendTree) {
@@ -850,7 +853,7 @@ export class ThMiniAppPackageStore {
       if (!inspectedManifest.manifest.miniAppId || !inspectedManifest.manifest.version) {
         throw new ThMiniAppPackageError(
           "invalid_manifest",
-          "Store packages must declare miniAppId and a canonical SemVer version in th-mini-app.json.",
+          "Store packages must declare miniAppId and a canonical SemVer version in thapp.json.",
           TH_MINI_APP_MANIFEST_FILE,
         );
       }
@@ -861,7 +864,7 @@ export class ThMiniAppPackageStore {
 
       const backendRoot = packageEntry(projectDirectory, "backend", Boolean(inspectedManifest.manifest.backend));
       if (!inspectedManifest.manifest.backend && backendRoot) {
-        throw new ThMiniAppPackageError("invalid_manifest", "The package contains backend/ but th-mini-app.json does not declare a backend.", "backend");
+        throw new ThMiniAppPackageError("invalid_manifest", "The package contains backend/ but thapp.json does not declare a backend.", "backend");
       }
       const backendTree = backendRoot ? inspectTree(backendRoot, this.limits) : undefined;
       if (inspectedManifest.manifest.backend && backendTree) {

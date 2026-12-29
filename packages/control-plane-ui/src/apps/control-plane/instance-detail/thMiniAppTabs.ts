@@ -1,8 +1,9 @@
 import type { ThMiniAppRecord } from "@task-handoff/protocol/th-mini-apps";
 import type { ThMiniAppRenderMode, SessionTab } from "../useInstanceSessions";
 
-export function thMiniAppTabSource(app: ThMiniAppRecord) {
+export function thMiniAppTabSource(app: ThMiniAppRecord, aiSessionId?: string) {
   return {
+    ...(aiSessionId ? { aiSessionId } : {}),
     appId: app.id,
     appRevision: app.revision,
     frontendDigest: app.frontend.digest,
@@ -52,7 +53,7 @@ export function syncThMiniAppTabSources(
       tab.label = app.name;
       tab.title = app.name;
       tab.source = {
-        ...thMiniAppTabSource(app),
+        ...thMiniAppTabSource(app, typeof tab.source?.aiSessionId === "string" ? tab.source.aiSessionId : undefined),
         ...(debugRequestRef && debugSessionRef
           ? {
             ...(debugRevision !== undefined ? { appRevision: debugRevision } : {}),

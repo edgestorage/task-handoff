@@ -627,7 +627,6 @@ function repositoryFor(
     notificationPush: notificationPushRepository(db, schema, mutate),
     thMiniAppCatalog: createThMiniAppCatalogRepository(db, {
       sources: schema.thMiniAppCatalogSources,
-      snapshots: schema.thMiniAppCatalogSnapshots,
       revisions: schema.thMiniAppCatalogRevisions,
     }),
     browserPolicy: {

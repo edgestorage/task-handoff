@@ -62,12 +62,14 @@ test("th-mini-app index atomically binds one App revision to one manifest and bo
       instanceId,
       name: "Workspace panel",
       description: "Read workspace state",
+      metadata: { surfaces: ["tab"], agentTools: [], icon: "frontend/assets/icon.png" },
       manifestDigest: manifestDigest("9"),
       frontend: frontend("1"),
       backend: backend("2"),
     });
     assert.match(created.id, /^th_mini_app_[a-z0-9]{13}$/);
     assert.equal(created.revision, 1);
+    assert.equal(created.icon, "frontend/assets/icon.png");
     assert.equal(created.stateRevision, 1);
     assert.equal(created.manifestDigest, manifestDigest("9"));
     assert.deepEqual((await fixture.repository.thMiniApps.getRevision(created.id, 1))?.frontend, frontend("1"));
@@ -80,6 +82,7 @@ test("th-mini-app index atomically binds one App revision to one manifest and bo
       backend: backend("3"),
     });
     assert.equal(updated.revision, 2);
+    assert.equal(updated.icon, undefined);
     assert.equal(updated.name, "Workspace panel v2");
     assert.equal(updated.description, "Updated metadata");
     assert.equal(updated.manifestDigest, manifestDigest("8"));
@@ -230,6 +233,60 @@ test("Compatibility for deployed th-mini-app ledgers: backend-package migration 
     fs.rmSync(dataDir, { recursive: true, force: true });
   }
 });
+
+for (const baseline of ["v0.0.84", "pre-consolidation"]) {
+  test(`TH App migration from ${baseline} preserves settings, revisions and installation identity`, async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "th-app-upgrade-"));
+    const paths = nodeAgentStorePaths(root);
+    const released = baseline === "v0.0.84";
+    try {
+      const legacy = new DatabaseSync(paths.databasePath);
+      legacy.exec(`CREATE TABLE na_migration_ledger (
+        id TEXT PRIMARY KEY NOT NULL, checksum TEXT NOT NULL, applied_at TEXT NOT NULL, details TEXT NOT NULL
+      )`);
+      const insert = legacy.prepare("INSERT INTO na_migration_ledger VALUES (?, ?, ?, '{}')");
+      for (const migration of nodeAgentMigrations) {
+        if (migration.id === (released ? "0043_th_mini_app_store" : "0046_th_mini_app_consolidation")) break;
+        legacy.exec(migration.sql);
+        insert.run(migration.id, migration.checksum, timestamp);
+      }
+      const instanceId = seedInstance(legacy);
+      legacy.prepare("INSERT INTO na_th_mini_app_state VALUES (?, 17, ?)").run(instanceId, timestamp);
+      legacy.prepare("INSERT INTO na_th_mini_app_settings VALUES (?, 7, NULL, ?)").run(instanceId, timestamp);
+      legacy.prepare(`INSERT INTO na_th_mini_apps
+        (id, instance_id, name, revision, state_revision, status, idle_since_at, created_at, updated_at)
+        VALUES ('app_old', ?, 'App', 1, 3, 'active', ?, ?, ?)`).run(instanceId, timestamp, timestamp, timestamp);
+      legacy.prepare(`INSERT INTO na_th_mini_app_revisions
+        (app_id, revision, manifest_digest, frontend_digest, frontend_size_bytes, frontend_file_count, created_at)
+        VALUES ('app_old', 1, ?, ?, 100, 4, ?)`).run(manifestDigest("9"), frontend("1").digest, timestamp);
+      if (!released) {
+        legacy.prepare(`INSERT INTO na_th_mini_app_store_origins VALUES ('app_old', ?, 'catalog_app', '1.0.0', ?, 1, ?, ?)`)
+          .run(instanceId, manifestDigest("2"), timestamp, timestamp);
+      }
+      legacy.close();
+      for (const expectedRevision of [17, 18]) {
+        const database = await openNodeAgentDatabase(paths);
+        try {
+          const apps = createNodeAgentRepository(database).thMiniApps;
+          const snapshot = await apps.snapshot(instanceId);
+          assert.equal(snapshot.revision, expectedRevision);
+          assert.deepEqual(snapshot.settings, { maxTemporaryApps: 7, temporaryIdleAfterMs: null });
+          assert.equal(snapshot.apps[0].retention, "saved");
+          assert.deepEqual(snapshot.apps[0].storeOrigin, released ? undefined : {
+            miniAppId: "catalog_app", version: "1.0.0", packageDigest: manifestDigest("2"), installedRevision: 1,
+          });
+          assert.equal(database.client.prepare("SELECT count(*) AS total FROM sqlite_master WHERE type='table' AND name GLOB 'na_th_mini_app*'").get()?.total, 8);
+          assert.deepEqual(database.client.prepare("PRAGMA foreign_key_check").all(), []);
+          if (expectedRevision === 17) await apps.archive(instanceId, "app_old");
+        } finally {
+          await database.close();
+        }
+      }
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+}
 
 test("th-mini-app archive, restore, Story binding, and deletion keep one authoritative index", async () => {
   const fixture = await createStoryDatabaseFixture("task-handoff-th-mini-app-lifecycle-");

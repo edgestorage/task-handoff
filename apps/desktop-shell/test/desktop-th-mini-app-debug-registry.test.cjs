@@ -174,7 +174,7 @@ test("Bridge and CDP envelopes stay on the registered target and enforce the pro
     id: 1,
     error: {
       code: -32601,
-      message: "The CDP method is outside the TH Mini App debug profile.",
+      message: "The CDP method is outside the TH App debug profile.",
       data: "TH_MINI_APP_DEBUG_CDP_METHOD_DENIED",
     },
   });

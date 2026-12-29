@@ -32,7 +32,7 @@ if (process.env.TASK_HANDOFF_OFFICIAL_ACCOUNT_ENABLED !== undefined) {
 }
 if (process.env.TASK_HANDOFF_TH_MINI_APPS_ENABLED !== undefined) {
   const expectedThMiniApps = process.env.TASK_HANDOFF_TH_MINI_APPS_ENABLED === '1';
-  assert.equal(config.extra?.featureFlags?.thMiniApps, expectedThMiniApps, `Unexpected TH Mini Apps feature state: ${config.extra?.featureFlags?.thMiniApps}`);
+  assert.equal(config.extra?.featureFlags?.thMiniApps, expectedThMiniApps, `Unexpected TH Apps feature state: ${config.extra?.featureFlags?.thMiniApps}`);
 }
 
 const embeddedCloud = config.extra?.cloudEnvironment;

@@ -56,17 +56,17 @@ export const TH_MINI_APP_AGENT_READ_ONLY_TOOLS = new Set<ThMiniAppAgentToolName>
 ]);
 
 export const TH_MINI_APP_AGENT_TOOL_DESCRIPTIONS: Record<ThMiniAppAgentToolName, string> = {
-  th_mini_app_list: "Find existing TH Mini Apps on this instance, including apps bound to a Story. Browse pages for the appId, current revision and supported surfaces (tab or widget) without opening an app.",
-  th_mini_app_describe: "Inspect a TH Mini App by appId without opening it. Returns the current revision and declared tools with exact names, inputSchema and annotations.readOnlyHint. Use these to prepare th_mini_app_call.",
-  th_mini_app_present: "Open a TH Mini App as an interactive Widget in this AI Session without running an app tool. Requires the widget surface and replaces any current Widget. Tab-only apps cannot be presented here.",
-  th_mini_app_call: "Run a TH Mini App's declared frontend or backend tool. Pass the name and arguments from th_mini_app_describe. The host derives read/write mode from the current revision and shows the Widget when supported, even for reads. Check isError before using structuredContent.",
-  th_mini_app_close: "Dismiss the active TH Mini App Widget in this AI Session. No appId is needed. This does not delete the app or close Widgets in other sessions.",
-  th_mini_app_create: "Create a TH Mini App from a project with th-mini-app.json, frontend/ and optional backend/. Defaults to temporary history. Use saved for tools the user wants to keep.",
+  th_mini_app_list: "Find existing TH Apps on this instance, including apps bound to a Story. Browse pages for the appId, current revision and supported surfaces (tab or widget) without opening an app.",
+  th_mini_app_describe: "Inspect a TH App by appId without opening it. Returns the current revision and declared tools with exact names, inputSchema and annotations.readOnlyHint. Use these to prepare th_mini_app_call.",
+  th_mini_app_present: "Open a TH App as an interactive Widget in this AI Session without running an app tool. Requires the widget surface and replaces any current Widget. Tab-only apps cannot be presented here.",
+  th_mini_app_call: "Run a TH App's declared frontend or backend tool. Pass the name and arguments from th_mini_app_describe. The host derives read/write mode from the current revision and shows the Widget when supported, even for reads. Check isError before using structuredContent.",
+  th_mini_app_close: "Dismiss the active TH App Widget in this AI Session. No appId is needed. This does not delete the app or close Widgets in other sessions.",
+  th_mini_app_create: "Create a TH App from a project with thapp.json, frontend/ and optional backend/. Defaults to temporary history. Use saved for tools the user wants to keep.",
   th_mini_app_save: "Keep a temporary app and its project files without changing its identity or content revision.",
   th_mini_app_checkout: "Copy a managed project into a new directory under the session working directory. Edit the copy, then use th_mini_app_update.",
   th_mini_app_fork: "Create an independent saved local copy without private data or store ownership. Prefer this for customizing store apps.",
-  th_mini_app_update: "Replace an active TH Mini App from a complete runtime project directory, not a patch. Pass its current revision as expectedRevision. On conflict, inspect the latest revision before retrying. Omit storyId to preserve the binding or pass null to detach.",
-  th_mini_app_debug_access: "Debug a TH Mini App in an Electron webview via CDP. Start with appId and expectedRevision; if pending, continue with requestRef alone. Ready returns cdpWebSocketUrl, token and expiresAt for that revision. No browser tab or iframe fallback.",
+  th_mini_app_update: "Replace an active TH App from a complete runtime project directory, not a patch. Pass its current revision as expectedRevision. On conflict, inspect the latest revision before retrying. Omit storyId to preserve the binding or pass null to detach.",
+  th_mini_app_debug_access: "Debug a TH App in an Electron webview via CDP. Start with appId and expectedRevision; if pending, continue with requestRef alone. Ready returns cdpWebSocketUrl, token and expiresAt for that revision. No browser tab or iframe fallback.",
 };
 
 const ThMiniAppAgentToolResolutionConsumerSchema = z.object({
@@ -96,7 +96,7 @@ export const ThMiniAppAgentRevisionInputSchema = z.object({
   expectedRevision: z.number().int().positive(),
 });
 export const ThMiniAppAgentCheckoutResultSchema = z.object({ projectPath: z.string().min(1) });
-const ThMiniAppProjectPathSchema = z.string().trim().min(1).max(4096).describe("Runtime directory with th-mini-app.json, frontend/ and optional backend/. Relative to Session cwd unless absolute.");
+const ThMiniAppProjectPathSchema = z.string().trim().min(1).max(4096).describe("Runtime directory with thapp.json, frontend/ and optional backend/. Relative to Session cwd unless absolute. Optional icon: frontend/assets/icon.png. Declare top-level tools with implementation frontend (Widget: window.thapp.tools.register) or backend (same-name backend.methods entry; export registerTools(tools) and call tools.register). window.thapp exposes app, backend, tools and session. Declare host.permissions for session.read, session.send and additionally session.steer for steering. Sending requires user confirmation.");
 export const ThMiniAppAgentCreateInputSchema = z.object({
   retention: ThMiniAppRetentionSchema.optional(),
   projectPath: ThMiniAppProjectPathSchema,

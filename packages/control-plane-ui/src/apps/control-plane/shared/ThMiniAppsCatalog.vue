@@ -3,8 +3,7 @@
     <header class="th-mini-apps-catalog-header">
       <Tabs v-model="view" class="catalog-tabs">
         <TabsList class="catalog-tab-list" :aria-label="t('sessions.tabs.allThMiniApps')">
-          <TabsTrigger value="saved"><Star :size="14" aria-hidden="true" />{{ t('instances.settings.miniMine') }}</TabsTrigger>
-          <TabsTrigger value="temporary"><History :size="14" aria-hidden="true" />{{ t('instances.settings.miniHistory') }}</TabsTrigger>
+          <TabsTrigger value="library"><Boxes :size="14" aria-hidden="true" />{{ t('sessions.tabs.allThMiniApps') }}</TabsTrigger>
           <TabsTrigger v-if="catalog && instance" value="store"><Store :size="14" aria-hidden="true" />{{ t('instances.settings.thMiniAppStoreTabStore') }}</TabsTrigger>
         </TabsList>
       </Tabs>
@@ -20,11 +19,13 @@
         :update-source="catalog.updateStoreSource" :refresh-source="catalog.refreshStoreSource" :remove-source="catalog.removeStoreSource"
         :install="catalog.installFromStore" @open="$emit('open', $event)" />
     </ScrollArea>
-    <ScrollArea v-else-if="orderedApps.length" type="auto" :horizontal="false" class="th-mini-apps-catalog-scroll">
-      <div class="th-mini-apps-catalog-list">
-        <ThMiniAppCard v-for="app in orderedApps" :key="app.id" v-slot="{ canOpen }" :app="app" @open="$emit('open', app.id)">
+    <ScrollArea v-else-if="sections.length" type="auto" :horizontal="false" class="th-mini-apps-catalog-scroll">
+      <section v-for="section in sections" :key="section.key" class="catalog-section">
+        <h3><component :is="section.key === 'saved' ? Star : History" :size="15" aria-hidden="true" />{{ t(section.key === 'saved' ? 'instances.settings.miniMine' : 'instances.settings.miniHistory') }}<span>{{ section.apps.length }}</span></h3>
+        <div class="th-mini-apps-catalog-list">
+        <ThMiniAppCard v-for="app in section.apps" :key="app.id" v-slot="{ canOpen }" :app="app" @open="$emit('open', app.id)">
           <Button type="button" variant="ghost" class="catalog-open" :disabled="!canOpen" @click="$emit('open', app.id)">
-            <span class="catalog-icon" aria-hidden="true"><Boxes :size="19" /></span>
+            <span class="catalog-icon" aria-hidden="true"><ThMiniAppIcon :app="app" :size="36" :fallback-size="19" /></span>
             <span class="catalog-copy">
               <strong :title="app.name">{{ app.name }}</strong>
               <span class="catalog-description" :title="app.description">{{ canOpen ? app.description || t('sessions.tabs.thMiniAppNoDescription') : t('instances.settings.miniWidgetOnly') }}</span>
@@ -38,16 +39,13 @@
             </span>
           </Button>
         </ThMiniAppCard>
-      </div>
+        </div>
+      </section>
     </ScrollArea>
     <div v-else class="th-mini-apps-catalog-empty" role="status">
-      <component :is="search.trim() ? Search : view === 'saved' ? Star : History" :size="24" aria-hidden="true" />
-      <span>{{ t(search.trim() ? 'instances.settings.thMiniAppStoreCandidatesNoMatch' : view === 'saved' ? 'instances.settings.miniSavedEmpty' : 'instances.settings.miniHistoryEmpty') }}</span>
+      <component :is="search.trim() ? Search : Boxes" :size="24" aria-hidden="true" />
+      <span>{{ t(search.trim() ? 'instances.settings.thMiniAppStoreCandidatesNoMatch' : 'instances.settings.thMiniAppsEmptyTitle') }}</span>
       <Button v-if="search.trim()" size="sm" variant="outline" @click="search = ''">{{ t('instances.settings.miniClearSearch') }}</Button>
-      <Button v-else-if="apps.length" size="sm" variant="outline" @click="view = view === 'saved' ? 'temporary' : 'saved'">
-        <component :is="view === 'saved' ? History : Star" :size="14" aria-hidden="true" />
-        {{ t(view === 'saved' ? 'instances.settings.miniHistory' : 'instances.settings.miniMine') }}
-      </Button>
       <Button v-else-if="catalog && instance" size="sm" variant="outline" @click="view = 'store'">
         <Store :size="14" aria-hidden="true" />{{ t('instances.settings.miniBrowseStore') }}
       </Button>
@@ -64,13 +62,14 @@ import type { InstanceBoardItem } from "../../../api/types";
 import { thMiniAppCatalogKey } from "../useThMiniAppCatalog";
 import InstanceThMiniAppsStoreSection from "../instance-settings/InstanceThMiniAppsStoreSection.vue";
 import ThMiniAppCard from "./ThMiniAppCard.vue";
+import ThMiniAppIcon from "./ThMiniAppIcon.vue";
 import ControlPlaneInput from "./ControlPlaneInput.vue";
 import type { ThMiniAppRecord } from "@task-handoff/protocol/th-mini-apps";
 import { Button } from "../../../components/ui/button";
 import { ScrollArea } from "../../../components/ui/scroll-area";
 import { formatDateTime } from "../../../i18n/presentation";
 import { useControlPlaneLocale } from "../../../i18n";
-import { compareThMiniAppsForLaunch } from "./thMiniAppLaunch";
+import { thMiniAppLibrarySections } from "./thMiniAppLaunch";
 
 const props = defineProps<{
   apps: ThMiniAppRecord[];
@@ -84,7 +83,7 @@ defineEmits<{
 const { t } = useI18n();
 const { locale } = useControlPlaneLocale();
 const catalog = inject(thMiniAppCatalogKey, undefined);
-const view = ref("saved");
+const view = ref("library");
 const queries = ref<Record<string, string>>({});
 const search = computed({
   get: () => queries.value[view.value] ?? "",
@@ -92,14 +91,10 @@ const search = computed({
 });
 const searchLabel = computed(() => t(view.value === "store" ? "instances.settings.miniSearchStore" : "instances.settings.miniSearch"));
 watch(() => props.instance?.id, () => {
-  view.value = "saved";
+  view.value = "library";
   queries.value = {};
 });
-const orderedApps = computed(() => {
-  const query = search.value.trim().toLocaleLowerCase(locale.value);
-  return props.apps.filter((app) => app.retention === view.value &&
-    `${app.name} ${app.description || ""}`.toLocaleLowerCase(locale.value).includes(query)).sort(compareThMiniAppsForLaunch);
-});
+const sections = computed(() => thMiniAppLibrarySections(props.apps, search.value, locale.value));
 
 function lastOpenedLabel(app: ThMiniAppRecord) {
   return app.lastOpenedAt
@@ -139,7 +134,10 @@ function lastOpenedLabel(app: ThMiniAppRecord) {
 .catalog-search > svg { position: absolute; left: 10px; color: var(--text-muted); pointer-events: none; }
 .catalog-search :deep(input) { min-width: 0; min-height: 32px; padding-left: 31px; }
 .th-mini-apps-catalog-scroll { min-width: 0; min-height: 0; }
-.catalog-store, .th-mini-apps-catalog-list { padding: 16px; }
+.catalog-store, .catalog-section { padding: 16px; }
+.catalog-section + .catalog-section { padding-top: 4px; }
+.catalog-section h3 { margin: 0 0 10px; display: flex; align-items: center; gap: 7px; color: var(--text-strong); font-size: 14px; font-weight: 500; }
+.catalog-section h3 span { font-size: 12px; font-weight: 400; color: var(--text-muted); }
 .th-mini-apps-catalog-list {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 336px), 1fr));
@@ -171,7 +169,7 @@ function lastOpenedLabel(app: ThMiniAppRecord) {
   .th-mini-apps-catalog-header { flex-direction: column; align-items: stretch; padding: 10px; }
   .catalog-tab-list, .catalog-search { width: 100%; }
   .catalog-tab-list :deep(button) { flex: 1; min-width: 0; padding: 0 4px; }
-  .catalog-store, .th-mini-apps-catalog-list { padding: 10px; }
+  .catalog-store, .catalog-section { padding: 10px; }
 }
 @container mini-catalog (max-width: 310px) {
   .catalog-tab-list :deep(svg) { display: none; }

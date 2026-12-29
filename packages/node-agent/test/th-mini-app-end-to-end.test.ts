@@ -76,7 +76,7 @@ function seedDatabase(client: import("node:sqlite").DatabaseSync) {
     .run(instanceId, timestamp, timestamp);
   client.prepare(`INSERT INTO na_stories
     (id, title, description, archived_at, max_idle_ai_sessions, next_document_sequence, created_at, updated_at)
-    VALUES (?, 'TH Mini App Story', NULL, NULL, 5, 1, ?, ?)`)
+    VALUES (?, 'TH App Story', NULL, NULL, 5, 1, ?, ?)`)
     .run(storyId, timestamp, timestamp);
 }
 
@@ -99,8 +99,10 @@ async function waitForPublishedEvent(
 }
 
 function addWaitMethod(projectRoot: string) {
-  const manifestPath = path.join(projectRoot, "th-mini-app.json");
+  const manifestPath = path.join(projectRoot, "thapp.json");
   const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
+  manifest.icon = "frontend/icon.svg";
+  fs.writeFileSync(path.join(projectRoot, manifest.icon), "<svg/>");
   manifest.backend.methods.push({
     id: "test.wait",
     inputSchema: { type: "object", properties: {}, required: [], additionalProperties: false },
@@ -119,7 +121,7 @@ methods["test.wait"] = async () => {
 `);
 }
 
-test("one TH Mini App crosses Agent creation, both hosts, backend Bridge, cancellation, revision update, archive, and restore", async (t) => {
+test("one TH App crosses Agent creation, both hosts, backend Bridge, cancellation, revision update, archive, and restore", async (t) => {
   const previousMode = process.env.TASK_HANDOFF_CONTROL_MODE;
   const previousToken = process.env.TASK_HANDOFF_REGISTRATION_TOKEN;
   process.env.TASK_HANDOFF_CONTROL_MODE = "controlled";
@@ -154,7 +156,7 @@ test("one TH Mini App crosses Agent creation, both hosts, backend Bridge, cancel
   addWaitMethod(projectV1);
   fs.writeFileSync(path.join(projectV1, "source.ts"), "managed source");
   fs.cpSync(projectV1, projectV2, { recursive: true });
-  const projectV2ManifestPath = path.join(projectV2, "th-mini-app.json");
+  const projectV2ManifestPath = path.join(projectV2, "thapp.json");
   const projectV2Manifest = JSON.parse(fs.readFileSync(projectV2ManifestPath, "utf8"));
   projectV2Manifest.name = "Workspace panel v2";
   projectV2Manifest.description = "Read workspace state v2";
@@ -286,6 +288,14 @@ test("one TH Mini App crosses Agent creation, both hosts, backend Bridge, cancel
   assert.equal(snapshotApp.storyId, storyId);
   assert.equal(snapshotApp.revision, 1);
   assert.equal(snapshotApp.frontend.digest, created.frontendDigest);
+  assert.equal(snapshotApp.icon, "frontend/icon.svg");
+  const iconResponse = await nodeApp.inject({
+    method: "GET",
+    url: `/api/node-agent/instances/${instanceId}/th-mini-apps/${created.appId}/frontend/files/icon.svg?revision=1&digest=${encodeURIComponent(created.frontendDigest)}`,
+  });
+  assert.equal(iconResponse.statusCode, 200, iconResponse.body);
+  assert.match(String(iconResponse.headers["content-type"]), /^image\/svg\+xml/);
+  assert.equal(iconResponse.body, "<svg/>");
   assert.equal(snapshotApp.hasBackend, true);
   assert.equal("backend" in snapshotApp, false);
   assert.equal("instance" in snapshotApp, false);
@@ -301,6 +311,7 @@ test("one TH Mini App crosses Agent creation, both hosts, backend Bridge, cancel
   assert.deepEqual(delivery.files.map((file: { path: string }) => file.path), [
     "assets/app.js",
     "assets/style.css",
+    "icon.svg",
     "index.html",
   ]);
   assert.equal(delivery.files.some((file: { path: string }) => file.path.includes("index.js")), false);

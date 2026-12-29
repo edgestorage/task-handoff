@@ -11,7 +11,7 @@ export function fileAccessScopeRuntimeEnvironment(environment: NodeJS.ProcessEnv
   };
 }
 
-/** TH Mini App debugging is enabled by default, but can be rolled back without
+/** TH App debugging is enabled by default, but can be rolled back without
  * disabling the normal iframe, Bridge, or backend feature. */
 export function thMiniAppDebugFeatureEnabled(environment: NodeJS.ProcessEnv = process.env) {
   const value = environment.TASK_HANDOFF_TH_MINI_APP_DEBUG_ENABLED?.trim().toLowerCase();

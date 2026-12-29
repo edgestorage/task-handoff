@@ -84,7 +84,7 @@ test("Web transport preserves structured Control Plane errors for binary downloa
     response.end(JSON.stringify({
       error: {
         code: "TH_MINI_APP_NOT_FOUND",
-        message: "TH Mini App was not found.",
+        message: "TH App was not found.",
         retryable: false,
         requestId: "req_1",
       },

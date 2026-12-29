@@ -76,7 +76,7 @@
     <template v-for="app in recentThMiniAppItems" :key="`th-mini-app-${app.id}`">
       <DropdownMenuSub v-if="thMiniAppDebugAvailable || app.retention === 'temporary'">
         <DropdownMenuSubTrigger class="app-launch-menu-item" :disabled="launching">
-          <Boxes :size="14" />
+          <ThMiniAppIcon :app="app" :size="14" />
           <span>
             <strong>{{ app.name }}</strong>
             <small>{{ app.description || `${t("sessions.tabs.thMiniAppRevision", { revision: app.revision })} · ${app.id}` }}</small>
@@ -108,7 +108,7 @@
         :disabled="launching"
         @select="$emit('launch', app.id)"
       >
-        <Boxes :size="14" />
+        <ThMiniAppIcon :app="app" :size="14" />
         <span>
           <strong>{{ app.name }}</strong>
           <small>{{ app.description || `${t("sessions.tabs.thMiniAppRevision", { revision: app.revision })} · ${app.id}` }}</small>
@@ -123,7 +123,7 @@
       <LayoutGrid :size="14" />
       <span>
         <strong>{{ t("sessions.tabs.allThMiniApps") }}</strong>
-        <small>{{ t('instances.settings.miniHistory') }} · {{ t('instances.settings.thMiniAppStoreTitle') }}</small>
+        <small>{{ t('instances.settings.miniMine') }} · {{ t('instances.settings.miniHistory') }} · {{ t('instances.settings.thMiniAppStoreTabStore') }}</small>
       </span>
     </DropdownMenuItem>
   </template>
@@ -153,6 +153,7 @@ import { ScrollArea } from "../../../components/ui/scroll-area";
 import type { LaunchableApp } from "../useInstanceSessions";
 import AppLaunchIcon from "./AppLaunchIcon.vue";
 import { recentThMiniApps } from "./thMiniAppLaunch";
+import ThMiniAppIcon from "./ThMiniAppIcon.vue";
 import { useSaveMiniApp } from "./useSaveMiniApp";
 import { useBrowserProfiles, usesDefaultProfileName } from "../useBrowserProfiles";
 import { formatBytes } from "../../../i18n/presentation";

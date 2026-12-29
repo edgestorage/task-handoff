@@ -1,10 +1,17 @@
 <template>
-  <Button v-if="app?.hasProject" type="button" variant="ghost" size="icon-sm" :aria-label="label" :title="label"
-    :disabled="pending || app.retention === 'saved'" @click.stop="saveMiniApp(app)">
-    <LoaderCircle v-if="pending" :size="15" class="animate-spin motion-reduce:animate-none" />
-    <Check v-else-if="app.retention === 'saved'" :size="15" />
-    <Save v-else :size="15" />
-  </Button>
+  <TooltipProvider v-if="app?.hasProject" :delay-duration="120">
+    <Tooltip>
+      <TooltipTrigger as-child>
+        <Button type="button" variant="ghost" size="icon-sm" :aria-label="label" class="disabled:pointer-events-auto disabled:hover:bg-transparent"
+          :disabled="pending || app.retention === 'saved'" @click.stop="saveMiniApp(app)">
+          <LoaderCircle v-if="pending" :size="15" class="animate-spin motion-reduce:animate-none" />
+          <Check v-else-if="app.retention === 'saved'" :size="15" />
+          <Save v-else :size="15" />
+        </Button>
+      </TooltipTrigger>
+      <TooltipContent side="top">{{ label }}</TooltipContent>
+    </Tooltip>
+  </TooltipProvider>
 </template>
 
 <script setup lang="ts">
@@ -13,6 +20,7 @@ import { useI18n } from "vue-i18n";
 import { Check, LoaderCircle, Save } from "@lucide/vue";
 import type { ThMiniAppRecord } from "@task-handoff/protocol/th-mini-apps";
 import { Button } from "../../../components/ui/button";
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "../../../components/ui/tooltip";
 import { useSaveMiniApp } from "./useSaveMiniApp";
 
 const props = defineProps<{ app?: ThMiniAppRecord }>();

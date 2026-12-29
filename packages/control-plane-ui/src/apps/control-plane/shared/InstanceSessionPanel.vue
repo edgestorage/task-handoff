@@ -15,7 +15,7 @@
     @open-app-session="(instanceId, sessionId) => emit('openAppSession', instanceId, sessionId)"
     @open-browser="(instanceId, url) => emit('openBrowser', instanceId, url)"
     @open-browser-target="(instanceId, targetId) => emit('openBrowserTarget', instanceId, targetId)"
-    @open-th-mini-app="(instanceId, appId) => emit('openThMiniApp', instanceId, appId)"
+    @open-th-mini-app="(instanceId, appId, aiSessionId) => emit('openThMiniApp', instanceId, appId, aiSessionId)"
     @select-ai-session="(instanceId, sessionId) => emit('selectAiSession', instanceId, sessionId)"
   />
 </template>
@@ -48,7 +48,7 @@ const emit = defineEmits<{
   openAppSession: [instanceId: string, sessionId: string];
   openBrowser: [instanceId: string, url?: string];
   openBrowserTarget: [instanceId: string, targetId: string];
-  openThMiniApp: [instanceId: string, appId: string];
+  openThMiniApp: [instanceId: string, appId: string, aiSessionId?: string];
   selectAiSession: [instanceId: string, sessionId: string];
 }>();
 

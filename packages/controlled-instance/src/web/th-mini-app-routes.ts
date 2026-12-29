@@ -99,7 +99,7 @@ export function registerThMiniAppRoutes(
   });
   if (!options.enabled) {
     const featureDisabled = async () => ({
-      error: { code: "feature_disabled", message: "TH Mini Apps are disabled for this TaskHandoff deployment." },
+      error: { code: "feature_disabled", message: "TH Apps are disabled for this TaskHandoff deployment." },
     });
     app.all("/api/internal/node-agent/th-mini-apps", route, async (_request, reply) => reply.code(403).send(await featureDisabled()));
     app.all("/api/internal/node-agent/th-mini-apps/*", route, async (_request, reply) => reply.code(403).send(await featureDisabled()));
@@ -107,7 +107,7 @@ export function registerThMiniAppRoutes(
   }
   const requireBridge = () => {
     if (!options.bridge) {
-      throw new ThMiniAppBridgeError("bridge_capability_denied", "TH Mini App backend execution is unavailable.", { statusCode: 503 });
+      throw new ThMiniAppBridgeError("bridge_capability_denied", "TH App backend execution is unavailable.", { statusCode: 503 });
     }
     return options.bridge;
   };

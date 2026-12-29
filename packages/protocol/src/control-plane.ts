@@ -457,7 +457,7 @@ export const ControlledInstanceFeatureCapabilitiesSchema = z.object({
   thctlInstanceConnections: ThctlInstanceConnectionsCapabilitiesSchema.optional(),
   // Additive capability: absence disables only th-mini-app entries and calls.
   thMiniApps: ThMiniAppCapabilitiesSchema.optional(),
-  // Additive capability: absence disables only Electron TH Mini App debugging.
+  // Additive capability: absence disables only Electron TH App debugging.
   thMiniAppDebug: ThMiniAppDebugCapabilitiesSchema.optional(),
   // Additive capability: absence disables only the trigger feature domain.
   triggers: TriggerCapabilitiesSchema.optional(),

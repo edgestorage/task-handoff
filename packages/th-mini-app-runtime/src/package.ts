@@ -14,6 +14,7 @@ export type ThMiniAppLoadedBackendPackage = {
   digest: string;
   manifestDigest: string;
   manifest: ThMiniAppBackendConfig;
+  toolNames?: readonly string[];
   files: readonly ThMiniAppArtifactFile[];
 };
 
@@ -86,7 +87,8 @@ export function loadThMiniAppBackendPackage(input: {
       throw new Error(`Declared Node dependency ${dependency.specifier} is missing from the package.`);
     }
   }
-  return Object.freeze({ root, digest, manifestDigest, manifest: backend, files: Object.freeze(files) });
+  const toolNames = input.manifest.tools?.filter((tool) => tool.implementation === "backend").map((tool) => tool.name) ?? [];
+  return Object.freeze({ root, digest, manifestDigest, manifest: backend, toolNames: Object.freeze(toolNames), files: Object.freeze(files) });
 }
 
 export function thMiniAppBackendEntryPath(backend: ThMiniAppLoadedBackendPackage) {

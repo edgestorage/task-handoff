@@ -127,9 +127,9 @@ test("private th-mini-app routes deliver frontend files and prepare frontend plu
 
   const staticProject = fs.mkdtempSync(path.join(workspaceRoot, "static-"));
   fs.cpSync(path.join(fixtureRoot, "frontend"), path.join(staticProject, "frontend"), { recursive: true });
-  const staticManifest = JSON.parse(fs.readFileSync(path.join(fixtureRoot, "th-mini-app.json"), "utf8"));
+  const staticManifest = JSON.parse(fs.readFileSync(path.join(fixtureRoot, "thapp.json"), "utf8"));
   delete staticManifest.backend;
-  fs.writeFileSync(path.join(staticProject, "th-mini-app.json"), JSON.stringify(staticManifest));
+  fs.writeFileSync(path.join(staticProject, "thapp.json"), JSON.stringify(staticManifest));
   const removedBackend = await app.inject({
     method: "POST",
     url: "/api/internal/node-agent/th-mini-apps/prepare",
@@ -170,9 +170,9 @@ test("private th-mini-app routes deliver frontend files and prepare frontend plu
   const orphanSource = fs.mkdtempSync(path.join(os.tmpdir(), "task-handoff-th-mini-app-orphan-"));
   fs.cpSync(fixtureRoot, orphanSource, { recursive: true });
   fs.appendFileSync(path.join(orphanSource, "frontend", "index.html"), "<div>orphan</div>");
-  const orphanManifest = JSON.parse(fs.readFileSync(path.join(orphanSource, "th-mini-app.json"), "utf8"));
+  const orphanManifest = JSON.parse(fs.readFileSync(path.join(orphanSource, "thapp.json"), "utf8"));
   orphanManifest.name = "Orphan panel";
-  fs.writeFileSync(path.join(orphanSource, "th-mini-app.json"), JSON.stringify(orphanManifest));
+  fs.writeFileSync(path.join(orphanSource, "thapp.json"), JSON.stringify(orphanManifest));
   const orphan = store.importProject(orphanSource);
   const orphanIndex = path.join(storeRoot, "index", `frontend-${orphan.frontend.ref.digest.slice("sha256:".length)}.json`);
   const orphanMetadata = JSON.parse(fs.readFileSync(orphanIndex, "utf8"));

@@ -27,11 +27,30 @@
     @navigation-departure="controller.handleNavigationDeparture()"
     @retry="controller.load()"
   />
+  <Dialog :open="!!pending" @update:open="(open) => { if (!open) pending?.finish(false) }">
+    <DialogContent v-if="pending" class="min-w-0 sm:max-w-md">
+      <DialogHeader>
+        <DialogTitle class="break-words">{{ t('sessions.tabs.miniSendTitle', { app: title }) }}</DialogTitle>
+        <DialogDescription class="break-words">{{ aiSession?.title }} · {{ pending.id }} · {{ t(`sessions.tabs.miniSendMode.${pending.mode}`) }}</DialogDescription>
+      </DialogHeader>
+      <ScrollArea class="min-w-0 max-h-64 rounded-md border p-3">
+        <div dir="auto" class="whitespace-pre-wrap text-sm [overflow-wrap:anywhere]">{{ pending.text }}</div>
+      </ScrollArea>
+      <DialogFooter>
+        <Button variant="outline" @click="pending.finish(false)">{{ t('sessions.tabs.miniSendCancel') }}</Button>
+        <Button @click="pending.finish(true)">{{ t('sessions.tabs.miniSendOnce') }}</Button>
+      </DialogFooter>
+    </DialogContent>
+  </Dialog>
 </template>
 
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
+import type { ControlPlaneAiSessionSummary, ThMiniAppSessionHost } from "@task-handoff/control-plane-client";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "../../../components/ui/dialog";
+import { Button } from "../../../components/ui/button";
+import { ScrollArea } from "../../../components/ui/scroll-area";
 import ThMiniAppIframeHost from "./ThMiniAppIframeHost.vue";
 import ThMiniAppWebviewHost from "./ThMiniAppWebviewHost.vue";
 import {
@@ -61,6 +80,7 @@ import {
 const props = withDefaults(defineProps<{
   appId: string;
   appRevision: number;
+  aiSession?: ControlPlaneAiSessionSummary;
   debugRequestRef?: string;
   debugSessionRef?: string;
   frontendDigest: string;
@@ -76,6 +96,39 @@ const props = withDefaults(defineProps<{
 });
 
 const { t } = useI18n();
+const pending = ref<{ id: string; mode: string; text: string; finish: (allow: boolean) => void }>();
+
+function sessionHost(): ThMiniAppSessionHost | undefined {
+  const id = props.aiSession?.id;
+  if (!id) return;
+  const { instanceId, appId, appRevision } = props;
+  const current = () => props.instanceId === instanceId && props.appId === appId && props.appRevision === appRevision
+    && props.aiSession?.id === id ? props.aiSession : undefined;
+  return {
+    id,
+    current,
+    subscribe: (listener) => watch(() => {
+      const session = current();
+      return [session?.title, session?.agent, session?.status, session?.phase, session?.queue.items.length, session?.actions?.send, session?.actions?.interrupt];
+    }, listener),
+    confirm: ({ text, mode }, signal) => new Promise((resolve) => {
+      if (signal.aborted || !current() || pending.value || document.hidden) return resolve(false);
+      const cancel = () => finish(false);
+      const finish = (allow: boolean) => {
+        signal.removeEventListener("abort", cancel);
+        document.removeEventListener("visibilitychange", cancel);
+        pending.value = undefined;
+        resolve(allow && !!current() && !document.hidden);
+      };
+      signal.addEventListener("abort", cancel, { once: true });
+      document.addEventListener("visibilitychange", cancel, { once: true });
+      pending.value = { id, text, mode, finish };
+    }),
+    send: ({ text, mode }) => sharedControlPlaneClient.aiSessions.sendMessage(instanceId, id, {
+      message: text, mode, clientRequestId: createBrowserUuid(),
+    }),
+  };
+}
 const emit = defineEmits<{ readyChange: [ready: boolean] }>();
 const backendTraces = ref<ThMiniAppDebugBackendInvocation[]>([]);
 const state = reactive<ThMiniAppSurfaceSnapshot>({
@@ -112,6 +165,7 @@ const controller = createThMiniAppSurfaceController({
   resolveEntryDocumentUrl: (url) => new URL(url, window.location.href).href,
   renderMode: () => props.renderMode,
   requiresAgentChannel: () => props.requiresAgentChannel,
+  sessionHost,
   debugRequest: () => debugRequest.value,
   debugHost: debugAdapter,
   onChange: (snapshot) => Object.assign(state, snapshot),
@@ -132,7 +186,7 @@ let removeRevoked: (() => void) | undefined;
 let removeTrace: (() => void) | undefined;
 
 watch(
-  () => [props.appId, props.appRevision, props.frontendDigest, props.instanceId, props.renderMode, props.requiresAgentChannel, props.debugRequestRef, props.debugSessionRef] as const,
+  () => [props.appId, props.appRevision, props.frontendDigest, props.instanceId, props.aiSession?.id, props.renderMode, props.requiresAgentChannel, props.debugRequestRef, props.debugSessionRef] as const,
   () => {
     backendTraces.value = [];
     void controller.load();

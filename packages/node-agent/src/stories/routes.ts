@@ -634,7 +634,7 @@ export function registerNodeStoryRoutes(app: FastifyInstance, state: NodeAgentSt
     const { id, sessionId, tool } = InstanceSessionThMiniAppToolParamsSchema.parse(request.params);
     const { instance } = await sessionForTool(state, id, sessionId, bearerToken(request.headers), options.aiSessionProjection);
     if (!options.thMiniApps || !supportsControlledInstanceThMiniApps(instance.capabilities)) {
-      throw Object.assign(new Error("TH Mini App Agent tools are unavailable."), { code: "TH_MINI_APP_AGENT_TOOLS_UNAVAILABLE", statusCode: 503 });
+      throw Object.assign(new Error("TH App Agent tools are unavailable."), { code: "TH_MINI_APP_AGENT_TOOLS_UNAVAILABLE", statusCode: 503 });
     }
     const body = z.object({ input: z.unknown() }).parse(request.body || {});
     if (tool === "th_mini_app_list") {
@@ -652,7 +652,7 @@ export function registerNodeStoryRoutes(app: FastifyInstance, state: NodeAgentSt
     if (tool === "th_mini_app_describe") {
       const input = ThMiniAppAgentDescribeInputSchema.parse(body.input ?? {});
       const result = await options.thMiniApps.getAgentApp(id, input.appId);
-      if (!result?.metadata) throw Object.assign(new Error("TH Mini App was not found."), { code: "TH_MINI_APP_NOT_FOUND", statusCode: 404 });
+      if (!result?.metadata) throw Object.assign(new Error("TH App was not found."), { code: "TH_MINI_APP_NOT_FOUND", statusCode: 404 });
       const { record, metadata } = result;
       return {
         data: ThMiniAppAgentDescribeResultSchema.parse({
@@ -679,7 +679,7 @@ export function registerNodeStoryRoutes(app: FastifyInstance, state: NodeAgentSt
       const input = ThMiniAppAgentPresentInputSchema.parse(body.input ?? {});
       const change = await options.thMiniApps.presentSessionWidget(id, sessionId, input.appId);
       const appRevision = change.snapshot.widget?.appRevision;
-      if (!appRevision) throw Object.assign(new Error("TH Mini App could not be presented."), { code: "TH_MINI_APP_NOT_FOUND", statusCode: 404 });
+      if (!appRevision) throw Object.assign(new Error("TH App could not be presented."), { code: "TH_MINI_APP_NOT_FOUND", statusCode: 404 });
       return {
         data: ThMiniAppAgentPresentResultSchema.parse({
           appId: change.snapshot.widget?.appId ?? input.appId,
@@ -732,7 +732,7 @@ export function registerNodeStoryRoutes(app: FastifyInstance, state: NodeAgentSt
           data: ThMiniAppDebugAccessResultSchema.parse({
             status: "unsupported",
             code: "TH_MINI_APP_DEBUG_UNSUPPORTED",
-            message: "TH Mini App debugging is unavailable for this controlled instance.",
+            message: "TH App debugging is unavailable for this controlled instance.",
           }),
         };
       }

@@ -210,7 +210,21 @@ async function runInvoke(frame) {
   invocation = frame;
   const module = await import(pathToFileURL(process.argv[1]).href);
   const methods = module.methods && typeof module.methods === "object" ? module.methods : undefined;
-  const handler = methods && methods[frame.method];
+  const handlers = new Map(Object.entries(methods || {}));
+  if (typeof module.registerTools === "function") {
+    const names = Object.freeze(frame.toolNames.slice());
+    await module.registerTools(Object.freeze({
+      names,
+      register(name, handler) {
+        if (!names.includes(name)) throw new Error("Undeclared backend tool: " + name);
+        if (typeof handler !== "function") throw new Error("Invalid backend tool handler: " + name);
+        if (handlers.has(name)) throw new Error("Duplicate backend handler: " + name);
+        handlers.set(name, handler);
+        return () => handlers.get(name) === handler && handlers.delete(name);
+      },
+    }));
+  }
+  const handler = handlers.get(frame.method);
   if (typeof handler !== "function") {
     finish({ type: "result", abiVersion: ABI, requestId: frame.requestId, ok: false, error: { code: "backend_failed", message: "The backend does not export the declared method.", retryable: false } });
     return;
@@ -701,6 +715,7 @@ export class NodeExecutorAdapter implements ThMiniAppExecutorAdapter {
           appId: request.appId,
           revision: request.revision,
           method: request.method.id,
+          toolNames: request.backend.toolNames ?? [],
           input: request.input,
           capabilities: [...request.capabilities],
           limits: request.limits,

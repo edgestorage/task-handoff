@@ -38,7 +38,7 @@ const TH_MINI_APP_DEBUG_CDP_DENIED_METHODS = new Set([
   "Page.navigate",
 ]);
 
-/** The TH Mini App target profile never exposes the browser target directory,
+/** The TH App target profile never exposes the browser target directory,
  * cross-target attachment, request interception, or host navigation. */
 export function supportsThMiniAppDebugCdpMethod(input: unknown): input is string {
   if (typeof input !== "string") return false;
@@ -51,7 +51,7 @@ export function supportsThMiniAppDebugCdpMethod(input: unknown): input is string
 
 export function assertThMiniAppDebugCdpMethod(input: unknown) {
   if (!supportsThMiniAppDebugCdpMethod(input)) {
-    throw Object.assign(new Error("The CDP method is outside the TH Mini App debug profile."), {
+    throw Object.assign(new Error("The CDP method is outside the TH App debug profile."), {
       code: "TH_MINI_APP_DEBUG_CDP_METHOD_DENIED",
     });
   }

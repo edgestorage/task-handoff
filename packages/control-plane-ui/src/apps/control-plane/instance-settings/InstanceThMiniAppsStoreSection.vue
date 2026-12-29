@@ -140,7 +140,11 @@
         <div v-else class="th-mini-app-store-candidate-list">
           <article v-for="view in filteredCandidates" :key="view.candidate.miniAppId" class="th-mini-app-store-candidate-card">
             <div class="th-mini-app-store-candidate-main">
-              <span class="th-mini-app-store-icon" aria-hidden="true"><Boxes :size="16" /></span>
+              <span class="th-mini-app-store-icon" aria-hidden="true">
+                <img v-if="view.selected?.iconUrl && !failedImages.has(view.selected.iconUrl)" :key="view.selected.iconUrl" :src="view.selected.iconUrl"
+                  alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer" @error="failedImages.add(view.selected.iconUrl)" />
+                <Boxes v-else :size="18" />
+              </span>
               <div class="th-mini-app-store-candidate-copy">
                 <div class="th-mini-app-store-candidate-title">
                   <strong>{{ view.name }}</strong>
@@ -157,6 +161,8 @@
                 </div>
                 <p v-if="view.candidate.conflict" class="th-mini-app-store-conflict" role="alert">{{ view.candidate.conflict.message }}</p>
               </div>
+              <img v-if="view.selected?.imageUrl && !failedImages.has(view.selected.imageUrl)" :key="view.selected.imageUrl" class="th-mini-app-store-preview"
+                :src="view.selected.imageUrl" :alt="view.name" loading="lazy" decoding="async" referrerpolicy="no-referrer" @error="failedImages.add(view.selected.imageUrl)" />
               <div class="th-mini-app-store-candidate-actions">
                 <Button v-if="canAct(view.state)" size="sm" :disabled="controlsDisabled" @click="openInstall(view)">
                   <Download v-if="view.state === 'install'" :size="13" />
@@ -306,6 +312,8 @@ const orderedSources = computed(() => [...(props.storeSnapshot?.sources || [])].
   return left.url.localeCompare(right.url);
 }));
 
+const failedImages = ref(new Set<string>());
+watch(() => props.storeSnapshot, () => failedImages.value.clear());
 const allCandidateViews = computed(() => (props.storeSnapshot?.candidates || []).map((candidate) => {
   const selected = selectedThMiniAppStoreVersion(candidate);
   const installed = findInstalledStoreApp(props.installedApps, candidate.miniAppId);
@@ -745,6 +753,7 @@ async function confirmInstall() {
 
 .th-mini-app-store-candidate-list {
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 336px), 1fr));
+  align-items: start;
   gap: 12px;
 }
 
@@ -776,6 +785,17 @@ async function confirmInstall() {
   height: 100%;
 }
 .th-mini-app-store-candidate-title strong { overflow-wrap: anywhere; }
+.th-mini-app-store-candidate-main > .th-mini-app-store-icon { width: 38px; height: 38px; overflow: hidden; }
+.th-mini-app-store-icon img { display: block; width: 100%; height: 100%; object-fit: contain; }
+.th-mini-app-store-preview {
+  grid-column: 1 / -1;
+  display: block;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  object-fit: contain;
+  border-radius: 6px;
+  background: var(--surface-inset);
+}
 
 .th-mini-app-store-icon {
   display: grid;

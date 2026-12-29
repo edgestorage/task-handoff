@@ -271,12 +271,8 @@ export const ThMiniAppAgentToolSchema = z.discriminatedUnion("implementation", [
 ]);
 export type ThMiniAppAgentTool = z.infer<typeof ThMiniAppAgentToolSchema>;
 
-export const ThMiniAppAgentConfigSchema = z
-  .object({
-    tools: z.array(ThMiniAppAgentToolSchema).max(TH_MINI_APP_MAX_METHODS).default([]),
-  })
-  .strict();
-export type ThMiniAppAgentConfig = z.infer<typeof ThMiniAppAgentConfigSchema>;
+export const ThMiniAppHostPermissionSchema = z.enum(["session.read", "session.send", "session.steer"]);
+export type ThMiniAppHostPermission = z.infer<typeof ThMiniAppHostPermissionSchema>;
 
 export const ThMiniAppBackendConfigSchema = z
   .object({
@@ -302,6 +298,11 @@ export const ThMiniAppBackendConfigSchema = z
   });
 export type ThMiniAppBackendConfig = z.infer<typeof ThMiniAppBackendConfigSchema>;
 
+export const ThMiniAppIconPathSchema = ThMiniAppPackagePathSchema.refine(
+  (path) => path.startsWith("frontend/") && !/[?#%:]/.test(path) && /\.(?:png|jpe?g|webp|gif|svg|avif|ico)$/i.test(path),
+  "Icon must be a project-relative image path inside frontend/.",
+);
+
 /** The only authoritative th-mini-app manifest; frontend and backend are file trees. */
 export const ThMiniAppManifestSchema = z
   .object({
@@ -313,13 +314,19 @@ export const ThMiniAppManifestSchema = z
     version: ThMiniAppSemVerSchema.optional(),
     name: z.string().trim().min(1).max(120),
     description: z.string().trim().max(500).optional(),
+    icon: ThMiniAppIconPathSchema.optional(),
     frontend: ThMiniAppFrontendConfigSchema,
     backend: ThMiniAppBackendConfigSchema.optional(),
-    agent: ThMiniAppAgentConfigSchema.optional(),
+    tools: z.array(ThMiniAppAgentToolSchema).max(TH_MINI_APP_MAX_METHODS).optional(),
+    host: z.object({
+      permissions: z.array(ThMiniAppHostPermissionSchema).refine(
+        (values) => new Set(values).size === values.length, "Duplicate host permission.",
+      ),
+    }).optional(),
   })
   .strict()
   .superRefine((manifest, context) => {
-    const tools = manifest.agent?.tools;
+    const tools = manifest.tools;
     if (!tools?.length) return;
     const names = new Set<string>();
     const methodIds = new Set(manifest.backend?.methods.map((method) => method.id) ?? []);
@@ -329,7 +336,7 @@ export const ThMiniAppManifestSchema = z
         context.addIssue({
           code: "custom",
           message: `Agent tool name ${tool.name} is declared more than once.`,
-          path: ["agent", "tools", index, "name"],
+          path: ["tools", index, "name"],
         });
       }
       names.add(tool.name);
@@ -337,14 +344,14 @@ export const ThMiniAppManifestSchema = z
         context.addIssue({
           code: "custom",
           message: `Backend agent tool ${tool.name} must reference an existing backend method ID.`,
-          path: ["agent", "tools", index, "name"],
+          path: ["tools", index, "name"],
         });
       }
       if (tool.implementation === "frontend" && !hasWidgetSurface) {
         context.addIssue({
           code: "custom",
           message: `Frontend agent tool ${tool.name} requires the widget surface.`,
-          path: ["agent", "tools", index, "implementation"],
+          path: ["tools", index, "implementation"],
         });
       }
     }
@@ -476,7 +483,7 @@ export type ThMiniAppPackageGcResult = z.infer<typeof ThMiniAppPackageGcResultSc
 
 export const ThMiniAppPackageSourceSchema = z
   .object({
-    /** Project directory containing th-mini-app.json, frontend/, and optional backend/. */
+    /** Project directory containing thapp.json, frontend/, and optional backend/. */
     projectPath: z.string().trim().min(1).max(4096),
   })
   .strict();
@@ -526,7 +533,7 @@ function normalizedAnnotations(annotations: ThMiniAppFrontendAgentTool["annotati
  * their execution contract rather than duplicating it in the manifest.
  */
 export function thMiniAppAgentToolDirectory(manifest: ThMiniAppManifest): ThMiniAppAgentToolDescriptor[] {
-  return (manifest.agent?.tools ?? []).map((tool) => {
+  return (manifest.tools ?? []).map((tool) => {
     if (tool.implementation === "backend") {
       const method = manifest.backend?.methods.find((candidate) => candidate.id === tool.name);
       if (!method) {

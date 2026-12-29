@@ -4174,12 +4174,12 @@ function switchInstanceSettings(instanceId: string) {
   instanceSettingsId.value = instanceId;
 }
 
-async function openThMiniAppFromSettings(instanceId: string, appId: string) {
+async function openThMiniAppFromSettings(instanceId: string, appId: string, aiSessionId?: string) {
   const instance = boardInstancesWithAppSessions.value.find((candidate) => candidate.id === instanceId);
   if (!instance) return;
   instanceSettingsOpen.value = false;
   await nextTick();
-  await launchBoardSelectedApp(instance, appId);
+  await launchBoardSelectedApp(instance, appId, undefined, aiSessionId ? { aiSessionId } : undefined);
 }
 
 function applyPendingFocusedAppSession() {

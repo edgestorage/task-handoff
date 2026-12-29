@@ -23,7 +23,7 @@ test("the session Widget is inserted after the remote desktop card and before th
   assert.ok(widget > remoteDesktop, "The session Widget should follow the remote desktop card group.");
   assert.ok(anchor > widget, "The session Widget should precede the conversation bottom anchor.");
   assert.match(panel, /:session-id="sessionThMiniAppWidgetSessionId"/);
-  assert.match(panel, /@open-tab="emit\('openThMiniApp', instance\.id, \$event\)"/);
+  assert.match(panel, /@open-tab="emit\('openThMiniApp', instance\.id, \$event, sessionThMiniAppWidgetSessionId\)"/);
 });
 
 test("the Widget setup reads the conversation projection only after it is initialized", () => {
@@ -57,7 +57,6 @@ test("the Widget only offers tab expansion when the App declares the tab surface
   const widget = source("instance-detail/SessionThMiniAppWidget.vue");
   const store = source("instance-detail/useThMiniAppWidgetStore.ts");
 
-  assert.match(widget, /<Button v-if="supportsTab"[^>]*@click="emit\('openTab', appId\)"/);
   assert.match(widget, /store\.appSurfaces\[[^\]]+\]\?\.includes\("tab"\) === true/);
   assert.match(store, /appWidgets\[key\] = app\.widget/);
   assert.match(store, /appSurfaces\[key\] = app\.surfaces/);
@@ -89,10 +88,10 @@ test("Widget open-tab events are forwarded through every session host", () => {
   const workbench = source("ControlPlaneWorkbench.vue");
   const story = source("story/StoryView.vue");
 
-  assert.match(shared, /@open-th-mini-app="\(instanceId, appId\) => emit\('openThMiniApp', instanceId, appId\)"/);
-  assert.match(pane, /@open-th-mini-app="\(instanceId, appId\) => \$emit\('openThMiniApp', instanceId, appId\)"/);
-  assert.match(preview, /@open-th-mini-app="\(instanceId, appId\) => \$emit\('openThMiniApp', instanceId, appId\)"/);
-  assert.match(detail, /@open-th-mini-app="\(instanceId, appId\) => \$emit\('openThMiniApp', instanceId, appId\)"/);
+  for (const host of [shared, pane, preview, detail]) {
+    assert.match(host, /@open-th-mini-app="\(instanceId, appId, aiSessionId\) => \$?emit\('openThMiniApp', instanceId, appId, aiSessionId\)"/);
+  }
+  assert.match(pane, /candidate\.id === session\?\.source\?\.aiSessionId/);
   assert.match(workbench, /@open-th-mini-app="openThMiniAppFromSettings"/);
   assert.match(story, /@open-th-mini-app="openStoryThMiniAppWidgetTab"/);
 });

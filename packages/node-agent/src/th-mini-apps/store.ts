@@ -17,7 +17,6 @@ import {
   ThMiniAppSettingsSchema,
   ThMiniAppSettingsUpdateInputSchema,
   ThMiniAppSnapshotSchema,
-  ThMiniAppStoreOriginRecordSchema,
   type ThMiniAppAppRevision,
   type ThMiniAppChangeEvent,
   type ThMiniAppChangeType,
@@ -60,12 +59,10 @@ const appSelect = `
   SELECT a.id, a.instance_id, a.story_id, a.name, a.description, a.revision, a.state_revision,
     a.status, a.retention, a.idle_since_at, a.last_opened_at, a.archived_at, a.created_at, a.updated_at,
     r.manifest_digest, r.frontend_digest, r.frontend_size_bytes, r.frontend_file_count,
-    r.backend_digest, r.backend_size_bytes, r.backend_file_count, r.surfaces_json, r.project_digest,
-    so.mini_app_id AS store_mini_app_id, so.version AS store_version,
-    so.package_digest AS store_package_digest, so.installed_revision AS store_installed_revision
+    r.backend_digest, r.backend_size_bytes, r.backend_file_count, r.surfaces_json, r.project_digest, r.icon_path,
+    a.store_mini_app_id, a.store_version, a.store_package_digest, a.store_installed_revision
   FROM na_th_mini_apps a
   JOIN na_th_mini_app_revisions r ON r.app_id = a.id AND r.revision = a.revision
-  LEFT JOIN na_th_mini_app_store_origins so ON so.app_id = a.id
 `;
 
 export type ThMiniAppCreateInput = {
@@ -140,6 +137,7 @@ export function thMiniAppStoreRequestFingerprint(command: ThMiniAppStoreInstallC
 }
 
 export type ThMiniAppRevisionMetadata = {
+  icon?: string;
   surfaces: ThMiniAppSurface[];
   widget?: ThMiniAppWidgetPreferences;
   agentTools: ThMiniAppAgentToolDescriptor[];
@@ -205,6 +203,7 @@ function recordFromRow(row: Row): ThMiniAppRecord {
     retention: row.retention,
     hasProject: Boolean(row.project_digest),
     supportsTab: revisionSurfaces(row).includes("tab"),
+    ...(row.icon_path ? { icon: String(row.icon_path) } : {}),
     frontend: {
       kind: "frontend",
       digest: String(row.frontend_digest),
@@ -235,6 +234,7 @@ function revisionSurfaces(row: Row) {
 function revisionMetadataFromRow(row: Row): ThMiniAppRevisionMetadata {
   return {
     surfaces: revisionSurfaces(row),
+    ...(row.icon_path ? { icon: String(row.icon_path) } : {}),
     ...(row.widget_json ? { widget: ThMiniAppWidgetPreferencesSchema.parse(JSON.parse(String(row.widget_json))) } : {}),
     agentTools: z.array(ThMiniAppAgentToolDescriptorSchema).max(128).parse(JSON.parse(String(row.agent_tools_json ?? "[]"))),
   };
@@ -249,6 +249,7 @@ function normalizeRevisionMetadata(input: ThMiniAppRevisionMetadata | undefined)
   }
   return {
     surfaces,
+    icon: ThMiniAppRecordSchema.shape.icon.parse(input.icon),
     ...(widget ? { widget } : {}),
     agentTools: z.array(ThMiniAppAgentToolDescriptorSchema).max(128).parse(input.agentTools),
   };
@@ -295,29 +296,29 @@ export function createThMiniAppRepository(client: DatabaseSync, read: Read, muta
     if (!storyId) return undefined;
     const row = client.prepare("SELECT id, archived_at FROM na_stories WHERE id = ?").get(storyId) as Row | undefined;
     if (!row) throw thMiniAppError("TH_MINI_APP_STORY_NOT_FOUND", "The Story was not found.", 404);
-    if (row.archived_at) throw thMiniAppError("TH_MINI_APP_STORY_ARCHIVED", "Archived Stories cannot own or update TH Mini Apps.", 409);
+    if (row.archived_at) throw thMiniAppError("TH_MINI_APP_STORY_ARCHIVED", "Archived Stories cannot own or update TH Apps.", 409);
     return storyId;
   };
 
   const settingsFor = (instanceId: string): ThMiniAppSettings => {
     const row = client.prepare("SELECT max_temporary_apps, temporary_idle_after_ms FROM na_th_mini_app_settings WHERE instance_id = ?")
       .get(instanceId) as Row | undefined;
-    return ThMiniAppSettingsSchema.parse(row ? {
+    return ThMiniAppSettingsSchema.parse(row?.max_temporary_apps != null ? {
       maxTemporaryApps: Number(row.max_temporary_apps),
       temporaryIdleAfterMs: row.temporary_idle_after_ms === null ? null : Number(row.temporary_idle_after_ms),
     } : DEFAULT_TH_MINI_APP_SETTINGS);
   };
 
   const instanceRevision = (instanceId: string) => {
-    const row = client.prepare("SELECT revision FROM na_th_mini_app_state WHERE instance_id = ?").get(instanceId) as Row | undefined;
+    const row = client.prepare("SELECT revision FROM na_th_mini_app_settings WHERE instance_id = ?").get(instanceId) as Row | undefined;
     return row ? Number(row.revision) : 0;
   };
 
   const nextInstanceRevision = (instanceId: string, timestamp: string) => {
-    client.prepare(`INSERT INTO na_th_mini_app_state (instance_id, revision, updated_at) VALUES (?, 1, ?)
-      ON CONFLICT(instance_id) DO UPDATE SET revision = revision + 1, updated_at = excluded.updated_at`)
-      .run(instanceId, timestamp);
-    return instanceRevision(instanceId);
+    const row = client.prepare(`INSERT INTO na_th_mini_app_settings (instance_id, revision, updated_at) VALUES (?, 1, ?)
+      ON CONFLICT(instance_id) DO UPDATE SET revision = revision + 1, updated_at = excluded.updated_at RETURNING revision`)
+      .get(instanceId, timestamp)!;
+    return Number(row.revision);
   };
 
   const insertRevision = (
@@ -333,8 +334,8 @@ export function createThMiniAppRepository(client: DatabaseSync, read: Read, muta
     const metadata = normalizeRevisionMetadata(metadataInput);
     client.prepare(`INSERT INTO na_th_mini_app_revisions
       (app_id, revision, manifest_digest, frontend_digest, frontend_size_bytes, frontend_file_count,
-       backend_digest, backend_size_bytes, backend_file_count, surfaces_json, widget_json, agent_tools_json, created_at, project_digest)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+       backend_digest, backend_size_bytes, backend_file_count, surfaces_json, widget_json, agent_tools_json, created_at, project_digest, icon_path)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
       .run(
         appId, revision, manifestDigest, frontend.digest, frontend.sizeBytes, frontend.fileCount,
         backend?.digest ?? null, backend?.sizeBytes ?? null, backend?.fileCount ?? null,
@@ -342,6 +343,7 @@ export function createThMiniAppRepository(client: DatabaseSync, read: Read, muta
         JSON.stringify(metadata.agentTools),
         timestamp,
         projectDigest ?? null,
+        metadata.icon ?? null,
       );
   };
 
@@ -364,40 +366,19 @@ export function createThMiniAppRepository(client: DatabaseSync, read: Read, muta
 
   const requireRecord = (instanceId: string, appId: string) => {
     const record = readRecord(ThMiniAppIdSchema.parse(instanceId), ThMiniAppIdSchema.parse(appId));
-    if (!record) throw thMiniAppError("TH_MINI_APP_NOT_FOUND", "TH Mini App was not found.", 404);
+    if (!record) throw thMiniAppError("TH_MINI_APP_NOT_FOUND", "TH App was not found.", 404);
     return record;
   };
 
   const storeError = (code: string, message: string, statusCode: number, details?: Record<string, unknown>) =>
     thMiniAppError(code, message, statusCode, details);
 
-  const readStoreOrigin = (instanceId: string, miniAppId: string): ThMiniAppStoreOriginRecord | undefined => {
-    const row = client.prepare(`SELECT mini_app_id, version, package_digest, installed_revision
-      FROM na_th_mini_app_store_origins WHERE instance_id = ? AND mini_app_id = ?`).get(instanceId, miniAppId) as Row | undefined;
-    if (!row) return undefined;
-    return ThMiniAppStoreOriginRecordSchema.parse({
-      miniAppId: String(row.mini_app_id),
-      version: String(row.version),
-      packageDigest: String(row.package_digest),
-      installedRevision: Number(row.installed_revision),
-    });
-  };
-
   const readStoreInstallState = (instanceId: string, miniAppId: string): ThMiniAppStoreInstallState => {
-    const row = client.prepare(`SELECT app_id, mini_app_id, version, package_digest, installed_revision
-      FROM na_th_mini_app_store_origins WHERE instance_id = ? AND mini_app_id = ?`).get(instanceId, miniAppId) as Row | undefined;
+    const row = client.prepare(`${appSelect} WHERE a.instance_id = ? AND a.store_mini_app_id = ?`)
+      .get(instanceId, miniAppId) as Row | undefined;
     if (!row) return {};
-    const origin = ThMiniAppStoreOriginRecordSchema.parse({
-      miniAppId: String(row.mini_app_id),
-      version: String(row.version),
-      packageDigest: String(row.package_digest),
-      installedRevision: Number(row.installed_revision),
-    });
-    const app = readRecord(instanceId, String(row.app_id));
-    if (!app) {
-      throw storeError("TH_MINI_APP_STORE_OPERATION_CONFLICT", "The installed store origin no longer matches an App record.", 409);
-    }
-    return { app, origin };
+    const app = recordFromRow(row);
+    return { app, origin: app.storeOrigin };
   };
 
   const normalizeStorePreconditionInput = (input: ThMiniAppStorePreconditionInput): ThMiniAppStorePreconditionInput => ({
@@ -416,23 +397,23 @@ export function createThMiniAppRepository(client: DatabaseSync, read: Read, muta
   ): "install" | "update" | "noop" => {
     if (!state.app || !state.origin) {
       if (input.expectedRevision !== undefined) {
-        throw storeError("TH_MINI_APP_STORE_OPERATION_CONFLICT", "This TH Mini App is not installed from the store; omit expectedRevision for the first installation.", 409);
+        throw storeError("TH_MINI_APP_STORE_OPERATION_CONFLICT", "This TH App is not installed from the store; omit expectedRevision for the first installation.", 409);
       }
       return "install";
     }
-    if (state.app.status === "archived") throw thMiniAppError("TH_MINI_APP_ARCHIVED", "Archived TH Mini Apps cannot accept a store update.", 409);
+    if (state.app.status === "archived") throw thMiniAppError("TH_MINI_APP_ARCHIVED", "Archived TH Apps cannot accept a store update.", 409);
     if (input.expectedRevision === undefined) {
-      throw storeError("TH_MINI_APP_STORE_OPERATION_CONFLICT", "An explicit expectedRevision is required to update an installed store TH Mini App.", 409);
+      throw storeError("TH_MINI_APP_STORE_OPERATION_CONFLICT", "An explicit expectedRevision is required to update an installed store TH App.", 409);
     }
     if (state.app.revision !== input.expectedRevision) {
-      throw thMiniAppError("TH_MINI_APP_REVISION_CONFLICT", "TH Mini App changed since the expected revision.", 409, {
+      throw thMiniAppError("TH_MINI_APP_REVISION_CONFLICT", "TH App changed since the expected revision.", 409, {
         expectedRevision: input.expectedRevision,
         currentRevision: state.app.revision,
       });
     }
     const comparison = compareThMiniAppSemVer(input.version, state.origin.version);
     if (comparison < 0) {
-      throw storeError("TH_MINI_APP_STORE_DOWNGRADE", "Store updates cannot downgrade a TH Mini App to a lower SemVer version.", 409, {
+      throw storeError("TH_MINI_APP_STORE_DOWNGRADE", "Store updates cannot downgrade a TH App to a lower SemVer version.", 409, {
         installedVersion: state.origin.version,
         requestedVersion: input.version,
       });
@@ -445,7 +426,7 @@ export function createThMiniAppRepository(client: DatabaseSync, read: Read, muta
     }
     const locallyModified = state.app.revision !== state.origin.installedRevision;
     if (locallyModified && !input.overwriteLocalChanges) {
-      throw storeError("TH_MINI_APP_STORE_LOCAL_MODIFICATIONS", "The installed TH Mini App has local modifications that require explicit overwrite confirmation.", 409, {
+      throw storeError("TH_MINI_APP_STORE_LOCAL_MODIFICATIONS", "The installed TH App has local modifications that require explicit overwrite confirmation.", 409, {
         currentRevision: state.app.revision,
         installedRevision: state.origin.installedRevision,
         miniAppId: state.origin.miniAppId,
@@ -487,25 +468,6 @@ export function createThMiniAppRepository(client: DatabaseSync, read: Read, muta
       input.miniAppId,
       JSON.stringify({ record, created }),
       timestamp,
-    );
-  };
-
-  const upsertStoreOrigin = (
-    appId: string,
-    instanceId: string,
-    input: ThMiniAppStorePreconditionInput,
-    installedRevision: number,
-    timestamp: string,
-  ) => {
-    client.prepare(`INSERT INTO na_th_mini_app_store_origins
-      (app_id, instance_id, mini_app_id, version, package_digest, installed_revision, created_at, updated_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-      ON CONFLICT(app_id) DO UPDATE SET
-        version = excluded.version,
-        package_digest = excluded.package_digest,
-        installed_revision = excluded.installed_revision,
-        updated_at = excluded.updated_at`).run(
-      appId, instanceId, input.miniAppId, input.version, input.packageDigest, installedRevision, timestamp, timestamp,
     );
   };
 
@@ -665,13 +627,13 @@ export function createThMiniAppRepository(client: DatabaseSync, read: Read, muta
       return mutate(async () => runImmediate(client, () => {
         const record = requireRecord(instanceId, appId);
         if (record.status !== "active") {
-          throw thMiniAppError("TH_MINI_APP_ARCHIVED", "Archived TH Mini Apps cannot be presented.", 409);
+          throw thMiniAppError("TH_MINI_APP_ARCHIVED", "Archived TH Apps cannot be presented.", 409);
         }
         const metadataRow = client.prepare("SELECT * FROM na_th_mini_app_revisions WHERE app_id = ? AND revision = ?")
           .get(appId, record.revision) as Row | undefined;
         const metadata = metadataRow ? revisionMetadataFromRow(metadataRow) : undefined;
         if (!metadata?.surfaces.includes("widget")) {
-          throw thMiniAppError("TH_MINI_APP_WIDGET_UNSUPPORTED", "This TH Mini App does not declare the widget surface.", 409);
+          throw thMiniAppError("TH_MINI_APP_WIDGET_UNSUPPORTED", "This TH App does not declare the widget surface.", 409);
         }
         const current = client.prepare(`SELECT * FROM na_th_mini_app_session_widgets
           WHERE instance_id = ? AND ai_session_id = ?`).get(instanceId, sessionId) as Row | undefined;
@@ -884,11 +846,12 @@ export function createThMiniAppRepository(client: DatabaseSync, read: Read, muta
           const id = createId("th_mini_app");
           client.prepare(`INSERT INTO na_th_mini_apps
             (id, instance_id, story_id, name, description, retention, revision, state_revision, status,
-             idle_since_at, last_opened_at, archived_at, created_at, updated_at)
-            VALUES (?, ?, NULL, ?, ?, 'saved', 1, 1, 'active', ?, NULL, NULL, ?, ?)`)
-            .run(id, instanceId, name, description ?? null, timestamp, timestamp, timestamp);
+             idle_since_at, last_opened_at, archived_at, created_at, updated_at,
+             store_mini_app_id, store_version, store_package_digest, store_installed_revision)
+            VALUES (?, ?, NULL, ?, ?, 'saved', 1, 1, 'active', ?, NULL, NULL, ?, ?, ?, ?, ?, 1)`)
+            .run(id, instanceId, name, description ?? null, timestamp, timestamp, timestamp,
+              input.miniAppId, input.version, input.packageDigest);
           insertRevision(id, 1, manifestDigest, frontend, backend, rawInput.metadata, timestamp, rawInput.projectDigest);
-          upsertStoreOrigin(id, instanceId, input, 1, timestamp);
           record = readRecord(instanceId, id)!;
           insertEvent("created", record, 1, timestamp);
           created = true;
@@ -901,9 +864,10 @@ export function createThMiniAppRepository(client: DatabaseSync, read: Read, muta
           const revision = current.revision + 1;
           const stateRevision = current.stateRevision + 1;
           insertRevision(current.id, revision, manifestDigest, frontend, backend, rawInput.metadata, timestamp, rawInput.projectDigest);
-          client.prepare("UPDATE na_th_mini_apps SET name = ?, description = ?, revision = ?, state_revision = ?, updated_at = ? WHERE id = ? AND instance_id = ?")
-            .run(name, description ?? null, revision, stateRevision, timestamp, current.id, current.instanceId);
-          upsertStoreOrigin(current.id, instanceId, input, revision, timestamp);
+          client.prepare(`UPDATE na_th_mini_apps SET name = ?, description = ?, revision = ?, state_revision = ?, updated_at = ?,
+            store_version = ?, store_package_digest = ?, store_installed_revision = ? WHERE id = ? AND instance_id = ?`)
+            .run(name, description ?? null, revision, stateRevision, timestamp,
+              input.version, input.packageDigest, revision, current.id, current.instanceId);
           record = readRecord(instanceId, current.id)!;
           insertEvent("updated", record, stateRevision, timestamp);
         }
@@ -939,9 +903,9 @@ export function createThMiniAppRepository(client: DatabaseSync, read: Read, muta
     commitRevision(instanceId: string, appId: string, expectedRevision: number, input: ThMiniAppCommitInput) {
       return mutate(async () => runImmediate(client, () => {
         const current = requireRecord(instanceId, appId);
-        if (current.status === "archived") throw thMiniAppError("TH_MINI_APP_ARCHIVED", "Archived TH Mini Apps cannot accept a new revision.", 409);
+        if (current.status === "archived") throw thMiniAppError("TH_MINI_APP_ARCHIVED", "Archived TH Apps cannot accept a new revision.", 409);
         if (current.revision !== expectedRevision) {
-          throw thMiniAppError("TH_MINI_APP_REVISION_CONFLICT", "TH Mini App changed since the expected revision.", 409, {
+          throw thMiniAppError("TH_MINI_APP_REVISION_CONFLICT", "TH App changed since the expected revision.", 409, {
             expectedRevision,
             currentRevision: current.revision,
           });
@@ -975,9 +939,9 @@ export function createThMiniAppRepository(client: DatabaseSync, read: Read, muta
     setStory(instanceId: string, appId: string, expectedStateRevision: number, storyId: string | null) {
       return mutate(async () => runImmediate(client, () => {
         const current = requireRecord(instanceId, appId);
-        if (current.status === "archived") throw thMiniAppError("TH_MINI_APP_ARCHIVED", "Archived TH Mini Apps cannot be changed.", 409);
+        if (current.status === "archived") throw thMiniAppError("TH_MINI_APP_ARCHIVED", "Archived TH Apps cannot be changed.", 409);
         if (current.stateRevision !== expectedStateRevision) {
-          throw thMiniAppError("TH_MINI_APP_STATE_CONFLICT", "TH Mini App state changed since the expected revision.", 409, {
+          throw thMiniAppError("TH_MINI_APP_STATE_CONFLICT", "TH App state changed since the expected revision.", 409, {
             expectedStateRevision,
             currentStateRevision: current.stateRevision,
           });
@@ -1091,7 +1055,7 @@ export function createThMiniAppRepository(client: DatabaseSync, read: Read, muta
     acquireOpening(instanceId: string, appId: string, input: ThMiniAppOpenInput): Promise<ThMiniAppOpeningLease> {
       return mutate(async () => runImmediate(client, () => {
         const current = requireRecord(instanceId, appId);
-        if (current.status !== "active") throw thMiniAppError("TH_MINI_APP_ARCHIVED", "Archived TH Mini Apps cannot be opened.", 409);
+        if (current.status !== "active") throw thMiniAppError("TH_MINI_APP_ARCHIVED", "Archived TH Apps cannot be opened.", 409);
         if (current.revision !== input.expectedRevision || current.frontend.digest !== input.frontendDigest) {
           throw thMiniAppError("TH_MINI_APP_REVISION_CONFLICT", "The requested th-mini-app revision is no longer current.", 409, {
             expectedRevision: input.expectedRevision,
@@ -1131,7 +1095,7 @@ export function createThMiniAppRepository(client: DatabaseSync, read: Read, muta
     renewOpening(instanceId: string, appId: string, leaseId: string): Promise<ThMiniAppOpeningLease> {
       return mutate(async () => runImmediate(client, () => {
         const current = requireRecord(instanceId, appId);
-        if (current.status !== "active") throw thMiniAppError("TH_MINI_APP_ARCHIVED", "Archived TH Mini Apps cannot be renewed.", 409);
+        if (current.status !== "active") throw thMiniAppError("TH_MINI_APP_ARCHIVED", "Archived TH Apps cannot be renewed.", 409);
         const timestamp = new Date().toISOString();
         const expiresAt = new Date(Date.parse(timestamp) + TH_MINI_APP_OPENING_LEASE_TTL_MS).toISOString();
         const result = client.prepare("UPDATE na_th_mini_app_openings SET updated_at = ?, expires_at = ? WHERE lease_id = ? AND instance_id = ? AND app_id = ?")

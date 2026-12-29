@@ -16,7 +16,7 @@ function app(id, lastOpenedAt, updatedAt = "2026-11-20T00:00:00.000Z") {
   return { id, lastOpenedAt, updatedAt };
 }
 
-test("TH Mini App launch ordering shows the five most recently opened apps first", () => {
+test("TH App launch ordering shows the five most recently opened apps first", () => {
   const apps = [
     app("oldest", "2026-11-22T10:00:00.000Z"),
     app("newest", "2026-11-27T10:00:00.000Z"),
@@ -40,7 +40,7 @@ test("widget-only revisions stay in the catalog without taking a launch slot, in
   assert.equal(hasMoreThMiniApps([widget]), true);
 });
 
-test("never-opened TH Mini Apps follow opened apps and fall back to catalog update order", () => {
+test("never-opened TH Apps follow opened apps and fall back to catalog update order", () => {
   const apps = [
     app("unopened-old", undefined, "2026-11-20T10:00:00.000Z"),
     app("opened", "2026-11-01T10:00:00.000Z"),
@@ -50,7 +50,7 @@ test("never-opened TH Mini Apps follow opened apps and fall back to catalog upda
   assert.deepEqual([...apps].sort(compareThMiniAppsForLaunch).map((entry) => entry.id), ["opened", "unopened-new", "unopened-old"]);
 });
 
-test("all launch menus render only recent TH Mini Apps and expose the catalog action", () => {
+test("all launch menus render only recent TH Apps and expose the catalog action", () => {
   const menu = read("shared/AppLaunchMenuItems.vue");
   const catalog = read("shared/ThMiniAppsCatalog.vue");
   assert.match(menu, /v-for="app in recentThMiniAppItems"/);
@@ -58,13 +58,13 @@ test("all launch menus render only recent TH Mini Apps and expose the catalog ac
   assert.match(menu, /recentThMiniApps\(props\.thMiniApps \|\| \[\]\)/);
   assert.match(menu, /saveMiniApp\(app\)/);
   assert.match(catalog, /InstanceThMiniAppsStoreSection/);
-  assert.match(catalog, /app.retention === view.value/);
-  assert.match(catalog, /<ScrollArea[\s\S]*v-for="app in orderedApps"/);
+  assert.doesNotMatch(catalog, /TabsTrigger value="(temporary|saved)"/);
+  assert.match(catalog, /<ScrollArea[\s\S]*v-for="section in sections"[\s\S]*v-for="app in section.apps"/);
   assert.match(catalog, /@click="\$emit\('open', app\.id\)"/);
-  assert.match(catalog, /compareThMiniAppsForLaunch/);
+  assert.match(catalog, /thMiniAppLibrarySections/);
 });
 
-test("instance detail opens a singleton TH Mini App catalog tab from its launch menu", () => {
+test("instance detail opens a singleton TH App catalog tab from its launch menu", () => {
   const preview = read("instance-detail/SessionPreview.vue");
   const pane = read("instance-detail/SessionPaneContent.vue");
   const sessions = read("instance-detail/useActiveInstanceSessions.ts");

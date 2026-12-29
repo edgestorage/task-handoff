@@ -102,6 +102,8 @@ function normalizedCatalogEntry(entry: ThMiniAppCatalogEntry): ThMiniAppCatalogE
     ...(entry.localizedNames ? { localizedNames: entry.localizedNames } : {}),
     ...(entry.description ? { description: entry.description } : {}),
     ...(entry.localizedDescriptions ? { localizedDescriptions: entry.localizedDescriptions } : {}),
+    ...(entry.iconUrl ? { iconUrl: entry.iconUrl } : {}),
+    ...(entry.imageUrl ? { imageUrl: entry.imageUrl } : {}),
     package: {
       url: entry.package.url,
       digest: entry.package.digest,
@@ -310,6 +312,8 @@ export function aggregateThMiniAppCatalog(
           ...(representative.localizedNames ? { localizedNames: representative.localizedNames } : {}),
           ...(representative.description ? { description: representative.description } : {}),
           ...(representative.localizedDescriptions ? { localizedDescriptions: representative.localizedDescriptions } : {}),
+          ...(representative.iconUrl ? { iconUrl: representative.iconUrl } : {}),
+          ...(representative.imageUrl ? { imageUrl: representative.imageUrl } : {}),
           sizeBytes: representative.package.sizeBytes,
           sourceIds,
         } satisfies ThMiniAppCatalogCandidateVersion;

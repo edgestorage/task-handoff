@@ -14,7 +14,7 @@ pub(crate) const TASK_HANDOFF_MCP_INSTRUCTIONS: &str = concat!(
     "Use browser_cdp_access for the embedded browser and thctl_instance_connection for Control Plane access.",
 );
 
-pub(crate) const TH_MINI_APP_MCP_INSTRUCTIONS: &str = "TH Mini Apps (TH小程序) are interactive apps on this TaskHandoff instance. No Story is required. Find an app with th_mini_app_list, inspect its tools and input schemas with th_mini_app_describe, then run a declared tool with th_mini_app_call. To show a Widget in this AI Session without running a tool, use th_mini_app_present. Use temporary previews by default. Use saved retention or th_mini_app_save when the user wants to keep an app. Use th_mini_app_fork for independent customizations and th_mini_app_checkout to edit a project before updating it. You can also dismiss Widgets and debug in Electron when available.";
+pub(crate) const TH_MINI_APP_MCP_INSTRUCTIONS: &str = "TH Apps (TH应用) are interactive apps on this TaskHandoff instance. No Story is required. Find an app with th_mini_app_list, inspect its tools and input schemas with th_mini_app_describe, then run a declared tool with th_mini_app_call. To show a Widget in this AI Session without running a tool, use th_mini_app_present. Use temporary previews by default. Use saved retention or th_mini_app_save when the user wants to keep an app. Use th_mini_app_fork for independent customizations and th_mini_app_checkout to edit a project before updating it. You can also dismiss Widgets and debug in Electron when available.";
 
 static TOOL_DEFINITIONS: LazyLock<Vec<Value>> = LazyLock::new(|| {
     serde_json::from_str(include_str!("story_agent_tool_definitions.json"))
@@ -214,7 +214,7 @@ pub fn required_thread_id_for(
             let target = if tool == AiSessionAgentToolName::AgentRun {
                 "Agent"
             } else if tool.is_th_mini_app() {
-                "TH Mini App"
+                "TH App"
             } else if tool == AiSessionAgentToolName::SendNotification {
                 "notification"
             } else if tool.is_browser() {
@@ -297,10 +297,10 @@ pub fn normalize_mini_app_arguments(tool: AiSessionAgentToolName, mut input: Val
     let Some(fields) = input.as_object_mut() else {
         return input;
     };
-    let schema = tool_schema(tool.as_str(), "inputSchema").expect("registered Mini App input");
+    let schema = tool_schema(tool.as_str(), "inputSchema").expect("registered TH App input");
     let properties = schema["properties"]
         .as_object()
-        .expect("Mini App input fields");
+        .expect("TH App input fields");
     fields.retain(|name, _| properties.contains_key(name));
     for (name, property) in properties {
         if let Some(default) = property.get("default") {

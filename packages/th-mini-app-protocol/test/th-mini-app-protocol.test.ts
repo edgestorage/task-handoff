@@ -134,15 +134,13 @@ test("frontend agent tools use MCP defaults when annotations are omitted", () =>
   const manifest = ThMiniAppManifestSchema.parse({
     ...projectManifest,
     frontend: { ...projectManifest.frontend, surfaces: ["widget"] },
-    agent: {
-      tools: [{
-        name: "planner.selectDay",
-        description: "Select a day.",
-        implementation: "frontend",
-        inputSchema: { type: "object" },
-        outputSchema: { type: "object" },
-      }],
-    },
+    tools: [{
+      name: "planner.selectDay",
+      description: "Select a day.",
+      implementation: "frontend",
+      inputSchema: { type: "object" },
+      outputSchema: { type: "object" },
+    }],
   });
   assert.deepEqual(thMiniAppAgentToolDirectory(manifest)[0], {
     name: "planner.selectDay",

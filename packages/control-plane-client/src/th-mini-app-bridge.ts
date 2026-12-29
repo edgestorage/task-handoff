@@ -12,7 +12,12 @@ import {
   ThMiniAppAgentHostInvokedMessageSchema,
   ThMiniAppSdkRequestSchema,
   ThMiniAppSdkResponseSchema,
+  ThMiniAppSessionResultSchema,
+  ThMiniAppSessionStateSchema,
+  type ThMiniAppSessionMessage,
+  type ThMiniAppSessionState,
   createThMiniAppBridgePortBootstrapScript,
+  createThMiniAppStandaloneBootstrapScript,
   createThMiniAppWebViewBootstrapScript,
   createThMiniAppWebViewResponseScript,
   type ThMiniAppBackendStatus,
@@ -24,6 +29,7 @@ import {
 
 export {
   createThMiniAppBridgePortBootstrapScript,
+  createThMiniAppStandaloneBootstrapScript,
   createThMiniAppWebViewBootstrapScript,
   createThMiniAppWebViewResponseScript,
 };
@@ -33,6 +39,26 @@ import {
   type ThMiniAppBridgeCapabilities,
 } from "@task-handoff/protocol/th-mini-apps";
 import type { ControlPlaneThMiniAppsApi } from "./th-mini-apps.ts";
+import type { ControlPlaneAiSessionSummary } from "./ai-sessions.ts";
+
+export type ThMiniAppSessionHost = {
+  id: string;
+  current(): ControlPlaneAiSessionSummary | undefined;
+  subscribe(listener: () => void): () => void;
+  confirm(input: ThMiniAppSessionMessage, signal: AbortSignal): Promise<boolean>;
+  send(input: ThMiniAppSessionMessage): Promise<unknown>;
+};
+
+function sessionState(host: ThMiniAppSessionHost): ThMiniAppSessionState | undefined {
+  const session = host.current();
+  if (!session || session.id !== host.id) return;
+  const canSend = session.actions?.send === true;
+  return ThMiniAppSessionStateSchema.parse({
+    id: session.id, title: session.title ?? "", agent: session.agent,
+    status: session.status, phase: session.phase, queueCount: session.queue.items.length,
+    canSend, canSteer: canSend && session.status === "running", canInterrupt: session.actions?.interrupt === true,
+  });
+}
 
 /** SDK wire contract carried by the App-owned MessagePort or native WebView. */
 export const TH_MINI_APP_BRIDGE_RPC_CHANNEL = TH_MINI_APP_SDK_CHANNEL;
@@ -63,6 +89,9 @@ type ThMiniAppBridgeHostOptions = {
   appId: string;
   sessionId: string;
   capabilities: ThMiniAppBridgeCapabilities;
+  hostPermissions?: readonly string[];
+  expiresAt?: string;
+  aiSession?: ThMiniAppSessionHost;
   api: ThMiniAppBridgeSdkApi;
 };
 
@@ -108,7 +137,63 @@ function publicBridgeError(error: unknown): ThMiniAppError {
 function capabilityGranted(capabilities: ThMiniAppBridgeCapabilities, request: ThMiniAppSdkRequest) {
   if (request.operation === "backend.invoke") return capabilities.invoke === true;
   if (request.operation === "backend.cancel") return capabilities.cancel === true;
-  return capabilities.catalog === true;
+  return request.operation === "backend.catalog" && capabilities.catalog === true;
+}
+
+function createSessionChannel(options: ThMiniAppBridgeHostOptions) {
+  const host = options.aiSession;
+  const permissions = new Set(options.hostPermissions);
+  const controller = new AbortController();
+  const expiresAt = options.expiresAt === undefined ? Infinity : Date.parse(options.expiresAt);
+  const active = () => !controller.signal.aborted && Date.now() < expiresAt;
+  let unsubscribe: (() => void) | undefined;
+  let sending = false;
+  return {
+    watch(post: (state: ThMiniAppSessionState) => void) {
+      if (!host || !active() || !permissions.has("session.read")) return;
+      let previous = JSON.stringify(sessionState(host));
+      unsubscribe = host.subscribe(() => {
+        if (!active()) return;
+        const state = sessionState(host);
+        const key = JSON.stringify(state);
+        if (state && previous !== key) post(state);
+        previous = key;
+      });
+    },
+    close() {
+      controller.abort();
+      unsubscribe?.();
+    },
+    async execute(request: ThMiniAppSdkRequest) {
+      if (request.operation !== "session.getState" && request.operation !== "session.sendMessage") {
+        return executeThMiniAppBridgeRequest(options, request);
+      }
+      const fail = (code: ThMiniAppError["code"], message: string) => errorResponse(request.requestId, bridgeError(code, message));
+      if (!host || !active()) return fail("no_session_context", "No AI session is bound to this view.");
+      const reading = request.operation === "session.getState";
+      const steering = !reading && request.payload.mode === "steer";
+      if (!permissions.has(reading ? "session.read" : "session.send") || (steering && !permissions.has("session.steer"))) {
+        return fail("capability_denied", "The required session permission is not declared.");
+      }
+      const state = sessionState(host);
+      if (!state) return fail("no_session_context", "The bound AI session is unavailable.");
+      if (reading) return successResponse(request.requestId, state);
+      if (sending || !state.canSend || (steering && !state.canSteer)) return fail("capability_denied", "Cannot send in the current session state.");
+      sending = true;
+      try {
+        const approved = await host.confirm(request.payload, controller.signal);
+        if (!approved || !active()) return fail("cancelled", "Message cancelled.");
+        const current = sessionState(host);
+        if (!current) return fail("no_session_context", "The bound AI session is unavailable.");
+        if (!current.canSend || (steering && !current.canSteer)) return fail("capability_denied", "The session state changed.");
+        return successResponse(request.requestId, ThMiniAppSessionResultSchema.parse(await host.send(request.payload)));
+      } catch {
+        return fail("bridge_request_failed", "The message could not be sent.");
+      } finally {
+        sending = false;
+      }
+    },
+  };
 }
 
 async function executeThMiniAppBridgeRequest(
@@ -154,13 +239,20 @@ async function executeThMiniAppBridgeRequest(
 }
 
 /** Native WebView hosts authenticate each SDK envelope with a per-load token. */
-export function createThMiniAppBridgeHost(options: ThMiniAppBridgeHostOptions & { token: string }) {
+export function createThMiniAppBridgeHost(options: ThMiniAppBridgeHostOptions & { token: string; onSessionStateScript?: (script: string) => void }) {
+  const session = createSessionChannel(options);
+  if (options.onSessionStateScript) session.watch((state) => {
+    const data = JSON.stringify({ channel: TH_MINI_APP_SDK_CHANNEL, version: TH_MINI_APP_SDK_CHANNEL_VERSION, type: "session.stateChanged", state })
+      .replace(/</g, "\\u003c").replace(/\u2028/g, "\\u2028").replace(/\u2029/g, "\\u2029");
+    options.onSessionStateScript?.(`window.dispatchEvent(new MessageEvent("message", { data: ${data} })); true;`);
+  });
   return {
+    close: session.close,
     /** Returns undefined for unrelated, malformed, or unauthenticated messages. */
     async handleMessage(data: unknown): Promise<ThMiniAppSdkResponse | undefined> {
       const parsed = ThMiniAppWebViewBridgeRequestSchema.safeParse(data);
       if (!parsed.success || parsed.data.token !== options.token) return undefined;
-      return executeThMiniAppBridgeRequest(options, parsed.data.request);
+      return session.execute(parsed.data.request);
     },
   };
 }
@@ -172,6 +264,7 @@ export function createThMiniAppBridgeHost(options: ThMiniAppBridgeHostOptions & 
  * requests or responses through it.
  */
 export function createThMiniAppBridgePortHost(options: ThMiniAppBridgeHostOptions & { handshakeNonce: string }) {
+  const session = createSessionChannel(options);
   let port: MessagePort | undefined;
   let closed = false;
   let agentSequence = 0;
@@ -221,7 +314,7 @@ export function createThMiniAppBridgePortHost(options: ThMiniAppBridgeHostOption
     }
     const parsed = ThMiniAppSdkRequestSchema.safeParse(event.data);
     if (!parsed.success) return;
-    const response = await executeThMiniAppBridgeRequest(options, parsed.data);
+    const response = await session.execute(parsed.data);
     if (closed || port !== currentPort) return;
     try {
       currentPort.postMessage(response);
@@ -238,13 +331,16 @@ export function createThMiniAppBridgePortHost(options: ThMiniAppBridgeHostOption
       if (!parsed.success || parsed.data.nonce !== options.handshakeNonce) return false;
       port = transferredPort;
       port.onmessage = (event) => { void handlePortMessage(transferredPort, event); };
+      session.watch((state) => port?.postMessage({
+        channel: TH_MINI_APP_SDK_CHANNEL, version: TH_MINI_APP_SDK_CHANNEL_VERSION, type: "session.stateChanged", state,
+      }));
       return true;
     },
     invokeAgentTool(input: { requestId?: string; tool: string; arguments: Record<string, unknown>; timeoutMs?: number }): Promise<ThMiniAppAgentFrontendResult> {
-      if (closed || !port) return Promise.reject(Object.assign(new Error("The TH Mini App agent surface is not mounted."), { code: "AGENT_SURFACE_UNAVAILABLE" }));
+      if (closed || !port) return Promise.reject(Object.assign(new Error("The TH App agent surface is not mounted."), { code: "AGENT_SURFACE_UNAVAILABLE" }));
       const requestId = input.requestId ?? `th-mini-app-agent-${Date.now().toString(36)}-${++agentSequence}`;
       if (pendingAgentCalls.has(requestId)) {
-        return Promise.reject(Object.assign(new Error("The TH Mini App agent request is already pending."), { code: "AGENT_TOOL_EXECUTION_FAILED" }));
+        return Promise.reject(Object.assign(new Error("The TH App agent request is already pending."), { code: "AGENT_TOOL_EXECUTION_FAILED" }));
       }
       const message = ThMiniAppAgentHostInvokeMessageSchema.parse({
         channel: TH_MINI_APP_AGENT_CHANNEL,
@@ -258,20 +354,20 @@ export function createThMiniAppBridgePortHost(options: ThMiniAppBridgeHostOption
         const timeoutMs = Math.min(Math.max(input.timeoutMs ?? 10_000, 1), 5 * 60_000);
         const timer = setTimeout(() => {
           postAgentCancel(requestId);
-          settleAgentCall(requestId, (entry) => entry.reject(Object.assign(new Error("The TH Mini App agent tool timed out."), { code: "AGENT_TOOL_TIMEOUT" })));
+          settleAgentCall(requestId, (entry) => entry.reject(Object.assign(new Error("The TH App agent tool timed out."), { code: "AGENT_TOOL_TIMEOUT" })));
         }, timeoutMs);
         pendingAgentCalls.set(requestId, { resolve, reject, timer });
         try {
           port!.postMessage(message);
         } catch (error) {
           settleAgentCall(requestId, (entry) => entry.reject(Object.assign(
-            new Error(error instanceof Error ? error.message : "The TH Mini App agent surface was lost."),
+            new Error(error instanceof Error ? error.message : "The TH App agent surface was lost."),
             { code: "AGENT_SURFACE_LOST" },
           )));
         }
       });
     },
-    cancelAgentTool(requestId: string, message = "The TH Mini App agent tool call was cancelled."): boolean {
+    cancelAgentTool(requestId: string, message = "The TH App agent tool call was cancelled."): boolean {
       const entry = pendingAgentCalls.get(requestId);
       if (closed || !port || !entry) return false;
       postAgentCancel(requestId);
@@ -294,9 +390,10 @@ export function createThMiniAppBridgePortHost(options: ThMiniAppBridgeHostOption
     },
     close() {
       closed = true;
+      session.close();
       for (const [requestId, entry] of pendingAgentCalls) {
         if (entry.timer) clearTimeout(entry.timer);
-        entry.reject(Object.assign(new Error("The TH Mini App agent surface was lost."), { code: "AGENT_SURFACE_LOST" }));
+        entry.reject(Object.assign(new Error("The TH App agent surface was lost."), { code: "AGENT_SURFACE_LOST" }));
         pendingAgentCalls.delete(requestId);
       }
       const current = port;

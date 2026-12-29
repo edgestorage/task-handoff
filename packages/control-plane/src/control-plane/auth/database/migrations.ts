@@ -517,6 +517,17 @@ CREATE TABLE cp_th_mini_app_catalog_revisions (
 );
 `;
 
+function consolidateThMiniAppCatalog(documentType: "TEXT" | "JSONB") {
+  return `
+ALTER TABLE cp_th_mini_app_catalog_sources ADD COLUMN document_json ${documentType}
+  CHECK(document_json IS NULL OR last_success_at IS NOT NULL);
+UPDATE cp_th_mini_app_catalog_sources AS source
+  SET document_json = snapshot.document_json, last_success_at = snapshot.fetched_at
+  FROM cp_th_mini_app_catalog_snapshots AS snapshot WHERE snapshot.source_id = source.id;
+DROP TABLE cp_th_mini_app_catalog_snapshots;
+`;
+}
+
 export const sqliteMigrations = [
   migration("0001_user_access", sqliteInitial),
   migration("0002_p0_persistence", sqliteP0Persistence),
@@ -676,6 +687,7 @@ CREATE INDEX cp_thctl_instance_approvals_user_idx ON cp_thctl_instance_approvals
   migration("0023_cloud_user_bindings", cloudUserBindings),
   migration("0024_notification_preferences", notificationPreferences),
   migration("0024_th_mini_app_catalog", sqliteThMiniAppCatalog),
+  migration("0025_th_mini_app_catalog_consolidation", consolidateThMiniAppCatalog("TEXT")),
 ];
 export const postgresqlMigrations = [
   migration("0001_user_access", postgresqlInitial),
@@ -794,4 +806,5 @@ CREATE INDEX cp_thctl_instance_approvals_user_idx ON cp_thctl_instance_approvals
   migration("0023_cloud_user_bindings", cloudUserBindings),
   migration("0024_notification_preferences", notificationPreferences),
   migration("0024_th_mini_app_catalog", postgresqlThMiniAppCatalog),
+  migration("0025_th_mini_app_catalog_consolidation", consolidateThMiniAppCatalog("JSONB")),
 ];

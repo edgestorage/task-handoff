@@ -154,7 +154,7 @@ test("pending debug requests wait for Action Inbox approval instead of auto-clai
   assert.match(workbenchSource, /thMiniAppDebugRequests\.deny\(item\)/);
 });
 
-test("Electron debug launch is a distinct capability-gated TH Mini App action", () => {
+test("Electron debug launch is a distinct capability-gated TH App action", () => {
   assert.match(launchMenuSource, /canUseDesktopThMiniAppDebug\(\)/);
   assert.match(launchMenuSource, /supportsControlledInstanceThMiniAppDebug\(props\.instance\.capabilities\)/);
   assert.match(launchMenuSource, /@select="\$emit\('debugLaunch', app\.id\)"/);

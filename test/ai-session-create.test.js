@@ -1279,7 +1279,7 @@ test("Codex app-server client sends strict thread lifecycle requests", async () 
   assert.equal(requests[0].params.cwd, "/workspace");
 });
 
-test("Codex start, resume and fork force direct exposure only for task_handoff and preserve Mini App discovery", async () => {
+test("Codex start, resume and fork force direct exposure only for task_handoff and preserve TH App discovery", async () => {
   for (const [version, direct] of [["0.146.0", false], ["0.147.0-alpha.1", false], ["0.147.0", true], ["0.165.0", true]]) {
     const client = new CodexAppServerClient();
     client.serverUserAgent = `codex-cli/${version} (Darwin)`;

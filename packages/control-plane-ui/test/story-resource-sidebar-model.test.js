@@ -634,7 +634,7 @@ test("only explicit App close routes to the owning instance runtime", async () =
   ]);
 });
 
-test("the TH Mini App catalog is one session-scoped Story resource tab", async () => {
+test("the TH App catalog is one session-scoped Story resource tab", async () => {
   const storage = localStorageWindow();
   globalThis.window = storage.window;
   const aiSessionId = ref("ai-a");
@@ -676,7 +676,7 @@ test("the TH Mini App catalog is one session-scoped Story resource tab", async (
   delete globalThis.window;
 });
 
-test("TH Mini Apps are session-scoped tabs that do not stop an App Session", async () => {
+test("TH Apps are session-scoped tabs that do not stop an App Session", async () => {
   const storage = localStorageWindow();
   globalThis.window = storage.window;
   const aiSessionId = ref("ai-a");
@@ -707,7 +707,7 @@ test("TH Mini Apps are session-scoped tabs that do not stop an App Session", asy
 
   const calls = [];
   await closeStoryResourceTarget(sidebar.resources.value[0], {
-    stopAppSession: () => assert.fail("closing a TH Mini App must not stop an app session"),
+    stopAppSession: () => assert.fail("closing a TH App must not stop an app session"),
     closeThMiniApp: (resource) => { calls.push(resource.appId); sidebar.removeThMiniApp(resource); },
   });
   await nextTick();

@@ -62,6 +62,8 @@ async function setupComponents(context) {
 }
 
 async function compileCard(modules, reka) {
+  modules["@task-handoff/control-plane-client"] = await import("@task-handoff/control-plane-client");
+  modules["./ThMiniAppIcon.vue"] = modules["../shared/ThMiniAppIcon.vue"] = compileComponent("apps/control-plane/shared/ThMiniAppIcon.vue", modules);
   modules["reka-ui"] = reka;
   modules["@vueuse/core"] = await import("@vueuse/core");
   modules["@/lib/utils"] = { cn: (await import("clsx")).clsx };
@@ -77,17 +79,17 @@ async function compileCard(modules, reka) {
   return compileComponent("apps/control-plane/shared/ThMiniAppCard.vue", modules);
 }
 
-test("Widget height applies to content only and follows each application's manifest and revision", async (context) => {
-  const { vue, modules, mount } = await setupComponents(context);
+test("Widget actions use tooltips and resizing follows the current content height limits", async (context) => {
+  const { vue, reka, modules, mount } = await setupComponents(context);
   const protocol = await import("@task-handoff/protocol/th-mini-app-widget");
   const defaults = protocol.ThMiniAppWidgetPreferencesSchema.parse({});
   const first = "node\u0000first";
   const second = "node\u0000second";
   const empty = () => {};
   const store = vue.reactive({
-    apps: { [first]: { id: "first", name: "First", frontend: { digest: "one" } }, [second]: { id: "second", name: "Second", frontend: { digest: "two" } } },
+    apps: { [first]: { id: "first", instanceId: "node", name: "First", revision: 1, status: "active", icon: "frontend/icon.png", frontend: { digest: "one" } }, [second]: { id: "second", name: "Second", frontend: { digest: "two" } } },
     appWidgets: { [first]: { minHeight: 180, defaultHeight: 420, maxHeight: 520 }, [second]: { minHeight: 340, defaultHeight: 810, maxHeight: 1250 } },
-    appSurfaces: {}, catalogs: {}, sessions: {},
+    appSurfaces: { [first]: ["tab", "widget"] }, catalogs: {}, sessions: {},
     load: empty, loadInstance: empty, loadCatalog: empty,
     subscribeInvocation: empty, subscribeCancellation: empty, subscribeInvoked: empty,
   });
@@ -95,21 +97,50 @@ test("Widget height applies to content only and follows each application's manif
   Object.assign(modules, {
     "@task-handoff/protocol/th-mini-app-widget": protocol,
     "../../../api/sharedClient.ts": {},
+    "../../../api/sharedClient": { sharedControlPlaneClient: { thMiniApps: {
+      frontendFile: async () => ({ contentType: "image/png", body: new Uint8Array([2]) }),
+    } } },
+    "@task-handoff/control-plane-client": await import("@task-handoff/control-plane-client"),
     "../useThMiniAppCatalog.ts": { thMiniAppCatalogKey: catalogKey },
     "./useThMiniAppWidgetStore.ts": { useThMiniAppWidgetStore: () => store },
     "./ThMiniAppSurface.vue": () => vue.h("iframe"),
-    "../shared/ThMiniAppSaveButton.vue": () => null,
+    "../../../components/ui/tooltip": { Tooltip: reka.TooltipRoot, TooltipProvider: reka.TooltipProvider, TooltipTrigger: reka.TooltipTrigger, TooltipContent: reka.TooltipContent },
+    "./useSaveMiniApp": { useSaveMiniApp: () => ({ pending: vue.ref(false), saveMiniApp: empty }) },
   });
+  modules["../shared/ThMiniAppSaveButton.vue"] = compileComponent("apps/control-plane/shared/ThMiniAppSaveButton.vue", modules);
+  modules["../shared/ThMiniAppIcon.vue"] = compileComponent("apps/control-plane/shared/ThMiniAppIcon.vue", modules);
   const Widget = compileComponent("apps/control-plane/instance-detail/SessionThMiniAppWidget.vue", modules);
   const props = vue.reactive({ instanceId: "node", sessionId: "session", appId: "first", appRevision: 1 });
   let changes = 0;
+  const opened = [];
   mount(() => vue.h({ setup() {
-    vue.provide(catalogKey, { ensure: empty, app: empty });
-    return () => vue.h(Widget, { ...props, onResize: () => changes++ });
+    vue.provide(catalogKey, { ensure: empty, app: () => ({ hasProject: true, retention: "saved" }) });
+    return () => vue.h(Widget, { ...props, onResize: () => changes++, onOpenTab: id => opened.push(id) });
   } }));
   const body = document.querySelector(".session-th-mini-app-widget-body");
   const handle = () => document.querySelector('[role="separator"]');
   const frame = body.querySelector("iframe");
+  await flush();
+  const heading = document.querySelector(".session-th-mini-app-widget-heading");
+  assert.equal(heading.querySelector("img:first-child + strong").textContent, "First");
+  assert.equal(heading.firstElementChild.src, "data:image/png;base64,Ag==");
+  const buttons = [...document.querySelectorAll(".session-th-mini-app-widget-actions button")];
+  assert.deepEqual(buttons.map(button => button.getAttribute("aria-label")), [
+    instances.settings.miniSaved, sessions.widget.openTab, sessions.widget.retry, sessions.widget.dismiss,
+  ]);
+  assert.equal(buttons[0].disabled, true);
+  for (const trigger of [...buttons, handle()]) {
+    assert.equal(trigger.hasAttribute("title"), false);
+    assert.equal(trigger.getAttribute("data-state"), "closed");
+  }
+  buttons[2].focus();
+  await flush();
+  assert.equal(document.querySelector('[role="tooltip"]')?.textContent, sessions.widget.retry);
+  buttons[2].blur();
+  await flush();
+  assert.equal(document.querySelector('[role="tooltip"]'), null);
+  buttons[1].click();
+  assert.deepEqual(opened, ["first"]);
   assert.equal(body.parentElement.style.height, "");
   assert.equal(body.style.height, "420px");
   store.catalogs[first] = { error: "Extra host message" };
@@ -149,6 +180,9 @@ test("Widget height applies to content only and follows each application's manif
   assert.equal(body.style.height, "430px");
   props.appId = "second";
   await vue.nextTick();
+  assert.equal(heading.querySelector("svg:first-child + strong").textContent, "Second");
+  assert.equal(document.querySelector(`.session-th-mini-app-widget-actions [aria-label="${sessions.widget.openTab}"]`), null);
+  assert.equal(document.querySelector('[role="tooltip"]'), null);
   assert.equal(body.style.height, "810px");
   await keypress("End");
   assert.equal(body.style.height, "1250px");
@@ -170,6 +204,35 @@ test("Widget height applies to content only and follows each application's manif
   assert.equal(body.style.height, `${defaults.defaultHeight}px`);
 });
 
+test("package icons accept only the current revision and fall back after a decoding error", async (context) => {
+  const { vue, modules, mount } = await setupComponents(context);
+  const requests = [];
+  modules["@task-handoff/control-plane-client"] = await import("@task-handoff/control-plane-client");
+  modules["../../../api/sharedClient"] = { sharedControlPlaneClient: { thMiniApps: {
+    frontendFile: (...args) => new Promise(resolve => requests.push({ args, resolve })),
+  } } };
+  const Icon = compileComponent("apps/control-plane/shared/ThMiniAppIcon.vue", modules);
+  const app = vue.ref({ instanceId: "instance", id: "demo", revision: 1, status: "active", frontend: { digest: "one" } });
+  mount(() => vue.h(Icon, { app: app.value, size: 36, fallbackSize: 19 }));
+  assert.equal(requests.length, 0);
+  assert.ok(document.querySelector("#app svg"));
+  app.value.icon = "frontend/assets/icon.png";
+  await vue.nextTick();
+  assert.deepEqual(requests[0].args.slice(0, 4), ["instance", "demo", "assets/icon.png", { revision: 1, digest: "one" }]);
+  app.value = { ...app.value, revision: 2, frontend: { digest: "two" } };
+  await vue.nextTick();
+  assert.equal(requests[0].args[4].aborted, true);
+  requests[1].resolve({ contentType: "image/png", body: new Uint8Array([2]) });
+  await flush();
+  requests[0].resolve({ contentType: "image/png", body: new Uint8Array([1]) });
+  await flush();
+  const image = document.querySelector("#app img");
+  assert.equal(image.src, "data:image/png;base64,Ag==");
+  image.dispatchEvent(new Event("error"));
+  await vue.nextTick();
+  assert.ok(document.querySelector("#app svg"));
+});
+
 test("the catalog retains a runtime-only widget without opening a tab until a supported revision arrives", async (context) => {
   const { vue, reka, modules, mount } = await setupComponents(context);
   modules["../../../api/sharedClient"] = { sharedControlPlaneClient: { thMiniApps: {} } };
@@ -183,8 +246,15 @@ test("the catalog retains a runtime-only widget without opening a tab until a su
   const Catalog = compileComponent("apps/control-plane/shared/ThMiniAppsCatalog.vue", modules);
   const app = vue.ref({ id: "demo", instanceId: "instance", name: "Widget Demo", revision: 1, retention: "saved", hasProject: false, supportsTab: false });
   const opened = [];
-  mount(() => vue.h(Catalog, { apps: [app.value], onOpen: (id) => opened.push(id) }));
+  const draft = vue.ref({ ...app.value, id: 'draft', name: 'Draft', retention: 'temporary', supportsTab: true });
+  mount(() => vue.h(Catalog, { apps: [app.value, draft.value], onOpen: (id) => opened.push(id) }));
   await flush();
+  assert.deepEqual([...document.querySelectorAll('.catalog-section strong')].map(item => item.textContent), ['Widget Demo', 'Draft']);
+  assert.equal(document.querySelectorAll('.catalog-section').length, 2);
+  draft.value.retention = 'saved';
+  await flush();
+  assert.equal(document.querySelectorAll('.catalog-section').length, 1);
+  assert.equal(document.querySelectorAll('.catalog-section strong').length, 2);
   const button = () => document.querySelector(".catalog-open");
   assert.match(button().textContent, /仅限会话内使用/);
   assert.match(button().textContent, /仅有运行包/);
@@ -243,7 +313,7 @@ test("card context and keyboard menus share actions, enforce retention and confi
   app.value.retention = "temporary";
   await vue.nextTick();
   await rightClick();
-  await choose("保存到我的程序");
+  await choose("保存到我的应用");
   assert.equal(calls.at(-1), "demo");
   app.value = { ...app.value, retention: "saved", storeOrigin: { miniAppId: "store-demo" } };
   await vue.nextTick();
@@ -275,7 +345,7 @@ test("card context and keyboard menus share actions, enforce retention and confi
   assert.deepEqual(calls, [["instance", "demo"], ["instance", "demo"]]);
 });
 
-test("instance settings separates history and archive, preserves search, and keeps policy and package edits out of the list", async (context) => {
+test("instance settings shares search across saved and temporary lists and keeps archive and policy separate", async (context) => {
   const { vue, reka, modules, mount } = await setupComponents(context);
   const calls = [];
   const api = { sharedControlPlaneClient: { thMiniApps: {
@@ -286,6 +356,7 @@ test("instance settings separates history and archive, preserves search, and kee
   modules["../../../api/sharedClient.ts"] = modules["../../../api/sharedClient"] = api;
   modules["../../../components/ui/tabs"] = { ...reka, Tabs: reka.TabsRoot };
   modules["../shared/ThMiniAppCard.vue"] = await compileCard(modules, reka);
+  modules["../shared/thMiniAppLaunch"] = await import("../src/apps/control-plane/shared/thMiniAppLaunch.ts");
   modules["../shared/ControlPlaneInput.vue"] = compileComponent("apps/control-plane/shared/ControlPlaneInput.vue", modules);
   modules["../shared/ControlPlaneSelect.vue"] = "select";
   modules["../shared/ControlPlaneSelectItem.vue"] = "option";
@@ -321,19 +392,23 @@ test("instance settings separates history and archive, preserves search, and kee
   };
   await flush();
   assert.equal(document.querySelector(".mini-name strong").textContent, "Demo");
+  assert.deepEqual([...document.querySelectorAll('.mini-list .mini-name strong')].map(item => item.textContent), ['Demo', 'Draft']);
+  assert.equal(document.querySelectorAll('.mini-list').length, 2);
   assert.equal(document.querySelector("form"), null);
   button("打开").click();
   await input('input[type="search"]', "other");
   assert.ok(button("清除搜索"));
-  await tab("临时记录");
+  await input('input[type="search"]', 'draft');
   assert.equal(document.querySelector(".mini-name strong").textContent, "Draft");
+  assert.equal(document.querySelectorAll('.mini-list').length, 1);
+  await input('input[type="search"]', 'other');
   await tab("已归档");
   assert.equal(document.querySelector(".mini-name strong").textContent, "Past");
   assert.equal(button("打开"), undefined);
   button("恢复").click();
   await flush();
   assert.deepEqual(calls, [["open", "saved"], ["restore", "instance", "archived"]]);
-  await tab("我的程序");
+  await tab("全部TH应用");
   button("清除搜索").click();
   await flush();
   button("清理策略").click();
@@ -382,7 +457,8 @@ test("store keeps source diagnostics in the dialog, retries only enabled sources
   const official = { id: "official", kind: "official", enabled: true, status: "error", url: "https://example.com/catalog.json", lastError: "HTTP 404" };
   const snapshot = vue.ref({ sources: [official, { ...official, id: "disabled", kind: "third-party", enabled: false }], candidates: [] });
   const search = vue.ref("missing");
-  const version = { version: "1.0.0", name: "Demo", sourceIds: [official.id], sizeBytes: 1024 };
+  const version = { version: "1.0.0", name: "Demo", sourceIds: [official.id], sizeBytes: 1024,
+    iconUrl: "https://example.com/icon.png", imageUrl: "https://example.com/preview.png" };
   const props = {
     embedded: true, instance: { id: "instance" }, storeLoading: false, storeError: "",
     installedApps: [{ id: "local-id", storeOrigin: { miniAppId: "demo", version: version.version } }],
@@ -414,9 +490,18 @@ test("store keeps source diagnostics in the dialog, retries only enabled sources
   await click("关闭");
   await click("重试");
   assert.deepEqual(calls, ["load", "official"]);
-  assert.match(document.body.textContent, /没有匹配的小程序/);
+  assert.match(document.body.textContent, /没有匹配的应用/);
   await click("清除搜索");
   assert.equal(search.value, "");
+  const icon = document.querySelector(".th-mini-app-store-icon img");
+  const preview = document.querySelector(".th-mini-app-store-preview");
+  assert.equal(icon.src, version.iconUrl);
+  assert.equal(preview.src, version.imageUrl);
+  icon.dispatchEvent(new Event("error"));
+  preview.dispatchEvent(new Event("error"));
+  await vue.nextTick();
+  assert.ok(document.querySelector(".th-mini-app-store-candidate-main .th-mini-app-store-icon svg"));
+  assert.equal(document.querySelector(".th-mini-app-store-preview"), null);
   await click("打开");
   assert.deepEqual(calls, ["load", "official", "local-id"]);
 });

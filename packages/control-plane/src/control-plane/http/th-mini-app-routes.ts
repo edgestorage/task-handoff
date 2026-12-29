@@ -14,6 +14,7 @@ import {
 } from "@task-handoff/protocol/th-mini-apps";
 import {
   createThMiniAppBridgePortBootstrapScript,
+  createThMiniAppStandaloneBootstrapScript,
   createThMiniAppElectronDebugBootstrapScript,
 } from "@task-handoff/th-mini-app-protocol";
 import {
@@ -420,7 +421,7 @@ export function registerThMiniAppRoutes(app: FastifyInstance, service: ControlPl
         `/instances/${encodeURIComponent(id)}/th-mini-apps/${encodeURIComponent(appId)}/debug/host/${encodeURIComponent(targetRef)}?${query}`,
       );
     } catch {
-      socket.close(1008, "TH Mini App debug host is unavailable.");
+      socket.close(1008, "TH App debug host is unavailable.");
     }
   });
 
@@ -438,7 +439,7 @@ export function registerThMiniAppRoutes(app: FastifyInstance, service: ControlPl
         `/instances/${encodeURIComponent(id)}/th-mini-apps/${encodeURIComponent(appId)}/debug/cdp/${encodeURIComponent(targetRef)}?${query}`,
       );
     } catch {
-      socket.close(1008, "TH Mini App CDP target is unavailable.");
+      socket.close(1008, "TH App CDP target is unavailable.");
     }
   });
 
@@ -484,7 +485,7 @@ export function registerThMiniAppRoutes(app: FastifyInstance, service: ControlPl
       if (file.entryDocument) {
         const contentType = file.contentType.toLowerCase().split(";")[0]?.trim();
         if (contentType !== "text/html" && contentType !== "application/xhtml+xml") {
-          throw Object.assign(new Error("The TH Mini App entry file must be an HTML document."), {
+          throw Object.assign(new Error("The TH App entry file must be an HTML document."), {
             statusCode: 502,
             code: "TH_MINI_APP_ENTRY_NOT_HTML",
           });
@@ -496,14 +497,16 @@ export function registerThMiniAppRoutes(app: FastifyInstance, service: ControlPl
               file.entryDocument.capabilities,
               file.entryDocument.handshakeNonce,
               file.entryDocument.agentTools,
+              file.entryDocument.app,
             )
             : createThMiniAppBridgePortBootstrapScript(
               file.entryDocument.backend ?? { available: false, methods: [], capabilities: [] },
               file.entryDocument.capabilities,
               file.entryDocument.handshakeNonce,
               file.entryDocument.agentTools,
+              file.entryDocument.app,
             )
-          : undefined;
+          : createThMiniAppStandaloneBootstrapScript(file.entryDocument.app);
         const document = createThMiniAppEntryDocument(file.bytes.toString("utf8"), { bridgeScript });
         return reply
           .header("access-control-allow-origin", "*")

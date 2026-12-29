@@ -46,7 +46,7 @@
   "storage": {
     "root": "th-mini-apps",
     "projects": "projects/<sha256-hex>",
-    "manifests": "manifests/<sha256-hex>/th-mini-app.json",
+    "manifests": "manifests/<sha256-hex>/thapp.json",
     "manifestIndex": "index/manifest-<sha256-hex>.json",
     "frontend": "frontend/<sha256-hex>",
     "backend": "backend/<sha256-hex>",

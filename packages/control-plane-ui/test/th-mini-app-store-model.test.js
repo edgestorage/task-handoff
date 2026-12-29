@@ -13,7 +13,7 @@ import {
 function version(versionNumber, sourceIds = ["source_official"], overrides = {}) {
   return {
     version: versionNumber,
-    name: `Mini App ${versionNumber}`,
+    name: `TH App ${versionNumber}`,
     sizeBytes: 1200,
     sourceIds,
     ...overrides,

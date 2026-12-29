@@ -16,7 +16,7 @@ test("Codex and OpenCode use scoped tool visibility while other Agents receive t
   assert.ok(resolveGlobalAgentTools({ managed: true, thMiniAppTools: [], thctlInstanceConnectionsReady: false }).includes("send_notification"));
 });
 
-test("standalone global tools retain browser and thctl when TH Mini Apps are unavailable", () => {
+test("standalone global tools retain browser and thctl when TH Apps are unavailable", () => {
   assert.deepEqual(resolveGlobalAgentTools({
     thMiniAppTools: [],
     thctlInstanceConnectionsReady: true,

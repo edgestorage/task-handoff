@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import type { ControlPlaneInstanceResourceEntry } from '@task-handoff/control-plane-client';
+import { RECENT_TH_MINI_APP_LIMIT, type ControlPlaneInstanceResourceEntry } from '@task-handoff/control-plane-client';
 import { directoryFileCapabilities, directoryRemoteDesktopCapabilities } from '@task-handoff/protocol/control-plane-directory';
 
 import { AppSessionDetailScreen } from '../app-sessions/AppSessionDetailScreen';
@@ -19,6 +19,8 @@ import { mobileBrowserCapability } from '../control-plane/browser-context';
 import { useMobileControlPlaneRuntime } from '../control-plane/use-mobile-control-plane-runtime';
 import { useI18n } from '../i18n';
 import { RepositoryResourceView } from '../repository/RepositoryResourceView';
+import { mobileThMiniAppsAvailable, openThMiniApp, openThMiniAppCatalog } from '../th-mini-apps/launch';
+import { useInstanceThMiniApps } from '../th-mini-apps/use-instance-th-mini-apps';
 import type { RepositoryComposer } from './SessionWorkspace';
 import { mobileResourceWorkspaceStore, openRepositoryFileResource, openSessionResource, removeSessionResource, sessionResourceKey, type SessionResource } from './resource-workspace-model';
 
@@ -55,6 +57,9 @@ export function SessionResourcePanel({ contextKey, controlPlaneId, expanded, ins
   }, [contextKey]);
   const ready = Boolean(syncReady && runtime.api && instance?.ready && instance.connectionStatus === 'online');
   const instanceCapabilities = instance?.capabilities;
+  const miniAppsAvailable = mobileThMiniAppsAvailable(instanceCapabilities);
+  const miniApps = useInstanceThMiniApps(instanceId, `resources:${sessionId}`, miniAppsAvailable && expanded && ready);
+  const recentApps = miniApps.activeApps.slice(0, RECENT_TH_MINI_APP_LIMIT);
   const remoteDesktopAvailable = directoryRemoteDesktopCapabilities(instanceCapabilities)?.available !== false;
   const apps = appSessions.controlPlaneId === controlPlaneId ? appSessions.state.snapshot?.instances.find((item) => item.instanceId === instanceId)?.appSessions.sessions || [] : [];
   const tabs = browsers.tabs.filter((tab) => tab.controlPlaneId === controlPlaneId && tab.instanceId === instanceId);
@@ -157,6 +162,13 @@ export function SessionResourcePanel({ contextKey, controlPlaneId, expanded, ins
       ...apps.map<MenuAction>((app) => ({ id: `app:${app.id}`, title: app.title || app.appId || app.id, image: 'rectangle.on.rectangle' })),
       ...(!instance?.availableApps.length && !apps.length ? [{ id: 'no-apps', title: t('appSessions.noApps'), attributes: { disabled: true } }] : []),
     ] },
+    ...(miniAppsAvailable ? [{
+      id: 'mini-apps', title: t('thMiniApps.title'), image: 'square.grid.2x2', attributes: { disabled: !ready },
+      subactions: [
+        ...recentApps.map<MenuAction>((app) => ({ id: `mini-app:${app.id}`, title: app.name, image: 'square.grid.2x2' })),
+        { id: 'mini-app-catalog', title: t('thMiniApps.all'), image: 'square.grid.3x3' },
+      ],
+    } satisfies MenuAction] : []),
     { id: 'browser', title: t('browser.browser'), subactions: [
       { id: 'new-browser', title: t('browser.new'), image: 'plus', attributes: { disabled: !ready || !canBrowse || busy } },
       ...tabs.map<MenuAction>((tab) => ({ id: `browser:${tab.id}`, title: tab.title || tab.currentUrl || t('browser.browser'), image: 'globe' })),
@@ -172,6 +184,11 @@ export function SessionResourcePanel({ contextKey, controlPlaneId, expanded, ins
     if (id === 'files' || id === 'changes' || id === 'worktrees') open({ kind: 'repository', page: id });
     else if (id.startsWith('launch:')) void launch(id.slice(7));
     else if (id.startsWith('app:')) open({ kind: 'app-session', sessionId: id.slice(4) });
+    else if (miniAppsAvailable && ready && id === 'mini-app-catalog') openThMiniAppCatalog(instanceId);
+    else if (id.startsWith('mini-app:')) {
+      const target = recentApps.find((app) => `mini-app:${app.id}` === id);
+      if (target) openThMiniApp(instanceId, target.id, { controlPlaneId, sessionId });
+    }
     else if (id.startsWith('browser:')) open({ kind: 'browser', tabId: id.slice(8) });
     else if (id === 'new-browser') void launch();
     else if (id === 'remote-desktop') onOpenRemoteDesktop?.();

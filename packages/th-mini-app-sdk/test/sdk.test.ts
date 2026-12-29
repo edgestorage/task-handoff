@@ -11,6 +11,7 @@ import {
   ThMiniAppSdkError,
   createMessagePortThMiniAppTransport,
   createThMiniAppSdk,
+  installThMiniAppSdk,
   type ThMiniAppSdkTransport,
 } from "../src/index.ts";
 
@@ -66,6 +67,15 @@ function successResponse(request: ThMiniAppSdkRequest, result: unknown) {
     result,
   };
 }
+
+test("SDK installs a single read-only thapp global", () => {
+  const target: Record<string, unknown> = {};
+  const sdk = createThMiniAppSdk({ catalog: status });
+  installThMiniAppSdk(target, sdk);
+  assert.deepEqual(Object.getOwnPropertyNames(target), ["thapp"]);
+  assert.equal(target.thapp, sdk);
+  assert.equal(Reflect.set(target, "thapp", null), false);
+});
 
 test("SDK exposes only the injected method and capability catalog", async () => {
   const fake = fakeTransport((request) => successResponse(request, { items: ["a"] }));

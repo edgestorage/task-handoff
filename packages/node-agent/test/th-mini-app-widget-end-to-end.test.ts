@@ -108,57 +108,63 @@ function waitForPublished<T extends Record<string, any>>(
 }
 
 function configureWidgetPackage(projectRoot: string, title = "Widget panel") {
-  const manifestPath = path.join(projectRoot, "th-mini-app.json");
+  const manifestPath = path.join(projectRoot, "thapp.json");
   const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
   manifest.name = title;
   manifest.description = "Widget and agent tool end-to-end fixture";
   manifest.frontend.surfaces = ["tab", "widget"];
   manifest.frontend.widget = { minHeight: 240, defaultHeight: 360, maxHeight: 520 };
-  manifest.agent = {
-    tools: [
-      {
-        name: "workspace.read",
-        title: "Read workspace file",
-        description: "Read a file from the authorized workspace.",
-        implementation: "backend",
+  manifest.host = { permissions: ["session.read"] };
+  fs.writeFileSync(path.join(projectRoot, "backend", "index.js"), `
+    export function registerTools(tools) {
+      tools.register("workspace.read", async (input, context) => ({
+        path: input.path, content: await context.fs.readFile(input.path),
+      }));
+    }
+  `);
+  manifest.tools = [
+    {
+      name: "workspace.read",
+      title: "Read workspace file",
+      description: "Read a file from the authorized workspace.",
+      implementation: "backend",
+    },
+    {
+      name: frontendTool,
+      title: "Select panel item",
+      description: "Select an item inside the mounted Widget.",
+      implementation: "frontend",
+      inputSchema: {
+        type: "object",
+        additionalProperties: false,
+        properties: { query: { type: "string" } },
+        required: ["query"],
       },
-      {
-        name: frontendTool,
-        title: "Select panel item",
-        description: "Select an item inside the mounted Widget.",
-        implementation: "frontend",
-        inputSchema: {
-          type: "object",
-          additionalProperties: false,
-          properties: { query: { type: "string" } },
-          required: ["query"],
-        },
-        outputSchema: {
-          type: "object",
-          additionalProperties: false,
-          properties: { selection: { type: "string" } },
-          required: ["selection"],
-        },
-        annotations: {
-          readOnlyHint: true,
-          destructiveHint: false,
-          idempotentHint: true,
-          openWorldHint: false,
-        },
-        timeoutMs: 5_000,
-        maxOutputBytes: 4_096,
+      outputSchema: {
+        type: "object",
+        additionalProperties: false,
+        properties: { selection: { type: "string" } },
+        required: ["selection"],
       },
-    ],
-  };
+      annotations: {
+        readOnlyHint: true,
+        destructiveHint: false,
+        idempotentHint: true,
+        openWorldHint: false,
+      },
+      timeoutMs: 5_000,
+      maxOutputBytes: 4_096,
+    },
+  ];
   fs.writeFileSync(manifestPath, JSON.stringify(manifest));
 }
 
 function configureFrontendOnlyWidgetPackage(projectRoot: string) {
   configureWidgetPackage(projectRoot, "Frontend-only widget");
-  const manifestPath = path.join(projectRoot, "th-mini-app.json");
+  const manifestPath = path.join(projectRoot, "thapp.json");
   const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
   delete manifest.backend;
-  manifest.agent.tools = manifest.agent.tools.filter((tool: { implementation: string }) => tool.implementation === "frontend");
+  manifest.tools = manifest.tools.filter((tool: { implementation: string }) => tool.implementation === "frontend");
   fs.writeFileSync(manifestPath, JSON.stringify(manifest));
   fs.rmSync(path.join(projectRoot, "backend"), { recursive: true, force: true });
 }
@@ -200,9 +206,9 @@ test("Widget tools present automatically, execute through both implementations, 
   configureWidgetPackage(projectV2, "Widget panel v2");
   fs.cpSync(sourceRoot(), projectFrontendOnly, { recursive: true });
   configureFrontendOnlyWidgetPackage(projectFrontendOnly);
-  const projectV2ManifestPath = path.join(projectV2, "th-mini-app.json");
+  const projectV2ManifestPath = path.join(projectV2, "thapp.json");
   const projectV2Manifest = JSON.parse(fs.readFileSync(projectV2ManifestPath, "utf8"));
-  projectV2Manifest.agent.tools[1].title = "Select panel item v2";
+  projectV2Manifest.tools[1].title = "Select panel item v2";
   fs.writeFileSync(projectV2ManifestPath, JSON.stringify(projectV2Manifest));
   fs.writeFileSync(path.join(workspaceRoot, "README.md"), "widget evidence\n");
   fs.writeFileSync(
@@ -492,6 +498,24 @@ test("Widget tools present automatically, execute through both implementations, 
     url: `/api/node-agent/instances/${instanceId}/ai-sessions/${sessionId}/th-mini-app-widget`,
   });
   assert.equal(deletedWidgetResponse.json().data.widget, null);
+
+  const tabOnlyRoot = path.join(workspaceRoot, "tab-only");
+  fs.cpSync(projectV1, tabOnlyRoot, { recursive: true });
+  const tabManifestPath = path.join(tabOnlyRoot, "thapp.json");
+  const tabManifest = JSON.parse(fs.readFileSync(tabManifestPath, "utf8"));
+  tabManifest.frontend.surfaces = ["tab"];
+  delete tabManifest.frontend.widget;
+  tabManifest.tools = tabManifest.tools.filter((tool: { implementation: string }) => tool.implementation === "backend");
+  fs.writeFileSync(tabManifestPath, JSON.stringify(tabManifest));
+  const tabOnlyResponse = await invokeAgentTool("th_mini_app_create", { projectPath: tabOnlyRoot });
+  assert.equal(tabOnlyResponse.statusCode, 200, tabOnlyResponse.body);
+  const tabOnlyId = tabOnlyResponse.json().data.appId;
+  const tabOnlyCall = await invokeAgentTool("th_mini_app_call", {
+    appId: tabOnlyId, name: "workspace.read", arguments: { path: "/workspace/README.md" },
+  });
+  assert.equal(tabOnlyCall.statusCode, 200, tabOnlyCall.body);
+  assert.deepEqual(tabOnlyCall.json().data.structuredContent, { path: "/workspace/README.md", content: "widget evidence\n" });
+  assert.equal(published.some((event) => event.type === "th-mini-app.session-widget.changed" && event.widget?.appId === tabOnlyId), false);
 
   const frontendOnlyCreatedResponse = await invokeAgentTool("th_mini_app_create", {
     projectPath: projectFrontendOnly,

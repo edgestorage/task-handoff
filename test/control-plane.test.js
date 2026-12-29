@@ -829,7 +829,7 @@ test("app inventory protocol ignores unknown fields and discards stored legacy a
       activeConnect: false,
       streamTransport: { supported: false, maxFrameBytes: 128 * 1024, maxStreams: 64 },
     },
-    // Compatibility for v0.0.63: stored instances without the additive TH小程序 capability normalize it to unsupported.
+    // Compatibility for v0.0.63: stored instances without the additive TH应用 capability normalize it to unsupported.
     thMiniApps: {
       agentTools: false,
       protocolVersion: "2026-11-28",

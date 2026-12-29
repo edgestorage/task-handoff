@@ -13,6 +13,11 @@ import {
   type ThMiniAppCapabilityStatus,
   type ThMiniAppInvokeOptions,
   type ThMiniAppMethodDescriptor,
+  type ThMiniAppAgentHostInvokedMessage,
+  type ThMiniAppIdentity,
+  type ThMiniAppSessionMessage,
+  type ThMiniAppSessionResult,
+  type ThMiniAppSessionState,
 } from "@task-handoff/th-mini-app-protocol";
 import { z } from "zod";
 import { ThMiniAppSdkError, sdkError } from "./errors.ts";
@@ -46,6 +51,20 @@ export type ThMiniAppSdk = {
     catalog(): ThMiniAppBackendStatus;
   };
   dispose(): void;
+};
+
+export type ThMiniAppBrowserSdk = ThMiniAppSdk & {
+  readonly app: ThMiniAppIdentity;
+  readonly tools: {
+    readonly names: readonly string[];
+    register(name: string, handler: (args: Record<string, unknown>, context: { signal: AbortSignal }) => unknown): () => void;
+    onInvoked(listener: (event: Omit<ThMiniAppAgentHostInvokedMessage, "channel" | "version" | "type">) => void): () => void;
+  };
+  readonly session: {
+    getState(): Promise<Readonly<ThMiniAppSessionState>>;
+    onStateChange(listener: (state: Readonly<ThMiniAppSessionState>) => void): () => void;
+    sendMessage(input: { text: string; mode?: ThMiniAppSessionMessage["mode"] }): Promise<ThMiniAppSessionResult>;
+  };
 };
 
 export type CreateThMiniAppSdkOptions = {
@@ -87,7 +106,7 @@ export function createThMiniAppSdk(options: CreateThMiniAppSdkOptions = {}): ThM
       throw sdkError("method_not_found", "The requested th-mini-app method is not declared.");
     }
     const method = methodMap.get(methodInput);
-    if (!method) throw sdkError("method_not_found", `TH Mini App method ${methodInput} is not declared.`, { path: methodInput });
+    if (!method) throw sdkError("method_not_found", `TH App method ${methodInput} is not declared.`, { path: methodInput });
     let parsedOptions: ThMiniAppSdkInvokeOptions;
     try {
       parsedOptions = SdkInvokeOptionsSchema.parse(invokeOptions);
@@ -188,7 +207,7 @@ export function createThMiniAppSdk(options: CreateThMiniAppSdkOptions = {}): ThM
 }
 
 export function installThMiniAppSdk(target: Record<string, unknown>, sdk: ThMiniAppSdk) {
-  Object.defineProperty(target, "thMiniApp", {
+  Object.defineProperty(target, "thapp", {
     value: sdk,
     configurable: false,
     enumerable: true,

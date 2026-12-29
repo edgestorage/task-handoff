@@ -948,4 +948,33 @@ CREATE TABLE na_th_mini_app_pending_cleanup (
 ALTER TABLE na_th_mini_app_settings RENAME COLUMN max_active_apps TO max_temporary_apps;
 ALTER TABLE na_th_mini_app_settings RENAME COLUMN idle_archive_after_ms TO temporary_idle_after_ms;
 `),
+  migration("0045_th_mini_app_icon", `
+ALTER TABLE na_th_mini_app_revisions ADD COLUMN icon_path TEXT;
+`),
+  migration("0046_th_mini_app_consolidation", `
+ALTER TABLE na_th_mini_app_state ADD COLUMN max_temporary_apps INTEGER CHECK(max_temporary_apps > 0);
+ALTER TABLE na_th_mini_app_state ADD COLUMN temporary_idle_after_ms INTEGER
+  CHECK(temporary_idle_after_ms IS NULL OR (max_temporary_apps IS NOT NULL AND temporary_idle_after_ms >= 60000));
+INSERT INTO na_th_mini_app_state (instance_id, revision, updated_at, max_temporary_apps, temporary_idle_after_ms)
+  SELECT instance_id, 0, updated_at, max_temporary_apps, temporary_idle_after_ms FROM na_th_mini_app_settings WHERE true
+  ON CONFLICT(instance_id) DO UPDATE SET updated_at = max(updated_at, excluded.updated_at),
+    max_temporary_apps = excluded.max_temporary_apps, temporary_idle_after_ms = excluded.temporary_idle_after_ms;
+DROP TABLE na_th_mini_app_settings;
+ALTER TABLE na_th_mini_app_state RENAME TO na_th_mini_app_settings;
+
+ALTER TABLE na_th_mini_apps ADD COLUMN store_mini_app_id TEXT;
+ALTER TABLE na_th_mini_apps ADD COLUMN store_version TEXT;
+ALTER TABLE na_th_mini_apps ADD COLUMN store_package_digest TEXT;
+ALTER TABLE na_th_mini_apps ADD COLUMN store_installed_revision INTEGER CHECK(
+  (store_mini_app_id IS NULL AND store_version IS NULL AND store_package_digest IS NULL AND store_installed_revision IS NULL)
+  OR (store_mini_app_id IS NOT NULL AND store_version IS NOT NULL AND store_package_digest IS NOT NULL
+      AND store_installed_revision IS NOT NULL AND store_installed_revision BETWEEN 1 AND revision)
+);
+UPDATE na_th_mini_apps AS app SET store_mini_app_id = origin.mini_app_id, store_version = origin.version,
+  store_package_digest = origin.package_digest, store_installed_revision = origin.installed_revision
+  FROM na_th_mini_app_store_origins AS origin WHERE origin.app_id = app.id;
+CREATE UNIQUE INDEX na_th_mini_apps_store_identity ON na_th_mini_apps(instance_id, store_mini_app_id)
+  WHERE store_mini_app_id IS NOT NULL;
+DROP TABLE na_th_mini_app_store_origins;
+`),
 ] as const;

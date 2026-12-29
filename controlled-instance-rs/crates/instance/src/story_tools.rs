@@ -469,7 +469,7 @@ impl StoryToolService {
         if tool.is_th_mini_app() {
             return Err(StoryToolError::new(
                 "TH_MINI_APP_TOOL_ROUTE_REQUIRED",
-                "TH Mini App tools require the TH Mini App tool bridge.",
+                "TH App tools require the TH App tool bridge.",
                 409,
             ));
         }
@@ -510,14 +510,14 @@ impl StoryToolService {
         if !tool.is_th_mini_app() {
             return Err(StoryToolError::new(
                 "TH_MINI_APP_TOOL_REQUIRED",
-                "The TH Mini App tool bridge only accepts th-mini-app tools.",
+                "The TH App tool bridge only accepts th-mini-app tools.",
                 400,
             ));
         }
         if !self.node_agent.enabled() {
             return Err(StoryToolError::new(
                 "TH_MINI_APP_NODE_AGENT_REQUIRED",
-                "TH Mini App tools require a managed controlled instance.",
+                "TH App tools require a managed controlled instance.",
                 409,
             ));
         }

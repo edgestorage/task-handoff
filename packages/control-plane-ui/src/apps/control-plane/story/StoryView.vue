@@ -1920,9 +1920,9 @@ watch(() => props.instances, selectPendingCreatedStorySession);
 function openStoryAiSessionApp(instance: InstanceBoardItem, session?: AiSessionSummary) {
   emit("open-session", instance as InstanceWithAiSessions, session);
 }
-function openStoryThMiniAppWidgetTab(instanceId: string, appId: string) {
+function openStoryThMiniAppWidgetTab(instanceId: string, appId: string, aiSessionId?: string) {
   const instance = props.instances.find((candidate) => candidate.id === instanceId);
-  if (instance) emit("launch-app", instance, appId);
+  if (instance) emit("launch-app", instance, appId, undefined, aiSessionId ? { aiSessionId } : undefined);
 }
 function openStoryRepositoryWorkspace(target: RepositoryWorkspaceTabTarget) {
   if (!selectedSessionInstance.value) return;

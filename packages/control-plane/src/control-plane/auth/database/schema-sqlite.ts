@@ -415,14 +415,9 @@ export const thMiniAppCatalogSources = sqliteTable("cp_th_mini_app_catalog_sourc
   lastAttemptAt: text("last_attempt_at"),
   lastSuccessAt: text("last_success_at"),
   lastError: text("last_error"),
+  document: text("document_json", { mode: "json" }),
   ...timestamps,
 }, (table) => [uniqueIndex("cp_th_mini_app_catalog_sources_url_uq").on(table.url)]);
-
-export const thMiniAppCatalogSnapshots = sqliteTable("cp_th_mini_app_catalog_snapshots", {
-  sourceId: text("source_id").primaryKey().references(() => thMiniAppCatalogSources.id, { onDelete: "cascade" }),
-  document: text("document_json", { mode: "json" }).notNull(),
-  fetchedAt: text("fetched_at").notNull(),
-});
 
 export const thMiniAppCatalogRevisions = sqliteTable("cp_th_mini_app_catalog_revisions", {
   scope: text("scope").primaryKey(),

@@ -272,6 +272,16 @@ impl ThMiniAppBridgeController {
             revision: input.revision,
             frontend_digest: input.frontend_digest.clone(),
             story_id: input.story_id.clone(),
+            host_permissions: manifest.host.map(|host| host.permissions),
+            frontend_tools: manifest.tools.map(|tools| {
+                tools
+                    .into_iter()
+                    .filter_map(|tool| match tool {
+                        crate::th_mini_apps::ThMiniAppAgentTool::Frontend { name, .. } => Some(name),
+                        _ => None,
+                    })
+                    .collect()
+            }),
             bridge: capabilities,
             backend: backend_status,
             expires_at: expires_at.to_rfc3339_opts(SecondsFormat::Millis, true),
@@ -423,6 +433,8 @@ impl ThMiniAppBridgeController {
                 revision: binding.revision,
                 frontend_digest: binding.frontend_digest.clone(),
                 story_id: binding.story_id.clone(),
+                host_permissions: None,
+                frontend_tools: None,
                 bridge: ThMiniAppBridgeCapabilities {
                     invoke: true,
                     cancel: true,
@@ -693,6 +705,7 @@ impl ThMiniAppBridgeController {
             app_id: session.binding.app_id.clone(),
             revision: session.binding.revision,
             backend_root: backend.artifact.root.clone(),
+            tool_names: backend.tool_names.clone(),
             entry_path: backend.entry_path.clone(),
             method: method.id.clone(),
             input: input.input,
@@ -1463,7 +1476,7 @@ impl ThMiniAppBridgeController {
         } else {
             Err(ThMiniAppBridgeError::new(
                 ThMiniAppBridgeErrorCode::BridgeFeatureDisabled,
-                "TH Mini Apps are disabled for this TaskHandoff deployment.",
+                "TH Apps are disabled for this TaskHandoff deployment.",
             ))
         }
     }

@@ -29,7 +29,7 @@ TASK_HANDOFF_AGENT_RUNS_ENABLED=${TASK_HANDOFF_AGENT_RUNS_ENABLED:-1}
 # 云服务（Thandoff 账户绑定）入口同样在构建期烧进 Control Plane UI；测试环境默认开启，
 # 否则设置面板里不会出现云连接分区。
 TASK_HANDOFF_OFFICIAL_ACCOUNT_ENABLED=${TASK_HANDOFF_OFFICIAL_ACCOUNT_ENABLED:-1}
-# TH小程序能力同样在构建期烧进 Control Plane UI；默认关闭，验收时由调用方显式打开。
+# TH应用能力同样在构建期烧进 Control Plane UI；默认关闭，验收时由调用方显式打开。
 TASK_HANDOFF_TH_MINI_APPS_ENABLED=${TASK_HANDOFF_TH_MINI_APPS_ENABLED:-0}
 # TH 助手入口同样在构建期烧进 Control Plane UI；Node Agent 仍会初始化助手，默认只隐藏 UI 入口。
 TASK_HANDOFF_TH_ASSISTANT_ENABLED=${TASK_HANDOFF_TH_ASSISTANT_ENABLED:-0}

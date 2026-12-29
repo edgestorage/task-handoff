@@ -522,7 +522,7 @@ export function useActiveInstanceSessions({
         await launchThMiniAppDebug(instance, thMiniApp);
         return;
       }
-      openThMiniAppTab(instance.id, thMiniApp, options?.renderMode === "electron-debug" ? "electron-debug" : "iframe");
+      openThMiniAppTab(instance.id, thMiniApp, "iframe", undefined, typeof options?.aiSessionId === "string" ? options.aiSessionId : undefined);
       appLaunchMenuOpen.value = false;
       return;
     }
@@ -777,6 +777,7 @@ export function useActiveInstanceSessions({
     app: ThMiniAppRecord,
     renderMode: "iframe" | "electron-debug" = "iframe",
     debug?: { requestRef: string; debugSessionRef: string; revision: number; frontendDigest: string },
+    aiSessionId?: string,
   ) {
     if (renderMode === "iframe" && !canOpenThMiniAppTab(app)) return;
     const key = `th-mini-app:${instanceId}:${app.id}`;
@@ -789,7 +790,7 @@ export function useActiveInstanceSessions({
         debugRequestRef: debug.requestRef,
         debugSessionRef: debug.debugSessionRef,
       }
-      : thMiniAppTabSource(app);
+      : thMiniAppTabSource(app, aiSessionId);
     const existing = tabs.find((tab) => tab.key === key);
     if (existing) {
       existing.title = app.name;

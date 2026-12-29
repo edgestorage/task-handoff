@@ -29,7 +29,7 @@ export class ThMiniAppFrontendLoadError extends Error {
   readonly path?: string;
 
   constructor(code: ThMiniAppFrontendLoadErrorCode, path?: string) {
-    super(path ? `TH Mini App frontend ${code}: ${path}` : `TH Mini App frontend ${code}`);
+    super(path ? `TH App frontend ${code}: ${path}` : `TH App frontend ${code}`);
     this.name = "ThMiniAppFrontendLoadError";
     this.code = code;
     this.path = path;

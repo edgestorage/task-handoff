@@ -62,7 +62,7 @@ const binding = {
   actorRef: "user_1",
 };
 
-test("TH Mini App debug session inputs ignore additions", () => {
+test("TH App debug session inputs ignore additions", () => {
   assert.equal(ThMiniAppDebugSessionBindingSchema.safeParse(binding).success, true);
   assert.equal(ThMiniAppDebugSessionBindingSchema.safeParse({ ...binding, revision: 0 }).success, false);
   assert.equal("webContentsId" in ThMiniAppDebugSessionBindingInputSchema.parse({ ...binding, webContentsId: 42 }), false);
@@ -76,7 +76,7 @@ test("TH Mini App debug session inputs ignore additions", () => {
   }), false);
 });
 
-test("TH Mini App debug access accepts exactly one request mode and ignores identity overrides", () => {
+test("TH App debug access accepts exactly one request mode and ignores identity overrides", () => {
   assert.equal(ThMiniAppDebugAccessInputSchema.safeParse({ appId: "th_mini_app_1", expectedRevision: 2 }).success, true);
   assert.equal(ThMiniAppDebugAccessInputSchema.safeParse({ requestRef: "request_1" }).success, true);
   assert.equal(ThMiniAppDebugAccessInputSchema.safeParse({ appId: "th_mini_app_1" }).success, false);
@@ -88,7 +88,7 @@ test("TH Mini App debug access accepts exactly one request mode and ignores iden
   }), false);
 });
 
-test("TH Mini App debug ready result exposes one target and no host identity", () => {
+test("TH App debug ready result exposes one target and no host identity", () => {
   const ready = {
     status: "ready",
     requestRef: "request_1",
@@ -117,7 +117,7 @@ test("TH Mini App debug ready result exposes one target and no host identity", (
   }).success, true);
 });
 
-test("TH Mini App debug capability fails closed and tolerates unknown fields", () => {
+test("TH App debug capability fails closed and tolerates unknown fields", () => {
   assert.equal(queryThMiniAppDebugCapabilities(undefined).reason, "missing");
   assert.equal(queryThMiniAppDebugCapabilities({ supported: true }).reason, "malformed");
   assert.equal(queryThMiniAppDebugCapabilities({
@@ -143,7 +143,7 @@ test("TH Mini App debug capability fails closed and tolerates unknown fields", (
   }).reason, "transport-missing");
 });
 
-test("desktop TH Mini App debug capability requires the complete Electron host contract", () => {
+test("desktop TH App debug capability requires the complete Electron host contract", () => {
   const capability = {
     protocolVersion: TH_MINI_APP_DEBUG_PROTOCOL_VERSION,
     supported: true,
@@ -158,7 +158,7 @@ test("desktop TH Mini App debug capability requires the complete Electron host c
   assert.equal(queryDesktopThMiniAppDebugCapabilities({ ...capability, devtools: false }).reason, "transport-missing");
 });
 
-test("TH Mini App CDP envelopes bind commands and events to the same target", () => {
+test("TH App CDP envelopes bind commands and events to the same target", () => {
   assert.equal(ThMiniAppDebugCdpCommandSchema.safeParse({
     type: "command",
     id: 1,
@@ -184,7 +184,7 @@ test("TH Mini App CDP envelopes bind commands and events to the same target", ()
   }).success, true);
 });
 
-test("TH Mini App debug claims are host-bound and return the same revision binding", () => {
+test("TH App debug claims are host-bound and return the same revision binding", () => {
   const requestBinding = {
     instanceId: "instance_1",
     appId: "th_mini_app_1",
@@ -221,7 +221,7 @@ test("a claimed request is activated into one complete session binding", () => {
   assert.deepEqual(ThMiniAppDebugSessionActivateInputSchema.parse({ ...activate, actorRef: "forged" }), activate);
 });
 
-test("shared TH Mini App debug fixtures cover both language boundaries", () => {
+test("shared TH App debug fixtures cover both language boundaries", () => {
   const fixture = JSON.parse(readFileSync(
     new URL("../../../test/fixtures/th-mini-app-debug.json", import.meta.url),
     "utf8",

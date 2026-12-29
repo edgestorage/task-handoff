@@ -68,6 +68,10 @@
     }
   },
   "cases": [
+    { "name": "host-session", "valid": true, "patch": { "host": { "permissions": ["session.read", "session.send", "session.steer"] } } },
+    { "name": "unknown-host-permission", "valid": false, "patch": { "host": { "permissions": ["session.admin"] } } },
+    { "name": "duplicate-host-permission", "valid": false, "patch": { "host": { "permissions": ["session.read", "session.read"] } } },
+    { "name": "legacy-agent-wrapper", "valid": false, "patch": { "agent": { "tools": [] } } },
     {
       "name": "legacy-defaults-to-tab",
       "valid": true,
@@ -109,21 +113,19 @@
           "renderer": "web",
           "surfaces": ["tab", "widget"]
         },
-        "agent": {
-          "tools": [
-            {
-              "name": "items.list",
-              "title": "List items",
-              "description": "List items from storage.",
-              "implementation": "backend"
-            },
-            {
-              "name": "items.replace",
-              "description": "Replace all items.",
-              "implementation": "backend"
-            }
-          ]
-        }
+        "tools": [
+          {
+            "name": "items.list",
+            "title": "List items",
+            "description": "List items from storage.",
+            "implementation": "backend"
+          },
+          {
+            "name": "items.replace",
+            "description": "Replace all items.",
+            "implementation": "backend"
+          }
+        ]
       }
     },
     {
@@ -135,40 +137,38 @@
           "renderer": "web",
           "surfaces": ["widget"]
         },
-        "agent": {
-          "tools": [
-            {
-              "name": "planner.selectDay",
-              "title": "Select a day",
-              "description": "Select a day in the visible planner.",
-              "implementation": "frontend",
-              "inputSchema": {
-                "type": "object",
-                "properties": {
-                  "date": { "type": "string" }
-                },
-                "required": ["date"],
-                "additionalProperties": false
+        "tools": [
+          {
+            "name": "planner.selectDay",
+            "title": "Select a day",
+            "description": "Select a day in the visible planner.",
+            "implementation": "frontend",
+            "inputSchema": {
+              "type": "object",
+              "properties": {
+                "date": { "type": "string" }
               },
-              "outputSchema": {
-                "type": "object",
-                "properties": {
-                  "selected": { "type": "boolean" }
-                },
-                "required": ["selected"],
-                "additionalProperties": false
+              "required": ["date"],
+              "additionalProperties": false
+            },
+            "outputSchema": {
+              "type": "object",
+              "properties": {
+                "selected": { "type": "boolean" }
               },
-              "annotations": {
-                "readOnlyHint": true,
-                "destructiveHint": false,
-                "idempotentHint": true,
-                "openWorldHint": false
-              },
-              "timeoutMs": 10000,
-              "maxOutputBytes": 65536
-            }
-          ]
-        }
+              "required": ["selected"],
+              "additionalProperties": false
+            },
+            "annotations": {
+              "readOnlyHint": true,
+              "destructiveHint": false,
+              "idempotentHint": true,
+              "openWorldHint": false
+            },
+            "timeoutMs": 10000,
+            "maxOutputBytes": 65536
+          }
+        ]
       }
     },
     {
@@ -180,52 +180,46 @@
           "renderer": "web",
           "surfaces": ["widget"]
         },
-        "agent": {
-          "tools": [
-            {
-              "name": "items.list",
-              "description": "First.",
-              "implementation": "backend"
-            },
-            {
-              "name": "items.list",
-              "description": "Second.",
-              "implementation": "backend"
-            }
-          ]
-        }
+        "tools": [
+          {
+            "name": "items.list",
+            "description": "First.",
+            "implementation": "backend"
+          },
+          {
+            "name": "items.list",
+            "description": "Second.",
+            "implementation": "backend"
+          }
+        ]
       }
     },
     {
       "name": "missing-backend-method",
       "valid": false,
       "patch": {
-        "agent": {
-          "tools": [
-            {
-              "name": "items.missing",
-              "description": "Missing method.",
-              "implementation": "backend"
-            }
-          ]
-        }
+        "tools": [
+          {
+            "name": "items.missing",
+            "description": "Missing method.",
+            "implementation": "backend"
+          }
+        ]
       }
     },
     {
       "name": "frontend-tool-without-widget",
       "valid": false,
       "patch": {
-        "agent": {
-          "tools": [
-            {
-              "name": "planner.selectDay",
-              "description": "Select a day.",
-              "implementation": "frontend",
-              "inputSchema": { "type": "object" },
-              "outputSchema": { "type": "object" }
-            }
-          ]
-        }
+        "tools": [
+          {
+            "name": "planner.selectDay",
+            "description": "Select a day.",
+            "implementation": "frontend",
+            "inputSchema": { "type": "object" },
+            "outputSchema": { "type": "object" }
+          }
+        ]
       }
     },
     {
@@ -263,16 +257,14 @@
       "name": "backend-tool-cannot-override-schema",
       "valid": false,
       "patch": {
-        "agent": {
-          "tools": [
-            {
-              "name": "items.list",
-              "description": "List items.",
-              "implementation": "backend",
-              "inputSchema": { "type": "object" }
-            }
-          ]
-        }
+        "tools": [
+          {
+            "name": "items.list",
+            "description": "List items.",
+            "implementation": "backend",
+            "inputSchema": { "type": "object" }
+          }
+        ]
       }
     },
     {
@@ -284,17 +276,15 @@
           "renderer": "web",
           "surfaces": ["widget"]
         },
-        "agent": {
-          "tools": [
-            {
-              "name": "planner.selectDay",
-              "description": "Select a day.",
-              "implementation": "frontend",
-              "inputSchema": { "type": "not-a-real-json-schema-type" },
-              "outputSchema": { "type": "object" }
-            }
-          ]
-        }
+        "tools": [
+          {
+            "name": "planner.selectDay",
+            "description": "Select a day.",
+            "implementation": "frontend",
+            "inputSchema": { "type": "not-a-real-json-schema-type" },
+            "outputSchema": { "type": "object" }
+          }
+        ]
       }
     }
   ]

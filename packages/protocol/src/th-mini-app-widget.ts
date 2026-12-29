@@ -335,7 +335,7 @@ export function thMiniAppToolSuccessResult(
   if (outputSchema) {
     const parsed = compileThMiniAppJsonSchema(ThMiniAppJsonSchemaSchema.parse(outputSchema)).safeParse(value);
     if (!parsed.success) {
-      throw Object.assign(new Error("The TH Mini App tool result does not match its declared output schema."), {
+      throw Object.assign(new Error("The TH App tool result does not match its declared output schema."), {
         code: "AGENT_TOOL_OUTPUT_INVALID",
       });
     }
@@ -358,13 +358,13 @@ export function validateThMiniAppToolCallResult(
   if (parsed.isError) return parsed;
   const serialized = JSON.stringify(parsed.structuredContent);
   if (serialized === undefined || Buffer.byteLength(serialized, "utf8") > maxOutputBytes) {
-    throw Object.assign(new Error("The TH Mini App tool result exceeds the declared output limit."), {
+    throw Object.assign(new Error("The TH App tool result exceeds the declared output limit."), {
       code: "AGENT_TOOL_OUTPUT_INVALID",
     });
   }
   const structured = compileThMiniAppJsonSchema(ThMiniAppJsonSchemaSchema.parse(outputSchema)).safeParse(parsed.structuredContent);
   if (!structured.success) {
-    throw Object.assign(new Error("The TH Mini App tool result does not match its declared output schema."), {
+    throw Object.assign(new Error("The TH App tool result does not match its declared output schema."), {
       code: "AGENT_TOOL_OUTPUT_INVALID",
     });
   }

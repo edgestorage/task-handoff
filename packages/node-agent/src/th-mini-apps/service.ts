@@ -134,6 +134,7 @@ function revisionMetadataFromManifest(manifest: ThMiniAppManifest) {
   const widget = thMiniAppWidgetPreferences(manifest);
   return {
     surfaces: [...manifest.frontend.surfaces],
+    ...(manifest.icon ? { icon: manifest.icon } : {}),
     ...(widget ? { widget } : {}),
     agentTools: thMiniAppAgentToolDirectory(manifest),
   };
@@ -222,7 +223,7 @@ export class ThMiniAppService {
   async agentToolCatalog(instanceId: string, appId: string): Promise<ThMiniAppAgentToolCatalog> {
     this.state.requireInstance(instanceId);
     const catalog = await this.repository.agentToolCatalog(instanceId, appId);
-    if (!catalog) throw serviceError("TH_MINI_APP_NOT_FOUND", "TH Mini App was not found.", 404);
+    if (!catalog) throw serviceError("TH_MINI_APP_NOT_FOUND", "TH App was not found.", 404);
     return catalog;
   }
 
@@ -287,10 +288,10 @@ export class ThMiniAppService {
       && candidate.request.appRevision === parsed.appRevision
       && Date.parse(candidate.request.expiresAt) > Date.now());
     if (!entry) {
-      throw serviceError("TH_MINI_APP_INVOCATION_NOT_FOUND", "There is no pending TH Mini App invocation for this Widget.", 404);
+      throw serviceError("TH_MINI_APP_INVOCATION_NOT_FOUND", "There is no pending TH App invocation for this Widget.", 404);
     }
     if (entry.claimToken) {
-      throw serviceError("TH_MINI_APP_INVOCATION_CLAIMED", "The TH Mini App invocation was already claimed.", 409);
+      throw serviceError("TH_MINI_APP_INVOCATION_CLAIMED", "The TH App invocation was already claimed.", 409);
     }
     const sessionWidget = await this.repository.sessionWidget(instanceId, sessionId);
     if (!sessionWidget.widget
@@ -298,7 +299,7 @@ export class ThMiniAppService {
       || sessionWidget.widget.appRevision !== parsed.appRevision) {
       throw serviceError(
         "TH_MINI_APP_INVOCATION_NOT_FOUND",
-        "The TH Mini App Widget is not mounted at the invocation revision.",
+        "The TH App Widget is not mounted at the invocation revision.",
         409,
       );
     }
@@ -314,7 +315,7 @@ export class ThMiniAppService {
       && candidate.request.sessionId === sessionId
       && candidate.claimToken === parsed.claimToken);
     if (!entry) {
-      throw serviceError("TH_MINI_APP_INVOCATION_NOT_FOUND", "The claimed TH Mini App invocation was not found.", 404);
+      throw serviceError("TH_MINI_APP_INVOCATION_NOT_FOUND", "The claimed TH App invocation was not found.", 404);
     }
     this.pendingAgentInvocations.delete(entry.request.invocationId);
     clearTimeout(entry.timer);
@@ -327,7 +328,7 @@ export class ThMiniAppService {
     } catch (error) {
       entry.resolve(agentToolErrorResult(
         "AGENT_TOOL_OUTPUT_INVALID",
-        error instanceof Error ? error.message : "The TH Mini App frontend tool returned an invalid result.",
+        error instanceof Error ? error.message : "The TH App frontend tool returned an invalid result.",
         { appId: entry.request.appId, appRevision: entry.request.appRevision, tool: entry.request.tool },
       ));
     }
@@ -362,12 +363,12 @@ export class ThMiniAppService {
     this.requireAiSession(instanceId, sessionId);
     const record = await this.repository.get(instanceId, appId);
     if (!record || record.status !== "active") {
-      return agentToolErrorResult("AGENT_TOOL_NOT_FOUND", "The TH Mini App was not found or is archived.", { appId, tool: toolName });
+      return agentToolErrorResult("AGENT_TOOL_NOT_FOUND", "The TH App was not found or is archived.", { appId, tool: toolName });
     }
     const metadata = await this.repository.getRevisionMetadata(instanceId, appId, record.revision);
     const descriptor = metadata?.agentTools.find((candidate) => candidate.name === toolName);
     if (!descriptor) {
-      return agentToolErrorResult("AGENT_TOOL_NOT_FOUND", `TH Mini App tool ${toolName} is not declared.`, {
+      return agentToolErrorResult("AGENT_TOOL_NOT_FOUND", `TH App tool ${toolName} is not declared.`, {
         appId,
         appRevision: record.revision,
         tool: toolName,
@@ -376,12 +377,12 @@ export class ThMiniAppService {
     const mode = descriptor.annotations.readOnlyHint === true ? "read" : "invoke";
     const input = compileThMiniAppJsonSchema(descriptor.inputSchema).safeParse(args);
     if (!input.success) {
-      return agentToolErrorResult("AGENT_TOOL_INPUT_INVALID", "The TH Mini App tool arguments do not match its input schema.", {
+      return agentToolErrorResult("AGENT_TOOL_INPUT_INVALID", "The TH App tool arguments do not match its input schema.", {
         appId, appRevision: record.revision, tool: toolName,
       });
     }
     if (signal?.aborted) {
-      return agentToolErrorResult("AGENT_TOOL_CANCELLED", "The TH Mini App agent tool call was cancelled.", {
+      return agentToolErrorResult("AGENT_TOOL_CANCELLED", "The TH App agent tool call was cancelled.", {
         appId, appRevision: record.revision, tool: toolName,
       });
     }
@@ -461,10 +462,10 @@ export class ThMiniAppService {
     const parsed = ThMiniAppUpdateInputSchema.parse(input);
     const instance = this.requireInstance(instanceId);
     const current = await this.repository.get(instanceId, appId);
-    if (!current) throw serviceError("TH_MINI_APP_NOT_FOUND", "TH Mini App was not found.", 404);
-    if (current.status === "archived") throw serviceError("TH_MINI_APP_ARCHIVED", "Archived TH Mini Apps cannot be updated.", 409);
+    if (!current) throw serviceError("TH_MINI_APP_NOT_FOUND", "TH App was not found.", 404);
+    if (current.status === "archived") throw serviceError("TH_MINI_APP_ARCHIVED", "Archived TH Apps cannot be updated.", 409);
     if (current.revision !== parsed.expectedRevision) {
-      throw serviceError("TH_MINI_APP_REVISION_CONFLICT", "TH Mini App changed since the expected revision.", 409, {
+      throw serviceError("TH_MINI_APP_REVISION_CONFLICT", "TH App changed since the expected revision.", 409, {
         expectedRevision: parsed.expectedRevision,
         currentRevision: current.revision,
       });
@@ -696,8 +697,8 @@ export class ThMiniAppService {
   async frontendDelivery(instanceId: string, appId: string): Promise<ThMiniAppFrontendDelivery> {
     const instance = this.requireInstance(instanceId);
     const record = await this.repository.get(instanceId, appId);
-    if (!record) throw serviceError("TH_MINI_APP_NOT_FOUND", "TH Mini App was not found.", 404);
-    if (record.status !== "active") throw serviceError("TH_MINI_APP_ARCHIVED", "Archived TH Mini Apps cannot be opened.", 409);
+    if (!record) throw serviceError("TH_MINI_APP_NOT_FOUND", "TH App was not found.", 404);
+    if (record.status !== "active") throw serviceError("TH_MINI_APP_ARCHIVED", "Archived TH Apps cannot be opened.", 409);
     const delivery = await this.instanceRequest(
       instance,
       `/api/internal/node-agent/th-mini-apps/manifests/${encodeURIComponent(record.manifestDigest)}/frontends/${encodeURIComponent(record.frontend.digest)}`,
@@ -716,8 +717,8 @@ export class ThMiniAppService {
   async frontendFile(instanceId: string, appId: string, filePath: string, expected: ThMiniAppFrontendFileExpectation) {
     const instance = this.requireInstance(instanceId);
     const record = await this.repository.get(instanceId, appId);
-    if (!record) throw serviceError("TH_MINI_APP_NOT_FOUND", "TH Mini App was not found.", 404);
-    if (record.status !== "active") throw serviceError("TH_MINI_APP_ARCHIVED", "Archived TH Mini Apps cannot be opened.", 409);
+    if (!record) throw serviceError("TH_MINI_APP_NOT_FOUND", "TH App was not found.", 404);
+    if (record.status !== "active") throw serviceError("TH_MINI_APP_ARCHIVED", "Archived TH Apps cannot be opened.", 409);
     this.assertFrontendFileExpectation(record, expected);
     const base = await this.resolveInstanceWeb(instance);
     const url = `${base}/api/internal/node-agent/th-mini-apps/manifests/${encodeURIComponent(record.manifestDigest)}/frontends/${encodeURIComponent(expected.digest)}/files/${filePath.split("/").map(encodeURIComponent).join("/")}`;
@@ -743,7 +744,7 @@ export class ThMiniAppService {
     const bytes = Buffer.from(await response.arrayBuffer());
     const digest = `sha256:${crypto.createHash("sha256").update(bytes).digest("hex")}`;
     const current = await this.repository.get(instanceId, appId);
-    if (!current) throw serviceError("TH_MINI_APP_NOT_FOUND", "TH Mini App was not found.", 404);
+    if (!current) throw serviceError("TH_MINI_APP_NOT_FOUND", "TH App was not found.", 404);
     this.assertFrontendFileExpectation(current, expected);
     const delivery = ThMiniAppFrontendDeliverySchema.parse(await this.instanceRequest(
       instance,
@@ -772,7 +773,7 @@ export class ThMiniAppService {
     expected: ThMiniAppFrontendFileExpectation,
   ) {
     if (record.revision === expected.revision && record.frontend.digest === expected.digest) return;
-    throw serviceError("TH_MINI_APP_REVISION_CONFLICT", "TH Mini App changed since the frontend package was requested.", 409, {
+    throw serviceError("TH_MINI_APP_REVISION_CONFLICT", "TH App changed since the frontend package was requested.", 409, {
       expectedRevision: expected.revision,
       currentRevision: record.revision,
       expectedFrontendDigest: expected.digest,
@@ -783,10 +784,10 @@ export class ThMiniAppService {
   async createBridgeSession(instanceId: string, appId: string, input: ThMiniAppBridgeStartRequest): Promise<ThMiniAppBridgeSessionCreated> {
     const instance = this.requireInstance(instanceId);
     const record = await this.repository.get(instanceId, appId);
-    if (!record) throw serviceError("TH_MINI_APP_NOT_FOUND", "TH Mini App was not found.", 404);
-    if (record.status !== "active") throw serviceError("TH_MINI_APP_ARCHIVED", "Archived TH Mini Apps cannot be opened.", 409);
+    if (!record) throw serviceError("TH_MINI_APP_NOT_FOUND", "TH App was not found.", 404);
+    if (record.status !== "active") throw serviceError("TH_MINI_APP_ARCHIVED", "Archived TH Apps cannot be opened.", 409);
     if (record.revision !== input.expectedRevision) {
-      throw serviceError("TH_MINI_APP_REVISION_CONFLICT", "TH Mini App changed since the expected revision.", 409, {
+      throw serviceError("TH_MINI_APP_REVISION_CONFLICT", "TH App changed since the expected revision.", 409, {
         expectedRevision: input.expectedRevision,
         currentRevision: record.revision,
       });
@@ -1010,17 +1011,17 @@ export class ThMiniAppService {
       ));
     } catch (error) {
       if (signal?.aborted) {
-        return agentToolErrorResult("AGENT_TOOL_CANCELLED", "The TH Mini App backend tool call was cancelled.", {
+        return agentToolErrorResult("AGENT_TOOL_CANCELLED", "The TH App backend tool call was cancelled.", {
           appId: record.id, appRevision: record.revision, tool: descriptor.name,
         });
       }
       const code = typeof (error as { code?: unknown })?.code === "string" ? String((error as { code: string }).code) : "";
       if (code === "AGENT_TOOL_TIMEOUT") {
-        return agentToolErrorResult("AGENT_TOOL_TIMEOUT", "The TH Mini App backend tool timed out.", {
+        return agentToolErrorResult("AGENT_TOOL_TIMEOUT", "The TH App backend tool timed out.", {
           appId: record.id, appRevision: record.revision, tool: descriptor.name, retryable: true,
         });
       }
-      return agentToolErrorResult("AGENT_TOOL_EXECUTION_FAILED", error instanceof Error ? error.message : "The TH Mini App backend tool failed.", {
+      return agentToolErrorResult("AGENT_TOOL_EXECUTION_FAILED", error instanceof Error ? error.message : "The TH App backend tool failed.", {
         appId: record.id, appRevision: record.revision, tool: descriptor.name,
       });
     } finally {
@@ -1064,7 +1065,7 @@ export class ThMiniAppService {
       expiresAt,
     });
     if (signal?.aborted) {
-      return agentToolErrorResult("AGENT_TOOL_CANCELLED", "The TH Mini App frontend tool call was cancelled.", {
+      return agentToolErrorResult("AGENT_TOOL_CANCELLED", "The TH App frontend tool call was cancelled.", {
         appId: record.id, appRevision: record.revision, tool: descriptor.name,
       });
     }
@@ -1090,7 +1091,7 @@ export class ThMiniAppService {
           appRevision: record.revision,
           tool: descriptor.name,
         }));
-        settle(agentToolErrorResult("AGENT_TOOL_CANCELLED", "The TH Mini App frontend tool call was cancelled.", {
+        settle(agentToolErrorResult("AGENT_TOOL_CANCELLED", "The TH App frontend tool call was cancelled.", {
           appId: record.id, appRevision: record.revision, tool: descriptor.name,
         }));
       };
@@ -1099,7 +1100,7 @@ export class ThMiniAppService {
         this.pendingAgentInvocations.delete(invocationId);
         settle(agentToolErrorResult(
           "AGENT_SURFACE_UNAVAILABLE",
-          "No mounted Control Plane Widget claimed the TH Mini App frontend tool call. Open the AI Session and keep the Widget visible.",
+          "No mounted Control Plane Widget claimed the TH App frontend tool call. Open the AI Session and keep the Widget visible.",
           { appId: record.id, appRevision: record.revision, tool: descriptor.name, retryable: true },
         ));
       }, timeoutMs);
@@ -1111,8 +1112,8 @@ export class ThMiniAppService {
 
   private async authoritativeBridgeBinding(instanceId: string, appId: string, binding: ThMiniAppBridgeBinding) {
     const record = await this.repository.get(instanceId, appId);
-    if (!record) throw serviceError("TH_MINI_APP_NOT_FOUND", "TH Mini App was not found.", 404);
-    if (record.status !== "active") throw serviceError("TH_MINI_APP_ARCHIVED", "Archived TH Mini Apps cannot be opened.", 409);
+    if (!record) throw serviceError("TH_MINI_APP_NOT_FOUND", "TH App was not found.", 404);
+    if (record.status !== "active") throw serviceError("TH_MINI_APP_ARCHIVED", "Archived TH Apps cannot be opened.", 409);
     const parsed = ThMiniAppBridgeBindingSchema.parse(binding);
     if (parsed.appId !== record.id || parsed.revision !== record.revision || parsed.manifestDigest !== record.manifestDigest
       || parsed.frontendDigest !== record.frontend.digest

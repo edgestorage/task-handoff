@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import Fastify from "fastify";
 import {
@@ -15,6 +16,7 @@ import {
 import type { ThMiniAppResolvedCatalogEntry } from "@task-handoff/protocol/th-mini-app-store-internal";
 import { supportsControlledInstanceThMiniApps } from "@task-handoff/protocol/control-plane";
 import { ControlPlaneService } from "../src/control-plane/application/service.ts";
+import { sqliteMigrations } from "../src/control-plane/auth/database/migrations.ts";
 import { createControlPlaneDatabase } from "../src/control-plane/persistence/database/index.ts";
 import { controlPlaneStorePaths } from "../src/control-plane/persistence/paths.ts";
 import {
@@ -75,6 +77,56 @@ async function seedReadyOfficial(
   await repository.ensureOfficialSource(source);
   await repository.putSourceSnapshot(source.id, document, timestamp);
   return source;
+}
+
+for (const baseline of ["v0.0.84", "pre-consolidation"]) {
+  test(`TH App catalog upgrade from ${baseline} retains both 0024 migrations and the last good snapshot`, async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "th-catalog-upgrade-"));
+    const paths = controlPlaneStorePaths(root);
+    const released = baseline === "v0.0.84";
+    const document = catalogDocument("en", [catalogEntry("sample", "1.0.0", digestA)]);
+    try {
+      const legacy = new DatabaseSync(paths.databasePath);
+      legacy.exec(`CREATE TABLE cp_migration_ledger (
+        id TEXT PRIMARY KEY NOT NULL, checksum TEXT NOT NULL, applied_at TEXT NOT NULL, details TEXT NOT NULL
+      )`);
+      const insert = legacy.prepare("INSERT INTO cp_migration_ledger VALUES (?, ?, ?, '{}')");
+      for (const migration of sqliteMigrations) {
+        if (migration.id === "0025_th_mini_app_catalog_consolidation") break;
+        if (migration.id === (released ? "0024_th_mini_app_catalog" : "0024_notification_preferences")) continue;
+        legacy.exec(migration.sql);
+        insert.run(migration.id, migration.checksum, timestamp);
+      }
+      if (!released) {
+        legacy.prepare(`INSERT INTO cp_th_mini_app_catalog_sources
+          (id, kind, url, enabled, status, last_success_at, created_at, updated_at)
+          VALUES ('catalog', 'third-party', 'https://catalog.example/', 1, 'stale', ?, ?, ?)`)
+          .run(timestamp, timestamp, timestamp);
+        legacy.prepare("INSERT INTO cp_th_mini_app_catalog_snapshots VALUES ('catalog', ?, ?)").run(JSON.stringify(document), timestamp);
+        legacy.exec("INSERT INTO cp_th_mini_app_catalog_revisions VALUES ('th-mini-app-catalog', 9)");
+      }
+      legacy.close();
+      const database = await createControlPlaneDatabase(paths);
+      try {
+        assert.equal(await database.thMiniAppCatalog.getRevision(), released ? 0 : 9);
+        assert.deepEqual(await database.thMiniAppCatalog.listSnapshots(), released ? [] : [
+          { sourceId: "catalog", document, fetchedAt: timestamp },
+        ]);
+        if (!released) assert.equal((await database.thMiniAppCatalog.getSource("catalog"))?.status, "stale");
+      } finally {
+        await database.close();
+      }
+      const verify = new DatabaseSync(paths.databasePath, { readOnly: true });
+      try {
+        assert.equal(verify.prepare("SELECT count(*) AS total FROM cp_migration_ledger WHERE id GLOB '0024_*'").get()?.total, 2);
+        assert.equal(verify.prepare("SELECT count(*) AS total FROM sqlite_master WHERE type='table' AND name GLOB 'cp_th_mini_app*'").get()?.total, 2);
+      } finally {
+        verify.close();
+      }
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
 }
 
 async function createCatalogFixture(t: test.TestContext, seed = true) {

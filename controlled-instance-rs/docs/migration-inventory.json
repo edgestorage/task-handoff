@@ -720,7 +720,7 @@
       "status": "implemented",
       "verification": "unit-and-contract-tested",
       "limitations": [
-        "Wire schemas and capability sanitization are covered; recorded cross-version TH小程序 fixtures remain pending."
+        "Wire schemas and capability sanitization are covered; recorded cross-version TH App fixtures remain pending."
       ]
     },
     {
@@ -736,7 +736,7 @@
       "status": "implemented",
       "verification": "unit-and-contract-tested",
       "limitations": [
-        "Shared TH小程序 manifest, method, and Bridge schemas are covered; complete per-fixture parity remains pending."
+        "Shared TH App manifest, method, and Bridge schemas are covered; complete per-fixture parity remains pending."
       ]
     },
     {

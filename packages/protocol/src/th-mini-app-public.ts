@@ -6,7 +6,7 @@
  * package entry.
  */
 import { z } from "zod";
-import { ThMiniAppSemVerSchema, type ThMiniAppBackendStatus } from "@task-handoff/th-mini-app-protocol";
+import { ThMiniAppIconPathSchema, ThMiniAppSemVerSchema, type ThMiniAppBackendStatus } from "@task-handoff/th-mini-app-protocol";
 import {
   DEFAULT_TH_MINI_APP_SETTINGS,
   TH_MINI_APP_DEFAULT_TEMPORARY_IDLE_AFTER_MS,
@@ -89,6 +89,7 @@ export const ThMiniAppRecordSchema = z
     retention: ThMiniAppRetentionSchema,
     hasProject: z.boolean().optional(),
     supportsTab: z.boolean().optional(),
+    icon: ThMiniAppIconPathSchema.optional(),
     frontend: ThMiniAppFrontendArtifactRefSchema,
     hasBackend: z.boolean(),
     storeOrigin: z.object({
