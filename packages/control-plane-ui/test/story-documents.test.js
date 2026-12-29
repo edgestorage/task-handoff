@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
+import { storyDocumentPreviewKind } from "@task-handoff/control-plane-client";
 import { latestStoryDocuments, STORY_TREE_DOCUMENT_LIMIT } from "../src/apps/control-plane/story/storyDocuments.ts";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -28,8 +29,21 @@ test("Story tree exposes an inline control that expands truncated documents", ()
   assert.match(storyView, /t\("stories\.moreDocuments"\)/);
 });
 
+test("Story previews only send .md files to Markdown and preserve other text literally", () => {
+  assert.equal(storyDocumentPreviewKind("docs/README.MD"), "markdown");
+  assert.equal(storyDocumentPreviewKind("report.htm"), "html");
+  assert.equal(storyDocumentPreviewKind("report.HTML"), "html");
+  assert.equal(storyDocumentPreviewKind("report.md.json"), "json");
+  for (const path of ["report.md.txt", "report.mdx", "report.markdown", "docs.md/README", "md", "report.html.txt"]) {
+    assert.equal(storyDocumentPreviewKind(path), "text", path);
+  }
+  assert.match(storyView, /<AiSessionStreamingMarkdown\s+v-if="documentPreviewKind === 'markdown'"/);
+  assert.match(storyView, /<RepositoryDocumentPreview v-else-if="documentPreviewKind === 'html'"/);
+  assert.match(storyView, /<pre v-else[^>]*>{{ previewText }}<\/pre>/);
+});
+
 test("document previews reload only when the selected document identity changes", () => {
-  assert.match(storyView, /watch\(documentMarkdownSessionId, async \(documentKey, _previousDocumentKey, onCleanup\) => \{/);
+  assert.match(storyView, /watch\(documentPreviewKey, async \(documentKey, _previousDocumentKey, onCleanup\) => \{/);
   assert.match(storyView, /onCleanup\(\(\) => \{[\s\S]*controller\.abort\(\);/);
   assert.doesNotMatch(storyView, /watch\(selectedResource, async \(resource\)/);
 });

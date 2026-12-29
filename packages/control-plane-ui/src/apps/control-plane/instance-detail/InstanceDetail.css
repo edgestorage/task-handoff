@@ -105,34 +105,11 @@
   color: var(--line-strong);
 }
 
-.detail-meta-folder {
-  display: inline-flex;
-  align-items: center;
-  min-width: 0;
-  max-width: 100%;
-  border: 0;
-  background: transparent;
-  color: inherit;
-  cursor: pointer;
-  font: inherit;
-  padding: 0;
-}
-
-.detail-meta-folder:hover {
-  color: var(--text);
-}
-
-.detail-meta-folder:focus-visible {
-  border-radius: 3px;
-  outline: 2px solid var(--focus-ring);
-  outline-offset: 2px;
-}
-
 :global(.instance-detail-meta-tooltip) {
   max-width: min(480px, calc(100vw - 24px));
   overflow-wrap: anywhere;
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
-  font-size: 11px;
+  font-size: 12px;
 }
 
 .detail-name-field {

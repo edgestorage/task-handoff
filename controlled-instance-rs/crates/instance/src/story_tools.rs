@@ -87,6 +87,46 @@ struct StoryToolPolicy {
     revision: String,
 }
 
+#[derive(Default)]
+pub(crate) struct InstanceToolPolicy(Vec<AiSessionAgentToolName>);
+
+impl InstanceToolPolicy {
+    pub(crate) fn controls(tool: AiSessionAgentToolName) -> bool {
+        tool.is_th_mini_app()
+            || tool.is_session_trigger()
+            || tool.is_thctl_instance()
+            || tool == AiSessionAgentToolName::SendNotification
+    }
+
+    pub fn allows(&self, tool: AiSessionAgentToolName) -> bool {
+        !Self::controls(tool) || self.0.contains(&tool)
+    }
+
+    pub fn mini_apps_enabled(&self) -> bool {
+        self.0.iter().any(|tool| tool.is_th_mini_app())
+    }
+
+    pub(crate) fn from_response(value: Value) -> Self {
+        let Ok(names) = serde_json::from_value::<Vec<String>>(value["enabledTools"].clone()) else {
+            return Self::default();
+        };
+        let mut tools = Vec::new();
+        for tool in names
+            .iter()
+            .filter_map(|name| name.parse::<AiSessionAgentToolName>().ok())
+        {
+            if Self::controls(tool)
+                && (!tool.is_thctl_instance()
+                    || controlled_instance_protocol::THCTL_INSTANCE_CONNECTIONS_READY)
+                && !tools.contains(&tool)
+            {
+                tools.push(tool);
+            }
+        }
+        Self(tools)
+    }
+}
+
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct StoryAgentPageInput {
@@ -264,9 +304,13 @@ impl StoryToolService {
 
     pub async fn resolve_agent_tools(&self, agent: &str, story_id: Option<&str>) -> Vec<String> {
         if !SCOPED_AGENT_TOOLS_SUPPORTED.contains(&agent) {
+            let policy = self.instance_tool_policy().await;
             return AI_SESSION_AGENT_TOOL_NAMES
                 .iter()
                 .filter(|tool| **tool != "send_notification" || self.node_agent.enabled())
+                .filter(|tool| {
+                    !self.node_agent.enabled() || tool.parse().is_ok_and(|name| policy.allows(name))
+                })
                 .map(|tool| (*tool).to_string())
                 .collect();
         }
@@ -286,25 +330,26 @@ impl StoryToolService {
     }
 
     async fn resolve_instance_agent_tools(&self) -> Vec<String> {
-        let mut tools = self.resolve_th_mini_app_agent_tools().await;
-        if self.node_agent.enabled() {
-            tools.push(
-                AiSessionAgentToolName::SendNotification
-                    .as_str()
-                    .to_string(),
-            );
-        }
+        let mut tools: Vec<String> = self
+            .instance_tool_policy()
+            .await
+            .0
+            .into_iter()
+            .map(|tool| tool.as_str().to_string())
+            .collect();
         for tool in controlled_instance_protocol::BROWSER_AGENT_TOOL_NAMES {
             if !tools.iter().any(|value| value == tool) {
                 tools.push((*tool).to_string());
             }
         }
-        if controlled_instance_protocol::THCTL_INSTANCE_CONNECTIONS_READY {
-            for tool in controlled_instance_protocol::THCTL_INSTANCE_AGENT_TOOL_NAMES {
-                if !tools.iter().any(|value| value == tool) {
-                    tools.push((*tool).to_string());
-                }
-            }
+        if !self.node_agent.enabled()
+            && controlled_instance_protocol::THCTL_INSTANCE_CONNECTIONS_READY
+        {
+            tools.extend(
+                controlled_instance_protocol::THCTL_INSTANCE_AGENT_TOOL_NAMES
+                    .iter()
+                    .map(|name| (*name).to_string()),
+            );
         }
         tools
     }
@@ -323,25 +368,20 @@ impl StoryToolService {
         self.remember_policy(story_id, value)
     }
 
-    pub async fn resolve_th_mini_app_agent_tools(&self) -> Vec<String> {
+    pub(crate) async fn instance_tool_policy(&self) -> InstanceToolPolicy {
         if !self.node_agent.enabled() {
-            return Vec::new();
-        }
-        let Ok(value) = self.node_agent.resolve_th_mini_app_agent_tools().await else {
-            return Vec::new();
-        };
-        value
-            .get("enabledTools")
-            .and_then(Value::as_array)
-            .map(|tools| {
-                tools
+            return InstanceToolPolicy(
+                AiSessionAgentToolName::ALL
                     .iter()
-                    .filter_map(Value::as_str)
-                    .filter_map(|tool| tool.parse::<AiSessionAgentToolName>().ok())
-                    .filter(|tool| tool.is_th_mini_app())
-                    .map(|tool| tool.as_str().to_string())
-                    .collect()
-            })
+                    .copied()
+                    .filter(|tool| tool.is_session_trigger())
+                    .collect(),
+            );
+        }
+        self.node_agent
+            .resolve_instance_agent_tools()
+            .await
+            .map(InstanceToolPolicy::from_response)
             .unwrap_or_default()
     }
 
@@ -381,8 +421,9 @@ impl StoryToolService {
                 tools
                     .iter()
                     .filter_map(Value::as_str)
-                    .filter(|tool| AI_SESSION_AGENT_TOOL_NAMES.contains(tool))
-                    .map(ToString::to_string)
+                    .filter_map(|name| name.parse::<AiSessionAgentToolName>().ok())
+                    .filter(|tool| !InstanceToolPolicy::controls(*tool))
+                    .map(|tool| tool.as_str().to_string())
                     .collect::<Vec<_>>()
             })
             .unwrap_or_default();
@@ -525,7 +566,8 @@ impl StoryToolService {
         crate::story_agent_tool_bridge::validate_tool_arguments(tool.as_str(), &forwarded)
             .map_err(|message| StoryToolError::new("STORY_TOOL_FAILED", message, 400))?;
         if tool == AiSessionAgentToolName::ThMiniAppCheckout {
-            forwarded["workspace"] = Value::String(require_th_mini_app_workspace_path(session, ".")?);
+            forwarded["workspace"] =
+                Value::String(require_th_mini_app_workspace_path(session, ".")?);
         }
         if matches!(
             tool,
@@ -1699,6 +1741,17 @@ mod tests {
             .expect_err("story tool without story");
         assert_eq!(error.code, "STORY_CONTEXT_REQUIRED");
         assert_eq!(error.status_code, 409);
+    }
+
+    #[test]
+    fn story_grants_cannot_restore_instance_tools() {
+        let tools = disabled_service().remember_policy("story-1", json!({
+            "storyId": "story-1",
+            "revision": "a".repeat(64),
+            "policy": {"content": true, "actions": false, "automations": false, "aiSessions": false},
+                "enabledTools": ["story_list_content", "set_session_trigger", "th_mini_app_call", "send_notification", "thctl_instance_connection"]
+        }));
+        assert_eq!(tools, ["story_list_content"]);
     }
 
     #[tokio::test]

@@ -728,13 +728,39 @@ impl NodeAgentClient {
         Ok(resolution)
     }
 
-    pub async fn resolve_th_mini_app_agent_tools(&self) -> Result<Value, NodeAgentClientError> {
+    pub async fn config_sync_root(
+        &self,
+        expected: Option<Value>,
+    ) -> Result<std::path::PathBuf, NodeAgentClientError> {
+        #[derive(Deserialize)]
+        struct SyncRoot {
+            path: std::path::PathBuf,
+        }
+        let instance = self.required_instance_id()?;
+        let mut body = json!({});
+        if let Some(folder) = expected {
+            body["expectedPrimaryFolder"] = folder;
+        }
+        let response = self
+            .request(
+                Method::POST,
+                &format!(
+                    "node-agent/instances/{}/config-sync-root",
+                    encode_path(&instance)
+                ),
+                Some(body),
+            )
+            .await?;
+        Ok(serde_json::from_value::<SyncRoot>(response_data(response).await?)?.path)
+    }
+
+    pub async fn resolve_instance_agent_tools(&self) -> Result<Value, NodeAgentClientError> {
         let instance_id = self.required_instance_id()?;
         let response = self
             .request(
                 Method::GET,
                 &format!(
-                    "node-agent/instances/{}/th-mini-app-agent-tools",
+                    "node-agent/instances/{}/instance-agent-tools",
                     encode_path(&instance_id)
                 ),
                 None,

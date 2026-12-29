@@ -9,8 +9,7 @@ use controlled_instance_core::atomic::write_json_atomic;
 use controlled_instance_protocol::{
     ThMiniAppCapability, ThMiniAppMethodDescriptor, TH_MINI_APP_MAX_FRONTEND_PAGES,
     TH_MINI_APP_MAX_METHODS, TH_MINI_APP_MAX_OUTPUT_BYTES, TH_MINI_APP_MAX_PACKAGE_BYTES,
-    TH_MINI_APP_MAX_PACKAGE_FILE_BYTES, TH_MINI_APP_MAX_PACKAGE_FILES,
-    TH_MINI_APP_MAX_TIMEOUT_MS,
+    TH_MINI_APP_MAX_PACKAGE_FILES, TH_MINI_APP_MAX_PACKAGE_FILE_BYTES, TH_MINI_APP_MAX_TIMEOUT_MS,
 };
 use flate2::read::GzDecoder;
 use regex::Regex;
@@ -1347,7 +1346,9 @@ fn parse_manifest(value: Value) -> Result<ThMiniAppManifest, ThMiniAppPackageErr
             || !icon.starts_with("frontend/")
             || icon.contains(['?', '#', '%', ':'])
             || !matches!(
-                icon.rsplit_once('.').map(|(_, ext)| ext.to_ascii_lowercase()).as_deref(),
+                icon.rsplit_once('.')
+                    .map(|(_, ext)| ext.to_ascii_lowercase())
+                    .as_deref(),
                 Some("png" | "jpg" | "jpeg" | "webp" | "gif" | "svg" | "avif" | "ico")
             )
         {
@@ -1410,7 +1411,10 @@ fn inspect_frontend_package(
     let (files, size_bytes, digest) = inspect_tree(root, limits)?;
     let manifest = &package.frontend;
     if let Some(icon) = package.icon.as_deref() {
-        if !files.iter().any(|file| icon.strip_prefix("frontend/") == Some(file.path.as_str())) {
+        if !files
+            .iter()
+            .any(|file| icon.strip_prefix("frontend/") == Some(file.path.as_str()))
+        {
             return Err(ThMiniAppPackageError::at(
                 ThMiniAppPackageErrorCode::MissingEntry,
                 format!("Icon {icon} is missing."),
@@ -1620,7 +1624,10 @@ fn normalize_store_archive_path(
         ));
     }
     let windows_drive = value.as_bytes().get(1) == Some(&b':')
-        && value.as_bytes().first().is_some_and(u8::is_ascii_alphabetic);
+        && value
+            .as_bytes()
+            .first()
+            .is_some_and(u8::is_ascii_alphabetic);
     if value.starts_with('/') || windows_drive {
         return Err(ThMiniAppPackageError::at(
             ThMiniAppPackageErrorCode::UnsafePath,
@@ -1698,7 +1705,10 @@ fn file_size_and_digest(path: &Path) -> Result<(u64, String), ThMiniAppPackageEr
         }
         hash.update(&buffer[..read]);
     }
-    Ok((size_bytes, format!("sha256:{}", hex::encode(hash.finalize()))))
+    Ok((
+        size_bytes,
+        format!("sha256:{}", hex::encode(hash.finalize())),
+    ))
 }
 
 fn inspect_store_archive(
@@ -1774,10 +1784,7 @@ fn inspect_store_archive(
     Ok(inspected)
 }
 
-fn create_package_directory(
-    root: &Path,
-    directory: &Path,
-) -> Result<(), ThMiniAppPackageError> {
+fn create_package_directory(root: &Path, directory: &Path) -> Result<(), ThMiniAppPackageError> {
     let relative = directory.strip_prefix(root).map_err(|_| {
         ThMiniAppPackageError::new(
             ThMiniAppPackageErrorCode::UnsafePath,
@@ -1794,10 +1801,7 @@ fn create_package_directory(
         };
         current.push(segment);
         fs::create_dir_all(&current).map_err(|error| {
-            ThMiniAppPackageError::new(
-                ThMiniAppPackageErrorCode::InvalidPackage,
-                error.to_string(),
-            )
+            ThMiniAppPackageError::new(ThMiniAppPackageErrorCode::InvalidPackage, error.to_string())
         })?;
         restrict_path(&current, 0o700)?;
     }
@@ -1827,9 +1831,7 @@ fn extract_store_archive(
                 &normalized,
             ));
         };
-        if expected.path != normalized
-            || expected.kind != kind
-            || expected.size_bytes != size_bytes
+        if expected.path != normalized || expected.kind != kind || expected.size_bytes != size_bytes
         {
             return Err(ThMiniAppPackageError::at(
                 ThMiniAppPackageErrorCode::InvalidPackage,
@@ -2125,11 +2127,17 @@ impl ThMiniAppPackageStore {
         let (_, _, digest) = inspect_tree(source, self.limits)?;
         let target = self.root.join("projects").join(&digest[7..]);
         if !target.exists() {
-            let staging = self.root.join("staging").join(format!("snapshot-{}", Uuid::new_v4()));
+            let staging = self
+                .root
+                .join("staging")
+                .join(format!("snapshot-{}", Uuid::new_v4()));
             self.copy_project(source, &staging)?;
             if let Err(error) = fs::rename(&staging, target) {
                 let _ = fs::remove_dir_all(staging);
-                return Err(ThMiniAppPackageError::new(ThMiniAppPackageErrorCode::InvalidPackage, error.to_string()));
+                return Err(ThMiniAppPackageError::new(
+                    ThMiniAppPackageErrorCode::InvalidPackage,
+                    error.to_string(),
+                ));
             }
         }
         self.verify_project(&digest)?;
@@ -2137,10 +2145,11 @@ impl ThMiniAppPackageStore {
     }
 
     fn copy_project(&self, source: &Path, target: &Path) -> Result<(), ThMiniAppPackageError> {
-        fs::create_dir(target).map_err(|error| ThMiniAppPackageError::new(
-            ThMiniAppPackageErrorCode::InvalidPackage, error.to_string(),
-        ))?;
-        let result = restrict_path(target, 0o700).and_then(|_| copy_tree(source, target, self.limits));
+        fs::create_dir(target).map_err(|error| {
+            ThMiniAppPackageError::new(ThMiniAppPackageErrorCode::InvalidPackage, error.to_string())
+        })?;
+        let result =
+            restrict_path(target, 0o700).and_then(|_| copy_tree(source, target, self.limits));
         if result.is_err() {
             let _ = fs::remove_dir_all(target);
         }
@@ -2149,16 +2158,26 @@ impl ThMiniAppPackageStore {
 
     pub fn verify_project(&self, digest: &str) -> Result<PathBuf, ThMiniAppPackageError> {
         if !valid_digest(digest) {
-            return Err(ThMiniAppPackageError::new(ThMiniAppPackageErrorCode::InvalidPackage, "Invalid project digest."));
+            return Err(ThMiniAppPackageError::new(
+                ThMiniAppPackageErrorCode::InvalidPackage,
+                "Invalid project digest.",
+            ));
         }
         let source = assert_source_directory(&self.root.join("projects").join(&digest[7..]))?;
         if inspect_tree(&source, self.limits)?.2 != digest {
-            return Err(ThMiniAppPackageError::new(ThMiniAppPackageErrorCode::InvalidPackage, "Managed project is missing or modified."));
+            return Err(ThMiniAppPackageError::new(
+                ThMiniAppPackageErrorCode::InvalidPackage,
+                "Managed project is missing or modified.",
+            ));
         }
         Ok(source)
     }
 
-    pub fn checkout_project(&self, digest: &str, workspace: &Path) -> Result<PathBuf, ThMiniAppPackageError> {
+    pub fn checkout_project(
+        &self,
+        digest: &str,
+        workspace: &Path,
+    ) -> Result<PathBuf, ThMiniAppPackageError> {
         let source = self.verify_project(digest)?;
         let target = workspace.join(format!("mini-app-{}", Uuid::new_v4()));
         self.copy_project(&source, &target)?;
@@ -2281,9 +2300,7 @@ impl ThMiniAppPackageStore {
         if size_bytes > TH_MINI_APP_MAX_PACKAGE_BYTES {
             return Err(ThMiniAppPackageError::new(
                 ThMiniAppPackageErrorCode::PackageTooLarge,
-                format!(
-                    "Package archive exceeds {TH_MINI_APP_MAX_PACKAGE_BYTES} bytes."
-                ),
+                format!("Package archive exceeds {TH_MINI_APP_MAX_PACKAGE_BYTES} bytes."),
             ));
         }
         let directory = self
@@ -2292,10 +2309,7 @@ impl ThMiniAppPackageStore {
             .join(format!("ingest-{}", Uuid::new_v4()));
         let project_directory = directory.join("project");
         fs::create_dir_all(&project_directory).map_err(|error| {
-            ThMiniAppPackageError::new(
-                ThMiniAppPackageErrorCode::InvalidPackage,
-                error.to_string(),
-            )
+            ThMiniAppPackageError::new(ThMiniAppPackageErrorCode::InvalidPackage, error.to_string())
         })?;
         restrict_path(&directory, 0o700)?;
         restrict_path(&project_directory, 0o700)?;
@@ -2328,9 +2342,7 @@ impl ThMiniAppPackageStore {
         if size_bytes > TH_MINI_APP_MAX_PACKAGE_BYTES {
             return Err(ThMiniAppPackageError::new(
                 ThMiniAppPackageErrorCode::PackageTooLarge,
-                format!(
-                    "Package archive exceeds {TH_MINI_APP_MAX_PACKAGE_BYTES} bytes."
-                ),
+                format!("Package archive exceeds {TH_MINI_APP_MAX_PACKAGE_BYTES} bytes."),
             ));
         }
         let archive_path = staging.archive_path.clone();
@@ -2338,17 +2350,13 @@ impl ThMiniAppPackageStore {
         if actual_size > TH_MINI_APP_MAX_PACKAGE_BYTES {
             return Err(ThMiniAppPackageError::new(
                 ThMiniAppPackageErrorCode::PackageTooLarge,
-                format!(
-                    "Package archive exceeds {TH_MINI_APP_MAX_PACKAGE_BYTES} bytes."
-                ),
+                format!("Package archive exceeds {TH_MINI_APP_MAX_PACKAGE_BYTES} bytes."),
             ));
         }
         if actual_size > size_bytes {
             return Err(ThMiniAppPackageError::new(
                 ThMiniAppPackageErrorCode::InvalidPackage,
-                format!(
-                    "Package archive exceeds the declared {size_bytes} bytes."
-                ),
+                format!("Package archive exceeds the declared {size_bytes} bytes."),
             ));
         }
         if actual_size != size_bytes {
@@ -2389,11 +2397,8 @@ impl ThMiniAppPackageStore {
             .expect("required frontend directory");
         let (frontend_files, frontend_size, frontend_digest) =
             inspect_frontend_package(&manifest, &frontend_root, self.limits)?;
-        let backend_root = project_entry(
-            &project_directory,
-            "backend",
-            manifest.backend.is_some(),
-        )?;
+        let backend_root =
+            project_entry(&project_directory, "backend", manifest.backend.is_some())?;
         if manifest.backend.is_none() && backend_root.is_some() {
             return Err(ThMiniAppPackageError::at(
                 ThMiniAppPackageErrorCode::InvalidManifest,
@@ -2458,16 +2463,10 @@ impl ThMiniAppPackageStore {
                 )
             })?;
         output.write_all(bytes).map_err(|error| {
-            ThMiniAppPackageError::new(
-                ThMiniAppPackageErrorCode::InvalidPackage,
-                error.to_string(),
-            )
+            ThMiniAppPackageError::new(ThMiniAppPackageErrorCode::InvalidPackage, error.to_string())
         })?;
         output.flush().map_err(|error| {
-            ThMiniAppPackageError::new(
-                ThMiniAppPackageErrorCode::InvalidPackage,
-                error.to_string(),
-            )
+            ThMiniAppPackageError::new(ThMiniAppPackageErrorCode::InvalidPackage, error.to_string())
         })?;
         drop(output);
         restrict_path(staging.archive_path(), 0o600)?;
@@ -2747,10 +2746,12 @@ impl ThMiniAppPackageStore {
             match fs::symlink_metadata(directory) {
                 Ok(metadata) if metadata.is_dir() => (),
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => (),
-                _ => return Err(ThMiniAppPackageError::new(
-                    ThMiniAppPackageErrorCode::UnsafePath,
-                    "Invalid app data directory.",
-                )),
+                _ => {
+                    return Err(ThMiniAppPackageError::new(
+                        ThMiniAppPackageErrorCode::UnsafePath,
+                        "Invalid app data directory.",
+                    ))
+                }
             }
         }
         for app_id in app_ids {
@@ -2897,7 +2898,11 @@ impl ThMiniAppPackageStore {
         }
         let (_, projects_skipped) = collect(
             &self.root.join("projects"),
-            &|digest| self.root.join("index").join(format!("project-{}.json", &digest[7..])),
+            &|digest| {
+                self.root
+                    .join("index")
+                    .join(format!("project-{}.json", &digest[7..]))
+            },
             &input.live_project_digests,
             input.minimum_age_ms,
             now_ms,
@@ -3063,10 +3068,16 @@ mod tests {
         project_source(project.path());
         write_file(project.path(), "src/source.ts", "original");
         let mut store = ThMiniAppPackageStore::new(root.path().join("store"));
-        let digest = store.prepare_revision(1, project.path()).unwrap().project_digest;
+        let digest = store
+            .prepare_revision(1, project.path())
+            .unwrap()
+            .project_digest;
         project.close().unwrap();
         let checkout = store.checkout_project(&digest, root.path()).unwrap();
-        assert_eq!(fs::read_to_string(checkout.join("src/source.ts")).unwrap(), "original");
+        assert_eq!(
+            fs::read_to_string(checkout.join("src/source.ts")).unwrap(),
+            "original"
+        );
         write_file(&checkout, "src/source.ts", "edited");
         assert!(store.verify_project(&digest).is_ok());
         let name = hex::encode(Sha256::digest(b"removed"));
@@ -3287,8 +3298,8 @@ mod tests {
 
     #[test]
     fn shared_store_archive_fixtures_ingest_with_node_parity() {
-        let fixture_root = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../../test/fixtures/th-mini-app-store");
+        let fixture_root =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../test/fixtures/th-mini-app-store");
         let cases: Value = serde_json::from_slice(
             &fs::read(fixture_root.join("cases.json")).expect("store fixture cases"),
         )
@@ -3331,7 +3342,11 @@ mod tests {
             );
             assert_eq!(
                 store
-                    .read_artifact(ThMiniAppArtifactKind::Frontend, &result.frontend.digest, true)
+                    .read_artifact(
+                        ThMiniAppArtifactKind::Frontend,
+                        &result.frontend.digest,
+                        true
+                    )
                     .expect("stored frontend")
                     .reference
                     .digest,
@@ -3372,12 +3387,15 @@ mod tests {
                 }
             }
             let temp = tempfile::tempdir().expect("tempdir");
-            let mut store =
-                ThMiniAppPackageStore::with_limits(temp.path().join("store"), limits);
+            let mut store = ThMiniAppPackageStore::with_limits(temp.path().join("store"), limits);
             let error = store
                 .ingest_archive_bytes(&bytes, &sha256_bytes(&bytes), bytes.len() as u64)
                 .expect_err(file);
-            assert_eq!(error.code.as_str(), case["code"].as_str().unwrap(), "{file}");
+            assert_eq!(
+                error.code.as_str(),
+                case["code"].as_str().unwrap(),
+                "{file}"
+            );
             assert_eq!(
                 fs::read_dir(temp.path().join("store").join("staging"))
                     .expect("staging")

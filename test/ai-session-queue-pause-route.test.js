@@ -49,6 +49,7 @@ function setEnvironment(paths) {
     TASK_HANDOFF_CODEX_APP_SERVER: "0",
     TASK_HANDOFF_INSTANCE_ID: instanceId,
     TASK_HANDOFF_REGISTRATION_TOKEN: registrationToken,
+    TASK_HANDOFF_NODE_AGENT_URL: undefined,
     TASK_HANDOFF_PRIVATE_MODEL_CATALOG_JSON: undefined,
     TASK_HANDOFF_INSTANCE_PRIVATE_CONFIG_PATH: undefined,
     TASK_HANDOFF_RUNTIME_KIND: undefined,
@@ -69,7 +70,7 @@ async function waitFor(predicate, timeoutMs = 2000) {
   return predicate();
 }
 
-async function createRuntime() {
+async function createRuntime(onStart) {
   const dataRoot = fs.mkdtempSync(path.join(os.tmpdir(), "task-handoff-ai-session-queue-pause-route-"));
   const paths = pathsFor(dataRoot);
   const restore = setEnvironment(paths);
@@ -91,6 +92,7 @@ async function createRuntime() {
       supportsEphemeralSideChat: () => false,
       async startMessage(session, input) {
         sent.push(input.message);
+        if (onStart) return onStart(aiSessions, session, input);
         if (input.mentions?.length) {
           session = aiSessions.patch(session.id, { status: "running", phase: "thinking", activeTurnId: "turn_1", userPrompt: input.message, userMessage: acceptedAiSessionUserMessage(input) });
         }
@@ -103,6 +105,50 @@ async function createRuntime() {
   });
   return { dataRoot, aiSessions, app, sent, restore };
 }
+
+test("completion before queue send acknowledgement wakes the next message before a deferred trigger", async () => {
+  const { aiSessions, app, sent, restore, dataRoot } = await createRuntime((registry, session, input) => {
+    const activeTurnId = `turn_${input.message}`;
+    registry.applyRealtimeEvent(session.id, { kind: "turn-started", activeTurnId, source: "realtime" });
+    if (input.message === "first") {
+      registry.applyRealtimeEvent(session.id, { kind: "turn-completed", activeTurnId, status: "idle", source: "realtime" });
+    }
+    const updated = registry.applyRealtimeEvent(session.id, {
+      kind: "send-ack", activeTurnId, userPrompt: input.message, userMessage: acceptedAiSessionUserMessage(input), source: "control",
+    });
+    return { session: updated, provider: "codex", action: "send", turnId: activeTurnId };
+  });
+  try {
+    await app.ready();
+    const session = aiSessions.start({ agent: "codex", creationSource: "ai-session", status: "running", activeTurnId: "turn_initial" });
+    const post = async (route, payload) => {
+      const response = await app.inject({ method: "POST", url: `/api/ai-sessions/${session.id}/${route}`, payload });
+      assert.equal(response.statusCode, 200, response.body);
+      return response.json().data;
+    };
+    const { trigger } = await post("triggers", {
+      name: "Queue order", source: { type: "schedule", scheduleKind: "interval", intervalMs: 60_000 },
+      target: { type: "ai-session", aiSessionId: session.id }, action: { promptTemplate: "trigger" }, policy: { whenBusy: "queue" },
+    });
+    for (const message of ["first", "second"]) {
+      assert.equal((await post("messages", { message })).action, "queue");
+    }
+    const result = await post(`triggers/${trigger.sessionTriggerId}/run`, { deferWhileBusy: true });
+    assert.ok(result.deferred);
+    aiSessions.complete(session.id, "initial done");
+    await waitFor(() => sent.length >= 2);
+    assert.deepEqual(sent, ["first", "second"]);
+    assert.equal(aiSessions.get(session.id).queue.pendingCount, 0);
+    assert.equal(aiSessions.get(session.id).activeTurnId, "turn_second");
+    aiSessions.complete(session.id, "second done");
+    await waitFor(() => sent.length >= 3);
+    assert.deepEqual(sent, ["first", "second", "trigger"]);
+  } finally {
+    await app.close();
+    restore();
+    fs.rmSync(dataRoot, { recursive: true, force: true });
+  }
+});
 
 test("paused controlled-instance queues do not auto-send and resume drains the queue", async () => {
   const { aiSessions, app, sent, restore } = await createRuntime();

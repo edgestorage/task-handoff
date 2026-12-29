@@ -152,25 +152,25 @@ test("registration client resolves instance-scope th-mini-app tools without a St
   const registration = client((async (url: string | URL | Request) => {
     requests.push(String(url));
     return new Response(JSON.stringify({ data: {
-      enabledTools: ["th_mini_app_list", "th_mini_app_create", "th_mini_app_update", "future_tool"],
+      enabledTools: ["th_mini_app_list", "th_mini_app_create", "th_mini_app_update", "future_tool", "set_session_trigger", "story_list_content"],
     } }), { headers: { "content-type": "application/json" } });
   }) as typeof fetch);
 
-  assert.deepEqual(await registration.resolveThMiniAppAgentTools(), {
-    enabledTools: ["th_mini_app_list", "th_mini_app_create", "th_mini_app_update"],
+  assert.deepEqual(await registration.resolveInstanceAgentTools(), {
+    enabledTools: ["th_mini_app_list", "th_mini_app_create", "th_mini_app_update", "set_session_trigger"],
     source: "node-agent",
   });
-  assert.match(requests[0] || "", /\/instances\/inst_one\/th-mini-app-agent-tools$/);
+  assert.match(requests[0] || "", /\/instances\/inst_one\/instance-agent-tools$/);
 });
 
-test("registration client fails only the th-mini-app tool domain closed", async () => {
+test("registration client fails only the configurable instance tools closed", async () => {
   const registration = client((async () => new Response(JSON.stringify({ data: { enabledTools: [] } }), { headers: { "content-type": "application/json" } })) as typeof fetch);
-  const access = await registration.resolveThMiniAppAgentTools();
+  const access = await registration.resolveInstanceAgentTools();
   assert.deepEqual(access.enabledTools, []);
   assert.equal(access.source, "node-agent");
 
   const missing = client((async () => new Response(JSON.stringify({ error: { code: "NOT_FOUND" } }), { status: 404, headers: { "content-type": "application/json" } })) as typeof fetch);
-  const unavailable = await missing.resolveThMiniAppAgentTools();
+  const unavailable = await missing.resolveInstanceAgentTools();
   assert.deepEqual(unavailable.enabledTools, []);
   assert.equal(unavailable.source, "fail-closed");
   assert.match(unavailable.diagnostic || "", /404/);

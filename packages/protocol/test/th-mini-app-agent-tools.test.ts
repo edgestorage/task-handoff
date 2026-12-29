@@ -5,21 +5,40 @@ import {
   TH_MINI_APP_AGENT_TOOL_SCHEMAS,
   ThMiniAppAgentCreateInputSchema,
   ThMiniAppAgentUpdateInputSchema,
-  sanitizeThMiniAppAgentToolResolution,
 } from "../src/th-mini-app-agent-tools.ts";
-import { AI_SESSION_AGENT_TOOL_NAMES } from "../src/ai-session-agent-tools.ts";
+import { AI_SESSION_AGENT_TOOL_NAMES, sanitizeInstanceAgentToolResolution } from "../src/ai-session-agent-tools.ts";
+import { ControlledInstanceSchema, UpdateInstanceInputSchema, supportsNodeBuiltInAgentToolSettings } from "../src/control-plane.ts";
+
+test("v0.0.84 instance configs keep all four groups enabled and only capable nodes accept edits", () => {
+  for (const config of [undefined, {}, { openCodeBriefToolUpdates: false }]) {
+    const stored = ControlledInstanceSchema.shape.config.parse(config);
+    assert.equal(stored.sessionTriggerToolsEnabled, true);
+    assert.equal(stored.thMiniAppToolsEnabled, true);
+    assert.equal(stored.notificationToolsEnabled, true);
+    assert.equal(stored.thctlConnectionToolsEnabled, true);
+  }
+  const config = { sessionTriggerToolsEnabled: false, thMiniAppToolsEnabled: false, notificationToolsEnabled: false, thctlConnectionToolsEnabled: false };
+  assert.deepEqual(UpdateInstanceInputSchema.parse({ config: { ...config, future: true } }), { config });
+  const stored = ControlledInstanceSchema.shape.config.parse(config);
+  for (const field of Object.keys(config) as (keyof typeof config)[]) {
+    assert.equal(stored[field], false);
+    assert.equal(UpdateInstanceInputSchema.safeParse({ config: { [field]: "false" } }).success, false);
+  }
+  assert.equal(supportsNodeBuiltInAgentToolSettings({}), false);
+  assert.equal(supportsNodeBuiltInAgentToolSettings({ builtInAgentToolSettings: true }), true);
+});
 
 test("TH App tool resolution ignores unknown future tools and deduplicates known tools", () => {
-  const value = sanitizeThMiniAppAgentToolResolution({
+  const value = sanitizeInstanceAgentToolResolution({
     enabledTools: ["th_mini_app_list", "future_tool", "th_mini_app_debug_access", "th_mini_app_update", "th_mini_app_list"],
     future: true,
   });
   assert.deepEqual(value.enabledTools, ["th_mini_app_list", "th_mini_app_debug_access", "th_mini_app_update"]);
   assert.deepEqual(
-    sanitizeThMiniAppAgentToolResolution({ enabledTools: ["th_mini_app_list", "th_mini_app_create", "th_mini_app_update"] }).enabledTools,
-    ["th_mini_app_list", "th_mini_app_create", "th_mini_app_update"],
+    sanitizeInstanceAgentToolResolution({ enabledTools: TH_MINI_APP_AGENT_TOOL_NAMES }).enabledTools,
+    TH_MINI_APP_AGENT_TOOL_NAMES,
   );
-  assert.throws(() => sanitizeThMiniAppAgentToolResolution({ enabledTools: [1] }));
+  assert.throws(() => sanitizeInstanceAgentToolResolution({ enabledTools: [1] }));
 });
 
 test("TH App create and update expose Story binding as optional metadata", () => {

@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import { StandardReconnectBackoff } from "@task-handoff/core/core/reconnect";
+import type { ConfigSyncRequest } from "@task-handoff/protocol/config-sync";
 import {
   NODE_AGENT_PROTOCOL_VERSION_HEADER,
   projectControlledInstanceHeartbeatForNodeAgentProtocol,
@@ -33,10 +34,9 @@ import {
 import { STORY_AGENT_TOOL_SCHEMAS } from "@task-handoff/protocol/story-agent-tools";
 import {
   TH_MINI_APP_AGENT_TOOL_SCHEMAS,
-  sanitizeThMiniAppAgentToolResolution,
   type ThMiniAppAgentToolName,
 } from "@task-handoff/protocol/th-mini-app-agent-tools";
-import { aiSessionAgentToolNames, type AiSessionAgentToolName } from "@task-handoff/protocol/ai-session-agent-tools";
+import { aiSessionAgentToolNames, sanitizeInstanceAgentToolResolution, type AiSessionAgentToolName } from "@task-handoff/protocol/ai-session-agent-tools";
 import { AgentInvocationRequestSchema, AgentInvocationToolInputSchema } from "@task-handoff/protocol/agent-invocation-tools";
 import { AgentRunToolResultSchema } from "@task-handoff/protocol/agent-runs";
 import {
@@ -106,7 +106,7 @@ export type StoryAgentToolAccess = {
   diagnostic?: string;
 };
 
-export type ThMiniAppAgentToolAccess = {
+export type InstanceAgentToolAccess = {
   enabledTools: AiSessionAgentToolName[];
   source: "node-agent" | "fail-closed";
   diagnostic?: string;
@@ -437,15 +437,23 @@ export class NodeAgentRegistrationClient {
     return policy;
   }
 
-  async resolveThMiniAppAgentTools(): Promise<ThMiniAppAgentToolAccess> {
+  async configSyncRoot(expectedPrimaryFolder?: ConfigSyncRequest["expectedPrimaryFolder"]): Promise<string> {
+    const result = await this.request(`node-agent/instances/${encodeURIComponent(this.requiredInstanceId())}/config-sync-root`, { expectedPrimaryFolder });
+    if (typeof result.path !== "string" || !result.path) {
+      throw Object.assign(new Error("Node agent did not return a primary folder."), { statusCode: 502, code: "CONFIG_SYNC_PRIMARY_FOLDER_UNAVAILABLE" });
+    }
+    return result.path;
+  }
+
+  async resolveInstanceAgentTools(): Promise<InstanceAgentToolAccess> {
     try {
-      const resolution = sanitizeThMiniAppAgentToolResolution(await this.request(
-        `node-agent/instances/${encodeURIComponent(this.requiredInstanceId())}/th-mini-app-agent-tools`,
+      const resolution = sanitizeInstanceAgentToolResolution(await this.request(
+        `node-agent/instances/${encodeURIComponent(this.requiredInstanceId())}/instance-agent-tools`,
         {},
         "GET",
       ));
       return {
-        enabledTools: aiSessionAgentToolNames({ enabledTools: resolution.enabledTools }),
+        enabledTools: resolution.enabledTools,
         source: "node-agent",
       };
     } catch (error) {

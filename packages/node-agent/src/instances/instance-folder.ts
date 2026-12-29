@@ -1,4 +1,4 @@
-import { isManagedWorkspace } from "@task-handoff/protocol/control-plane";
+import { instanceFolderAccess } from "@task-handoff/protocol/control-plane";
 import path from "node:path";
 import type { ControlledInstance } from "@task-handoff/protocol/control-plane";
 import type { NodeAgentState } from "../state.ts";
@@ -21,12 +21,12 @@ export type InstanceFolderResolution =
  * 因此文件夹必须落在实例来源目录内；Local Runtime 直接在宿主路径执行，不需要该约束。
  */
 export function resolveInstanceFolder(state: NodeAgentState, instance: ControlledInstance, folderId: string): InstanceFolderResolution {
-  if (isManagedWorkspace(instance)) return { status: "unsupported-source" };
+  const access = instanceFolderAccess(instance, state.requireRuntime(instance.runtimeId).type);
+  if (access === "none") return { status: "unsupported-source" };
   const folder = state.resolveLocalFolder(folderId);
   if (!folder) return { status: "unknown-folder" };
   const workspacePath = instance.runtime.workspacePath || instance.workspace.path || "/workspace";
-  const runtime = state.requireRuntime(instance.runtimeId);
-  if (runtime.type === "local") {
+  if (access === "host") {
     const folderPath = path.resolve(folder.path);
     return { status: "resolved", folderId: folder.id, folderPath, workspacePath, runtimePath: folderPath };
   }

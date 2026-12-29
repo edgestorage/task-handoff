@@ -671,6 +671,9 @@ export const settings = {
     creating: "正在创建", create: "创建仓库", created: "{name} 已创建。", deleted: "{name} 已删除。", deleteTitle: "删除项目“{name}”？", deleteDescription: "项目入口将被移除；已创建的实例和工作区不会被删除。", discardTitle: "放弃未保存的更改？", discardDescription: "当前填写的仓库信息将不会保留。", continueEditing: "继续编辑", discard: "放弃更改", localFolder: "本地文件夹",
   },
   nodeRegistry: {
+    search: "搜索节点名称、地址或 ID",
+    searchPlaceholder: "搜索节点 · {count}",
+    noMatches: "没有匹配的节点",
     count: "执行节点 · {count}", add: "添加节点", addingLocal: "正在添加本地节点", addLocal: "添加本地节点",
     localDescription: "将此控制面板作为节点使用", addRemote: "添加远程节点", remoteDescription: "通过端点连接现有节点",
     generatingToken: "正在生成加入 Token", generateToken: "生成加入 Token", tokenDescription: "允许节点安全连接",
@@ -722,6 +725,12 @@ export const settings = {
     retryable: "可重试", notRetryable: "不可重试", noStructuredError: "当前没有上报结构化代理错误", state: { ready: "就绪", reachable: "可达", unreachable: "不可达", active: "有效", revoked: "已撤销", ok: "健康", failed: "失败", degraded: "异常", unknown: "未知", online: "在线", offline: "离线" },
   },
   nodeDetail: {
+    modelRelayConcurrency: "并发请求上限",
+    modelRelayConcurrencyPerInstance: "每个实例",
+    modelRelayConcurrencyTotal: "全节点合计",
+    modelRelayConcurrencyInvalid: "请输入正整数，单实例上限不能超过全节点上限。",
+    modelRelayConcurrencyUnsupported: "请升级 Node Agent 后再设置并发上限。",
+    modelRelayConcurrencySaved: "模型中转并发上限已生效。",
     protocol: "协议", build: "构建", package: "软件包", image: "镜像", built: "构建时间",
     renameDescription: "更改此节点的显示名称", pairingDescription: "授权另一个控制面板访问此节点", removeDescription: "从控制面板移除此节点",
     sections: "节点详情分区", overview: "概览", runtimes: "运行环境", updates: "更新", storage: "项目", inventory: "实例", remote: "连接",

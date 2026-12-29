@@ -108,8 +108,8 @@
               <dl class="instance-settings-grid instance-settings-surface">
                 <div><dt>{{ t("instances.settings.id") }}</dt><dd><code>{{ instance.id }}</code></dd></div>
                 <div><dt>{{ t("instances.settings.state") }}</dt><dd>{{ instanceStatusBadgeLabel(instance, t) }} · {{ connectionStatusLabel(instance.connectionStatus) }}</dd></div>
-                <div>
-                  <dt>{{ t("instances.settings.source") }}</dt>
+                <div v-if="instanceSourceLocationText">
+                  <dt>{{ t(instanceFolderAccess(instance) === 'mapped' && instance.runtime?.type === 'docker' ? 'instances.create.localFolder' : 'instances.settings.source') }}</dt>
                   <dd>
                     <span>{{ instanceSourceText }}</span>
                     <small v-if="instanceSourceLocationText && instanceSourceLocationText !== instanceSourceText" class="instance-settings-detail-secondary">{{ instanceSourceLocationText }}</small>
@@ -136,7 +136,7 @@
                     <small v-if="instanceImageReference && instanceImageReference !== instanceImageLabel" class="instance-settings-detail-secondary">{{ instanceImageReference }}</small>
                   </dd>
                 </div>
-                <div><dt>{{ t("instances.settings.workspace") }}</dt><dd>{{ instance.workspace.path || instance.runtime?.workspacePath || t("instances.settings.notReported") }} · {{ instance.workspace.status }}</dd></div>
+                <div v-if="instanceFolderAccess(instance) !== 'host'"><dt>{{ t("instances.settings.workspace") }}</dt><dd>{{ instance.workspace.path || instance.runtime?.workspacePath || t("instances.settings.notReported") }} · {{ instance.workspace.status }}</dd></div>
                 <div><dt>{{ t("instances.settings.protocol") }}</dt><dd>{{ instanceProtocolVersion || t("instances.settings.notReported") }}</dd></div>
                 <div>
                   <dt>{{ t("instances.settings.protocolStatus") }}</dt>
@@ -172,6 +172,17 @@
                     </span>
                     <ControlPlaneInput v-model="instanceName" :disabled="savingGeneral" maxlength="160" :placeholder="t('instances.settings.instanceName')" />
                   </label>
+                  <label v-if="primaryFolderSupported" class="instance-settings-select-control">
+                    <span>
+                      <strong>{{ t("instances.settings.primaryFolder") }}</strong>
+                      <small class="instance-settings-folder-path">{{ primaryFolderPath || t("instances.settings.primaryFolderDescription") }}</small>
+                    </span>
+                    <ControlPlaneSelect v-model="primaryFolderValue" :disabled="savingGeneral || primaryFoldersPending" :aria-label="t('instances.settings.primaryFolder')">
+                      <ControlPlaneSelectItem value="none">{{ t("instances.settings.noPrimaryFolder") }}</ControlPlaneSelectItem>
+                      <ControlPlaneSelectItem v-if="primaryFolderValue !== 'none' && !primaryFolderPath" :value="primaryFolderValue" disabled>{{ t("sessions.panel.projectUnavailable") }}</ControlPlaneSelectItem>
+                      <ControlPlaneSelectItem v-for="folder in primaryFolders" :key="folder.id" :value="`folder:${folder.id}`" :title="folder.path">{{ nodeLocalFolderDisplayName(folder, locale) }}</ControlPlaneSelectItem>
+                    </ControlPlaneSelect>
+                  </label>
                   <label v-if="fileAccessScopeEnabled" class="instance-settings-select-control">
                     <span>
                       <strong>{{ t("instances.settings.fileAccessScope") }}</strong>
@@ -200,6 +211,10 @@
               </div>
               <div class="instance-settings-control-surface instance-settings-surface">
                 <div class="instance-settings-general-controls">
+                  <label v-for="tool in builtInToolSettings" :key="tool.field" class="instance-settings-checkbox">
+                    <Checkbox :model-value="toolDraft[tool.field] ?? instance.config[tool.field] ?? true" :disabled="savingGeneral || !toolSettingsSupported" @update:model-value="toolDraft[tool.field] = $event === true" />
+                    <span><strong>{{ t(tool.titleKey) }}</strong><small>{{ t(toolSettingsSupported ? tool.descriptionKey : 'instances.settings.toolSettingsUnsupported') }}</small></span>
+                  </label>
                   <label class="instance-settings-checkbox"><Checkbox :model-value="aiSessionNextInputSuggestionEnabled" :disabled="savingGeneral || !nextInputSuggestionSupported" @update:model-value="aiSessionNextInputSuggestionEnabled = $event === true" /><span><strong>{{ t("instances.settings.aiSessionNextInputSuggestion") }}</strong><small>{{ nextInputSuggestionSupported ? t("instances.settings.aiSessionNextInputSuggestionDescription") : t("instances.settings.aiSessionNextInputSuggestionUnsupported") }}</small></span></label>
                   <div class="instance-settings-select-control">
                     <span><strong>{{ t("instances.settings.aiSessionNextInputSuggestionModel") }}</strong><small>{{ nextInputSuggestionSettingsSupported ? t("instances.settings.aiSessionNextInputSuggestionModelDescription") : t("instances.settings.aiSessionNextInputSuggestionModelUnsupported") }}</small></span>
@@ -683,7 +698,7 @@
 <script setup lang="ts">
 import { computed, nextTick, reactive, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
-import { ManagedAppVersionTargetSchema, nodeAgentCapabilitiesFromPublicNode, supportsControlledInstanceAppVersionSelection, supportsNodeOpenCodeBriefToolUpdates } from "@task-handoff/protocol/control-plane";
+import { ManagedAppVersionTargetSchema, nodeAgentCapabilitiesFromPublicNode, supportsControlledInstanceAppVersionSelection, supportsNodeBuiltInAgentToolSettings, supportsNodeOpenCodeBriefToolUpdates } from "@task-handoff/protocol/control-plane";
 import { Accessibility, AppWindow, BadgeCheck, Bot, Box, Boxes, Check, ChevronDown, ChevronRight, Clock3, Cpu, Globe2, KeyRound, LoaderCircle, Monitor, MoreHorizontal, RefreshCw, SlidersHorizontal, TerminalSquare, X } from "@lucide/vue";
 import { AI_SESSION_ATTACHMENT_RETENTION_MAX_DAYS, AI_SESSION_HISTORY_MAX_LIMIT, AI_SESSION_MAX_CONFIGURABLE_FILE_ATTACHMENT_BYTES, AI_SESSION_NEXT_INPUT_SUGGESTION_DEFAULT_REASONING_EFFORT, type AiSessionEntityModelSelection, type AiSessionNextInputSuggestionReasoningEffort, type AiSessionPermissionMode, type AiSessionReasoningEffort } from "@task-handoff/protocol/ai-sessions";
 import { controlledInstanceAppInstallEnvironmentCapabilities, supportsAiSessionFileSizeLimitSettings, supportsAiSessionNextInputSuggestion, supportsAiSessionNextInputSuggestionModelSelection, supportsAiSessionNextInputSuggestionReasoningEffort, supportsControlledInstanceAppInstallEnvironment, supportsControlledInstanceCodexManagedSettings, supportsControlledInstanceThMiniApps, supportsGitCredentialProxy, supportsNodeAiSessionFileAttachmentLimit, supportsNodeAiSessionNextInputSuggestion, supportsNodeAiSessionNextInputSuggestionModelSelection, supportsNodeAiSessionNextInputSuggestionReasoningEffort, supportsNodeCodexManagedSettings } from "@task-handoff/protocol/control-plane";
@@ -726,16 +741,19 @@ import CodexSubscriptionSettings from "../settings/CodexSubscriptionSettings.vue
 import { connectionStatusKeys, translateStatus } from "../../../i18n/status";
 import { translateApiError } from "../../../i18n/apiError";
 import { runtimeDisplayName } from "../shared/runtimeDisplay";
-import { authorizeInstanceGitCredential, revokeInstanceGitCredential, useGitCredentialsQuery, useInstanceGitCredentialAssignmentsQuery } from "../../../api/queries";
+import { authorizeInstanceGitCredential, revokeInstanceGitCredential, useGitCredentialsQuery, useInstanceGitCredentialAssignmentsQuery, useNodeLocalFoldersQuery } from "../../../api/queries";
+import { nodeLocalFolderDisplayName } from "../nodePath";
+import { findInstanceCwdFolderByPath } from "../shared/instanceCwdFolders";
 import { showControlPlaneToast } from "../useControlPlaneToasts";
 import { instanceModelEntityId, instanceModelIdMatches, instanceSelectionIds, type InstanceSettingsTab as InstanceSettingsSection } from "./instanceSettingsState";
 import { instanceSourceLabel, instanceSourceLocation, instanceStatusBadgeLabel } from "../useInstanceStatus";
+import { instanceFolderAccess, instanceProjectFolderSource, supportsNodeLocalInstancePrimaryFolder } from "@task-handoff/protocol/control-plane";
 import { remoteDesktopCapabilities, remoteDesktopVisibleForPlatform } from "../remoteDesktopCapability";
 import { getRemoteDesktopPermissions, getRemoteDesktopSettings, requestRemoteDesktopPermission as postRemoteDesktopPermission, updateRemoteDesktopSettings, type RemoteDesktopSettings } from "../../../api/remoteDesktop";
 import type { DesktopNativePermissionKind, DesktopNativePermissionStatus, DesktopNativePermissions } from "@task-handoff/protocol/remote-desktop";
 import { isFeatureEnabled } from "../../../lib/featureFlags";
 
-const { t } = useI18n();
+const { t, locale } = useI18n();
 const connectionStatusLabel = (status: string) => translateStatus(connectionStatusKeys, status, t);
 
 type AppFilter = "all" | "available" | "installed";
@@ -868,6 +886,14 @@ const savingGeneral = ref(false);
 const savingCodex = ref(false);
 const savingOpenCode = ref(false);
 const openCodeDraft = ref<boolean>();
+const builtInToolSettings = [
+  { field: "sessionTriggerToolsEnabled", titleKey: "instances.settings.sessionTriggerTools", descriptionKey: "instances.settings.sessionTriggerToolsDescription" },
+  { field: "thMiniAppToolsEnabled", titleKey: "instances.settings.thMiniAppTools", descriptionKey: "instances.settings.thMiniAppToolsDescription" },
+  { field: "notificationToolsEnabled", titleKey: "instances.settings.notificationTools", descriptionKey: "instances.settings.notificationToolsDescription" },
+  { field: "thctlConnectionToolsEnabled", titleKey: "instances.settings.thctlConnectionTools", descriptionKey: "instances.settings.thctlConnectionToolsDescription" },
+] as const;
+type ToolDraft = Partial<Record<typeof builtInToolSettings[number]["field"], boolean>>;
+const toolDraft = ref<ToolDraft>({});
 const storedOpenCodeBriefToolUpdates = computed(() => props.instance?.config.openCodeBriefToolUpdates ?? true);
 const openCodeBriefToolUpdates = computed(() => openCodeDraft.value ?? storedOpenCodeBriefToolUpdates.value);
 const openCodeChanged = computed(() => openCodeBriefToolUpdates.value !== storedOpenCodeBriefToolUpdates.value);
@@ -1080,12 +1106,49 @@ async function revokeGitCredential(credentialId: string) {
   finally { gitCredentialBusy.value = false; }
 }
 
+const providerNodeCapabilities = computed(() => nodeAgentCapabilitiesFromPublicNode(props.instance?.node?.capabilities));
+const primaryFolderSupported = computed(() => props.instance?.runtime?.type === "local"
+  && supportsNodeLocalInstancePrimaryFolder(providerNodeCapabilities.value));
+const { data: primaryFolders, isPending: primaryFoldersPending } = useNodeLocalFoldersQuery(
+  () => props.instance?.nodeId || "", () => props.open && section.value === "general" && primaryFolderSupported.value,
+);
+const savedPrimaryFolderId = computed(() => {
+  const source = props.instance && instanceProjectFolderSource(props.instance);
+  return source?.localFolderId ?? findInstanceCwdFolderByPath(primaryFolders.value || [], source?.path || "")?.id ?? null;
+});
+const primaryFolderDraft = ref<string | null>();
+const primaryFolderValue = computed({
+  get() {
+    const id = primaryFolderDraft.value === undefined ? savedPrimaryFolderId.value : primaryFolderDraft.value;
+    return id === null ? "none" : `folder:${id}`;
+  },
+  set(value: string) {
+    primaryFolderDraft.value = value === "none" ? null : value.slice("folder:".length);
+  },
+});
+const primaryFolderPath = computed(() => primaryFolders.value?.find((folder) => `folder:${folder.id}` === primaryFolderValue.value)?.path);
+const primaryFolderChanged = computed(() => primaryFolderSupported.value && primaryFolderDraft.value !== undefined
+  && primaryFolderDraft.value !== savedPrimaryFolderId.value);
+const fileAccessScopeChanged = computed(() => fileAccessScopeEnabled
+  && fileAccessScopeMode.value !== (props.instance?.config.fileAccessScope?.mode ?? "unrestricted"));
 const generalChanged = computed(() => Boolean(props.instance && (
   instanceName.value.trim() !== props.instance.name
-  || (fileAccessScopeEnabled && fileAccessScopeMode.value !== (props.instance.config.fileAccessScope?.mode ?? "unrestricted"))
+  || primaryFolderChanged.value
+  || fileAccessScopeChanged.value
 )));
+const toolSettingsSupported = computed(() => supportsNodeBuiltInAgentToolSettings(providerNodeCapabilities.value));
+const toolChanges = computed(() => {
+  const changes: ToolDraft = {};
+  if (!props.instance || !toolSettingsSupported.value) return changes;
+  for (const { field } of builtInToolSettings) {
+    const value = toolDraft.value[field];
+    if (value !== undefined && value !== (props.instance.config[field] ?? true)) changes[field] = value;
+  }
+  return changes;
+});
 const aiChanged = computed(() => Boolean(props.instance && (
   autoImportAgentConfigs.value !== props.instance.config.autoImportAgentConfigs
+  || Object.keys(toolChanges.value).length > 0
   || (historyLimitSupported.value && Number(aiSessionHistoryLimit.value) !== props.instance.config.aiSessionHistoryLimit)
   || (attachmentRetentionSupported.value && Number(aiSessionAttachmentRetentionDays.value) !== props.instance.config.aiSessionAttachmentRetentionDays)
   || (fileAttachmentLimitSupported.value && Number(aiSessionMaxFileAttachmentKiB.value) * 1024 !== props.instance.config.aiSessionMaxFileAttachmentBytes)
@@ -1093,7 +1156,6 @@ const aiChanged = computed(() => Boolean(props.instance && (
   || (nextInputSuggestionReasoningEffortSupported.value && aiSessionNextInputSuggestionReasoningEffort.value !== props.instance.config.aiSessionNextInputSuggestionReasoningEffort)
   || (nextInputSuggestionModelSelectionSupported.value && !sameNextInputSuggestionModelSelection())
 )));
-const providerNodeCapabilities = computed(() => nodeAgentCapabilitiesFromPublicNode(props.instance?.node?.capabilities));
 const codexSettingsSupported = computed(() => supportsNodeCodexManagedSettings(providerNodeCapabilities.value)
   && supportsControlledInstanceCodexManagedSettings(props.instance?.capabilities));
 const openCodeSettingsSupported = computed(() => supportsNodeOpenCodeBriefToolUpdates(providerNodeCapabilities.value));
@@ -1388,10 +1450,12 @@ const instanceAppManagementReachable = computed(() => props.instance?.access.sta
 function hydrateDrafts() {
   if (!props.instance) return;
   instanceName.value = props.instance.name;
+  primaryFolderDraft.value = undefined;
   fileAccessScopeMode.value = props.instance.config.fileAccessScope?.mode ?? "unrestricted";
   autoImportAgentConfigs.value = props.instance.config.autoImportAgentConfigs;
   codexConfigEnabled.value = props.instance.config.codexConfigEnabled;
   openCodeDraft.value = undefined;
+  toolDraft.value = {};
   codexHomeMode.value = props.instance.config.codexHomeMode;
   defaultCodexPermissionMode.value = props.instance.config.defaultCodexPermissionMode;
   const codexSettings = props.instance.config.codexSettings;
@@ -1579,10 +1643,17 @@ function normalizedSelection(value: ModelSelection): ModelSelection {
 async function saveGeneral() {
   if (!props.instance || savingGeneral.value || !validInstanceName.value || !validHistoryLimit.value || !validAttachmentRetention.value || !validFileAttachmentLimit.value) return;
   savingGeneral.value = true;
+  const instanceId = props.instance.id;
   try {
-    const input: UpdateControlledInstanceInput = {
-      config: {
+    const input: UpdateControlledInstanceInput = {};
+    if (section.value === "general") {
+      if (instanceName.value.trim() !== props.instance.name) input.name = instanceName.value.trim();
+      if (primaryFolderChanged.value) input.primaryFolderId = primaryFolderDraft.value;
+      if (fileAccessScopeChanged.value) input.config = { fileAccessScope: { mode: fileAccessScopeMode.value } };
+    } else {
+      input.config = {
         autoImportAgentConfigs: autoImportAgentConfigs.value,
+        ...toolChanges.value,
         ...(historyLimitSupported.value ? { aiSessionHistoryLimit: Number(aiSessionHistoryLimit.value) } : {}),
         ...(attachmentRetentionSupported.value ? { aiSessionAttachmentRetentionDays: Number(aiSessionAttachmentRetentionDays.value) } : {}),
         ...(fileAttachmentLimitSupported.value ? { aiSessionMaxFileAttachmentBytes: Number(aiSessionMaxFileAttachmentKiB.value) * 1024 } : {}),
@@ -1591,15 +1662,19 @@ async function saveGeneral() {
         ...(nextInputSuggestionModelSelectionSupported.value
           ? { aiSessionNextInputSuggestionModelSelection: selectedNextInputSuggestionModelSelection() ?? null }
           : {}),
-        ...(fileAccessScopeEnabled ? { fileAccessScope: { mode: fileAccessScopeMode.value } } : {}),
-      },
-    };
-    if (generalChanged.value) input.name = instanceName.value.trim();
+      };
+    }
     await props.updateInstance(props.instance, input);
+    if (props.instance?.id !== instanceId) return;
+    toolDraft.value = {};
     instanceName.value = instanceName.value.trim();
+    primaryFolderDraft.value = undefined;
     showControlPlaneToast(t("instances.settings.generalSaved"), "success");
   } catch (cause) {
+    if (props.instance?.id !== instanceId) return;
+    toolDraft.value = {};
     instanceName.value = props.instance.name;
+    primaryFolderDraft.value = undefined;
     fileAccessScopeMode.value = props.instance.config.fileAccessScope?.mode ?? "unrestricted";
     autoImportAgentConfigs.value = props.instance.config.autoImportAgentConfigs;
     aiSessionHistoryLimit.value = String(props.instance.config.aiSessionHistoryLimit);
@@ -2185,6 +2260,10 @@ async function confirmAppOperation() {
   color: var(--text-strong);
   font-size: 13px;
   font-weight: 500;
+}
+
+.instance-settings-folder-path {
+  overflow-wrap: anywhere;
 }
 
 .instance-settings-model-trigger {

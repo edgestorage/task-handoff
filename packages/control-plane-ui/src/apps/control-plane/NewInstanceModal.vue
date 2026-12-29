@@ -64,6 +64,7 @@
                   @open-model-settings="$emit('open-model-settings')"
                 >
                   <SourceStep
+                    v-if="!managedLocalOnly"
                     v-model:new-project-open="newProjectOpen"
                     :can-create-project="canCreateProject"
                     :can-manage-secrets="canManageSecrets"
@@ -121,7 +122,7 @@
 </template>
 
 <script setup lang="ts">
-import { runtimeWorkspaceCapabilities, supportsNodeRuntimeOperation } from "@task-handoff/protocol/control-plane";
+import { runtimeWorkspaceCapabilities, supportsNodeLocalInstancePrimaryFolder, supportsNodeRuntimeOperation } from "@task-handoff/protocol/control-plane";
 import { computed, reactive, ref, watch } from "vue";
 import { useQueryClient } from "@tanstack/vue-query";
 import { ArrowRight, Check, LoaderCircle, Plus, X } from "@lucide/vue";
@@ -230,9 +231,13 @@ const newImage = reactive<NewImageDraft>({
 const activeStepIndex = computed(() => stepIndex(step.value));
 const workspaceRuntimes = computed(() => (nodeRuntimes.data.value?.data || []).filter((runtime) => runtime.nodeId === runtimeDraft.nodeId));
 const selectedRuntime = computed(() => workspaceRuntimes.value.find((runtime) => runtime.id === runtimeDraft.runtimeId));
-const workspaceOptions = computed(() => selectedRuntime.value
-  ? runtimeWorkspaceCapabilities(selectedRuntime.value)
-  : { managed: false, localFolder: false, git: false });
+const managedLocalOnly = computed(() => selectedRuntime.value?.type === "local"
+  && supportsNodeLocalInstancePrimaryFolder(selectedNodeAgentCapabilities.value));
+const workspaceOptions = computed(() => {
+  if (!selectedRuntime.value) return { managed: false, localFolder: false, git: false };
+  const options = runtimeWorkspaceCapabilities(selectedRuntime.value);
+  return managedLocalOnly.value ? { managed: options.managed, localFolder: false, git: false } : options;
+});
 const canSelectLocalFolder = computed(() => workspaceOptions.value.localFolder);
 const workspaceProjects = computed(() => workspaceOptions.value.git
   ? (projects.data.value || []).filter((project) => project.source.type !== "local-folder") : []);

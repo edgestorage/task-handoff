@@ -1,4 +1,4 @@
-import { supportsNodeControlPlaneTrust, supportsNodeLocalFolderNameUpdate, supportsNodeModelProviderCapabilities, supportsNodeModelRelay, supportsNodeModelRelayImagePruning, supportsNodeModelRelayUnknownModelPolicy, supportsNodeModelRequestMappings } from "@task-handoff/protocol/control-plane";
+import { supportsNodeControlPlaneTrust, supportsNodeLocalFolderNameUpdate, supportsNodeModelProviderCapabilities, supportsNodeModelRelay, supportsNodeModelRelayConcurrency, supportsNodeModelRelayImagePruning, supportsNodeModelRelayUnknownModelPolicy, supportsNodeModelRequestMappings } from "@task-handoff/protocol/control-plane";
 import type { Node } from "./types";
 
 function nodeAgentCapabilities(node: Pick<Node, "capabilities"> | undefined) {
@@ -25,6 +25,10 @@ export function nodeSupportsModelRelayUnknownModelPolicy(node: Pick<Node, "capab
 
 export function nodeSupportsModelRelayImagePruning(node: Pick<Node, "capabilities"> | undefined) {
   return supportsNodeModelRelayImagePruning(nodeAgentCapabilities(node));
+}
+
+export function nodeSupportsModelRelayConcurrency(node: Pick<Node, "capabilities"> | undefined) {
+  return supportsNodeModelRelayConcurrency(nodeAgentCapabilities(node));
 }
 
 export function nodeSupportsModelRequestMappings(node: Pick<Node, "capabilities"> | undefined) {

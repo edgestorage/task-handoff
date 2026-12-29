@@ -49,7 +49,7 @@ const mockApi = {
   admin: { getSettings: jest.fn(async () => ({ mentionTrigger: '@' })) },
   resources: {
     nodeLocalFolders: jest.fn(async () => mockFolders),
-    instanceWorkspaceSource: jest.fn(async () => ({ type: 'local-folder', path: '/projects', localFolderId: 'root' })),
+    instanceWorkspaceSource: jest.fn(async (): Promise<{ type: string; path?: string; localFolderId?: string }> => ({ type: 'local-folder', path: '/projects', localFolderId: 'root' })),
     models: jest.fn(async () => ({ models: [] })),
   },
   aiSessions: {
@@ -108,9 +108,12 @@ test.each([true, false])('new session allows session mentions independently of w
     aiSessionCreationMentions: files, aiSessionResourceMentions: true,
     aiSessionProviders: [{ agent: 'codex', actions: {}, timeline: {}, mentions: { files: true, aiSessions: true, references: { aiSessions: true } } }],
   };
-  mockApi.resources.instanceWorkspaceSource.mockRejectedValueOnce(new Error('no local folder source'));
+  mockApi.resources.instanceWorkspaceSource.mockResolvedValueOnce({ type: 'local-folder' });
   Object.assign(mockParams, { instanceId: 'local', message: '@' });
-  const { props } = await openComposer();
+  const { form, props } = await openComposer();
+  await waitFor(() => expect(props().folders.map((folder) => folder.id)).toEqual(mockFolders.map((folder) => folder.id)));
+  expect(props().selectedFolderId).toBeUndefined();
+  await fireEvent(form(), 'folderChange', 'root');
   await waitFor(() => expect(props().mentionContext?.cwd).toBe('/projects'));
   expect(props().mentionTrigger).toBe('@');
   expect(props().mentionContext).toMatchObject({
@@ -119,7 +122,25 @@ test.each([true, false])('new session allows session mentions independently of w
   });
   expect(props().busy).toBe(false);
   expect(props().disabled).toBe(false);
-  expect(mockApi.aiSessions.workspace).not.toHaveBeenCalled();
+  expect(props().selectedFolderId).toBe('root');
+});
+
+test.each(['managed', 'unavailable'])('v0.0.84 local workspace never sends a project id when the source is %s', async (source) => {
+  if (source === 'managed') mockApi.resources.instanceWorkspaceSource.mockResolvedValueOnce({ type: 'managed' });
+  else mockApi.resources.instanceWorkspaceSource.mockRejectedValueOnce(new Error('no local folder source'));
+  Object.assign(mockParams, { instanceId: 'local' });
+  const { props } = await openComposer();
+  await waitFor(() => expect(props().selectedFolderId).toBe('__instance_workspace__'));
+  expect(props().folders).toHaveLength(1);
+  expect(props().folders[0]?.cwdFolderId).toBeUndefined();
+});
+
+test('a removed primary folder does not select a different project at the same path', async () => {
+  mockApi.resources.instanceWorkspaceSource.mockResolvedValueOnce({ type: 'local-folder', path: '/projects', localFolderId: 'removed' });
+  Object.assign(mockParams, { instanceId: 'local' });
+  const { props } = await openComposer();
+  await waitFor(() => expect(props().folders).toHaveLength(mockFolders.length));
+  expect(props().selectedFolderId).toBeUndefined();
 });
 
 test('first message sends the selected session reference and its trimmed text range', async () => {

@@ -3,8 +3,9 @@ use controlled_instance_protocol::{
     AiSessionAgentToolName, ThctlInstanceConnectionDecision, ThctlInstanceConnectionDecisionKind,
 };
 
-fn fixture() -> (AppState, tempfile::TempDir) {
+async fn fixture() -> (AppState, tempfile::TempDir) {
     let (mut state, root) = test_state();
+    attach_tool_catalog(&state).await;
     state
         .ai_session_controller
         .register_provider(Arc::new(TriggerSendProvider));
@@ -66,7 +67,7 @@ fn decide(state: &AppState, request_ref: &str, decision: ThctlInstanceConnection
 
 #[tokio::test]
 async fn thctl_instance_continuation_only_starts_idle_original_waiters_once() {
-    let (state, _root) = fixture();
+    let (state, _root) = fixture().await;
     let request_ref = request(&state, "first").await;
     for id in ["second", "stopped", "replaced"] {
         assert_eq!(request(&state, id).await, request_ref);
@@ -133,7 +134,7 @@ async fn thctl_instance_continuation_only_starts_idle_original_waiters_once() {
 
 #[tokio::test]
 async fn thctl_instance_denied_or_revoked_wait_never_uses_another_grant() {
-    let (state, _root) = fixture();
+    let (state, _root) = fixture().await;
     let denied = request(&state, "denied").await;
     decide(&state, &denied, ThctlInstanceConnectionDecisionKind::Deny);
     let revoked = request(&state, "revoked").await;

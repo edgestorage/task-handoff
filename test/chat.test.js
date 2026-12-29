@@ -8051,6 +8051,77 @@ test("web app AI session snapshot exposes Direct sessions without an App binding
   }
 });
 
+test("local config sync follows authenticated Node Agent primary folder changes without restarting", async (context) => {
+  const { createNodeAgentApp } = await import("../packages/node-agent/src/app.ts");
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "th-sync-local-"));
+  const agent = await createNodeAgentApp({ dataDir: path.join(root, "node"), logger: false, token: "agent-secret", nodeId: "node_sync" });
+  const state = agent.nodeAgentState;
+  const instance = state.createInstance({ runtimeId: "runtime_local_host", source: { type: "managed" }, sourceSnapshot: {}, modelSelection: {} });
+  const base = `/api/node-agent/instances/${instance.id}`;
+  const select = async (primaryFolderId) => {
+    const response = await agent.inject({ method: "PATCH", url: base, headers: { authorization: "Bearer agent-secret" }, payload: { primaryFolderId } });
+    assert.equal(response.statusCode, 200, response.body);
+  };
+  const home = path.join(root, "home");
+  const restore = withWebStorageEnv(appRuntimeTestPaths(root), {
+    HOME: home, TASK_HANDOFF_WORKSPACE: instance.workspace.path, TASK_HANDOFF_WEB_AUTH: "off",
+    TASK_HANDOFF_CONTROL_MODE: "controlled", TASK_HANDOFF_RUNTIME_KIND: "local",
+    TASK_HANDOFF_INSTANCE_ID: instance.id, TASK_HANDOFF_REGISTRATION_TOKEN: instance.registrationToken,
+    TASK_HANDOFF_NODE_AGENT_URL: "http://node.invalid",
+  });
+  let app;
+  context.after(async () => {
+    await app?.close();
+    restore();
+    await agent.close();
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+  context.mock.method(globalThis, "fetch", async (url, init) => {
+    const route = new URL(url).pathname;
+    if (route === `${base}/register` || route === `${base}/heartbeat`) return Response.json({ data: { id: instance.id } });
+    const response = await agent.inject({ method: init.method, url: route, headers: init.headers, payload: init.body });
+    return new Response(response.body, { status: response.statusCode });
+  });
+  app = await createWebApp({ staticDir: path.join(root, "missing-static"), logger: false });
+  const tree = () => app.inject({ method: "GET", url: "/api/config-sync/folders" });
+  const sync = (direction, expectedPrimaryFolder) => app.inject({ method: "POST", url: "/api/config-sync", payload: { direction, programIds: ["codex"], workspaceFolder: ".", expectedPrimaryFolder } });
+  const unauthorized = await agent.inject({ method: "POST", url: `${base}/config-sync-root`, headers: { authorization: "Bearer wrong" }, payload: {} });
+  assert.ok([401, 403].includes(unauthorized.statusCode), unauthorized.body);
+  assert.equal((await tree()).json().error.code, "CONFIG_SYNC_PRIMARY_FOLDER_REQUIRED");
+  let previous;
+  for (const name of ["first", "second"]) {
+    const project = path.join(root, name);
+    fs.mkdirSync(path.join(project, "codex"), { recursive: true });
+    fs.writeFileSync(path.join(project, "codex/AGENTS.md"), name);
+    const folder = state.createLocalFolder({ name, path: project, labels: {} });
+    await select(folder.id);
+    const expected = { localFolderId: folder.id, path: project };
+    if (previous) {
+      for (const stale of [previous, { ...previous, path: project }, { ...expected, path: previous.path }]) {
+        for (const direction of ["export", "import"]) {
+          const response = await sync(direction, stale);
+          assert.equal(response.statusCode, 409, response.body);
+          assert.equal(response.json().error.code, "CONFIG_SYNC_PRIMARY_FOLDER_CHANGED");
+        }
+      }
+      assert.equal(fs.readFileSync(path.join(project, "codex/AGENTS.md"), "utf8"), "second");
+      assert.equal(fs.readFileSync(path.join(home, ".codex/AGENTS.md"), "utf8"), "first-export");
+    }
+    assert.equal((await tree()).json().data[0].name, name);
+    assert.equal((await sync("import", expected)).statusCode, 200);
+    assert.equal(fs.readFileSync(path.join(home, ".codex/AGENTS.md"), "utf8"), name);
+    fs.writeFileSync(path.join(home, ".codex/AGENTS.md"), `${name}-export`);
+    assert.equal((await sync("export")).statusCode, 200);
+    assert.equal(fs.readFileSync(path.join(project, "codex/AGENTS.md"), "utf8"), `${name}-export`);
+    previous = expected;
+  }
+  await select(null);
+  for (const direction of ["import", "export"]) {
+    assert.equal((await sync(direction)).json().error.code, "CONFIG_SYNC_PRIMARY_FOLDER_REQUIRED");
+  }
+  assert.equal(fs.existsSync(path.join(instance.workspace.path, "codex")), false);
+});
+
 test("web app imports and exports built-in config sync presets", async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "task-handoff-config-sync-"));
   const paths = appRuntimeTestPaths(root);

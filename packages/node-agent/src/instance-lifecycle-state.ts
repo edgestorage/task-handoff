@@ -46,7 +46,9 @@ function runtimeLifecycleCompleted(
   const hasFreshProcessReport = latest.stateRevision > baseline.stateRevision
     && latest.lastHeartbeatAt !== baseline.lastHeartbeatAt
     && latest.agentStatus === "online";
-  const adapterOwnsWorkspace = latest.runtime.kind === "kubernetes";
+  const kubernetes = latest.runtime.kind === "kubernetes";
+  const localWorkspace = latest.runtime.kind === "local" && observation.workspace?.mode === "persistent-volume"
+    ? observation.workspace.path : undefined;
   return ControlledInstanceSchema.parse({
     ...latest,
     ...observation,
@@ -62,13 +64,13 @@ function runtimeLifecycleCompleted(
       ...(observation.targetStatus === undefined ? { targetStatus: latest.targetStatus } : {}),
       ...(observation.uiAccessStatus === undefined ? { uiAccessStatus: latest.uiAccessStatus } : {}),
     } : {}),
-    ready: hasFreshProcessReport || (adapterOwnsWorkspace && observation.status === undefined) ? latest.ready : false,
+    ready: hasFreshProcessReport || (kubernetes && observation.status === undefined) ? latest.ready : false,
     // Runtime adapters own endpoint topology. A concurrent controlled-instance
     // report may win process health fields, but it must never replace a target
     // observed by the adapter completing this lifecycle operation.
     target: observation.target ? { ...latest.target, ...observation.target } : latest.target,
-    workspace: observation.workspace
-      ? hasFreshProcessReport && !adapterOwnsWorkspace
+    workspace: localWorkspace ? observation.workspace : observation.workspace
+      ? hasFreshProcessReport && !kubernetes
         ? {
             ...observation.workspace,
             ...latest.workspace,

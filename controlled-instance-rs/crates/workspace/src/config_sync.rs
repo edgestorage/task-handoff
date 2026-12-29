@@ -104,6 +104,7 @@ type ProfileGuard = Arc<dyn Fn(&str) -> Result<(), ConfigSyncError> + Send + Syn
 #[derive(Clone)]
 pub struct ConfigSyncService {
     environment: ConfigSyncEnvironment,
+    project_root: PathBuf,
     browser_profiles: Vec<ConfigSyncBrowserProfile>,
     assert_profile_idle: Option<ProfileGuard>,
 }
@@ -125,10 +126,23 @@ impl ConfigSyncService {
         assert_profile_idle: Option<ProfileGuard>,
     ) -> Self {
         Self {
+            project_root: environment.workspace.clone(),
             environment,
             browser_profiles,
             assert_profile_idle,
         }
+    }
+
+    pub fn with_primary_folder(mut self, root: PathBuf) -> Result<Self, ConfigSyncError> {
+        if !root.is_absolute() || !fs::symlink_metadata(&root).is_ok_and(|entry| entry.is_dir()) {
+            return Err(ConfigSyncError::new(
+                "CONFIG_SYNC_PRIMARY_FOLDER_UNAVAILABLE",
+                "The primary folder is unavailable. Choose another folder in instance settings.",
+                409,
+            ));
+        }
+        self.project_root = root;
+        Ok(self)
     }
 
     pub fn presets(&self) -> Vec<ConfigSyncPreset> {
@@ -156,7 +170,7 @@ impl ConfigSyncService {
         relative_path: Option<&str>,
         depth: u32,
     ) -> Result<Vec<FolderTreeEntry>, ConfigSyncError> {
-        list_folders(&self.environment, relative_path.unwrap_or("."), depth)
+        list_folders(&self.project_root, relative_path.unwrap_or("."), depth)
     }
 
     pub fn run(
@@ -167,6 +181,7 @@ impl ConfigSyncService {
     ) -> Result<ConfigSyncProgramResult, ConfigSyncError> {
         run(
             &self.environment,
+            &self.project_root,
             &self.browser_profiles,
             self.assert_profile_idle.as_deref(),
             direction,
@@ -182,7 +197,7 @@ impl ConfigSyncService {
         let request = request
             .normalize()
             .map_err(|message| ConfigSyncError::new("CONFIG_SYNC_FAILED", message, 500))?;
-        let selected = resolve_workspace_folder(&self.environment, &request.workspace_folder)?;
+        let selected = resolve_workspace_folder(&self.project_root, &request.workspace_folder)?;
         let workspace_folder = relative_workspace_path(&selected.workspace, &selected.resolved);
         let available = self.presets();
         let mut selected = Vec::with_capacity(request.program_ids.len());
@@ -366,6 +381,7 @@ type ProfileIdleAssertion<'a> =
 
 fn run(
     environment: &ConfigSyncEnvironment,
+    project_root: &Path,
     browser_profiles: &[ConfigSyncBrowserProfile],
     assert_profile_idle: ProfileIdleAssertion<'_>,
     direction: ConfigSyncDirection,
@@ -382,12 +398,7 @@ fn run(
                 404,
             )
         })?;
-    let preset_root = resolve_workspace_folder(environment, &preset.project_root)?;
-    assert_no_symlink_segments(
-        &preset_root.workspace,
-        &preset_root.resolved,
-        "CONFIG_SYNC_FOLDER_INVALID",
-    )?;
+    let preset_root = resolve_workspace_folder(project_root, &preset.project_root)?;
     let profiles_by_directory = browser_profiles
         .iter()
         .map(|profile| (absolute_path(&profile.directory), profile))
@@ -412,8 +423,7 @@ fn run(
     let codex_auth = codex_auth_protection(environment);
     let mut results = Vec::with_capacity(preset.items.len());
     for (item, profile) in preset.items.iter().zip(item_profiles) {
-        let project_path =
-            resolve_project_path(environment, &preset.project_root, &item.project_path)?;
+        let project_path = resolve_project_path(&preset_root.resolved, &item.project_path)?;
         let container_path = resolve_container_path(environment, &item.container_path)?;
         let (source, target) = match direction {
             ConfigSyncDirection::Import => (&project_path, &container_path),
@@ -453,11 +463,11 @@ fn run(
 }
 
 fn list_folders(
-    environment: &ConfigSyncEnvironment,
+    project_root: &Path,
     relative_path: &str,
     depth: u32,
 ) -> Result<Vec<FolderTreeEntry>, ConfigSyncError> {
-    let selected = resolve_workspace_folder(environment, relative_path)?;
+    let selected = resolve_workspace_folder(project_root, relative_path)?;
     if !selected.resolved.exists() || !selected.resolved.is_dir() {
         return Err(ConfigSyncError::new(
             "CONFIG_SYNC_FOLDER_NOT_FOUND",
@@ -574,38 +584,24 @@ struct ResolvedWorkspaceFolder {
     resolved: PathBuf,
 }
 
-fn resolve_project_path(
-    environment: &ConfigSyncEnvironment,
-    project_root: &str,
-    relative_path: &str,
-) -> Result<PathBuf, ConfigSyncError> {
-    let workspace = absolute_path(&environment.workspace);
-    let root = absolute_path(&workspace.join(project_root));
-    if !path_inside(&root, &workspace) {
-        return Err(ConfigSyncError::new(
-            "CONFIG_SYNC_FOLDER_INVALID",
-            format!("Config sync folder escapes the workspace: {project_root}"),
-            400,
-        ));
-    }
-    assert_no_symlink_segments(&workspace, &root, "CONFIG_SYNC_FOLDER_INVALID")?;
+fn resolve_project_path(root: &Path, relative_path: &str) -> Result<PathBuf, ConfigSyncError> {
     let resolved = absolute_path(&root.join(relative_path));
-    if !path_inside(&resolved, &root) {
+    if !path_inside(&resolved, root) {
         return Err(ConfigSyncError::new(
             "CONFIG_SYNC_PATH_INVALID",
             format!("Config sync path escapes project root: {relative_path}"),
             400,
         ));
     }
-    assert_no_symlink_segments(&workspace, &resolved, "CONFIG_SYNC_PATH_INVALID")?;
+    assert_no_symlink_segments(root, &resolved, "CONFIG_SYNC_PATH_INVALID")?;
     Ok(resolved)
 }
 
 fn resolve_workspace_folder(
-    environment: &ConfigSyncEnvironment,
+    project_root: &Path,
     relative_path: &str,
 ) -> Result<ResolvedWorkspaceFolder, ConfigSyncError> {
-    let workspace = absolute_path(&environment.workspace);
+    let workspace = absolute_path(project_root);
     if Path::new(relative_path).is_absolute() {
         return Err(ConfigSyncError::new(
             "CONFIG_SYNC_FOLDER_INVALID",
@@ -1233,9 +1229,9 @@ mod tests {
         let temporary = tempfile::tempdir().expect("temporary directory");
         let environment = environment(temporary.path());
         fs::create_dir_all(environment.workspace.join("one/two")).expect("workspace");
-        let tree = list_folders(&environment, ".", 2).expect("tree");
+        let tree = list_folders(&environment.workspace, ".", 2).expect("tree");
         assert_eq!(tree[0].children[0].name, "one");
-        assert!(list_folders(&environment, "/tmp", 0).is_err());
+        assert!(list_folders(&environment.workspace, "/tmp", 0).is_err());
 
         #[cfg(unix)]
         {
@@ -1244,7 +1240,8 @@ mod tests {
                 environment.workspace.join("link"),
             )
             .expect("symlink");
-            let error = list_folders(&environment, "link", 0).expect_err("symlink rejection");
+            let error =
+                list_folders(&environment.workspace, "link", 0).expect_err("symlink rejection");
             assert_eq!(error.code, "CONFIG_SYNC_FOLDER_INVALID");
         }
     }

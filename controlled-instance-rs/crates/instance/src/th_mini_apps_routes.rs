@@ -18,16 +18,15 @@ use crate::{
     state::AppState,
     th_mini_app_bridge::ThMiniAppBridgeError,
     th_mini_apps::{
-        restrict_path,
-        ThMiniAppAgentTool, ThMiniAppPackageError, ThMiniAppPackageErrorCode,
+        restrict_path, ThMiniAppAgentTool, ThMiniAppPackageError, ThMiniAppPackageErrorCode,
         ThMiniAppPackageGcInput,
     },
 };
 use controlled_instance_protocol::{
     ThMiniAppBridgeBinding, ThMiniAppBridgeCancelInput, ThMiniAppBridgeErrorCode,
     ThMiniAppBridgeInvokeInput, ThMiniAppErrorCode, ThMiniAppInvokeOptions, ThMiniAppMethodEffect,
-    TH_MINI_APP_MAX_PACKAGE_BYTES, TH_MINI_APP_STORE_DIGEST_HEADER,
-    TH_MINI_APP_STORE_INGEST_PATH, TH_MINI_APP_STORE_SIZE_HEADER,
+    TH_MINI_APP_MAX_PACKAGE_BYTES, TH_MINI_APP_STORE_DIGEST_HEADER, TH_MINI_APP_STORE_INGEST_PATH,
+    TH_MINI_APP_STORE_SIZE_HEADER,
 };
 use controlled_instance_workspace::{
     file_access_scope_mode, instance_workspace_root, resolve_runtime_path,
@@ -284,9 +283,7 @@ async fn write_store_archive(
         if total_bytes > TH_MINI_APP_MAX_PACKAGE_BYTES {
             return Err(ThMiniAppPackageError {
                 code: ThMiniAppPackageErrorCode::PackageTooLarge,
-                message: format!(
-                    "Package archive exceeds {TH_MINI_APP_MAX_PACKAGE_BYTES} bytes."
-                ),
+                message: format!("Package archive exceeds {TH_MINI_APP_MAX_PACKAGE_BYTES} bytes."),
                 path: None,
             });
         }
@@ -443,7 +440,12 @@ async fn invoke_agent_backend(
         };
         (manifest, backend)
     };
-    let Some(tool) = manifest.tools.iter().flatten().find(|tool| tool.name() == input.tool) else {
+    let Some(tool) = manifest
+        .tools
+        .iter()
+        .flatten()
+        .find(|tool| tool.name() == input.tool)
+    else {
         return Json(json!({ "data": agent_tool_error(
             "AGENT_TOOL_NOT_FOUND",
             format!("TH App tool {} is not declared.", input.tool),
@@ -622,16 +624,24 @@ struct ProjectRequest {
     workspace: Option<String>,
 }
 
-async fn managed_project(State(state): State<AppState>, Json(input): Json<ProjectRequest>) -> Response {
+async fn managed_project(
+    State(state): State<AppState>,
+    Json(input): Json<ProjectRequest>,
+) -> Response {
     if let Some(response) = require_enabled(&state) {
         return response;
     }
-    let store = state.th_mini_apps.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let store = state
+        .th_mini_apps
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     let result = match input.workspace {
         Some(workspace) => authorized_package_directory(&workspace)
             .and_then(|path| store.checkout_project(&input.project_digest, &path))
             .map(|path| json!({"projectPath": path})),
-        None => store.verify_project(&input.project_digest).map(|_| json!({"verified": true})),
+        None => store
+            .verify_project(&input.project_digest)
+            .map(|_| json!({"verified": true})),
     };
     match result {
         Ok(data) => Json(json!({"data": data})).into_response(),
@@ -687,11 +697,9 @@ async fn ingest_store_archive(
             }
             match value.parse::<u64>() {
                 Ok(size) if size > 0 && size <= TH_MINI_APP_MAX_PACKAGE_BYTES => size,
-                _ => {
-                    return package_error(invalid_package(
-                        "Package archive size must be a positive integer within the supported limit.",
-                    ))
-                }
+                _ => return package_error(invalid_package(
+                    "Package archive size must be a positive integer within the supported limit.",
+                )),
             }
         }
         Err(error) => return package_error(error),

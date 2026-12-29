@@ -183,6 +183,7 @@ test("one TH App crosses Agent creation, both hosts, backend Bridge, cancellatio
     id: instanceId,
     nodeId: "node_test",
     registrationToken,
+    config: { thMiniAppToolsEnabled: true, sessionTriggerToolsEnabled: true, notificationToolsEnabled: true, thctlConnectionToolsEnabled: true },
     capabilities: {
       features: {
         thMiniApps: supportedThMiniAppCapabilities({ engines: [{

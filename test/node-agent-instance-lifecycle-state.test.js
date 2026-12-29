@@ -73,6 +73,26 @@ test("instance lifecycle reducer preserves an authoritative heartbeat that races
   assert.equal(reduced.apps.runningCount, 2);
 });
 
+test("v0.0.84 local restart preserves racing process health and the primary project independently", () => {
+  const baseline = instance({
+    runtime: { kind: "local", workspacePath: "/moved", labels: {} },
+    source: { type: "local-folder", path: "/moved", localFolderId: "folder_legacy" },
+    workspace: { mode: "local-bind", path: "/moved", status: "failed", error: "missing" },
+  });
+  const heartbeat = instance({ ...baseline, stateRevision: 2, status: "running", ready: true,
+    agentStatus: "online", lastHeartbeatAt: "2026-07-28T00:00:01.000Z" });
+  const workspace = { mode: "persistent-volume", status: "ready", path: "/data/workspaces/local" };
+  const reduced = reduceInstanceLifecycle(heartbeat, {
+    type: "runtime-lifecycle-completed", baseline,
+    observation: { status: "registering", workspace, runtime: { workspacePath: workspace.path } },
+  });
+  assert.equal(reduced.status, "running");
+  assert.equal(reduced.ready, true);
+  assert.deepEqual(reduced.workspace, workspace);
+  assert.equal(reduced.runtime.workspacePath, workspace.path);
+  assert.deepEqual(reduced.source, baseline.source);
+});
+
 test("runtime lifecycle probe survives a racing heartbeat that only inherited unknown target state", () => {
   const baseline = instance({ status: "starting", stateRevision: 4 });
   const heartbeat = instance({

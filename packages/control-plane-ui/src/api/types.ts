@@ -632,30 +632,13 @@ export type NodeAgentExternalListener = {
 
 export type UpdateNodeAgentExternalListener = Pick<NodeAgentExternalListener, "bindScope" | "port">;
 
-export type NodeAgentModelRelay = {
-  enabled: boolean;
-  /** Additive: absent on node-agents that predate the unknown-model policy. */
-  unknownModelPolicy?: NodeAgentModelRelayUnknownModelPolicy;
-  /** Additive: absent on node-agents that predate image pruning. */
-  imagePruning?: NodeAgentModelRelayImagePruning;
-  /** "default" means the switch was never persisted and relay stays on. */
-  source: "default" | "persisted";
-};
-
-export type NodeAgentModelRelayUnknownModelPolicy = "passthrough" | "reject";
-
-export type NodeAgentModelRelayImagePruning = {
-  enabled: boolean;
-  triggerBodyBytes: number;
-  keepLatestImages: number;
-  maxInspectBytes: number;
-  onTooLarge: "reject" | "passthrough";
-};
-
-export type UpdateNodeAgentModelRelay = Pick<NodeAgentModelRelay, "enabled"> & {
-  unknownModelPolicy?: NodeAgentModelRelayUnknownModelPolicy;
-  imagePruning?: NodeAgentModelRelayImagePruning;
-};
+export type {
+  NodeAgentModelRelay,
+  NodeAgentModelRelayConcurrency,
+  NodeAgentModelRelayImagePruningConfig as NodeAgentModelRelayImagePruning,
+  NodeAgentModelRelayUnknownModelPolicy,
+  UpdateNodeAgentModelRelay,
+} from "@task-handoff/protocol/control-plane";
 
 export type NodeRuntime = {
   id: string;
@@ -866,6 +849,10 @@ export type ControlledInstance = {
     defaultCodexPermissionMode: AiSessionPermissionMode;
     codexSettings?: CodexInstanceSettings;
     openCodeBriefToolUpdates?: boolean;
+    sessionTriggerToolsEnabled?: boolean;
+    thMiniAppToolsEnabled?: boolean;
+    notificationToolsEnabled?: boolean;
+    thctlConnectionToolsEnabled?: boolean;
     aiSessionHistoryLimit: number;
     aiSessionAttachmentRetentionDays: number;
     aiSessionMaxFileAttachmentBytes: number;
@@ -1236,6 +1223,7 @@ export type CreateControlledInstanceResult = InstanceBoardItem & {
 
 export type UpdateControlledInstanceInput = {
   name?: string;
+  primaryFolderId?: string | null;
   config?: {
     autoImportAgentConfigs?: boolean;
     codexConfigEnabled?: boolean;
@@ -1243,6 +1231,10 @@ export type UpdateControlledInstanceInput = {
     defaultCodexPermissionMode?: AiSessionPermissionMode;
     codexSettings?: CodexInstanceSettings;
     openCodeBriefToolUpdates?: boolean;
+    sessionTriggerToolsEnabled?: boolean;
+    thMiniAppToolsEnabled?: boolean;
+    notificationToolsEnabled?: boolean;
+    thctlConnectionToolsEnabled?: boolean;
     aiSessionHistoryLimit?: number;
     aiSessionAttachmentRetentionDays?: number;
     aiSessionMaxFileAttachmentBytes?: number;

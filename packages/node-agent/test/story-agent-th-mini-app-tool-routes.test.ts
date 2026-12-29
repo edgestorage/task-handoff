@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import Fastify from "fastify";
 import { supportedThMiniAppCapabilities } from "@task-handoff/protocol/th-mini-apps";
+import { SESSION_TRIGGER_AGENT_TOOL_NAMES } from "@task-handoff/protocol/session-trigger-agent-tools";
 import {
   TH_MINI_APP_DEBUG_MCP_TOOL,
   TH_MINI_APP_DEBUG_PROFILE,
@@ -10,6 +11,7 @@ import {
 import { registerNodeStoryRoutes } from "../src/stories/routes.ts";
 
 const timestamp = "2026-11-26T00:00:00.000Z";
+const nonMiniAppTools = [...SESSION_TRIGGER_AGENT_TOOL_NAMES, "send_notification", "thctl_instance_connection"];
 const digest = (value: string) => `sha256:${value.repeat(64).slice(0, 64)}`;
 
 type FakeApp = {
@@ -75,6 +77,7 @@ async function fixture(options: {
     id: "instance_1",
     nodeId: "node_1",
     registrationToken: "instance_token",
+    config: { thMiniAppToolsEnabled: true, sessionTriggerToolsEnabled: true, notificationToolsEnabled: true, thctlConnectionToolsEnabled: true },
     capabilities: options.capability === false ? { features: {} } : {
       features: {
         thMiniApps: supportedThMiniAppCapabilities(),
@@ -236,7 +239,7 @@ async function fixture(options: {
     } : {}),
     ...(thMiniAppDebug ? { thMiniAppDebug: thMiniAppDebug as never } : {}),
   });
-  return { app, calls, records, close: () => app.close() };
+  return { app, calls, records, instance, close: () => app.close() };
 }
 
 function invoke(app: ReturnType<typeof Fastify>, sessionId: string, tool: string, input: Record<string, unknown>) {
@@ -257,16 +260,44 @@ function invokeStoryTool(app: ReturnType<typeof Fastify>, sessionId: string, too
   });
 }
 
+test("instance tool switches are independent and block direct calls even with a valid session", async (context) => {
+  const { app, instance, calls } = await fixture({ debug: true });
+  context.after(() => app.close());
+  const catalog = async () => (await app.inject({
+    method: "GET", url: "/api/node-agent/instances/instance_1/instance-agent-tools",
+    headers: { authorization: "Bearer instance_token" },
+  })).json().data.enabledTools;
+  instance.config.thMiniAppToolsEnabled = false;
+  assert.deepEqual(await catalog(), nonMiniAppTools);
+  const denied = await invoke(app, "unassigned_session", "th_mini_app_list", {});
+  assert.equal(denied.statusCode, 403);
+  assert.equal(denied.json().error.code, "AGENT_TOOL_DISABLED");
+  assert.deepEqual(calls, []);
+  instance.config.sessionTriggerToolsEnabled = false;
+  assert.deepEqual(await catalog(), ["send_notification", "thctl_instance_connection"]);
+  instance.config.notificationToolsEnabled = false;
+  assert.deepEqual(await catalog(), ["thctl_instance_connection"]);
+  instance.config.thctlConnectionToolsEnabled = false;
+  assert.deepEqual(await catalog(), []);
+  instance.config.notificationToolsEnabled = true;
+  assert.deepEqual(await catalog(), ["send_notification"]);
+  instance.config.thMiniAppToolsEnabled = true;
+  assert.ok((await catalog()).includes("th_mini_app_debug_access"));
+  assert.equal((await catalog()).includes("list_session_triggers"), false);
+  assert.equal((await invoke(app, "unassigned_session", "th_mini_app_list", {})).statusCode, 200);
+});
+
 test("th-mini-app listing always returns the whole instance and does not depend on a Story", async () => {
   const context = await fixture();
   try {
     const resolution = await context.app.inject({
       method: "GET",
-      url: "/api/node-agent/instances/instance_1/th-mini-app-agent-tools",
+      url: "/api/node-agent/instances/instance_1/instance-agent-tools",
       headers: { authorization: "Bearer instance_token" },
     });
     assert.equal(resolution.statusCode, 200, resolution.body);
     assert.deepEqual(resolution.json().data.enabledTools, [
+      ...nonMiniAppTools,
       "th_mini_app_list",
       "th_mini_app_describe",
       "th_mini_app_present",
@@ -405,11 +436,12 @@ test("debug access stays hidden when the instance capability is unavailable", as
   try {
     const resolution = await context.app.inject({
       method: "GET",
-      url: "/api/node-agent/instances/instance_1/th-mini-app-agent-tools",
+      url: "/api/node-agent/instances/instance_1/instance-agent-tools",
       headers: { authorization: "Bearer instance_token" },
     });
     assert.equal(resolution.statusCode, 200, resolution.body);
     assert.deepEqual(resolution.json().data.enabledTools, [
+      ...nonMiniAppTools,
       "th_mini_app_list",
       "th_mini_app_describe",
       "th_mini_app_present",
@@ -531,11 +563,11 @@ test("instances without the th-mini-app capability expose no tools and reject di
   try {
     const resolution = await context.app.inject({
       method: "GET",
-      url: "/api/node-agent/instances/instance_1/th-mini-app-agent-tools",
+      url: "/api/node-agent/instances/instance_1/instance-agent-tools",
       headers: { authorization: "Bearer instance_token" },
     });
     assert.equal(resolution.statusCode, 200, resolution.body);
-    assert.deepEqual(resolution.json().data.enabledTools, []);
+    assert.deepEqual(resolution.json().data.enabledTools, nonMiniAppTools);
 
     const listed = await invoke(context.app, "unassigned_session", "th_mini_app_list", {});
     assert.equal(listed.statusCode, 503, listed.body);
@@ -551,11 +583,12 @@ test("th-mini-app tool catalog hides debug access while the debug feature is dis
   try {
     const hiddenResolution = await hidden.app.inject({
       method: "GET",
-      url: "/api/node-agent/instances/instance_1/th-mini-app-agent-tools",
+      url: "/api/node-agent/instances/instance_1/instance-agent-tools",
       headers: { authorization: "Bearer instance_token" },
     });
     assert.equal(hiddenResolution.statusCode, 200, hiddenResolution.body);
     assert.deepEqual(hiddenResolution.json().data.enabledTools, [
+      ...nonMiniAppTools,
       "th_mini_app_list",
       "th_mini_app_describe",
       "th_mini_app_present",
@@ -570,11 +603,12 @@ test("th-mini-app tool catalog hides debug access while the debug feature is dis
 
     const shownResolution = await shown.app.inject({
       method: "GET",
-      url: "/api/node-agent/instances/instance_1/th-mini-app-agent-tools",
+      url: "/api/node-agent/instances/instance_1/instance-agent-tools",
       headers: { authorization: "Bearer instance_token" },
     });
     assert.equal(shownResolution.statusCode, 200, shownResolution.body);
     assert.deepEqual(shownResolution.json().data.enabledTools, [
+      ...nonMiniAppTools,
       "th_mini_app_list",
       "th_mini_app_describe",
       "th_mini_app_present",

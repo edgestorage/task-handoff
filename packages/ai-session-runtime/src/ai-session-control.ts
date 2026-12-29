@@ -273,7 +273,6 @@ export class AiSessionController {
   private readonly pendingSettings = new Set<string>();
   private readonly completedSendOperations = new Map<string, { fingerprint: string; result: AiSessionActionResult }>();
   private readonly sessionGates = new Map<string, { tail: Promise<void>; pending: number }>();
-  private readonly queuedDrains = new Map<string, Promise<AiSessionActionResult | undefined>>();
 
   constructor(
     private readonly registry: AiSessionRegistry,
@@ -684,14 +683,8 @@ export class AiSessionController {
     return this.withSessionGate(sessionId, () => this.sendNextQueuedMessageLocked(sessionId));
   }
 
-  async drainQueuedMessages(sessionId: string) {
-    const active = this.queuedDrains.get(sessionId);
-    if (active) return active;
-    const promise = this.withSessionGate(sessionId, () => this.sendNextQueuedMessageLocked(sessionId)).finally(() => {
-      if (this.queuedDrains.get(sessionId) === promise) this.queuedDrains.delete(sessionId);
-    });
-    this.queuedDrains.set(sessionId, promise);
-    return promise;
+  drainQueuedMessages(sessionId: string) {
+    return this.sendNextQueuedMessage(sessionId);
   }
 
   private async sendNextQueuedMessageLocked(sessionId: string) {

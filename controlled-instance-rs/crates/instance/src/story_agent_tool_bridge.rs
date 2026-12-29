@@ -1,4 +1,7 @@
-use crate::{state::AppState, story_tools::StoryToolError};
+use crate::{
+    state::AppState,
+    story_tools::{InstanceToolPolicy, StoryToolError},
+};
 use controlled_instance_ai_session::AiSession;
 use controlled_instance_protocol::AiSessionAgentToolName;
 use serde::{Deserialize, Deserializer};
@@ -7,12 +10,21 @@ use sha2::{Digest, Sha256};
 use std::sync::LazyLock;
 use uuid::Uuid;
 
-pub(crate) const TASK_HANDOFF_MCP_INSTRUCTIONS: &str = concat!(
+fn task_handoff_mcp_instructions(policy: &InstanceToolPolicy) -> String {
+    let mut instructions = String::from(concat!(
     "Use only the tools granted to this Session. The runtime supplies caller identity. Respect approval requests.\n\n",
     "Story tools manage documents, inspect related Sessions and request human decisions. Run a preset Action once or schedule recurring runs with story_set_automation. Use agent_run for a delegated result.\n\n",
-    "Use set_session_trigger to resume this Session after an event or a wait of unknown duration. Prefer events over polling. Continue independent work or end the turn while waiting.\n\n",
-    "Use browser_cdp_access for the embedded browser and thctl_instance_connection for Control Plane access.",
-);
+    ));
+    if policy.allows(AiSessionAgentToolName::SetSessionTrigger) {
+        instructions.push_str("Use set_session_trigger to resume this Session after an event or a wait of unknown duration. Prefer events over polling. Continue independent work or end the turn while waiting.\n\n");
+    }
+    instructions.push_str(if policy.allows(AiSessionAgentToolName::ThctlInstanceConnection) {
+        "Use browser_cdp_access for the embedded browser and thctl_instance_connection for Control Plane access."
+    } else {
+        "Use browser_cdp_access for the embedded browser."
+    });
+    instructions
+}
 
 pub(crate) const TH_MINI_APP_MCP_INSTRUCTIONS: &str = "TH Apps (TH应用) are interactive apps on this TaskHandoff instance. No Story is required. Find an app with th_mini_app_list, inspect its tools and input schemas with th_mini_app_describe, then run a declared tool with th_mini_app_call. To show a Widget in this AI Session without running a tool, use th_mini_app_present. Use temporary previews by default. Use saved retention or th_mini_app_save when the user wants to keep an app. Use th_mini_app_fork for independent customizations and th_mini_app_checkout to edit a project before updating it. You can also dismiss Widgets and debug in Electron when available.";
 
@@ -90,6 +102,15 @@ async fn invoke_for_session(
         arguments,
         call_id,
     } = invocation;
+    if InstanceToolPolicy::controls(tool)
+        && !state.story_tools.instance_tool_policy().await.allows(tool)
+    {
+        return Err(StoryToolError::new(
+            "AGENT_TOOL_DISABLED",
+            "Agent tool is disabled for this instance.",
+            403,
+        ));
+    }
     if tool == AiSessionAgentToolName::SendNotification {
         let call_id = call_id
             .map(str::trim)
@@ -254,10 +275,18 @@ pub(crate) enum AgentMcpServer {
 }
 
 impl AgentMcpServer {
-    pub fn info(self) -> (&'static str, &'static str) {
+    pub fn info(
+        self,
+        policy: &crate::story_tools::InstanceToolPolicy,
+    ) -> (&'static str, Option<String>) {
         match self {
-            Self::TaskHandoff => ("task-handoff", TASK_HANDOFF_MCP_INSTRUCTIONS),
-            Self::MiniApp { .. } => ("th-mini-app", TH_MINI_APP_MCP_INSTRUCTIONS),
+            Self::TaskHandoff => ("task-handoff", Some(task_handoff_mcp_instructions(policy))),
+            Self::MiniApp { .. } => (
+                "th-mini-app",
+                policy
+                    .mini_apps_enabled()
+                    .then(|| TH_MINI_APP_MCP_INSTRUCTIONS.to_string()),
+            ),
         }
     }
 
@@ -273,14 +302,14 @@ impl AgentMcpServer {
         allowed.then_some(tool)
     }
 
-    pub fn tools(self) -> Vec<Value> {
+    pub fn tools(self, policy: &crate::story_tools::InstanceToolPolicy) -> Vec<Value> {
         TOOL_DEFINITIONS
             .iter()
             .filter(|definition| {
                 definition["name"]
                     .as_str()
                     .and_then(|name| self.tool(name))
-                    .is_some()
+                    .is_some_and(|tool| policy.allows(tool))
             })
             .cloned()
             .collect()
@@ -403,18 +432,21 @@ mod tests {
 
     #[test]
     fn th_mini_app_debug_tool_is_removed_when_the_debug_domain_is_disabled() {
+        let policy = crate::story_tools::InstanceToolPolicy::from_response(json!({
+            "enabledTools": AiSessionAgentToolName::ALL
+        }));
         let server = AgentMcpServer::MiniApp {
             debug_enabled: false,
         };
         assert!(server.tool("th_mini_app_debug_access").is_none());
-        let hidden = server.tools();
+        let hidden = server.tools(&policy);
         assert!(hidden
             .iter()
             .all(|definition| definition["name"] != "th_mini_app_debug_access"));
         let shown = AgentMcpServer::MiniApp {
             debug_enabled: true,
         }
-        .tools();
+        .tools(&policy);
         assert_eq!(hidden.len(), shown.len() - 1);
         assert!(shown
             .iter()
@@ -424,7 +456,7 @@ mod tests {
             controlled_instance_protocol::TH_MINI_APP_AGENT_TOOL_NAMES.len()
         );
         assert_eq!(
-            shown.len() + AgentMcpServer::TaskHandoff.tools().len(),
+            shown.len() + AgentMcpServer::TaskHandoff.tools(&policy).len(),
             AiSessionAgentToolName::ALL.len()
         );
     }

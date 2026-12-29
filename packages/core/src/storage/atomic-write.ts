@@ -18,7 +18,7 @@ function waitSync(milliseconds: number) {
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, milliseconds);
 }
 
-function isTransientWindowsWriteError(error: unknown) {
+export function isTransientWindowsWriteError(error: unknown) {
   const code = (error as NodeJS.ErrnoException | undefined)?.code;
   return code === "EPERM" || code === "EACCES" || code === "EBUSY";
 }

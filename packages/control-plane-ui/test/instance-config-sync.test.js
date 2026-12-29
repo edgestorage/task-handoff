@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import test from "node:test";
 
-import { canExportInstanceConfig } from "../src/apps/control-plane/instanceConfigSync.ts";
+import { canExportInstanceConfig, needsConfigSyncPrimaryFolder } from "../src/apps/control-plane/instanceConfigSync.ts";
 import { useNodeFolderBrowser } from "../src/apps/control-plane/useNodeFolderBrowser.ts";
 import { ConfigSyncBatchResultSchema } from "@task-handoff/protocol/config-sync";
 
@@ -21,6 +21,26 @@ test("config export remains unavailable for non-folder sources", () => {
   assert.equal(canExportInstanceConfig({ source: { type: "git-repository", url: "https://example.com/repository.git" } }), false);
 });
 
+test("local sync requires a project, not the synthetic workspace source, including v0.0.84 projections", () => {
+  const instance = { runtime: { kind: "local" }, source: { type: "local-folder", path: "/managed" } };
+  for (const mode of ["persistent-volume", undefined]) {
+    const local = { ...instance, workspace: { mode, path: "/managed" } };
+    assert.equal(needsConfigSyncPrimaryFolder(local), true);
+    assert.equal(canExportInstanceConfig(local), false);
+    const selected = { ...local, source: { type: "local-folder", path: "/project", localFolderId: "folder_a" } };
+    assert.equal(needsConfigSyncPrimaryFolder(selected), false);
+    assert.equal(canExportInstanceConfig(selected), true);
+  }
+  assert.equal(needsConfigSyncPrimaryFolder({ runtime: { type: "local" } }), true);
+  assert.equal(canExportInstanceConfig({ ...instance, workspace: { mode: "local-bind", path: "/managed" } }), true);
+  const cleared = { ...instance, workspace: { mode: "local-bind", path: "/old-project" } };
+  assert.equal(canExportInstanceConfig(cleared), false);
+  assert.equal(needsConfigSyncPrimaryFolder(cleared), true);
+  const docker = { ...instance, runtime: { type: "docker" }, workspace: { mode: "persistent-volume" } };
+  assert.equal(needsConfigSyncPrimaryFolder(docker), false);
+  assert.equal(canExportInstanceConfig(docker), false);
+});
+
 test("instance config actions open one dialog without nested program menus", () => {
   assert.match(instanceList, /@open-config-sync="\(direction\) => \$emit\('openConfigSync', direction, instance\)"/);
   assert.match(instanceActions, /emit\('openConfigSync', 'import'\)/);
@@ -35,11 +55,12 @@ test("config sync dialog selects programs and a workspace folder before batch su
   assert.match(dialog, /<NodeFolderTree/);
   assert.match(dialog, /programIds: selectedProgramIds\.value/);
   assert.match(dialog, /workspaceFolder: browser\.selectedPath\.value/);
+  assert.match(dialog, /expectedPrimaryFolder:/);
   assert.match(dialog, /state\.preferences\[props\.direction\]/);
 });
 
 test("config sync dialog does not reinitialize when a board refresh replaces the instance object", () => {
-  assert.match(dialog, /watch\(\s*\[\(\) => props\.open, \(\) => props\.instance\?\.id, \(\) => props\.direction\]/);
+  assert.match(dialog, /watch\(\s*\[\(\) => props\.open, \(\) => props\.instance\?\.id, \(\) => props\.direction, \(\) => project\.value\?\.localFolderId, \(\) => project\.value\?\.path\]/);
   assert.doesNotMatch(dialog, /\(\) => \[props\.open, props\.instance\?\.id, props\.direction\]/);
 });
 

@@ -32,13 +32,16 @@ function collectSchemaDescriptions(value, path = [], descriptions = new Map()) {
   return descriptions;
 }
 
-function testBridge(invocations, thctlInstanceTools, thMiniAppDebugEnabled = true) {
+const allInstanceTools = [...SESSION_TRIGGER_AGENT_TOOL_NAMES, "send_notification", ...THCTL_INSTANCE_AGENT_TOOL_NAMES, ...TH_MINI_APP_AGENT_TOOL_NAMES];
+
+function testBridge(invocations, thctlInstanceTools, thMiniAppDebugEnabled = true, resolveInstanceTools = async () => allInstanceTools) {
   const removedTriggerIds = new Set();
   return new StoryAgentToolBridge({
     token: "bridge-token",
     endpoint: "http://127.0.0.1/unused",
     thctlInstanceTools,
     thMiniAppDebugEnabled,
+    resolveInstanceTools,
     service: {
       sendNotification: async (session, args, clientRequestId) => {
         invocations.push({ session, tool: "send_notification", args, clientRequestId });
@@ -179,6 +182,50 @@ function bridgeTransport(app, path = "/mcp") {
     },
   );
 }
+
+test("instance switches revoke stale MCP and OpenCode calls without affecting other tools", async (context) => {
+  const app = Fastify();
+  const invocations = [];
+  let enabled = allInstanceTools;
+  testBridge(invocations, { connection: () => assert.fail("unexpected connection request") }, true, async () => enabled).register(app);
+  const main = new Client({ name: "main", version: "1" });
+  const mini = new Client({ name: "mini", version: "1" });
+  context.after(async () => { await main.close(); await mini.close(); await app.close(); });
+  await main.connect(bridgeTransport(app));
+  await mini.connect(bridgeTransport(app, "/th-mini-app/mcp"));
+  const names = async (client) => (await client.listTools()).tools.map((tool) => tool.name);
+  const initial = await names(main);
+  assert.ok(initial.includes("set_session_trigger"));
+  assert.ok(initial.includes("send_notification"));
+  assert.ok(initial.includes("thctl_instance_connection"));
+  assert.deepEqual(await names(mini), TH_MINI_APP_AGENT_TOOL_NAMES);
+  enabled = [];
+  assert.deepEqual(await names(mini), []);
+  const remaining = await names(main);
+  assert.ok(remaining.includes("browser_cdp_access"));
+  assert.ok(allInstanceTools.every((tool) => !remaining.includes(tool)));
+  for (const [client, name, args] of [
+    [main, "list_session_triggers", {}], [mini, "th_mini_app_list", {}],
+    [main, "send_notification", { title: "Ready", message: "Review" }], [main, "thctl_instance_connection", {}],
+  ]) {
+    const result = await client.callTool({ name, arguments: args, _meta: { threadId: "codex-provider-session", toolCallId: "stale" } });
+    assert.equal(result.isError, true);
+    const response = await app.inject({
+      method: "POST", url: "/api/internal/agent-tools/invoke", headers: { authorization: "Bearer bridge-token" },
+      payload: { provider: "opencode", providerSessionId: "opencode-provider-session", tool: name, arguments: args, callId: "stale" },
+    });
+    assert.equal(response.statusCode, 403);
+    assert.equal(response.json().error.code, "AGENT_TOOL_DISABLED");
+  }
+  assert.deepEqual(invocations, []);
+  enabled = [...SESSION_TRIGGER_AGENT_TOOL_NAMES];
+  assert.ok((await names(main)).includes("set_session_trigger"));
+  assert.deepEqual(await names(mini), []);
+  for (const name of ["send_notification", "thctl_instance_connection"]) {
+    enabled = [name];
+    assert.deepEqual((await names(main)).filter((tool) => allInstanceTools.includes(tool)), [name]);
+  }
+});
 
 test("Codex MCP bridge uses trusted request metadata to resolve an existing AI Session", async () => {
   const invocations = [];
@@ -483,6 +530,7 @@ test("instance thctl tools resolve Codex and OpenCode identities from trusted ru
     },
   };
   const bridge = new StoryAgentToolBridge({
+    resolveInstanceTools: async () => [...THCTL_INSTANCE_AGENT_TOOL_NAMES],
     token: "bridge-token",
     endpoint: "http://127.0.0.1/unused",
     service: { invoke: async () => assert.fail("unexpected story tool invocation") },

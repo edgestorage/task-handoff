@@ -1,4 +1,4 @@
-import { instanceLivenessAt, isManagedWorkspace, projectInstanceConnectionStatus } from "@task-handoff/protocol/control-plane";
+import { instanceFolderAccess, instanceLivenessAt, instanceProjectFolderSource, isManagedWorkspace, projectInstanceConnectionStatus } from "@task-handoff/protocol/control-plane";
 import type { NotificationPolicyMutation, NodeNotificationQuery } from "@task-handoff/protocol/node-notifications";
 import { DesktopTurnSettingsService } from "../remote-desktop/turn-settings.ts";
 import { BrowserPolicyStore } from "../instances/browser-policy.ts";
@@ -43,12 +43,15 @@ import {
   supportsNodeRuntimeOperation,
   type NodeAgentKubernetesOperation,
   supportsNodeLocalFolderNameUpdate,
+  supportsNodeLocalInstancePrimaryFolder,
   supportsNodeAiSessionFileAttachmentLimit,
   supportsNodeAiSessionNextInputSuggestion,
   supportsNodeAiSessionNextInputSuggestionModelSelection,
   supportsNodeAiSessionNextInputSuggestionReasoningEffort,
   supportsNodeCodexManagedSettings,
   supportsNodeOpenCodeBriefToolUpdates,
+  supportsNodeBuiltInAgentToolSettings,
+  BuiltInAgentToolSettingsPatchSchema,
   supportsNodeManagedGitCredentialRegistry,
   supportsNodeGitCredentialRuntimeBroker,
   supportsNodeThMiniAppStoreInstall,
@@ -1786,8 +1789,7 @@ export class ControlPlaneService {
   async listControlledInstances() {
     // Compatibility for v0.0.21: this legacy endpoint promises one complete
     // fleet snapshot. Current Web and mobile clients use the progressive board.
-    const result = await this.listNodeInstancesWithDiagnostics();
-    return result.items.map(publicInstanceWithAccess);
+    return (await this.listControlledInstancesWithDiagnostics()).items;
   }
 
   async listControlledInstancesForAiSessionSearch() {
@@ -1797,8 +1799,9 @@ export class ControlPlaneService {
   async listControlledInstancesWithDiagnostics() {
     // Compatibility for v0.0.21: retain the complete legacy fleet snapshot.
     const result = await this.listNodeInstancesWithDiagnostics();
+    const nodes = new Map(this.listNodes().map((node) => [node.id, node]));
     return {
-      items: result.items.map(publicInstanceWithAccess),
+      items: result.items.map((instance) => publicInstanceWithAccess(instance, nodes.get(instance.nodeId))),
       nodeErrors: result.nodeErrors,
       nodeStates: result.nodeStates,
     };
@@ -2573,6 +2576,12 @@ export class ControlPlaneService {
     rejectHiddenFileAccessScope(parsedInput);
     const current = await this.requireNodeInstance(id);
     const node = this.requireNode(current.nodeId);
+    if (parsedInput.primaryFolderId !== undefined && (current.runtime.kind !== "local"
+      || !supportsNodeLocalInstancePrimaryFolder(nodeAgentCapabilityDocument(node)))) {
+      throw Object.assign(new Error("This instance does not support choosing a primary folder."), {
+        statusCode: 409, code: "INSTANCE_PRIMARY_FOLDER_UNSUPPORTED",
+      });
+    }
     if (parsedInput.config?.aiSessionHistoryLimit !== undefined) {
       requireAiSessionHistoryLimitSupport(node, current);
     }
@@ -2584,6 +2593,12 @@ export class ControlPlaneService {
     }
     if (parsedInput.config?.codexSettings !== undefined) {
       requireCodexManagedSettingsSupport(node, current);
+    }
+    if (BuiltInAgentToolSettingsPatchSchema.keyof().options.some((field) => parsedInput.config?.[field] !== undefined)
+      && !supportsNodeBuiltInAgentToolSettings(nodeAgentCapabilityDocument(node))) {
+      throw Object.assign(new Error("This node does not support built-in agent tool settings."), {
+        statusCode: 409, code: "BUILT_IN_AGENT_TOOL_SETTINGS_UNSUPPORTED",
+      });
     }
     if (parsedInput.config?.openCodeBriefToolUpdates !== undefined && !supportsNodeOpenCodeBriefToolUpdates(nodeAgentCapabilityDocument(node))) {
       throw Object.assign(new Error("This node does not support OpenCode tool updates."), {
@@ -2607,7 +2622,7 @@ export class ControlPlaneService {
       const preparedModels = await this.modelService.prepareAssignment(node, modelSelection, current);
       instance = (await this.nodeAgentGateway.assignInstanceModels(node, id, preparedModels)).instance;
     }
-    return publicInstanceWithAccess(instance);
+    return publicInstanceWithAccess(instance, node);
   }
 
   async deleteControlledInstance(id: string, input: unknown) {
@@ -2679,7 +2694,7 @@ export class ControlPlaneService {
     if (gitWorkspaceProvisioning && result.gitWorkspaceProvisioningOperationId === gitWorkspaceProvisioning.operationId) {
       await this.gitCredentials.forgetOperationProvisioning(id);
     }
-    return publicInstanceWithAccess(result.instance);
+    return publicInstanceWithAccess(result.instance, node);
   }
 
   async stopControlledInstance(id: string) {
@@ -2687,7 +2702,7 @@ export class ControlPlaneService {
     await this.assertInstanceRuntimeOperation(current, 'stop');
     const node = this.requireNode(current.nodeId);
     const instance = await this.nodeAgentGateway.stopInstance(node, id);
-    return publicInstanceWithAccess(instance);
+    return publicInstanceWithAccess(instance, node);
   }
 
   async restartControlledInstance(id: string) {
@@ -2700,19 +2715,21 @@ export class ControlPlaneService {
     if (gitWorkspaceProvisioning && result.gitWorkspaceProvisioningOperationId === gitWorkspaceProvisioning.operationId) {
       await this.gitCredentials.forgetOperationProvisioning(id);
     }
-    return publicInstanceWithAccess(result.instance);
+    return publicInstanceWithAccess(result.instance, node);
   }
 
   async retryControlledInstanceImageProvisioning(id: string) {
     const current = await this.requireNodeInstance(id);
-    const instance = await this.nodeAgentGateway.retryInstanceImageProvisioning(this.requireNode(current.nodeId), id);
-    return publicInstanceWithAccess(instance);
+    const node = this.requireNode(current.nodeId);
+    const instance = await this.nodeAgentGateway.retryInstanceImageProvisioning(node, id);
+    return publicInstanceWithAccess(instance, node);
   }
 
   async retryControlledInstanceGitProvisioning(id: string) {
     const current = await this.requireNodeInstance(id);
-    const instance = await this.nodeAgentGateway.retryInstanceGitProvisioning(this.requireNode(current.nodeId), id);
-    return publicInstanceWithAccess(instance);
+    const node = this.requireNode(current.nodeId);
+    const instance = await this.nodeAgentGateway.retryInstanceGitProvisioning(node, id);
+    return publicInstanceWithAccess(instance, node);
   }
 
   async boardAsync() {
@@ -3749,8 +3766,18 @@ export class ControlPlaneService {
     this.resolveNodeAgentTransport(node).proxyWebSocket(node, socket, route, protocols);
   }
 
-  async instanceConfigSyncState(instanceId: string) {
+  private async requireConfigSyncInstance(instanceId: string) {
     const instance = await this.requireControlledInstance(instanceId, true) as ControlledInstance;
+    if (instanceFolderAccess(instance) === "host" && !instanceProjectFolderSource(instance)) {
+      throw Object.assign(new Error("Choose a primary folder in instance settings before syncing configuration."), {
+        statusCode: 409, code: "CONFIG_SYNC_PRIMARY_FOLDER_REQUIRED",
+      });
+    }
+    return instance;
+  }
+
+  async instanceConfigSyncState(instanceId: string) {
+    const instance = await this.requireConfigSyncInstance(instanceId);
     const programs = z.array(ConfigSyncProgramSchema).parse(await this.instanceRequest(instance, "/config-sync/programs"));
     return ConfigSyncStateSchema.parse({
       programs,
@@ -3759,7 +3786,7 @@ export class ControlPlaneService {
   }
 
   async listInstanceConfigSyncFolders(instanceId: string, input: { path?: string; depth?: number } = {}) {
-    const instance = await this.requireControlledInstance(instanceId, true) as ControlledInstance;
+    const instance = await this.requireConfigSyncInstance(instanceId);
     const params = new URLSearchParams();
     if (input.path) params.set("path", input.path);
     if (input.depth !== undefined) params.set("depth", String(input.depth));
@@ -3770,14 +3797,24 @@ export class ControlPlaneService {
 
   async syncInstanceConfigs(instanceId: string, input: unknown) {
     const request: ConfigSyncRequest = ConfigSyncRequestSchema.parse(input);
-    const instance = await this.requireControlledInstance(instanceId, true) as ControlledInstance;
-    if (request.direction === "export" && (isManagedWorkspace(instance) || instance.source.type !== "local-folder")) {
+    const instance = await this.requireConfigSyncInstance(instanceId);
+    if (request.direction === "export" && !instanceProjectFolderSource(instance)) {
       const error = new Error("Exporting instance config is only available for local folder projects.");
       Object.assign(error, { statusCode: 400, code: "CONFIG_SYNC_EXPORT_REQUIRES_LOCAL_PROJECT" });
       throw error;
     }
     const workspaceFolder = normalizeConfigSyncWorkspaceFolder(request.workspaceFolder);
+    const project = instanceProjectFolderSource(instance);
     const normalizedRequest = { ...request, workspaceFolder };
+    if (instanceFolderAccess(instance) === "host" && project?.path) {
+      const expected = request.expectedPrimaryFolder;
+      if (expected && (expected.path !== project.path || expected.localFolderId !== project.localFolderId)) {
+        throw Object.assign(new Error("The primary folder changed. Reopen configuration sync."), {
+          statusCode: 409, code: "CONFIG_SYNC_PRIMARY_FOLDER_CHANGED",
+        });
+      }
+      normalizedRequest.expectedPrimaryFolder = { localFolderId: project.localFolderId, path: project.path };
+    }
     const result = parseResponse(ConfigSyncBatchResultSchema, await this.instanceRequest(instance, "/config-sync", {
       method: "POST",
       headers: { "content-type": "application/json" },
@@ -4039,7 +4076,7 @@ export class ControlPlaneService {
 
   async requireControlledInstance(id: string, includeSecret = false, refresh = false) {
     const record = await this.requireNodeInstance(id, refresh);
-    return includeSecret ? record : publicInstanceWithAccess(record);
+    return includeSecret ? record : publicInstanceWithAccess(record, this.requireNode(record.nodeId));
   }
 
   requireControlledInstanceForAuthorization(id: string, allowedNodeIds?: ReadonlySet<string>) {
@@ -4166,9 +4203,9 @@ type ProxyHttpInit = Omit<RequestInit, "body"> & {
 };
 
 export function runtimeCwdForNodePath(instance: ControlledInstance, nodePath: string, runtime: NodeRuntime) {
-  if (isManagedWorkspace(instance)) return undefined;
-  if (runtime.type === "local") return resolveNodePath(nodePath);
-  if (instance.source.type !== "local-folder") return undefined;
+  const access = instanceFolderAccess(instance, runtime.type);
+  if (access === "host") return resolveNodePath(nodePath);
+  if (access !== "mapped" || instance.source.type !== "local-folder") return undefined;
   const relativeSegments = relativeNodePathSegments(instance.source.path, nodePath);
   if (!relativeSegments) return undefined;
   const workspacePath = instance.runtime.workspacePath || instance.workspace.path || workspacePolicyForSource(instance.source).path || "/workspace";

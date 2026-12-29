@@ -3,6 +3,7 @@ import { AI_SESSION_ATTACHMENT_RETENTION_MAX_DAYS, AI_SESSION_HISTORY_MAX_LIMIT,
 import { GitWorkspaceProvisioningInputSchema } from "@task-handoff/protocol/managed-git-credentials";
 import {
   ControlledInstanceSchema,
+  BuiltInAgentToolSettingsPatchSchema,
   CodexInstanceSettingsSchema,
   EnvironmentSourceSchema,
   ImageSelectionSchema,
@@ -88,6 +89,7 @@ export const CreateNodeInstanceSchema = z
 export const UpdateNodeInstanceSchema = z
   .object({
     name: z.string().trim().min(1).max(160).optional(),
+    primaryFolderId: ControlledInstanceSchema.shape.id.nullable().optional(),
     config: z.object({
       autoImportAgentConfigs: z.boolean().optional(),
       codexConfigEnabled: z.boolean().optional(),
@@ -95,6 +97,7 @@ export const UpdateNodeInstanceSchema = z
       defaultCodexPermissionMode: AiSessionPermissionModeSchema.optional(),
       codexSettings: CodexInstanceSettingsSchema.optional(),
       openCodeBriefToolUpdates: z.boolean().optional(),
+      ...BuiltInAgentToolSettingsPatchSchema.shape,
       aiSessionHistoryLimit: z.number().int().min(1).max(AI_SESSION_HISTORY_MAX_LIMIT).optional(),
       aiSessionAttachmentRetentionDays: z.number().int().min(0).max(AI_SESSION_ATTACHMENT_RETENTION_MAX_DAYS).optional(),
       aiSessionMaxFileAttachmentBytes: z.number().int().positive().max(AI_SESSION_MAX_CONFIGURABLE_FILE_ATTACHMENT_BYTES).optional(),

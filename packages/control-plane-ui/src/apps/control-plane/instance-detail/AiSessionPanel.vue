@@ -726,7 +726,7 @@
                     </template>
                     <p v-if="!newSessionFolderGroups.length" class="session-ai-project-empty">{{ t("sessions.panel.noProjects") }}</p>
                   </ScrollArea>
-                  <template v-if="!isManagedWorkspace(instance) && instance.source.type === 'local-folder'">
+                  <template v-if="instanceCwdFolderAccess(instance) !== 'none'">
                     <DropdownMenuSeparator />
                     <DropdownMenuItem class="session-ai-project-item" @select="openNewProject"><Plus /><span>{{ t("sessions.panel.newProject") }}</span></DropdownMenuItem>
                   </template>
@@ -1580,7 +1580,7 @@
 </template>
 
 <script setup lang="ts">
-import { isManagedWorkspace } from "@task-handoff/protocol/control-plane";
+import { instanceCwdFolderAccess, instanceProjectFolderSource } from "@task-handoff/protocol/control-plane";
 import { aiSessionApprovalDecisions } from "../action-inbox/aiSessionApprovals";
 import { computed, inject, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch, type CSSProperties } from "vue";
 import { useElementBounding, useMediaQuery } from "@vueuse/core";
@@ -2591,7 +2591,7 @@ type NewSessionFolderOption = Pick<NodeLocalFolder, "id" | "name" | "path" | "or
 const knownNewSessionFolders = computed(() => [...(props.nodeLocalFolders || []), ...createdNewSessionFolders.value]);
 const newSessionFolders = computed<NewSessionFolderOption[]>(() => {
   const folders = knownNewSessionFolders.value;
-  if (isManagedWorkspace(props.instance) || props.instance.source.type !== "local-folder") {
+  if (instanceCwdFolderAccess(props.instance) === "none") {
     const workspacePath = props.instance.runtime?.workspacePath || props.instance.workspace.path || "/workspace";
     return [{
       id: INSTANCE_WORKSPACE_FOLDER_ID,
@@ -3983,14 +3983,11 @@ function openNewSession() {
 
 
 function newSessionFolderIdForPath(sessionPath: string) {
-  const runtimeIsLocal = props.instance.runtime?.type === "local" || props.instance.runtime?.kind === "local";
-  const sourcePath = !isManagedWorkspace(props.instance) && props.instance.source.type === "local-folder" ? props.instance.source.path : "";
+  const access = instanceCwdFolderAccess(props.instance);
+  const sourcePath = access === "mapped" && props.instance.source.type === "local-folder" ? props.instance.source.path : "";
   const workspacePath = props.instance.runtime?.workspacePath || props.instance.workspace.path || "/workspace";
   return newSessionFolders.value.find((folder) => {
-    if (!folder.cwdFolderId) {
-      return relativeNodePathSegments(folder.path, sessionPath)?.length === 0;
-    }
-    if (runtimeIsLocal) {
+    if (!folder.cwdFolderId || access === "host") {
       return relativeNodePathSegments(folder.path, sessionPath)?.length === 0;
     }
     if (!sourcePath) {
@@ -4072,15 +4069,15 @@ function initializeNewSessionDefaults() {
       newSessionFolderId.value = initialFolderId;
       return;
     }
-    if (isManagedWorkspace(props.instance) || props.instance.source.type !== "local-folder") {
+    const access = instanceCwdFolderAccess(props.instance);
+    if (access === "none") {
       newSessionFolderId.value = INSTANCE_WORKSPACE_FOLDER_ID;
       return;
     }
-    const sourcePath = !isManagedWorkspace(props.instance) && props.instance.source.type === "local-folder" ? props.instance.source.path : "";
-    const sourceFolderId = props.instance.source.type === "local-folder" ? props.instance.source.localFolderId : undefined;
-    newSessionFolderId.value = newSessionFolders.value.find((folder) => folder.id === sourceFolderId)?.id
-      || newSessionFolders.value.find((folder) => relativeNodePathSegments(folder.path, sourcePath)?.length === 0)?.id
-      || "";
+    const source = instanceProjectFolderSource(props.instance);
+    const selected = newSessionFolders.value.find((folder) => folder.id === source?.localFolderId);
+    newSessionFolderId.value = selected?.id || (access === "host" && source?.localFolderId
+      ? "" : findInstanceCwdFolderByPath(newSessionFolders.value, source?.path || "")?.id || "");
   }
 }
 

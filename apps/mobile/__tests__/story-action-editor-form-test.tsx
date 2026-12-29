@@ -39,28 +39,32 @@ const story = StorySchema.parse({
   updatedAt: '2026-09-05T00:00:00.000Z',
 });
 
-test('reuses the new-session composer and saves its preset without attachments', async () => {
+test.each([
+  { runtime: 'docker', managed: false },
+  { runtime: 'local', managed: false },
+  { runtime: 'local', managed: true },
+])('saves the $runtime Action preset without a folder id for v0.0.84 workspace-only sources: $managed', async ({ runtime, managed }) => {
   const update = jest.fn().mockResolvedValue(story);
   jest.mocked(useMobileControlPlaneRuntime).mockReturnValue({
     api: {
       stories: { get: jest.fn().mockResolvedValue(story), update },
       resources: {
         nodeLocalFolders: jest.fn().mockResolvedValue([{ id: 'folder-1', name: 'Workspace', path: '/host/workspace' }]),
-        instanceWorkspaceSource: jest.fn().mockResolvedValue({ type: 'local-folder', localFolderId: 'folder-1', path: '/host/workspace' }),
+        instanceWorkspaceSource: jest.fn().mockResolvedValue(managed ? { type: 'managed' } : { type: 'local-folder', localFolderId: 'folder-1', path: '/host/workspace' }),
         models: jest.fn().mockResolvedValue({ models: [] }),
       },
       aiSessions: { workspace: jest.fn().mockResolvedValue({ availability: 'unavailable', branches: [] }) },
     },
   } as unknown as ReturnType<typeof useMobileControlPlaneRuntime>);
   jest.mocked(useActiveDirectories).mockReturnValue({
-    state: { instances: [instance], nodes: [{ id: 'node-1', name: 'Node' }] },
+    state: { instances: [{ ...instance, runtime: { ...instance.runtime, type: runtime } }], nodes: [{ id: 'node-1', name: 'Node' }] },
   } as unknown as ReturnType<typeof useActiveDirectories>);
 
   const screen = await render(<SafeAreaProvider initialMetrics={{ frame: { x: 0, y: 0, width: 390, height: 844 }, insets: { top: 47, right: 0, bottom: 34, left: 0 } }}>
     <StoryActionEditor nodeId="node-1" onSaved={jest.fn()} storyId={story.id} />
   </SafeAreaProvider>);
 
-  await screen.findByText('Workspace');
+  await screen.findByText(managed ? 'workspace' : 'Workspace');
   expect(screen.getByTestId('new-session-scroll').props.contentInsetAdjustmentBehavior).toBe('automatic');
   expect(screen.getByTestId('new-session-composer-toolbar')).toBeTruthy();
   expect(screen.queryByRole('button', { name: 'Add attachment' })).toBeNull();
@@ -76,7 +80,7 @@ test('reuses the new-session composer and saves its preset without attachments',
       title: 'Deploy',
       promptTemplate: 'Deploy to staging',
       targetInstanceId: instance.id,
-      sessionPreset: { agent: 'codex', cwdFolderId: 'folder-1', permissionMode: 'ask' },
+      sessionPreset: { agent: 'codex', ...(managed ? {} : { cwdFolderId: 'folder-1' }), permissionMode: 'ask' },
     }],
   }));
 });

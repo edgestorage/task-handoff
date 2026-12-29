@@ -36,6 +36,7 @@ export type ConfigSyncBrowserProfile = {
 };
 
 export type ConfigSyncOptions = {
+  projectRoot?: string;
   browserProfiles?: ConfigSyncBrowserProfile[];
   assertProfileIdle?: (profileId: string) => void;
 };
@@ -189,22 +190,14 @@ export function configSyncPrograms(): ConfigSyncProgram[] {
   }));
 }
 
-function resolveProjectPath(projectRoot: string, relativePath: string) {
-  const workspace = path.resolve(workspaceDir());
-  const root = path.resolve(workspace, projectRoot);
-  if (root !== workspace && !root.startsWith(`${workspace}${path.sep}`)) {
-    const error = new Error(`Config sync folder escapes the workspace: ${projectRoot}`);
-    Object.assign(error, { statusCode: 400, code: "CONFIG_SYNC_FOLDER_INVALID" });
-    throw error;
-  }
-  assertNoSymlinkSegments(workspace, root, "CONFIG_SYNC_FOLDER_INVALID");
+function resolveProjectPath(root: string, relativePath: string) {
   const resolved = path.resolve(root, relativePath);
   if (resolved !== root && !resolved.startsWith(`${root}${path.sep}`)) {
     const error = new Error(`Config sync path escapes project root: ${relativePath}`);
     Object.assign(error, { statusCode: 400, code: "CONFIG_SYNC_PATH_INVALID" });
     throw error;
   }
-  assertNoSymlinkSegments(workspace, resolved, "CONFIG_SYNC_PATH_INVALID");
+  assertNoSymlinkSegments(root, resolved, "CONFIG_SYNC_PATH_INVALID");
   return resolved;
 }
 
@@ -233,8 +226,17 @@ function assertNoSymlinkSegments(root: string, candidate: string, code: string) 
   }
 }
 
-function resolveWorkspaceFolder(relativePath = ".") {
-  const workspace = path.resolve(workspaceDir());
+function resolveWorkspaceFolder(relativePath = ".", projectRoot?: string) {
+  if (projectRoot !== undefined) {
+    try {
+      if (!path.isAbsolute(projectRoot) || !fs.lstatSync(projectRoot).isDirectory()) throw new Error("Invalid primary folder.");
+    } catch {
+      throw Object.assign(new Error("The primary folder is unavailable. Choose another folder in instance settings."), {
+        statusCode: 409, code: "CONFIG_SYNC_PRIMARY_FOLDER_UNAVAILABLE",
+      });
+    }
+  }
+  const workspace = path.resolve(projectRoot ?? workspaceDir());
   if (path.isAbsolute(relativePath)) {
     const error = new Error("Config sync folder must be relative to the instance workspace.");
     Object.assign(error, { statusCode: 400, code: "CONFIG_SYNC_FOLDER_INVALID" });
@@ -269,8 +271,8 @@ function folderTreeEntry(workspace: string, directory: string, depth: number): N
   };
 }
 
-export function listConfigSyncFolders(relativePath = ".", depth = 0): NodeFolderTreeEntry[] {
-  const { workspace, resolved } = resolveWorkspaceFolder(relativePath);
+export function listConfigSyncFolders(relativePath = ".", depth = 0, options: ConfigSyncOptions = {}): NodeFolderTreeEntry[] {
+  const { workspace, resolved } = resolveWorkspaceFolder(relativePath, options.projectRoot);
   if (!fs.existsSync(resolved) || !fs.statSync(resolved).isDirectory()) {
     const error = new Error(`Config sync folder was not found: ${relativePath}`);
     Object.assign(error, { statusCode: 404, code: "CONFIG_SYNC_FOLDER_NOT_FOUND" });
@@ -422,8 +424,7 @@ export function runConfigSync(direction: ConfigSyncDirection, presetId: string, 
     Object.assign(error, { statusCode: 404, code: "CONFIG_SYNC_PRESET_NOT_FOUND" });
     throw error;
   }
-  const presetRoot = resolveWorkspaceFolder(preset.projectRoot);
-  assertNoSymlinkSegments(presetRoot.workspace, presetRoot.resolved, "CONFIG_SYNC_FOLDER_INVALID");
+  const presetRoot = resolveWorkspaceFolder(preset.projectRoot, options.projectRoot);
   const profilesByDirectory = new Map((options.browserProfiles || []).map((profile) => [path.resolve(profile.directory), profile]));
   const itemProfiles = preset.items.map((item) => (item.profileId
     ? { id: item.profileId }
@@ -443,7 +444,7 @@ export function runConfigSync(direction: ConfigSyncDirection, presetId: string, 
   }
   const codexAuth = codexAuthProtection();
   const items = preset.items.map((item, index) => {
-    const projectPath = resolveProjectPath(preset.projectRoot, item.projectPath);
+    const projectPath = resolveProjectPath(presetRoot.resolved, item.projectPath);
     const containerPath = resolveContainerPath(item.containerPath);
     const source = direction === "import" ? projectPath : containerPath;
     const target = direction === "import" ? containerPath : projectPath;
@@ -481,7 +482,7 @@ export function runConfigSync(direction: ConfigSyncDirection, presetId: string, 
 }
 
 export function runConfigSyncBatch(request: ConfigSyncRequest, options: ConfigSyncOptions = {}) {
-  const selectedFolder = resolveWorkspaceFolder(request.workspaceFolder);
+  const selectedFolder = resolveWorkspaceFolder(request.workspaceFolder, options.projectRoot);
   const workspaceFolder = relativeWorkspacePath(selectedFolder.workspace, selectedFolder.resolved);
   const presets = request.programIds.map((programId) => {
     const preset = configSyncPresets(options).find((candidate) => candidate.id === programId);

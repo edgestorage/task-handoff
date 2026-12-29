@@ -266,17 +266,19 @@
           </header>
           <div v-if="previewLoading" class="story-content-state">{{ t("stories.loadingDocument") }}</div>
           <div v-else-if="previewError" class="story-content-state story-error">{{ previewError }}</div>
-          <ScrollArea v-else type="auto" :horizontal="false" class="story-document-markdown">
-            <div class="story-document-markdown-content">
+          <RepositoryDocumentPreview v-else-if="documentPreviewKind === 'html'" :path="selectedResource.document.storyPath" :content="previewText" />
+          <ScrollArea v-else type="auto" :horizontal="false" class="story-document-preview">
+            <div class="story-document-preview-content">
               <AiSessionStreamingMarkdown
+                v-if="documentPreviewKind === 'markdown'"
                 :instance-id="documentInstanceId"
-                :session-id="documentMarkdownSessionId"
-                :html-policy="documentHtmlPolicy"
+                :session-id="documentPreviewKey"
                 :code-tools="markdownCodeTools"
                 :content="previewText"
                 :file-links="true"
                 @open-file="onOpenDocumentLink"
               />
+              <pre v-else class="story-document-text">{{ previewText }}</pre>
             </div>
           </ScrollArea>
         </template>
@@ -637,7 +639,7 @@
 </template>
 
 <script setup lang="ts">
-import { isManagedWorkspace } from "@task-handoff/protocol/control-plane";
+import { instanceCwdFolderAccess } from "@task-handoff/protocol/control-plane";
 import { computed, nextTick, onBeforeUnmount, provide, ref, watch, type CSSProperties } from "vue";
 import { useI18n } from "vue-i18n";
 import { useStorage } from "@vueuse/core";
@@ -649,6 +651,7 @@ import StoryProjectField from "./StoryProjectField.vue";
 import StoryTreeGroups from "./StoryTreeGroups.vue";
 import AiSessionStatusIndicator from "../../../components/ai-session/AiSessionStatusIndicator.vue";
 import AiSessionStreamingMarkdown from "../../../components/ai-session/AiSessionStreamingMarkdown.vue";
+import RepositoryDocumentPreview from "../instance-detail/RepositoryDocumentPreview.vue";
 import { Button } from "../../../components/ui/button";
 import { Checkbox } from "../../../components/ui/checkbox";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "../../../components/ui/collapsible";
@@ -729,7 +732,7 @@ import { useAiSessionTriggers } from "../useAiSessionTriggers";
 import { shortTriggerHash } from "../triggerDisplay";
 import { hasActiveSessionTrigger } from "../sessionTriggerPresence";
 import { useAiSessionFork, type AiSessionForkMode } from "../useAiSessionFork";
-import { allNodesVisible, controlPlaneAgentCapabilities, latestStorySessionForCreation, loadStorySessionHistory, nodeIsVisible, orderStorySessionRootsByPin, storySessionAttentionByKey, storySessionHistoryTitle, storySessionRootsInForest, type NodeVisibilityFilter } from "@task-handoff/control-plane-client";
+import { allNodesVisible, controlPlaneAgentCapabilities, latestStorySessionForCreation, loadStorySessionHistory, nodeIsVisible, orderStorySessionRootsByPin, storyDocumentPreviewKind, storySessionAttentionByKey, storySessionHistoryTitle, storySessionRootsInForest, type NodeVisibilityFilter } from "@task-handoff/control-plane-client";
 import { isAiAgentId } from "../../../components/aiAgentIcon";
 import type { AgentDefinition } from "@task-handoff/protocol/agent-definitions";
 import { defaultAgentOrchestrationId, isDefaultAgentOrchestrationId } from "@task-handoff/protocol/agent-orchestrations";
@@ -1620,11 +1623,8 @@ const storyHistoryEntryIsOnline = (entry: StoryHistoryEntry) => {
 };
 const documentResource = computed(() => selectedResource.value?.kind === "document" ? selectedResource.value : undefined);
 const documentInstanceId = computed(() => { const resource = documentResource.value; return resource ? instancesForStory(resource.story)[0]?.id ?? "" : ""; });
-const documentMarkdownSessionId = computed(() => { const resource = documentResource.value; return resource ? `${resource.story.ownerNodeId}:${resource.story.id}:${resource.document.storyPath}` : ""; });
-const documentHtmlPolicy = computed<"escape" | "safe">(() => {
-  const resource = documentResource.value;
-  return resource && /\.html?$/i.test(resource.document.storyPath) ? "safe" : "escape";
-});
+const documentPreviewKey = computed(() => { const resource = documentResource.value; return resource ? `${resource.story.ownerNodeId}:${resource.story.id}:${resource.document.storyPath}` : ""; });
+const documentPreviewKind = computed(() => storyDocumentPreviewKind(documentResource.value?.document.storyPath ?? ""));
 const markdownCodeTools = computed(() => ({ copiedLabel: t("sessions.markdown.copied"), copyLabel: t("sessions.markdown.copy"), plainTextLabel: t("sessions.markdown.plainText") }));
 function onOpenDocumentLink(href: string) {
   const resource = selectedResource.value;
@@ -1647,7 +1647,7 @@ const newSessionInstance = computed(() => storyInstances.value.find((instance) =
 const newSessionStoryContext = computed(() => {
   const resource = selectedResource.value;
   if (resource?.kind !== "new-session" || resource.story.ownerNodeId !== newSessionInstance.value?.nodeId) return;
-  if (assistantBinding.value || isManagedWorkspace(newSessionInstance.value) || newSessionInstance.value.source.type !== "local-folder") return;
+  if (assistantBinding.value || instanceCwdFolderAccess(newSessionInstance.value) === "none") return;
   const ownerNode = nodeById(resource.story.ownerNodeId);
   if (!supportsNodeStoryContextProjects(nodeAgentCapabilitiesFromPublicNode(ownerNode?.capabilities))) return;
   return resource.story;
@@ -1958,7 +1958,7 @@ async function retryStoryNodes(nodeIds: readonly string[]) {
 async function retryUnavailableStoryNodes() {
   await retryStoryNodes(storyUnavailableNodeIds.value);
 }
-watch(documentMarkdownSessionId, async (documentKey, _previousDocumentKey, onCleanup) => {
+watch(documentPreviewKey, async (documentKey, _previousDocumentKey, onCleanup) => {
   previewText.value = "";
   previewError.value = "";
   previewLoading.value = Boolean(documentKey);
@@ -2834,9 +2834,10 @@ onBeforeUnmount(() => {
 .story-content-title small { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .story-content-title .story-assistant-workspace-notice { color:var(--status-warning,var(--brand-accent)); }
 .story-content-state { display:grid; flex:1; place-items:center; color:var(--text-muted); font-size:13px; padding:24px; }
-.story-document-markdown { flex:1; min-height:0; color:var(--text); font-size:13px; line-height:1.6; }
-.story-document-markdown :deep([data-task-handoff-scroll-viewport] > div) { width:100%; min-width:0 !important; }
-.story-document-markdown-content { min-width:0; padding:16px 0 32px; }
+.story-document-preview { flex:1; min-height:0; color:var(--text); font-size:13px; line-height:1.6; }
+.story-document-preview :deep([data-task-handoff-scroll-viewport] > div) { width:100%; min-width:0 !important; }
+.story-document-preview-content { min-width:0; padding:16px 0 32px; }
+.story-document-text { margin:0; white-space:pre-wrap; overflow-wrap:anywhere; user-select:text; }
 .story-content-download { display:inline-flex; align-items:center; gap:6px; color:var(--text-muted); font-size:12px; text-decoration:none; }
 .story-content-download:hover { color:var(--text-strong); }
 .story-content-actions { display:flex; align-items:center; gap:8px; flex:0 0 auto; }

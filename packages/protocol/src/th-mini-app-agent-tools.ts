@@ -69,24 +69,6 @@ export const TH_MINI_APP_AGENT_TOOL_DESCRIPTIONS: Record<ThMiniAppAgentToolName,
   th_mini_app_debug_access: "Debug a TH App in an Electron webview via CDP. Start with appId and expectedRevision; if pending, continue with requestRef alone. Ready returns cdpWebSocketUrl, token and expiresAt for that revision. No browser tab or iframe fallback.",
 };
 
-const ThMiniAppAgentToolResolutionConsumerSchema = z.object({
-  enabledTools: z.array(z.string()).max(100),
-}).strip();
-
-export const ThMiniAppAgentToolResolutionSchema = z.object({
-  enabledTools: z.array(ThMiniAppAgentToolNameSchema).max(TH_MINI_APP_AGENT_TOOL_NAMES.length),
-});
-export type ThMiniAppAgentToolResolution = z.infer<typeof ThMiniAppAgentToolResolutionSchema>;
-
-export function sanitizeThMiniAppAgentToolResolution(input: unknown): ThMiniAppAgentToolResolution {
-  const parsed = ThMiniAppAgentToolResolutionConsumerSchema.parse(input);
-  return ThMiniAppAgentToolResolutionSchema.parse({
-    enabledTools: [...new Set(parsed.enabledTools)].filter(
-      (name): name is ThMiniAppAgentToolName => ThMiniAppAgentToolNameSchema.safeParse(name).success,
-    ),
-  });
-}
-
 export const ThMiniAppAgentListInputSchema = StoryAgentPageInputSchema.extend({
   retention: ThMiniAppRetentionSchema.optional(),
   source: z.enum(["local", "store"]).optional(),

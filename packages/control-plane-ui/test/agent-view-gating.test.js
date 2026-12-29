@@ -137,7 +137,7 @@ test("the agent editor reuses the instance-scoped AI session selection logic", (
 test("the agent editor selects only folders the instance can resolve, including its workspace", () => {
   assert.match(editor, /const workspaceFolderValue = "__instance_workspace__";/);
   assert.match(editor, /const chooseFolderValue = "__choose_folder__";/);
-  assert.match(editor, /const canRegisterFolder = computed\(\(\) => selectedInstance\.value\?\.source\.type === "local-folder" && !isManagedWorkspace\(selectedInstance\.value\)\)/);
+  assert.match(editor, /const canRegisterFolder = computed\(\(\) => selectedInstance\.value && instanceCwdFolderAccess\(selectedInstance\.value\) !== "none"\)/);
   assert.match(editor, /folder\.nodeId !== nodeId\.value \|\| !canRegisterFolder\.value/);
   // 「实例工作区」必须落到已登记的节点文件夹 id 上，未登记时不提供该选项。
   assert.match(editor, /return folderCandidates\.value\.find\(\(folder\) => findInstanceCwdFolderByPath\(\[folder\], sourcePath\)\);/);

@@ -1651,8 +1651,47 @@ export type ProjectSource = z.infer<typeof ProjectSourceSchema>;
 export const InstanceWorkspaceSourceSchema = z.union([ProjectSourceSchema, z.object({ type: z.literal("managed") })]);
 export type InstanceWorkspaceSource = z.infer<typeof InstanceWorkspaceSourceSchema>;
 
-export function isManagedWorkspace(instance: { workspace?: { mode?: string } }) {
-  return instance.workspace?.mode === "persistent-volume";
+type InstanceWorkspaceDescriptor = {
+  runtime?: { type?: string; kind?: string };
+  workspace?: { mode?: string; path?: string };
+};
+
+export function isManagedWorkspace(instance: InstanceWorkspaceDescriptor) {
+  return instance.workspace?.mode === "persistent-volume"
+    || (instance.workspace?.mode === undefined && (instance.runtime?.type ?? instance.runtime?.kind) === "local");
+}
+
+// Compatibility for v0.0.84: the optional volume mode disables the entire project picker on older clients.
+export function projectInstanceWorkspace<T extends InstanceWorkspaceDescriptor>(instance: T): T {
+  if (instance.runtime?.kind !== "local" || instance.workspace?.mode !== "persistent-volume") return instance;
+  const { mode: _mode, ...workspace } = instance.workspace;
+  return { ...instance, workspace };
+}
+
+export function instanceFolderAccess(instance: InstanceWorkspaceDescriptor & {
+  source?: { type: string };
+}, runtimeType = instance.runtime?.type ?? instance.runtime?.kind) {
+  if (runtimeType === "local") return "host";
+  return !isManagedWorkspace(instance) && instance.source?.type === "local-folder" ? "mapped" : "none";
+}
+
+// Compatibility for v0.0.84: an explicit persistent volume on the public projection only accepts workspace cwd.
+export function instanceCwdFolderAccess(instance: InstanceWorkspaceDescriptor & { source?: { type: string } }) {
+  return instance.workspace?.mode === "persistent-volume" ? "none" : instanceFolderAccess(instance);
+}
+
+export function instanceProjectFolderSource(instance: InstanceWorkspaceDescriptor & {
+  source?: { type: string; localFolderId?: string; path?: string };
+}) {
+  const { source, workspace } = instance;
+  const access = instanceFolderAccess(instance);
+  if (access === "none" || source?.type !== "local-folder") return undefined;
+  if (access === "host" && !source.localFolderId) {
+    // Compatibility for v0.0.84: before the first restart, only the actual bind path is a legacy project.
+    if (workspace?.mode === "local-bind") return workspace.path === source.path ? source : undefined;
+    if (isManagedWorkspace(instance) && (!workspace?.path || workspace.path === source.path)) return undefined;
+  }
+  return source;
 }
 
 /** Project auth belongs to the Repository configuration, not the instance/node wire projection. */
@@ -3043,6 +3082,16 @@ export const UpdateNodeAgentExternalListenerSchema = NodeAgentExternalListenerCo
  */
 export const NodeAgentModelRelayUnknownModelPolicySchema = z.enum(["passthrough", "reject"]);
 
+export const NodeAgentModelRelayConcurrencySchema = z.object({
+  maxConcurrentRequests: z.number().int().positive().safe(),
+  maxConcurrentRequestsPerInstance: z.number().int().positive().safe(),
+}).refine((limits) => limits.maxConcurrentRequestsPerInstance <= limits.maxConcurrentRequests, {
+  path: ["maxConcurrentRequestsPerInstance"],
+  message: "The per-instance limit cannot exceed the node limit.",
+});
+
+export type NodeAgentModelRelayConcurrency = z.infer<typeof NodeAgentModelRelayConcurrencySchema>;
+
 export const NODE_MODEL_RELAY_IMAGE_PRUNING_LIMITS = {
   maxTriggerBodyBytes: 64 * 1024 * 1024,
   maxInspectBytes: 64 * 1024 * 1024,
@@ -3086,6 +3135,7 @@ export function normalizeNodeAgentModelRelayImagePruning(input: unknown): NodeAg
 
 export const NodeAgentModelRelayConfigSchema = z.object({
   enabled: z.boolean(),
+  concurrency: NodeAgentModelRelayConcurrencySchema.optional(),
   // Additive: a request model that matches neither declared names nor request
   // mappings is forwarded verbatim when "passthrough" (the default) and fails
   // closed with MODEL_RELAY_UNKNOWN_MODEL_NAME when "reject".
@@ -3098,6 +3148,7 @@ export const NodeAgentModelRelayConfigSchema = z.object({
 /** Effective node-agent response consumed by the control panel. */
 export const NodeAgentModelRelaySchema = z.object({
   enabled: z.boolean(),
+  concurrency: NodeAgentModelRelayConcurrencySchema.optional(),
   // Optional on the wire so a node-agent that predates this setting still
   // parses; writers must gate the field on the relay capability.
   unknownModelPolicy: NodeAgentModelRelayUnknownModelPolicySchema.optional(),
@@ -3113,10 +3164,12 @@ export const UpdateNodeAgentModelRelaySchema = NodeAgentModelRelayConfigSchema;
 
 export function normalizeNodeAgentModelRelaySettings(input: unknown): z.infer<typeof NodeAgentModelRelaySchema> {
   const source = input && typeof input === "object" && !Array.isArray(input) ? input as Record<string, unknown> : {};
+  const concurrency = NodeAgentModelRelayConcurrencySchema.safeParse(source.concurrency);
   return {
     // Only an explicit persisted `false` disables the relay; an absent or
     // malformed value falls back to the product default, which is on.
     enabled: source.enabled !== false,
+    ...(concurrency.success ? { concurrency: concurrency.data } : {}),
     unknownModelPolicy: source.unknownModelPolicy === "reject" ? "reject" : "passthrough",
     imagePruning: normalizeNodeAgentModelRelayImagePruning(source.imagePruning),
     source: source.source === "persisted" ? "persisted" : "default",
@@ -3413,6 +3466,13 @@ export type InstanceFileAccessScopeMode = z.infer<typeof InstanceFileAccessScope
 export type InstanceFileAccessScope = z.infer<typeof InstanceFileAccessScopeSchema>;
 export const DEFAULT_INSTANCE_FILE_ACCESS_SCOPE = Object.freeze({ mode: "unrestricted" } as const);
 
+export const BuiltInAgentToolSettingsPatchSchema = z.object({
+  sessionTriggerToolsEnabled: z.boolean(),
+  thMiniAppToolsEnabled: z.boolean(),
+  notificationToolsEnabled: z.boolean(),
+  thctlConnectionToolsEnabled: z.boolean(),
+}).partial();
+
 export const ControlledInstanceSchema = z
   .object({
     id: IdSchema,
@@ -3453,6 +3513,10 @@ export const ControlledInstanceSchema = z
         // Compatibility for v0.0.28: absent settings preserve Codex defaults.
         codexSettings: CodexInstanceSettingsSchema.optional(),
         openCodeBriefToolUpdates: z.boolean().default(true),
+        sessionTriggerToolsEnabled: z.boolean().default(true),
+        thMiniAppToolsEnabled: z.boolean().default(true),
+        notificationToolsEnabled: z.boolean().default(true),
+        thctlConnectionToolsEnabled: z.boolean().default(true),
         aiSessionHistoryLimit: z.number().int().min(1).max(AI_SESSION_HISTORY_MAX_LIMIT).default(AI_SESSION_HISTORY_DEFAULT_LIMIT),
         aiSessionAttachmentRetentionDays: z.number().int().min(0).max(AI_SESSION_ATTACHMENT_RETENTION_MAX_DAYS).default(AI_SESSION_ATTACHMENT_RETENTION_DEFAULT_DAYS),
         aiSessionMaxFileAttachmentBytes: z.number().int().positive().max(AI_SESSION_MAX_CONFIGURABLE_FILE_ATTACHMENT_BYTES).default(AI_SESSION_DEFAULT_MAX_FILE_ATTACHMENT_BYTES),
@@ -3461,7 +3525,7 @@ export const ControlledInstanceSchema = z
         aiSessionNextInputSuggestionModelSelection: AiSessionEntityModelSelectionSchema.optional(),
         fileAccessScope: InstanceFileAccessScopeSchema.optional(),
       })
-      .default({ autoImportAgentConfigs: true, codexConfigEnabled: true, codexHomeMode: "taskhandoff", defaultCodexPermissionMode: "ask", openCodeBriefToolUpdates: true, aiSessionHistoryLimit: AI_SESSION_HISTORY_DEFAULT_LIMIT, aiSessionAttachmentRetentionDays: AI_SESSION_ATTACHMENT_RETENTION_DEFAULT_DAYS, aiSessionMaxFileAttachmentBytes: AI_SESSION_DEFAULT_MAX_FILE_ATTACHMENT_BYTES, aiSessionNextInputSuggestionEnabled: false, aiSessionNextInputSuggestionReasoningEffort: AI_SESSION_NEXT_INPUT_SUGGESTION_DEFAULT_REASONING_EFFORT }),
+      .prefault({}),
     workspace: WorkspaceStatusSchema.default({ status: "unknown" }),
     target: InstanceTargetSchema.default({ strategy: "direct-port", status: "unknown" }),
     access: InstanceAccessSchema,
@@ -3531,6 +3595,7 @@ export const InstanceConfigInputSchema = z.object({
 });
 
 const UpdateInstanceConfigInputSchema = InstanceConfigInputSchema.extend({
+  ...BuiltInAgentToolSettingsPatchSchema.shape,
   // Public update input uses null to clear the override and follow the session.
   aiSessionNextInputSuggestionModelSelection: AiSessionEntityModelSelectionSchema.nullable().optional(),
 });
@@ -3538,6 +3603,7 @@ const UpdateInstanceConfigInputSchema = InstanceConfigInputSchema.extend({
 // 公开 API：PATCH /api/controlled-instances/:id 请求体（control plane 边界）。
 export const UpdateInstanceInputSchema = z.object({
   name: ControlledInstanceSchema.shape.name.optional(),
+  primaryFolderId: IdSchema.nullable().optional(),
   config: UpdateInstanceConfigInputSchema.optional(),
   modelSelection: ControlledInstanceSchema.shape.modelSelection.unwrap().optional(),
 });

@@ -261,7 +261,7 @@ export class ControlledInstanceCreator {
       }
     }
     return {
-      ...publicInstanceWithAccess(assigned),
+      ...publicInstanceWithAccess(assigned, node),
       registrationToken: assigned.registrationToken,
       startOutcome,
     };

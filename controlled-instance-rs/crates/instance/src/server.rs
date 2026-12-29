@@ -60,8 +60,8 @@ use controlled_instance_protocol::{
     TriggerSourceV2, TriggerTarget, TriggerTemplateChange, TriggerTemplateInput, TriggerV2Index,
     TriggerWhenBusy, AI_SESSION_TERMINAL_SNAPSHOT_DEFAULT_TAIL_LINES,
     AI_SESSION_TERMINAL_SNAPSHOT_MAX_BYTES, AI_SESSION_TERMINAL_SNAPSHOT_MAX_TAIL_LINES,
-    COMPACT_EVENT_ENVELOPE_VERSION, TH_MINI_APP_MAX_PACKAGE_BYTES,
-    TH_MINI_APP_STORE_INGEST_PATH, TTY_STREAM_PROTOCOL_VERSION,
+    COMPACT_EVENT_ENVELOPE_VERSION, TH_MINI_APP_MAX_PACKAGE_BYTES, TH_MINI_APP_STORE_INGEST_PATH,
+    TTY_STREAM_PROTOCOL_VERSION,
 };
 use controlled_instance_workspace::{
     branch_mutation_result, checkout_branch, checkout_branch_for_ai_session, commit_repository,
@@ -6946,7 +6946,10 @@ async fn config_sync_folders(State(state): State<AppState>, RawQuery(raw): RawQu
         Ok(query) => query,
         Err(issues) => return fastify_zod_error(issues),
     };
-    match config_sync_service(&state).list_folders(path.as_deref(), depth) {
+    match config_sync_for_transfer(&state, None)
+        .await
+        .and_then(|service| service.list_folders(path.as_deref(), depth))
+    {
         Ok(folders) => Json(ApiEnvelope {
             data: serde_json::to_value(folders).unwrap_or(Value::Null),
         })
@@ -7080,6 +7083,7 @@ async fn config_sync_batch(
         Ok(payload) => payload,
         Err(error) => return config_sync_json_error(error),
     };
+    let expected = body.get("expectedPrimaryFolder").cloned();
     let request = match config_sync_batch_request(body) {
         Ok(request) => request,
         Err(issues) => {
@@ -7090,7 +7094,10 @@ async fn config_sync_batch(
     };
     let direction = request.direction;
     let program_ids = request.program_ids.clone();
-    match config_sync_service(&state).run_batch(request) {
+    match config_sync_for_transfer(&state, expected)
+        .await
+        .and_then(|service| service.run_batch(request))
+    {
         Ok(result) => {
             if direction == ConfigSyncDirection::Import {
                 if let Err(error) = state
@@ -7129,7 +7136,10 @@ async fn config_sync_legacy(
         Ok(payload) => payload,
         Err(error) => return config_sync_json_error(error),
     };
-    match config_sync_service(&state).run(direction, &preset, body.preset.as_ref()) {
+    match config_sync_for_transfer(&state, None)
+        .await
+        .and_then(|service| service.run(direction, &preset, body.preset.as_ref()))
+    {
         Ok(result) => {
             if direction == ConfigSyncDirection::Import
                 && matches!(preset.as_str(), "codex" | "claude")
@@ -7148,6 +7158,35 @@ async fn config_sync_legacy(
         }
         Err(error) => config_sync_error(error),
     }
+}
+
+async fn config_sync_for_transfer(
+    state: &AppState,
+    expected: Option<Value>,
+) -> Result<ConfigSyncService, ConfigSyncError> {
+    let service = config_sync_service(state);
+    if state.config.control_mode != ControlMode::Controlled
+        || state.config.runtime_kind != crate::config::RuntimeKind::Local
+    {
+        return Ok(service);
+    }
+    let root = state
+        .node_agent_client
+        .config_sync_root(expected)
+        .await
+        .map_err(|error| match error {
+            crate::node_agent_client::NodeAgentClientError::Response {
+                status,
+                code: Some(code),
+                message,
+            } => ConfigSyncError::new(code, message, status.as_u16()),
+            _ => ConfigSyncError::new(
+                "CONFIG_SYNC_PRIMARY_FOLDER_UNAVAILABLE",
+                "Node agent did not return a primary folder.",
+                502,
+            ),
+        })?;
+    service.with_primary_folder(root)
 }
 
 fn config_sync_service(state: &AppState) -> ConfigSyncService {
@@ -12858,7 +12897,7 @@ async fn process_mcp_request(
     let response_id = id.clone().unwrap_or(Value::Null);
     let result = match method {
         "initialize" => {
-            let (name, instructions) = server.info();
+            let (name, instructions) = server.info(&state.story_tools.instance_tool_policy().await);
             let requested = params
                 .and_then(Value::as_object)
                 .and_then(|params| params.get("protocolVersion"))
@@ -12866,16 +12905,19 @@ async fn process_mcp_request(
             let protocol_version = requested
                 .filter(|version| MCP_SUPPORTED_PROTOCOL_VERSIONS.contains(version))
                 .unwrap_or(MCP_LATEST_PROTOCOL_VERSION);
-            Some(json!({
+            let mut result = json!({
                 "protocolVersion": protocol_version,
                 "capabilities": {"tools": {"listChanged": true}},
-                "serverInfo": {"name": name, "version": "1.0.0"},
-                "instructions": instructions
-            }))
+                "serverInfo": {"name": name, "version": "1.0.0"}
+            });
+            if let Some(instructions) = instructions {
+                result["instructions"] = Value::String(instructions);
+            }
+            Some(result)
         }
         "ping" => Some(json!({})),
         "tools/list" => Some(json!({
-            "tools": server.tools()
+            "tools": server.tools(&state.story_tools.instance_tool_policy().await)
         })),
         "tools/call" => match call_mcp_tool(state, server, params).await {
             Ok(result) => Some(result),
@@ -18205,6 +18247,7 @@ mod tests {
     #[tokio::test]
     async fn mcp_post_matches_the_node_sse_transport_contract() {
         let (state, _root) = test_state();
+        attach_tool_catalog(&state).await;
         let app = router(state.clone());
         let response = mcp_request(
             &app,
@@ -18262,6 +18305,7 @@ mod tests {
     #[tokio::test]
     async fn mcp_servers_isolate_catalogs_and_reject_cross_server_calls_in_batches() {
         let (state, _root) = test_state();
+        attach_tool_catalog(&state).await;
         let app = router(state.clone());
         for (path, server, allowed, blocked) in [
             (
@@ -19595,6 +19639,7 @@ mod tests {
     #[tokio::test]
     async fn session_trigger_tools_use_trusted_identity_and_survive_retries_after_cleanup() {
         let (state, _root) = test_state();
+        attach_tool_catalog(&state).await;
         state
             .ai_sessions
             .save(trigger_tool_session(
@@ -19709,6 +19754,7 @@ mod tests {
     #[tokio::test]
     async fn session_trigger_tools_create_patch_template_copies_and_remove_idempotently() {
         let (state, _root) = test_state();
+        attach_tool_catalog(&state).await;
         for (id, thread) in [
             ("ses_0000000000001", "thread-a"),
             ("ses_0000000000002", "thread-b"),
@@ -19994,6 +20040,7 @@ mod tests {
 
     #[derive(Clone)]
     struct TriggerAuthorizationMockState {
+        enabled_tools: Arc<std::sync::Mutex<Vec<&'static str>>>,
         requests: std::sync::Arc<std::sync::Mutex<Vec<Value>>>,
         authorization: std::sync::Arc<std::sync::Mutex<Vec<Option<String>>>>,
         pause_next: Arc<std::sync::atomic::AtomicBool>,
@@ -20040,6 +20087,96 @@ mod tests {
         Json(json!({ "data": { "authorized": true } })).into_response()
     }
 
+    async fn attach_tool_catalog(state: &AppState) -> TriggerAuthorizationMockState {
+        let (address, mock, _server) = start_trigger_authorization_mock(false).await;
+        state
+            .node_agent_client
+            .update_node_agent_url(&format!("http://{address}"))
+            .unwrap();
+        mock
+    }
+
+    #[tokio::test]
+    async fn instance_tool_switches_revoke_stale_calls_and_restore_discovery() {
+        use controlled_instance_protocol::AiSessionAgentToolName::{
+            ListSessionTriggers, SendNotification, ThctlInstanceConnection,
+        };
+        let (state, _root) = test_state();
+        let mock = attach_tool_catalog(&state).await;
+        state
+            .ai_sessions
+            .save(trigger_tool_session("ses_0000000000001", "thread-a", None))
+            .unwrap();
+        let main = AgentMcpServer::TaskHandoff;
+        let mini = AgentMcpServer::MiniApp {
+            debug_enabled: true,
+        };
+        mock.enabled_tools.lock().unwrap().clear();
+        let policy = state.story_tools.instance_tool_policy().await;
+        assert!(mini.tools(&policy).is_empty());
+        assert!(mini.info(&policy).1.is_none());
+        assert!(!main
+            .info(&policy)
+            .1
+            .unwrap()
+            .contains("set_session_trigger"));
+        assert!(main
+            .tools(&policy)
+            .iter()
+            .any(|tool| tool["name"] == "browser_cdp_access"));
+        assert!(!main
+            .info(&policy)
+            .1
+            .unwrap()
+            .contains("thctl_instance_connection"));
+        for tool in [
+            ListSessionTriggers,
+            SendNotification,
+            ThctlInstanceConnection,
+        ] {
+            assert!(!main
+                .tools(&policy)
+                .iter()
+                .any(|entry| entry["name"] == tool.as_str()));
+            let error = invoke_session_trigger_tool(&state, "thread-a", tool, json!({}), None)
+                .await
+                .unwrap_err();
+            assert_eq!(
+                (error.status_code, error.code.as_str()),
+                (403, "AGENT_TOOL_DISABLED")
+            );
+        }
+        mock.enabled_tools
+            .lock()
+            .unwrap()
+            .extend_from_slice(controlled_instance_protocol::SESSION_TRIGGER_AGENT_TOOL_NAMES);
+        for agent in ["codex", "opencode", "claude"] {
+            let tools = state.story_tools.resolve_agent_tools(agent, None).await;
+            assert!(tools.iter().any(|name| name == "list_session_triggers"));
+            assert!(!tools.iter().any(|name| name == "th_mini_app_list"));
+            assert!(!tools
+                .iter()
+                .any(|name| name == "send_notification" || name == "thctl_instance_connection"));
+        }
+        for tool in [SendNotification, ThctlInstanceConnection] {
+            mock.enabled_tools.lock().unwrap().push(tool.as_str());
+            let policy = state.story_tools.instance_tool_policy().await;
+            assert!(main
+                .tools(&policy)
+                .iter()
+                .any(|entry| entry["name"] == tool.as_str()));
+            assert!(state
+                .story_tools
+                .resolve_agent_tools("codex", None)
+                .await
+                .iter()
+                .any(|name| name == tool.as_str()));
+        }
+        invoke_session_trigger_tool(&state, "thread-a", ListSessionTriggers, json!({}), None)
+            .await
+            .unwrap();
+    }
+
     async fn start_trigger_authorization_mock(
         deny: bool,
     ) -> (
@@ -20048,6 +20185,9 @@ mod tests {
         tokio::task::JoinHandle<()>,
     ) {
         let mock = TriggerAuthorizationMockState {
+            enabled_tools: Arc::new(std::sync::Mutex::new(
+                controlled_instance_protocol::AI_SESSION_AGENT_TOOL_NAMES.to_vec(),
+            )),
             requests: std::sync::Arc::new(std::sync::Mutex::new(Vec::new())),
             authorization: std::sync::Arc::new(std::sync::Mutex::new(Vec::new())),
             pause_next: Arc::default(),
@@ -20056,6 +20196,9 @@ mod tests {
             deny,
         };
         let app = Router::new()
+            .route("/api/node-agent/instances/{id}/instance-agent-tools", get(|State(mock): State<TriggerAuthorizationMockState>| async move {
+                Json(json!({"data": {"enabledTools": mock.enabled_tools.lock().unwrap().clone()}}))
+            }))
             .route(
                 "/api/node-agent/instances/{id}/session-trigger-agent-tools/authorize",
                 post(trigger_authorization_mock),
@@ -20214,9 +20357,9 @@ mod tests {
             mock.resume.notify_one();
         };
         let (result, ()) = tokio::join!(rename, rebind);
-        server.abort();
         let renamed = result.expect("rename trigger");
         let trigger = &listed_after_trigger_write(&state, &renamed).await["triggers"][0];
+        server.abort();
         assert_eq!(trigger["sourceRef"], new_ref);
         assert_eq!(trigger["name"], "Renamed");
         let requests = mock.requests.lock().expect("requests");
@@ -20942,16 +21085,13 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn th_mini_app_store_ingest_route_enforces_headers_and_stores_content_addressed_artifacts() {
+    async fn th_mini_app_store_ingest_route_enforces_headers_and_stores_content_addressed_artifacts(
+    ) {
         use sha2::{Digest, Sha256};
 
         let (mut state, _root) = test_state();
         enable_th_mini_apps(&mut state);
-        let storage_root = state
-            .config
-            .storage_paths
-            .data_dir
-            .join("th-mini-apps");
+        let storage_root = state.config.storage_paths.data_dir.join("th-mini-apps");
         let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../../test/fixtures/th-mini-app-store/valid-package.tar.gz");
         let bytes = std::fs::read(&fixture).expect("store fixture bytes");
@@ -20960,7 +21100,10 @@ mod tests {
         let th_mini_apps = state.th_mini_apps.clone();
         let app = router(state);
 
-        let build_request = |authorization: Option<&str>, digest: Option<&str>, size: Option<&str>, body: Vec<u8>| {
+        let build_request = |authorization: Option<&str>,
+                             digest: Option<&str>,
+                             size: Option<&str>,
+                             body: Vec<u8>| {
             let mut builder = Request::builder()
                 .method(Method::POST)
                 .uri(TH_MINI_APP_STORE_INGEST_PATH)
@@ -20974,12 +21117,19 @@ mod tests {
             if let Some(size) = size {
                 builder = builder.header("x-th-mini-app-package-size", size);
             }
-            builder.body(Body::from(body)).expect("store ingest request")
+            builder
+                .body(Body::from(body))
+                .expect("store ingest request")
         };
 
         let unauthorized = app
             .clone()
-            .oneshot(build_request(None, Some(&digest), Some(&size), bytes.clone()))
+            .oneshot(build_request(
+                None,
+                Some(&digest),
+                Some(&size),
+                bytes.clone(),
+            ))
             .await
             .expect("unauthorized response");
         assert_eq!(unauthorized.status(), StatusCode::FORBIDDEN);
@@ -20995,7 +21145,10 @@ mod tests {
             .await
             .expect("malformed digest response");
         assert_eq!(malformed_digest.status(), StatusCode::BAD_REQUEST);
-        assert_eq!(body_json(malformed_digest).await["error"]["code"], "invalid_package");
+        assert_eq!(
+            body_json(malformed_digest).await["error"]["code"],
+            "invalid_package"
+        );
 
         let too_large_declared = app
             .clone()
@@ -21008,7 +21161,10 @@ mod tests {
             .await
             .expect("too large declared size response");
         assert_eq!(too_large_declared.status(), StatusCode::BAD_REQUEST);
-        assert_eq!(body_json(too_large_declared).await["error"]["code"], "invalid_package");
+        assert_eq!(
+            body_json(too_large_declared).await["error"]["code"],
+            "invalid_package"
+        );
 
         let digest_mismatch = app
             .clone()
@@ -21021,7 +21177,10 @@ mod tests {
             .await
             .expect("digest mismatch response");
         assert_eq!(digest_mismatch.status(), StatusCode::BAD_REQUEST);
-        assert_eq!(body_json(digest_mismatch).await["error"]["code"], "invalid_package");
+        assert_eq!(
+            body_json(digest_mismatch).await["error"]["code"],
+            "invalid_package"
+        );
 
         let size_mismatch = app
             .clone()
@@ -21034,7 +21193,10 @@ mod tests {
             .await
             .expect("size mismatch response");
         assert_eq!(size_mismatch.status(), StatusCode::BAD_REQUEST);
-        assert_eq!(body_json(size_mismatch).await["error"]["code"], "invalid_package");
+        assert_eq!(
+            body_json(size_mismatch).await["error"]["code"],
+            "invalid_package"
+        );
 
         let accepted = app
             .clone()
@@ -23731,6 +23893,96 @@ mod tests {
             body_json(trailing_slash).await["error"]["code"],
             "WEB_SESSION_NOT_FOUND"
         );
+    }
+
+    #[tokio::test]
+    async fn config_sync_local_routes_use_the_current_primary_folder_only() {
+        let (mut state, root) = test_state();
+        Arc::make_mut(&mut state.config).runtime_kind = crate::config::RuntimeKind::Local;
+        let project = root.path().join("primary");
+        let workspace = root.path().join("workspace");
+        let home = root.path().join("home/.codex");
+        for directory in [&project, &workspace, &home] {
+            std::fs::create_dir_all(directory).unwrap();
+        }
+        std::fs::write(home.join("AGENTS.md"), "exported").unwrap();
+        let current = Arc::new(std::sync::Mutex::new(Some(project.clone())));
+        let selected = current.clone();
+        let mock = Router::new().route(
+            "/api/node-agent/instances/ins_0000000000000/config-sync-root",
+            post(
+                move |headers: HeaderMap, Json(body): Json<Value>| async move {
+                    assert_eq!(headers["authorization"], "Bearer test-registration-token");
+                    if body.get("expectedPrimaryFolder").is_some() {
+                        assert_eq!(
+                            body["expectedPrimaryFolder"],
+                            json!({"localFolderId":"old", "path":"/old"})
+                        );
+                        return api_error(
+                            StatusCode::CONFLICT,
+                            "CONFIG_SYNC_PRIMARY_FOLDER_CHANGED",
+                            "Changed.",
+                        );
+                    }
+                    match selected.lock().unwrap().as_ref() {
+                        Some(path) => Json(json!({"data": {"path": path}})).into_response(),
+                        None => api_error(
+                            StatusCode::CONFLICT,
+                            "CONFIG_SYNC_PRIMARY_FOLDER_REQUIRED",
+                            "Choose a primary folder.",
+                        ),
+                    }
+                },
+            ),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        state
+            .node_agent_client
+            .update_node_agent_url(&format!("http://{address}"))
+            .unwrap();
+        let server = tokio::spawn(async move { axum::serve(listener, mock).await.unwrap() });
+        let app = router(state);
+        let tree = get_json(&app, "/api/config-sync/folders").await;
+        assert_eq!(body_json(tree).await["data"][0]["name"], "primary");
+        let batch = |direction: &str| json!({"direction": direction, "programIds": ["codex"], "workspaceFolder": "backups"});
+        for direction in ["export", "import"] {
+            let mut stale = batch(direction);
+            stale["expectedPrimaryFolder"] = json!({"localFolderId":"old", "path":"/old"});
+            let response = post_json(&app, "/api/config-sync", stale).await;
+            assert_eq!(response.status(), StatusCode::CONFLICT);
+            assert_eq!(
+                body_json(response).await["error"]["code"],
+                "CONFIG_SYNC_PRIMARY_FOLDER_CHANGED"
+            );
+        }
+        assert!(!project.join("backups").exists());
+        let export = post_json(&app, "/api/config-sync", batch("export")).await;
+        assert_eq!(export.status(), StatusCode::OK);
+        let exported = project.join("backups/codex/AGENTS.md");
+        assert_eq!(std::fs::read_to_string(&exported).unwrap(), "exported");
+        std::fs::write(&exported, "imported").unwrap();
+        let import = post_json(&app, "/api/config-sync", batch("import")).await;
+        assert_eq!(import.status(), StatusCode::OK);
+        assert_eq!(
+            std::fs::read_to_string(home.join("AGENTS.md")).unwrap(),
+            "imported"
+        );
+        std::fs::rename(&project, root.path().join("moved")).unwrap();
+        let missing = post_json(&app, "/api/config-sync", batch("export")).await;
+        assert_eq!(
+            body_json(missing).await["error"]["code"],
+            "CONFIG_SYNC_PRIMARY_FOLDER_UNAVAILABLE"
+        );
+        assert!(!project.exists());
+        *current.lock().unwrap() = None;
+        let unset = post_json(&app, "/api/config-sync/import/codex", json!({})).await;
+        assert_eq!(
+            body_json(unset).await["error"]["code"],
+            "CONFIG_SYNC_PRIMARY_FOLDER_REQUIRED"
+        );
+        assert_eq!(std::fs::read_dir(workspace).unwrap().count(), 0);
+        server.abort();
     }
 
     #[tokio::test]

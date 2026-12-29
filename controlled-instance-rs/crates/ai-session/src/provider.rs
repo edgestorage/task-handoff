@@ -7008,6 +7008,87 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn queue_drain_continues_when_completion_precedes_send_ack() {
+        struct FastProvider(std::sync::Weak<AiSessionController>);
+
+        #[async_trait]
+        impl AiSessionControlProvider for FastProvider {
+            fn agent(&self) -> &str {
+                "codex"
+            }
+
+            fn capability(&self) -> AiSessionProviderCapability {
+                MaterializationProvider::default().capability()
+            }
+
+            async fn start_message(
+                &self,
+                _session: &AiSession,
+                input: ProviderMessage,
+            ) -> Result<ProviderAction, ProviderError> {
+                let turn_id = format!("turn_{}", input.message);
+                if input.message == "first" {
+                    let controller = self.0.upgrade().unwrap();
+                    for event in [
+                        ProviderEvent::TurnStarted {
+                            provider_session_id: "thread-1".into(),
+                            turn_id: turn_id.clone(),
+                            started_at: None,
+                        },
+                        ProviderEvent::TurnCompleted {
+                            provider_session_id: "thread-1".into(),
+                            turn_id: Some(turn_id.clone()),
+                            status: Some("completed".into()),
+                            error: None,
+                            completed_at: None,
+                        },
+                    ] {
+                        controller.apply_scoped_provider_event("codex", event).await;
+                    }
+                }
+                Ok(ProviderAction {
+                    provider_turn_id: Some(turn_id),
+                    ..ProviderAction::simple("send")
+                })
+            }
+        }
+
+        let (runtime, controller, _directory) = test_controller();
+        controller.register_provider(Arc::new(FastProvider(Arc::downgrade(&controller))));
+        let session_id = test_session().id;
+        for message in ["first", "second", "third"] {
+            controller
+                .send_message(
+                    &session_id,
+                    ProviderMessageInput::from_wire(&AiSessionMessageInput {
+                        message: message.into(),
+                        ..Default::default()
+                    }),
+                )
+                .await
+                .expect("queue while running");
+        }
+        controller
+            .apply_scoped_provider_event(
+                "codex",
+                ProviderEvent::TurnCompleted {
+                    provider_session_id: "thread-1".into(),
+                    turn_id: Some("turn-1".into()),
+                    status: Some("completed".into()),
+                    error: None,
+                    completed_at: None,
+                },
+            )
+            .await;
+        controller.drain_queue(&session_id).await;
+        let session = runtime.get(&session_id).unwrap();
+        assert_eq!(session.status, "running");
+        assert_eq!(session.active_turn_id.as_deref(), Some("turn_second"));
+        assert_eq!(session.queue.items.len(), 1);
+        assert_eq!(session.queue.items[0]["message"], "third");
+    }
+
+    #[tokio::test]
     async fn queued_mentions_keep_the_accepted_message_id_across_restart() {
         let directory = tempfile::tempdir().expect("temporary directory");
         let sessions_dir = directory.path().join("sessions");

@@ -69,7 +69,8 @@ export const NodeAgentManagedModelCapabilitiesSchema = z.object({
     // prunes historical images from eligible relay requests. Absence means the
     // node's strict settings schema predates the field.
     imagePruning: z.boolean().default(false),
-  }).strip().default(() => ({ protocols: [], streaming: false, unknownModelPolicy: false, imagePruning: false })),
+    concurrency: z.boolean().default(false),
+  }).strip().default(() => ({ protocols: [], streaming: false, unknownModelPolicy: false, imagePruning: false, concurrency: false })),
 }).strip();
 
 export const NodeAgentStoryAgentToolCapabilitiesSchema = z.object({
@@ -180,6 +181,7 @@ export const NodeAgentCapabilitiesSchema = z.object({
   folderPlaces: z.boolean().optional(),
   folderPages: z.boolean().optional(),
   localFolderNameUpdate: z.boolean().optional(),
+  localInstancePrimaryFolder: z.boolean().optional(),
   updateObservation: z.boolean().optional(),
   // Additive capability: absent on v0.0.21 node-agents.
   managedGitCredentials: NodeAgentManagedGitCapabilitiesSchema.optional(),
@@ -189,6 +191,7 @@ export const NodeAgentCapabilitiesSchema = z.object({
   // Compatibility for v0.0.28: absent node-agents reject codexSettings in instance patches.
   codexManagedSettings: z.boolean().optional(),
   openCodeBriefToolUpdates: z.boolean().optional(),
+  builtInAgentToolSettings: z.boolean().optional(),
   // Additive capability: older Node Agents expose neither the trust snapshot
   // nor its decision routes, so readers close this feature domain instead of
   // polling an endpoint that returns 404.
@@ -232,6 +235,7 @@ export function normalizeNodeAgentCapabilities(capabilities: unknown): NodeAgent
     : NodeAgentStoryAssistantCapabilitiesSchema.parse({});
   const parsed = NodeAgentCapabilitiesSchema.safeParse({
     ...source,
+    builtInAgentToolSettings: source.builtInAgentToolSettings === true,
     retainedStorage: source.retainedStorage === true,
     notifications: source.notifications === true,
     sessionCompletionNotifications: source.notifications === true && source.sessionCompletionNotifications === true,
@@ -352,8 +356,16 @@ export function supportsNodeModelRelayImagePruning(capabilities: unknown) {
   return nodeAgentModelRelayCapabilities(capabilities).imagePruning;
 }
 
+export function supportsNodeModelRelayConcurrency(capabilities: unknown) {
+  return nodeAgentModelRelayCapabilities(capabilities).concurrency;
+}
+
 export function supportsNodeCodexManagedSettings(capabilities: unknown) {
   return normalizeNodeAgentCapabilities(capabilities).codexManagedSettings === true;
+}
+
+export function supportsNodeBuiltInAgentToolSettings(capabilities: unknown) {
+  return normalizeNodeAgentCapabilities(capabilities).builtInAgentToolSettings === true;
 }
 
 export function supportsNodeOpenCodeBriefToolUpdates(capabilities: unknown) {
@@ -481,6 +493,10 @@ export function supportsNodeUpdateObservation(capabilities: unknown) {
 
 export function supportsNodeLocalFolderNameUpdate(capabilities: unknown) {
   return NodeAgentCapabilitiesSchema.safeParse(capabilities).data?.localFolderNameUpdate === true;
+}
+
+export function supportsNodeLocalInstancePrimaryFolder(capabilities: unknown) {
+  return NodeAgentCapabilitiesSchema.safeParse(capabilities).data?.localInstancePrimaryFolder === true;
 }
 
 export function supportsNodeAiSessionFileAttachmentLimit(capabilities: unknown) {

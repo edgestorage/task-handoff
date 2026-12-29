@@ -21,7 +21,10 @@ test("new instances omit automatic agent config import controls and always disab
   assert.doesNotMatch(runtimeStep, /autoImportAgentConfigs|autoImportConfigs/);
 });
 
-test("new instance source names the local folder field as a project folder with a workspace hint", () => {
+test("local creation preserves the v0.0.84 source picker until the node supports primary folders", () => {
+  assert.match(newInstanceModal, /<SourceStep\s+v-if="!managedLocalOnly"/);
+  assert.match(newInstanceModal, /selectedRuntime\.value\?\.type === "local"\s+&& supportsNodeLocalInstancePrimaryFolder\(selectedNodeAgentCapabilities\.value\)/);
+  assert.match(newInstanceModal, /managedLocalOnly\.value \? \{ managed: options\.managed, localFolder: false, git: false \}/);
   assert.match(sourceStep, /t\("instances\.create\.projectFolder"\)/);
   assert.match(sourceStep, /:aria-label="t\('instances\.create\.projectFolder'\)"/);
   assert.match(sourceStep, /t\("instances\.create\.projectFolderHint"\)/);
@@ -29,8 +32,9 @@ test("new instance source names the local folder field as a project folder with 
 
   const zh = createControlPlaneI18nForTest("zh-CN").global;
   const en = createControlPlaneI18nForTest("en-US").global;
-  assert.equal(zh.t("instances.create.projectFolder"), "项目文件夹");
+  assert.equal(zh.t("instances.create.localFolder"), "文件映射");
+  assert.equal(zh.t("instances.create.projectFolder"), "节点文件夹");
   assert.match(zh.t("instances.create.projectFolderHint"), /工作区|容器/);
-  assert.equal(en.t("instances.create.projectFolder"), "Project folder");
+  assert.equal(en.t("instances.create.projectFolder"), "Node folder");
   assert.match(en.t("instances.create.projectFolderHint"), /workspace/);
 });

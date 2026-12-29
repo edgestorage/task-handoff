@@ -38,6 +38,52 @@ function instance(overrides: Record<string, unknown> = {}): ControlledInstance {
   });
 }
 
+test("local config sync rejects stale project selections and binds v0.0.84 requests before forwarding", async () => {
+  const project = { localFolderId: "folder_new", path: "/new" };
+  const current = instance({ runtime: { kind: "local", labels: {} }, source: { type: "local-folder", ...project }, workspace: { mode: "persistent-volume", path: "/private", status: "ready" } });
+  const forwarded: unknown[] = [];
+  const service = Object.assign(Object.create(ControlPlaneService.prototype), {
+    requireControlledInstance: async () => current,
+    instanceRequest: async (_instance: unknown, _route: string, init: { body: string }) => {
+      forwarded.push(JSON.parse(init.body));
+      throw new Error("forwarded");
+    },
+  });
+  const request = { direction: "export", workspaceFolder: ".", programIds: ["codex"] };
+  await assert.rejects(service.syncInstanceConfigs(current.id, { ...request, expectedPrimaryFolder: { localFolderId: "folder_old", path: "/old" } }),
+    { statusCode: 409, code: "CONFIG_SYNC_PRIMARY_FOLDER_CHANGED" });
+  assert.deepEqual(forwarded, []);
+  await assert.rejects(service.syncInstanceConfigs(current.id, request), /forwarded/);
+  assert.deepEqual(forwarded, [{ ...request, expectedPrimaryFolder: project }]);
+});
+
+test("local primary folder changes require a capable node and never change Docker mappings", async () => {
+  const current = instance({ runtime: { kind: "local", labels: {} }, workspace: { mode: "persistent-volume", path: "/private", status: "ready" } });
+  const capabilities: { localInstancePrimaryFolder?: boolean } = {};
+  const patches: unknown[] = [];
+  const service = Object.assign(Object.create(ControlPlaneService.prototype), {
+    requireNodeInstance: async () => current,
+    requireNode: () => ({ capabilities: { agent: { capabilities } } }),
+    nodeAgentGateway: {
+      updateInstance: async (_node: Node, id: string, input: unknown) => {
+        assert.equal(id, current.id);
+        patches.push(input);
+        return current;
+      },
+    },
+  });
+  assert.equal((await service.requireControlledInstance(current.id)).workspace.mode, "persistent-volume");
+  await assert.rejects(service.updateControlledInstance(current.id, { primaryFolderId: "folder_1" }), { code: "INSTANCE_PRIMARY_FOLDER_UNSUPPORTED" });
+  capabilities.localInstancePrimaryFolder = true;
+  assert.equal((await service.requireControlledInstance(current.id)).workspace.mode, undefined);
+  await service.updateControlledInstance(current.id, { primaryFolderId: "folder_1", path: "/untrusted" });
+  await service.updateControlledInstance(current.id, { primaryFolderId: null });
+  await service.updateControlledInstance(current.id, { name: "renamed" });
+  current.runtime.kind = "docker";
+  await assert.rejects(service.updateControlledInstance(current.id, { primaryFolderId: null }), { code: "INSTANCE_PRIMARY_FOLDER_UNSUPPORTED" });
+  assert.deepEqual(patches, [{ primaryFolderId: "folder_1" }, { primaryFolderId: null }, { name: "renamed" }]);
+});
+
 test("node instance fleet responses expose a heartbeat-insensitive ETag without hiding Session changes", async (t) => {
   const app = Fastify();
   t.after(() => app.close());

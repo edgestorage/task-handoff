@@ -147,15 +147,16 @@
       <div v-else class="node-management-grid">
         <TooltipProvider :delay-duration="120">
           <section class="modal-section settings-panel-surface node-list-panel">
-            <div class="section-head">
-              <span>{{ t("settings.nodeRegistry.count", { count: nodes.data.value?.length || 0 }) }}</span>
-              <div class="section-head-actions">
+            <div class="node-directory-toolbar">
+              <div class="node-directory-search">
+                <Search :size="14" aria-hidden="true" />
+                <ControlPlaneInput v-model="nodeSearch" type="search" :aria-label="t('settings.nodeRegistry.search')"
+                  :placeholder="t('settings.nodeRegistry.searchPlaceholder', { count: orderedNodes.length })" />
+              </div>
                 <DropdownMenu>
                   <DropdownMenuTrigger as-child>
-                    <Button variant="outline" size="sm">
-                      <Plus :size="14" />
-                      <span>{{ t("settings.nodeRegistry.add") }}</span>
-                      <ChevronDown :size="13" />
+                    <Button variant="outline" size="icon-sm" :aria-label="t('settings.nodeRegistry.add')" :title="t('settings.nodeRegistry.add')">
+                      <Plus :size="16" />
                     </Button>
                   </DropdownMenuTrigger>
                   <DropdownMenuContent class="node-add-menu" align="end" :side-offset="6" :collision-padding="12">
@@ -207,12 +208,13 @@
                     </ScrollArea>
                   </DropdownMenuContent>
                 </DropdownMenu>
-                <Button variant="outline" size="sm" :disabled="nodes.isFetching.value" @click="refresh">
-                  <RefreshCw :size="14" />
-                  <span>{{ nodes.isFetching.value ? t("common.actions.refreshing") : t("common.actions.refresh") }}</span>
+                <Button variant="ghost" size="icon-sm" :disabled="nodes.isFetching.value" :aria-busy="nodes.isFetching.value"
+                  :aria-label="nodes.isFetching.value ? t('common.actions.refreshing') : t('common.actions.refresh')" :title="t('common.actions.refresh')" @click="refresh">
+                  <RefreshCw :size="15" :class="{ 'animate-spin motion-reduce:animate-none': nodes.isFetching.value }" />
                 </Button>
-              </div>
             </div>
+            <ScrollArea class="node-list" :horizontal="false">
+              <div class="settings-scroll-content">
             <div v-if="pendingProxyClaims.isLoading.value" class="pending-proxy-state" role="status">{{ t("settings.nodeDetail.loading") }}</div>
             <div v-else-if="pendingProxyClaims.error.value" class="pending-proxy-state control-plane-error" role="alert">
               <span>{{ translateApiError(pendingProxyClaims.error.value, t) }}</span>
@@ -249,8 +251,6 @@
                 </div>
               </ScrollArea>
             </div>
-            <ScrollArea class="node-list">
-              <div class="settings-scroll-content">
                 <section v-if="pendingCloudNodeEnrollments.length" class="node-list-section node-list-incomplete" :aria-label="t('settings.nodeRegistry.pendingCloudConnections')">
                   <header class="node-list-section-head">
                     <span>{{ t("settings.nodeRegistry.pendingCloudConnections") }}</span>
@@ -265,34 +265,25 @@
                   />
                 </section>
                 <div class="node-list-section node-list-registered">
-                  <button v-for="target in orderedNodes" :key="target.id" type="button" class="node-list-item" :class="{ active: !selectedPendingCloudNodeHandle && selectedNodeId === target.id }" @click="selectRegistryNode(target.id)">
-                    <ConnectionStatusIcon kind="node" :state="nodeStatusValue(target.id)" />
-                    <span>
-                      <strong>{{ target.name }}</strong>
-                      <small>{{ nodeLocationLabel(target) }} · {{ nodeEndpointDisplay(target.endpoint) || target.connectionMode }}</small>
-                    </span>
-                    <span class="node-list-meta">
-                      <Tooltip>
-                        <TooltipTrigger as-child>
-                          <span class="node-diagnostic-badge" :aria-label="nodeBuildTitle(target.id)">
-                            <Badge :variant="nodeStatusVariant(target.id)">{{ nodeStatusLabel(target.id) }}</Badge>
-                          </span>
-                        </TooltipTrigger>
-                        <TooltipContent class="node-diagnostic-tooltip" align="end" side="bottom">
-                          <div class="node-diagnostic-tooltip-grid">
-                            <span><b>{{ t("settings.nodeRegistry.protocol") }}</b><em>{{ nodeProtocolLabel(target.id) }}</em></span>
-                            <span><b>{{ t("settings.nodeRegistry.build") }}</b><em>{{ nodeBuildLabel(target.id) }}</em></span>
-                            <span><b>{{ t("settings.nodeRegistry.package") }}</b><em>{{ nodePackageLabel(target.id) }}</em></span>
-                            <span v-if="nodeBuild(target.id)?.imageRef"><b>{{ t("settings.nodeRegistry.image") }}</b><em>{{ nodeBuild(target.id)?.imageRef }}</em></span>
-                            <span v-if="nodeBuild(target.id)?.builtAt"><b>{{ t("settings.nodeRegistry.built") }}</b><em>{{ nodeBuild(target.id)?.builtAt }}</em></span>
-                          </div>
-                          <NodeConnectionDiagnostics class="node-list-connection-diagnostics" :diagnostics="target.connectionDiagnostics" :event-transport="nodeEventTransport(target.id)" />
-                        </TooltipContent>
-                      </Tooltip>
-                      <small>{{ nodeRuntimeSummary(target.id) }} · {{ nodeInstanceSummary(target.id) }}</small>
-                    </span>
-                  </button>
+                  <Tooltip v-for="target in filteredNodes" :key="target.id">
+                    <TooltipTrigger as-child>
+                      <button type="button" class="node-list-item" :aria-current="!selectedPendingCloudNodeHandle && selectedNodeId === target.id"
+                        @click="selectRegistryNode(target.id)">
+                        <ConnectionStatusIcon kind="node" :state="nodeStatusValue(target.id)" />
+                        <strong>{{ target.name }}</strong>
+                        <small aria-hidden="true">{{ nodeStatusLabel(target.id) }}</small>
+                      </button>
+                    </TooltipTrigger>
+                    <TooltipContent class="node-directory-tooltip" side="right" align="start" :collision-padding="12">
+                      <strong>{{ target.name }} · {{ nodeStatusLabel(target.id) }}</strong>
+                      <span>{{ nodeLocationLabel(target) }} · {{ nodeEndpointDisplay(target.endpoint) || target.connectionMode }}</span>
+                      <span>{{ nodeRuntimeSummary(target.id) }} · {{ nodeInstanceSummary(target.id) }}</span>
+                      <NodeConnectionDiagnostics v-if="target.connectionDiagnostics || nodeEventTransport(target.id)"
+                        class="node-directory-diagnostics" :diagnostics="target.connectionDiagnostics" :event-transport="nodeEventTransport(target.id)" />
+                    </TooltipContent>
+                  </Tooltip>
                   <p v-if="!orderedNodes.length" class="settings-empty">{{ t("settings.nodeRegistry.empty") }}</p>
+                  <p v-else-if="!filteredNodes.length" class="settings-empty" role="status">{{ t("settings.nodeRegistry.noMatches") }}</p>
                 </div>
               </div>
             </ScrollArea>
@@ -504,12 +495,13 @@ import { computed, nextTick, ref, watch } from "vue";
 import { useWindowSize } from "@vueuse/core";
 import { useI18n } from "vue-i18n";
 import { useQueryClient } from "@tanstack/vue-query";
-import { AlertTriangle, ArrowLeft, ChevronDown, Cloud, Download, Eye, EyeOff, KeyRound, LoaderCircle, Menu, MonitorCog, Network, Plus, RefreshCw, Server, ShieldAlert, Sparkles, Trash2, X } from "@lucide/vue";
+import { AlertTriangle, ArrowLeft, Cloud, Download, Eye, EyeOff, KeyRound, LoaderCircle, Menu, MonitorCog, Network, Plus, RefreshCw, Search, Server, ShieldAlert, Sparkles, Trash2, X } from "@lucide/vue";
 import { NodeIcon } from "../../../components/nodeIcon";
 import { cancelControlPlaneProxyClaim, claimControlPlaneProxyNode, controlPlaneQueryKeys, downloadControlPlaneDiagnosticLogs, getNodeExternalListener, getNodeModelRelay, resumeControlPlaneProxyClaim, updateControlPlaneSettings, updateNodeExternalListener, updateNodeModelRelay, useAuthSessionQuery, useChatBridgesQuery, useChatGatewayStatusQuery, useControlPlaneSettingsQuery, useCurrentAccessQuery, useInstanceBoardPayloadQuery, useModelsQuery, useCloudNodeRelayQuery, useNodeRuntimesPayloadQuery, useNodesQuery, usePendingControlPlaneProxyClaimsQuery, useServerUpdateCheckQuery } from "../../../api/queries";
 import { invalidateControlPlaneDomains } from "../../../api/queryInvalidation";
 import type { BuildInfo, ControlPlaneSettings, InstanceBoardItem, Node, NodeAgentEventTransportHealth, NodeAgentExternalListener, NodeAgentModelRelay, NodeAgentModelRelayImagePruning, NodeAgentModelRelayUnknownModelPolicy, UpdateChannel } from "../../../api/types";
-import { nodeSupportsModelRelay, nodeSupportsModelRelayImagePruning, nodeSupportsModelRelayUnknownModelPolicy } from "../../../api/nodeCapabilities";
+import type { NodeAgentModelRelayConcurrency, UpdateNodeAgentModelRelay } from "../../../api/types";
+import { nodeSupportsModelRelay, nodeSupportsModelRelayConcurrency, nodeSupportsModelRelayImagePruning, nodeSupportsModelRelayUnknownModelPolicy } from "../../../api/nodeCapabilities";
 import { Badge } from "../../../components/ui/badge";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "../../../components/ui/alert-dialog";
 import ConnectionStatusIcon from "../../../components/ConnectionStatusIcon.vue";
@@ -537,10 +529,10 @@ import { useNodeResourceSettings } from "./useNodeResourceSettings";
 import { useNodeSettings } from "./useNodeSettings";
 import type { useDesktopUpdates, DesktopUpdateChannel } from "./useDesktopUpdates";
 import NodeDetailPanel from "./NodeDetailPanel.vue";
+import NodeConnectionDiagnostics from "./NodeConnectionDiagnostics.vue";
 import CloudNodeTrustDetailPanel from "./CloudNodeTrustDetailPanel.vue";
 import CloudNodeTrustEntry from "./CloudNodeTrustEntry.vue";
 import { resetCloudNodeOnboarding, useCloudNodeOnboardingAttempt } from "./cloudNodeOnboardingAttempt";
-import NodeConnectionDiagnostics from "./NodeConnectionDiagnostics.vue";
 import NodeOnboardingDialog from "./NodeOnboardingDialog.vue";
 import NodeSetupContent from "./NodeSetupContent.vue";
 import CloudNodeOnboardingDialog from "./CloudNodeOnboardingDialog.vue";
@@ -558,6 +550,7 @@ import ModelSettingsSection from "./ModelSettingsSection.vue";
 import CodexSubscriptionSettings from "./CodexSubscriptionSettings.vue";
 import ProjectSettingsSection from "./ProjectSettingsSection.vue";
 import { nodeEndpointDisplay } from "./nodeEndpointDisplay";
+import { filterNodeDirectory } from "./nodeDirectory";
 import { saveColorTheme, saveThemePreference, useColorTheme, useSelectedThemePreference, type ColorTheme } from "../../../utils/theme";
 import { showControlPlaneToast } from "../useControlPlaneToasts";
 import { connectionStatusKeys, translateStatus } from "../../../i18n/status";
@@ -885,6 +878,9 @@ const {
   runtimes: nodeRuntimeItems,
   translate: t,
 });
+const nodeSearch = ref("");
+const filteredNodes = computed(() => filterNodeDirectory(orderedNodes.value, nodeSearch.value));
+watch(settingsSection, () => { nodeSearch.value = ""; });
 const externalListener = ref<NodeAgentExternalListener>();
 const externalListenerBindScope = ref<NodeAgentExternalListener["bindScope"]>("loopback");
 const externalListenerPort = ref("8091");
@@ -957,42 +953,47 @@ const modelRelayError = ref("");
 const loadingModelRelay = ref(false);
 const savingModelRelay = ref(false);
 const selectedNodeSupportsModelRelay = computed(() => nodeSupportsModelRelay(selectedNode.value));
+const selectedNodeSupportsModelRelayConcurrency = computed(() => nodeSupportsModelRelayConcurrency(selectedNode.value));
+let relayLoadVersion = 0;
 const selectedNodeSupportsModelRelayUnknownModelPolicy = computed(() => nodeSupportsModelRelayUnknownModelPolicy(selectedNode.value));
 const selectedNodeSupportsModelRelayImagePruning = computed(() => nodeSupportsModelRelayImagePruning(selectedNode.value));
 
 async function loadModelRelay() {
   const node = selectedNode.value;
-  if (!node || !isNodeConnectionEnabled(node) || !nodeSupportsModelRelay(node)) {
-    modelRelay.value = undefined;
-    imagePruningDraft.value = undefined;
-    modelRelayError.value = "";
-    return;
-  }
-  loadingModelRelay.value = true;
+  const version = ++relayLoadVersion;
+  modelRelay.value = undefined;
+  imagePruningDraft.value = undefined;
   modelRelayError.value = "";
+  loadingModelRelay.value = false;
+  savingModelRelay.value = false;
+  if (!node || !isNodeConnectionEnabled(node) || !nodeSupportsModelRelay(node)) return;
+  loadingModelRelay.value = true;
   try {
-    modelRelay.value = await getNodeModelRelay(node.id);
-    imagePruningDraft.value = modelRelay.value.imagePruning ? { ...modelRelay.value.imagePruning } : undefined;
+    const relay = await getNodeModelRelay(node.id);
+    if (version !== relayLoadVersion) return;
+    modelRelay.value = relay;
+    imagePruningDraft.value = relay.imagePruning ? { ...relay.imagePruning } : undefined;
   } catch (error) {
-    modelRelay.value = undefined;
-    imagePruningDraft.value = undefined;
-    modelRelayError.value = errorText(error);
+    if (version === relayLoadVersion) modelRelayError.value = errorText(error);
   } finally {
-    loadingModelRelay.value = false;
+    if (version === relayLoadVersion) loadingModelRelay.value = false;
   }
 }
 
-async function setModelRelayEnabled(enabled: boolean) {
+async function saveModelRelay(input: UpdateNodeAgentModelRelay, successMessage?: string) {
   const node = selectedNode.value;
-  if (!node || !nodeSupportsModelRelay(node) || savingModelRelay.value || modelRelay.value?.enabled === enabled) return;
+  if (!node || !nodeSupportsModelRelay(node) || savingModelRelay.value || !modelRelay.value) return;
+  const version = relayLoadVersion;
   savingModelRelay.value = true;
   modelRelayError.value = "";
   try {
-    // The node-agent response is authoritative; the UI never keeps a local
-    // optimistic copy of the switch.
-    modelRelay.value = await updateNodeModelRelay(node.id, { enabled });
-    showControlPlaneToast(t(enabled ? "settings.nodeDetail.modelRelayEnabledToast" : "settings.nodeDetail.modelRelayDisabledToast"), "success");
+    const updated = await updateNodeModelRelay(node.id, input);
+    if (version !== relayLoadVersion) return;
+    modelRelay.value = updated;
+    if (input.imagePruning && updated.imagePruning) imagePruningDraft.value = { ...updated.imagePruning };
+    if (successMessage) showControlPlaneToast(successMessage, "success");
   } catch (error) {
+    if (version !== relayLoadVersion) return;
     // A blocked disable carries the affected instance ids; resolve them to
     // names so the operator can act without leaving the node settings.
     const details = error && typeof error === "object" ? (error as { details?: unknown }).details : undefined;
@@ -1005,28 +1006,25 @@ async function setModelRelayEnabled(enabled: boolean) {
       : errorText(error);
     showControlPlaneToast(modelRelayError.value, "error");
   } finally {
-    savingModelRelay.value = false;
-    await loadModelRelay();
+    if (version === relayLoadVersion) savingModelRelay.value = false;
   }
+}
+
+function setModelRelayEnabled(enabled: boolean) {
+  if (modelRelay.value?.enabled === enabled) return;
+  return saveModelRelay({ enabled }, t(enabled ? "settings.nodeDetail.modelRelayEnabledToast" : "settings.nodeDetail.modelRelayDisabledToast"));
+}
+
+function saveModelRelayConcurrency(concurrency: NodeAgentModelRelayConcurrency) {
+  if (!selectedNodeSupportsModelRelayConcurrency.value || !modelRelay.value?.concurrency) return;
+  return saveModelRelay({ enabled: modelRelay.value.enabled, concurrency }, t("settings.nodeDetail.modelRelayConcurrencySaved"));
 }
 
 async function setModelRelayUnknownModelPolicy(unknownModelPolicy: NodeAgentModelRelayUnknownModelPolicy) {
   const node = selectedNode.value;
   if (!node || !nodeSupportsModelRelayUnknownModelPolicy(node) || savingModelRelay.value || !modelRelay.value) return;
   if (modelRelay.value.unknownModelPolicy === unknownModelPolicy) return;
-  savingModelRelay.value = true;
-  modelRelayError.value = "";
-  try {
-    // Only the policy changes here; the node-agent keeps the authoritative
-    // switch state and refuses to honor an unsupported field.
-    modelRelay.value = await updateNodeModelRelay(node.id, { enabled: modelRelay.value.enabled, unknownModelPolicy });
-  } catch (error) {
-    modelRelayError.value = errorText(error);
-    showControlPlaneToast(modelRelayError.value, "error");
-  } finally {
-    savingModelRelay.value = false;
-    await loadModelRelay();
-  }
+  return saveModelRelay({ enabled: modelRelay.value.enabled, unknownModelPolicy });
 }
 
 function setModelRelayImagePruningEnabled(enabled: boolean) {
@@ -1061,23 +1059,7 @@ async function saveModelRelayImagePruning() {
     showControlPlaneToast(modelRelayError.value, "error");
     return;
   }
-  savingModelRelay.value = true;
-  modelRelayError.value = "";
-  try {
-    modelRelay.value = await updateNodeModelRelay(node.id, {
-      enabled: relay.enabled,
-      ...(nodeSupportsModelRelayUnknownModelPolicy(node) && relay.unknownModelPolicy ? { unknownModelPolicy: relay.unknownModelPolicy } : {}),
-      imagePruning: draft,
-    });
-    imagePruningDraft.value = modelRelay.value.imagePruning ? { ...modelRelay.value.imagePruning } : undefined;
-    showControlPlaneToast(t("settings.nodeDetail.modelRelayImagePruningSaved"), "success");
-  } catch (error) {
-    modelRelayError.value = errorText(error);
-    showControlPlaneToast(modelRelayError.value, "error");
-  } finally {
-    savingModelRelay.value = false;
-    await loadModelRelay();
-  }
+  return saveModelRelay({ enabled: relay.enabled, imagePruning: draft }, t("settings.nodeDetail.modelRelayImagePruningSaved"));
 }
 
 watch(
@@ -1090,7 +1072,7 @@ watch(
 // 代理节点的能力文档可能在初始加载后（本地探测完成）才出现 relay 能力，
 // 开关必须跟随能力可用性重新拉取设置，否则会一直停留在禁用态。
 watch(
-  () => [selectedNode.value?.id, selectedNodeSupportsModelRelay.value] as const,
+  [() => selectedNode.value?.id, () => selectedNode.value?.connectionEnabled, selectedNodeSupportsModelRelay, selectedNodeSupportsModelRelayConcurrency],
   () => {
     void loadModelRelay();
   },
@@ -1444,6 +1426,7 @@ const nodeDetailActions = computed(() => ({
   saveExternalListener,
   setNodeConnection,
   setModelRelayEnabled,
+  saveModelRelayConcurrency,
   setModelRelayImagePruningEnabled,
   setModelRelayImagePruningOnTooLarge,
   setModelRelayUnknownModelPolicy,
@@ -1499,6 +1482,7 @@ const nodeDetailResources = computed(() => ({
   imagePruningDraft: imagePruningDraft.value,
   modelRelayError: modelRelayError.value,
   modelRelaySupported: selectedNodeSupportsModelRelay.value,
+  modelRelayConcurrencySupported: selectedNodeSupportsModelRelayConcurrency.value,
   modelRelayImagePruningSupported: selectedNodeSupportsModelRelayImagePruning.value,
   modelRelayUnknownModelPolicySupported: selectedNodeSupportsModelRelayUnknownModelPolicy.value,
   runtimes: selectedNodeRuntimes.value,
@@ -1898,11 +1882,16 @@ function errorText(error: unknown) {
   min-width: 0;
 }
 
+.settings-main:has(> .node-management-grid) {
+  container: node-management / inline-size;
+}
+
 .node-management-grid {
   display: grid;
-  grid-template-columns: minmax(280px, 0.78fr) minmax(0, 1.22fr);
+  grid-template-columns: clamp(216px, 24%, 264px) minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
   align-items: start;
-  gap: 18px;
+  gap: 16px;
   height: 100%;
   min-height: 0;
   overflow: hidden;
@@ -1931,21 +1920,47 @@ function errorText(error: unknown) {
 }
 
 .node-list-panel {
-  grid-template-rows: auto auto minmax(0, 1fr);
-  gap: 10px;
+  grid-template-rows: auto minmax(0, 1fr);
+  min-width: 0;
+  gap: 8px;
 }
 
-.node-list-panel > .section-head > span {
-  font-weight: 500;
+.node-directory-toolbar {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 4px;
+}
+
+.node-directory-search {
+  position: relative;
+  min-width: 0;
+}
+
+.node-directory-search > svg {
+  position: absolute;
+  top: 50%;
+  left: 9px;
+  transform: translateY(-50%);
+  color: var(--text-muted);
+  pointer-events: none;
+}
+
+.node-directory-search .control-plane-input {
+  min-height: 32px;
+  padding-left: 29px;
+  font-size: 12px;
 }
 
 .node-list {
   min-height: 0;
+  min-width: 0;
   overflow: hidden;
 }
 
 .settings-scroll-content {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   align-content: start;
   gap: 8px;
   min-height: 100%;
@@ -1998,16 +2013,18 @@ function errorText(error: unknown) {
 
 .node-list-item {
   display: grid;
-  grid-template-columns: 14px minmax(0, 1fr);
-  gap: 9px;
+  grid-template-columns: 14px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
   width: 100%;
   min-width: 0;
+  min-height: 40px;
   border: 0;
   border-radius: 0;
   background: transparent;
   color: inherit;
   cursor: pointer;
-  padding: 12px;
+  padding: 8px 12px 8px 10px;
   text-align: left;
 }
 
@@ -2018,18 +2035,16 @@ function errorText(error: unknown) {
 .node-list-item:hover,
 .node-list-item:focus-visible {
   background: var(--surface-hover);
-  outline: none;
 }
 
-.node-list-item.active {
+.node-list-item:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+
+.node-list-item[aria-current="true"] {
   background: var(--surface-active);
   box-shadow: inset 3px 0 0 var(--brand-accent);
-}
-
-.node-list-item > span:nth-child(2) {
-  display: grid;
-  min-width: 0;
-  gap: 3px;
 }
 
 .node-list-item strong {
@@ -2041,8 +2056,8 @@ function errorText(error: unknown) {
   white-space: nowrap;
 }
 
-.node-list-item small,
-.node-list-item code {
+.node-list-item small {
+  max-width: 8em;
   overflow: hidden;
   color: var(--text-muted);
   font-size: 12px;
@@ -2051,72 +2066,24 @@ function errorText(error: unknown) {
   white-space: nowrap;
 }
 
-.node-list-item > .connection-status-icon {
-  align-self: start;
-  margin-top: 3px;
-}
-
-.node-list-meta {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
-  grid-column: 2;
-  min-width: 0;
-}
-
-.node-diagnostic-badge {
-  display: inline-flex;
-  cursor: help;
-  outline: none;
-}
-
-:global(.node-diagnostic-tooltip) {
-  min-width: 230px;
-  max-width: min(360px, 80vw);
-  border: 1px solid var(--line-strong) !important;
-  background: var(--surface-inset) !important;
-  color: var(--text) !important;
-  box-shadow: var(--shadow-popover);
-}
-
-:global(.node-diagnostic-tooltip-grid) {
+:global(.node-directory-tooltip) {
   display: grid;
-  gap: 7px;
+  gap: 4px;
+  max-width: min(360px, var(--reka-tooltip-content-available-width));
+  overflow-wrap: anywhere;
+  white-space: normal;
+  font-size: 12px;
+  font-weight: 400;
 }
 
-:global(.node-diagnostic-tooltip-grid span) {
-  display: grid;
-  grid-template-columns: 64px minmax(0, 1fr);
-  align-items: baseline;
-  gap: 10px;
-  min-width: 0;
+:global(.node-directory-tooltip strong) {
+  font-weight: 500;
 }
 
-:global(.node-diagnostic-tooltip-grid b),
-:global(.node-diagnostic-tooltip-grid em) {
-  overflow: hidden;
-  font-size: 11px;
-  font-style: normal;
-  line-height: 1.25;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-:global(.node-diagnostic-tooltip-grid b) {
-  color: var(--text-muted) !important;
-  font-weight: 750;
-}
-
-:global(.node-diagnostic-tooltip-grid em) {
-  color: var(--text-strong) !important;
-  font-weight: 650;
-}
-
-.node-list-connection-diagnostics {
-  margin-top: 9px;
-  border-top: 1px solid var(--line-subtle);
-  padding-top: 9px;
+.node-directory-diagnostics {
+  margin-top: 4px;
+  border-top: 1px solid var(--line);
+  padding-top: 8px;
 }
 
 :global(.node-add-menu) {
@@ -2242,13 +2209,6 @@ function errorText(error: unknown) {
   justify-content: space-between;
   gap: 10px;
   min-width: 0;
-}
-
-.section-head-actions {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex: 0 0 auto;
 }
 
 .section-head > span,
@@ -2546,11 +2506,15 @@ function errorText(error: unknown) {
   margin-top: 2px;
 }
 
-@media (max-width: 780px) {
+@container node-management (max-width: 700px) {
   .node-management-grid {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: clamp(84px, 26%, 164px) minmax(0, 1fr);
+    gap: 12px;
   }
+}
 
+@media (max-width: 780px) {
   .control-settings-page {
     --settings-top-fade-height: 12px;
   }

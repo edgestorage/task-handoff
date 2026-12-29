@@ -18,6 +18,7 @@ import {
   DEFAULT_ARCHIVE_MAX_BYTES,
   createArchiveValidator as createSharedArchiveValidator,
   canonicalHttpsArtifactUrl,
+  cleanupDirectory,
   downloadVerifiedArtifact,
   extractTarGzArtifact,
   fetchHttpsArtifactResponse,
@@ -42,7 +43,6 @@ const PACKAGE_NAME = /^[a-zA-Z0-9][a-zA-Z0-9+._:@/-]{0,199}$/;
 const NODE_PACKAGE_NAME = /^(?:@[a-z0-9][a-z0-9._-]{0,99}\/)?[a-z0-9][a-z0-9._-]{0,99}$/i;
 const NODE_PACKAGE_VERSION = /^[a-zA-Z0-9][a-zA-Z0-9+._-]{0,120}$/;
 const MANAGED_NODE_PACKAGE_DIR = "node-package";
-const MANAGED_NATIVE_PACKAGE_DIR = "native";
 
 export class AppRecipeExecutionError extends Error {
   readonly code: string;
@@ -613,8 +613,35 @@ function managedNodePackageRoot(installBaseDir: string, appId: string) {
   return path.join(installBaseDir, MANAGED_NODE_PACKAGE_DIR, appId);
 }
 
-function managedNodePackageStaging(installBaseDir: string, appId: string) {
-  return path.join(installBaseDir, MANAGED_NODE_PACKAGE_DIR, ".staging", `${appId}-${crypto.randomUUID()}`);
+function directoryOptions(context: AppRecipeExecutionContext) {
+  return { log: (message: string) => context.onOutput?.("stderr", `${message}\n`) };
+}
+
+async function prepareStagingParent(target: string, context: AppRecipeExecutionContext) {
+  const parent = path.join(path.dirname(target), ".staging");
+  await fs.promises.mkdir(parent, { recursive: true, mode: 0o700 });
+  if (!(await fs.promises.lstat(parent)).isDirectory()) throw new Error(`Invalid staging directory: ${parent}`);
+  const prefix = `${context.appId}-`;
+  const cutoff = Date.now() - 24 * 60 * 60_000;
+  const options = directoryOptions(context);
+  try {
+    for (const entry of await fs.promises.readdir(parent, { withFileTypes: true })) {
+      if (!entry.isDirectory() || !entry.name.startsWith(prefix)) continue;
+      if (!/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(entry.name.slice(prefix.length))) continue;
+      const directory = path.join(parent, entry.name);
+      const stat = await fs.promises.lstat(directory);
+      if (stat.isDirectory() && stat.mtimeMs < cutoff) await cleanupDirectory(directory, options);
+    }
+  } catch (error) {
+    options.log(`[cleanup] Warning: could not inspect ${parent}: ${error}`);
+  }
+  return parent;
+}
+
+async function createStaging(parent: string, appId: string) {
+  const staging = path.join(parent, `${appId}-${crypto.randomUUID()}`);
+  await fs.promises.mkdir(staging, { mode: 0o700 });
+  return staging;
 }
 
 function verifyManagedNodePackage(staging: string, recipe: NodePackageInstallRecipe, appId: string) {
@@ -653,10 +680,6 @@ function writeManagedNodePackageManifest(staging: string, appId: string, recipe:
     source: "npm",
     installedAt: new Date().toISOString(),
   }, null, 2)}\n`, { mode: 0o600 });
-}
-
-function replaceManagedNodePackage(installBaseDir: string, appId: string, staging: string) {
-  replaceDirectoryAtomically(managedNodePackageRoot(installBaseDir, appId), staging);
 }
 
 function npmTarballUrl(registry: string | undefined, packageName: string, packageVersion: string) {
@@ -817,10 +840,6 @@ function nativePackageRoot(installBaseDir: string, appId: string) {
   return managedNativeAppRoot(installBaseDir, appId);
 }
 
-function nativePackageStaging(installBaseDir: string, appId: string) {
-  return path.join(installBaseDir, MANAGED_NATIVE_PACKAGE_DIR, ".staging", `${appId}-${crypto.randomUUID()}`);
-}
-
 function verifyNativePackage(staging: string, recipe: NativePackageInstallRecipe) {
   const candidate = path.resolve(staging, recipe.launchPath);
   let file: fs.Stats | undefined;
@@ -850,10 +869,6 @@ function writeNativePackageManifest(staging: string, installRoot: string, appId:
   fs.writeFileSync(path.join(staging, "managed-app.json"), `${JSON.stringify(manifest, null, 2)}\n`, { mode: 0o600 });
 }
 
-function replaceNativePackage(installBaseDir: string, appId: string, staging: string) {
-  replaceDirectoryAtomically(nativePackageRoot(installBaseDir, appId), staging);
-}
-
 async function executeNativePackage(
   operation: AppManagementOperation,
   recipe: NativePackageInstallRecipe,
@@ -872,9 +887,8 @@ async function executeNativePackage(
     fs.rmSync(target, { recursive: true, force: true });
     return { log: "" };
   }
-  const staging = nativePackageStaging(options.installBaseDir, context.appId);
-  fs.rmSync(staging, { recursive: true, force: true });
-  fs.mkdirSync(staging, { recursive: true, mode: 0o700 });
+  const parent = await prepareStagingParent(target, context);
+  const staging = await createStaging(parent, context.appId);
   const artifact = path.join(staging, "artifact.tgz");
   const extracted = path.join(staging, "root");
   try {
@@ -902,11 +916,10 @@ async function executeNativePackage(
     if (verify.exitCode !== 0) throw new AppRecipeExecutionError("postcondition_failed", bounded(verify.stderr) || "The native package launcher failed its version check.");
     const files = [...new Set([...walkOwnedFiles(extracted), "managed-app.json"])];
     writeNativePackageManifest(extracted, target, context.appId, recipe, files, context.pinned);
-    fs.rmSync(artifact, { force: true });
-    replaceNativePackage(options.installBaseDir, context.appId, extracted);
+    await replaceDirectoryAtomically(target, extracted, directoryOptions(context));
     return { log: bounded(verify.stdout || verify.stderr) };
   } finally {
-    fs.rmSync(staging, { recursive: true, force: true });
+    await cleanupDirectory(staging, directoryOptions(context));
   }
 }
 
@@ -969,12 +982,14 @@ export function createAppRecipeExecutor(options: AppRecipeExecutorOptions) {
           fs.rmSync(target, { recursive: true, force: true });
           return { log: "" };
         }
-        const staging = managedNodePackageStaging(resolved.installBaseDir, context.appId);
+        const parent = await prepareStagingParent(target, context);
         const attempts = nodePackageRegistryAttempts(sourcePolicy?.npmRegistry, resolved.env);
         const failures: string[] = [];
         let fallback = false;
-        try {
-          for (const [index, registry] of attempts.entries()) {
+        for (const [index, registry] of attempts.entries()) {
+          const workspace = await createStaging(parent, context.appId);
+          const staging = path.join(workspace, "root");
+          try {
             if (registry) {
               try {
                 await probeNpmPackageVersion(registry, recipe.packages, recipe.version, resolved.fetcher);
@@ -987,8 +1002,7 @@ export function createAppRecipeExecutor(options: AppRecipeExecutorOptions) {
               }
               context.onOutput?.("stdout", `${fallback ? "Using fallback npm source" : "Using npm source"} ${registry}\n`);
             }
-            fs.rmSync(staging, { recursive: true, force: true });
-            fs.mkdirSync(staging, { recursive: true, mode: 0o700 });
+            await fs.promises.mkdir(staging, { mode: 0o700 });
             const command = nodePackageCommand(recipe, operation, context.capabilities, resolved.env, staging, sourcePolicy, npmCacheDir, registry);
             const result = await runCommand(command);
             if (result.exitCode !== 0) {
@@ -1002,18 +1016,17 @@ export function createAppRecipeExecutor(options: AppRecipeExecutorOptions) {
             }
             verifyManagedNodePackage(staging, recipe, context.appId);
             writeManagedNodePackageManifest(staging, context.appId, recipe, context.pinned);
-            replaceManagedNodePackage(resolved.installBaseDir, context.appId, staging);
+            await replaceDirectoryAtomically(target, staging, directoryOptions(context));
             return { log: bounded(result.stdout || result.stderr) };
+          } finally {
+            await cleanupDirectory(workspace, directoryOptions(context));
           }
-          throw new AppRecipeExecutionError(
-            "npm_registry_unavailable",
-            `No npm source responded for ${recipe.packages.join(", ")}@${recipe.version}: ${failures.join("; ")}`,
-            true,
-          );
-        } catch (error) {
-          fs.rmSync(staging, { recursive: true, force: true });
-          throw error;
         }
+        throw new AppRecipeExecutionError(
+          "npm_registry_unavailable",
+          `No npm source responded for ${recipe.packages.join(", ")}@${recipe.version}: ${failures.join("; ")}`,
+          true,
+        );
       }
       const command = nodePackageCommand(recipe, operation, context.capabilities, resolved.env, undefined, sourcePolicy, npmCacheDir);
       let result = await runCommand(command);

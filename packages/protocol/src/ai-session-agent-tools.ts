@@ -28,6 +28,23 @@ export const AiSessionAgentToolNameSchema = z.union([
 ]);
 export type AiSessionAgentToolName = z.infer<typeof AiSessionAgentToolNameSchema>;
 
+export const ConfigurableAgentToolNameSchema = z.union([
+  SessionTriggerAgentToolNameSchema,
+  ThMiniAppAgentToolNameSchema,
+  NotificationAgentToolNameSchema,
+  ThctlInstanceAgentToolNameSchema,
+]);
+export const InstanceAgentToolResolutionSchema = z.object({
+  enabledTools: z.array(ConfigurableAgentToolNameSchema),
+});
+
+export function sanitizeInstanceAgentToolResolution(input: unknown) {
+  const { enabledTools } = z.object({ enabledTools: z.array(z.string()) }).parse(input);
+  return InstanceAgentToolResolutionSchema.parse({
+    enabledTools: [...new Set(enabledTools)].filter((name) => ConfigurableAgentToolNameSchema.safeParse(name).success),
+  });
+}
+
 export function aiSessionAgentToolNames(input: {
   enabledTools: readonly string[];
   agentInvocation?: { enabledTools?: readonly string[] };

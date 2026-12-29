@@ -5,7 +5,7 @@
             <div class="node-detail-header">
               <div class="node-detail-identity">
             <div class="node-detail-title-row">
-              <strong>{{ selectedNode.name }}</strong>
+              <strong :title="selectedNode.name">{{ selectedNode.name }}</strong>
               <Tooltip>
                 <RekaTooltipTrigger
                   as="button"
@@ -26,6 +26,7 @@
                   <NodeConnectionDiagnostics class="node-status-connection-diagnostics" :diagnostics="selectedNode.connectionDiagnostics" :event-transport="status.eventTransport(selectedNode.id)" />
                 </TooltipContent>
               </Tooltip>
+            </div>
               <Tooltip>
                 <RekaTooltipTrigger
                   as="button"
@@ -46,7 +47,6 @@
                   </div>
                 </TooltipContent>
               </Tooltip>
-            </div>
               </div>
               <div class="node-detail-header-actions">
                 <Button variant="outline" size="sm" :aria-busy="headerActionState.connection.busy" :disabled="headerActionState.connection.disabled" @click="actions.setNodeConnection(selectedNode, selectedNode.connectionEnabled === false)">
@@ -113,24 +113,12 @@
       <ScrollArea class="node-detail-content">
         <div class="node-detail-content-inner">
           <TabsContent class="node-detail-tab-content" value="overview">
-            <div class="node-metrics">
-              <div>
-                <span>{{ t("settings.nodeDetail.runtimes") }}</span>
-                <strong>{{ resources.runtimes.length }}</strong>
-              </div>
-              <div>
-                <span>{{ t("settings.nodeDetail.instances") }}</span>
-                <strong>{{ resources.instances.length }}</strong>
-              </div>
-              <div>
-                <span>{{ t("settings.nodeDetail.localFolders") }}</span>
-                <strong>{{ resources.localFolders.length }}</strong>
-              </div>
-            </div>
             <div v-if="canManageSecrets && supportsNodeNotifications(storageCapabilities)" class="node-detail-section">
               <div class="section-head"><span>{{ t('navigation.notifications.permissions') }}</span></div>
-              <NotificationPolicy :key="selectedNode.id" :node="selectedNode" :version="notificationPolicyVersion"
-                :legacy="supportsSessionCompletionNotifications(storageCapabilities)" />
+              <div class="node-notification-policy">
+                <NotificationPolicy :key="selectedNode.id" :node="selectedNode" :version="notificationPolicyVersion"
+                  :legacy="supportsSessionCompletionNotifications(storageCapabilities)" />
+              </div>
             </div>
             <div class="node-detail-section">
               <div class="section-head">
@@ -144,11 +132,11 @@
                 <span v-if="status.build(selectedNode.id)?.builtAt"><b>{{ t("settings.nodeDetail.built") }}</b><em>{{ status.build(selectedNode.id)?.builtAt }}</em></span>
               </div>
             </div>
-            <div class="node-detail-section">
+            <div v-if="resources.diagnostics.length" class="node-detail-section">
               <div class="section-head">
                 <span>{{ t("settings.nodeDetail.diagnosticLog", { count: resources.diagnostics.length }) }}</span>
               </div>
-              <div v-if="resources.diagnostics.length" class="node-diagnostic-log">
+              <div class="node-diagnostic-log">
                 <div v-for="entry in resources.diagnostics" :key="`${entry.method}-${entry.route}-${entry.code}-${entry.message}`" class="node-diagnostic-log-entry">
                   <div>
                     <Badge variant="secondary">{{ entry.code }}</Badge>
@@ -166,7 +154,6 @@
                   </ul>
                 </div>
               </div>
-              <p v-else class="settings-empty">{{ t("settings.nodeDetail.noDiagnostics") }}</p>
             </div>
             <div v-if="status.isBuiltinNode(selectedNode)" class="node-detail-section">
               <div class="section-head">
@@ -238,8 +225,39 @@
                 </label>
                 <small>{{ t("settings.nodeDetail.modelRelayUnknownModelPolicyHint") }}</small>
               </div>
-              <div v-if="resources.modelRelaySupported" class="node-relay-image-pruning">
-                <div class="node-relay-image-pruning-head">
+              <div v-if="resources.modelRelaySupported" class="node-relay-group">
+                <div class="node-relay-group-head">
+                  <strong>{{ t("settings.nodeDetail.modelRelayConcurrency") }}</strong>
+                </div>
+                <template v-if="resources.modelRelayConcurrencySupported && resources.modelRelay?.concurrency">
+                  <div class="node-relay-group-grid">
+                    <label>
+                      <span>{{ t("settings.nodeDetail.modelRelayConcurrencyPerInstance") }}</span>
+                      <ControlPlaneInput v-model="perInstanceLimit" type="number" min="1" step="1" inputmode="numeric"
+                        :disabled="busy.loadingModelRelay || busy.savingModelRelay" :aria-invalid="!concurrencyDraft" />
+                    </label>
+                    <label>
+                      <span>{{ t("settings.nodeDetail.modelRelayConcurrencyTotal") }}</span>
+                      <ControlPlaneInput v-model="nodeLimit" type="number" min="1" step="1" inputmode="numeric"
+                        :disabled="busy.loadingModelRelay || busy.savingModelRelay" :aria-invalid="!concurrencyDraft" />
+                    </label>
+                  </div>
+                  <p v-if="!concurrencyDraft" class="node-relay-group-error" role="alert">{{ t("settings.nodeDetail.modelRelayConcurrencyInvalid") }}</p>
+                  <div class="node-relay-group-actions">
+                    <Button variant="outline" size="sm"
+                      :disabled="busy.loadingModelRelay || busy.savingModelRelay || !concurrencyChanged"
+                      @click="concurrencyDraft && actions.saveModelRelayConcurrency(concurrencyDraft)">
+                      <ServerCog :size="14" />
+                      <span>{{ busy.savingModelRelay ? t("settings.nodeDetail.applying") : t("common.actions.save") }}</span>
+                    </Button>
+                  </div>
+                </template>
+                <p v-else-if="!resources.modelRelayConcurrencySupported" class="node-relay-description node-relay-upgrade">
+                  {{ t("settings.nodeDetail.modelRelayConcurrencyUnsupported") }}
+                </p>
+              </div>
+              <div v-if="resources.modelRelaySupported" class="node-relay-group">
+                <div class="node-relay-group-head">
                   <strong>{{ t("settings.nodeDetail.modelRelayImagePruning") }}</strong>
                   <Badge v-if="resources.imagePruningDraft" variant="secondary">
                     {{ resources.imagePruningDraft.enabled ? t("settings.nodeDetail.modelRelayOn") : t("settings.nodeDetail.modelRelayOff") }}
@@ -258,7 +276,7 @@
                       <small>{{ t("settings.nodeDetail.modelRelayImagePruningEnabledHint") }}</small>
                     </span>
                   </label>
-                  <div class="node-relay-image-pruning-grid">
+                  <div class="node-relay-group-grid">
                     <label>
                       <span>{{ t("settings.nodeDetail.modelRelayImagePruningTrigger") }}</span>
                       <ControlPlaneInput
@@ -302,10 +320,10 @@
                       <small>{{ t("settings.nodeDetail.modelRelayImagePruningTooLargeHint") }}</small>
                     </label>
                   </div>
-                  <p v-if="resources.imagePruningDraft.maxInspectBytes < resources.imagePruningDraft.triggerBodyBytes" class="node-relay-image-pruning-error">
+                  <p v-if="resources.imagePruningDraft.maxInspectBytes < resources.imagePruningDraft.triggerBodyBytes" class="node-relay-group-error">
                     {{ t("settings.nodeDetail.modelRelayImagePruningInvalidLimit") }}
                   </p>
-                  <div class="node-relay-image-pruning-actions">
+                  <div class="node-relay-group-actions">
                     <Button
                       variant="outline"
                       size="sm"
@@ -732,7 +750,7 @@ import { computed, ref, watch, type Component } from "vue";
 import { useI18n } from "vue-i18n";
 import { Box, Boxes, Container, Download, FolderOpen, Gauge, History, KeyRound, MapPin, Monitor, MoreHorizontal, Network, Pencil, Plug, Plus, RefreshCw, RotateCcw, ServerCog, Settings, Trash2, Unplug } from "@lucide/vue";
 import { TooltipTrigger as RekaTooltipTrigger } from "reka-ui";
-import { CLOUD_ACCOUNT_NODE_HANDLE_LABEL } from "@task-handoff/protocol/control-plane";
+import { CLOUD_ACCOUNT_NODE_HANDLE_LABEL, NodeAgentModelRelayConcurrencySchema, type NodeAgentModelRelayConcurrency } from "@task-handoff/protocol/control-plane";
 import type { BuildInfo, InstanceBoardItem, LocalDockerImage, Node, NodeAgentEventTransportHealth, NodeAgentExternalListener, NodeAgentModelRelay, NodeAgentModelRelayImagePruning, NodeAgentModelRelayUnknownModelPolicy, NodeControlPlaneConnection, NodeControlPlanePairing, NodeLocalFolder, NodeRuntime, UpdateChannel, UpdateCheckResult, UpdateJob } from "../../../api/types";
 import { nodeSupportsControlPlaneTrust, nodeSupportsLocalFolderNameUpdate } from "../../../api/nodeCapabilities";
 import { Badge } from "../../../components/ui/badge";
@@ -813,6 +831,7 @@ type NodeDetailActions = {
   saveExternalListener: () => void | Promise<void>;
   setNodeConnection: (node: Node, enabled: boolean) => void | Promise<void>;
   setModelRelayEnabled: (enabled: boolean) => void | Promise<void>;
+  saveModelRelayConcurrency: (concurrency: NodeAgentModelRelayConcurrency) => void | Promise<void>;
   setModelRelayImagePruningEnabled: (enabled: boolean) => void;
   setModelRelayImagePruningOnTooLarge: (policy: NodeAgentModelRelayImagePruning["onTooLarge"]) => void;
   setModelRelayUnknownModelPolicy: (policy: NodeAgentModelRelayUnknownModelPolicy) => void | Promise<void>;
@@ -867,6 +886,7 @@ type NodeDetailResources = {
   imagePruningDraft?: NodeAgentModelRelayImagePruning;
   modelRelay?: NodeAgentModelRelay;
   modelRelayError: string;
+  modelRelayConcurrencySupported: boolean;
   modelRelayImagePruningSupported: boolean;
   modelRelaySupported: boolean;
   modelRelayUnknownModelPolicySupported: boolean;
@@ -911,6 +931,27 @@ const emit = defineEmits<{ "open-cloud-settings": []; "open-update-center": [eve
 
 const storageAuth = useAuthSessionQuery();
 const storageAccess = useCurrentAccessQuery(computed(() => storageAuth.data.value?.authenticated === true));
+const perInstanceLimit = ref("");
+const nodeLimit = ref("");
+watch([
+  () => props.selectedNode?.id,
+  () => props.resources.modelRelay?.concurrency?.maxConcurrentRequestsPerInstance,
+  () => props.resources.modelRelay?.concurrency?.maxConcurrentRequests,
+], ([, perInstance, total]) => {
+  perInstanceLimit.value = String(perInstance ?? "");
+  nodeLimit.value = String(total ?? "");
+}, { immediate: true });
+const concurrencyDraft = computed(() => NodeAgentModelRelayConcurrencySchema.safeParse({
+  maxConcurrentRequestsPerInstance: Number(perInstanceLimit.value),
+  maxConcurrentRequests: Number(nodeLimit.value),
+}).data);
+const concurrencyChanged = computed(() => {
+  const current = props.resources.modelRelay?.concurrency;
+  const draft = concurrencyDraft.value;
+  return current && draft && (draft.maxConcurrentRequests !== current.maxConcurrentRequests
+    || draft.maxConcurrentRequestsPerInstance !== current.maxConcurrentRequestsPerInstance);
+});
+
 const storageCapabilities = computed(() => nodeAgentCapabilitiesFromPublicNode(props.selectedNode?.capabilities));
 const storageAvailable = computed(() => props.selectedNode?.connectionEnabled !== false && supportsNodeRetainedStorage(storageCapabilities.value)
   && (storageAuth.data.value?.enabled === false || storageAccess.data.value?.permissionIds.includes('nodes:manage')));
@@ -1022,7 +1063,7 @@ const headerActionState = computed(() => nodeDetailActionState({
 const tabs = computed(() => [
   { value: "overview", label: t("settings.nodeDetail.overview"), icon: Gauge },
   { value: "storage", label: `${t("settings.nodeDetail.storage")} ${props.resources.localFolders.length}`, icon: FolderOpen },
-  { value: "inventory", label: t("settings.nodeDetail.inventory"), icon: Monitor },
+  { value: "inventory", label: `${t("settings.nodeDetail.inventory")} ${props.resources.instances.length}`, icon: Monitor },
   { value: "runtimes", label: `${t("settings.nodeDetail.runtimes")} ${props.resources.runtimes.length}`, icon: Box },
   { value: "updates", label: t("settings.nodeDetail.updates"), icon: Download },
   { value: "remote", label: t("settings.nodeDetail.remote"), icon: Network },
@@ -1087,6 +1128,8 @@ watch(
 
 <style scoped>
 .node-detail-panel {
+  container: node-detail / inline-size;
+  min-width: 0;
   --node-detail-body-size: 12px;
   --node-detail-section-title-size: 13px;
   --node-detail-feature-title-size: 14px;
@@ -1137,12 +1180,6 @@ watch(
   gap: 4px;
 }
 
-.node-metrics span {
-  color: var(--text-muted);
-  font-size: var(--node-detail-body-size);
-  font-weight: 400;
-}
-
 .node-detail-title-row,
 .node-detail-header-actions {
   display: flex;
@@ -1155,15 +1192,14 @@ watch(
 }
 
 .node-detail-title-row > strong {
-  flex: 0 0 auto;
-  max-width: min(180px, 32%);
+  flex: 0 1 auto;
 }
 
 .node-detail-inline-meta {
   display: flex;
   align-items: center;
-  flex: 1 1 auto;
-  max-width: min(560px, 100%);
+  max-width: 100%;
+  justify-self: start;
   min-width: 0;
   gap: 5px;
   overflow: hidden;
@@ -1201,6 +1237,7 @@ watch(
 }
 
 .node-detail-inline-meta:focus-visible {
+  outline: 2px solid var(--ring);
   border-radius: 4px;
 }
 
@@ -1343,6 +1380,7 @@ watch(
 }
 
 .node-diagnostic-badge:focus-visible {
+  outline: 2px solid var(--ring);
   border-radius: 5px;
 }
 
@@ -1373,7 +1411,7 @@ watch(
 
 .node-listener-endpoint {
   display: block;
-  margin-top: 8px;
+  overflow-wrap: anywhere;
   color: var(--text-muted);
   font-size: var(--node-detail-body-size);
   line-height: 1.5;
@@ -1435,7 +1473,7 @@ watch(
   line-height: 1.5;
 }
 
-.node-relay-image-pruning {
+.node-relay-group {
   display: grid;
   gap: 8px;
   margin-top: 14px;
@@ -1444,52 +1482,52 @@ watch(
   padding-top: 12px;
 }
 
-.node-relay-image-pruning-head {
+.node-relay-group-head {
   display: flex;
   align-items: center;
   gap: 8px;
 }
 
-.node-relay-image-pruning-head strong {
+.node-relay-group-head strong {
   color: var(--text-strong);
   font-size: var(--node-detail-body-size);
   font-weight: 500;
 }
 
-.node-relay-image-pruning-grid {
+.node-relay-group-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 10px 12px;
 }
 
-.node-relay-image-pruning-grid label {
+.node-relay-group-grid label {
   display: grid;
   gap: 5px;
   min-width: 0;
 }
 
-.node-relay-image-pruning-grid span,
-.node-relay-image-pruning-grid small {
+.node-relay-group-grid span,
+.node-relay-group-grid small {
   color: var(--text-muted);
   font-size: var(--node-detail-body-size);
   font-weight: 400;
   line-height: 1.5;
 }
 
-.node-relay-image-pruning-error {
+.node-relay-group-error {
   margin: 0;
   color: var(--status-danger);
   font-size: var(--node-detail-body-size);
   line-height: 1.5;
 }
 
-.node-relay-image-pruning-actions {
+.node-relay-group-actions {
   display: flex;
   justify-content: flex-end;
 }
 
-@media (max-width: 640px) {
-  .node-relay-image-pruning-grid {
+@container node-detail (max-width: 480px) {
+  .node-relay-group-grid {
     grid-template-columns: minmax(0, 1fr);
   }
 }
@@ -1556,30 +1594,8 @@ watch(
   display: none;
 }
 
-.node-metrics {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 0;
-  overflow: hidden;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  background: var(--surface-raised);
-}
-
-.node-metrics > div {
-  display: grid;
-  gap: 3px;
-  min-width: 0;
-  padding: 11px 12px;
-}
-
-.node-metrics > div + div {
-  border-left: 1px solid var(--line);
-}
-
-.node-metrics strong {
-  color: var(--text-strong);
-  font-size: 18px;
+.node-notification-policy {
+  padding: 0 12px;
 }
 
 .node-detail-section,
@@ -1935,7 +1951,7 @@ watch(
 :global(.node-diagnostic-tooltip-grid b),
 :global(.node-diagnostic-tooltip-grid em) {
   overflow: hidden;
-  font-size: 11px;
+  font-size: 12px;
   font-style: normal;
   line-height: 1.25;
   text-overflow: ellipsis;
@@ -1976,10 +1992,29 @@ watch(
   padding-top: 9px;
 }
 
-@media (max-width: 780px) {
-  .node-detail-header,
-  .node-metrics {
-    grid-template-columns: 1fr;
+@container node-detail (max-width: 640px) {
+  .node-detail-tab-list {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .node-detail-tab-trigger {
+    padding-inline: 4px;
+  }
+}
+
+@container node-detail (max-width: 500px) {
+  .node-detail-header {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
+  }
+
+  .node-listener-form {
+    grid-template-columns: minmax(0, 1fr) minmax(84px, 0.65fr);
+  }
+
+  .node-listener-form > button {
+    grid-column: 1 / -1;
+    justify-self: end;
   }
 
   .node-diagnostic-grid {
@@ -1991,12 +2026,25 @@ watch(
     border-left: 0;
   }
 
-  .node-detail-tab-list {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
   .node-detail-header-actions {
     justify-content: flex-start;
+    flex-wrap: wrap;
+  }
+
+  .node-resource-row {
+    grid-template-columns: minmax(0, 1fr);
+    row-gap: 8px;
+  }
+
+  .node-resource-row-actions {
+    flex-wrap: wrap;
+    justify-content: flex-start;
+  }
+}
+
+@container node-detail (max-width: 380px) {
+  .node-detail-tab-trigger :deep(svg) {
+    display: none;
   }
 }
 </style>

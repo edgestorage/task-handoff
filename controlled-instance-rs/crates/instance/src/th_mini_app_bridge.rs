@@ -277,7 +277,9 @@ impl ThMiniAppBridgeController {
                 tools
                     .into_iter()
                     .filter_map(|tool| match tool {
-                        crate::th_mini_apps::ThMiniAppAgentTool::Frontend { name, .. } => Some(name),
+                        crate::th_mini_apps::ThMiniAppAgentTool::Frontend { name, .. } => {
+                            Some(name)
+                        }
                         _ => None,
                     })
                     .collect()

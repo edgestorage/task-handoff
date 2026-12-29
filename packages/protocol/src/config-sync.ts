@@ -8,7 +8,14 @@ export const ConfigSyncProgramSchema = z.object({
   directoryName: z.string().trim().min(1).max(120),
 });
 
+export const ConfigSyncPrimaryFolderSchema = z.object({
+  localFolderId: z.string().trim().min(1).max(120).optional(),
+  path: z.string().min(1).max(4096),
+});
+
 export const ConfigSyncRequestSchema = z.object({
+  // Compatibility for v0.0.84: older panels only send the relative workspace folder.
+  expectedPrimaryFolder: ConfigSyncPrimaryFolderSchema.optional(),
   direction: ConfigSyncDirectionSchema,
   programIds: z.array(z.string().trim().min(1).max(120)).min(1).max(20)
     .refine((ids) => new Set(ids).size === ids.length, "Config sync program ids must be unique."),

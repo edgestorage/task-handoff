@@ -61,7 +61,7 @@ function sourceRoutes(relativePath) {
 test("private th-mini-app route surfaces match the backend-only Bridge contract", () => {
   const nodeAgentPrivateRoutes = [
     ...sourceRoutes("packages/node-agent/src/th-mini-apps/routes.ts"),
-    ...sourceRoutes("packages/node-agent/src/stories/routes.ts").filter((route) => route.includes("th-mini-app")),
+    ...sourceRoutes("packages/node-agent/src/stories/routes.ts").filter((route) => route.includes("th-mini-app") || route.endsWith("/instance-agent-tools")),
   ].sort();
   assert.deepEqual(
     nodeAgentPrivateRoutes,

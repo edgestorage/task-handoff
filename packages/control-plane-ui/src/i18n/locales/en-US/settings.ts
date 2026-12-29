@@ -669,6 +669,9 @@ export const settings = {
     creating: "Creating", create: "Create repository", created: "{name} created.", deleted: "{name} deleted.", deleteTitle: "Delete project “{name}”?", deleteDescription: "The project entry will be removed. Existing instances and workspaces are not deleted.", discardTitle: "Discard unsaved changes?", discardDescription: "The repository information you entered will not be kept.", continueEditing: "Continue editing", discard: "Discard changes", localFolder: "Local folder",
   },
   nodeRegistry: {
+    search: "Search nodes by name, address or ID",
+    searchPlaceholder: "Search nodes · {count}",
+    noMatches: "No matching nodes",
     count: "Execution nodes · {count}", add: "Add node", addingLocal: "Adding local node", addLocal: "Add local node",
     localDescription: "Use this control plane as a node", addRemote: "Add remote node", remoteDescription: "Connect an existing node by endpoint",
     generatingToken: "Generating join token", generateToken: "Generate join token", tokenDescription: "Allow a node to connect securely",
@@ -720,6 +723,12 @@ export const settings = {
     retryable: "Retryable", notRetryable: "Not retryable", noStructuredError: "No structured proxy error is currently reported", state: { ready: "Ready", reachable: "Reachable", unreachable: "Unreachable", active: "Active", revoked: "Revoked", ok: "Healthy", failed: "Failed", degraded: "Degraded", unknown: "Unknown", online: "Online", offline: "Offline" },
   },
   nodeDetail: {
+    modelRelayConcurrency: "Concurrent request limits",
+    modelRelayConcurrencyPerInstance: "Per instance",
+    modelRelayConcurrencyTotal: "Node total",
+    modelRelayConcurrencyInvalid: "Enter positive integers. The per-instance limit cannot exceed the node total.",
+    modelRelayConcurrencyUnsupported: "Update Node Agent to configure concurrency limits.",
+    modelRelayConcurrencySaved: "Model relay concurrency limits are now in effect.",
     protocol: "Protocol", build: "Build", package: "Package", image: "Image", built: "Built",
     renameDescription: "Change this node's display name", pairingDescription: "Authorize another control plane to access this node", removeDescription: "Remove this node from the control plane",
     sections: "Node detail sections", overview: "Overview", runtimes: "Runtimes", updates: "Updates", storage: "Projects", inventory: "Instances", remote: "Connections",

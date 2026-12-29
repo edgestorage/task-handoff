@@ -964,6 +964,36 @@ test("shared AI Session client inspects either a node folder or the instance run
   assert.deepEqual(JSON.parse(requests[2].init.body), { cwdFolderId: "folder/1", branch: "feature/direct" });
 });
 
+test("v0.0.84 managed local nodes keep the workspace-only selection", async () => {
+  const api = createControlPlaneClient({
+    async request(_path, schema) {
+      return schema.parse({ data: {
+        runtime: { kind: "local" },
+        source: { type: "local-folder", path: "/private/workspaces/instance" },
+        workspace: { mode: "persistent-volume" },
+      } });
+    },
+  });
+  assert.deepEqual(await api.resources.instanceWorkspaceSource("local"), { type: "managed" });
+});
+
+test("current managed local nodes allow projects without defaulting to private storage", async () => {
+  const api = createControlPlaneClient({
+    request: async () => ({ data: { runtime: { kind: "local" }, workspace: { path: "/private" }, source: { type: "local-folder", path: "/private" } } }),
+  });
+  assert.deepEqual(await api.resources.instanceWorkspaceSource("local"), { type: "local-folder" });
+});
+
+test("local primary project survives private storage and v0.0.84 projections", async () => {
+  const source = { type: "local-folder", localFolderId: "folder_1", path: "/projects/demo" };
+  for (const mode of [undefined, "local-bind"]) {
+    const api = createControlPlaneClient({
+      request: async () => ({ data: { source, runtime: { kind: "local" }, workspace: { mode, path: "/private" } } }),
+    });
+    assert.deepEqual(await api.resources.instanceWorkspaceSource("local"), source);
+  }
+});
+
 test("managed workspace mode takes precedence over the local-folder snapshot source", async () => {
   const api = createControlPlaneClient({
     async request(_path, schema) {

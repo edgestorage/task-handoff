@@ -32,25 +32,7 @@
           </div>
           <TooltipProvider :delay-duration="120">
             <div class="detail-meta">
-              <ContextMenu v-if="canOpenInstanceSourceFolder">
-                <ContextMenuTrigger as-child>
-                  <button type="button" class="detail-meta-folder" @click="openInstanceSourceFolder">
-                    <Tooltip>
-                      <TooltipTrigger as-child>
-                        <span class="detail-meta-item"><Folder :size="14" aria-hidden="true" /><span>{{ instanceSourceLabel(instance, t) }}</span></span>
-                      </TooltipTrigger>
-                      <TooltipContent class="instance-detail-meta-tooltip" side="top" :side-offset="8">{{ instanceSourceLocation(instance, t) }}</TooltipContent>
-                    </Tooltip>
-                  </button>
-                </ContextMenuTrigger>
-                <ContextMenuContent class="ai-session-context-menu">
-                  <ContextMenuItem class="ai-session-path-group-menu-item" @select="openInstanceSourceFolder">
-                    <FolderOpen :size="14" />
-                    <span>{{ t("sessions.panel.openInFileManager") }}</span>
-                  </ContextMenuItem>
-                </ContextMenuContent>
-              </ContextMenu>
-              <Tooltip v-else>
+              <Tooltip v-if="instanceFolderAccess(instance) !== 'host'">
                 <TooltipTrigger as-child>
                   <span class="detail-meta-item"><Folder :size="14" aria-hidden="true" /><span>{{ instanceSourceLabel(instance, t) }}</span></span>
                 </TooltipTrigger>
@@ -58,7 +40,7 @@
               </Tooltip>
 
               <template v-if="instanceImageLabel(instance)">
-                <span class="detail-meta-separator" aria-hidden="true">·</span>
+                <span v-if="instanceFolderAccess(instance) !== 'host'" class="detail-meta-separator" aria-hidden="true">·</span>
                 <Tooltip>
                   <TooltipTrigger as-child>
                     <span class="detail-meta-item"><Package :size="14" aria-hidden="true" /><span>{{ instanceImageLabel(instance) }}</span></span>
@@ -67,7 +49,7 @@
                 </Tooltip>
               </template>
 
-              <span class="detail-meta-separator" aria-hidden="true">·</span>
+              <span v-if="instanceFolderAccess(instance) !== 'host' || instanceImageLabel(instance)" class="detail-meta-separator" aria-hidden="true">·</span>
               <Tooltip>
                 <TooltipTrigger as-child>
                   <span class="detail-meta-item"><NodeIcon :size="14" aria-hidden="true" /><span>{{ instanceNodeLabel(instance) }}</span></span>
@@ -293,9 +275,9 @@
 </template>
 
 <script setup lang="ts">
-import { isManagedWorkspace } from "@task-handoff/protocol/control-plane";
+import { instanceFolderAccess } from "@task-handoff/protocol/control-plane";
 import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
-import { Box, ExternalLink, Folder, FolderOpen, Package, Play, Plus, RotateCw, Settings, Square, Trash2 } from "@lucide/vue";
+import { Box, ExternalLink, Folder, Package, Play, Plus, RotateCw, Settings, Square, Trash2 } from "@lucide/vue";
 import { NodeIcon } from "../../../components/nodeIcon";
 import { useI18n } from "vue-i18n";
 import type { AiSessionSummary, InstanceBoardItem, InstanceResourceMetrics, InstanceWithAiSessions, NodeLocalFolder } from "../../../api/types";
@@ -303,7 +285,6 @@ import type { ConfigSyncDirection } from "@task-handoff/protocol/config-sync";
 import type { ThMiniAppRecord } from "@task-handoff/protocol/th-mini-apps";
 import { Badge } from "../../../components/ui/badge";
 import { Button } from "../../../components/ui/button";
-import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger } from "../../../components/ui/context-menu";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "../../../components/ui/tooltip";
 import SessionPreview from "./SessionPreview.vue";
 import type { InstanceAction } from "../useInstanceActions";
@@ -314,8 +295,6 @@ import { showControlPlaneToast } from "../useControlPlaneToasts";
 import { connectionStatusKeys, translateStatus } from "../../../i18n/status";
 import { translateApiError } from "../../../i18n/apiError";
 import type { NativeNodeFolderPicker } from "../nodePath";
-import { desktopRuntimePathAccess } from "../../../components/ai-session/useAiSessionMentions";
-import { canOpenDesktopLocalPath, openDesktopLocalPath } from "../../../lib/desktopBridge";
 import type { InstanceContextMenuCommandEvent } from "../shared/instanceContextMenu";
 import { runtimeDisplayName } from "../shared/runtimeDisplay";
 
@@ -580,21 +559,6 @@ function buildLabel(instance: InstanceBoardItem) {
 
 function packageLabel(instance: InstanceBoardItem) {
   return instance.build?.packageVersion || instance.instanceVersion || t("common.status.unknown");
-}
-
-const canOpenInstanceSourceFolder = computed(() => Boolean(
-  props.instance?.source.type === "local-folder"
-  && !isManagedWorkspace(props.instance)
-  && instanceSourceLocation(props.instance, t)
-  && desktopRuntimePathAccess(props.instance) === "desktop-local"
-  && canOpenDesktopLocalPath()
-));
-
-async function openInstanceSourceFolder() {
-  const instance = props.instance;
-  if (!instance || !canOpenInstanceSourceFolder.value) return;
-  const result = await openDesktopLocalPath(instanceSourceLocation(instance, t));
-  if (!result.ok) showControlPlaneToast(t("sessions.panel.openInFileManagerFailed"), "error");
 }
 
 function instanceImageLabel(instance: InstanceBoardItem) {

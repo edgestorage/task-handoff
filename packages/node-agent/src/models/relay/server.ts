@@ -6,6 +6,7 @@ import {
   defaultNodeAgentModelRelayImagePruning,
   type ControlledInstance,
   type ModelProtocol,
+  type NodeAgentModelRelayConcurrency,
   type NodeAgentModelRelayImagePruningConfig,
 } from "@task-handoff/protocol/control-plane";
 import {
@@ -273,6 +274,7 @@ export type ModelRelayServiceOptions = {
   resolver: NodeModelRelayResolver;
   adapters?: ModelRelayAdapter[];
   imagePruning?: () => NodeAgentModelRelayImagePruningConfig;
+  concurrency?: () => NodeAgentModelRelayConcurrency;
   limits?: Partial<ModelRelayLimits>;
   fetchImpl?: typeof fetch;
   log?: RelayLog;
@@ -289,6 +291,7 @@ export class ModelRelayService {
   private readonly limits: ModelRelayLimits;
   private readonly fetchImpl: ModelRelayFetch;
   private readonly imagePruning: () => NodeAgentModelRelayImagePruningConfig;
+  private readonly concurrency: () => NodeAgentModelRelayConcurrency;
   private readonly imagePruningGate: ImagePruningGate;
   private readonly log?: RelayLog;
   private closing = false;
@@ -302,6 +305,7 @@ export class ModelRelayService {
     this.limits = { ...resolveModelRelayLimits(), ...options.limits };
     this.fetchImpl = (options.fetchImpl || fetch) as ModelRelayFetch;
     this.imagePruning = options.imagePruning || defaultNodeAgentModelRelayImagePruning;
+    this.concurrency = options.concurrency ?? (() => this.limits);
     this.imagePruningGate = new ImagePruningGate(this.limits.maxConcurrentImagePruning);
     this.log = options.log;
   }
@@ -354,8 +358,9 @@ export class ModelRelayService {
     if (this.closing) {
       throw modelRelayError(503, MODEL_RELAY_ERROR_CODES.shuttingDown, "The node model relay is shutting down.");
     }
-    if (this.activeTotal >= this.limits.maxConcurrentRequests) return false;
-    if ((this.activeByInstance.get(instanceId) || 0) >= this.limits.maxConcurrentRequestsPerInstance) return false;
+    const limits = this.concurrency();
+    if (this.activeTotal >= limits.maxConcurrentRequests) return false;
+    if ((this.activeByInstance.get(instanceId) || 0) >= limits.maxConcurrentRequestsPerInstance) return false;
     this.activeTotal += 1;
     this.activeByInstance.set(instanceId, (this.activeByInstance.get(instanceId) || 0) + 1);
     return true;

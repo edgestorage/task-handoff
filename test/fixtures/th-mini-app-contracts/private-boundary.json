@@ -56,7 +56,7 @@
   },
   "routes": {
     "nodeAgentPrivate": [
-      "GET /api/node-agent/instances/:id/th-mini-app-agent-tools",
+      "GET /api/node-agent/instances/:id/instance-agent-tools",
       "GET /api/node-agent/instances/:id/th-mini-apps",
       "GET /api/node-agent/instances/:id/th-mini-apps/events",
       "GET /api/node-agent/instances/:id/th-mini-apps/settings",

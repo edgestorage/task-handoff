@@ -28,12 +28,14 @@ async function setup(context: import("node:test").TestContext) {
   const store = new NodeNotificationStore(fixture.database);
   const sessions = [{ id: session.sessionId, startedAt }];
   const events: unknown[] = [];
+  const config = { notificationToolsEnabled: true };
   const notifications = createNodeNotifications({
     store, sessions: () => sessions,
     authenticate(id, headers) {
       if (id !== session.instanceId || headers.authorization !== "Bearer valid") {
         throw Object.assign(new Error("unauthorized"), { statusCode: 403 });
       }
+      return { config };
     },
     publish: (...event) => events.push(event),
   });
@@ -43,8 +45,20 @@ async function setup(context: import("node:test").TestContext) {
   const patch = (expectedRevision: number, enabled: boolean, scope?: typeof session) => app.inject({
     method: "PATCH", url: settings, payload: { enabled, expectedRevision, session: scope },
   });
-  return { send, patch, sessions, store, app, events, database: fixture.database, service: notifications.service };
+  return { send, patch, sessions, store, app, events, config, database: fixture.database, service: notifications.service };
 }
+
+test("instance notification switch rejects authenticated sends until re-enabled", async (context) => {
+  const { send, config, events } = await setup(context);
+  config.notificationToolsEnabled = false;
+  const denied = await send();
+  assert.equal(denied.statusCode, 403);
+  assert.equal(denied.json().code, "AGENT_TOOL_DISABLED");
+  assert.deepEqual(events, []);
+  config.notificationToolsEnabled = true;
+  assert.equal((await send()).statusCode, 200);
+  assert.equal(events.length, 1);
+});
 
 test("untouched nodes accept authenticated notifications by default and reject scoped writes", async (context) => {
   const { send, patch, app, events } = await setup(context);
@@ -103,7 +117,8 @@ test("0037 restricted grants never migrate to node-wide consent or lose history"
 });
 
 test("authoritative live completion writes one notification per root turn, independent of agent permissions", async (context) => {
-  const { app, events, service, store, patch, send } = await setup(context);
+  const { app, events, service, store, patch, send, config } = await setup(context);
+  config.notificationToolsEnabled = false;
   const input = Object.assign(new EventEmitter(), { readyState: WebSocket.OPEN, send() {}, close() {} });
   const instance = { id: "inst", registrationToken: "token", target: { api: "http://127.0.0.1:43123" } };
   const forwarder = new NodeAgentInstanceEventForwarder({ listInstances: () => [instance] } as never, undefined, {
@@ -172,6 +187,7 @@ test("authoritative live completion writes one notification per root turn, indep
   publish(20, "running", "seventh");
   publish(21, "idle", "seventh");
   assert.equal(store.page(session).revision, 4);
+  config.notificationToolsEnabled = true;
   assert.equal((await send()).statusCode, 200);
   assert.equal(store.page(session).revision, 5);
 });

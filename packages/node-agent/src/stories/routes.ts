@@ -70,9 +70,12 @@ import {
   ThMiniAppAgentListResultSchema,
   ThMiniAppAgentResultSchema,
   ThMiniAppAgentToolNameSchema,
-  ThMiniAppAgentToolResolutionSchema,
   ThMiniAppAgentUpdateInputSchema,
 } from "@task-handoff/protocol/th-mini-app-agent-tools";
+import { InstanceAgentToolResolutionSchema } from "@task-handoff/protocol/ai-session-agent-tools";
+import { SESSION_TRIGGER_AGENT_TOOL_NAMES } from "@task-handoff/protocol/session-trigger-agent-tools";
+import { NOTIFICATION_AGENT_TOOL_NAMES } from "@task-handoff/protocol/notification-agent-tools";
+import { THCTL_INSTANCE_AGENT_TOOL_NAMES } from "@task-handoff/protocol/thctl-instance-agent-tools";
 import {
   ThMiniAppAgentAppSummarySchema,
   ThMiniAppAgentCallInputSchema,
@@ -584,18 +587,21 @@ export function registerNodeStoryRoutes(app: FastifyInstance, state: NodeAgentSt
     return { data: StoryAgentToolResolutionSchema.parse(await options.toolPolicy.resolve(storyId)) };
   });
 
-  app.get("/api/node-agent/instances/:id/th-mini-app-agent-tools", async (request) => {
+  app.get("/api/node-agent/instances/:id/instance-agent-tools", async (request) => {
     const { id } = z.object({ id: z.string().trim().min(1).max(120) }).parse(request.params);
     const instance = state.authenticateInstance(id, bearerToken(request.headers));
-    const available = Boolean(options.thMiniApps) && supportsControlledInstanceThMiniApps(instance.capabilities);
+    const available = instance.config.thMiniAppToolsEnabled && Boolean(options.thMiniApps) && supportsControlledInstanceThMiniApps(instance.capabilities);
     const debugAvailable = available
       && Boolean(options.thMiniAppDebug)
       && supportsControlledInstanceThMiniAppDebug(instance.capabilities);
     return {
-      data: ThMiniAppAgentToolResolutionSchema.parse({
-        enabledTools: available
-          ? TH_MINI_APP_AGENT_TOOL_NAMES.filter((name) => name !== "th_mini_app_debug_access" || debugAvailable)
-          : [],
+      data: InstanceAgentToolResolutionSchema.parse({
+        enabledTools: [
+          ...(instance.config.sessionTriggerToolsEnabled ? SESSION_TRIGGER_AGENT_TOOL_NAMES : []),
+          ...(instance.config.notificationToolsEnabled ? NOTIFICATION_AGENT_TOOL_NAMES : []),
+          ...(instance.config.thctlConnectionToolsEnabled ? THCTL_INSTANCE_AGENT_TOOL_NAMES : []),
+          ...(available ? TH_MINI_APP_AGENT_TOOL_NAMES.filter((name) => name !== "th_mini_app_debug_access" || debugAvailable) : []),
+        ],
       }),
     };
   });
@@ -633,6 +639,9 @@ export function registerNodeStoryRoutes(app: FastifyInstance, state: NodeAgentSt
   app.post("/api/node-agent/instances/:id/ai-sessions/:sessionId/th-mini-app-agent-tools/:tool", async (request) => {
     const { id, sessionId, tool } = InstanceSessionThMiniAppToolParamsSchema.parse(request.params);
     const { instance } = await sessionForTool(state, id, sessionId, bearerToken(request.headers), options.aiSessionProjection);
+    if (!instance.config.thMiniAppToolsEnabled) {
+      throw Object.assign(new Error("TH Mini App tools are disabled for this instance."), { code: "AGENT_TOOL_DISABLED", statusCode: 403 });
+    }
     if (!options.thMiniApps || !supportsControlledInstanceThMiniApps(instance.capabilities)) {
       throw Object.assign(new Error("TH App Agent tools are unavailable."), { code: "TH_MINI_APP_AGENT_TOOLS_UNAVAILABLE", statusCode: 503 });
     }

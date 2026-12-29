@@ -31,6 +31,7 @@ function effectiveRelay(overrides = {}) {
     enabled: true,
     unknownModelPolicy: "passthrough",
     imagePruning: { ...DEFAULT_IMAGE_PRUNING },
+    concurrency: { maxConcurrentRequests: 256, maxConcurrentRequestsPerInstance: 48 },
     source: "default",
     ...overrides,
   };
@@ -39,6 +40,7 @@ function effectiveRelay(overrides = {}) {
 function persistedRelay(overrides = {}) {
   const relay = effectiveRelay(overrides);
   delete relay.source;
+  if (!overrides.concurrency) delete relay.concurrency;
   return relay;
 }
 
@@ -121,6 +123,7 @@ test("node relay settings default to on, persist across restart, and validate kn
   const health = await request(app, "GET", "/api/node-agent/health");
   assert.equal(health.statusCode, 200, health.body);
   assert.equal(health.json().data.capabilities.managedModels.modelRelay.imagePruning, true);
+  assert.equal(health.json().data.capabilities.managedModels.modelRelay.concurrency, true);
   assert.equal(fs.existsSync(path.join(dataDir, "runtime-settings.json")), true);
 
   for (const invalid of [{ enabled: "yes" }, { enabled: "true" }, {}]) {
@@ -415,7 +418,30 @@ test("stored runtime settings normalize an invalid relay policy to the passthrou
   assert.deepEqual(stored.modelRelay, { enabled: true, unknownModelPolicy: "reject", imagePruning: DEFAULT_IMAGE_PRUNING });
 });
 
-test("stored runtime settings drop invalid image pruning without disturbing the relay switch", async (t) => {
+test("relay concurrency survives v0.0.84 switch writes and restart, and rejects invalid limits atomically", async (t) => {
+  const options = { dataDir: tempDataDir(), logger: false, token: "agent-secret", nodeId: "node_relay_limits" };
+  let app = await createNodeAgentApp(options);
+  t.after(async () => app.close());
+  const concurrency = { maxConcurrentRequests: 512, maxConcurrentRequestsPerInstance: 96 };
+  const saved = await relaySettingsPayload(app, "PATCH", { enabled: true, concurrency: { ...concurrency, future: true } });
+  assert.equal(saved.statusCode, 200, saved.body);
+  assert.deepEqual(saved.json().data.concurrency, concurrency);
+  for (const invalid of [null, {}, { ...concurrency, maxConcurrentRequests: 0 }, { ...concurrency, maxConcurrentRequestsPerInstance: 0 },
+    { ...concurrency, maxConcurrentRequestsPerInstance: 1.5 }, { ...concurrency, maxConcurrentRequests: 95 }]) {
+    const rejected = await relaySettingsPayload(app, "PATCH", { enabled: false, concurrency: invalid });
+    assert.equal(rejected.statusCode, 400, rejected.body);
+  }
+  assert.deepEqual((await relaySettingsPayload(app, "GET")).json().data, effectiveRelay({ source: "persisted", concurrency }));
+  const legacy = await relaySettingsPayload(app, "PATCH", { enabled: false, unknownModelPolicy: "reject" });
+  assert.deepEqual(legacy.json().data.concurrency, concurrency);
+  await app.close();
+  app = await createNodeAgentApp(options);
+  assert.deepEqual(app.nodeAgentState.modelRelaySwitch.concurrency(), concurrency);
+  assert.deepEqual((await relaySettingsPayload(app, "GET")).json().data,
+    effectiveRelay({ enabled: false, source: "persisted", unknownModelPolicy: "reject", concurrency }));
+});
+
+test("stored runtime settings drop invalid image pruning and concurrency without disturbing the relay switch", async (t) => {
   const dataDir = tempDataDir();
   fs.mkdirSync(dataDir, { recursive: true });
   fs.writeFileSync(path.join(dataDir, "runtime-settings.json"), `${JSON.stringify({
@@ -424,6 +450,7 @@ test("stored runtime settings drop invalid image pruning without disturbing the 
     modelRelay: {
       enabled: true,
       unknownModelPolicy: "reject",
+      concurrency: { maxConcurrentRequests: 0, maxConcurrentRequestsPerInstance: 1 },
       imagePruning: {
         enabled: true,
         triggerBodyBytes: 4096,
@@ -449,6 +476,7 @@ test("stored runtime settings drop invalid image pruning without disturbing the 
   }
   t.after(async () => app.close());
   assert.ok(warnings.some((warning) => warning.includes("modelRelay.imagePruning")), warnings.join("\n"));
+  assert.ok(warnings.some((warning) => warning.includes("modelRelay.concurrency")), warnings.join("\n"));
 });
 
 test("mapping edits keep entity identity, advance revision, and store the private mapping only in SQLite", async (t) => {

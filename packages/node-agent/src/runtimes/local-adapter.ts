@@ -10,7 +10,7 @@ import {
   restrictToCurrentUser,
 } from "@task-handoff/core/core/local-ipc-endpoint";
 import { commandInvocation } from "@task-handoff/core/core/command-invocation";
-import { InstanceDeleteResultSchema, type ControlledInstance, type InstanceDeleteInput, type NodeRuntime } from "@task-handoff/protocol/control-plane";
+import { InstanceDeleteResultSchema, type InstanceDeleteInput, type NodeRuntime } from "@task-handoff/protocol/control-plane";
 import type { NodeAgentStorePaths } from "../persistence/paths.ts";
 import { copyTruncateOpenLog } from "@task-handoff/core/storage/open-log-retention";
 import {
@@ -40,15 +40,6 @@ import {
   usesInstanceCodexHome,
   removeLocalCodexHome,
 } from "../instances/codex-builtin-provider.ts";
-
-function localWorkspacePath(instance: ControlledInstance) {
-  if (instance.source.type !== "local-folder") {
-    const error = new Error("Localhost runtime currently supports local folder sources only.");
-    Object.assign(error, { statusCode: 400, code: "LOCAL_RUNTIME_REQUIRES_LOCAL_FOLDER" });
-    throw error;
-  }
-  return path.resolve(instance.source.path);
-}
 
 export function configuredLocalControlledCommand() {
   const value = process.env.TASK_HANDOFF_LOCAL_CONTROLLED_COMMAND_ARGV?.trim();
@@ -140,12 +131,9 @@ export class LocalhostRuntimeAdapter implements RuntimeAdapter {
     // previously owned process before launching the controlled-instance
     // bundled with the current node-agent.
     await this.processSupervisor.stop(context.instance);
-    const managed = workspacePlan(context.project).initialization === "empty";
-    const workspacePath = managed ? managedLocalWorkspacePath(this.paths, context.instance.id) : localWorkspacePath(context.instance);
-    if (managed) {
-      fs.mkdirSync(workspacePath, { recursive: true, mode: 0o700 });
-      if (!fs.lstatSync(workspacePath).isDirectory()) throw new Error("Invalid managed workspace directory.");
-    }
+    const workspacePath = managedLocalWorkspacePath(this.paths, context.instance.id);
+    fs.mkdirSync(workspacePath, { recursive: true, mode: 0o700 });
+    if (!fs.lstatSync(workspacePath).isDirectory()) throw new Error("Invalid managed workspace directory.");
     const configuredPort = context.instance.runtime.port;
     const configuredPortAvailable = configuredPort ? await canListenOnLocalPort(configuredPort) : false;
     const allocateOnConflict = process.env.TASK_HANDOFF_LOCAL_INSTANCE_PORT_CONFLICT === "allocate";
@@ -215,7 +203,7 @@ export class LocalhostRuntimeAdapter implements RuntimeAdapter {
         TASK_HANDOFF_RUNTIME_ID: context.runtime.id,
         TASK_HANDOFF_LOCAL_PROCESS_NONCE: processNonce,
         TASK_HANDOFF_WORKSPACE: workspacePath,
-        TASK_HANDOFF_WORKSPACE_MODE: context.project.workspacePolicy.mode,
+        TASK_HANDOFF_WORKSPACE_MODE: "persistent-volume",
         TASK_HANDOFF_DATA_DIR: dataDir,
         TASK_HANDOFF_INSTANCE_PRIVATE_CONFIG_PATH: context.privateConfigPath || "",
         TASK_HANDOFF_PRIVATE_FILE_ACCESS_SCOPE_JSON: JSON.stringify(context.instance.config?.fileAccessScope ?? { mode: "unrestricted" }),
@@ -313,8 +301,9 @@ export class LocalhostRuntimeAdapter implements RuntimeAdapter {
         api: `${web}/api`,
       },
       workspace: {
-        mode: context.project.workspacePolicy.mode,
-        status: "pending",
+        mode: "persistent-volume",
+        status: "ready",
+        error: undefined,
         path: workspacePath,
       },
       runtime: {

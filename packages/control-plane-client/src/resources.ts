@@ -13,6 +13,8 @@ import {
   InstanceDeleteInputSchema,
   InstanceDeleteResultSchema,
   UpdateInstanceInputSchema,
+  instanceCwdFolderAccess,
+  instanceProjectFolderSource,
   isManagedWorkspace,
   type InstanceCreateInput,
   type UpdateInstanceInput,
@@ -29,7 +31,8 @@ const InstancePermissionConfigSchema = z.object({
   config: z.object({ defaultCodexPermissionMode: AiSessionPermissionModeSchema }).passthrough(),
 }).passthrough();
 const InstanceWorkspaceSourceSchema = z.object({
-  workspace: z.object({ mode: z.string().optional() }).optional(),
+  runtime: z.object({ type: z.string().optional(), kind: z.string().optional() }).optional(),
+  workspace: z.object({ mode: z.string().optional(), path: z.string().optional() }).optional(),
   source: z.object({
     type: z.string().trim().min(1).max(80),
     localFolderId: z.string().trim().min(1).max(120).optional(),
@@ -139,6 +142,9 @@ export function createControlPlaneResourcesApi(transport: ControlPlaneClientTran
         InstanceWorkspaceSourceSchema,
         signal,
       );
+      if (instanceCwdFolderAccess(instance) === "host") {
+        return instanceProjectFolderSource(instance) ?? { type: "local-folder" };
+      }
       return isManagedWorkspace(instance) ? { type: "managed" } : instance.source;
     },
     async updateInstanceName(instanceId: string, name: string) {

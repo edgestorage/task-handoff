@@ -47,6 +47,7 @@ const { EventConnectionRetryTimer, eventConnectionRetryDelay, eventConnectionSaf
 const { JsonCollection, JsonFile } = require("../packages/runtime-shared/src/persistence/store.ts");
 const { controlPlaneStorePaths } = require("../packages/control-plane/src/control-plane/persistence/paths.ts");
 const { nodeAgentStorePaths } = require("../packages/node-agent/src/persistence/paths.ts");
+const { managedLocalWorkspacePath } = require("../packages/node-agent/src/runtimes/managed-local-workspace.ts");
 const { openNodeAgentDatabaseSync } = require("../packages/node-agent/src/persistence/database.ts");
 const { createNodeAgentRepository } = require("../packages/node-agent/src/persistence/repository.ts");
 const { createControlPlaneDatabase } = require("../packages/control-plane/src/control-plane/persistence/database/index.ts");
@@ -8385,8 +8386,9 @@ test("node agent persists and live-syncs managed Codex settings", async (t) => {
 });
 
 test("node agent provisions one built-in local runtime and creates local instances without images", async (t) => {
+  const dataDir = tempDataDir("node-agent-localhost-runtime");
   const app = await createNodeAgentApp({
-    dataDir: tempDataDir("node-agent-localhost-runtime"),
+    dataDir,
     logger: false,
     token: "agent-secret",
     platform: "linux",
@@ -8459,7 +8461,10 @@ test("node agent provisions one built-in local runtime and creates local instanc
   assert.equal(createdInstance.json().data.status, "created");
   assert.equal(createdInstance.json().data.connectionStatus, "unknown");
   assert.equal(createdInstance.json().data.workspace.status, "unknown");
-  assert.equal(createdInstance.json().data.workspace.path, "/tmp/task-handoff-localhost-workspace");
+  assert.equal(createdInstance.json().data.source.path, "/tmp/task-handoff-localhost-workspace");
+  assert.equal(createdInstance.json().data.workspace.mode, "persistent-volume");
+  assert.equal(createdInstance.json().data.workspace.path, managedLocalWorkspacePath(nodeAgentStorePaths(dataDir), "inst_local"));
+  assert.equal(createdInstance.json().data.runtime.workspacePath, createdInstance.json().data.workspace.path);
   assert.equal(createdInstance.json().data.runtime.kind, "local");
   assert.equal(createdInstance.json().data.config.defaultCodexPermissionMode, "ask");
   assert.equal(createdInstance.json().data.config.aiSessionHistoryLimit, 50);
@@ -8477,6 +8482,10 @@ test("node agent provisions one built-in local runtime and creates local instanc
     codexHomeMode: "taskhandoff",
     defaultCodexPermissionMode: "auto-review",
     openCodeBriefToolUpdates: true,
+    sessionTriggerToolsEnabled: true,
+    thMiniAppToolsEnabled: true,
+    notificationToolsEnabled: true,
+    thctlConnectionToolsEnabled: true,
     aiSessionHistoryLimit: 50,
     aiSessionAttachmentRetentionDays: 30,
     aiSessionMaxFileAttachmentBytes: 500 * 1024,
@@ -8498,6 +8507,10 @@ test("node agent provisions one built-in local runtime and creates local instanc
     codexHomeMode: "taskhandoff",
     defaultCodexPermissionMode: "auto-review",
     openCodeBriefToolUpdates: true,
+    sessionTriggerToolsEnabled: true,
+    thMiniAppToolsEnabled: true,
+    notificationToolsEnabled: true,
+    thctlConnectionToolsEnabled: true,
     aiSessionHistoryLimit: 50,
     aiSessionAttachmentRetentionDays: 30,
     aiSessionMaxFileAttachmentBytes: 500 * 1024,
@@ -8506,6 +8519,13 @@ test("node agent provisions one built-in local runtime and creates local instanc
     fileAccessScope: { mode: "unrestricted" },
   });
 
+  const updatedTools = await app.inject({
+    method: "PATCH",
+    url: "/api/node-agent/instances/inst_local",
+    headers: { authorization: "Bearer agent-secret" },
+    payload: { config: { sessionTriggerToolsEnabled: false, thMiniAppToolsEnabled: false, notificationToolsEnabled: false, thctlConnectionToolsEnabled: false } },
+  });
+  assert.equal(updatedTools.statusCode, 200, updatedTools.body);
   const updatedHistoryLimit = await app.inject({
     method: "PATCH",
     url: "/api/node-agent/instances/inst_local",
@@ -8514,6 +8534,10 @@ test("node agent provisions one built-in local runtime and creates local instanc
   });
   assert.equal(updatedHistoryLimit.statusCode, 200);
   assert.equal(updatedHistoryLimit.json().data.config.aiSessionHistoryLimit, 120);
+  assert.equal(updatedHistoryLimit.json().data.config.sessionTriggerToolsEnabled, false);
+  assert.equal(updatedHistoryLimit.json().data.config.thMiniAppToolsEnabled, false);
+  assert.equal(updatedHistoryLimit.json().data.config.notificationToolsEnabled, false);
+  assert.equal(updatedHistoryLimit.json().data.config.thctlConnectionToolsEnabled, false);
 
   const updatedFileAttachmentLimit = await app.inject({
     method: "PATCH",
@@ -12679,7 +12703,7 @@ test("control plane models deploy to the target node and instances store assignm
     config: { autoImportAgentConfigs: false },
   });
   assert.equal(generalUpdated.statusCode, 200);
-  assert.deepEqual(generalUpdated.body.data.config, { autoImportAgentConfigs: false, codexConfigEnabled: true, codexHomeMode: "taskhandoff", defaultCodexPermissionMode: "ask", openCodeBriefToolUpdates: true, aiSessionHistoryLimit: 50, aiSessionAttachmentRetentionDays: 30, aiSessionMaxFileAttachmentBytes: 500 * 1024, aiSessionNextInputSuggestionEnabled: false, aiSessionNextInputSuggestionReasoningEffort: "none" });
+  assert.deepEqual(generalUpdated.body.data.config, { autoImportAgentConfigs: false, codexConfigEnabled: true, codexHomeMode: "taskhandoff", defaultCodexPermissionMode: "ask", openCodeBriefToolUpdates: true, sessionTriggerToolsEnabled: true, thMiniAppToolsEnabled: true, notificationToolsEnabled: true, thctlConnectionToolsEnabled: true, aiSessionHistoryLimit: 50, aiSessionAttachmentRetentionDays: 30, aiSessionMaxFileAttachmentBytes: 500 * 1024, aiSessionNextInputSuggestionEnabled: false, aiSessionNextInputSuggestionReasoningEffort: "none" });
   const generalUpdateRequest = mock.requests.findLast((request) => request.path === `/instances/${instance.body.data.id}` && request.method === "PATCH" && request.body.config);
   assert.deepEqual(generalUpdateRequest.body.config, { autoImportAgentConfigs: false });
 
@@ -13895,6 +13919,13 @@ test("control plane edits managed Codex settings only when both runtime peers ca
   });
   assert.equal(legacyOpenCode.statusCode, 409);
   assert.equal(legacyOpenCode.body.error.code, "OPENCODE_BRIEF_TOOL_UPDATES_UNSUPPORTED");
+  for (const field of ["sessionTriggerToolsEnabled", "thMiniAppToolsEnabled", "notificationToolsEnabled", "thctlConnectionToolsEnabled"]) {
+    const legacyTools = await json(app, "PATCH", `/api/controlled-instances/${legacy.body.data.id}`, {
+      config: { [field]: false },
+    });
+    assert.equal(legacyTools.statusCode, 409);
+    assert.equal(legacyTools.body.error.code, "BUILT_IN_AGENT_TOOL_SETTINGS_UNSUPPORTED");
+  }
 
   mockOptions.instanceCapabilities = { features: { codexManagedSettings: true } };
   const current = await json(app, "POST", "/api/controlled-instances", {
@@ -13948,7 +13979,7 @@ test("control plane applies creation-time Codex settings after assigning models"
     multiAgent: { enabled: true, maxConcurrentThreads: 4 },
   };
   const mock = createMockNodeAgentFetch({
-    health: { capabilities: { codexManagedSettings: true, openCodeBriefToolUpdates: true } },
+    health: { capabilities: { codexManagedSettings: true, openCodeBriefToolUpdates: true, builtInAgentToolSettings: true } },
     instanceCapabilities: { features: { codexManagedSettings: true } },
   });
   const app = await createControlPlaneApp({
@@ -13983,6 +14014,14 @@ test("control plane applies creation-time Codex settings after assigning models"
   });
   assert.equal(updated.statusCode, 200, JSON.stringify(updated.body));
   assert.deepEqual(mock.requests.findLast((request) => request.method === "PATCH").body.config, { openCodeBriefToolUpdates: true });
+  const config = { sessionTriggerToolsEnabled: false, thMiniAppToolsEnabled: false, notificationToolsEnabled: false, thctlConnectionToolsEnabled: false };
+  const tools = await json(app, "PATCH", `/api/controlled-instances/${created.body.data.id}`, { config });
+  assert.equal(tools.statusCode, 200, JSON.stringify(tools.body));
+  assert.deepEqual(mock.requests.findLast((request) => request.method === "PATCH").body.config, config);
+  assert.equal(tools.body.data.config.sessionTriggerToolsEnabled, false);
+  assert.equal(tools.body.data.config.thMiniAppToolsEnabled, false);
+  assert.equal(tools.body.data.config.notificationToolsEnabled, false);
+  assert.equal(tools.body.data.config.thctlConnectionToolsEnabled, false);
 });
 
 test("control plane reports node-scoped image availability and preserves unknown inventory failures", async (t) => {

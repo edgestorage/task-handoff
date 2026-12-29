@@ -24,6 +24,9 @@ type ErrorDescriptor = {
 };
 
 const knownApiErrors: Record<string, ErrorDescriptor> = {
+  CONFIG_SYNC_PRIMARY_FOLDER_REQUIRED: { key: "instances.configSync.primaryRequired" },
+  CONFIG_SYNC_PRIMARY_FOLDER_CHANGED: { key: "instances.configSync.primaryChanged" },
+  CONFIG_SYNC_PRIMARY_FOLDER_UNAVAILABLE: { key: "instances.configSync.primaryUnavailable" },
   HTTP_ERROR: { key: "errors.HTTP_ERROR" },
   DOCKER_LOCAL_DAEMON_REQUIRED: { key: "errors.DOCKER_LOCAL_DAEMON_REQUIRED" },
   DOCKER_MOUNT_PROBE_UNAVAILABLE: { key: "errors.DOCKER_MOUNT_PROBE_UNAVAILABLE" },

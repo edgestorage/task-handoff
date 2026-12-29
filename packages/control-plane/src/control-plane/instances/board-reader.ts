@@ -67,7 +67,7 @@ function boardInstance(input: {
     nodeConnectionEnabled: input.node?.connectionEnabled,
     liveness: instanceLivenessAt(input.instance.lastHeartbeatAt, input.currentTime),
   });
-  const item = publicInstanceWithAccess(input.instance);
+  const item = publicInstanceWithAccess(input.instance, input.node);
   return {
     ...item,
     aiSessions: aiSessionsBoardSummary(item.aiSessions),

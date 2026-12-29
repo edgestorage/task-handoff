@@ -1,9 +1,6 @@
-/**
- * Operational limits for the relay data plane. These are node-agent runtime
- * configuration (environment), never part of the wire protocol or a model
- * entity record.
- */
-export type ModelRelayLimits = {
+import type { NodeAgentModelRelayConcurrency } from "@task-handoff/protocol/control-plane";
+
+export type ModelRelayLimits = NodeAgentModelRelayConcurrency & {
   /** Time to receive upstream response headers after the request was sent. */
   responseHeadersTimeoutMs: number;
   /** Time from response headers to the first body byte. */
@@ -16,10 +13,6 @@ export type ModelRelayLimits = {
   maxRequestHeaderBytes: number;
   /** Maximum buffered bytes for one SSE event or rewritten JSON token. */
   maxResponseEventBytes: number;
-  /** Maximum concurrent relay requests on this node. */
-  maxConcurrentRequests: number;
-  /** Maximum concurrent relay requests per instance. */
-  maxConcurrentRequestsPerInstance: number;
   /** Maximum concurrent full-body image-pruning inspections on this node. */
   maxConcurrentImagePruning: number;
   /** Maximum time a request waits for an image-pruning inspection slot. */
@@ -35,16 +28,22 @@ export const MODEL_RELAY_DEFAULT_LIMITS: ModelRelayLimits = {
   maxRequestPrologueBytes: 256 * 1024,
   maxRequestHeaderBytes: 16 * 1024,
   maxResponseEventBytes: 1024 * 1024,
-  maxConcurrentRequests: 64,
-  maxConcurrentRequestsPerInstance: 8,
+  maxConcurrentRequests: 256,
+  maxConcurrentRequestsPerInstance: 48,
   maxConcurrentImagePruning: 2,
   imagePruningQueueTimeoutMs: 5_000,
   shutdownDrainMs: 5_000,
 };
 
 function positiveInt(value: string | undefined, fallback: number) {
-  const parsed = Number(value);
-  return Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : fallback;
+  const parsed = Math.floor(Number(value));
+  return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : fallback;
+}
+
+export function resolveModelRelayConcurrency(env: NodeJS.ProcessEnv = process.env): NodeAgentModelRelayConcurrency {
+  const maxConcurrentRequests = positiveInt(env.TASK_HANDOFF_MODEL_RELAY_MAX_CONCURRENT, MODEL_RELAY_DEFAULT_LIMITS.maxConcurrentRequests);
+  const perInstance = positiveInt(env.TASK_HANDOFF_MODEL_RELAY_MAX_CONCURRENT_PER_INSTANCE, MODEL_RELAY_DEFAULT_LIMITS.maxConcurrentRequestsPerInstance);
+  return { maxConcurrentRequests, maxConcurrentRequestsPerInstance: Math.min(perInstance, maxConcurrentRequests) };
 }
 
 export function resolveModelRelayLimits(env: NodeJS.ProcessEnv = process.env): ModelRelayLimits {
@@ -55,8 +54,7 @@ export function resolveModelRelayLimits(env: NodeJS.ProcessEnv = process.env): M
     maxRequestPrologueBytes: positiveInt(env.TASK_HANDOFF_MODEL_RELAY_MAX_PROLOGUE_BYTES, MODEL_RELAY_DEFAULT_LIMITS.maxRequestPrologueBytes),
     maxRequestHeaderBytes: positiveInt(env.TASK_HANDOFF_MODEL_RELAY_MAX_HEADER_BYTES, MODEL_RELAY_DEFAULT_LIMITS.maxRequestHeaderBytes),
     maxResponseEventBytes: positiveInt(env.TASK_HANDOFF_MODEL_RELAY_MAX_EVENT_BYTES, MODEL_RELAY_DEFAULT_LIMITS.maxResponseEventBytes),
-    maxConcurrentRequests: positiveInt(env.TASK_HANDOFF_MODEL_RELAY_MAX_CONCURRENT, MODEL_RELAY_DEFAULT_LIMITS.maxConcurrentRequests),
-    maxConcurrentRequestsPerInstance: positiveInt(env.TASK_HANDOFF_MODEL_RELAY_MAX_CONCURRENT_PER_INSTANCE, MODEL_RELAY_DEFAULT_LIMITS.maxConcurrentRequestsPerInstance),
+    ...resolveModelRelayConcurrency(env),
     maxConcurrentImagePruning: positiveInt(env.TASK_HANDOFF_MODEL_RELAY_MAX_CONCURRENT_IMAGE_PRUNING, MODEL_RELAY_DEFAULT_LIMITS.maxConcurrentImagePruning),
     imagePruningQueueTimeoutMs: positiveInt(env.TASK_HANDOFF_MODEL_RELAY_IMAGE_PRUNING_QUEUE_TIMEOUT_MS, MODEL_RELAY_DEFAULT_LIMITS.imagePruningQueueTimeoutMs),
     shutdownDrainMs: positiveInt(env.TASK_HANDOFF_MODEL_RELAY_SHUTDOWN_DRAIN_MS, MODEL_RELAY_DEFAULT_LIMITS.shutdownDrainMs),

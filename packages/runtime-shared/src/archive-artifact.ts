@@ -2,6 +2,8 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { createGunzip } from "node:zlib";
+import { setTimeout as delay } from "node:timers/promises";
+import { isTransientWindowsWriteError } from "@task-handoff/core/storage/atomic-write";
 import { extract as extractTar, list as listTar, type ReadEntry } from "tar";
 
 export const DEFAULT_ARCHIVE_MAX_BYTES = 512 * 1024 * 1024;
@@ -532,17 +534,77 @@ export function listExtractedFiles(root: string, current = root): string[] {
   return values.sort();
 }
 
-export function replaceDirectoryAtomically(target: string, staging: string, options: { backupPrefix?: string } = {}) {
-  const parent = path.dirname(target);
-  fs.mkdirSync(parent, { recursive: true, mode: 0o700 });
-  const previous = `${target}.${options.backupPrefix || "previous"}-${crypto.randomUUID()}`;
-  const hadTarget = fs.existsSync(target);
-  if (hadTarget) fs.renameSync(target, previous);
+type DirectoryOptions = {
+  platform?: NodeJS.Platform;
+  wait?: (milliseconds: number) => Promise<void>;
+  log?: (message: string) => void;
+};
+
+async function directoryExists(directory: string) {
   try {
-    fs.renameSync(staging, target);
+    await fs.promises.lstat(directory);
+    return true;
   } catch (error) {
-    if (hadTarget && !fs.existsSync(target) && fs.existsSync(previous)) fs.renameSync(previous, target);
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return false;
     throw error;
   }
-  fs.rmSync(previous, { recursive: true, force: true });
+}
+
+async function renameDirectory(source: string, destination: string, phase: string, budget: number, options: DirectoryOptions) {
+  const windows = (options.platform ?? process.platform) === "win32";
+  let waited = 0;
+  let backoff = 100;
+  for (;;) {
+    if (await directoryExists(destination)) throw new Error(`[${phase}] Destination already exists: ${destination}`);
+    try {
+      await fs.promises.rename(source, destination);
+      return;
+    } catch (error) {
+      if (!windows || !isTransientWindowsWriteError(error)) throw error;
+      const code = (error as NodeJS.ErrnoException).code;
+      if (waited >= budget) {
+        throw new Error(`[${phase}] ${code} after ${waited}ms of retries. Close programs using the app and retry. ${error}`, { cause: error });
+      }
+      const milliseconds = Math.min(backoff, budget - waited);
+      options.log?.(`[${phase}] ${code}, retrying in ${milliseconds}ms (${waited}ms waited)`);
+      await (options.wait ?? delay)(milliseconds);
+      waited += milliseconds;
+      backoff = Math.min(backoff * 2, 2_000);
+    }
+  }
+}
+
+export async function cleanupDirectory(directory: string, options: DirectoryOptions = {}) {
+  try {
+    await fs.promises.rm(directory, {
+      recursive: true, force: true, maxRetries: (options.platform ?? process.platform) === "win32" ? 3 : 0, retryDelay: 100,
+    });
+  } catch (error) {
+    options.log?.(`[cleanup] Warning: could not remove ${directory}: ${error}`);
+  }
+}
+
+export async function replaceDirectoryAtomically(target: string, staging: string, options: DirectoryOptions & { backupPrefix?: string } = {}) {
+  const parent = path.dirname(target);
+  await fs.promises.mkdir(parent, { recursive: true, mode: 0o700 });
+  const previous = `${target}.${options.backupPrefix || "previous"}-${crypto.randomUUID()}`;
+  const hadTarget = await directoryExists(target);
+  let candidate = staging;
+  if (hadTarget && (options.platform ?? process.platform) === "win32") {
+    candidate = path.join(path.dirname(staging), "ready");
+    await renameDirectory(staging, candidate, "prepare", 30_000, options);
+  }
+  if (hadTarget) await renameDirectory(target, previous, "backup", 30_000, options);
+  try {
+    await renameDirectory(candidate, target, "replace", hadTarget ? 700 : 30_000, options);
+  } catch (error) {
+    if (!hadTarget) throw error;
+    try {
+      await renameDirectory(previous, target, "rollback", 30_000, options);
+    } catch (rollback) {
+      throw new AggregateError([error, rollback], `${error}; rollback failed: ${rollback}. Recovery path: ${previous}`);
+    }
+    throw new Error(`${error}; previous installation restored.`, { cause: error });
+  }
+  if (hadTarget) await cleanupDirectory(previous, options);
 }

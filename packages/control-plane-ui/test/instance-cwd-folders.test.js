@@ -19,6 +19,17 @@ test("local runtime cwd selection exposes every registered node folder once", ()
   assert.equal(result[0].name, "Duplicate");
 });
 
+test("v0.0.84 managed local nodes only allow workspace cwd; current nodes and local binds allow projects", () => {
+  const managed = { workspace: { mode: "persistent-volume" }, source: { type: "local-folder", path: "/workspace" } };
+  for (const runtime of [{ kind: "local" }, { type: "local" }]) {
+    assert.deepEqual(selectableInstanceCwdFolders({ ...managed, runtime }, folders), []);
+    for (const mode of [undefined, "local-bind"]) {
+      assert.deepEqual(selectableInstanceCwdFolders({ ...managed, runtime, workspace: { mode } }, folders).map((folder) => folder.id), ["project", "child", "other"]);
+    }
+  }
+  assert.deepEqual(selectableInstanceCwdFolders({ ...managed, runtime: { kind: "docker" } }, folders), []);
+});
+
 test("container cwd selection stays inside the mounted local-folder source", () => {
   const result = selectableInstanceCwdFolders(instance({ kind: "docker" }, { type: "local-folder", path: "/workspace/project" }), folders);
   assert.deepEqual(result.map((folder) => folder.id), ["project", "child"]);

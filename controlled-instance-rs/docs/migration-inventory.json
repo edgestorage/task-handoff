@@ -706,7 +706,7 @@
       ]
     },
     {
-      "source": "packages/protocol/src/{th-mini-app-agent-tools,th-mini-app-debug,th-mini-app-internal,th-mini-app-public,th-mini-app-widget}.ts",
+      "source": "packages/protocol/src/{th-mini-app-agent-tools,th-mini-app-catalog,th-mini-app-debug,th-mini-app-internal,th-mini-app-public,th-mini-app-store-internal,th-mini-app-widget}.ts",
       "rust": [
         "controlled-instance-rs/crates/protocol/src/ai_session_agent_tools.rs",
         "controlled-instance-rs/crates/protocol/src/th_mini_app_debug.rs",
@@ -720,7 +720,8 @@
       "status": "implemented",
       "verification": "unit-and-contract-tested",
       "limitations": [
-        "Wire schemas and capability sanitization are covered; recorded cross-version TH App fixtures remain pending."
+        "Wire schemas and capability sanitization are covered; recorded cross-version TH App fixtures remain pending.",
+        "Store and catalog schemas enter through Node Agent capabilities. Only package ingestion belongs to the controlled instance; catalog management and installation orchestration stay outside it."
       ]
     },
     {

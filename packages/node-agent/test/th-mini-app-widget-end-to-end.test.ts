@@ -232,6 +232,7 @@ test("Widget tools present automatically, execute through both implementations, 
     id: instanceId,
     nodeId: "node_test",
     registrationToken,
+    config: { thMiniAppToolsEnabled: true, sessionTriggerToolsEnabled: true, notificationToolsEnabled: true, thctlConnectionToolsEnabled: true },
     capabilities: {
       features: {
         thMiniApps: supportedThMiniAppCapabilities({ engines: [{

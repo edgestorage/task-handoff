@@ -39,7 +39,7 @@
     <RotateCw />
     <span>{{ activeActionLabel(instance, provisioningRetry.action, provisioningRetry.label) }}</span>
   </component>
-  <component :is="itemComponent" class="instance-action-item" @select="emit('openConfigSync', 'import')">
+  <component :is="itemComponent" class="instance-action-item" :disabled="missingPrimaryFolder" @select="emit('openConfigSync', 'import')">
     <Download />
     <span>{{ t("instances.actions.importConfig") }}</span>
   </component>
@@ -47,6 +47,7 @@
     <Upload />
     <span>{{ t("instances.actions.exportConfig") }}</span>
   </component>
+  <p v-if="missingPrimaryFolder" class="px-2 py-1 text-xs text-muted-foreground">{{ t("instances.configSync.primaryRequired") }}</p>
   <component :is="itemComponent" class="instance-action-item" @select="emit('openSettings')">
     <Settings />
     <span>{{ t("navigation.settings") }}</span>
@@ -79,6 +80,7 @@ import { CircleX, Download, ExternalLink, PackagePlus, Play, RotateCw, Settings,
 import type { InstanceBoardItem } from "../../../api/types";
 import type { ConfigSyncDirection } from "@task-handoff/protocol/config-sync";
 import type { InstanceAction } from "../useInstanceActions";
+import { needsConfigSyncPrimaryFolder } from "../instanceConfigSync";
 import { canShowInstanceAction, instanceProvisioningRetryAction, instanceProvisioningRetryLabel } from "../useInstanceStatus";
 
 const { t } = useI18n();
@@ -99,6 +101,7 @@ const emit = defineEmits<{
   saveTemplate: [];
   closeAllSessions: [];
 }>();
+const missingPrimaryFolder = computed(() => needsConfigSyncPrimaryFolder(props.instance));
 const itemComponent = computed(() => props.variant === "context" ? ContextMenuItem : DropdownMenuItem);
 const separatorComponent = computed(() => props.variant === "context" ? ContextMenuSeparator : DropdownMenuSeparator);
 // Image and Git preparation are sequential, so a failed instance owns exactly

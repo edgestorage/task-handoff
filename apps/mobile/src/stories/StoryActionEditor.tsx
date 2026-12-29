@@ -10,7 +10,7 @@ import type { Story, StoryAction, StorySessionPreset } from '@task-handoff/proto
 
 import { NewSessionForm, newSessionVisualBalanceInset } from '../ai-sessions/NewSessionForm';
 import { NewWorktreeDialog } from '../ai-sessions/NewWorktreeDialog';
-import { aiSessionFolderOptions, defaultAiSessionFolderId, initialInstanceId, instanceCreateGuidance, type AiSessionFolderOption } from '../ai-sessions/new-session-types';
+import { initialInstanceId, instanceCreateGuidance, sessionProjectChoices, type AiSessionFolderOption } from '../ai-sessions/new-session-types';
 import { useMobileTheme } from '../components/theme';
 import { useMobileControlPlaneRuntime } from '../control-plane/use-mobile-control-plane-runtime';
 import { useActiveDirectories } from '../directories/use-directories';
@@ -156,8 +156,7 @@ export function StoryActionComposer({ disabled = false, embedded = false, onSubm
       runtime.api.resources.instanceWorkspaceSource(selectedInstance.id, abort.signal).catch(() => undefined),
     ]).then(([nodeFolders, source]) => {
       if (abort.signal.aborted) return;
-      const options = aiSessionFolderOptions(source, selectedInstance.workspace.path, nodeFolders, locale);
-      const defaultFolder = defaultAiSessionFolderId(source, selectedInstance.workspace.path, nodeFolders);
+      const { options, defaultFolderId: defaultFolder } = sessionProjectChoices(selectedInstance, source, nodeFolders, locale);
       const boundFolderId = assistantSnapshot?.assistant.cwdFolderId;
       setFolderState({ nodeId: selectedInstance.nodeId, folders: options });
       setSelection((current) => ({

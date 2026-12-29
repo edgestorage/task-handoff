@@ -4,7 +4,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import type { AiSessionStatus } from "@task-handoff/protocol/ai-sessions";
 import { z } from "zod";
-import { AiSessionAgentToolNameSchema } from "@task-handoff/protocol/ai-session-agent-tools";
+import { AiSessionAgentToolNameSchema, ConfigurableAgentToolNameSchema, type AiSessionAgentToolName } from "@task-handoff/protocol/ai-session-agent-tools";
 import { NOTIFICATION_AGENT_TOOL_DESCRIPTIONS, SendNotificationInputSchema, SendNotificationResultSchema } from "@task-handoff/protocol/notification-agent-tools";
 import type { StoryAgentToolService } from "./story-tools.ts";
 import type { ThMiniAppAgentToolService } from "./th-mini-app-agent-tools.ts";
@@ -42,12 +42,14 @@ import {
 } from "@task-handoff/protocol/session-trigger-agent-tools";
 import type { SessionTriggerAgentToolService } from "./session-trigger-agent-tools.ts";
 
-const TASK_HANDOFF_MCP_INSTRUCTIONS = [
+const taskHandoffMcpInstructions = (enabledTools: readonly AiSessionAgentToolName[]) => [
   "Use only the tools granted to this Session. The runtime supplies caller identity. Respect approval requests.",
   "Story tools manage documents, inspect related Sessions and request human decisions. Run a preset Action once or schedule recurring runs with story_set_automation. Use agent_run for a delegated result.",
-  "Use set_session_trigger to resume this Session after an event or a wait of unknown duration. Prefer events over polling. Continue independent work or end the turn while waiting.",
-  "Use browser_cdp_access for the embedded browser and thctl_instance_connection for Control Plane access.",
-].join("\n\n");
+  enabledTools.includes("set_session_trigger") && "Use set_session_trigger to resume this Session after an event or a wait of unknown duration. Prefer events over polling. Continue independent work or end the turn while waiting.",
+  enabledTools.includes("thctl_instance_connection")
+    ? "Use browser_cdp_access for the embedded browser and thctl_instance_connection for Control Plane access."
+    : "Use browser_cdp_access for the embedded browser.",
+].filter(Boolean).join("\n\n");
 
 const TH_MINI_APP_MCP_INSTRUCTIONS = "TH Apps (TH应用) are interactive apps on this TaskHandoff instance. No Story is required. Find an app with th_mini_app_list, inspect its tools and input schemas with th_mini_app_describe, then run a declared tool with th_mini_app_call. To show a Widget in this AI Session without running a tool, use th_mini_app_present. Use temporary previews by default. Use saved retention or th_mini_app_save when the user wants to keep an app. Use th_mini_app_fork for independent customizations and th_mini_app_checkout to edit a project before updating it. You can also dismiss Widgets and debug in Electron when available.";
 
@@ -70,6 +72,7 @@ const STORY_AGENT_READ_ONLY_TOOLS = new Set<StoryAgentToolName>([
 ]);
 
 type StoryAgentToolBridgeOptions = {
+  resolveInstanceTools: () => Promise<AiSessionAgentToolName[]>;
   service: StoryAgentToolService;
   thMiniAppService: ThMiniAppAgentToolService;
   thMiniAppDebugEnabled?: boolean;
@@ -163,6 +166,9 @@ export class StoryAgentToolBridge {
         const input = InvocationSchema.parse(request.body || {});
         const session = this.options.resolveSession(input.provider, input.providerSessionId);
         if (!session) throw Object.assign(new Error("AI Session was not found for the Story tool call."), { code: "AI_SESSION_NOT_FOUND", statusCode: 404 });
+        if (ConfigurableAgentToolNameSchema.safeParse(input.tool).success && !(await this.options.resolveInstanceTools()).includes(input.tool)) {
+          throw Object.assign(new Error("Agent tool is disabled for this instance."), { code: "AGENT_TOOL_DISABLED", statusCode: 403 });
+        }
         if (input.tool === "send_notification") {
           return { data: await this.notify(session, input.provider, input.providerSessionId, input.callId, input.arguments) };
         }
@@ -209,13 +215,13 @@ export class StoryAgentToolBridge {
       ...mcpOptions,
       method: ["GET", "POST", "DELETE"],
       url: "/api/internal/agent-tools/mcp",
-      handler: (request, reply) => this.handleMcpRequest(this.createMcpServer(), request, reply),
+      handler: async (request, reply) => this.handleMcpRequest(this.createMcpServer(await this.options.resolveInstanceTools()), request, reply),
     });
     app.route({
       ...mcpOptions,
       method: ["GET", "POST", "DELETE"],
       url: "/api/internal/agent-tools/th-mini-app/mcp",
-      handler: (request, reply) => this.handleMcpRequest(this.createMiniAppMcpServer(), request, reply),
+      handler: async (request, reply) => this.handleMcpRequest(this.createMiniAppMcpServer(await this.options.resolveInstanceTools()), request, reply),
     });
   }
 
@@ -240,13 +246,13 @@ export class StoryAgentToolBridge {
     return reply;
   }
 
-  private createMiniAppMcpServer() {
+  private createMiniAppMcpServer(enabledTools: AiSessionAgentToolName[]) {
     const server = new McpServer({ name: "th-mini-app", version: "1.0.0" }, {
-      instructions: TH_MINI_APP_MCP_INSTRUCTIONS,
+      instructions: enabledTools.some(isThMiniAppAgentToolName) ? TH_MINI_APP_MCP_INSTRUCTIONS : undefined,
     });
     for (const name of TH_MINI_APP_AGENT_TOOL_NAMES) {
       if (name === "th_mini_app_debug_access" && !this.options.thMiniAppDebugEnabled) continue;
-      server.registerTool(name, {
+      const tool = server.registerTool(name, {
         description: TH_MINI_APP_AGENT_TOOL_DESCRIPTIONS[name],
         inputSchema: TH_MINI_APP_AGENT_TOOL_SCHEMAS[name].input as z.ZodObject,
         outputSchema: TH_MINI_APP_AGENT_TOOL_SCHEMAS[name].output as z.ZodObject,
@@ -259,13 +265,14 @@ export class StoryAgentToolBridge {
         const result = TH_MINI_APP_AGENT_TOOL_SCHEMAS[name].output.parse(await this.options.thMiniAppService.invoke(session, name, args, extra.signal));
         return { content: [{ type: "text" as const, text: JSON.stringify(result) }], structuredContent: result };
       });
+      if (!enabledTools.includes(name)) tool.disable();
     }
     return server;
   }
 
-  private createMcpServer() {
+  private createMcpServer(enabledTools: AiSessionAgentToolName[]) {
     const server = new McpServer({ name: "task-handoff", version: "1.0.0" }, {
-      instructions: TASK_HANDOFF_MCP_INSTRUCTIONS,
+      instructions: taskHandoffMcpInstructions(enabledTools),
     });
     const invoke = async (tool: StoryAgentToolName, args: unknown, extra: { _meta?: Record<string, unknown>; signal: AbortSignal }) => {
       const threadId = typeof extra._meta?.threadId === "string" ? extra._meta.threadId : undefined;
@@ -302,7 +309,7 @@ export class StoryAgentToolBridge {
     }
     if (this.options.sessionTriggerTools) {
       for (const name of SESSION_TRIGGER_AGENT_TOOL_NAMES) {
-        server.registerTool(name, {
+        const tool = server.registerTool(name, {
           description: SESSION_TRIGGER_AGENT_TOOL_DESCRIPTIONS[name],
           inputSchema: SESSION_TRIGGER_AGENT_TOOL_SCHEMAS[name].input,
           outputSchema: SESSION_TRIGGER_AGENT_TOOL_SCHEMAS[name].output,
@@ -323,10 +330,12 @@ export class StoryAgentToolBridge {
           );
           return { content: [{ type: "text" as const, text: JSON.stringify(result) }], structuredContent: result };
         });
+        if (!enabledTools.includes(name)) tool.disable();
       }
     }
     if (this.options.thctlInstanceTools) {
       for (const name of THCTL_INSTANCE_AGENT_TOOL_NAMES) {
+        if (!enabledTools.includes(name)) continue;
         server.registerTool(name, {
           description: THCTL_INSTANCE_AGENT_TOOL_DESCRIPTIONS[name],
           inputSchema: THCTL_INSTANCE_AGENT_TOOL_SCHEMAS[name].input as z.ZodObject,
@@ -347,7 +356,7 @@ export class StoryAgentToolBridge {
         });
       }
     }
-    server.registerTool("send_notification", {
+    const notification = server.registerTool("send_notification", {
       description: NOTIFICATION_AGENT_TOOL_DESCRIPTIONS.send_notification,
       inputSchema: SendNotificationInputSchema,
       outputSchema: SendNotificationResultSchema,
@@ -360,6 +369,7 @@ export class StoryAgentToolBridge {
       const result = await this.notify(session, "codex", threadId, callId, args);
       return { content: [{ type: "text" as const, text: JSON.stringify(result) }], structuredContent: result };
     });
+    if (!enabledTools.includes("send_notification")) notification.disable();
     server.registerTool("agent_run", {
       description: AGENT_INVOCATION_TOOL_DESCRIPTION,
       inputSchema: AGENT_INVOCATION_TOOL_SCHEMA.input,

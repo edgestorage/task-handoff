@@ -26,9 +26,9 @@ test("AI session UI uses authoritative Direct create, Open App, and close action
   assert.match(createNewSession, /!newSessionFolder\.value/);
   assert.match(createNewSession, /\.\.\.\(cwdFolderId \? \{ cwdFolderId \} : \{\}\)/);
   assert.match(panel, /:disabled="creationSubmitDisabled \|\| !newSessionFolder \|\| \(newSessionWorkspaceLoading && !newSessionWorkspace\)"/);
-  assert.match(panel, /source\.localFolderId/);
+  assert.match(panel, /const source = instanceProjectFolderSource\(props\.instance\)/);
   assert.match(panel, /selectableInstanceCwdFolders\(props\.instance, folders\)/);
-  assert.match(panel, /relativeNodePathSegments\(folder\.path, sourcePath\)\?\.length === 0/);
+  assert.match(panel, /findInstanceCwdFolderByPath\(newSessionFolders\.value, source\?\.path/);
   assert.doesNotMatch(createNewSession, /runtime-path/);
   assert.match(panel, /emit\("selectAiSession", props\.instance\.id, result\.aiSessionId\)/);
   assert.doesNotMatch(createNewSession, /refreshBoard\(\)/);
@@ -81,7 +81,7 @@ test("AI session new projects use the Electron folder picker only for the built-
   assert.match(panel, /nativeNodeFolderSelectionResult\(await props\.chooseProjectFolder\(\), props\.instance\.nodeId\)/);
   assert.match(panel, /registerNewSessionFolder\(props\.instance\.nodeId, \{[\s\S]*name: nodePathName\(result\.path\),[\s\S]*path: result\.path/);
   assert.match(panel, /createNodeLocalFolder\(nodeId, input\)/);
-  assert.match(panel, /<template v-if="!isManagedWorkspace\(instance\) && instance\.source\.type === 'local-folder'">[\s\S]*openNewProject/);
+  assert.match(panel, /<template v-if="instanceCwdFolderAccess\(instance\) !== 'none'">[\s\S]*openNewProject/);
 });
 
 test("history resume waits for source and provider identity without requiring an App binding", async () => {

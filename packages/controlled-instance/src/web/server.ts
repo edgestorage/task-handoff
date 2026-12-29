@@ -115,7 +115,7 @@ import { WebEventBus } from "./events";
 import { AppManagementManager, AppManagementRequestError } from "./app-management";
 import { AppInstallEnvironmentError, AppInstallEnvironmentManager } from "./app-install-environment";
 import { configSyncPresets, configSyncPrograms, listConfigSyncFolders, runConfigSync, runConfigSyncBatch, type ConfigSyncOptions } from "./config-sync";
-import { ConfigSyncRequestSchema } from "@task-handoff/protocol/config-sync";
+import { ConfigSyncRequestSchema, type ConfigSyncRequest } from "@task-handoff/protocol/config-sync";
 import { aiSessionRetentionCandidates, aiSessionRootNode, aiSessionSubtreePostorder, deriveAiSessionForest } from "@task-handoff/protocol/ai-session-hierarchy";
 import { AiSessionHistorySearchInputSchema, isAiSessionSideChat } from "@task-handoff/protocol/ai-sessions";
 import { searchInstanceAiSessionHistory } from "./ai-session-history-search.ts";
@@ -1025,13 +1025,13 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
     if (event.type === "browser.registry.changed") browserControlRelay.notifyBrowserStateChanged();
   });
   const agentRunMembers = new AgentRunMemberBindingStore(storagePaths.runtimeDir);
-  const resolveGlobalAgentTools = async (): Promise<AiSessionAgentToolName[]> => {
-    const thMiniAppTools = nodeAgentClient.enabled()
-      ? (await nodeAgentClient.resolveThMiniAppAgentTools()).enabledTools
-      : [];
+  const resolveInstanceTools = async () => (await nodeAgentClient.resolveInstanceAgentTools()).enabledTools;
+  const resolveGlobalAgentTools = async (agent: string): Promise<AiSessionAgentToolName[]> => {
+    const instanceTools = nodeAgentClient.enabled() ? await resolveInstanceTools() : [];
+    if (!supportsScopedAgentToolVisibility(agent)) return fallbackAgentToolSurface(nodeAgentClient.enabled(), instanceTools);
     return resolveGlobalAgentToolNames({
       managed: nodeAgentClient.enabled(),
-      thMiniAppTools,
+      instanceTools,
       thctlInstanceConnectionsReady: THCTL_INSTANCE_CONNECTIONS_READY,
     });
   };
@@ -1040,8 +1040,8 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
   ): Promise<AiSessionAgentToolName[]> => {
     // Unsupported providers expose the full MCP surface and rely on Node Agent
     // authorization for every call until they gain a session-level allowlist.
-    if (!supportsScopedAgentToolVisibility(session.agent)) return fallbackAgentToolSurface(nodeAgentClient.enabled());
-    const globalTools = await resolveGlobalAgentTools();
+    const globalTools = await resolveGlobalAgentTools(session.agent);
+    if (!supportsScopedAgentToolVisibility(session.agent)) return globalTools;
     const storyTools = session.storyId
       ? (await nodeAgentClient.resolveStoryAgentToolsForSession(session.id, session.storyId)).enabledTools
       : [];
@@ -1055,8 +1055,8 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
     agent: string,
     sessionId?: string,
   ): Promise<AiSessionAgentToolName[]> => {
-    if (!supportsScopedAgentToolVisibility(agent)) return fallbackAgentToolSurface(nodeAgentClient.enabled());
-    const globalTools = await resolveGlobalAgentTools();
+    const globalTools = await resolveGlobalAgentTools(agent);
+    if (!supportsScopedAgentToolVisibility(agent)) return globalTools;
     const storyTools = storyId
       ? (await (sessionId
         ? nodeAgentClient.resolveStoryAgentToolsForSession(sessionId, storyId)
@@ -1291,6 +1291,7 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
     },
   });
   const storyAgentToolBridge = nodeAgentClient.enabled() ? new StoryAgentToolBridge({
+    resolveInstanceTools,
     service: storyAgentTools,
     thMiniAppService: thMiniAppAgentTools,
     thMiniAppDebugEnabled,
@@ -4739,6 +4740,10 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
     }
   });
 
+  const configSyncProject = async (expected?: ConfigSyncRequest["expectedPrimaryFolder"]): Promise<ConfigSyncOptions> =>
+    process.env.TASK_HANDOFF_CONTROL_MODE === "controlled" && process.env.TASK_HANDOFF_RUNTIME_KIND === "local"
+      ? { projectRoot: await nodeAgentClient.configSyncRoot(expected) } : {};
+
   const configSyncRuntimeOptions = (): ConfigSyncOptions => {
     let browserProfiles: ConfigSyncOptions["browserProfiles"] = [];
     try {
@@ -4771,7 +4776,7 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
       depth: z.coerce.number().int().min(0).max(2).default(0),
     }).parse(request.query || {});
     try {
-      return { data: listConfigSyncFolders(query.path, query.depth) };
+      return { data: listConfigSyncFolders(query.path, query.depth, await configSyncProject()) };
     } catch (error: unknown) {
       const record = error && typeof error === "object" ? error as Record<string, unknown> : {};
       return reply.code(typeof record.statusCode === "number" ? record.statusCode : 500).send({
@@ -4786,7 +4791,7 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
   app.post<{ Body: unknown }>("/api/config-sync", async (request, reply) => {
     try {
       const input = ConfigSyncRequestSchema.parse(request.body || {});
-      const result = runConfigSyncBatch(input, configSyncRuntimeOptions());
+      const result = runConfigSyncBatch(input, { ...configSyncRuntimeOptions(), ...await configSyncProject(input.expectedPrimaryFolder) });
       if (input.direction === "import") {
         if (input.programIds.includes("codex")) applyManagedCodexModelConfig(managedModelEnv, privateModelCatalog, codexManagedSettings, codexModelConfigOptions);
         if (input.programIds.includes("claude")) applyManagedClaudeModelConfig(managedModelEnv);
@@ -4811,7 +4816,7 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
     }
     try {
       const body = ConfigSyncLegacyRequestSchema.parse(request.body || {});
-      const result = runConfigSync(direction, request.params.preset, body.preset, configSyncRuntimeOptions());
+      const result = runConfigSync(direction, request.params.preset, body.preset, { ...configSyncRuntimeOptions(), ...await configSyncProject() });
       if (direction === "import" && request.params.preset === "codex") {
         applyManagedCodexModelConfig(managedModelEnv, privateModelCatalog, codexManagedSettings, codexModelConfigOptions);
       }

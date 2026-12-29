@@ -16,7 +16,7 @@ const policyPath = "/api/node-agent/settings/notifications";
 
 export function createNodeNotifications(options: {
   store: NodeNotificationStore;
-  authenticate: (instanceId: string, headers: Record<string, unknown>) => void;
+  authenticate: (instanceId: string, headers: Record<string, unknown>) => { config: { notificationToolsEnabled: boolean } };
   sessions: (instanceId: string) => readonly Session[];
   publish: (type: string, payload: { revision: number; notificationId?: string } | { expiredThrough: number }, instanceId?: string) => void;
 }) {
@@ -50,7 +50,10 @@ export function registerNotificationRoutes(app: FastifyInstance, options: Return
   });
   app.post("/api/node-agent/instances/:id/ai-sessions/:sessionId/notifications", async (request) => {
     const { id, sessionId } = sendParams.parse(request.params);
-    options.authenticate(id, request.headers);
+    const instance = options.authenticate(id, request.headers);
+    if (!instance.config.notificationToolsEnabled) {
+      throw Object.assign(new Error("Notification tools are disabled for this instance."), { statusCode: 403, code: "AGENT_TOOL_DISABLED" });
+    }
     const { clientRequestId, input } = NotificationInvocationSchema.parse(request.body);
     return { data: service.send({ instanceId: id, sessionId, invocationId: clientRequestId }, input) };
   });

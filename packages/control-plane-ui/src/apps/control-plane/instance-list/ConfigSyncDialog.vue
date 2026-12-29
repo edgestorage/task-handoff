@@ -3,7 +3,7 @@
     <DialogContent class="config-sync-dialog">
       <DialogHeader>
         <DialogTitle class="config-sync-title">{{ title }}</DialogTitle>
-        <DialogDescription class="config-sync-description">{{ t("instances.configSync.description", { name: instance?.name || "" }) }}</DialogDescription>
+        <DialogDescription class="config-sync-description">{{ t(local ? "instances.configSync.primaryDescription" : "instances.configSync.description", { name: instance?.name || "" }) }}</DialogDescription>
       </DialogHeader>
 
       <ScrollArea class="config-sync-body">
@@ -52,7 +52,7 @@
 </template>
 
 <script setup lang="ts">
-import { isManagedWorkspace } from "@task-handoff/protocol/control-plane";
+import { instanceFolderAccess, instanceProjectFolderSource } from "@task-handoff/protocol/control-plane";
 import { computed, ref, watch } from "vue";
 import { Download, Upload } from "@lucide/vue";
 import { useI18n } from "vue-i18n";
@@ -94,23 +94,29 @@ const browser = useNodeFolderBrowser({
 });
 
 const title = computed(() => t(props.direction === "import" ? "instances.actions.importConfig" : "instances.actions.exportConfig"));
+const local = computed(() => props.instance && instanceFolderAccess(props.instance) === "host");
+const project = computed(() => props.instance && instanceProjectFolderSource(props.instance));
 const canSubmit = computed(() => Boolean(
   props.instance
   && selectedProgramIds.value.length
   && browser.selectedPath.value
+  && !browser.error.value
+  && !browser.loading.value
+  && (!local.value || project.value)
   && !loadingState.value
   && !submitting.value,
 ));
 
 const displayFolder = computed(() => {
   const selected = browser.selectedPath.value || ".";
-  if (props.instance?.source.type !== "local-folder" || isManagedWorkspace(props.instance)) return selected;
-  if (selected === ".") return props.instance.source.path;
-  return `${props.instance.source.path.replace(/[\\/]+$/, "")}/${selected}`;
+  const root = project.value?.path;
+  if (!root) return selected;
+  if (selected === ".") return root;
+  return `${root.replace(/[\\/]+$/, "")}/${selected}`;
 });
 
 watch(
-  [() => props.open, () => props.instance?.id, () => props.direction],
+  [() => props.open, () => props.instance?.id, () => props.direction, () => project.value?.localFolderId, () => project.value?.path],
   ([open]) => {
     if (open) void initialize();
     else reset();
@@ -132,16 +138,21 @@ async function initialize() {
       getControlledInstanceConfigSyncState(instance.id),
       browser.loadRoots(instance.id),
     ]);
-    if (generation !== currentGeneration) return;
+    if (generation !== currentGeneration || browser.error.value) return;
     programs.value = state.programs;
     const preferredFolder = state.preferences[props.direction] || ".";
+    browser.selectedPath.value = ".";
+    if (preferredFolder === ".") return;
     try {
       await listControlledInstanceConfigSyncFolders(instance.id, { path: preferredFolder, depth: 0 });
       if (generation !== currentGeneration) return;
       browser.selectedPath.value = preferredFolder;
-    } catch {
+    } catch (cause) {
       if (generation !== currentGeneration) return;
-      browser.selectedPath.value = ".";
+      if ((cause as { code?: string })?.code !== "CONFIG_SYNC_FOLDER_NOT_FOUND") {
+        browser.selectedPath.value = "";
+        throw cause;
+      }
     }
   } catch (cause) {
     if (generation === currentGeneration) error.value = translateApiError(cause, t);
@@ -187,7 +198,7 @@ function resultSummary(programs: ConfigSyncProgramResult[]) {
 }
 
 function loadFolders() {
-  if (props.instance) void browser.loadRoots(props.instance.id);
+  if (props.instance) void initialize();
 }
 
 async function submit() {
@@ -196,6 +207,8 @@ async function submit() {
   error.value = "";
   try {
     const result = await syncControlledInstanceConfigs(props.instance.id, {
+      expectedPrimaryFolder: local.value && project.value?.path
+        ? { localFolderId: project.value.localFolderId, path: project.value.path } : undefined,
       direction: props.direction,
       programIds: selectedProgramIds.value,
       workspaceFolder: browser.selectedPath.value,

@@ -33,6 +33,7 @@ import {
   InstanceImageSnapshotSchema,
   InstanceResourceMetricsEventType,
   controlledInstanceAcceptsTraffic,
+  instanceProjectFolderSource,
   sanitizeCrossVersionControlledInstanceHeartbeat,
   sanitizeCrossVersionControlledInstanceRegister,
   supportsGitCliCredentialBroker,
@@ -75,7 +76,7 @@ import {
   runtimeUsesManagedArtifacts,
   type DefaultWorkspaceInstanceInitializationResult,
 } from "./state.ts";
-import { resolveDefaultWorkspacePath } from "./default-workspace.ts";
+import { ConfigSyncPrimaryFolderSchema } from "@task-handoff/protocol/config-sync";
 import { registerNodeModelRoutes } from "./models/routes.ts";
 import { NodeModelRelaySettings, registerNodeModelRelaySettingsRoutes } from "./models/relay-settings.ts";
 import { NodeModelRelayResolver, parseModelRelayRoutePathname } from "./models/relay-routes.ts";
@@ -292,8 +293,6 @@ export type CreateNodeAgentAppOptions = {
   arch?: NodeJS.Architecture;
   /** Test-only built-in project catalog override. Production always reads the shipped bundle. */
   builtinProjectsDir?: string;
-  /** Test-only default workspace path override. Production uses `~/th-workspace`. */
-  defaultWorkspacePath?: string;
   /** Test-only assistant workspace override. Production uses the config-root th-assistant directory. */
   assistantWorkspacePath?: string;
   /** Test-only assistant profile bundle override. Production reads the shipped node-agent baseline. */
@@ -394,14 +393,14 @@ function isUnixSocketRequest(request: { ip?: string; socket: { remoteAddress?: s
 
 function isInstanceReportRoute(url: string, method: string) {
   const path = url.split("?")[0];
-  return /^\/api\/node-agent\/instances\/[^/]+\/(register|heartbeat|capabilities)$/.test(path)
+  return /^\/api\/node-agent\/instances\/[^/]+\/(register|heartbeat|capabilities|config-sync-root)$/.test(path)
     || (method === "POST" && /^\/api\/node-agent\/instances\/[^/]+\/ai-sessions\/[^/]+\/notifications$/.test(path))
     || /^\/api\/node-agent\/instances\/[^/]+\/session-trigger-agent-tools\/authorize$/.test(path)
     || /^\/api\/node-agent\/instances\/[^/]+\/git-credentials\//.test(path)
     || /^\/api\/node-agent\/instances\/[^/]+\/stories\/[^/]+\/context\/resolve$/.test(path)
     || /^\/api\/node-agent\/instances\/[^/]+\/assistant-story-policy$/.test(path)
     || /^\/api\/node-agent\/instances\/[^/]+\/story-agent-tools$/.test(path)
-    || /^\/api\/node-agent\/instances\/[^/]+\/th-mini-app-agent-tools$/.test(path)
+    || /^\/api\/node-agent\/instances\/[^/]+\/instance-agent-tools$/.test(path)
     || /^\/api\/node-agent\/instances\/[^/]+\/ai-sessions\/[^/]+\/th-mini-app-agent-tools\/[^/]+$/.test(path)
     || /^\/api\/node-agent\/instances\/[^/]+\/ai-sessions\/[^/]+\/story-agent-tools$/.test(path)
     || /^\/api\/node-agent\/instances\/[^/]+\/ai-sessions\/[^/]+\/story-agent-tools\/[^/]+$/.test(path)
@@ -513,7 +512,7 @@ function loadBuiltinProjectsForApp(loggers: NodeAgentLifecycleLoggers, sourceDir
 }
 
 export async function autoImportAgentConfig(fetchImpl: typeof fetch, instance: ControlledInstance, action: "start" | "restart", loggers: NodeAgentLifecycleLoggers, resolveInstanceWeb: ResolveInstanceWeb) {
-  if (!instance.config.autoImportAgentConfigs) {
+  if (!instance.config.autoImportAgentConfigs || (instance.runtime?.kind === "local" && !instanceProjectFolderSource(instance))) {
     loggers.diagnostic({ instanceId: instance.id, action }, "node instance config auto-import skipped");
     return;
   }
@@ -524,7 +523,9 @@ export async function autoImportAgentConfig(fetchImpl: typeof fetch, instance: C
   const timeoutMs = Number(process.env.TASK_HANDOFF_CONFIG_AUTO_IMPORT_TIMEOUT_MS || DEFAULT_AUTO_IMPORT_AGENT_CONFIG_TIMEOUT_MS);
   for (const preset of AUTO_IMPORT_AGENT_CONFIG_PRESETS) {
     try {
-      const response = await fetchWithTimeout(fetchImpl, `${instanceBase}/api/config-sync/import/${encodeURIComponent(preset)}`, { method: "POST" }, Number.isFinite(timeoutMs) && timeoutMs > 0 ? timeoutMs : DEFAULT_AUTO_IMPORT_AGENT_CONFIG_TIMEOUT_MS);
+      const response = await fetchWithTimeout(fetchImpl, `${instanceBase}/api/config-sync/import/${encodeURIComponent(preset)}`, {
+        method: "POST", headers: { "content-type": "application/json" }, body: "{}",
+      }, Number.isFinite(timeoutMs) && timeoutMs > 0 ? timeoutMs : DEFAULT_AUTO_IMPORT_AGENT_CONFIG_TIMEOUT_MS);
       if (!response.ok) {
         loggers.warn({ instanceId: instance.id, action, preset, statusCode: response.status }, "node instance config auto-import failed");
         continue;
@@ -904,7 +905,6 @@ export async function createNodeAgentApp(options: CreateNodeAgentAppOptions = {}
   const platform = options.platform || process.platform;
   const arch = options.arch || process.arch;
   const state = new NodeAgentState(paths, nodeId, endpoint, containerUrl, port, platform, storyRepository, !kubernetesDeployment);
-  const defaultWorkspacePath = resolveDefaultWorkspacePath(options.defaultWorkspacePath);
   const assistantWorkspacePath = resolveAssistantWorkspacePath(paths.dataDir, options.assistantWorkspacePath);
   state.node.connectionMode = connectionMode;
   state.node.controlEndpoint = controlEndpoint;
@@ -2179,8 +2179,8 @@ export async function createNodeAgentApp(options: CreateNodeAgentAppOptions = {}
 
   app.decorate("nodeAgentRestoreManagedInstances", () => recoverySupervisor.restoreManagedInstances());
   app.decorate("nodeAgentEnsureDefaultWorkspaceInstance", () => kubernetesDeployment
-    ? { status: "already-initialized", workspacePath: defaultWorkspacePath }
-    : state.ensureDefaultWorkspaceInstance(defaultWorkspacePath));
+    ? { status: "already-initialized" }
+    : state.ensureDefaultWorkspaceInstance());
   app.decorate("nodeAgentEnsureDefaultAssistant", async (defaultInstanceId?: string) => {
     try {
       await assistantProfile.initialize();
@@ -2225,7 +2225,7 @@ export async function createNodeAgentApp(options: CreateNodeAgentAppOptions = {}
       // node configuration and deliberately not part of this document.
       modelRelay: (() => {
         const protocols = modelRelay.protocolCapabilities();
-        return { protocols, streaming: protocols.length > 0, unknownModelPolicy: true, imagePruning: true };
+        return { protocols, streaming: protocols.length > 0, unknownModelPolicy: true, imagePruning: true, concurrency: true };
       })(),
     },
     aiSessionHistoryLimit: true,
@@ -2236,6 +2236,7 @@ export async function createNodeAgentApp(options: CreateNodeAgentAppOptions = {}
     aiSessionNextInputSuggestionModelSelection: true,
     codexManagedSettings: true,
     openCodeBriefToolUpdates: true,
+    builtInAgentToolSettings: true,
     controlPlaneTrust: true,
     thMiniAppStore: {
       install: thMiniAppsEnabled,
@@ -2245,6 +2246,7 @@ export async function createNodeAgentApp(options: CreateNodeAgentAppOptions = {}
     folderPlaces: true,
     folderPages: true,
     localFolderNameUpdate: true,
+    localInstancePrimaryFolder: true,
     updateObservation: true,
     kubernetes: kubernetesCapabilities(),
     ...(kubernetesAdapter ? { retainedStorage: true } : {}),
@@ -2313,6 +2315,13 @@ export async function createNodeAgentApp(options: CreateNodeAgentAppOptions = {}
     const { id } = z.object({ id: z.string().trim().min(1).max(120) }).parse(request.params);
     state.authenticateInstance(id, bearerToken(request.headers));
     return { data: nodeAgentCapabilityDocument() };
+  });
+
+  app.post("/api/node-agent/instances/:id/config-sync-root", async (request) => {
+    const { id } = z.object({ id: z.string().trim().min(1).max(120) }).parse(request.params);
+    const instance = state.authenticateInstance(id, bearerToken(request.headers));
+    const { expectedPrimaryFolder } = z.object({ expectedPrimaryFolder: ConfigSyncPrimaryFolderSchema.optional() }).parse(request.body);
+    return { data: { path: state.configSyncRoot(instance, expectedPrimaryFolder) } };
   });
 
   const requireListenerManager = (request: { ip?: string; socket: { remoteAddress?: string; remoteFamily?: string } }) => {
@@ -2389,7 +2398,11 @@ export async function createNodeAgentApp(options: CreateNodeAgentAppOptions = {}
     listFolderTree,
     createLocalFolder: (input) => state.createLocalFolder(input),
     updateLocalFolder: (id, input) => state.updateLocalFolder(id, input),
-    deleteLocalFolder: (id) => state.deleteLocalFolder(id),
+    deleteLocalFolder: (id) => {
+      const deleted = state.deleteLocalFolder(id);
+      if (deleted) eventForwarder.syncNow();
+      return deleted;
+    },
   });
 
   registerNodeModelRoutes(app, state.modelRegistry, (id) => syncAssignedModelEnvironment(fetchImpl, state, id, lifecycleLoggers.warn, resolveInstanceWeb), fetchImpl);
@@ -2398,6 +2411,7 @@ export async function createNodeAgentApp(options: CreateNodeAgentAppOptions = {}
     resolver: new NodeModelRelayResolver(state.modelRegistry),
     adapters: createModelRelayAdapters(),
     imagePruning: () => state.modelRelaySwitch.imagePruning(),
+    concurrency: () => state.modelRelaySwitch.concurrency(),
     log: app.log,
     fetchImpl,
   });
@@ -2500,9 +2514,11 @@ export async function createNodeAgentApp(options: CreateNodeAgentAppOptions = {}
         current: current.config,
         next: nextConfig,
       });
+      const { primaryFolderId, ...settings } = input;
       return state.controlledInstances.put(ControlledInstanceSchema.parse({
         ...current,
-        ...input,
+        ...settings,
+        ...(primaryFolderId !== undefined ? state.primaryFolderPatch(current, primaryFolderId) : {}),
         config: nextConfig,
         updatedAt: now(),
       }));
@@ -2926,7 +2942,6 @@ export async function runNodeAgentServer(options: RunNodeAgentServerOptions) {
         startup("default workspace instance ensured", {
           status: initialized.status,
           instanceId: initialized.instanceId,
-          workspacePath: initialized.workspacePath,
         });
       }
     } catch (error) {

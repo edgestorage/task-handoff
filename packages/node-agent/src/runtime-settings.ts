@@ -1,11 +1,11 @@
 import { z } from "zod";
 import {
   NodeAgentExternalListenerConfigSchema,
+  NodeAgentModelRelayConcurrencySchema,
   NodeAgentModelRelayConfigSchema,
   NodeAgentModelRelayImagePruningSchema,
   type NodeAgentExternalListenerConfig,
-  type NodeAgentModelRelayImagePruningConfig,
-  type NodeAgentModelRelayUnknownModelPolicy,
+  type NodeAgentModelRelayConfig,
 } from "@task-handoff/protocol/control-plane";
 import { JsonFile } from "@task-handoff/runtime-shared/persistence/store";
 import type { NodeAgentStorePaths } from "./persistence/paths.ts";
@@ -69,16 +69,20 @@ function sanitizeStoredSettings(input: unknown) {
   const wslRuntime = source.wslRuntime;
   const unknownTopLevel = Object.keys(source).filter((key) => key !== "version" && key !== "externalListener" && key !== "modelRelay" && key !== "wslRuntime");
   const unknownListener = Object.keys(listener).filter((key) => key !== "bindScope" && key !== "port");
-  let modelRelay: {
-    enabled: boolean;
-    unknownModelPolicy?: NodeAgentModelRelayUnknownModelPolicy;
-    imagePruning?: NodeAgentModelRelayImagePruningConfig;
-  } | undefined;
+  let modelRelay: NodeAgentModelRelayConfig | undefined;
   let relayWarning: string | undefined;
   if (relay !== undefined) {
     if (relay && typeof relay === "object" && !Array.isArray(relay) && typeof (relay as Record<string, unknown>).enabled === "boolean") {
       const value = relay as Record<string, unknown>;
-      const unknownRelay = Object.keys(value).filter((key) => key !== "enabled" && key !== "unknownModelPolicy" && key !== "imagePruning");
+      const unknownRelay = Object.keys(value).filter((key) => !Object.hasOwn(NodeAgentModelRelayConfigSchema.shape, key));
+      const concurrency = NodeAgentModelRelayConcurrencySchema.safeParse(value.concurrency);
+      if (value.concurrency !== undefined && !concurrency.success) {
+        console.warn(JSON.stringify({
+          message: "invalid stored node agent model relay concurrency was ignored",
+          filePath: "runtime-settings.json",
+          field: "modelRelay.concurrency",
+        }));
+      }
       const storedPolicy = value.unknownModelPolicy;
       const invalidPolicy = storedPolicy !== undefined && storedPolicy !== "passthrough" && storedPolicy !== "reject";
       const parsedImagePruning = value.imagePruning === undefined
@@ -109,6 +113,7 @@ function sanitizeStoredSettings(input: unknown) {
       }
       modelRelay = {
         enabled: value.enabled as boolean,
+        ...(concurrency.success ? { concurrency: concurrency.data } : {}),
         ...(storedPolicy === "passthrough" || storedPolicy === "reject" ? { unknownModelPolicy: storedPolicy } : {}),
         ...(parsedImagePruning?.success ? { imagePruning: parsedImagePruning.data } : {}),
       };

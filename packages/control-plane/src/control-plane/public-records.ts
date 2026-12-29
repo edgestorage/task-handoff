@@ -11,6 +11,8 @@ import {
   normalizeModelNameEntries,
   ProjectSchema,
   projectModelNameEntries,
+  projectInstanceWorkspace,
+  supportsNodeLocalInstancePrimaryFolder,
   sanitizeModelNameEntries,
   sanitizeModelRequestMappings,
   sanitizeStoredProject,
@@ -171,7 +173,7 @@ export function workspacePolicyForSource(source: Project["source"]) {
   return { mode: "git-clone" as const, path: "/workspace", readOnly: false };
 }
 
-export function publicInstance(instance: ControlledInstance) {
+export function publicInstance(instance: ControlledInstance, node?: Node) {
   // Compatibility for v0.0.78: instance responses are not the AI Session
   // authority stream. Clients that can use built-in sources recover them from
   // the negotiated /api/ai-sessions snapshot and events.
@@ -184,11 +186,13 @@ export function publicInstance(instance: ControlledInstance) {
     uiAccessStatus: _uiAccessStatus,
     ...publicRecord
   } = compatible;
-  return publicRecord;
+  // Compatibility for v0.0.84: preserve the workspace-only picker for agents that reject managed local cwdFolderId.
+  return supportsNodeLocalInstancePrimaryFolder(nodeAgentCapabilitiesFromPublicNode(node?.capabilities))
+    ? projectInstanceWorkspace(publicRecord) : publicRecord;
 }
 
-export function publicInstanceWithAccess(instance: ControlledInstance) {
-  return publicInstance(withControlPlaneAccess(instance));
+export function publicInstanceWithAccess(instance: ControlledInstance, node?: Node) {
+  return publicInstance(withControlPlaneAccess(instance), node);
 }
 
 export function publicProject(project: Project) {

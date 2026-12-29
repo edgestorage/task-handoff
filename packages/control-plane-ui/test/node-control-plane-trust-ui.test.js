@@ -371,7 +371,8 @@ test("settings registry shows incomplete trust enrollments separately from manag
   assert.match(modal, /pendingCloudNodeEnrollments = computed\(\(\) => \[\.\.\.\(cloudNodeRelay\.data\.value\?\.trust \?\? \[\]\)\]/);
   assert.match(modal, /class="node-list-section node-list-incomplete"[\s\S]*v-for="trust in pendingCloudNodeEnrollments"[\s\S]*CloudNodeTrustEntry/);
   assert.doesNotMatch(modal, /pendingCloudConnectionsHint/);
-  assert.match(modal, /v-for="target in orderedNodes"[\s\S]*nodeStatusLabel\(target\.id\)/);
+  assert.match(modal, /filterNodeDirectory\(orderedNodes\.value, nodeSearch\.value\)/);
+  assert.match(modal, /v-for="target in filteredNodes"[\s\S]*nodeStatusLabel\(target\.id\)/);
   assert.doesNotMatch(modal, /cloudNodeTrustForNode|selectedNodeTrust|nodeTrust\(/);
 
   assert.match(detail, /defineProps<\{ trust: CloudNodeRelayTrust; displayName\?: string; error\?: string \}>/);

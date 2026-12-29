@@ -15,6 +15,7 @@ import {
   ProjectSchema,
   ProjectSourceSchema,
   isManagedWorkspace,
+  instanceProjectFolderSource,
   supportsRuntimeWorkspace,
   projectSourceWithoutLegacyGitSecretId,
   WorkspacePolicySchema,
@@ -64,6 +65,7 @@ import type { RuntimeAdapter } from "./runtimes/adapters.ts";
 import { normalizeRuntimeCapabilities, projectRuntimeWorkspaces, runtimeRequiresImage, runtimeUsesManagedArtifacts } from "./runtime-capabilities.ts";
 import { assertWslDeletionAllowed } from "./runtimes/wsl-deletion.ts";
 import { managedLocalWorkspacePath } from "./runtimes/managed-local-workspace.ts";
+import type { ConfigSyncRequest } from "@task-handoff/protocol/config-sync";
 import { bootstrapExternalListener, createRuntimeSettingsFile, wslRuntimePublishEnabled } from "./runtime-settings.ts";
 import { requireBrowsableFolderPath } from "./folders.ts";
 import type { BuiltinProjectFolderProjection } from "./builtin-projects/catalog.ts";
@@ -75,7 +77,6 @@ import { fileAccessScopeRuntimeEnvironment, thMiniAppDebugRuntimeEnvironment, th
 import {
   DEFAULT_WORKSPACE_INSTANCE_INITIALIZATION_KEY,
   defaultWorkspaceInstanceName,
-  prepareDefaultWorkspace,
 } from "./default-workspace.ts";
 
 const BUILTIN_LOCAL_RUNTIME_ID = "runtime_local_host";
@@ -84,7 +85,6 @@ const BUILTIN_RUNTIME_LABEL = "task-handoff.node-agent.builtin";
 
 export type DefaultWorkspaceInstanceInitializationResult = {
   status: "created" | "existing-local-runtime" | "already-initialized";
-  workspacePath: string;
   instanceId?: string;
 };
 
@@ -103,7 +103,7 @@ function workspacePolicyForSource(source: Project["source"]) {
 
 function projectForInstance(instance: ControlledInstance): Project {
   const source = ProjectSourceSchema.parse(instance.source);
-  const projectId =
+  const projectId = instance.runtime.kind === "local" ? `project_${instance.id}` :
     instance.projectId ||
     (source.type === "local-folder" ? source.localFolderId : undefined) ||
     (source.type === "git-repository" ? source.repositoryId : undefined) ||
@@ -362,14 +362,12 @@ export class NodeAgentState {
    * initialization row records that seeding was attempted, so deleting the
    * instance never makes it reappear on a later Node Agent restart.
    */
-  ensureDefaultWorkspaceInstance(workspacePath: string): DefaultWorkspaceInstanceInitializationResult {
-    const resolvedWorkspacePath = path.resolve(workspacePath);
+  ensureDefaultWorkspaceInstance(): DefaultWorkspaceInstanceInitializationResult {
     return this.persistence.transactionSync(() => {
       const initialized = this.initializationMarkers.get(DEFAULT_WORKSPACE_INSTANCE_INITIALIZATION_KEY);
       if (initialized) {
         return {
           status: "already-initialized" as const,
-          workspacePath: resolvedWorkspacePath,
           ...(initialized.instanceId ? { instanceId: initialized.instanceId } : {}),
         };
       }
@@ -385,32 +383,15 @@ export class NodeAgentState {
         });
         return {
           status: "existing-local-runtime" as const,
-          workspacePath: resolvedWorkspacePath,
           instanceId: existingLocalInstance.id,
         };
       }
 
-      const preparedWorkspacePath = prepareDefaultWorkspace(resolvedWorkspacePath);
-      const existingFolder = this.localFolders.list().find((folder) => path.resolve(folder.path) === preparedWorkspacePath);
-      const folder = existingFolder || this.createLocalFolder({
-        name: path.basename(preparedWorkspacePath) || "th-workspace",
-        path: preparedWorkspacePath,
-        labels: {},
-      });
       const instance = this.createInstance({
         runtimeId: BUILTIN_LOCAL_RUNTIME_ID,
         name: defaultWorkspaceInstanceName(this.node.name),
-        source: {
-          type: "local-folder",
-          localFolderId: folder.id,
-          path: folder.path,
-          ownerNodeId: this.nodeId,
-        },
-        sourceSnapshot: {
-          localFolderId: folder.id,
-          path: folder.path,
-          name: folder.name,
-        },
+        source: { type: "managed" },
+        sourceSnapshot: {},
         modelSelection: {},
       });
       this.requestInstanceOperation(instance.id, { action: "start" });
@@ -421,7 +402,6 @@ export class NodeAgentState {
       });
       return {
         status: "created" as const,
-        workspacePath: preparedWorkspacePath,
         instanceId: instance.id,
       };
     });
@@ -543,6 +523,45 @@ export class NodeAgentState {
     return this.localFolders.get(id) || this.builtinFolders?.get(id);
   }
 
+  configSyncRoot(instance: ControlledInstance, expected?: ConfigSyncRequest["expectedPrimaryFolder"]) {
+    if (this.requireRuntime(instance.runtimeId).type !== "local") {
+      throwForbidden("CONFIG_SYNC_LOCAL_ONLY", "Only local instances can request a host project directory.");
+    }
+    const source = instanceProjectFolderSource(instance);
+    if (!source?.path || source.path === managedLocalWorkspacePath(this.paths, instance.id)) {
+      throwConflict("CONFIG_SYNC_PRIMARY_FOLDER_REQUIRED", "Choose a primary folder in instance settings before syncing configuration.");
+    }
+    if (expected && (expected.path !== source.path || expected.localFolderId !== source.localFolderId)) {
+      throwConflict("CONFIG_SYNC_PRIMARY_FOLDER_CHANGED", "The primary folder changed. Reopen configuration sync.");
+    }
+    if (source.localFolderId) {
+      const folder = this.resolveLocalFolder(source.localFolderId);
+      if (!folder || folder.nodeId !== this.nodeId || folder.path !== source.path) {
+        throwConflict("CONFIG_SYNC_PRIMARY_FOLDER_UNAVAILABLE", "The primary folder is unavailable. Choose another folder in instance settings.");
+      }
+    }
+    return source.path;
+  }
+
+  primaryFolderPatch(instance: ControlledInstance, folderId: string | null) {
+    if (this.requireRuntime(instance.runtimeId).type !== "local") {
+      throwConflict("INSTANCE_PRIMARY_FOLDER_UNSUPPORTED", "Only local instances can change their primary folder.");
+    }
+    const folder = folderId === null ? undefined : this.resolveLocalFolder(folderId);
+    if (folderId !== null && (!folder || folder.nodeId !== this.nodeId)) {
+      throw Object.assign(new Error(`Project ${folderId} was not found on this node.`), {
+        statusCode: 404, code: "NODE_LOCAL_FOLDER_NOT_FOUND",
+      });
+    }
+    return {
+      projectId: undefined,
+      source: folder
+        ? { type: "local-folder" as const, localFolderId: folder.id, path: folder.path }
+        : { type: "local-folder" as const, path: managedLocalWorkspacePath(this.paths, instance.id) },
+      sourceSnapshot: folder ? { ...folder } : {},
+    };
+  }
+
   updateLocalFolder(id: string, input: z.infer<typeof UpdateLocalFolderSchema>) {
     const folder = this.localFolders.get(id);
     if (!folder) {
@@ -556,7 +575,15 @@ export class NodeAgentState {
   }
 
   deleteLocalFolder(id: string) {
-    if (this.localFolders.get(id)) return this.localFolders.delete(id);
+    if (this.localFolders.get(id)) return this.persistence.transactionSync(() => {
+      for (const instance of this.listInstances()) {
+        if (instance.runtime.kind !== "local" || instance.source.type !== "local-folder" || instance.source.localFolderId !== id) continue;
+        this.controlledInstances.put(ControlledInstanceSchema.parse({
+          ...instance, ...this.primaryFolderPatch(instance, null), updatedAt: now(),
+        }));
+      }
+      return this.localFolders.delete(id);
+    });
     if (this.builtinFolders?.owns(id)) throw this.builtinFolderReadOnlyError(id, "removed");
     return false;
   }
@@ -857,7 +884,7 @@ export class NodeAgentState {
           updatedAt: environmentTemplate.updatedAt,
         })
       : input.image ? InstanceImageSnapshotSchema.parse(input.image) : undefined;
-    const workspacePath = runtime.type === "local" && source.type === "local-folder" ? path.resolve(source.path) : undefined;
+    const workspacePath = runtime.type === "local" ? managedLocalWorkspacePath(this.paths, id) : undefined;
     const workspacePolicy = workspacePolicyForSource(source);
     const instance = ControlledInstanceSchema.parse({
       id,
@@ -915,10 +942,8 @@ export class NodeAgentState {
       },
       // Git workspaces on Docker are materialized by the asynchronous
       // provisioning controller, so the record starts in the pending phase.
-      workspace: managed
+      workspace: managed || runtime.type === "local"
         ? { mode: "persistent-volume", status: "unknown", path: workspacePath ?? "/workspace" }
-        : runtime.type === "local"
-        ? { mode: "local-bind", status: "unknown", path: workspacePath }
         : source.type === "local-folder"
           ? { status: "unknown" }
           : {

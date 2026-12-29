@@ -32,6 +32,13 @@ test("AI session cwd does not map a Docker folder outside the mounted workspace"
   );
 });
 
+test("managed process storage does not determine access to node folders", () => {
+  const managed = instance("/workspace");
+  managed.workspace.mode = "persistent-volume";
+  assert.equal(runtimeCwdForNodePath(managed, "/projects/moved", { type: "local" }), "/projects/moved");
+  assert.equal(runtimeCwdForNodePath(managed, "/workspace/other", { type: "docker" }), undefined);
+});
+
 test("AI session creation resolves a node folder identity before calling the instance action service", async () => {
   const service = Object.create(ControlPlaneService.prototype);
   const controlledInstance = {

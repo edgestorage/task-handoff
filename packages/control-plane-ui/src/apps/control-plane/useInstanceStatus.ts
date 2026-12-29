@@ -1,4 +1,4 @@
-import { isManagedWorkspace } from "@task-handoff/protocol/control-plane";
+import { instanceFolderAccess, isManagedWorkspace } from "@task-handoff/protocol/control-plane";
 import type { InstanceBoardItem } from "../../api/types";
 import { controlledInstanceAcceptsTraffic } from "@task-handoff/protocol/control-plane";
 import type { InstanceAction } from "./useInstanceActions";
@@ -294,6 +294,7 @@ export function projectSourceLabel(project: { source: { type: string; path?: str
 }
 
 export function instanceSourceLabel(instance: InstanceBoardItem, t: Translate) {
+  if (instanceFolderAccess(instance) === "host") return t("instances.runtimeNames.localRuntime");
   if (isManagedWorkspace(instance)) return t("instances.create.managedWorkspace");
   if (instance.project?.name || instance.projectId) {
     return instance.project?.name || instance.projectId || t("instances.lifecycle.source");
@@ -305,7 +306,11 @@ export function instanceSourceLabel(instance: InstanceBoardItem, t: Translate) {
 }
 
 export function instanceSourceLocation(instance: InstanceBoardItem, t: Translate) {
+  if (instanceFolderAccess(instance) === "host") return "";
   if (isManagedWorkspace(instance)) return t("instances.create.managedWorkspace");
+  if (instance.runtime?.type === "docker" && instance.source.type === "local-folder") {
+    return `${instance.source.path} → ${instance.runtime.workspacePath || instance.workspace.path || "/workspace"}`;
+  }
   return instance.source.type === "local-folder" ? instance.source.path : instance.source.url;
 }
 

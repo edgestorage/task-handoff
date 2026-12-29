@@ -42,14 +42,27 @@ test("node detail renders the relay switch from the authoritative response", () 
 
 test("node relay state loads and saves through the API without a local write", () => {
   assert.match(settingsModal, /getNodeModelRelay\(node\.id\)/);
-  assert.match(settingsModal, /modelRelay\.value = await updateNodeModelRelay\(node\.id, \{ enabled \}\)/);
+  assert.match(settingsModal, /const updated = await updateNodeModelRelay\(node\.id, input\);[\s\S]*modelRelay\.value = updated/);
+  assert.match(settingsModal, /saveModelRelay\(\{ enabled \}/);
   assert.match(settingsModal, /modelRelayInUseInstances/);
   assert.doesNotMatch(settingsModal, /modelRelay\.value = \{ enabled/);
   assert.match(settingsModal, /void loadModelRelay\(\)/);
   assert.match(settingsModal, /setModelRelayUnknownModelPolicy/);
   assert.match(settingsModal, /imagePruningDraft/);
   assert.match(settingsModal, /nodeSupportsModelRelayImagePruning/);
-  assert.match(settingsModal, /updateNodeModelRelay\(node\.id, \{[\s\S]*imagePruning: draft/);
+  assert.match(settingsModal, /saveModelRelay\(\{ enabled: relay.enabled, imagePruning: draft/);
+});
+
+test("node relay concurrency uses advertised limits, shared validation and a separate save action", () => {
+  assert.match(nodeDetail, /resources\.modelRelayConcurrencySupported && resources\.modelRelay\?\.concurrency/);
+  assert.match(nodeDetail, /NodeAgentModelRelayConcurrencySchema\.safeParse/);
+  assert.match(nodeDetail, /actions\.saveModelRelayConcurrency\(concurrencyDraft\)/);
+  assert.match(settingsModal, /saveModelRelay\(\{ enabled: modelRelay\.value\.enabled, concurrency \}/);
+  for (const locale of [zhSettings, enSettings]) {
+    for (const suffix of ["", "PerInstance", "Total", "Invalid", "Unsupported", "Saved"]) {
+      assert.ok(locale.includes(`modelRelayConcurrency${suffix}:`));
+    }
+  }
 });
 
 test("node detail gates image pruning controls on the authoritative capability", () => {

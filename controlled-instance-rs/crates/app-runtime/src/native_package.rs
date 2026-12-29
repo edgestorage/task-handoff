@@ -145,12 +145,6 @@ pub fn managed_native_app_manifest_path(root: &Path, app_id: &str) -> PathBuf {
     managed_native_app_root(root, app_id).join("managed-app.json")
 }
 
-pub fn managed_native_app_staging(root: &Path, app_id: &str) -> PathBuf {
-    root.join("native")
-        .join(".staging")
-        .join(format!("{app_id}-{}", uuid::Uuid::new_v4()))
-}
-
 pub fn read_native_app_manifest(root: &Path, app_id: &str) -> Option<NativeAppManifest> {
     let raw = std::fs::read_to_string(managed_native_app_manifest_path(root, app_id)).ok()?;
     let manifest = serde_json::from_str::<NativeAppManifest>(&raw).ok()?;

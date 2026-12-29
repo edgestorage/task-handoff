@@ -90,6 +90,7 @@ test("v0.0.34 control-plane wire stays same-name and relay defaults on on a curr
   assert.equal(settings.statusCode, 200);
   assert.deepEqual(settings.json().data, {
     enabled: true,
+    concurrency: { maxConcurrentRequests: 256, maxConcurrentRequestsPerInstance: 48 },
     unknownModelPolicy: "passthrough",
     imagePruning: {
       enabled: false,

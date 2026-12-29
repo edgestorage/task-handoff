@@ -969,6 +969,12 @@ test("native package updates preserve the previous install when verification fai
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "managed-native-atomic-"));
   context.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const installBaseDir = path.join(root, "managed-apps");
+  const logs = [];
+  const remove = fs.promises.rm;
+  context.mock.method(fs.promises, "rm", async (directory, options) => {
+    if (path.basename(path.dirname(directory)) === ".staging") throw new Error("staging busy");
+    return remove(directory, options);
+  });
   const firstArchive = await npmPackageArchive(root, { sourceName: "first", body: "#!/bin/sh\nprintf 'previous-version\\n'\n" });
   const target = path.join(installBaseDir, "native", "native-tool");
   fs.mkdirSync(path.join(target, "vendor", "bin"), { recursive: true });
@@ -993,15 +999,53 @@ test("native package updates preserve the previous install when verification fai
     launchPath: "vendor/bin/tool", tarballUrl: "https://registry.example.test/native-tool.tgz", privilege: "user",
   };
   await assert.rejects(
-    execute("update", recipe, { appId: "native-tool", capabilities: { platform: "linux", arch: "x64", installers: [], privilege: "user" } }),
+    execute("update", recipe, { appId: "native-tool", capabilities, onOutput: (_stream, message) => logs.push(message) }),
     (error) => error instanceof AppRecipeExecutionError
       && error.code === "checksum_mismatch"
       && error.message === "Artifact checksum does not match the built-in recipe."
       && error.retryable === false,
   );
   assert.equal(commands.length, 0);
+  assert.match(logs.join(""), /cleanup.*staging busy/);
   assert.equal(spawnSync(previousLauncher, [], { encoding: "utf8" }).stdout.trim(), "previous-version");
   assert.equal(JSON.parse(fs.readFileSync(path.join(target, "managed-app.json"), "utf8")).version, "1.0.0");
+});
+
+test("native updates sweep only expired staging for this app and preserve committed installs on cleanup failure", async (context) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "managed-native-sweep-"));
+  context.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const archive = await npmPackageArchive(root);
+  const target = path.join(root, "native", "native-tool");
+  const parent = path.join(root, "native", ".staging");
+  const expired = path.join(parent, `native-tool-${crypto.randomUUID()}`);
+  const recent = path.join(parent, `native-tool-${crypto.randomUUID()}`);
+  const other = path.join(parent, `native-tool-extra-${crypto.randomUUID()}`);
+  const unknown = path.join(parent, "native-tool-not-an-install");
+  const recovery = `${target}.previous-${crypto.randomUUID()}`;
+  for (const directory of [expired, recent, other, unknown, recovery, target]) {
+    fs.mkdirSync(directory, { recursive: true });
+    if (directory !== recent) fs.utimesSync(directory, 1, 1);
+  }
+  const remove = fs.promises.rm;
+  context.mock.method(fs.promises, "rm", async (directory, options) => {
+    if (path.dirname(directory) === parent && directory !== expired) throw new Error("staging busy");
+    return remove(directory, options);
+  });
+  const execute = createAppRecipeExecutor({
+    installBaseDir: root, stateDir: path.join(root, "state"),
+    fetcher: async () => new Response(archive),
+    commandRunner: async () => ({ exitCode: 0, stdout: "1.2.3", stderr: "" }),
+  });
+  const logs = [];
+  await execute("update", {
+    type: "native-package", platforms: ["linux"], arches: ["x64"], package: "native-tool",
+    packageVersion: "1.2.3-linux-x64", version: "1.2.3", integrity: sri(archive),
+    launchPath: "vendor/bin/tool", tarballUrl: "https://registry.example.test/native-tool.tgz", privilege: "user",
+  }, { appId: "native-tool", capabilities, onOutput: (_stream, message) => logs.push(message) });
+  assert.equal(fs.existsSync(expired), false);
+  for (const directory of [recent, other, unknown, recovery]) assert.ok(fs.existsSync(directory));
+  assert.equal(JSON.parse(fs.readFileSync(path.join(target, "managed-app.json"), "utf8")).version, "1.2.3");
+  assert.match(logs.join(""), /cleanup.*staging busy/);
 });
 
 test("native npm packages reject links and launchers outside the package root", async (context) => {

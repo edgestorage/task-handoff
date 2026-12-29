@@ -188,6 +188,23 @@ test("instance settings sections use a grouped vertical navigation", () => {
   for (const locale of [zh, en]) assert.match(locale, /sectionGroups: \{ instance: /);
 });
 
+test("AI settings save only changed built-in tool switches on supported nodes", () => {
+  const dialog = read("src/apps/control-plane/instance-settings/InstanceSettingsDialog.vue");
+  const locales = ["zh-CN", "en-US"].map((locale) => read(`src/i18n/locales/${locale}/instances.ts`));
+  for (const key of ["sessionTriggerTools", "thMiniAppTools", "notificationTools", "thctlConnectionTools"]) {
+    assert.ok(dialog.includes(`field: "${key}Enabled", titleKey: "instances.settings.${key}", descriptionKey: "instances.settings.${key}Description"`));
+    for (const locale of locales) {
+      assert.ok(locale.includes(`${key}:`));
+      assert.ok(locale.includes(`${key}Description:`));
+    }
+  }
+  assert.match(dialog, /toolDraft\[tool.field\] \?\? instance.config\[tool.field\] \?\? true/);
+  assert.match(dialog, /supportsNodeBuiltInAgentToolSettings\(providerNodeCapabilities.value\)/);
+  assert.match(dialog, /if \(!props.instance \|\| !toolSettingsSupported.value\) return changes/);
+  assert.match(dialog, /Object.keys\(toolChanges.value\).length > 0/);
+  assert.match(dialog, /\.\.\.toolChanges.value,/);
+});
+
 test("OpenCode has a separate capability-gated tool update preference", () => {
   const dialog = read("src/apps/control-plane/instance-settings/InstanceSettingsDialog.vue");
   assert.match(dialog, /<TabsTrigger value="opencode"><AiAgentIcon agent="opencode"/);
@@ -223,7 +240,9 @@ test("instance settings edits the instance name through the general settings upd
 
   assert.match(dialog, /<strong>\{\{ t\("instances\.settings\.instanceName"\) \}\}<\/strong>/);
   assert.match(dialog, /<ControlPlaneInput v-model="instanceName"/);
-  assert.match(dialog, /if \(generalChanged\.value\) input\.name = instanceName\.value\.trim\(\)/);
+  assert.match(dialog, /if \(instanceName\.value\.trim\(\) !== props\.instance\.name\) input\.name = instanceName\.value\.trim\(\)/);
+  assert.match(dialog, /v-if="primaryFolderSupported"[\s\S]*?v-model="primaryFolderValue"/);
+  assert.match(dialog, /if \(primaryFolderChanged\.value\) input\.primaryFolderId = primaryFolderDraft\.value/);
   assert.match(dialog, /instanceName\.value\.trim\(\) !== props\.instance\.name/);
 });
 
@@ -239,7 +258,7 @@ test("instance settings details cover the instance header diagnostics", () => {
   const zh = read("src/i18n/locales/zh-CN/instances.ts");
   const en = read("src/i18n/locales/en-US/instances.ts");
 
-  assert.match(dialog, /t\("instances\.settings\.source"\)/);
+  assert.match(dialog, /instanceFolderAccess\(instance\) === 'mapped' && instance\.runtime\?\.type === 'docker' \? 'instances\.create\.localFolder' : 'instances\.settings\.source'/);
   assert.match(dialog, /instanceSourceLabel\(props\.instance, t\)/);
   assert.match(dialog, /instanceSourceLocation\(props\.instance, t\)/);
   assert.match(dialog, /instanceImageReference/);
@@ -251,7 +270,7 @@ test("instance settings details cover the instance header diagnostics", () => {
   assert.match(dialog, /t\("instances\.settings\.imageReference"\)/);
   assert.match(dialog, /t\("instances\.settings\.builtAt"\)/);
   for (const locale of [zh, en]) {
-    for (const key of ["source", "protocolStatus", "protocolOk", "protocolMismatch", "buildId", "gitCommit", "imageReference", "builtAt"]) {
+    for (const key of ["source", "primaryFolder", "primaryFolderDescription", "noPrimaryFolder", "protocolStatus", "protocolOk", "protocolMismatch", "buildId", "gitCommit", "imageReference", "builtAt"]) {
       assert.match(locale, new RegExp(`\\b${key}:`));
     }
   }

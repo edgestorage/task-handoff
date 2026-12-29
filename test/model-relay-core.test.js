@@ -344,6 +344,57 @@ test("relay returns a structured disabled error without upstream contact when th
   assert.equal(upstream.requests.length, 0);
 });
 
+test("relay applies both live limits across instances without interrupting admitted requests", async (t) => {
+  const entered = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  const upstream = await startUpstream(async (_request, response) => {
+    if (upstream.requests.length === 1) {
+      response.writeHead(200, { "content-type": "text/plain" });
+      response.write("first");
+      entered.resolve();
+      await release.promise;
+    }
+    response.end("ok");
+  });
+  t.after(() => upstream.close());
+  const { app, modelEntityId } = await createRelayApp(t, { upstream });
+  const other = "inst_relay_other";
+  app.nodeAgentState.controlledInstances.put(instanceFixture(other, "other-token"));
+  const admin = { authorization: "Bearer agent-secret" };
+  const assigned = await app.inject({
+    method: "PUT", url: `/api/node-agent/instances/${other}/model-assignment`, headers: admin,
+    payload: { modelSelection: { modelEntityIds: [modelEntityId] }, modelEntityIds: [modelEntityId] },
+  });
+  assert.equal(assigned.statusCode, 200, assigned.body);
+  const configure = async (maxConcurrentRequests, maxConcurrentRequestsPerInstance) => {
+    const updated = await app.inject({
+      method: "PATCH", url: "/api/node-agent/settings/model-relay", headers: admin,
+      payload: { enabled: true, concurrency: { maxConcurrentRequests, maxConcurrentRequestsPerInstance } },
+    });
+    assert.equal(updated.statusCode, 200, updated.body);
+  };
+  const send = (id = "inst_relay_core") => app.inject({
+    method: "POST", url: relayUrl(id, modelEntityId, "openai-responses", "/echo"), payload: "{}",
+    headers: { authorization: id === other ? "Bearer other-token" : "Bearer instance-relay-token" },
+  });
+  await configure(2, 1);
+  const first = send();
+  try {
+    await entered.promise;
+    assert.equal((await send()).statusCode, 429);
+    assert.equal((await send(other)).statusCode, 200);
+    await configure(2, 2);
+    assert.equal((await send()).statusCode, 200);
+    await configure(1, 1);
+    assert.equal((await send(other)).statusCode, 429);
+  } finally {
+    release.resolve();
+  }
+  assert.equal((await first).body, "firstok");
+  assert.equal((await send(other)).statusCode, 200);
+  assert.equal(upstream.requests.length, 4);
+});
+
 test("relay enforces header size and per-instance concurrency limits", async (t) => {
   const upstream = await startUpstream((_request, response) => {
     response.writeHead(200, { "content-type": "text/plain" });
@@ -394,4 +445,12 @@ test("relay enforces header size and per-instance concurrency limits", async (t)
   releaseFirst();
   assert.equal((await first).statusCode, 200);
   assert.equal(upstream.requests.length, 1);
+  const settingsUrl = "/api/node-agent/settings/model-relay";
+  const admin = { authorization: "Bearer agent-secret" };
+  const inherited = await app.inject({ method: "GET", url: settingsUrl, headers: admin });
+  assert.equal(inherited.json().data.concurrency.maxConcurrentRequestsPerInstance, 1);
+  const concurrency = { maxConcurrentRequests: 256, maxConcurrentRequestsPerInstance: 48 };
+  const updated = await app.inject({ method: "PATCH", url: settingsUrl, headers: admin, payload: { enabled: true, concurrency } });
+  assert.deepEqual(updated.json().data.concurrency, concurrency);
+  assert.deepEqual(app.nodeAgentState.modelRelaySwitch.concurrency(), concurrency);
 });

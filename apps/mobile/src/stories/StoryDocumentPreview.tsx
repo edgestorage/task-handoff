@@ -1,5 +1,6 @@
 import { useCallback, useMemo, useState } from 'react';
 import { ActivityIndicator, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { repositoryFormattedJson, storyDocumentPreviewKind } from '@task-handoff/control-plane-client';
 import type { StoryContentPreview } from '@task-handoff/protocol/stories';
 import { WebView } from 'react-native-webview';
 import { EmptyState } from '../components/EmptyState';
@@ -9,13 +10,6 @@ import { useMobileControlPlaneRuntime } from '../control-plane/use-mobile-contro
 import { useI18n } from '../i18n';
 import { openSystemLink } from '../platform/links';
 import { useStoryEvents } from './use-story-events';
-
-const MARKDOWN_EXTENSIONS = new Set(['md', 'mdx', 'markdown']);
-const HTML_EXTENSIONS = new Set(['htm', 'html']);
-
-export function isHtmlStoryPath(storyPath?: string) {
-  return HTML_EXTENSIONS.has(storyPath?.split('.').pop()?.toLocaleLowerCase() || '');
-}
 
 export function htmlPreviewNavigationDisposition(url: string): 'local' | 'external' | 'blocked' {
   const normalized = url.trim().toLocaleLowerCase();
@@ -47,20 +41,16 @@ export function StoryDocumentPreview({ storyId, nodeId, storyPath, title }: { st
     }
   }, [nodeId, runtime.api, storyId, storyPath]);
   useStoryEvents(refresh, { storyId, nodeId });
-  const extension = storyPath?.split('.').pop()?.toLocaleLowerCase() || '';
+  const kind = storyDocumentPreviewKind(preview?.storyPath ?? '');
   const content = useMemo(() => {
     if (!preview) return '';
-    if (extension !== 'json') return preview.content;
-    try {
-      return JSON.stringify(JSON.parse(preview.content), null, 2);
-    } catch {
-      return preview.content;
-    }
-  }, [extension, preview]);
+    if (kind !== 'json') return preview.content;
+    return repositoryFormattedJson(preview.storyPath, preview.content) ?? preview.content;
+  }, [kind, preview]);
   if (!preview && !error) return <ActivityIndicator accessibilityLabel={t('common.loading')} style={styles.loading} />;
   if (!preview) return <EmptyState icon="alert-circle-outline" iconColor={colors.error} message={error || t('stories.previewError')} style={styles.loading} />;
   const header = <View style={styles.header}><Text style={[styles.title, { color: colors.text }]}>{title || storyPath}</Text><Text numberOfLines={2} style={[styles.meta, { color: colors.textMuted }]}>{storyPath} · {preview.size} B · {preview.revision.slice(0, 10)}</Text></View>;
-  if (isHtmlStoryPath(storyPath)) return <View style={[styles.htmlScreen, { backgroundColor: colors.background }]}><View style={styles.htmlHeader}>{header}</View><WebView
+  if (kind === 'html') return <View style={[styles.htmlScreen, { backgroundColor: colors.background }]}><View style={styles.htmlHeader}>{header}</View><WebView
     allowFileAccess={false}
     allowFileAccessFromFileURLs={false}
     allowUniversalAccessFromFileURLs={false}
@@ -82,6 +72,6 @@ export function StoryDocumentPreview({ storyId, nodeId, storyPath, title }: { st
     testID="story-html-preview"
     thirdPartyCookiesEnabled={false}
   /></View>;
-  return <ScrollView contentInsetAdjustmentBehavior="automatic" contentContainerStyle={[styles.content, { backgroundColor: colors.background }]}>{header}{MARKDOWN_EXTENSIONS.has(extension) ? <SafeMarkdown>{content}</SafeMarkdown> : <Text selectable style={[styles.plain, { color: colors.text }]}>{content}</Text>}</ScrollView>;
+  return <ScrollView contentInsetAdjustmentBehavior="automatic" contentContainerStyle={[styles.content, { backgroundColor: colors.background }]}>{header}{kind === 'markdown' ? <SafeMarkdown>{content}</SafeMarkdown> : <Text selectable style={[styles.plain, { color: colors.text }]}>{content}</Text>}</ScrollView>;
 }
 const styles = StyleSheet.create({ loading: { flex: 1 }, content: { gap: 18, padding: 16, paddingBottom: 32 }, header: { gap: 5 }, htmlHeader: { padding: 16 }, htmlScreen: { flex: 1 }, html: { flex: 1 }, title: { fontSize: 20, fontWeight: '600' }, meta: { fontSize: 13 }, plain: { fontFamily: 'monospace', fontSize: 13, lineHeight: 20 } });

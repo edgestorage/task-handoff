@@ -1,15 +1,15 @@
 import { relativeNodePathSegments, selectableLocalFolders } from "@task-handoff/control-plane-client";
-import { isManagedWorkspace } from "@task-handoff/protocol/control-plane";
+import { instanceCwdFolderAccess } from "@task-handoff/protocol/control-plane";
 import type { InstanceBoardItem, NodeLocalFolder } from "../../../api/types";
 import { nodeLocalFolderDisplayName } from "../nodePath.ts";
 
 export { partitionInstanceCwdFolders } from "@task-handoff/control-plane-client";
 
 export function selectableInstanceCwdFolders(instance: InstanceBoardItem, folders: NodeLocalFolder[]) {
-  if (isManagedWorkspace(instance)) return [];
-  const localRuntime = instance.runtime?.type === "local" || instance.runtime?.kind === "local";
+  const access = instanceCwdFolderAccess(instance);
+  if (access === "none") return [];
   const source = instance.source;
-  return selectableLocalFolders(folders, localRuntime, source.type === "local-folder" ? source.path : undefined);
+  return selectableLocalFolders(folders, access === "host", source.type === "local-folder" ? source.path : undefined);
 }
 
 export function filterInstanceCwdFolders<T extends { name?: string; path: string; localizedNames?: Record<string, string> }>(

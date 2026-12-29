@@ -57,6 +57,7 @@ function createNodeAgentMock(options = {}) {
       relay.source = "persisted";
       if (body.unknownModelPolicy) relay.unknownModelPolicy = body.unknownModelPolicy;
       if (body.imagePruning) relay.imagePruning = body.imagePruning;
+      if (body.concurrency) relay.concurrency = body.concurrency;
       return json(relay);
     }
     return error("NODE_AGENT_ROUTE_NOT_FOUND", `Unexpected node-agent request ${init.method || "GET"} ${requestPath}`, 404);
@@ -338,6 +339,25 @@ test("node relay settings reject enabling image pruning on nodes without the cap
   assert.equal(accepted.statusCode, 200, accepted.body);
   assert.deepEqual(mock.requests.at(-1).body, { enabled: true });
   assert.equal(mock.relay.imagePruning, undefined);
+});
+
+test("concurrency writes require the new capability and do not reach v0.0.84 nodes", async (t) => {
+  const url = "/api/nodes/node_relay/settings/model-relay";
+  const payload = { enabled: true, concurrency: { maxConcurrentRequests: 300, maxConcurrentRequestsPerInstance: 60 } };
+  const legacy = await createHarness(t, { capabilities: relayImagePruningCapabilities() });
+  const blocked = await legacy.app.inject({ method: "PATCH", url, payload });
+  assert.equal(blocked.statusCode, 409, blocked.body);
+  assert.equal(blocked.json().error.code, "NODE_MODEL_RELAY_CONCURRENCY_UNSUPPORTED");
+  assert.equal(legacy.mock.requests.some((request) => request.method === "PATCH"), false);
+
+  const capabilities = relayImagePruningCapabilities();
+  capabilities.managedModels.modelRelay.concurrency = true;
+  const { app, mock } = await createHarness(t, { capabilities });
+  const updated = await app.inject({ method: "PATCH", url, payload });
+  assert.equal(updated.statusCode, 200, updated.body);
+  assert.deepEqual(mock.requests.at(-1).body, payload);
+  assert.deepEqual(updated.json().data.concurrency, payload.concurrency);
+  assert.deepEqual((await app.inject({ method: "GET", url })).json().data.concurrency, payload.concurrency);
 });
 
 test("node relay settings stay scoped to the addressed node", async (t) => {

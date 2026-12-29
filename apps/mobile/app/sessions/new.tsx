@@ -6,13 +6,13 @@ import { View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AI_SESSION_DEFAULT_REASONING_EFFORT, aiSessionMessageForMentionSpans, type AiSessionMentionSpan, type AiSessionModelSelection, type AiSessionPermissionMode, type AiSessionReasoningEffort } from '@task-handoff/protocol/ai-sessions';
 import { supportsAiSessionComposerMentionKind, normalizeAiSessionReasoningEffortCapabilities } from '@task-handoff/protocol/ai-session-provider-capabilities';
-import { aiSessionMessageText, selectableLocalFolders, selectPreferredAiSessionCreationAgent, type AiSessionCatalogModelEntity, type ControlPlaneClient } from '@task-handoff/control-plane-client';
+import { aiSessionMessageText, selectPreferredAiSessionCreationAgent, type AiSessionCatalogModelEntity, type ControlPlaneClient } from '@task-handoff/control-plane-client';
 import { directoryAiSessionComposerMentionCapabilities, directoryAiSessionProviderCapability, supportsDirectoryAiSessionAttachmentOnlyMessages, supportsDirectoryAiSessionCreationMentions, supportsDirectoryAiSessionMessageMentions } from '@task-handoff/protocol/control-plane-directory';
 
 import { NewSessionForm } from '../../src/ai-sessions/NewSessionForm';
 import { NewWorktreeDialog } from '../../src/ai-sessions/NewWorktreeDialog';
 import { newSessionUsesAssistantPortrait } from '../../src/ai-sessions/assistant-story-hero';
-import { aiSessionFolderOptions, defaultAiSessionFolderId, initialAiSessionFolderId, initialInstanceId, instanceCreateGuidance, storyAiSessionCreationInstances, type AiSessionFolderOption } from '../../src/ai-sessions/new-session-types';
+import { initialAiSessionFolderId, initialInstanceId, instanceCreateGuidance, sessionProjectChoices, storyAiSessionCreationInstances, type AiSessionFolderOption } from '../../src/ai-sessions/new-session-types';
 import { createMobileAiSession, lifecycleGuidance } from '../../src/ai-sessions/session-lifecycle';
 import { aiSessionCreationAgentFor, aiSessionCreationPreferencesFor, getAiSessionCreationPreferences, rememberAiSessionCreationAgent, rememberAiSessionCreationPreferences, subscribeAiSessionCreationPreferences } from '../../src/ai-sessions/creation-preferences';
 import { resolveAiSessionCreationModelSelection } from '../../src/ai-sessions/model-selection';
@@ -169,18 +169,14 @@ export default function NewAiSessionRoute() {
     void mobileProfileStore.active().then(async (profile) => {
       if (!profile || profile.identity.controlPlaneId !== controlPlaneId || abort.signal.aborted) return;
       const api = createMobileControlPlaneClient(profile, mobileSecureStore).api;
-      const [nextFolders, source] = await Promise.all([
+      const [nextFolders, detailSource] = await Promise.all([
         api.resources.nodeLocalFolders(nodeId, abort.signal),
         api.resources.instanceWorkspaceSource(selectedInstanceId, abort.signal).catch(() => undefined),
       ]);
       if (abort.signal.aborted) return;
-      const selectable = source?.type === 'local-folder'
-        ? selectableLocalFolders(nextFolders, selectedInstance.runtime.type === 'local', source.path)
-        : [];
-      const folderOptions = aiSessionFolderOptions(source, selectedInstance.workspace.path, selectable, locale);
+      const { source, options: folderOptions, defaultFolderId } = sessionProjectChoices(selectedInstance, detailSource, nextFolders, locale);
       setFolderState({ controlPlaneId, instanceId: selectedInstanceId, folders: folderOptions });
       if (assistantFolderId) return;
-      const defaultFolderId = defaultAiSessionFolderId(source, selectedInstance.workspace.path, selectable);
       const requestedFolderId = useRequestedDefaults && selectedInstanceId === requestedInstanceId
         ? initialAiSessionFolderId(folderOptions, {
           cwd: requestedCwd,

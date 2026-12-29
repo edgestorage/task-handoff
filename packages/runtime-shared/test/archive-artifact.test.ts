@@ -163,16 +163,106 @@ test("artifact download times out instead of waiting for a stalled response body
   }
 });
 
-test("atomic directory replacement restores the old directory when the new rename fails", () => {
+test("atomic directory replacement restores the old directory when the new rename fails", async () => {
   const root = tempRoot("archive-replace");
   try {
     const target = path.join(root, "target");
     const staging = path.join(root, "missing-staging");
     fs.mkdirSync(target);
     fs.writeFileSync(path.join(target, "old.txt"), "old");
-    assert.throws(() => replaceDirectoryAtomically(target, staging));
+    await assert.rejects(replaceDirectoryAtomically(target, staging, { platform: "linux" }), /previous installation restored/);
     assert.equal(fs.readFileSync(path.join(target, "old.txt"), "utf8"), "old");
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
+});
+
+function swapFixture(context: test.TestContext) {
+  const root = tempRoot("managed-swap");
+  context.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const target = path.join(root, "app");
+  const staging = path.join(root, ".staging", "job", "root");
+  fs.mkdirSync(target);
+  fs.mkdirSync(staging, { recursive: true });
+  fs.writeFileSync(path.join(target, "version"), "old");
+  fs.writeFileSync(path.join(staging, "version"), "new");
+  const version = () => fs.readFileSync(path.join(target, "version"), "utf8");
+  const rename = fs.promises.rename;
+  const warnings: string[] = [];
+  const delays: number[] = [];
+  const options = {
+    platform: "win32" as const,
+    wait: async (milliseconds: number) => { delays.push(milliseconds); },
+    log: (message: string) => warnings.push(message),
+  };
+  return { root, target, staging, version, rename, warnings, delays, options };
+}
+
+for (const [code, lockedMs] of [["EPERM", 5_000], ["EBUSY", 20_000], ["EACCES", 31_000]] as const) {
+  test(`Windows ${code} for ${lockedMs}ms never moves the old install while preparing`, async (context) => {
+    const { target, staging, version, rename, options, delays, warnings } = swapFixture(context);
+    const elapsed = () => delays.reduce((total, current) => total + current, 0);
+    context.mock.method(fs.promises, "rename", async (source: string, destination: string) => {
+      if (source === staging && elapsed() < lockedMs) {
+        assert.equal(version(), "old");
+        throw Object.assign(new Error("locked exe"), { code });
+      }
+      return rename(source, destination);
+    });
+    const operation = replaceDirectoryAtomically(target, staging, options);
+    if (lockedMs > 30_000) {
+      await assert.rejects(operation, /prepare.*EACCES after 30000ms/);
+      assert.equal(elapsed(), 30_000);
+      assert.equal(version(), "old");
+    } else {
+      await operation;
+      assert.equal(version(), "new");
+    }
+    assert.deepEqual(delays.slice(0, 6), [100, 200, 400, 800, 1600, 2000]);
+    assert.ok(Math.max(...delays) <= 2000);
+    assert.match(warnings[0], new RegExp(`prepare.*${code}`));
+  });
+}
+
+test("a short failed switch leaves an independent retry budget for rollback", async (context) => {
+  const { target, staging, version, rename, options, delays } = swapFixture(context);
+  let rollbacks = 0;
+  context.mock.method(fs.promises, "rename", async (source: string, destination: string) => {
+    if (destination === target && (path.basename(source) === "ready" || rollbacks++ === 0)) {
+      throw Object.assign(new Error("in use"), { code: "EBUSY" });
+    }
+    return rename(source, destination);
+  });
+  await assert.rejects(replaceDirectoryAtomically(target, staging, options), /replace.*700ms.*previous installation restored/);
+  assert.deepEqual(delays, [100, 200, 400, 100]);
+  assert.equal(version(), "old");
+});
+
+test("rollback leaves an unexpected target untouched and reports the recovery path", async (context) => {
+  const { target, staging, version, rename, options, delays } = swapFixture(context);
+  let backup = "";
+  context.mock.method(fs.promises, "rename", async (source: string, destination: string) => {
+    if (source === target) backup = destination;
+    if (destination === target) {
+      fs.mkdirSync(target);
+      fs.writeFileSync(path.join(target, "version"), "unexpected");
+      throw Object.assign(new Error("switch failed"), { code: "EIO" });
+    }
+    return rename(source, destination);
+  });
+  await assert.rejects(replaceDirectoryAtomically(target, staging, options), (error: Error) => {
+    assert.match(error.message, /switch failed.*rollback failed/);
+    return error.message.endsWith(`Recovery path: ${backup}`);
+  });
+  assert.equal(version(), "unexpected");
+  assert.equal(fs.readFileSync(path.join(backup, "version"), "utf8"), "old");
+  assert.deepEqual(delays, []);
+});
+
+test("backup cleanup cannot fail a committed switch", async (context) => {
+  const { target, staging, version, options, warnings } = swapFixture(context);
+  context.mock.method(fs.promises, "rm", async () => { throw Object.assign(new Error("backup busy"), { code: "EBUSY" }); });
+  await replaceDirectoryAtomically(target, staging, options);
+  assert.equal(version(), "new");
+  assert.match(warnings[0], /cleanup.*previous-.*backup busy/);
 });

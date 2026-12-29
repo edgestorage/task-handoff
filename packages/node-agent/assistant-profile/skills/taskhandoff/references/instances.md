@@ -30,7 +30,7 @@ jq 'map({id, name, nodeId, status, connectionStatus, ready, shell: .capabilities
 
 | 维度 | 选择 | 关键约束 |
 | --- | --- | --- |
-| 工作区 | 仓库（Git 项目）或节点本地文件夹 | 本地文件夹直接绑定宿主机路径，只有该节点能创建；私有仓库按需选择托管凭据。 |
+| 工作区 | 本地实例独立启动，可在实例设置中指定或清空主文件夹。主文件夹是新会话的默认项目，仍可选择其他项目。 | Docker 可使用独立工作区、从 Git 初始化或把节点文件夹映射到容器；映射内的修改会写回宿主机。 |
 | 节点 | 负责运行的节点 | 决定可用运行时、本地目录和模型副本；节点必须在线。 |
 | 运行时 | Docker Runtime 或 Local Runtime | Docker 适合多实例和隔离；Local 直接用宿主机工具，同一宿主用户只能运行一个本地实例。 |
 | 模型 | Codex 用 `openai-responses`，OpenCode 用 `openai-chat-completions` | 不要假设同一个模型名同时适配两个 Agent；创建前先用模型发现和测试验证端点。 |

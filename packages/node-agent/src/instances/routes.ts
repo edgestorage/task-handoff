@@ -6,6 +6,7 @@ import {
   ControlledInstanceHeartbeatSchema,
   ControlledInstanceRegisterSchema,
   NODE_AGENT_PROTOCOL_VERSION_HEADER,
+  projectInstanceWorkspace,
   type ControlledInstance,
   type ControlledInstanceHeartbeat,
   type ControlledInstanceRegister,
@@ -72,7 +73,7 @@ type Operations = {
 export function registerInstanceManagementRoutes(app: FastifyInstance, operations: Operations) {
   app.get("/api/node-agent/instances", async (request, reply) => {
     const query = InstanceFleetQuerySchema.parse(request.query || {});
-    const listed = operations.list();
+    const listed = operations.list().map(projectInstanceWorkspace);
     const directory = query.projection === INSTANCE_DIRECTORY_PROJECTION
       || request.headers[INSTANCE_PROJECTION_HEADER] === INSTANCE_DIRECTORY_PROJECTION;
     const builtinProviders = instanceBuiltinProvidersFromHeaders(request.headers);

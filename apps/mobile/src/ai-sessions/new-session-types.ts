@@ -2,7 +2,7 @@ import type { ReactNode } from 'react';
 import type { AiSessionMentionSpan, AiSessionModelSelection, AiSessionPermissionMode, AiSessionReasoningEffort } from '@task-handoff/protocol/ai-sessions';
 import type { RepositoryAiSessionWorkspace } from '@task-handoff/protocol/repository';
 import type { ControlPlaneInstanceDirectoryEntry, ControlPlaneNodeDirectoryEntry } from '@task-handoff/protocol/control-plane-directory';
-import { controlPlaneLocalFolderDisplayName, latestStorySessionForCreation, relativeNodePathSegments, type ControlPlaneAiSessions, type ControlPlaneNodeLocalFolder } from '@task-handoff/control-plane-client';
+import { controlPlaneLocalFolderDisplayName, latestStorySessionForCreation, relativeNodePathSegments, selectableLocalFolders, type ControlPlaneAiSessions, type ControlPlaneNodeLocalFolder } from '@task-handoff/control-plane-client';
 import type { MobileModelGroup } from './model-selection';
 import { storyTreeSessionForest } from '../stories/story-tree-model';
 import type { ComposerAttachment } from './ComposerAttachments';
@@ -79,6 +79,23 @@ export type NewSessionFormProps = {
 export function initialInstanceId(instances: readonly ControlPlaneInstanceDirectoryEntry[], requested?: string) {
   if (requested && instances.some((instance) => instance.id === requested)) return requested;
   return instances.find(canCreateSession)?.id ?? instances[0]?.id ?? '';
+}
+
+export function sessionProjectChoices(
+  instance: Pick<ControlPlaneInstanceDirectoryEntry, 'runtime' | 'workspace'>,
+  source: InstanceWorkspaceSource | undefined,
+  folders: readonly ControlPlaneNodeLocalFolder[],
+  locale?: string,
+) {
+  const local = instance.runtime.type === 'local';
+  const selectable = source?.type === 'local-folder' ? selectableLocalFolders(folders, local, source.path) : [];
+  return {
+    source,
+    options: aiSessionFolderOptions(source, instance.workspace.path, selectable, locale),
+    defaultFolderId: local && source?.localFolderId
+      ? selectable.find((folder) => folder.id === source.localFolderId)?.id
+      : defaultAiSessionFolderId(source, instance.workspace.path, selectable),
+  };
 }
 
 export function defaultAiSessionFolderId(

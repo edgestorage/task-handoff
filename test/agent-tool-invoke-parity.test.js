@@ -26,6 +26,7 @@ test("agent tool invocation matches shared Node/Rust auth and body fixtures", as
   const app = require("fastify")();
   app.addContentTypeParser("application/octet-stream", (_request, payload, done) => done(null, payload));
   new StoryAgentToolBridge({
+    resolveInstanceTools: async () => [],
     token: "fixture-token",
     endpoint: "http://test.invalid",
     service: { invoke: async () => ({ ok: true }), invokeAgentRun: async () => ({ ok: true }) },

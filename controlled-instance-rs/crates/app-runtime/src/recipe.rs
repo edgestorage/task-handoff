@@ -1,3 +1,5 @@
+mod package_directory;
+
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
@@ -31,10 +33,9 @@ use crate::{
     executable_resolver::{ExecutableResolverOptions, Platform},
     install_environment::{AppInstallEnvironmentManager, AppInstallExecutionPolicy},
     native_package::{
-        managed_native_app_root, managed_native_app_staging, normalized_https_url, npm_tarball_url,
-        read_native_app_manifest, valid_https_url, valid_native_launch_path,
-        valid_native_package_name, valid_native_package_version, NativeAppManifest,
-        NativePackageIntegrity,
+        managed_native_app_root, normalized_https_url, npm_tarball_url, read_native_app_manifest,
+        valid_https_url, valid_native_launch_path, valid_native_package_name,
+        valid_native_package_version, NativeAppManifest, NativePackageIntegrity,
     },
     resolve_executable, InstallRecipe,
 };
@@ -604,7 +605,7 @@ impl AppRecipeExecutor {
                     }
                 }
             }
-            let staging = managed_node_package_staging(&self.install_base_dir, &context.app_id)?;
+            let parent = package_directory::prepare_parent(&target, context).await?;
             let pinned_version = version.unwrap_or_default();
             let attempts = node_package_registry_attempts(
                 source_policy.and_then(|policy| policy.effective.npm_registry.as_deref()),
@@ -642,31 +643,44 @@ impl AppRecipeExecutor {
                         }
                     }
                 }
-                let _ = fs::remove_dir_all(&staging);
-                fs::create_dir_all(&staging).map_err(|error| {
-                    AppRecipeExecutionError::new("storage_error", error.to_string(), false)
-                })?;
-                let attempt_env = with_npm_registry(&npm_env, registry.as_deref());
-                let command = node_package_command(
-                    operation,
-                    packages,
-                    version,
-                    Some(&staging),
-                    recipe_privilege,
-                    &context.capabilities,
-                    &attempt_env,
-                )?;
-                let result = match self.run_command(command, context).await {
-                    Ok(result) => result,
-                    Err(error) => {
-                        let _ = fs::remove_dir_all(&staging);
-                        return Err(error);
+                let workspace = package_directory::create_staging(&parent, &context.app_id)?;
+                let staging = workspace.join("root");
+                let attempt = async {
+                    fs::create_dir(&staging).map_err(storage_error)?;
+                    let attempt_env = with_npm_registry(&npm_env, registry.as_deref());
+                    let command = node_package_command(
+                        operation,
+                        packages,
+                        version,
+                        Some(&staging),
+                        recipe_privilege,
+                        &context.capabilities,
+                        &attempt_env,
+                    )?;
+                    let result = self.run_command(command, context).await?;
+                    if result.exit_code == 0 {
+                        verify_managed_node_package(
+                            &staging,
+                            packages,
+                            bin_name.unwrap_or(&context.app_id),
+                        )?;
+                        write_managed_node_package_manifest(
+                            &staging,
+                            &context.app_id,
+                            packages,
+                            pinned_version,
+                            context.pinned,
+                        )?;
+                        package_directory::replace(&target, &staging, context).await?;
                     }
-                };
+                    Ok::<_, AppRecipeExecutionError>(result)
+                }
+                .await;
+                package_directory::cleanup(&workspace, context).await;
+                let result = attempt?;
                 if result.exit_code != 0 {
                     let retry =
                         index + 1 < attempts.len() && npm_failure_is_network(&result.stderr);
-                    let _ = fs::remove_dir_all(&staging);
                     if retry {
                         let failed = registry.as_deref().unwrap_or("npm configuration");
                         write_recipe_log(
@@ -687,30 +701,6 @@ impl AppRecipeExecutor {
                         }),
                         true,
                     ));
-                }
-                if let Err(error) = verify_managed_node_package(
-                    &staging,
-                    packages,
-                    bin_name.unwrap_or(&context.app_id),
-                ) {
-                    let _ = fs::remove_dir_all(&staging);
-                    return Err(error);
-                }
-                if let Err(error) = write_managed_node_package_manifest(
-                    &staging,
-                    &context.app_id,
-                    packages,
-                    pinned_version,
-                    context.pinned,
-                ) {
-                    let _ = fs::remove_dir_all(&staging);
-                    return Err(error);
-                }
-                if let Err(error) =
-                    replace_managed_node_package(&self.install_base_dir, &context.app_id, &staging)
-                {
-                    let _ = fs::remove_dir_all(&staging);
-                    return Err(error);
                 }
                 return Ok(bounded(if result.stdout.is_empty() {
                     &result.stderr
@@ -855,16 +845,8 @@ impl AppRecipeExecutor {
         let registry = source_policy
             .and_then(|policy| policy.effective.npm_registry.as_deref())
             .or_else(|| npm_registry_from_env(&self.env));
-        let staging = managed_native_app_staging(&self.install_base_dir, &context.app_id);
-        if let Some(parent) = staging.parent() {
-            fs::create_dir_all(parent).map_err(storage_error)?;
-        }
-        fs::create_dir_all(&staging).map_err(storage_error)?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let _ = fs::set_permissions(&staging, fs::Permissions::from_mode(0o700));
-        }
+        let parent = package_directory::prepare_parent(&target, context).await?;
+        let staging = package_directory::create_staging(&parent, &context.app_id)?;
         let artifact = staging.join("artifact.tgz");
         let extracted = staging.join("root");
         let result = async {
@@ -926,7 +908,7 @@ impl AppRecipeExecutor {
                 launch_path,
                 &files,
             )?;
-            replace_managed_native_package(&target, &extracted)?;
+            package_directory::replace(&target, &extracted, context).await?;
             Ok(bounded(if verify.stdout.is_empty() {
                 &verify.stderr
             } else {
@@ -934,7 +916,7 @@ impl AppRecipeExecutor {
             }))
         }
         .await;
-        let _ = fs::remove_dir_all(&staging);
+        package_directory::cleanup(&staging, context).await;
         result
     }
 
@@ -1608,35 +1590,6 @@ fn write_native_package_manifest(
     .map_err(storage_error)
 }
 
-fn replace_managed_native_package(
-    target: &Path,
-    staging: &Path,
-) -> Result<(), AppRecipeExecutionError> {
-    let parent = target.parent().ok_or_else(|| {
-        AppRecipeExecutionError::new(
-            "invalid_builtin_recipe",
-            "The native package install root has no parent directory.",
-            false,
-        )
-    })?;
-    fs::create_dir_all(parent).map_err(storage_error)?;
-    let previous = parent.join(format!(".previous-{}", uuid::Uuid::new_v4()));
-    if target.exists() {
-        fs::rename(target, &previous).map_err(storage_error)?;
-    }
-    if let Err(error) = fs::rename(staging, target) {
-        if target.exists() {
-            let _ = fs::remove_dir_all(target);
-        }
-        if previous.exists() {
-            let _ = fs::rename(&previous, target);
-        }
-        return Err(storage_error(error));
-    }
-    let _ = fs::remove_dir_all(previous);
-    Ok(())
-}
-
 fn native_tar_entry_path(path: &str) -> Result<Option<String>, AppRecipeExecutionError> {
     let path = path.trim_end_matches('/');
     if path == "package" {
@@ -2113,23 +2066,6 @@ fn managed_node_package_dir(
     Ok(install_base_dir.join(MANAGED_NODE_PACKAGE_DIR).join(app_id))
 }
 
-fn managed_node_package_staging(
-    install_base_dir: &Path,
-    app_id: &str,
-) -> Result<PathBuf, AppRecipeExecutionError> {
-    if !valid_managed_app_id(app_id) {
-        return Err(AppRecipeExecutionError::new(
-            "invalid_app_id",
-            "The managed app id is invalid.",
-            false,
-        ));
-    }
-    Ok(install_base_dir
-        .join(MANAGED_NODE_PACKAGE_DIR)
-        .join(".staging")
-        .join(format!("{app_id}-{}", uuid::Uuid::new_v4())))
-}
-
 fn verify_managed_node_package(
     staging: &Path,
     packages: &[String],
@@ -2220,44 +2156,6 @@ fn write_managed_node_package_manifest(
         ),
     )
     .map_err(|error| AppRecipeExecutionError::new("storage_error", error.to_string(), false))
-}
-
-fn replace_managed_node_package(
-    install_base_dir: &Path,
-    app_id: &str,
-    staging: &Path,
-) -> Result<(), AppRecipeExecutionError> {
-    let target = managed_node_package_dir(install_base_dir, app_id)?;
-    let previous = target.with_file_name(format!(
-        "{}.previous-{}",
-        target
-            .file_name()
-            .and_then(|value| value.to_str())
-            .unwrap_or(app_id),
-        uuid::Uuid::new_v4()
-    ));
-    if let Some(parent) = target.parent() {
-        fs::create_dir_all(parent).map_err(|error| {
-            AppRecipeExecutionError::new("storage_error", error.to_string(), false)
-        })?;
-    }
-    if target.exists() {
-        fs::rename(&target, &previous).map_err(|error| {
-            AppRecipeExecutionError::new("storage_error", error.to_string(), false)
-        })?;
-    }
-    if let Err(error) = fs::rename(staging, &target) {
-        if previous.exists() {
-            let _ = fs::rename(&previous, &target);
-        }
-        return Err(AppRecipeExecutionError::new(
-            "storage_error",
-            error.to_string(),
-            false,
-        ));
-    }
-    let _ = fs::remove_dir_all(previous);
-    Ok(())
 }
 
 fn node_package_command(
@@ -3547,9 +3445,8 @@ echo installed
         bin
     }
 
-    #[cfg(unix)]
-    fn managed_node_context(
-        output: Option<Arc<dyn Fn(&str, &str) + Send + Sync>>,
+    pub(super) fn managed_node_context(
+        output: Option<RecipeOutputHook>,
     ) -> AppRecipeExecutionContext {
         AppRecipeExecutionContext {
             pinned: false,

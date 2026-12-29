@@ -44,6 +44,7 @@ test("the topbar switcher separates row selection from mouse and keyboard instan
     "../../../components/ui/scroll-area": { ScrollArea },
     "../../../components/ui/context-menu": reka,
     "../useInstanceStatus": await import("../src/apps/control-plane/useInstanceStatus.ts"),
+    "../instanceConfigSync": await import("../src/apps/control-plane/instanceConfigSync.ts"),
   };
   const dropdown = Object.fromEntries(["", "Content", "Item", "Label", "Trigger", "Separator"].map((suffix) => {
     const name = `DropdownMenu${suffix}`;

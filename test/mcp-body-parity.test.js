@@ -20,7 +20,7 @@ test("MCP body parsing matches shared Node/Rust transport fixtures", async () =>
   const app = require("fastify")();
   // Match the instance's global streaming parser, not Fastify's buffer parser.
   app.addContentTypeParser("application/octet-stream", (_request, payload, done) => done(null, payload));
-  new StoryAgentToolBridge({ service: {}, resolveSession: () => undefined, endpoint: "http://test.invalid", token: "fixture-token" }).register(app);
+  new StoryAgentToolBridge({ service: {}, resolveInstanceTools: async () => [], resolveSession: () => undefined, endpoint: "http://test.invalid", token: "fixture-token" }).register(app);
   try {
     for (const fixture of fixtures) {
       const payload = fixture.hex ? Buffer.from(fixture.hex, "hex") : (fixture.prefix || "") + fixture.unit.repeat(fixture.repeat);

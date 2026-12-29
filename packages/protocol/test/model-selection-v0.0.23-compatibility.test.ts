@@ -87,7 +87,7 @@ test("model capabilities default to unsupported for v0.0.23 peers and ignore fut
     multiEntityAssignment: true,
     privateModelCatalog: true,
     stableModelIdentity: false,
-    modelRelay: { protocols: [], streaming: false, unknownModelPolicy: false, imagePruning: false },
+    modelRelay: { protocols: [], streaming: false, unknownModelPolicy: false, imagePruning: false, concurrency: false },
     requestMappings: false,
     providerCapabilities: false,
   });

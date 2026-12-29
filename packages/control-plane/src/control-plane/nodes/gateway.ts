@@ -35,6 +35,7 @@ import {
   NodeRuntimeSchema,
   UpdateCheckResultSchema,
   UpdateJobSchema,
+  supportsNodeModelRelayConcurrency,
   supportsNodeModelRelayImagePruning,
   supportsNodeModelRelay,
   supportsNodeNotifications,
@@ -364,6 +365,16 @@ export class ControlPlaneNodeAgentGateway {
   private modelRelayWriteBody(node: Node, parsed: UpdateNodeAgentModelRelay) {
     const capabilities = nodeAgentCapabilitiesFromPublicNode(node.capabilities);
     const body: UpdateNodeAgentModelRelay = { enabled: parsed.enabled };
+    if (parsed.concurrency !== undefined) {
+      if (!supportsNodeModelRelayConcurrency(capabilities)) {
+        throw Object.assign(new Error(`Node ${node.id} must be updated before model relay concurrency can be changed.`), {
+          statusCode: 409,
+          code: "NODE_MODEL_RELAY_CONCURRENCY_UNSUPPORTED",
+          details: { nodeId: node.id },
+        });
+      }
+      body.concurrency = parsed.concurrency;
+    }
     if (parsed.unknownModelPolicy !== undefined) {
       if (supportsNodeModelRelayUnknownModelPolicy(capabilities)) {
         body.unknownModelPolicy = parsed.unknownModelPolicy;
