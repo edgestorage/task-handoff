@@ -4,7 +4,6 @@
     :class="{ 'is-session-switching': switching }"
     :aria-label="t('sessions.widget.regionLabel')"
     :aria-hidden="switching || undefined"
-    :style="{ height: `${height}px`, minHeight: `${minHeight}px`, maxHeight: `${maxHeight}px` }"
   >
     <header class="session-th-mini-app-widget-header">
       <div class="session-th-mini-app-widget-heading">
@@ -12,6 +11,7 @@
         <small>{{ t("sessions.widget.subtitle") }}</small>
       </div>
       <div class="session-th-mini-app-widget-actions">
+        <ThMiniAppSaveButton :app="catalog?.app(instanceId, appId)" />
         <Button v-if="supportsTab" variant="ghost" size="icon-sm" :aria-label="t('sessions.widget.openTab')" :title="t('sessions.widget.openTab')" @click="emit('openTab', appId)">
           <ExternalLink :size="14" />
         </Button>
@@ -24,8 +24,9 @@
       </div>
     </header>
     <p v-if="storeError" class="session-th-mini-app-widget-error">{{ storeError }}</p>
-    <div v-if="app" class="session-th-mini-app-widget-body">
+    <div class="session-th-mini-app-widget-body" :style="{ height: `${height}px` }">
       <ThMiniAppSurface
+        v-if="app"
         :key="surfaceKey"
         ref="surfaceRef"
         :app-id="app.id"
@@ -36,21 +37,44 @@
         :title="app.name"
         @ready-change="surfaceReady = $event"
       />
+      <div v-else class="session-th-mini-app-widget-state">{{ t("sessions.widget.loading") }}</div>
     </div>
-    <div v-else class="session-th-mini-app-widget-state">
-      {{ t("sessions.widget.loading") }}
-    </div>
+    <div
+      v-if="app && preferences.minHeight < preferences.maxHeight"
+      class="session-th-mini-app-widget-resize"
+      role="separator"
+      aria-orientation="horizontal"
+      :aria-label="t('sessions.widget.resize')"
+      :title="t('sessions.widget.resize')"
+      :aria-valuemin="preferences.minHeight"
+      :aria-valuemax="preferences.maxHeight"
+      :aria-valuenow="height"
+      :tabindex="switching ? -1 : 0"
+      @pointerdown="startResize"
+      @pointermove="moveResize"
+      @pointerup="finishResize"
+      @pointercancel="finishResize"
+      @lostpointercapture="finishResize"
+      @dblclick.prevent.stop="resizeTo(preferences.defaultHeight)"
+      @keydown.up.prevent.stop="resizeTo(height - 10)"
+      @keydown.down.prevent.stop="resizeTo(height + 10)"
+      @keydown.home.prevent.stop="resizeTo(preferences.minHeight)"
+      @keydown.end.prevent.stop="resizeTo(preferences.maxHeight)"
+      @keydown.enter.prevent.stop="resizeTo(preferences.defaultHeight)"
+    />
   </section>
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, inject, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { ExternalLink, RefreshCw, X } from "@lucide/vue";
-import type { ThMiniAppAgentInvocationRequestEvent } from "@task-handoff/protocol/th-mini-app-widget";
+import { ThMiniAppWidgetPreferencesSchema, type ThMiniAppAgentInvocationRequestEvent } from "@task-handoff/protocol/th-mini-app-widget";
 import { Button } from "../../../components/ui/button";
 import { sharedControlPlaneClient } from "../../../api/sharedClient.ts";
 import ThMiniAppSurface from "./ThMiniAppSurface.vue";
+import ThMiniAppSaveButton from "../shared/ThMiniAppSaveButton.vue";
+import { thMiniAppCatalogKey } from "../useThMiniAppCatalog.ts";
 import { useThMiniAppWidgetStore } from "./useThMiniAppWidgetStore.ts";
 
 const props = defineProps<{
@@ -61,27 +85,68 @@ const props = defineProps<{
   switching?: boolean;
 }>();
 
-const emit = defineEmits<{ dismissed: []; openTab: [appId: string] }>();
+const emit = defineEmits<{ dismissed: []; openTab: [appId: string]; resize: [] }>();
 const { t } = useI18n();
 const store = useThMiniAppWidgetStore();
+const catalog = inject(thMiniAppCatalogKey);
+watch(() => props.instanceId, (instanceId) => void catalog?.ensure([instanceId]), { immediate: true });
 const surfaceRef = ref<InstanceType<typeof ThMiniAppSurface>>();
 const surfaceReady = ref(false);
 const surfaceKey = ref(0);
 const claimed = new Set<string>();
 const cancelledInvocations = new Set<string>();
 const cardError = ref("");
-const app = computed(() => store.apps[`${props.instanceId}\u0000${props.appId}`]);
-const preferences = computed(() => store.appWidgets[`${props.instanceId}\u0000${props.appId}`]);
-const supportsTab = computed(() => store.appSurfaces[`${props.instanceId}\u0000${props.appId}`]?.includes("tab") === true);
+const appKey = computed(() => `${props.instanceId}\u0000${props.appId}`);
+const app = computed(() => store.apps[appKey.value]);
+const defaultPreferences = ThMiniAppWidgetPreferencesSchema.parse({});
+const preferences = computed(() => store.appWidgets[appKey.value] ?? defaultPreferences);
+const supportsTab = computed(() => store.appSurfaces[appKey.value]?.includes("tab") === true);
 const requiresAgentChannel = computed(() => {
-  const catalog = store.catalogs[`${props.instanceId}\u0000${props.appId}`]?.catalog;
+  const catalog = store.catalogs[appKey.value]?.catalog;
   return catalog?.tools.some((tool) => tool.implementation === "frontend") === true;
 });
-const hostMaxHeight = 720;
-const minHeight = computed(() => Math.min(preferences.value?.minHeight ?? 200, hostMaxHeight));
-const maxHeight = computed(() => Math.max(minHeight.value, Math.min(preferences.value?.maxHeight ?? hostMaxHeight, hostMaxHeight)));
-const height = computed(() => Math.min(Math.max(preferences.value?.defaultHeight ?? 360, minHeight.value), maxHeight.value));
-const storeError = computed(() => cardError.value || store.catalogs[`${props.instanceId}\u0000${props.appId}`]?.error || "");
+const storeError = computed(() => cardError.value || store.catalogs[appKey.value]?.error || "");
+const resizedHeight = ref<number>();
+const height = computed(() => clampHeight(resizedHeight.value ?? preferences.value.defaultHeight));
+let drag: { pointerId: number; startY: number; startHeight: number; handle: HTMLElement } | undefined;
+
+function clampHeight(value: number) {
+  const { minHeight, maxHeight } = preferences.value;
+  return Math.min(maxHeight, Math.max(minHeight, Math.round(value)));
+}
+
+function resizeTo(value: number) {
+  const next = clampHeight(value);
+  if (next === height.value || props.switching) return;
+  emit("resize");
+  resizedHeight.value = next === preferences.value.defaultHeight ? undefined : next;
+}
+
+function startResize(event: PointerEvent) {
+  if (event.button !== 0 || drag || props.switching) return;
+  const handle = event.currentTarget as HTMLElement;
+  event.preventDefault();
+  handle.setPointerCapture(event.pointerId);
+  drag = { pointerId: event.pointerId, startY: event.clientY, startHeight: height.value, handle };
+}
+
+function moveResize(event: PointerEvent) {
+  if (drag && event.pointerId === drag.pointerId) resizeTo(drag.startHeight + event.clientY - drag.startY);
+}
+
+function finishResize(event?: PointerEvent) {
+  if (!drag || (event && event.pointerId !== drag.pointerId)) return;
+  const { handle, pointerId } = drag;
+  drag = undefined;
+  if (handle.hasPointerCapture(pointerId)) handle.releasePointerCapture(pointerId);
+}
+
+watch([appKey, () => props.sessionId, () => props.appRevision], () => {
+  finishResize();
+  resizedHeight.value = undefined;
+});
+watch([() => props.switching, () => preferences.value.minHeight, () => preferences.value.maxHeight], () => finishResize());
+onBeforeUnmount(() => finishResize());
 
 let unsubscribeInvocation: (() => void) | undefined;
 let unsubscribeCancellation: (() => void) | undefined;
@@ -234,8 +299,34 @@ defineExpose({ processPending });
   white-space: nowrap;
 }
 .session-th-mini-app-widget-actions { display: flex; flex: none; align-items: center; gap: 2px; }
-.session-th-mini-app-widget-body { display: flex; flex: 1; min-height: 0; }
+.session-th-mini-app-widget-body { display: flex; flex: none; min-width: 0; }
 .session-th-mini-app-widget-body :deep(.th-mini-app-surface) { flex: 1; }
+.session-th-mini-app-widget-resize {
+  display: grid;
+  flex: none;
+  height: 14px;
+  place-items: center;
+  border-top: 1px solid var(--line-subtle);
+  color: var(--text-subtle);
+  cursor: ns-resize;
+  touch-action: none;
+  user-select: none;
+}
+.session-th-mini-app-widget-resize::before {
+  width: 32px;
+  height: 3px;
+  border-radius: 999px;
+  background: currentColor;
+  content: "";
+}
+.session-th-mini-app-widget-resize:is(:hover, :active, :focus-visible) {
+  color: var(--text-strong);
+  background: var(--surface-hover);
+}
+.session-th-mini-app-widget-resize:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
+@media (pointer: coarse) {
+  .session-th-mini-app-widget-resize { height: 28px; }
+}
 .session-th-mini-app-widget-state { display: flex; flex: 1; align-items: center; justify-content: center; color: var(--text-muted); font-size: 12px; }
 .session-th-mini-app-widget-error { margin: 0; padding: 8px 12px; color: var(--status-danger); font-size: 12px; }
 @media (prefers-reduced-motion: reduce) {

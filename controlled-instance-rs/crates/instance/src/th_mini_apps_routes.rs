@@ -4,18 +4,21 @@ use std::path::PathBuf;
 use axum::{
     body::Body,
     extract::{Path, State},
-    http::{header, HeaderValue, StatusCode},
+    http::{header, HeaderMap, HeaderValue, StatusCode},
     response::{IntoResponse, Response},
     routing::{delete, get, post},
     Json, Router,
 };
+use futures_util::StreamExt;
 use serde::Deserialize;
 use serde_json::json;
+use tokio::io::AsyncWriteExt;
 
 use crate::{
     state::AppState,
     th_mini_app_bridge::ThMiniAppBridgeError,
     th_mini_apps::{
+        restrict_path,
         ThMiniAppAgentTool, ThMiniAppPackageError, ThMiniAppPackageErrorCode,
         ThMiniAppPackageGcInput,
     },
@@ -23,6 +26,8 @@ use crate::{
 use controlled_instance_protocol::{
     ThMiniAppBridgeBinding, ThMiniAppBridgeCancelInput, ThMiniAppBridgeErrorCode,
     ThMiniAppBridgeInvokeInput, ThMiniAppErrorCode, ThMiniAppInvokeOptions, ThMiniAppMethodEffect,
+    TH_MINI_APP_MAX_PACKAGE_BYTES, TH_MINI_APP_STORE_DIGEST_HEADER,
+    TH_MINI_APP_STORE_INGEST_PATH, TH_MINI_APP_STORE_SIZE_HEADER,
 };
 use controlled_instance_workspace::{
     file_access_scope_mode, instance_workspace_root, resolve_runtime_path,
@@ -38,6 +43,8 @@ pub(crate) fn routes() -> Router<AppState> {
             "/api/internal/node-agent/th-mini-apps/gc",
             post(collect_garbage),
         )
+        .route(TH_MINI_APP_STORE_INGEST_PATH, post(ingest_store_archive))
+        .route("/api/internal/node-agent/th-mini-apps/project", post(managed_project))
         .route(
             "/api/internal/node-agent/th-mini-apps/agent/invoke",
             post(invoke_agent_backend),
@@ -217,7 +224,12 @@ fn package_error(error: ThMiniAppPackageError) -> Response {
     if let Some(path) = error.path {
         payload["path"] = json!(path);
     }
-    (StatusCode::BAD_REQUEST, Json(json!({ "error": payload }))).into_response()
+    let status = if error.code == ThMiniAppPackageErrorCode::PackageTooLarge {
+        StatusCode::PAYLOAD_TOO_LARGE
+    } else {
+        StatusCode::BAD_REQUEST
+    };
+    (status, Json(json!({ "error": payload }))).into_response()
 }
 
 fn invalid_request(message: impl Into<String>) -> Response {
@@ -226,6 +238,80 @@ fn invalid_request(message: impl Into<String>) -> Response {
         message: message.into(),
         path: None,
     })
+}
+
+fn invalid_package(message: impl Into<String>) -> ThMiniAppPackageError {
+    ThMiniAppPackageError {
+        code: ThMiniAppPackageErrorCode::InvalidPackage,
+        message: message.into(),
+        path: None,
+    }
+}
+
+fn store_header<'a>(headers: &'a HeaderMap, name: &str) -> Result<&'a str, ThMiniAppPackageError> {
+    headers
+        .get(name)
+        .and_then(|value| value.to_str().ok())
+        .ok_or_else(|| invalid_package(format!("{name} header is required.")))
+}
+
+fn valid_store_digest(value: &str) -> bool {
+    let Some(hex) = value.strip_prefix("sha256:") else {
+        return false;
+    };
+    hex.len() == 64
+        && hex
+            .bytes()
+            .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+async fn write_store_archive(
+    body: Body,
+    archive_path: &std::path::Path,
+    declared_size_bytes: u64,
+) -> Result<(), ThMiniAppPackageError> {
+    let mut output = tokio::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(archive_path)
+        .await
+        .map_err(|error| invalid_package(error.to_string()))?;
+    let mut stream = body.into_data_stream();
+    let mut total_bytes = 0_u64;
+    while let Some(chunk) = stream.next().await {
+        let chunk = chunk.map_err(|error| invalid_package(error.to_string()))?;
+        total_bytes = total_bytes.saturating_add(chunk.len() as u64);
+        if total_bytes > TH_MINI_APP_MAX_PACKAGE_BYTES {
+            return Err(ThMiniAppPackageError {
+                code: ThMiniAppPackageErrorCode::PackageTooLarge,
+                message: format!(
+                    "Package archive exceeds {TH_MINI_APP_MAX_PACKAGE_BYTES} bytes."
+                ),
+                path: None,
+            });
+        }
+        if total_bytes > declared_size_bytes {
+            return Err(invalid_package(format!(
+                "Package archive exceeds the declared {declared_size_bytes} bytes."
+            )));
+        }
+        output
+            .write_all(&chunk)
+            .await
+            .map_err(|error| invalid_package(error.to_string()))?;
+    }
+    output
+        .flush()
+        .await
+        .map_err(|error| invalid_package(error.to_string()))?;
+    drop(output);
+    if total_bytes != declared_size_bytes {
+        return Err(invalid_package(format!(
+            "Package archive contained {total_bytes} bytes but declared {declared_size_bytes} bytes."
+        )));
+    }
+    restrict_path(archive_path, 0o600)?;
+    Ok(())
 }
 
 fn invalid_bridge_request(message: impl Into<String>) -> Response {
@@ -531,10 +617,35 @@ async fn prepare_revision(
         Ok(prepared) => Json(json!({
             "data": {
                 "appRevision": prepared.app_revision,
+                "projectDigest": prepared.project_digest,
                 "manifest": prepared.manifest,
             }
         }))
         .into_response(),
+        Err(error) => package_error(error),
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ProjectRequest {
+    project_digest: String,
+    workspace: Option<String>,
+}
+
+async fn managed_project(State(state): State<AppState>, Json(input): Json<ProjectRequest>) -> Response {
+    if let Some(response) = require_enabled(&state) {
+        return response;
+    }
+    let store = state.th_mini_apps.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let result = match input.workspace {
+        Some(workspace) => authorized_package_directory(&workspace)
+            .and_then(|path| store.checkout_project(&input.project_digest, &path))
+            .map(|path| json!({"projectPath": path})),
+        None => store.verify_project(&input.project_digest).map(|_| json!({"verified": true})),
+    };
+    match result {
+        Ok(data) => Json(json!({"data": data})).into_response(),
         Err(error) => package_error(error),
     }
 }
@@ -555,6 +666,65 @@ async fn collect_garbage(
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
         .collect_garbage(input);
+    match result {
+        Ok(result) => Json(json!({ "data": result })).into_response(),
+        Err(error) => package_error(error),
+    }
+}
+
+async fn ingest_store_archive(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    body: Body,
+) -> Response {
+    if let Some(response) = require_enabled(&state) {
+        return response;
+    }
+    let digest = match store_header(&headers, TH_MINI_APP_STORE_DIGEST_HEADER) {
+        Ok(value) if valid_store_digest(value) => value.to_string(),
+        Ok(_) => {
+            return package_error(invalid_package(
+                "Package archive digest must be sha256:<64 lowercase hex characters>.",
+            ))
+        }
+        Err(error) => return package_error(error),
+    };
+    let size_bytes = match store_header(&headers, TH_MINI_APP_STORE_SIZE_HEADER) {
+        Ok(value) => {
+            if value.is_empty() || !value.bytes().all(|byte| byte.is_ascii_digit()) {
+                return package_error(invalid_package(
+                    "Package archive size must be a positive integer.",
+                ));
+            }
+            match value.parse::<u64>() {
+                Ok(size) if size > 0 && size <= TH_MINI_APP_MAX_PACKAGE_BYTES => size,
+                _ => {
+                    return package_error(invalid_package(
+                        "Package archive size must be a positive integer within the supported limit.",
+                    ))
+                }
+            }
+        }
+        Err(error) => return package_error(error),
+    };
+    let staging = {
+        let mut store = state
+            .th_mini_apps
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        match store.begin_store_ingest(&digest, size_bytes) {
+            Ok(staging) => staging,
+            Err(error) => return package_error(error),
+        }
+    };
+    if let Err(error) = write_store_archive(body, staging.archive_path(), size_bytes).await {
+        return package_error(error);
+    }
+    let result = state
+        .th_mini_apps
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .ingest_staged_archive(staging, &digest, size_bytes);
     match result {
         Ok(result) => Json(json!({ "data": result })).into_response(),
         Err(error) => package_error(error),

@@ -152,6 +152,7 @@ test("one TH Mini App crosses Agent creation, both hosts, backend Bridge, cancel
   const projectV2 = path.join(workspaceRoot, "app-v2");
   fs.cpSync(source, projectV1, { recursive: true });
   addWaitMethod(projectV1);
+  fs.writeFileSync(path.join(projectV1, "source.ts"), "managed source");
   fs.cpSync(projectV1, projectV2, { recursive: true });
   const projectV2ManifestPath = path.join(projectV2, "th-mini-app.json");
   const projectV2Manifest = JSON.parse(fs.readFileSync(projectV2ManifestPath, "utf8"));
@@ -250,6 +251,24 @@ test("one TH Mini App crosses Agent creation, both hosts, backend Bridge, cancel
   assert.equal(created.instanceId, instanceId);
   assert.equal(created.storyId, storyId);
   assert.equal(created.revision, 1);
+  assert.equal(created.retention, "temporary");
+  fs.rmSync(projectV1, { recursive: true });
+  const selection = { appId: created.appId, expectedRevision: 1 };
+  const saved = await invokeAgentTool("th_mini_app_save", selection);
+  assert.equal(saved.statusCode, 200, saved.body);
+  assert.equal(saved.json().data.retention, "saved");
+  assert.equal(saved.json().data.appId, created.appId);
+  assert.equal(saved.json().data.revision, 1);
+  const checkout = await invokeAgentTool("th_mini_app_checkout", { ...selection, workspace: workspaceRoot });
+  assert.equal(checkout.statusCode, 200, checkout.body);
+  assert.equal(fs.readFileSync(path.join(checkout.json().data.projectPath, "source.ts"), "utf8"), "managed source");
+  const fork = await invokeAgentTool("th_mini_app_fork", selection);
+  assert.equal(fork.statusCode, 200, fork.body);
+  assert.notEqual(fork.json().data.appId, created.appId);
+  assert.equal(fork.json().data.source, "local");
+  assert.equal(fork.json().data.storyId, undefined);
+  const temporary = await invokeAgentTool("th_mini_app_list", { retention: "temporary" });
+  assert.deepEqual(temporary.json().data.apps, []);
   assert.match(created.frontendDigest, /^sha256:[a-f0-9]{64}$/);
   assert.match(created.backendDigest, /^sha256:[a-f0-9]{64}$/);
 
@@ -467,6 +486,7 @@ test("one TH Mini App crosses Agent creation, both hosts, backend Bridge, cancel
   const finalSnapshot = finalSnapshotResponse.json().data;
   const finalApp = finalSnapshot.apps.find((app: { id: string }) => app.id === created.appId);
   assert.equal(finalApp.status, "active");
+  assert.equal(finalApp.retention, "saved");
   assert.equal(finalApp.revision, 2);
   assert.equal(finalApp.name, "Workspace panel v2");
   assert.equal(finalApp.description, "Read workspace state v2");

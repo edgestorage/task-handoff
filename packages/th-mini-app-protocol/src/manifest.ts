@@ -22,6 +22,7 @@ import {
   ThMiniAppMethodIdSchema,
   ThMiniAppPackagePathSchema,
   ThMiniAppRevisionSchema,
+  ThMiniAppSemVerSchema,
   assertValidThMiniAppJsonSchema,
   isSafeThMiniAppPackagePath,
   type ThMiniAppCapability,
@@ -306,6 +307,10 @@ export const ThMiniAppManifestSchema = z
   .object({
     schemaVersion: z.literal(TH_MINI_APP_PACKAGE_SCHEMA_VERSION),
     kind: z.literal("th-mini-app"),
+    /** Stable publisher-owned identity required for store packages. */
+    miniAppId: ThMiniAppIdSchema.optional(),
+    /** Canonical SemVer 2.0.0 version required for store packages. */
+    version: ThMiniAppSemVerSchema.optional(),
     name: z.string().trim().min(1).max(120),
     description: z.string().trim().max(500).optional(),
     frontend: ThMiniAppFrontendConfigSchema,
@@ -449,6 +454,8 @@ export type ThMiniAppPackageError = z.infer<typeof ThMiniAppPackageErrorSchema>;
 
 export const ThMiniAppPackageGcInputSchema = z
   .object({
+    deletedAppIds: z.array(z.string().min(1)).max(1000),
+    liveProjectDigests: z.array(ThMiniAppDigestSchema).max(100_000),
     liveManifestDigests: z.array(ThMiniAppDigestSchema).max(100_000),
     liveFrontendDigests: z.array(ThMiniAppDigestSchema).max(100_000),
     liveBackendDigests: z.array(ThMiniAppDigestSchema).max(100_000),

@@ -173,7 +173,7 @@ test("app launch menus use product and terminal icons instead of a generic launc
 
 test("app launch menus can render native apps as compact single-line rows", () => {
   assert.match(appLaunchItems, /class="app-launch-menu-item app-launch-menu-app-item"[\s\S]*?v-if="!singleLineApps"/);
-  assert.match(appLaunchItems, /<slot name="app-actions" \/>[\s\S]*?<template v-if="thMiniApps\?\.length">[\s\S]*?<DropdownMenuSeparator v-if="apps.length \|\| hasAppActions" \/>/);
+  assert.match(appLaunchItems, /<slot name="app-actions" \/>[\s\S]*?<template v-if="thMiniApps && miniAppsAvailable">[\s\S]*?<DropdownMenuSeparator v-if="apps.length \|\| hasAppActions" \/>/);
   assert.match(appLaunchItems, /:global\(\.app-launch-menu-app-item--single-line\) \{\s*min-height: 32px;/);
   assert.match(sessionPreview, /<AppLaunchMenuItems[\s\S]*?single-line-apps/);
 });

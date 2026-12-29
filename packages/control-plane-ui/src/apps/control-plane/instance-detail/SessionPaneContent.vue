@@ -116,11 +116,15 @@
     <RepositoryWorkspaceTab v-else-if="session?.kind === 'repository'" :instance-id="instance.id" :path-search-supported="supportsRepositoryPathSearch(instance.capabilities)" :file-content-supported="supportsRepositoryFileContent(instance.capabilities)" :runtime-files-supported="supportsControlledInstanceRuntimeFiles(instance.capabilities)" :runtime-file-drives-supported="supportsControlledInstanceRuntimeFileDrives(instance.capabilities)" :runtime-path-access="desktopRuntimePathAccess(instance)" :session="session" @open-workspace="$emit('openRepositoryWorkspace', $event)" />
     <ThMiniAppsCatalog
       v-else-if="session?.kind === 'th-mini-app-catalog'"
+      :instance="instance"
       :apps="thMiniApps"
       @open="(appId) => $emit('launchApp', instance, appId)"
     />
-    <ThMiniAppSurface
-      v-else-if="session?.kind === 'th-mini-app'"
+    <section v-else-if="session?.kind === 'th-mini-app'" class="mini-app-tab">
+      <header><span>{{ session.title || session.label }}</span><ThMiniAppSaveButton :app="currentMiniApp" /></header>
+      <div v-if="currentMiniApp && !canOpenThMiniAppTab(currentMiniApp) && session.renderMode !== 'electron-debug'" role="status">{{ t('instances.settings.miniWidgetOnly') }}</div>
+      <ThMiniAppSurface
+      v-else
       :app-id="String(session.source?.appId || '')"
       :app-revision="Number(session.source?.appRevision || 0)"
       :debug-request-ref="String(session.source?.debugRequestRef || '')"
@@ -129,7 +133,8 @@
       :instance-id="instance.id"
       :render-mode="session.renderMode || 'iframe'"
       :title="session.title || session.label"
-    />
+      />
+    </section>
     <div
       v-else-if="session?.kind === 'remote-desktop' && canInteractRemoteDesktop"
       class="remote-desktop-surface-target"
@@ -167,7 +172,7 @@ import { computed, onBeforeUnmount, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { supportsControlledInstanceRuntimeFileDrives, supportsControlledInstanceRuntimeFiles, supportsRepositoryFileContent, supportsRepositoryPathSearch, supportsRepositoryStageHunk, supportsRepositoryWorktreeMoveToMain } from "@task-handoff/protocol/control-plane";
 import type { SupportedLocale } from "../../../i18n/locale";
-import type { ThMiniAppRecord } from "@task-handoff/protocol/th-mini-apps";
+import { canOpenThMiniAppTab, type ThMiniAppRecord } from "@task-handoff/protocol/th-mini-apps";
 import { CircleAlert, Monitor, Play, Plus, PowerOff, RefreshCw, RotateCw, Square, Terminal } from "@lucide/vue";
 import type { AiSessionSummary, InstanceBoardItem, InstanceWithAiSessions, NodeLocalFolder } from "../../../api/types";
 import { Button } from "../../../components/ui/button";
@@ -183,6 +188,7 @@ import RepositoryWorktreesTab from "./RepositoryWorktreesTab.vue";
 import RepositoryWorkspaceTab from "./RepositoryWorkspaceTab.vue";
 import ThMiniAppSurface from "./ThMiniAppSurface.vue";
 import ThMiniAppsCatalog from "../shared/ThMiniAppsCatalog.vue";
+import ThMiniAppSaveButton from "../shared/ThMiniAppSaveButton.vue";
 import ImagePullStatus from "./ImagePullStatus.vue";
 import GitProvisioningStatus from "./GitProvisioningStatus.vue";
 import type { NativeNodeFolderPicker } from "../nodePath";
@@ -230,6 +236,7 @@ defineEmits<{
   selectAiSession: [instanceId: string, sessionId: string];
 }>();
 
+const currentMiniApp = computed(() => props.thMiniApps.find(app => app.id === props.session?.source?.appId));
 const activeFrameUrl = computed(() => props.session ? sessionFrameUrl(props.instance, props.session) : "");
 const activeTerminalSocketUrl = computed(() => props.session ? sessionTerminalSocketUrl(props.instance, props.session) : "");
 const hoverMentions = useComposerHoverMentionController();
@@ -304,6 +311,12 @@ function imagePreparationStepState(index: number) {
   return props.instance.imageProvisioning?.phase === "failed" ? "failed" : "active";
 }
 </script>
+
+<style scoped>
+.mini-app-tab { display:grid; grid-template-rows:auto minmax(0,1fr); width:100%; height:100%; min-height:0; min-width:0; }
+.mini-app-tab > header { display:flex; align-items:center; justify-content:space-between; gap:8px; padding:3px 10px; border-bottom:1px solid var(--line); font-size:13px; }
+.mini-app-tab > header span { overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+</style>
 
 <style scoped>
 .session-pane-content { position: relative; display: grid; min-width: 0; min-height: 0; overflow: hidden; background: var(--terminal-bg); }

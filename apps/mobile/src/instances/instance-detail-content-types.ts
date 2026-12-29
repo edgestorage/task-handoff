@@ -17,6 +17,7 @@ export type InstanceDetailContentProps = {
   onCreateSession(): void;
   onLifecycleAction(action: ControlPlaneInstanceAction): void;
   onOpenThMiniApp(app: ThMiniAppRecord): void;
+  onOpenThMiniAppStore(): void;
   onRefreshThMiniApps(): void;
   onShowHistory(): void;
   onShowSessions(): void;

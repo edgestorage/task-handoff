@@ -34,6 +34,7 @@ import {
   supportsControlledInstanceCodexManagedSettings,
   supportsControlledInstanceAppVersionSelection,
   supportsControlledInstanceThMiniAppAgentTools,
+  supportsControlledInstanceThMiniApps,
   supportsGitCredentialProxy,
   supportsNodeFolderPlaces,
   nodeAgentCapabilitiesFromPublicNode,
@@ -51,6 +52,7 @@ import {
   supportsNodeOpenCodeBriefToolUpdates,
   supportsNodeManagedGitCredentialRegistry,
   supportsNodeGitCredentialRuntimeBroker,
+  supportsNodeThMiniAppStoreInstall,
   NodeSchema,
   PendingRouteSchema,
   ProjectSchema,
@@ -146,6 +148,7 @@ import {
   ThMiniAppBridgeSessionCreateInputSchema,
   ThMiniAppBridgeSessionSchema,
   ThMiniAppCreateInputSchema,
+  ThMiniAppLifecycleInputSchema,
   ThMiniAppEntryDocumentInputSchema,
   ThMiniAppEventsPageSchema,
   ThMiniAppFrontendDeliverySchema,
@@ -188,6 +191,21 @@ import {
   ThMiniAppDebugSessionReadySchema,
   TH_MINI_APP_DEBUG_CONTROL_PLANE_HEADER,
 } from "@task-handoff/protocol/th-mini-app-debug";
+import {
+  ThMiniAppCatalogSourceCreateInputSchema,
+  ThMiniAppCatalogSourceUpdateInputSchema,
+  ThMiniAppStoreInstallInputSchema,
+  ThMiniAppStoreInstallResultSchema,
+  type ThMiniAppCatalogChangedEvent,
+  type ThMiniAppCatalogSourceCreateInput,
+  type ThMiniAppCatalogSourceUpdateInput,
+  type ThMiniAppStoreInstallInput,
+  type ThMiniAppStoreInstallResult,
+} from "@task-handoff/protocol/th-mini-app-catalog";
+import {
+  ThMiniAppStoreInstallCommandSchema,
+  type ThMiniAppStoreInstallCommand,
+} from "@task-handoff/protocol/th-mini-app-store-internal";
 import { AiSessionActionService } from "../sessions/ai-session-actions.ts";
 import {
   assertAiSessionReferenceTargets,
@@ -219,6 +237,10 @@ import { ControlledInstanceGateway, hasInstanceProxyEndpoint, isInstanceProxyOnl
 import { InstanceBoardReader } from "../instances/board-reader.ts";
 import { ControlledInstanceCreator } from "../instances/creator.ts";
 import { ControlPlaneTriggerService, type ControlPlaneTriggerEvent } from "../triggers/service.ts";
+import {
+  ThMiniAppCatalogService,
+  type ThMiniAppCatalogMutationResult,
+} from "../th-mini-app-store/service.ts";
 import { ControlPlaneCatalogService } from "../catalog/service.ts";
 import { EmbeddedMarketCatalogProvider, MarketCatalogService, embeddedMarketCatalogSnapshot } from "../catalog/market.ts";
 import {
@@ -313,6 +335,7 @@ export type ControlPlaneServiceOptions = {
   logger?: ServiceLogger;
   nodeConnectionRuntime?: NodeConnectionRuntime;
   onFleetStateChanged?: (state: ControlPlaneNodeFleetUpdatedEvent) => void;
+  onThMiniAppCatalogChanged?: (event: ThMiniAppCatalogChangedEvent) => void;
   database?: ControlPlaneDatabase;
   secrets?: SecretEnvelopeService;
   marketCatalog?: {
@@ -399,6 +422,7 @@ export class ControlPlaneService {
   private readonly instanceBoardReader = new InstanceBoardReader();
   private readonly controlPlaneTriggerService: ControlPlaneTriggerService;
   private readonly catalogService: ControlPlaneCatalogService;
+  private readonly thMiniAppStoreCatalog: ThMiniAppCatalogService;
   private readonly marketCatalogService: MarketCatalogService;
   private readonly marketCatalogRemote: RemoteMarketCatalogProvider | undefined;
   private marketCatalogRefreshTimer: NodeJS.Timeout | undefined;
@@ -487,6 +511,11 @@ export class ControlPlaneService {
       requireNode: (nodeId) => this.requireNode(nodeId),
       nodeAgentTransport: (node) => this.nodeAgentTransportResolver.resolve(node),
       controlPlaneId: () => this.proxyPrivateStore.controlPlaneId(),
+    });
+    this.thMiniAppStoreCatalog = new ThMiniAppCatalogService({
+      repository: options.database.thMiniAppCatalog,
+      fetchImpl: this.fetchImpl,
+      onCatalogChanged: options.onThMiniAppCatalogChanged,
     });
     this.aiSessionActionService = new AiSessionActionService({
       requireInstance: (instanceId) => this.requireControlledInstance(instanceId, true) as Promise<ControlledInstance>,
@@ -1803,6 +1832,64 @@ export class ControlPlaneService {
     return ThMiniAppSnapshotSchema.parse(await this.thMiniAppRequest(instanceId, ""));
   }
 
+  async thMiniAppCatalogSnapshot() {
+    this.requireThMiniAppsEnabled();
+    return this.thMiniAppStoreCatalog.snapshot();
+  }
+
+  async addThMiniAppCatalogSource(input: ThMiniAppCatalogSourceCreateInput): Promise<ThMiniAppCatalogMutationResult> {
+    this.requireThMiniAppsEnabled();
+    return this.thMiniAppStoreCatalog.addSource(ThMiniAppCatalogSourceCreateInputSchema.parse(input));
+  }
+
+  async updateThMiniAppCatalogSource(id: string, input: ThMiniAppCatalogSourceUpdateInput): Promise<ThMiniAppCatalogMutationResult> {
+    this.requireThMiniAppsEnabled();
+    const parsed = ThMiniAppCatalogSourceUpdateInputSchema.parse(input);
+    return this.thMiniAppStoreCatalog.updateSourceEnabled(id, parsed.enabled);
+  }
+
+  async refreshThMiniAppCatalogSource(id: string): Promise<ThMiniAppCatalogMutationResult> {
+    this.requireThMiniAppsEnabled();
+    return this.thMiniAppStoreCatalog.refreshSource(id);
+  }
+
+  async removeThMiniAppCatalogSource(id: string): Promise<ThMiniAppCatalogMutationResult> {
+    this.requireThMiniAppsEnabled();
+    return this.thMiniAppStoreCatalog.removeSource(id);
+  }
+
+  async installThMiniAppFromStore(instanceId: string, input: ThMiniAppStoreInstallInput): Promise<ThMiniAppStoreInstallResult> {
+    this.requireThMiniAppsEnabled();
+    const parsed = ThMiniAppStoreInstallInputSchema.parse({ ...input, instanceId });
+    const instance = await this.requireControlledInstance(parsed.instanceId, true) as ControlledInstance;
+    const node = this.requireNode(instance.nodeId);
+    if (!supportsControlledInstanceThMiniApps(instance.capabilities)) {
+      throw Object.assign(new Error("This controlled instance does not support TH Mini Apps."), {
+        statusCode: 409,
+        code: "TH_MINI_APP_STORE_CAPABILITY_UNAVAILABLE",
+      });
+    }
+    if (!supportsNodeThMiniAppStoreInstall(nodeAgentCapabilityDocument(node))) {
+      throw Object.assign(new Error("The target node does not support TH Mini App store installation."), {
+        statusCode: 409,
+        code: "TH_MINI_APP_STORE_CAPABILITY_UNAVAILABLE",
+      });
+    }
+    const entry = await this.thMiniAppStoreCatalog.resolveEntry(parsed.miniAppId);
+    const command = ThMiniAppStoreInstallCommandSchema.parse({
+      requestId: parsed.clientRequestId,
+      entry,
+      ...(parsed.expectedRevision !== undefined ? { expectedRevision: parsed.expectedRevision } : {}),
+      overwriteLocalChanges: parsed.overwriteLocalChanges,
+    } satisfies ThMiniAppStoreInstallCommand);
+    const result = await this.thMiniAppRequest(parsed.instanceId, "/store/install", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(command),
+    });
+    return ThMiniAppStoreInstallResultSchema.parse(result);
+  }
+
   async thMiniAppEvents(instanceId: string, after = 0, limit?: number) {
     const query = new URLSearchParams({ after: String(after) });
     if (limit !== undefined) query.set("limit", String(limit));
@@ -1892,6 +1979,20 @@ export class ControlPlaneService {
       headers: { "content-type": "application/json" },
       body: JSON.stringify(ThMiniAppUpdateInputSchema.parse(input)),
     }));
+  }
+
+  async changeThMiniAppLifecycle(instanceId: string, appId: string, input: unknown) {
+    return ThMiniAppRecordSchema.parse(await this.thMiniAppRequest(instanceId, `/${encodeURIComponent(appId)}/lifecycle`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(ThMiniAppLifecycleInputSchema.parse(input)),
+    }));
+  }
+
+  async clearTemporaryThMiniApps(instanceId: string) {
+    return z.object({ removed: z.number().int().nonnegative() }).parse(
+      await this.thMiniAppRequest(instanceId, "/clear-temporary", { method: "POST" }),
+    );
   }
 
   async archiveThMiniApp(instanceId: string, appId: string) {

@@ -116,6 +116,8 @@ const POST_BASELINE_ROUTES = new Set([
   "GET /api/internal/node-agent/th-mini-apps/manifests/{}/frontends/{}",
   "GET /api/internal/node-agent/th-mini-apps/manifests/{}/frontends/{}/files/*",
   "POST /api/internal/node-agent/th-mini-apps/gc",
+  "POST /api/internal/node-agent/th-mini-apps/project",
+  "POST /api/internal/node-agent/th-mini-apps/store/ingest",
   "POST /api/internal/node-agent/th-mini-apps/agent/cancel",
   "POST /api/internal/node-agent/th-mini-apps/agent/invoke",
   "POST /api/internal/node-agent/th-mini-apps/prepare",
@@ -228,10 +230,11 @@ function rustRouteStringConstants() {
   for (const relative of [
     "controlled-instance-rs/crates/instance/src/server.rs",
     "controlled-instance-rs/crates/protocol/src/thctl_instance_connections.rs",
+    "controlled-instance-rs/crates/protocol/src/th_mini_apps.rs",
     "controlled-instance-rs/crates/protocol/src/thctl_instance_control.rs",
   ]) {
     const source = fs.readFileSync(path.join(root, relative), "utf8");
-    for (const match of source.matchAll(/^(?:pub )?const ([A-Z0-9_]+): &str = "([^"]*)";/gm)) {
+    for (const match of source.matchAll(/^(?:pub )?const ([A-Z0-9_]+): &str =\s*"([^"]*)";/gm)) {
       constants.set(match[1], match[2]);
     }
   }

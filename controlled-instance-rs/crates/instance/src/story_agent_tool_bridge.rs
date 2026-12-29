@@ -14,7 +14,7 @@ pub(crate) const TASK_HANDOFF_MCP_INSTRUCTIONS: &str = concat!(
     "Use browser_cdp_access for the embedded browser and thctl_instance_connection for Control Plane access.",
 );
 
-pub(crate) const TH_MINI_APP_MCP_INSTRUCTIONS: &str = "TH Mini Apps (小程序) are interactive apps on this TaskHandoff instance. No Story is required. Find an app with th_mini_app_list, inspect its tools and input schemas with th_mini_app_describe, then run a declared tool with th_mini_app_call. To show a Widget in this AI Session without running a tool, use th_mini_app_present. You can also dismiss Widgets, create or update apps from runtime project directories, and debug in Electron when available.";
+pub(crate) const TH_MINI_APP_MCP_INSTRUCTIONS: &str = "TH Mini Apps (TH小程序) are interactive apps on this TaskHandoff instance. No Story is required. Find an app with th_mini_app_list, inspect its tools and input schemas with th_mini_app_describe, then run a declared tool with th_mini_app_call. To show a Widget in this AI Session without running a tool, use th_mini_app_present. Use temporary previews by default. Use saved retention or th_mini_app_save when the user wants to keep an app. Use th_mini_app_fork for independent customizations and th_mini_app_checkout to edit a project before updating it. You can also dismiss Widgets and debug in Electron when available.";
 
 static TOOL_DEFINITIONS: LazyLock<Vec<Value>> = LazyLock::new(|| {
     serde_json::from_str(include_str!("story_agent_tool_definitions.json"))

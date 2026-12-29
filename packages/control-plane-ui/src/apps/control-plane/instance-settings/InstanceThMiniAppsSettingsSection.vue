@@ -1,151 +1,147 @@
 <template>
   <section class="instance-th-mini-apps">
-    <div class="instance-th-mini-apps-toolbar">
-      <div class="instance-th-mini-apps-heading-copy">
-        <h3>{{ t("instances.settings.thMiniAppsTitle") }}</h3>
-        <p>{{ t("instances.settings.thMiniAppsDescription") }}</p>
-      </div>
-      <div class="instance-th-mini-apps-toolbar-actions">
-        <Button size="sm" variant="outline" :disabled="loading" @click="refreshSnapshot">
-          <RefreshCw :class="{ 'animate-spin motion-reduce:animate-none': loading }" :size="13" />
-          {{ t("instances.settings.thMiniAppsRefresh") }}
-        </Button>
-      </div>
-    </div>
-
-    <div v-if="!snapshot && loading" class="instance-th-mini-apps-state" role="status">
-      <LoaderCircle class="animate-spin motion-reduce:animate-none" :size="18" />
-      {{ t("instances.settings.thMiniAppsLoading") }}
-    </div>
-    <div v-else-if="!snapshot" class="instance-th-mini-apps-state instance-th-mini-apps-state-error" role="alert">
-      <span>{{ error || t("instances.settings.thMiniAppsUnavailable") }}</span>
-      <Button size="sm" variant="outline" @click="refreshSnapshot">{{ t("instances.settings.retry") }}</Button>
-    </div>
-    <template v-else>
-      <div v-if="error" class="instance-th-mini-apps-warning" role="alert">{{ error }}</div>
-
-      <section class="instance-th-mini-apps-policy">
-        <div class="instance-th-mini-apps-policy-copy">
-          <strong>{{ t("instances.settings.thMiniAppsPolicyTitle") }}</strong>
-          <small>{{ t("instances.settings.thMiniAppsPolicyDescription") }}</small>
+    <Tabs v-model="view" class="mini-tabs">
+      <header class="mini-header">
+        <TabsList class="mini-groups" :aria-label="t('instances.settings.thMiniApps')">
+          <TabsTrigger v-for="group in groups" :key="group.key" :value="group.key">
+            <component :is="group.icon" :size="14" aria-hidden="true" />{{ t(group.label) }}
+            <span class="mini-count">{{ grouped[group.key].length }}</span>
+          </TabsTrigger>
+          <TabsTrigger value="store"><Store :size="14" aria-hidden="true" />{{ t('instances.settings.thMiniAppStoreTabStore') }}</TabsTrigger>
+        </TabsList>
+        <label class="mini-search">
+          <Search :size="14" aria-hidden="true" />
+          <ControlPlaneInput v-model="search" type="search" :placeholder="searchLabel" :aria-label="searchLabel" />
+        </label>
+      </header>
+      <TabsContent v-for="group in groups" :key="group.key" :value="group.key" class="instance-th-mini-apps-view">
+        <div v-if="!snapshot && loading" class="mini-state" role="status">
+          <LoaderCircle class="animate-spin motion-reduce:animate-none" :size="18" />{{ t('instances.settings.thMiniAppsLoading') }}
         </div>
-        <div class="instance-th-mini-apps-policy-stats">
-          <span>{{ t("instances.settings.thMiniAppsActiveCount", { active: snapshot.activeAppCount, limit: snapshot.settings.maxActiveApps }) }}</span>
-          <span>{{ t("instances.settings.thMiniAppsArchivedCount", { count: archivedCount }) }}</span>
+        <div v-else-if="!snapshot" class="mini-state mini-error" role="alert">
+          <span>{{ error || t('instances.settings.thMiniAppsUnavailable') }}</span>
+          <Button size="sm" variant="outline" @click="refreshSnapshot">{{ t('instances.settings.retry') }}</Button>
         </div>
-        <div class="instance-th-mini-apps-policy-controls">
-          <label>
-            <span>{{ t("instances.settings.thMiniAppsMaxActive") }}</span>
-            <ControlPlaneInput v-model="maxActiveApps" type="number" min="1" max="1000" inputmode="numeric" :disabled="Boolean(operation)" @input="settingsDirty = true" />
-          </label>
-          <label>
-            <span>{{ t("instances.settings.thMiniAppsIdleArchive") }}</span>
-            <ControlPlaneSelect v-model="idleArchive" :aria-label="t('instances.settings.thMiniAppsIdleArchive')" :disabled="Boolean(operation)" @update:model-value="settingsDirty = true">
-              <ControlPlaneSelectItem value="never">{{ t("instances.settings.thMiniAppsIdleNever") }}</ControlPlaneSelectItem>
-              <ControlPlaneSelectItem value="3600000">{{ t("instances.settings.thMiniAppsIdleHour") }}</ControlPlaneSelectItem>
-              <ControlPlaneSelectItem value="86400000">{{ t("instances.settings.thMiniAppsIdleDay") }}</ControlPlaneSelectItem>
-              <ControlPlaneSelectItem value="604800000">{{ t("instances.settings.thMiniAppsIdleWeek") }}</ControlPlaneSelectItem>
-              <ControlPlaneSelectItem value="2592000000">{{ t("instances.settings.thMiniAppsIdleMonth") }}</ControlPlaneSelectItem>
-            </ControlPlaneSelect>
-          </label>
-          <Button size="sm" :disabled="Boolean(operation) || !settingsDirty || !validPolicy" @click="saveSettings">
-            <LoaderCircle v-if="operation === 'settings'" class="animate-spin motion-reduce:animate-none" :size="13" />
-            {{ operation === "settings" ? t("instances.settings.thMiniAppsSavingPolicy") : t("instances.settings.thMiniAppsSavePolicy") }}
-          </Button>
-        </div>
-      </section>
-
-      <div v-if="orderedApps.length" class="instance-th-mini-apps-list">
-        <article v-for="app in orderedApps" :key="app.id" class="instance-th-mini-app-row" :data-status="app.status">
-          <div class="instance-th-mini-app-main">
-            <span class="instance-th-mini-app-icon" aria-hidden="true"><Boxes :size="17" /></span>
-            <div class="instance-th-mini-app-copy">
-              <div class="instance-th-mini-app-title">
-                <strong>{{ app.name }}</strong>
-                <Badge :variant="app.status === 'active' ? 'default' : 'secondary'">{{ app.status === "active" ? t("instances.settings.thMiniAppStatusActive") : t("instances.settings.thMiniAppStatusArchived") }}</Badge>
-                <Badge variant="outline">{{ app.hasBackend ? t("instances.settings.thMiniAppBackend") : t("instances.settings.thMiniAppFrontendOnly") }}</Badge>
-              </div>
-              <p>{{ app.description || t("instances.settings.thMiniAppsNoDescription") }}</p>
-              <div class="instance-th-mini-app-meta">
-                <span>{{ t("instances.settings.thMiniAppVersion", { revision: app.revision }) }}</span>
-                <span>{{ t("instances.settings.thMiniAppArtifact", { files: app.frontend.fileCount, size: formatBytes(app.frontend.sizeBytes, locale) }) }}</span>
-                <span>{{ lastOpenedLabel(app) }}</span>
-              </div>
-            </div>
-            <div class="instance-th-mini-app-actions">
-              <template v-if="app.status === 'active'">
-                <Button size="sm" variant="outline" :disabled="Boolean(operation)" @click="emit('open-app', app.id)">
-                  <Play :size="13" />
-                  {{ t("instances.settings.thMiniAppOpen") }}
-                </Button>
-                <Button size="sm" variant="ghost" :disabled="Boolean(operation)" @click="beginUpdate(app)">
-                  <PackageOpen :size="13" />
-                  {{ t("instances.settings.thMiniAppUpdate") }}
-                </Button>
-                <Button size="sm" variant="ghost" :disabled="Boolean(operation)" @click="archiveThMiniApp(app)">
-                  <Archive :size="13" />
-                  {{ t("instances.settings.thMiniAppArchive") }}
-                </Button>
-              </template>
-              <Button v-else size="sm" variant="outline" :disabled="Boolean(operation)" @click="restoreThMiniApp(app)">
-                <RotateCcw :size="13" />
-                {{ t("instances.settings.thMiniAppRestore") }}
-              </Button>
-              <Button size="sm" variant="ghost" class="instance-th-mini-app-delete" :disabled="Boolean(operation)" @click="openDelete(app)">
-                <Trash2 :size="13" />
-                {{ t("instances.settings.thMiniAppDelete") }}
-              </Button>
-            </div>
+        <template v-else>
+          <div class="mini-tools">
+            <span>{{ t('instances.settings.thMiniAppStoreCandidateCount', { count: visibleApps.length }) }}</span>
+            <Button size="icon-sm" variant="ghost" :title="t('instances.settings.thMiniAppsRefresh')" :aria-label="t('instances.settings.thMiniAppsRefresh')" :disabled="loading" @click="refreshSnapshot">
+              <RefreshCw :size="15" :class="{ 'animate-spin motion-reduce:animate-none': loading }" />
+            </Button>
+            <Button size="sm" variant="ghost" @click="openPolicy"><Settings2 :size="15" />{{ t('instances.settings.miniPolicy') }}</Button>
           </div>
+          <p v-if="error || refreshError" role="alert" class="mini-error">{{ error || refreshError }}</p>
+          <div v-if="visibleApps.length" class="mini-list">
+            <ThMiniAppCard v-for="app in visibleApps" :key="app.id" v-slot="{ canOpen }" management :app="app" @open="emit('open-app', app.id)" @update-package="beginUpdate(app)">
+              <div class="mini-details">
+                <span class="mini-icon"><Boxes :size="18" aria-hidden="true" /></span>
+                <div class="mini-copy">
+                  <div class="mini-name">
+                    <strong :title="app.name">{{ app.name }}</strong>
+                    <span v-if="app.storeOrigin">{{ t('instances.settings.thMiniAppStoreTabStore') }} · {{ app.storeOrigin.version }}</span>
+                    <span v-else-if="app.status === 'archived'">{{ t(app.retention === 'temporary' ? 'instances.settings.miniHistory' : 'instances.settings.miniSaved') }}</span>
+                  </div>
+                  <p v-if="app.description" :title="app.description">{{ app.description }}</p>
+                  <div class="mini-meta">
+                    <span v-if="!canOpen">{{ t('instances.settings.miniWidgetOnly') }}</span>
+                    <span v-if="app.hasProject === false">{{ t('instances.settings.miniRuntimeOnly') }}</span>
+                    <span>{{ t(app.hasBackend ? 'instances.settings.thMiniAppBackend' : 'instances.settings.thMiniAppFrontendOnly') }}</span>
+                    <span>{{ t('instances.settings.thMiniAppVersion', { revision: app.revision }) }}</span>
+                    <span>{{ t('instances.settings.thMiniAppArtifact', { files: app.frontend.fileCount, size: formatBytes(app.frontend.sizeBytes, locale) }) }}</span>
+                    <span>{{ lastOpenedLabel(app) }}</span>
+                  </div>
+                </div>
+              </div>
+            </ThMiniAppCard>
+          </div>
+          <div v-else class="mini-state" role="status">
+            <component :is="search.trim() ? Search : group.icon" :size="22" aria-hidden="true" />
+            {{ t(search.trim() ? 'instances.settings.thMiniAppStoreCandidatesNoMatch' : group.empty) }}
+            <Button v-if="search.trim()" size="sm" variant="outline" @click="search = ''">{{ t('instances.settings.miniClearSearch') }}</Button>
+            <Button v-else-if="group.key === 'saved'" size="sm" variant="outline" @click="view = 'store'"><Store :size="14" />{{ t('instances.settings.miniBrowseStore') }}</Button>
+          </div>
+        </template>
+      </TabsContent>
+      <TabsContent value="store" class="instance-th-mini-apps-view">
+        <InstanceThMiniAppsStoreSection
+          v-model:search="search"
+          embedded
+          :instance="instance"
+          @open="emit('open-app', $event)"
+          :installed-apps="snapshot?.apps || []"
+          :store-snapshot="storeSnapshot"
+          :store-loading="storeLoading"
+          :store-error="storeError"
+          :ensure-store="ensureStore"
+          :refresh-store="refreshStore"
+          :add-source="addStoreSource"
+          :update-source="updateStoreSource"
+          :refresh-source="refreshStoreSource"
+          :remove-source="removeStoreSource"
+          :install="installFromStore"
+        />
+      </TabsContent>
+    </Tabs>
 
-          <div v-if="editTargetId === app.id" class="instance-th-mini-apps-editor instance-th-mini-apps-editor-inline">
-            <div class="instance-th-mini-apps-editor-heading">
-              <strong>{{ t("instances.settings.thMiniAppsUpdateTitle") }}</strong>
-              <small>{{ t("instances.settings.thMiniAppsUpdateDescription") }}</small>
-            </div>
-            <div class="instance-th-mini-apps-form-grid">
-              <label class="instance-th-mini-apps-form-wide">
-                <span>{{ t("instances.settings.thMiniAppsProjectPath") }}</span>
-                <ControlPlaneInput v-model="updateDraft.projectPath" autocomplete="off" :spellcheck="false" maxlength="4096" :disabled="Boolean(operation)" :placeholder="t('instances.settings.thMiniAppsProjectPathPlaceholder')" />
+    <Dialog :open="Boolean(editor)" @update:open="open => { if (!open && !busy) closeEditor() }">
+      <DialogContent v-if="editor" :style="{ gridTemplateRows: 'auto minmax(0, 1fr) auto' }" @interact-outside.prevent>
+        <DialogHeader>
+          <DialogTitle>{{ editTarget ? t('instances.settings.miniUpdateTitle', { name: editTarget.name }) : t('instances.settings.miniPolicy') }}</DialogTitle>
+          <DialogDescription>{{ t(editTarget ? 'instances.settings.thMiniAppsUpdateDescription' : 'instances.settings.thMiniAppsPolicyDescription') }}</DialogDescription>
+        </DialogHeader>
+        <ScrollArea :horizontal="false" class="min-w-0 min-h-0">
+          <form id="mini-settings-editor" class="mini-editor" @submit.prevent="submitEditor">
+            <template v-if="editTarget">
+              <label>
+                {{ t('instances.settings.thMiniAppsProjectPath') }}
+                <ControlPlaneInput v-model="updateDraft.projectPath" autocomplete="off" :spellcheck="false" maxlength="4096" :disabled="busy || staleTarget" :placeholder="t('instances.settings.thMiniAppsProjectPathPlaceholder')" />
               </label>
-            </div>
-            <div class="instance-th-mini-apps-editor-actions">
-              <Button size="sm" variant="ghost" :disabled="Boolean(operation)" @click="closeUpdate">{{ t("instances.settings.cancel") }}</Button>
-              <Button size="sm" :disabled="Boolean(operation) || !canUpdate(app)" @click="updateThMiniApp(app)">
-                <LoaderCircle v-if="operation === 'update' && operationAppId === app.id" class="animate-spin motion-reduce:animate-none" :size="13" />
-                {{ operation === "update" && operationAppId === app.id ? t("instances.settings.thMiniAppsUpdating") : t("instances.settings.thMiniAppsUpdatePackage") }}
-              </Button>
-            </div>
-          </div>
-
-          <div v-if="operationAppId === app.id && operation && operation !== 'update'" class="instance-th-mini-app-operation" role="status">
-            <LoaderCircle class="animate-spin motion-reduce:animate-none" :size="13" />
-            {{ operation === "archive" ? t("instances.settings.thMiniAppsArchiving") : t("instances.settings.thMiniAppsRestoring") }}
-          </div>
-        </article>
-      </div>
-      <div v-else class="instance-th-mini-apps-empty">
-        <Boxes :size="22" />
-        <strong>{{ t("instances.settings.thMiniAppsEmptyTitle") }}</strong>
-        <span>{{ t("instances.settings.thMiniAppsEmptyDescription") }}</span>
-      </div>
-
-      <p v-if="operationError" class="instance-th-mini-apps-error" role="alert">{{ operationError }}</p>
-    </template>
-
-    <AlertDialog :open="Boolean(deleteTarget)" @update:open="(open) => { if (!open && operation !== 'delete') deleteTarget = undefined }">
+              <p v-if="staleTarget" class="mini-error" role="alert">{{ t('instances.settings.miniUpdateChanged') }}</p>
+            </template>
+            <template v-else-if="snapshot">
+              <div class="mini-controls">
+                <label>
+                  {{ t('instances.settings.thMiniAppsMaxActive') }}
+                  <ControlPlaneInput :model-value="maxTemporaryApps" type="number" min="1" max="1000" inputmode="numeric" :disabled="busy" :aria-invalid="!validPolicy" @update:model-value="maxTemporaryApps = String($event)" />
+                </label>
+                <label>
+                  {{ t('instances.settings.thMiniAppsIdleArchive') }}
+                  <ControlPlaneSelect v-model="idleArchive" :aria-label="t('instances.settings.thMiniAppsIdleArchive')" :disabled="busy">
+                    <ControlPlaneSelectItem v-for="option in idleOptions" :key="option.value" :value="option.value">{{ t(option.label) }}</ControlPlaneSelectItem>
+                    <ControlPlaneSelectItem v-if="!idleOptions.some(option => option.value === idleArchive)" :value="idleArchive">{{ t('instances.settings.miniIdleMinutes', { count: Number(idleArchive) / 60000 }) }}</ControlPlaneSelectItem>
+                  </ControlPlaneSelect>
+                </label>
+              </div>
+              <p v-if="!validPolicy" role="alert" class="mini-error">{{ t('instances.settings.miniLimitHint') }}</p>
+              <div class="mini-cleanup">
+                <span>{{ t('instances.settings.thMiniAppsActiveCount', { active: snapshot.temporaryAppCount, limit: snapshot.settings.maxTemporaryApps }) }}</span>
+                <Button type="button" size="sm" variant="ghost" :disabled="busy || !snapshot.temporaryAppCount" @click="clearOpen = true">
+                  <Trash2 :size="14" />{{ t('instances.settings.miniClear') }}
+                </Button>
+              </div>
+            </template>
+            <p v-if="operationError && !clearOpen" class="mini-error" role="alert">{{ operationError }}</p>
+          </form>
+        </ScrollArea>
+        <DialogFooter>
+          <Button type="button" variant="outline" :disabled="busy" @click="closeEditor">{{ t('instances.settings.cancel') }}</Button>
+          <Button type="submit" form="mini-settings-editor" :disabled="!canSubmit">
+            <LoaderCircle v-if="busy" class="animate-spin motion-reduce:animate-none" :size="14" />
+            {{ t(editTarget ? 'instances.settings.thMiniAppsUpdatePackage' : 'instances.settings.thMiniAppsSavePolicy') }}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+    <AlertDialog :open="clearOpen" @update:open="open => { if (!busy) clearOpen = open }">
       <AlertDialogContent>
         <AlertDialogHeader>
-          <AlertDialogTitle>{{ t("instances.settings.thMiniAppsDeleteTitle", { name: deleteTarget?.name || "" }) }}</AlertDialogTitle>
-          <AlertDialogDescription>{{ t("instances.settings.thMiniAppsDeleteDescription") }}</AlertDialogDescription>
+          <AlertDialogTitle>{{ t('instances.settings.miniClear') }}</AlertDialogTitle>
+          <AlertDialogDescription>{{ t('instances.settings.miniClearWarning') }}</AlertDialogDescription>
         </AlertDialogHeader>
-        <p v-if="operationError" class="instance-th-mini-apps-dialog-error" role="alert">{{ operationError }}</p>
+        <p v-if="operationError" role="alert" class="mini-error">{{ operationError }}</p>
         <AlertDialogFooter>
-          <AlertDialogCancel :disabled="operation === 'delete'">{{ t("instances.settings.cancel") }}</AlertDialogCancel>
-          <Button variant="destructive" :disabled="operation === 'delete'" @click="removeThMiniApp">
-            <LoaderCircle v-if="operation === 'delete'" class="animate-spin motion-reduce:animate-none" :size="13" />
-            {{ operation === "delete" ? t("instances.settings.thMiniAppsDeleting") : t("instances.settings.thMiniAppDelete") }}
-          </Button>
+          <AlertDialogCancel :disabled="busy">{{ t('instances.settings.cancel') }}</AlertDialogCancel>
+          <Button variant="destructive" :disabled="busy || !snapshot?.temporaryAppCount" @click="clearTemporary">{{ t('instances.settings.miniClear') }}</Button>
         </AlertDialogFooter>
       </AlertDialogContent>
     </AlertDialog>
@@ -155,19 +151,31 @@
 <script setup lang="ts">
 import { computed, reactive, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
-import { Archive, Boxes, LoaderCircle, PackageOpen, Play, RefreshCw, RotateCcw, Trash2 } from "@lucide/vue";
+import { Archive, Boxes, History, LoaderCircle, RefreshCw, Search, Settings2, Star, Store, Trash2 } from "@lucide/vue";
+import type {
+  ThMiniAppCatalogMutationResult,
+  ThMiniAppCatalogSnapshot,
+  ThMiniAppCatalogSourceCreateInput,
+  ThMiniAppCatalogSourceUpdateInput,
+  ThMiniAppStoreInstallInput,
+  ThMiniAppStoreInstallResult,
+} from "@task-handoff/protocol/th-mini-app-catalog";
 import type { ThMiniAppRecord, ThMiniAppSettingsUpdateInput, ThMiniAppSnapshot } from "@task-handoff/protocol/th-mini-apps";
 import type { InstanceBoardItem } from "../../../api/types";
 import { sharedControlPlaneClient } from "../../../api/sharedClient.ts";
-import { Badge } from "../../../components/ui/badge";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "../../../components/ui/dialog";
+import { ScrollArea } from "../../../components/ui/scroll-area";
 import { Button } from "../../../components/ui/button";
 import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "../../../components/ui/alert-dialog";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "../../../components/ui/tabs";
 import { formatBytes, formatDateTime } from "../../../i18n/presentation";
 import { translateApiError } from "../../../i18n/apiError";
 import { useControlPlaneLocale } from "../../../i18n/index";
 import ControlPlaneInput from "../shared/ControlPlaneInput.vue";
 import ControlPlaneSelect from "../shared/ControlPlaneSelect.vue";
 import ControlPlaneSelectItem from "../shared/ControlPlaneSelectItem.vue";
+import InstanceThMiniAppsStoreSection from "./InstanceThMiniAppsStoreSection.vue";
+import ThMiniAppCard from "../shared/ThMiniAppCard.vue";
 import { showControlPlaneToast } from "../useControlPlaneToasts";
 
 const props = defineProps<{
@@ -177,6 +185,16 @@ const props = defineProps<{
   error: string;
   refresh: (instanceId: string) => Promise<unknown>;
   updateSettings: (instanceId: string, input: ThMiniAppSettingsUpdateInput) => Promise<unknown>;
+  storeSnapshot?: ThMiniAppCatalogSnapshot;
+  storeLoading: boolean;
+  storeError: string;
+  ensureStore: () => Promise<unknown>;
+  refreshStore: () => Promise<unknown>;
+  addStoreSource: (input: ThMiniAppCatalogSourceCreateInput) => Promise<ThMiniAppCatalogMutationResult>;
+  updateStoreSource: (sourceId: string, input: ThMiniAppCatalogSourceUpdateInput) => Promise<ThMiniAppCatalogMutationResult>;
+  refreshStoreSource: (sourceId: string) => Promise<ThMiniAppCatalogMutationResult>;
+  removeStoreSource: (sourceId: string) => Promise<ThMiniAppCatalogMutationResult>;
+  installFromStore: (instanceId: string, input: Omit<ThMiniAppStoreInstallInput, "instanceId">) => Promise<ThMiniAppStoreInstallResult>;
 }>();
 
 const emit = defineEmits<{
@@ -186,55 +204,71 @@ const dirty = defineModel<boolean>("dirty", { default: false });
 
 const { t } = useI18n();
 const { locale } = useControlPlaneLocale();
-const editTargetId = ref("");
+const groups = [
+  { key: "saved", label: "instances.settings.miniMine", icon: Star, empty: "instances.settings.miniSavedEmpty" },
+  { key: "temporary", label: "instances.settings.miniHistory", icon: History, empty: "instances.settings.miniHistoryEmpty" },
+  { key: "archived", label: "instances.settings.thMiniAppStatusArchived", icon: Archive, empty: "instances.settings.miniArchivedEmpty" },
+] as const;
+const idleOptions = [
+  { value: "never", label: "instances.settings.thMiniAppsIdleNever" },
+  { value: "3600000", label: "instances.settings.thMiniAppsIdleHour" },
+  { value: "86400000", label: "instances.settings.thMiniAppsIdleDay" },
+  { value: "604800000", label: "instances.settings.thMiniAppsIdleWeek" },
+  { value: "2592000000", label: "instances.settings.thMiniAppsIdleMonth" },
+];
+type Group = typeof groups[number]["key"];
+const view = ref<Group | "store">("saved");
+const queries = ref<Record<string, string>>({});
+const search = computed({
+  get: () => queries.value[view.value] ?? "",
+  set: (value: string) => { queries.value[view.value] = value; },
+});
+const searchLabel = computed(() => t(view.value === "store" ? "instances.settings.miniSearchStore" : "instances.settings.miniSearch"));
+const grouped = computed(() => {
+  const result: Record<Group, ThMiniAppRecord[]> = { saved: [], temporary: [], archived: [] };
+  for (const app of props.snapshot?.apps ?? []) result[app.status === "archived" ? "archived" : app.retention].push(app);
+  return result;
+});
+const visibleApps = computed(() => {
+  if (view.value === "store") return [];
+  const query = search.value.trim().toLocaleLowerCase(locale.value);
+  return grouped.value[view.value].filter(app => [app.name, app.description].some(text => text?.toLocaleLowerCase(locale.value).includes(query)))
+    .sort((left, right) => Date.parse(right.updatedAt) - Date.parse(left.updatedAt));
+});
+const editor = ref<"policy" | ThMiniAppRecord>();
+const editTarget = computed(() => editor.value === "policy" ? undefined : editor.value);
+const staleTarget = computed(() => {
+  const target = editTarget.value;
+  return Boolean(target && !props.snapshot?.apps.some(app => app.id === target.id && app.status === "active" && app.revision === target.revision));
+});
 const updateDraft = reactive({ projectPath: "" });
-const deleteTarget = ref<ThMiniAppRecord>();
-const operation = ref<"update" | "archive" | "restore" | "delete" | "settings" | "">("");
-const operationAppId = ref("");
+const clearOpen = ref(false);
+const busy = ref(false);
 const operationError = ref("");
-const maxActiveApps = ref("");
+const refreshError = ref("");
+const maxTemporaryApps = ref("");
 const idleArchive = ref("never");
-const settingsDirty = ref(false);
+const idleMs = computed(() => idleArchive.value === "never" ? null : Number(idleArchive.value));
+const settingsDirty = computed(() => editor.value === "policy" && (Number(maxTemporaryApps.value) !== props.snapshot?.settings.maxTemporaryApps
+  || idleMs.value !== props.snapshot?.settings.temporaryIdleAfterMs));
 const draftDirty = computed(() => settingsDirty.value || Boolean(updateDraft.projectPath.trim()));
 watch(draftDirty, (value) => { dirty.value = value; }, { immediate: true });
-const busy = computed(() => Boolean(operation.value));
-const archivedCount = computed(() => props.snapshot?.apps.filter((app) => app.status === "archived").length || 0);
-const orderedApps = computed(() => [...(props.snapshot?.apps || [])].sort((left, right) => {
-  if (left.status !== right.status) return left.status === "active" ? -1 : 1;
-  return Date.parse(right.updatedAt) - Date.parse(left.updatedAt);
-}));
 const validPolicy = computed(() => {
-  const max = Number(maxActiveApps.value);
+  const max = Number(maxTemporaryApps.value);
   return Number.isInteger(max) && max >= 1 && max <= 1_000;
 });
-
-watch(
-  () => props.snapshot?.settings,
-  (settings) => {
-    if (!settings || settingsDirty.value) return;
-    maxActiveApps.value = String(settings.maxActiveApps);
-    idleArchive.value = settings.idleArchiveAfterMs === null ? "never" : String(settings.idleArchiveAfterMs);
-  },
-  { immediate: true },
-);
-
-watch(
-  () => props.instance.id,
-  () => {
-    closeUpdate();
-    deleteTarget.value = undefined;
-    operationError.value = "";
-    settingsDirty.value = false;
-    if (props.snapshot?.settings) {
-      maxActiveApps.value = String(props.snapshot.settings.maxActiveApps);
-      idleArchive.value = props.snapshot.settings.idleArchiveAfterMs === null ? "never" : String(props.snapshot.settings.idleArchiveAfterMs);
-    }
-  },
-);
+const canSubmit = computed(() => !busy.value && !!props.snapshot && draftDirty.value && (editTarget.value ? !staleTarget.value : validPolicy.value));
+watch(clearOpen, () => { operationError.value = ""; });
+watch(() => props.instance.id, () => {
+  view.value = "saved";
+  queries.value = {};
+  refreshError.value = "";
+  closeEditor();
+});
 
 function lastOpenedLabel(app: ThMiniAppRecord) {
-  if (app.lastOpenedAt) return t("instances.settings.thMiniAppsLastOpened", { time: formatDateTime(app.lastOpenedAt, locale.value) });
   if (app.archivedAt) return t("instances.settings.thMiniAppsArchivedAt", { time: formatDateTime(app.archivedAt, locale.value) });
+  if (app.lastOpenedAt) return t("instances.settings.thMiniAppsLastOpened", { time: formatDateTime(app.lastOpenedAt, locale.value) });
   return t("instances.settings.thMiniAppsNeverOpened");
 }
 
@@ -242,417 +276,113 @@ function errorText(error: unknown) {
   return translateApiError(error, t, t("instances.settings.thMiniAppsOperationFailed"));
 }
 
-function resetOperation() {
-  operation.value = "";
-  operationAppId.value = "";
-}
-
 async function refreshSnapshot() {
-  operationError.value = "";
+  refreshError.value = "";
   try {
     await props.refresh(props.instance.id);
   } catch (error) {
-    operationError.value = errorText(error);
+    refreshError.value = errorText(error);
   }
+}
+
+function openPolicy() {
+  if (!props.snapshot) return;
+  const settings = props.snapshot.settings;
+  maxTemporaryApps.value = String(settings.maxTemporaryApps);
+  idleArchive.value = settings.temporaryIdleAfterMs === null ? "never" : String(settings.temporaryIdleAfterMs);
+  editor.value = "policy";
 }
 
 function beginUpdate(app: ThMiniAppRecord) {
-  editTargetId.value = app.id;
+  editor.value = app;
+}
+
+function closeEditor() {
+  editor.value = undefined;
+  clearOpen.value = false;
   updateDraft.projectPath = "";
   operationError.value = "";
 }
 
-function closeUpdate() {
-  editTargetId.value = "";
-  updateDraft.projectPath = "";
-}
-
-function openDelete(app: ThMiniAppRecord) {
+async function submitEditor() {
+  if (!canSubmit.value) return;
+  busy.value = true;
   operationError.value = "";
-  deleteTarget.value = app;
-}
-
-function canUpdate(app: ThMiniAppRecord) {
-  return Boolean(updateDraft.projectPath.trim());
-}
-
-async function updateThMiniApp(app: ThMiniAppRecord) {
-  if (!canUpdate(app) || busy.value) return;
-  operation.value = "update";
-  operationAppId.value = app.id;
-  operationError.value = "";
+  const app = editTarget.value;
+  const instanceId = props.instance.id;
   try {
-    await sharedControlPlaneClient.thMiniApps.update(props.instance.id, app.id, {
-      expectedRevision: app.revision,
-      projectPath: updateDraft.projectPath.trim(),
-    });
-    closeUpdate();
-    await props.refresh(props.instance.id).catch(() => undefined);
-    showControlPlaneToast(t("instances.settings.thMiniAppsUpdated"), "success");
+    if (app) {
+      await sharedControlPlaneClient.thMiniApps.update(instanceId, app.id, {
+        expectedRevision: app.revision,
+        projectPath: updateDraft.projectPath.trim(),
+      });
+    } else {
+      await props.updateSettings(instanceId, { maxTemporaryApps: Number(maxTemporaryApps.value), temporaryIdleAfterMs: idleMs.value });
+    }
+    closeEditor();
+    showControlPlaneToast(t(app ? "instances.settings.thMiniAppsUpdated" : "instances.settings.thMiniAppsPolicySaved"), "success");
   } catch (error) {
     operationError.value = errorText(error);
   } finally {
-    resetOperation();
+    busy.value = false;
   }
 }
 
-async function archiveThMiniApp(app: ThMiniAppRecord) {
-  if (busy.value) return;
-  operation.value = "archive";
-  operationAppId.value = app.id;
+async function clearTemporary() {
+  if (busy.value || !props.snapshot?.temporaryAppCount) return;
+  busy.value = true;
   operationError.value = "";
   try {
-    await sharedControlPlaneClient.thMiniApps.archive(props.instance.id, app.id);
-    await props.refresh(props.instance.id).catch(() => undefined);
-    showControlPlaneToast(t("instances.settings.thMiniAppsArchived", { name: app.name }), "success");
+    const { removed } = await sharedControlPlaneClient.thMiniApps.clearTemporary(props.instance.id);
+    clearOpen.value = false;
+    showControlPlaneToast(t("instances.settings.miniCleared", { count: removed }), "success");
   } catch (error) {
     operationError.value = errorText(error);
   } finally {
-    resetOperation();
-  }
-}
-
-async function restoreThMiniApp(app: ThMiniAppRecord) {
-  if (busy.value) return;
-  operation.value = "restore";
-  operationAppId.value = app.id;
-  operationError.value = "";
-  try {
-    await sharedControlPlaneClient.thMiniApps.restore(props.instance.id, app.id);
-    await props.refresh(props.instance.id).catch(() => undefined);
-    showControlPlaneToast(t("instances.settings.thMiniAppsRestored", { name: app.name }), "success");
-  } catch (error) {
-    operationError.value = errorText(error);
-  } finally {
-    resetOperation();
-  }
-}
-
-async function removeThMiniApp() {
-  const app = deleteTarget.value;
-  if (!app || busy.value) return;
-  operation.value = "delete";
-  operationAppId.value = app.id;
-  operationError.value = "";
-  try {
-    await sharedControlPlaneClient.thMiniApps.remove(props.instance.id, app.id);
-    deleteTarget.value = undefined;
-    await props.refresh(props.instance.id).catch(() => undefined);
-    showControlPlaneToast(t("instances.settings.thMiniAppsDeleted", { name: app.name }), "success");
-  } catch (error) {
-    operationError.value = errorText(error);
-  } finally {
-    resetOperation();
-  }
-}
-
-async function saveSettings() {
-  if (!validPolicy.value || busy.value) return;
-  operation.value = "settings";
-  operationError.value = "";
-  try {
-    await props.updateSettings(props.instance.id, {
-      maxActiveApps: Number(maxActiveApps.value),
-      idleArchiveAfterMs: idleArchive.value === "never" ? null : Number(idleArchive.value),
-    });
-    settingsDirty.value = false;
-    showControlPlaneToast(t("instances.settings.thMiniAppsPolicySaved"), "success");
-  } catch (error) {
-    operationError.value = errorText(error);
-  } finally {
-    resetOperation();
+    busy.value = false;
   }
 }
 </script>
 
 <style scoped>
-.instance-th-mini-apps {
-  display: grid;
-  gap: 12px;
+.instance-th-mini-apps { container: mini-settings / inline-size; min-width: 0; }
+.mini-tabs { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
+.mini-header, .mini-tools, .mini-cleanup { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.mini-header, .mini-cleanup { justify-content: space-between; }
+.mini-groups { width: fit-content; max-width: 100%; height: auto; padding: 2px; gap: 2px; border: 1px solid var(--line); background: var(--surface-inset); border-radius: 7px; }
+.mini-groups :deep(button) { min-width: 0; height: 28px; padding: 0 9px; border-radius: 5px; font-size: 12px; font-weight: 500; }
+.mini-groups :deep(.truncate) { display: inline-flex; align-items: center; gap: 5px; }
+.mini-count { color: var(--text-muted); font-size: 11px; font-weight: 400; font-variant-numeric: tabular-nums; }
+.mini-search { position: relative; display: flex; align-items: center; width: 200px; min-width: 0; color: var(--text-muted); }
+.mini-search > svg { position: absolute; left: 10px; pointer-events: none; }
+.mini-search :deep(input) { min-width: 0; padding-left: 30px; }
+.instance-th-mini-apps-view { min-width: 0; margin: 0; }
+.mini-tools, .mini-cleanup, .mini-meta, .mini-state, .mini-name span { font-size: 12px; color: var(--text-muted); }
+.mini-tools { gap: 4px; padding-bottom: 8px; border-bottom: 1px solid var(--line); }
+.mini-tools > span { margin-right: auto; }
+.mini-details { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 10px; align-items: start; min-width: 0; }
+.mini-icon { display: grid; place-items: center; width: 34px; height: 34px; border-radius: 8px; background: var(--surface-inset); color: var(--brand-accent); }
+.mini-copy { display: grid; gap: 4px; min-width: 0; }
+.mini-name, .mini-meta { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 12px; }
+.mini-name strong { min-width: 0; color: var(--text-strong); font-size: 14px; font-weight: 500; overflow-wrap: anywhere; }
+.mini-copy p { margin: 0; color: var(--text-muted); font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.mini-meta span { overflow-wrap: anywhere; }
+.mini-state { display: grid; justify-items: center; align-content: center; gap: 10px; min-height: 180px; text-align: center; }
+.mini-editor { display: grid; gap: 14px; min-width: 0; padding: 3px; }
+.mini-controls { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 175px), 1fr)); gap: 12px; }
+.mini-editor label { display: grid; min-width: 0; gap: 6px; font-size: 13px; }
+.mini-editor :deep(input) { min-width: 0; }
+.mini-cleanup { border-top: 1px solid var(--line); padding-top: 12px; }
+.mini-error { color: var(--status-danger); font-size: 12px; overflow-wrap: anywhere; }
+@container mini-settings (max-width: 660px) {
+  .mini-search { width: 100%; }
+  .mini-groups { width: 100%; }
+  .mini-groups :deep(button) { flex: 1; padding: 0 4px; }
 }
-
-.instance-th-mini-apps-toolbar,
-.instance-th-mini-apps-policy,
-.instance-th-mini-app-main,
-.instance-th-mini-apps-editor-actions {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 12px;
+@container mini-settings (max-width: 460px) {
+  .mini-groups :deep(svg), .mini-count { display: none; }
 }
-
-.instance-th-mini-apps-heading-copy,
-.instance-th-mini-apps-policy-copy,
-.instance-th-mini-apps-editor-heading,
-.instance-th-mini-app-copy {
-  display: grid;
-  min-width: 0;
-  gap: 3px;
-}
-
-.instance-th-mini-apps-heading-copy h3,
-.instance-th-mini-apps-policy-copy strong,
-.instance-th-mini-apps-editor-heading strong {
-  margin: 0;
-  font-size: 13px;
-  font-weight: 500;
-}
-
-.instance-th-mini-apps-heading-copy p,
-.instance-th-mini-apps-policy-copy small,
-.instance-th-mini-apps-editor-heading small,
-.instance-th-mini-app-copy p {
-  margin: 0;
-  color: var(--text-muted);
-  font-size: 12px;
-}
-
-.instance-th-mini-apps-toolbar-actions {
-  display: flex;
-  flex: 0 0 auto;
-  align-items: center;
-  gap: 6px;
-}
-
-.instance-th-mini-apps-state,
-.instance-th-mini-apps-empty {
-  display: flex;
-  min-height: 132px;
-  align-items: center;
-  justify-content: center;
-  flex-direction: column;
-  gap: 8px;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  background: var(--surface-inset);
-  color: var(--text-muted);
-  font-size: 12px;
-  padding: 20px;
-  text-align: center;
-}
-
-.instance-th-mini-apps-state-error,
-.instance-th-mini-apps-error,
-.instance-th-mini-apps-warning {
-  color: var(--status-danger);
-}
-
-.instance-th-mini-apps-warning {
-  border: 1px solid color-mix(in srgb, var(--status-danger) 35%, var(--line));
-  border-radius: 6px;
-  padding: 8px 10px;
-  font-size: 12px;
-}
-
-.instance-th-mini-apps-empty strong {
-  color: var(--text-strong);
-  font-size: 13px;
-  font-weight: 500;
-}
-
-.instance-th-mini-apps-empty span {
-  max-width: 460px;
-}
-
-.instance-th-mini-apps-policy {
-  flex-wrap: wrap;
-  align-items: center;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  background: var(--surface-inset);
-  padding: 12px;
-}
-
-.instance-th-mini-apps-policy-stats {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px 12px;
-  color: var(--text-muted);
-  font-size: 12px;
-}
-
-.instance-th-mini-apps-policy-controls {
-  display: flex;
-  flex: 1 1 100%;
-  align-items: end;
-  gap: 8px;
-}
-
-.instance-th-mini-apps-policy-controls label,
-.instance-th-mini-apps-form-grid label,
-.instance-th-mini-apps-checkbox {
-  display: grid;
-  min-width: 0;
-  gap: 5px;
-  color: var(--text-muted);
-  font-size: 12px;
-}
-
-.instance-th-mini-apps-policy-controls label:first-child {
-  width: 132px;
-}
-
-.instance-th-mini-apps-policy-controls label:nth-child(2) {
-  width: 190px;
-}
-
-.instance-th-mini-apps-policy-controls :deep(input) {
-  max-width: 132px;
-}
-
-.instance-th-mini-apps-editor {
-  display: grid;
-  gap: 12px;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  background: var(--surface-inset);
-  padding: 12px;
-}
-
-.instance-th-mini-apps-editor-inline {
-  margin-top: 10px;
-}
-
-.instance-th-mini-apps-form-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 10px;
-}
-
-.instance-th-mini-apps-form-wide {
-  grid-column: 1 / -1;
-}
-
-.instance-th-mini-apps-form-grid small {
-  color: var(--text-subtle);
-  font-size: 12px;
-  overflow-wrap: anywhere;
-}
-
-.instance-th-mini-apps-checkbox {
-  display: flex;
-  align-items: center;
-}
-
-.instance-th-mini-apps-editor-actions {
-  align-items: center;
-  justify-content: flex-end;
-}
-
-.instance-th-mini-apps-list {
-  display: grid;
-  gap: 8px;
-}
-
-.instance-th-mini-app-row {
-  display: grid;
-  gap: 10px;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  background: var(--surface-raised);
-  padding: 12px;
-}
-
-.instance-th-mini-app-row[data-status="archived"] {
-  background: var(--surface-inset);
-}
-
-.instance-th-mini-app-main {
-  align-items: center;
-}
-
-.instance-th-mini-app-icon {
-  display: grid;
-  width: 30px;
-  height: 30px;
-  flex: 0 0 auto;
-  place-items: center;
-  border-radius: 7px;
-  background: var(--surface-inset);
-  color: var(--text-muted);
-}
-
-.instance-th-mini-app-title {
-  display: flex;
-  min-width: 0;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-
-.instance-th-mini-app-title strong {
-  overflow: hidden;
-  color: var(--text-strong);
-  font-size: 13px;
-  font-weight: 500;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.instance-th-mini-app-copy {
-  flex: 1 1 auto;
-}
-
-.instance-th-mini-app-meta {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px 12px;
-  color: var(--text-subtle);
-  font-size: 12px;
-}
-
-.instance-th-mini-app-actions {
-  display: flex;
-  flex: 0 0 auto;
-  align-items: center;
-  flex-wrap: wrap;
-  justify-content: flex-end;
-  gap: 3px;
-}
-
-.instance-th-mini-app-delete {
-  color: var(--status-danger);
-}
-
-.instance-th-mini-app-operation {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  color: var(--text-muted);
-  font-size: 12px;
-}
-
-.instance-th-mini-apps-error {
-  margin: 0;
-  font-size: 12px;
-}
-
-.instance-th-mini-apps-dialog-error {
-  margin: 0;
-  color: var(--status-danger);
-  font-size: 12px;
-}
-
-@media (max-width: 760px) {
-  .instance-th-mini-apps-toolbar,
-  .instance-th-mini-app-main,
-  .instance-th-mini-apps-policy-controls {
-    align-items: stretch;
-    flex-direction: column;
-  }
-
-  .instance-th-mini-apps-toolbar-actions,
-  .instance-th-mini-app-actions {
-    justify-content: flex-start;
-  }
-
-  .instance-th-mini-apps-policy-controls label:first-child,
-  .instance-th-mini-apps-policy-controls label:nth-child(2) {
-    width: 100%;
-  }
-
-  .instance-th-mini-apps-form-grid {
-    grid-template-columns: minmax(0, 1fr);
-  }
+@container mini-settings (max-width: 340px) {
+  .mini-groups { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 </style>

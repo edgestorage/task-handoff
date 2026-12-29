@@ -6,7 +6,7 @@ import {
   applyThMiniAppChangeToSnapshot,
   applyThMiniAppEventPage,
   applyThMiniAppSettingsToSnapshot,
-} from "../src/apps/control-plane/thMiniAppCache.ts";
+} from "@task-handoff/control-plane-client";
 import { createThMiniAppSync } from "../src/apps/control-plane/thMiniAppSync.ts";
 
 const frontend = {
@@ -23,6 +23,7 @@ function app(id, overrides = {}) {
     name: id,
     revision: 1,
     stateRevision: 1,
+    retention: "temporary",
     status: "active",
     frontend,
     hasBackend: false,
@@ -38,8 +39,8 @@ function snapshot(overrides = {}) {
     instanceId: "ins_1",
     revision: 1,
     apps: [app("mia_1")],
-    settings: { maxActiveApps: 20, idleArchiveAfterMs: 60_000 },
-    activeAppCount: 1,
+    settings: { maxTemporaryApps: 20, temporaryIdleAfterMs: 60_000 },
+    temporaryAppCount: 1,
     ...overrides,
   };
 }
@@ -97,13 +98,13 @@ test("th-mini-app event pages delete records and recompute active counts", () =>
   assert.equal(applied.state, "applied");
   assert.deepEqual(applied.snapshot.apps.map((entry) => entry.id), ["mia_2"]);
   assert.equal(applied.snapshot.revision, 3);
-  assert.equal(applied.snapshot.activeAppCount, 1);
+  assert.equal(applied.snapshot.temporaryAppCount, 1);
 });
 
 test("th-mini-app settings updates merge into the authoritative snapshot", () => {
-  assert.deepEqual(applyThMiniAppSettingsToSnapshot(snapshot(), { maxActiveApps: 5 }).settings, {
-    maxActiveApps: 5,
-    idleArchiveAfterMs: 60_000,
+  assert.deepEqual(applyThMiniAppSettingsToSnapshot(snapshot(), { maxTemporaryApps: 5 }).settings, {
+    maxTemporaryApps: 5,
+    temporaryIdleAfterMs: 60_000,
   });
 });
 
@@ -127,7 +128,7 @@ test("th-mini-app sync replays an HTTP revision gap and recovers snapshot signal
       return snapshot({
         revision: 9,
         apps: [app("mia_1", { name: "Snapshot nine" })],
-        settings: { maxActiveApps: 8, idleArchiveAfterMs: 120_000 },
+        settings: { maxTemporaryApps: 8, temporaryIdleAfterMs: 120_000 },
       });
     },
     async events(_instanceId, after) {
@@ -144,7 +145,7 @@ test("th-mini-app sync replays an HTTP revision gap and recovers snapshot signal
         ],
       };
     },
-    async updateSettings() { return { maxActiveApps: 7, idleArchiveAfterMs: null }; },
+    async updateSettings() { return { maxTemporaryApps: 7, temporaryIdleAfterMs: null }; },
   };
   const sync = createThMiniAppSync({ queryClient, api });
 
@@ -166,10 +167,10 @@ test("th-mini-app sync replays an HTTP revision gap and recovers snapshot signal
   assert.equal(snapshotCalls, 1);
   assert.equal(queryClient.getQueryData(controlPlaneQueryKeys.thMiniApps("ins_1")).apps[0].name, "Snapshot nine");
 
-  await sync.updateSettings("ins_1", { maxActiveApps: 7 });
+  await sync.updateSettings("ins_1", { maxTemporaryApps: 7 });
   const updated = queryClient.getQueryData(controlPlaneQueryKeys.thMiniApps("ins_1"));
-  assert.equal(updated.settings.maxActiveApps, 7);
-  assert.equal(updated.settings.idleArchiveAfterMs, null);
+  assert.equal(updated.settings.maxTemporaryApps, 7);
+  assert.equal(updated.settings.temporaryIdleAfterMs, null);
 });
 
 test("th-mini-app sync leaves unloaded instances to the query-domain fallback", () => {
@@ -198,7 +199,7 @@ test("th-mini-app snapshot signals refresh even when the revision did not change
         snapshotCalls += 1;
         return snapshot({
           revision: 3,
-          settings: { maxActiveApps: 9, idleArchiveAfterMs: null },
+          settings: { maxTemporaryApps: 9, temporaryIdleAfterMs: null },
         });
       },
       async events() {
@@ -214,5 +215,5 @@ test("th-mini-app snapshot signals refresh even when the revision did not change
   assert.equal(snapshotCalls, 1);
   const updated = queryClient.getQueryData(controlPlaneQueryKeys.thMiniApps("ins_1"));
   assert.equal(updated.revision, 3);
-  assert.deepEqual(updated.settings, { maxActiveApps: 9, idleArchiveAfterMs: null });
+  assert.deepEqual(updated.settings, { maxTemporaryApps: 9, temporaryIdleAfterMs: null });
 });

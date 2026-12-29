@@ -68,6 +68,7 @@ export type ThMiniAppSurfaceControllerOptions = {
   api: ThMiniAppSurfaceApi;
   binding: () => ThMiniAppSurfaceBinding;
   navigationBlockedMessage: string;
+  formatError?: (cause: unknown) => string;
   createId: () => string;
   resolveEntryDocumentUrl: (url: string) => string;
   renderMode?: () => ThMiniAppRenderMode;
@@ -312,7 +313,7 @@ export function createThMiniAppSurfaceController(options: ThMiniAppSurfaceContro
     } catch (cause) {
       if (disposed || generation !== loadGeneration) return;
       await releaseDebugSession();
-      publish({ phase: "error", error: errorMessage(cause) });
+      publish({ phase: "error", error: options.formatError?.(cause) ?? errorMessage(cause) });
       await closeBridgeSession();
       await releaseLease();
     }

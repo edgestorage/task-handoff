@@ -31,7 +31,7 @@ export function applyThMiniAppChangeToSnapshot(
   if (event.type !== "deleted" && !event.app) return { state: "gap" };
 
   let apps = snapshot.apps.filter((app) => app.id !== event.appId);
-  if (event.app) apps.push(event.app);
+  if (event.type !== "deleted" && event.app) apps.push(event.app);
   apps = orderedApps(apps);
   return {
     state: "applied",
@@ -39,7 +39,7 @@ export function applyThMiniAppChangeToSnapshot(
       ...snapshot,
       revision: event.revision,
       apps,
-      activeAppCount: apps.filter((app) => app.status === "active").length,
+      temporaryAppCount: apps.filter((app) => app.retention === "temporary").length,
     },
   };
 }

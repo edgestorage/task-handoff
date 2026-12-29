@@ -653,6 +653,18 @@ export class ThMiniAppDebugService {
     return true;
   }
 
+  busyApps() {
+    this.prune();
+    const apps = new Set<string>();
+    for (const request of this.requestsByRef.values()) {
+      if (!requestAccessSettled(request.state)) apps.add(request.binding.appId);
+    }
+    for (const session of this.sessionsByRef.values()) {
+      if (!TERMINAL_SESSION_STATES.has(session.status)) apps.add(session.binding.appId);
+    }
+    return apps;
+  }
+
   revokeApp(instanceId: string, appId: string) {
     for (const session of [...this.sessionsByRef.values()]) {
       if (session.binding.instanceId !== instanceId || session.binding.appId !== appId) continue;

@@ -51,4 +51,15 @@ async function createThMiniAppInstanceApp(options) {
   return { app, store, runtime, bridge };
 }
 
-module.exports = { createThMiniAppInstanceApp };
+async function createThMiniAppStoreIngestApp(options) {
+  const store = new ThMiniAppPackageStore(options.packageRoot);
+  const app = Fastify({ logger: false });
+  app.addContentTypeParser("application/gzip", (_request, payload, done) => done(null, payload));
+  registerThMiniAppRoutes(app, store, {
+    enabled: true,
+    workspaceRoots: [],
+  });
+  return { app, store };
+}
+
+module.exports = { createThMiniAppInstanceApp, createThMiniAppStoreIngestApp };

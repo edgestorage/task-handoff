@@ -19,6 +19,7 @@ type FakeApp = {
   name: string;
   revision: number;
   stateRevision: number;
+  retention: "temporary" | "saved";
   status: "active" | "archived";
   frontend: { kind: "frontend"; digest: string; sizeBytes: number; fileCount: number };
   backend?: { kind: "backend"; digest: string; sizeBytes: number; fileCount: number };
@@ -44,6 +45,7 @@ function createApp(id: string, storyId?: string): FakeApp {
     name: id,
     revision: 1,
     stateRevision: 1,
+    retention: "temporary",
     status: "active",
     frontend: { kind: "frontend", digest: digest("a"), sizeBytes: 10, fileCount: 1 },
     backend: { kind: "backend", digest: digest("c"), sizeBytes: 10, fileCount: 1 },
@@ -272,6 +274,9 @@ test("th-mini-app listing always returns the whole instance and does not depend 
       "th_mini_app_close",
       "th_mini_app_create",
       "th_mini_app_update",
+      "th_mini_app_save",
+      "th_mini_app_checkout",
+      "th_mini_app_fork",
     ]);
 
     for (const sessionId of ["story_session", "unassigned_session"]) {
@@ -412,6 +417,9 @@ test("debug access stays hidden when the instance capability is unavailable", as
       "th_mini_app_close",
       "th_mini_app_create",
       "th_mini_app_update",
+      "th_mini_app_save",
+      "th_mini_app_checkout",
+      "th_mini_app_fork",
     ]);
 
     const result = await invoke(context.app, "story_session", "th_mini_app_debug_access", {
@@ -555,6 +563,9 @@ test("th-mini-app tool catalog hides debug access while the debug feature is dis
       "th_mini_app_close",
       "th_mini_app_create",
       "th_mini_app_update",
+      "th_mini_app_save",
+      "th_mini_app_checkout",
+      "th_mini_app_fork",
     ]);
 
     const shownResolution = await shown.app.inject({
@@ -571,6 +582,9 @@ test("th-mini-app tool catalog hides debug access while the debug feature is dis
       "th_mini_app_close",
       "th_mini_app_create",
       "th_mini_app_update",
+      "th_mini_app_save",
+      "th_mini_app_checkout",
+      "th_mini_app_fork",
       "th_mini_app_debug_access",
     ]);
   } finally {

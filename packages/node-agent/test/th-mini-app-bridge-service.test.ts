@@ -36,6 +36,7 @@ function record(overrides: Record<string, unknown> = {}) {
     name: "Workspace panel",
     revision: 3,
     stateRevision: 7,
+    retention: "temporary",
     status: "active",
     manifestDigest: `sha256:${"3".repeat(64)}`,
     frontend: { kind: "frontend", digest: frontendDigest, sizeBytes: 10, fileCount: 1 },

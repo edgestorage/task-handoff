@@ -467,6 +467,56 @@ ALTER TABLE cp_thctl_approvals_next RENAME TO cp_thctl_instance_approvals;
 CREATE INDEX cp_thctl_instance_approvals_user_idx ON cp_thctl_instance_approvals(user_id);
 `;
 
+const sqliteThMiniAppCatalog = `
+CREATE TABLE cp_th_mini_app_catalog_sources (
+  id TEXT PRIMARY KEY NOT NULL,
+  kind TEXT NOT NULL CHECK(kind IN ('official','third-party')),
+  url TEXT NOT NULL,
+  enabled INTEGER NOT NULL CHECK(enabled IN (0, 1)),
+  status TEXT NOT NULL CHECK(status IN ('ready','stale','error','pending')),
+  last_attempt_at TEXT,
+  last_success_at TEXT,
+  last_error TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE UNIQUE INDEX cp_th_mini_app_catalog_sources_url_uq ON cp_th_mini_app_catalog_sources(url);
+CREATE TABLE cp_th_mini_app_catalog_snapshots (
+  source_id TEXT PRIMARY KEY NOT NULL REFERENCES cp_th_mini_app_catalog_sources(id) ON DELETE CASCADE,
+  document_json TEXT NOT NULL,
+  fetched_at TEXT NOT NULL
+);
+CREATE TABLE cp_th_mini_app_catalog_revisions (
+  scope TEXT PRIMARY KEY NOT NULL,
+  revision INTEGER NOT NULL CHECK(revision >= 0)
+);
+`;
+
+const postgresqlThMiniAppCatalog = `
+CREATE TABLE cp_th_mini_app_catalog_sources (
+  id TEXT PRIMARY KEY NOT NULL,
+  kind TEXT NOT NULL CHECK(kind IN ('official','third-party')),
+  url TEXT NOT NULL,
+  enabled BOOLEAN NOT NULL,
+  status TEXT NOT NULL CHECK(status IN ('ready','stale','error','pending')),
+  last_attempt_at TEXT,
+  last_success_at TEXT,
+  last_error TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE UNIQUE INDEX cp_th_mini_app_catalog_sources_url_uq ON cp_th_mini_app_catalog_sources(url);
+CREATE TABLE cp_th_mini_app_catalog_snapshots (
+  source_id TEXT PRIMARY KEY NOT NULL REFERENCES cp_th_mini_app_catalog_sources(id) ON DELETE CASCADE,
+  document_json JSONB NOT NULL,
+  fetched_at TEXT NOT NULL
+);
+CREATE TABLE cp_th_mini_app_catalog_revisions (
+  scope TEXT PRIMARY KEY NOT NULL,
+  revision BIGINT NOT NULL CHECK(revision >= 0)
+);
+`;
+
 export const sqliteMigrations = [
   migration("0001_user_access", sqliteInitial),
   migration("0002_p0_persistence", sqliteP0Persistence),
@@ -625,6 +675,7 @@ CREATE INDEX cp_thctl_instance_approvals_user_idx ON cp_thctl_instance_approvals
   migration("0022_notification_cursors", notificationCursors),
   migration("0023_cloud_user_bindings", cloudUserBindings),
   migration("0024_notification_preferences", notificationPreferences),
+  migration("0024_th_mini_app_catalog", sqliteThMiniAppCatalog),
 ];
 export const postgresqlMigrations = [
   migration("0001_user_access", postgresqlInitial),
@@ -742,4 +793,5 @@ CREATE INDEX cp_thctl_instance_approvals_user_idx ON cp_thctl_instance_approvals
   migration("0022_notification_cursors", notificationCursors),
   migration("0023_cloud_user_bindings", cloudUserBindings),
   migration("0024_notification_preferences", notificationPreferences),
+  migration("0024_th_mini_app_catalog", postgresqlThMiniAppCatalog),
 ];

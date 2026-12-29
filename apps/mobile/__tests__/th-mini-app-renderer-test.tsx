@@ -35,6 +35,7 @@ const app: ThMiniAppRecord = {
   name: 'Counter',
   revision: 3,
   stateRevision: 4,
+  retention: 'temporary',
   status: 'active',
   hasBackend: false,
   frontend: {

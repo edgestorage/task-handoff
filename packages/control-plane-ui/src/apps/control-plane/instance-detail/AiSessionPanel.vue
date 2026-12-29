@@ -1259,11 +1259,13 @@
           </div>
           <SessionThMiniAppWidget
             v-if="sessionThMiniAppWidget && sessionThMiniAppWidgetSessionId"
+            :key="`${instance.id}:${sessionThMiniAppWidgetSessionId}:${sessionThMiniAppWidget.appId}`"
             :app-id="sessionThMiniAppWidget.appId"
             :app-revision="sessionThMiniAppWidget.appRevision"
             :instance-id="instance.id"
             :session-id="sessionThMiniAppWidgetSessionId"
             :switching="selectedSessionContentState === 'loading' || detailTransitioning"
+            @resize="beginUserDetailLayoutChange"
             @open-tab="emit('openThMiniApp', instance.id, $event)"
           />
           <span ref="detailBottomAnchorEl" class="session-ai-detail-bottom-anchor" aria-hidden="true" />
@@ -5171,6 +5173,10 @@ function handleDetailExpansionClick(event: MouseEvent) {
   const trigger = target.closest<HTMLElement>("summary, button[aria-expanded]");
   const content = detailEl.value?.querySelector<HTMLElement>(".session-ai-detail-content");
   if (!trigger || !content?.contains(trigger) || trigger.matches(":disabled")) return;
+  beginUserDetailLayoutChange();
+}
+
+function beginUserDetailLayoutChange() {
   userDetailLayoutGuard.cancel();
   scrollFollow?.stopFollowing();
   detailLayoutAnchor.cancel();

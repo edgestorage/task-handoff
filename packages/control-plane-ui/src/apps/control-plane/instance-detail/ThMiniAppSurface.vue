@@ -44,6 +44,7 @@ import {
   type ThMiniAppDebugBackendInvocation,
 } from "./thMiniAppDebugTrace";
 import { sharedControlPlaneClient } from "../../../api/sharedClient.ts";
+import { translateApiError } from "../../../i18n/apiError";
 import { createBrowserUuid } from "../../../lib/random-id";
 import {
   canUseDesktopThMiniAppDebug,
@@ -106,6 +107,7 @@ const controller = createThMiniAppSurfaceController({
     frontendDigest: props.frontendDigest,
   }),
   navigationBlockedMessage: t("sessions.tabs.thMiniAppNavigationBlocked"),
+  formatError: (cause) => translateApiError(cause, t, t("instances.settings.thMiniAppsOperationFailed")),
   createId: createBrowserUuid,
   resolveEntryDocumentUrl: (url) => new URL(url, window.location.href).href,
   renderMode: () => props.renderMode,

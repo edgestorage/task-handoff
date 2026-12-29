@@ -613,6 +613,16 @@
               :error="thMiniAppError"
               :refresh="refreshThMiniApps"
               :update-settings="updateThMiniAppSettings"
+              :store-snapshot="thMiniAppStoreSnapshot"
+              :store-loading="thMiniAppStoreLoading"
+              :store-error="thMiniAppStoreError"
+              :ensure-store="ensureThMiniAppStore"
+              :refresh-store="refreshThMiniAppStore"
+              :add-store-source="addThMiniAppStoreSource"
+              :update-store-source="updateThMiniAppStoreSource"
+              :refresh-store-source="refreshThMiniAppStoreSource"
+              :remove-store-source="removeThMiniAppStoreSource"
+              :install-from-store="installThMiniAppFromStore"
               @open-app="requestOpenThMiniApp($event)"
             />
           </TabsContent>
@@ -677,6 +687,14 @@ import { ManagedAppVersionTargetSchema, nodeAgentCapabilitiesFromPublicNode, sup
 import { Accessibility, AppWindow, BadgeCheck, Bot, Box, Boxes, Check, ChevronDown, ChevronRight, Clock3, Cpu, Globe2, KeyRound, LoaderCircle, Monitor, MoreHorizontal, RefreshCw, SlidersHorizontal, TerminalSquare, X } from "@lucide/vue";
 import { AI_SESSION_ATTACHMENT_RETENTION_MAX_DAYS, AI_SESSION_HISTORY_MAX_LIMIT, AI_SESSION_MAX_CONFIGURABLE_FILE_ATTACHMENT_BYTES, AI_SESSION_NEXT_INPUT_SUGGESTION_DEFAULT_REASONING_EFFORT, type AiSessionEntityModelSelection, type AiSessionNextInputSuggestionReasoningEffort, type AiSessionPermissionMode, type AiSessionReasoningEffort } from "@task-handoff/protocol/ai-sessions";
 import { controlledInstanceAppInstallEnvironmentCapabilities, supportsAiSessionFileSizeLimitSettings, supportsAiSessionNextInputSuggestion, supportsAiSessionNextInputSuggestionModelSelection, supportsAiSessionNextInputSuggestionReasoningEffort, supportsControlledInstanceAppInstallEnvironment, supportsControlledInstanceCodexManagedSettings, supportsControlledInstanceThMiniApps, supportsGitCredentialProxy, supportsNodeAiSessionFileAttachmentLimit, supportsNodeAiSessionNextInputSuggestion, supportsNodeAiSessionNextInputSuggestionModelSelection, supportsNodeAiSessionNextInputSuggestionReasoningEffort, supportsNodeCodexManagedSettings } from "@task-handoff/protocol/control-plane";
+import type {
+  ThMiniAppCatalogMutationResult,
+  ThMiniAppCatalogSnapshot,
+  ThMiniAppCatalogSourceCreateInput,
+  ThMiniAppCatalogSourceUpdateInput,
+  ThMiniAppStoreInstallInput,
+  ThMiniAppStoreInstallResult,
+} from "@task-handoff/protocol/th-mini-app-catalog";
 import type { ThMiniAppSettings, ThMiniAppSettingsUpdateInput, ThMiniAppSnapshot } from "@task-handoff/protocol/th-mini-apps";
 import { resolveGitCredential, type GitCredentialPublic } from "@task-handoff/protocol/managed-git-credentials";
 import type { AppManagementJob, AppManagementOperation, AppManagementSnapshot, CodexInstanceSettings, InstanceBoardItem, ManagedAppProjection, ModelConfig, ModelSelection, UpdateControlledInstanceInput } from "../../../api/types";
@@ -747,6 +765,16 @@ const props = defineProps<{
   thMiniAppError: string;
   refreshThMiniApps: (instanceId: string) => Promise<unknown>;
   updateThMiniAppSettings: (instanceId: string, input: ThMiniAppSettingsUpdateInput) => Promise<ThMiniAppSettings>;
+  thMiniAppStoreSnapshot?: ThMiniAppCatalogSnapshot;
+  thMiniAppStoreLoading: boolean;
+  thMiniAppStoreError: string;
+  ensureThMiniAppStore: () => Promise<unknown>;
+  refreshThMiniAppStore: () => Promise<unknown>;
+  addThMiniAppStoreSource: (input: ThMiniAppCatalogSourceCreateInput) => Promise<ThMiniAppCatalogMutationResult>;
+  updateThMiniAppStoreSource: (sourceId: string, input: ThMiniAppCatalogSourceUpdateInput) => Promise<ThMiniAppCatalogMutationResult>;
+  refreshThMiniAppStoreSource: (sourceId: string) => Promise<ThMiniAppCatalogMutationResult>;
+  removeThMiniAppStoreSource: (sourceId: string) => Promise<ThMiniAppCatalogMutationResult>;
+  installThMiniAppFromStore: (instanceId: string, input: Omit<ThMiniAppStoreInstallInput, "instanceId">) => Promise<ThMiniAppStoreInstallResult>;
 }>();
 
 const emit = defineEmits<{

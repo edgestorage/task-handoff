@@ -1,0 +1,122 @@
+{
+  "valid": [
+    {
+      "file": "valid-package.tar.gz",
+      "name": "Store fixture",
+      "hasBackend": true
+    },
+    {
+      "file": "valid-frontend-only.tar.gz",
+      "name": "Store fixture",
+      "hasBackend": false
+    },
+    {
+      "file": "valid-trimmed-identity.tar.gz",
+      "name": "Store fixture",
+      "miniAppId": "store_fixture",
+      "version": "1.2.3-rc.1+build.5",
+      "hasBackend": false
+    }
+  ],
+  "errors": [
+    {
+      "file": "path-traversal.tar.gz",
+      "code": "unsafe_path"
+    },
+    {
+      "file": "absolute-path.tar.gz",
+      "code": "unsafe_path"
+    },
+    {
+      "file": "backslash-path.tar.gz",
+      "code": "unsafe_path"
+    },
+    {
+      "file": "symlink.tar.gz",
+      "code": "symlink"
+    },
+    {
+      "file": "hardlink.tar.gz",
+      "code": "symlink"
+    },
+    {
+      "file": "fifo.tar.gz",
+      "code": "non_regular_file"
+    },
+    {
+      "file": "duplicate-path.tar.gz",
+      "code": "invalid_package"
+    },
+    {
+      "file": "case-duplicate-path.tar.gz",
+      "code": "invalid_package"
+    },
+    {
+      "file": "file-as-directory.tar.gz",
+      "code": "invalid_package"
+    },
+    {
+      "file": "missing-manifest.tar.gz",
+      "code": "invalid_manifest"
+    },
+    {
+      "file": "missing-mini-app-id.tar.gz",
+      "code": "invalid_manifest"
+    },
+    {
+      "file": "empty-mini-app-id.tar.gz",
+      "code": "invalid_manifest"
+    },
+    {
+      "file": "missing-version.tar.gz",
+      "code": "invalid_manifest"
+    },
+    {
+      "file": "invalid-version.tar.gz",
+      "code": "invalid_manifest"
+    },
+    {
+      "file": "plain-tar.tar.gz",
+      "code": "invalid_package"
+    },
+    {
+      "file": "file-too-large.tar.gz",
+      "code": "file_too_large",
+      "limits": {
+        "maxFileBytes": 1024
+      }
+    },
+    {
+      "file": "package-too-large.tar.gz",
+      "code": "package_too_large",
+      "limits": {
+        "maxTotalBytes": 100
+      }
+    },
+    {
+      "file": "too-many-files.tar.gz",
+      "code": "too_many_files",
+      "limits": {
+        "maxFiles": 2
+      }
+    }
+  ],
+  "mismatches": [
+    {
+      "file": "valid-package.tar.gz",
+      "digestOverride": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+      "sizeAdjustment": 0,
+      "code": "invalid_package"
+    },
+    {
+      "file": "valid-package.tar.gz",
+      "sizeAdjustment": -1,
+      "code": "invalid_package"
+    },
+    {
+      "file": "valid-package.tar.gz",
+      "sizeAdjustment": 1,
+      "code": "invalid_package"
+    }
+  ]
+}

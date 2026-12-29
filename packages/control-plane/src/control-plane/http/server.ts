@@ -611,6 +611,10 @@ export async function createControlPlaneApp(options: CreateControlPlaneAppOption
         scope: { nodeId: state.nodeId },
       });
     },
+    onThMiniAppCatalogChanged: (event) => {
+      options.service?.onThMiniAppCatalogChanged?.(event);
+      events.publish(event.type, event);
+    },
   });
   let delivery: NotificationDelivery | undefined;
   const notificationFailure = () => app.log.warn("notification delivery reconciliation failed");

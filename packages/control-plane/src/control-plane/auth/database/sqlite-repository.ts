@@ -42,6 +42,7 @@ import { ThctlInstanceApprovalRecordSchema } from "../../instances/thctl-instanc
 import { createTriggerCatalogRepository } from "./trigger-catalog-repository.ts";
 import { notificationReadRepository } from "./notification-reads.ts";
 import { notificationPushRepository } from "./notification-push.ts";
+import { createThMiniAppCatalogRepository } from "./th-mini-app-catalog-repository.ts";
 import {
   ControlPlaneTriggerTemplateRecordSchema,
   normalizeTriggerTemplateRecord,
@@ -624,6 +625,11 @@ function repositoryFor(
     }),
     notificationReads: notificationReadRepository(db, schema, "sqlite", inTransaction ? undefined : transaction),
     notificationPush: notificationPushRepository(db, schema, mutate),
+    thMiniAppCatalog: createThMiniAppCatalogRepository(db, {
+      sources: schema.thMiniAppCatalogSources,
+      snapshots: schema.thMiniAppCatalogSnapshots,
+      revisions: schema.thMiniAppCatalogRevisions,
+    }),
     browserPolicy: {
       async get() {
         const [row] = await db.select().from(schema.metadata).where(eq(schema.metadata.key, "embedded_browser")).limit(1);

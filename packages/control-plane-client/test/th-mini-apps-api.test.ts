@@ -26,6 +26,7 @@ const record = {
   name: "Checks",
   revision: 2,
   stateRevision: 4,
+  retention: "temporary" as const,
   status: "active" as const,
   frontend: { kind: "frontend" as const, digest, sizeBytes: 42, fileCount: 2 },
   hasBackend: true,
@@ -44,13 +45,13 @@ function fixture() {
     async request(path, schema, init) {
       requests.push({ path, init });
       if (path.endsWith("/th-mini-apps") && !init?.method) {
-        return schema.parse({ data: { instanceId: record.instanceId, revision: 5, apps: [record], settings: { maxActiveApps: 20, idleArchiveAfterMs: null }, activeAppCount: 1 } });
+        return schema.parse({ data: { instanceId: record.instanceId, revision: 5, apps: [record], settings: { maxTemporaryApps: 20, temporaryIdleAfterMs: null }, temporaryAppCount: 1 } });
       }
       if (path.includes("/events")) return schema.parse({ data: { instanceId: record.instanceId, revision: 4, events: [], resetRequired: false } });
       if (path.includes("/frontend") && !path.includes("/files/")) {
         return schema.parse({ data: { ref: record.frontend, entry: "index.html", files: [{ path: "index.html", sizeBytes: 42, digest }] } });
       }
-      if (path.includes("/settings")) return schema.parse({ data: { maxActiveApps: 20, idleArchiveAfterMs: null } });
+      if (path.includes("/settings")) return schema.parse({ data: { maxTemporaryApps: 20, temporaryIdleAfterMs: null } });
       if (path.endsWith("/openings")) {
         return schema.parse({ data: {
           leaseId: "th_mini_app_open_1",
@@ -198,7 +199,7 @@ test("th-mini-app client keeps instance and App identity in every route", async 
   await api.snapshot("cin/one");
   await api.events("cin/one", 7, 50);
   await api.settings("cin/one");
-  await api.updateSettings("cin/one", { maxActiveApps: 20 });
+  await api.updateSettings("cin/one", { maxTemporaryApps: 20 });
   await api.create("cin/one", { projectPath: "/workspace/app" });
   await api.update("cin/one", "app/one", { expectedRevision: 2, projectPath: "/workspace/app-v2" });
   await api.archive("cin/one", "app/one");
@@ -281,4 +282,59 @@ test("th-mini-app client keeps instance and App identity in every route", async 
     ["/api/controlled-instances/cin%2Fone/th-mini-apps/app%2Fone/debug/requests/th_mini_app_debug_request_one/activate", "POST"],
     ["/api/controlled-instances/cin%2Fone/th-mini-apps/app%2Fone/debug/sessions/th_mini_app_debug_session_one", "DELETE"],
   ]);
+});
+
+test("th-mini-app store client manages catalog sources and never sends package URLs", async () => {
+  const requests: Array<{ path: string; init?: RequestInit }> = [];
+  const catalogSnapshot = {
+    catalogRevision: 3,
+    generatedAt: timestamp,
+    defaultLanguage: "zh-CN",
+    sources: [{
+      id: "source_official",
+      kind: "official" as const,
+      url: "https://catalog.example.test/index.json",
+      enabled: true,
+      status: "ready" as const,
+    }],
+    candidates: [],
+  };
+  const mutation = { snapshot: catalogSnapshot, changed: true };
+  const transport: ControlPlaneClientTransport = {
+    async request(path, schema, init) {
+      requests.push({ path, init });
+      if (path === "/api/th-mini-app-catalog") return schema.parse({ data: catalogSnapshot });
+      if (path.includes("/store/install")) {
+        return schema.parse({ data: { app: record, created: false, replayed: false } });
+      }
+      return schema.parse({ data: mutation });
+    },
+  };
+  const api = createControlPlaneThMiniAppsApi(transport);
+
+  assert.equal((await api.storeCatalog()).catalogRevision, 3);
+  await api.addStoreCatalogSource({ url: "https://catalog.example.test/index.json" });
+  await api.updateStoreCatalogSource("source/third", { enabled: false });
+  await api.refreshStoreCatalogSource("source/third");
+  await api.removeStoreCatalogSource("source/third");
+  const installed = await api.installFromStore("cin/one", {
+    miniAppId: "store_app",
+    clientRequestId: "request_one",
+    expectedRevision: 2,
+    overwriteLocalChanges: true,
+    package: { url: "https://attacker.example.test/package.tar.gz" },
+  } as never);
+
+  assert.equal(installed.app.id, record.id);
+  assert.deepEqual(requests.map(({ path, init }) => [path, init?.method]), [
+    ["/api/th-mini-app-catalog", undefined],
+    ["/api/th-mini-app-catalog/sources", "POST"],
+    ["/api/th-mini-app-catalog/sources/source%2Fthird", "PATCH"],
+    ["/api/th-mini-app-catalog/sources/source%2Fthird/refresh", "POST"],
+    ["/api/th-mini-app-catalog/sources/source%2Fthird", "DELETE"],
+    ["/api/controlled-instances/cin%2Fone/th-mini-apps/store/install", "POST"],
+  ]);
+  const installBody = String(requests.at(-1)?.init?.body);
+  assert.match(installBody, /"miniAppId":"store_app"/);
+  assert.doesNotMatch(installBody, /attacker|package|url/);
 });

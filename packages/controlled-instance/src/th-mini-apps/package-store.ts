@@ -1,6 +1,8 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import type { Readable } from "node:stream";
+import { Parser as TarParser } from "tar";
 import { atomicWriteJsonSync } from "@task-handoff/core/storage/atomic-write";
 import {
   TH_MINI_APP_MANIFEST_FILE,
@@ -29,6 +31,11 @@ import {
   type ThMiniAppPackageGcInput,
   type ThMiniAppPackageGcResult,
 } from "@task-handoff/protocol/th-mini-app-internal";
+import {
+  TH_MINI_APP_STORE_MAX_ARCHIVE_BYTES,
+  ThMiniAppStoreIngestResultSchema,
+  type ThMiniAppStoreIngestResult,
+} from "@task-handoff/protocol/th-mini-app-store-internal";
 
 const ARTIFACT_INDEX_SCHEMA_VERSION = 1;
 
@@ -58,6 +65,7 @@ export type ThMiniAppStoredManifest = {
 };
 
 export type ThMiniAppPreparedRevision = {
+  projectDigest: string;
   revision: number;
   manifestDigest: string;
   manifest: ThMiniAppManifest;
@@ -91,12 +99,13 @@ type StoredManifestIndex = {
 export class ThMiniAppPackageError extends Error {
   readonly code: ThMiniAppPackageErrorCode;
   readonly path?: string;
-  readonly statusCode = 400;
+  readonly statusCode: number;
 
-  constructor(code: ThMiniAppPackageErrorCode, message: string, artifactPath?: string) {
+  constructor(code: ThMiniAppPackageErrorCode, message: string, artifactPath?: string, statusCode?: number) {
     super(message);
     this.name = "ThMiniAppPackageError";
     this.code = ThMiniAppPackageErrorCodeSchema.parse(code);
+    this.statusCode = statusCode ?? (this.code === "package_too_large" ? 413 : 400);
     if (artifactPath !== undefined) this.path = artifactPath;
   }
 }
@@ -167,6 +176,251 @@ function assertSourceDirectory(sourceDir: string) {
   if (stat.isSymbolicLink()) throw new ThMiniAppPackageError("symlink", "Package source must not be a symbolic link.", sourceDir);
   if (!stat.isDirectory()) throw new ThMiniAppPackageError("invalid_package", "Package source must be a directory.", sourceDir);
   return fs.realpathSync(resolved);
+}
+
+type StoreArchiveEntry = {
+  path: string;
+  kind: "file" | "directory";
+  sizeBytes: number;
+};
+
+function writeAllSync(fd: number, chunk: Buffer) {
+  let offset = 0;
+  while (offset < chunk.length) {
+    offset += fs.writeSync(fd, chunk, offset, chunk.length - offset);
+  }
+}
+
+function archiveEntryKind(type: string) {
+  if (type === "File" || type === "OldFile") return "file" as const;
+  if (type === "Directory") return "directory" as const;
+  if (type === "SymbolicLink" || type === "Link") {
+    throw new ThMiniAppPackageError("symlink", "Packages must not contain symbolic links or hard links.");
+  }
+  throw new ThMiniAppPackageError("non_regular_file", `Unsupported archive entry type ${type}.`);
+}
+
+function normalizeArchiveEntryPath(rawPath: string, kind: "file" | "directory", limits: ThMiniAppPackageLimits) {
+  if (!rawPath || rawPath.includes("\0") || rawPath.includes("\\")) {
+    throw new ThMiniAppPackageError("unsafe_path", "Archive path is empty or uses unsupported separators.", rawPath);
+  }
+  let value = rawPath;
+  while (value.startsWith("./")) value = value.slice(2);
+  if (value === "." || !value) {
+    if (kind === "directory") return "";
+    throw new ThMiniAppPackageError("unsafe_path", "Archive file path is empty.", rawPath);
+  }
+  if (kind === "directory") value = value.replace(/\/+$/, "");
+  else if (value.endsWith("/")) {
+    throw new ThMiniAppPackageError("unsafe_path", "Archive file path must not end with a slash.", rawPath);
+  }
+  if (value.length > limits.maxPathLength) {
+    throw new ThMiniAppPackageError("unsafe_path", "Archive path exceeds the maximum length.", value);
+  }
+  if (value.startsWith("/") || /^[a-zA-Z]:/.test(value)) {
+    throw new ThMiniAppPackageError("unsafe_path", "Archive path must be relative to the package root.", value);
+  }
+  if (value.split("/").some((segment) => !segment || segment === "." || segment === "..")) {
+    throw new ThMiniAppPackageError("unsafe_path", "Archive path contains an empty, current, or parent segment.", value);
+  }
+  return safeRelativePath(value.split("/").join(path.sep), limits);
+}
+
+function assertGzipArchive(archivePath: string) {
+  const fd = fs.openSync(archivePath, "r");
+  try {
+    const magic = Buffer.alloc(2);
+    const read = fs.readSync(fd, magic, 0, 2, 0);
+    if (read !== 2 || magic[0] !== 0x1f || magic[1] !== 0x8b) {
+      throw new ThMiniAppPackageError("invalid_package", "Store packages must be gzip-compressed tar archives.");
+    }
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
+function inspectStoreArchive(archivePath: string, limits: ThMiniAppPackageLimits): Promise<StoreArchiveEntry[]> {
+  return new Promise((resolve, reject) => {
+    const input = fs.createReadStream(archivePath);
+    const parser = new TarParser({ strict: true, preservePaths: false });
+    const entries: StoreArchiveEntry[] = [];
+    const seen = new Set<string>();
+    const filePaths = new Set<string>();
+    let fileCount = 0;
+    let totalBytes = 0;
+    let settled = false;
+    const fail = (error: unknown) => {
+      if (settled) return;
+      settled = true;
+      input.destroy();
+      const normalized = error instanceof Error ? error : new Error(String(error));
+      parser.abort(normalized);
+      reject(normalized);
+    };
+    parser.on("entry", (entry) => {
+      try {
+        if (settled) return;
+        if (entry.invalid) throw new ThMiniAppPackageError("invalid_package", "Archive contains an invalid entry header.", entry.path);
+        const kind = archiveEntryKind(entry.type);
+        const normalized = normalizeArchiveEntryPath(entry.path, kind, limits);
+        if (kind === "directory" && !normalized) {
+          entry.resume();
+          return;
+        }
+        const folded = normalized.toLowerCase();
+        if (seen.has(folded)) {
+          throw new ThMiniAppPackageError("invalid_package", `Archive contains duplicate path ${normalized}.`, normalized);
+        }
+        seen.add(folded);
+        if (kind === "file") {
+          if (!Number.isSafeInteger(entry.size) || entry.size < 0) {
+            throw new ThMiniAppPackageError("invalid_package", "Archive file size is invalid.", normalized);
+          }
+          if (fileCount >= limits.maxFiles) {
+            throw new ThMiniAppPackageError("too_many_files", `Package contains more than ${limits.maxFiles} files.`);
+          }
+          if (entry.size > limits.maxFileBytes) {
+            throw new ThMiniAppPackageError("file_too_large", `Package file exceeds ${limits.maxFileBytes} bytes.`, normalized);
+          }
+          totalBytes += entry.size;
+          if (totalBytes > limits.maxTotalBytes) {
+            throw new ThMiniAppPackageError("package_too_large", `Package exceeds ${limits.maxTotalBytes} bytes.`, normalized);
+          }
+          fileCount += 1;
+          filePaths.add(folded);
+        }
+        entries.push({ path: normalized, kind, sizeBytes: entry.size });
+        entry.resume();
+      } catch (error) {
+        fail(error);
+      }
+    });
+    parser.on("error", fail);
+    parser.on("end", () => {
+      if (settled) return;
+      for (const filePath of filePaths) {
+        const segments = filePath.split("/");
+        for (let index = 1; index < segments.length; index += 1) {
+          const parent = segments.slice(0, index).join("/");
+          if (filePaths.has(parent)) {
+            fail(new ThMiniAppPackageError("invalid_package", "Archive contains a file that is also used as a directory.", parent));
+            return;
+          }
+        }
+      }
+      settled = true;
+      resolve(entries);
+    });
+    input.on("error", fail);
+    input.pipe(parser);
+  });
+}
+
+function extractStoreArchive(
+  archivePath: string,
+  target: string,
+  expectedEntries: readonly StoreArchiveEntry[],
+  limits: ThMiniAppPackageLimits,
+): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const input = fs.createReadStream(archivePath);
+    const parser = new TarParser({ strict: true, preservePaths: false });
+    let index = 0;
+    let fd: number | undefined;
+    let settled = false;
+    const closeFd = () => {
+      if (fd !== undefined) {
+        try {
+          fs.closeSync(fd);
+        } catch {
+          // Closing is best-effort during failure cleanup.
+        }
+        fd = undefined;
+      }
+    };
+    const fail = (error: unknown) => {
+      if (settled) return;
+      settled = true;
+      closeFd();
+      input.destroy();
+      const normalized = error instanceof Error ? error : new Error(String(error));
+      parser.abort(normalized);
+      reject(normalized);
+    };
+    parser.on("entry", (entry) => {
+      try {
+        if (settled) return;
+        if (entry.invalid) throw new ThMiniAppPackageError("invalid_package", "Archive contains an invalid entry header.", entry.path);
+        const kind = archiveEntryKind(entry.type);
+        const normalized = normalizeArchiveEntryPath(entry.path, kind, limits);
+        if (kind === "directory" && !normalized) {
+          entry.resume();
+          return;
+        }
+        const expected = expectedEntries[index];
+        index += 1;
+        if (!expected || expected.path !== normalized || expected.kind !== kind || expected.sizeBytes !== entry.size) {
+          throw new ThMiniAppPackageError("invalid_package", "Archive contents changed during validation.", normalized);
+        }
+        const destination = path.join(target, ...normalized.split("/"));
+        if (destination === target || !isInside(target, destination)) {
+          throw new ThMiniAppPackageError("unsafe_path", "Archive entry escapes the staging root.", normalized);
+        }
+        if (kind === "directory") {
+          fs.mkdirSync(destination, { recursive: true, mode: 0o700 });
+          entry.resume();
+          return;
+        }
+        fs.mkdirSync(path.dirname(destination), { recursive: true, mode: 0o700 });
+        fd = fs.openSync(destination, "wx", 0o600);
+        let written = 0;
+        entry.on("data", (raw: Buffer | string) => {
+          if (settled) return;
+          try {
+            const chunk = Buffer.isBuffer(raw) ? raw : Buffer.from(raw);
+            written += chunk.length;
+            if (written > expected.sizeBytes) {
+              throw new ThMiniAppPackageError("invalid_package", "Archive entry contains more data than declared.", normalized);
+            }
+            writeAllSync(fd!, chunk);
+          } catch (error) {
+            fail(error);
+          }
+        });
+        entry.on("end", () => {
+          if (settled) return;
+          try {
+            if (written !== expected.sizeBytes) {
+              throw new ThMiniAppPackageError("invalid_package", "Archive entry is shorter than declared.", normalized);
+            }
+            closeFd();
+          } catch (error) {
+            fail(error);
+          }
+        });
+        entry.on("error", fail);
+        entry.resume();
+      } catch (error) {
+        fail(error);
+      }
+    });
+    parser.on("error", fail);
+    parser.on("end", () => {
+      if (settled) return;
+      try {
+        closeFd();
+        if (index !== expectedEntries.length) {
+          throw new ThMiniAppPackageError("invalid_package", "Archive contains unexpected trailing entries.");
+        }
+        settled = true;
+        resolve();
+      } catch (error) {
+        fail(error);
+      }
+    });
+    input.on("error", fail);
+    input.pipe(parser);
+  });
 }
 
 function sortedDirectoryEntries(directory: string) {
@@ -369,6 +623,7 @@ export class ThMiniAppPackageStore {
       path.join(this.rootDir, "frontend"),
       path.join(this.rootDir, "backend"),
       path.join(this.rootDir, "manifests"),
+      path.join(this.rootDir, "projects"),
       path.join(this.rootDir, "staging"),
       path.join(this.rootDir, "index"),
     ]) {
@@ -442,6 +697,42 @@ export class ThMiniAppPackageStore {
     return artifact;
   }
 
+  private storeProject(source: string) {
+    const digest = packageDigest(inspectTree(source, this.limits).files);
+    const target = path.join(this.rootDir, "projects", digestDirectoryName(digest));
+    if (!fs.existsSync(target)) {
+      const staging = fs.mkdtempSync(path.join(this.rootDir, "staging", "snapshot-"));
+      try {
+        copyTree(source, staging, this.limits);
+        fs.renameSync(staging, target);
+      } finally {
+        fs.rmSync(staging, { recursive: true, force: true });
+      }
+    }
+    this.verifyProject(digest);
+    return digest;
+  }
+
+  verifyProject(digest: string) {
+    const source = path.join(this.rootDir, "projects", digestDirectoryName(ThMiniAppDigestSchema.parse(digest)));
+    if (!fs.lstatSync(source, { throwIfNoEntry: false })?.isDirectory() || packageDigest(inspectTree(source, this.limits).files) !== digest) {
+      throw new ThMiniAppPackageError("invalid_package", "Managed project is missing or modified.");
+    }
+    return source;
+  }
+
+  checkoutProject(digest: string, workspace: string) {
+    const source = this.verifyProject(digest);
+    const target = fs.mkdtempSync(path.join(workspace, "mini-app-"));
+    try {
+      copyTree(source, target, this.limits);
+      return target;
+    } catch (error) {
+      fs.rmSync(target, { recursive: true, force: true });
+      throw error;
+    }
+  }
+
   importProject(projectDir: string): ThMiniAppPreparedRevision {
     this.init();
     const source = assertSourceDirectory(projectDir);
@@ -467,6 +758,7 @@ export class ThMiniAppPackageStore {
         ? inspectArtifactRef("backend", backendTree.files, backendTree.totalBytes)
         : undefined;
 
+      const projectDigest = this.storeProject(staging);
       const manifest = this.storeManifest(path.join(staging, TH_MINI_APP_MANIFEST_FILE), inspectedManifest.digest);
       const frontend = this.storeTree("frontend", frontendRoot, frontendRef, frontendTree.files);
       const backend = backendRoot && backendRef && backendTree
@@ -474,6 +766,7 @@ export class ThMiniAppPackageStore {
         : undefined;
       return {
         revision: 0,
+        projectDigest,
         manifestDigest: manifest.digest,
         manifest: manifest.manifest,
         frontend,
@@ -487,6 +780,112 @@ export class ThMiniAppPackageStore {
       };
     } finally {
       fs.rmSync(staging, { recursive: true, force: true });
+    }
+  }
+
+  async ingestArchive(
+    stream: Readable,
+    input: { digest: string; sizeBytes: number },
+  ): Promise<ThMiniAppStoreIngestResult> {
+    this.init();
+    const expectedDigest = ThMiniAppDigestSchema.parse(input.digest);
+    if (!Number.isSafeInteger(input.sizeBytes) || input.sizeBytes <= 0) {
+      throw new ThMiniAppPackageError("invalid_package", "Package archive size must be a positive integer.");
+    }
+    const expectedSizeBytes = input.sizeBytes;
+    if (expectedSizeBytes > TH_MINI_APP_STORE_MAX_ARCHIVE_BYTES) {
+      throw new ThMiniAppPackageError(
+        "package_too_large",
+        `Package archive exceeds ${TH_MINI_APP_STORE_MAX_ARCHIVE_BYTES} bytes.`,
+      );
+    }
+    const archiveDirectory = path.join(this.rootDir, "staging", `ingest-${process.pid}-${crypto.randomUUID()}`);
+    const archivePath = path.join(archiveDirectory, "package.tar.gz");
+    const projectDirectory = path.join(archiveDirectory, "project");
+    fs.mkdirSync(projectDirectory, { recursive: true, mode: 0o700 });
+    try {
+      const hash = crypto.createHash("sha256");
+      let totalBytes = 0;
+      const output = fs.openSync(archivePath, "wx", 0o600);
+      try {
+        for await (const raw of stream) {
+          const chunk = Buffer.isBuffer(raw) ? raw : Buffer.from(raw);
+          totalBytes += chunk.length;
+          if (totalBytes > TH_MINI_APP_STORE_MAX_ARCHIVE_BYTES) {
+            throw new ThMiniAppPackageError(
+              "package_too_large",
+              `Package archive exceeds ${TH_MINI_APP_STORE_MAX_ARCHIVE_BYTES} bytes.`,
+            );
+          }
+          if (totalBytes > expectedSizeBytes) {
+            throw new ThMiniAppPackageError(
+              "invalid_package",
+              `Package archive exceeds the declared ${expectedSizeBytes} bytes.`,
+            );
+          }
+          hash.update(chunk);
+          writeAllSync(output, chunk);
+        }
+      } finally {
+        fs.closeSync(output);
+      }
+      if (totalBytes !== expectedSizeBytes) {
+        throw new ThMiniAppPackageError(
+          "invalid_package",
+          `Package archive contained ${totalBytes} bytes but declared ${expectedSizeBytes} bytes.`,
+        );
+      }
+      const actualDigest = `sha256:${hash.digest("hex")}`;
+      if (actualDigest !== expectedDigest) {
+        throw new ThMiniAppPackageError(
+          "invalid_package",
+          `Package archive digest ${actualDigest} does not match the declared ${expectedDigest}.`,
+        );
+      }
+      assertGzipArchive(archivePath);
+      const entries = await inspectStoreArchive(archivePath, this.limits);
+      await extractStoreArchive(archivePath, projectDirectory, entries, this.limits);
+
+      const inspectedManifest = readProjectManifest(projectDirectory, this.limits);
+      if (!inspectedManifest.manifest.miniAppId || !inspectedManifest.manifest.version) {
+        throw new ThMiniAppPackageError(
+          "invalid_manifest",
+          "Store packages must declare miniAppId and a canonical SemVer version in th-mini-app.json.",
+          TH_MINI_APP_MANIFEST_FILE,
+        );
+      }
+      const frontendRoot = packageEntry(projectDirectory, "frontend", true)!;
+      const frontendTree = inspectTree(frontendRoot, this.limits);
+      assertFrontendFiles(inspectedManifest.manifest, frontendTree.files);
+      const frontendRef = inspectArtifactRef("frontend", frontendTree.files, frontendTree.totalBytes);
+
+      const backendRoot = packageEntry(projectDirectory, "backend", Boolean(inspectedManifest.manifest.backend));
+      if (!inspectedManifest.manifest.backend && backendRoot) {
+        throw new ThMiniAppPackageError("invalid_manifest", "The package contains backend/ but th-mini-app.json does not declare a backend.", "backend");
+      }
+      const backendTree = backendRoot ? inspectTree(backendRoot, this.limits) : undefined;
+      if (inspectedManifest.manifest.backend && backendTree) {
+        assertBackendFiles(inspectedManifest.manifest.backend, backendTree.files);
+      }
+      const backendRef = backendTree
+        ? inspectArtifactRef("backend", backendTree.files, backendTree.totalBytes)
+        : undefined;
+
+      const projectDigest = this.storeProject(projectDirectory);
+      const manifest = this.storeManifest(path.join(projectDirectory, TH_MINI_APP_MANIFEST_FILE), inspectedManifest.digest);
+      const frontend = this.storeTree("frontend", frontendRoot, frontendRef, frontendTree.files);
+      const backend = backendRoot && backendRef && backendTree
+        ? this.storeTree("backend", backendRoot, backendRef, backendTree.files)
+        : undefined;
+      return ThMiniAppStoreIngestResultSchema.parse({
+        projectDigest,
+        manifest: manifest.manifest,
+        manifestDigest: manifest.digest,
+        frontend: frontend.ref,
+        ...(backend ? { backend: backend.ref } : {}),
+      });
+    } finally {
+      fs.rmSync(archiveDirectory, { recursive: true, force: true });
     }
   }
 
@@ -617,8 +1016,22 @@ export class ThMiniAppPackageStore {
   collectGarbage(input: ThMiniAppPackageGcInput): ThMiniAppPackageGcResult {
     const parsed = ThMiniAppPackageGcInputSchema.parse(input);
     this.init();
+    if (parsed.deletedAppIds.length) {
+      const data = path.join(this.rootDir, "data");
+      const apps = path.join(data, "apps");
+      const storage = path.join(this.rootDir, "storage");
+      for (const directory of [data, apps, storage]) {
+        const stat = fs.lstatSync(directory, { throwIfNoEntry: false });
+        if (stat && !stat.isDirectory()) throw new ThMiniAppPackageError("unsafe_path", "Invalid app data directory.");
+      }
+      for (const appId of parsed.deletedAppIds) {
+        const name = digestOfBytes(appId).slice(7);
+        fs.rmSync(path.join(apps, name), { recursive: true, force: true });
+        fs.rmSync(path.join(storage, `${name}.json`), { force: true });
+      }
+    }
     const nowMs = Date.parse(this.now());
-    const collect = (directoryName: "frontend" | "backend" | "manifests", liveDigests: readonly string[]) => {
+    const collect = (directoryName: "frontend" | "backend" | "manifests" | "projects", liveDigests: readonly string[]) => {
       const live = new Set(liveDigests);
       const removed: string[] = [];
       let skippedRecent = 0;
@@ -628,7 +1041,7 @@ export class ThMiniAppPackageStore {
         const digest = `sha256:${entry.name}`;
         if (live.has(digest)) continue;
         const target = path.join(directory, entry.name);
-        const indexFile = directoryName === "manifests"
+        const indexFile = directoryName === "projects" ? path.join(this.rootDir, "index", `project-${entry.name}.json`) : directoryName === "manifests"
           ? this.manifestIndexFile(digest)
           : this.artifactIndexFile(directoryName, digest);
         let storedAtMs = Number.NaN;
@@ -650,13 +1063,14 @@ export class ThMiniAppPackageStore {
       return { removed: removed.sort(), skippedRecent };
     };
     const manifests = collect("manifests", parsed.liveManifestDigests);
+    const projects = collect("projects", parsed.liveProjectDigests);
     const frontend = collect("frontend", parsed.liveFrontendDigests);
     const backend = collect("backend", parsed.liveBackendDigests);
     return ThMiniAppPackageGcResultSchema.parse({
       removedManifestDigests: manifests.removed,
       removedFrontendDigests: frontend.removed,
       removedBackendDigests: backend.removed,
-      skippedRecent: manifests.skippedRecent + frontend.skippedRecent + backend.skippedRecent,
+      skippedRecent: projects.skippedRecent + manifests.skippedRecent + frontend.skippedRecent + backend.skippedRecent,
     });
   }
 }

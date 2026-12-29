@@ -4,6 +4,7 @@ import {
   ThMiniAppIdSchema,
   ThMiniAppRecordSchema,
   ThMiniAppStatusSchema,
+  ThMiniAppRetentionSchema,
 } from "./th-mini-app-internal.ts";
 import {
   ThMiniAppDebugAccessInputSchema,
@@ -34,6 +35,9 @@ export const TH_MINI_APP_AGENT_TOOL_NAMES = [
   "th_mini_app_close",
   "th_mini_app_create",
   "th_mini_app_update",
+  "th_mini_app_save",
+  "th_mini_app_checkout",
+  "th_mini_app_fork",
   "th_mini_app_debug_access",
 ] as const;
 
@@ -57,7 +61,10 @@ export const TH_MINI_APP_AGENT_TOOL_DESCRIPTIONS: Record<ThMiniAppAgentToolName,
   th_mini_app_present: "Open a TH Mini App as an interactive Widget in this AI Session without running an app tool. Requires the widget surface and replaces any current Widget. Tab-only apps cannot be presented here.",
   th_mini_app_call: "Run a TH Mini App's declared frontend or backend tool. Pass the name and arguments from th_mini_app_describe. The host derives read/write mode from the current revision and shows the Widget when supported, even for reads. Check isError before using structuredContent.",
   th_mini_app_close: "Dismiss the active TH Mini App Widget in this AI Session. No appId is needed. This does not delete the app or close Widgets in other sessions.",
-  th_mini_app_create: "Create a new TH Mini App from a runtime project directory containing th-mini-app.json, frontend/ and optional backend/. Story binding is optional. Returns appId and revision; use th_mini_app_update for later changes.",
+  th_mini_app_create: "Create a TH Mini App from a project with th-mini-app.json, frontend/ and optional backend/. Defaults to temporary history. Use saved for tools the user wants to keep.",
+  th_mini_app_save: "Keep a temporary app and its project files without changing its identity or content revision.",
+  th_mini_app_checkout: "Copy a managed project into a new directory under the session working directory. Edit the copy, then use th_mini_app_update.",
+  th_mini_app_fork: "Create an independent saved local copy without private data or store ownership. Prefer this for customizing store apps.",
   th_mini_app_update: "Replace an active TH Mini App from a complete runtime project directory, not a patch. Pass its current revision as expectedRevision. On conflict, inspect the latest revision before retrying. Omit storyId to preserve the binding or pass null to detach.",
   th_mini_app_debug_access: "Debug a TH Mini App in an Electron webview via CDP. Start with appId and expectedRevision; if pending, continue with requestRef alone. Ready returns cdpWebSocketUrl, token and expiresAt for that revision. No browser tab or iframe fallback.",
 };
@@ -80,9 +87,18 @@ export function sanitizeThMiniAppAgentToolResolution(input: unknown): ThMiniAppA
   });
 }
 
-export const ThMiniAppAgentListInputSchema = StoryAgentPageInputSchema;
+export const ThMiniAppAgentListInputSchema = StoryAgentPageInputSchema.extend({
+  retention: ThMiniAppRetentionSchema.optional(),
+  source: z.enum(["local", "store"]).optional(),
+});
+export const ThMiniAppAgentRevisionInputSchema = z.object({
+  appId: ThMiniAppIdSchema,
+  expectedRevision: z.number().int().positive(),
+});
+export const ThMiniAppAgentCheckoutResultSchema = z.object({ projectPath: z.string().min(1) });
 const ThMiniAppProjectPathSchema = z.string().trim().min(1).max(4096).describe("Runtime directory with th-mini-app.json, frontend/ and optional backend/. Relative to Session cwd unless absolute.");
 export const ThMiniAppAgentCreateInputSchema = z.object({
+  retention: ThMiniAppRetentionSchema.optional(),
   projectPath: ThMiniAppProjectPathSchema,
   storyId: StoryIdSchema.optional().describe("Omit to create without a Story binding."),
 });
@@ -101,6 +117,8 @@ export const ThMiniAppAgentSummarySchema = z.object({
   description: ThMiniAppRecordSchema.shape.description.optional(),
   revision: z.number().int().positive(),
   status: ThMiniAppStatusSchema,
+  retention: ThMiniAppRetentionSchema,
+  source: z.enum(["local", "store"]),
   frontendDigest: ThMiniAppArtifactDigestSchema,
   backendDigest: ThMiniAppArtifactDigestSchema.optional(),
   updatedAt: z.string().datetime({ offset: true }),
@@ -125,5 +143,8 @@ export const TH_MINI_APP_AGENT_TOOL_SCHEMAS = {
   th_mini_app_close: { input: ThMiniAppAgentCloseInputSchema, output: ThMiniAppAgentCloseResultSchema },
   th_mini_app_create: { input: ThMiniAppAgentCreateInputSchema, output: ThMiniAppAgentResultSchema },
   th_mini_app_update: { input: ThMiniAppAgentUpdateInputSchema, output: ThMiniAppAgentResultSchema },
+  th_mini_app_save: { input: ThMiniAppAgentRevisionInputSchema, output: ThMiniAppAgentResultSchema },
+  th_mini_app_checkout: { input: ThMiniAppAgentRevisionInputSchema, output: ThMiniAppAgentCheckoutResultSchema },
+  th_mini_app_fork: { input: ThMiniAppAgentRevisionInputSchema, output: ThMiniAppAgentResultSchema },
   th_mini_app_debug_access: { input: ThMiniAppDebugAccessInputSchema, output: ThMiniAppDebugAccessToolOutputSchema },
 } satisfies Record<ThMiniAppAgentToolName, { input: z.ZodType; output: z.ZodType }>;

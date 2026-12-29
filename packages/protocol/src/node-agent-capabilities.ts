@@ -1,5 +1,9 @@
 import { z } from "zod";
 import { ModelProtocolSchema, type ModelProtocol } from "./model-protocol.ts";
+import {
+  ThMiniAppStoreCapabilitiesSchema,
+  unsupportedThMiniAppStoreCapabilities,
+} from "./th-mini-app-store-internal.ts";
 
 // Compatibility for v0.0.32: older control planes ignore this additive event and
 // retain their connection; current consumers re-read the authoritative health document.
@@ -191,6 +195,8 @@ export const NodeAgentCapabilitiesSchema = z.object({
   controlPlaneTrust: z.boolean().optional(),
   // Compatibility for v0.0.32: 缺失该字段只关闭 Agent 功能域，不影响其它 Node 能力。
   agentExecution: NodeAgentAgentExecutionCapabilitiesSchema.optional(),
+  // Additive capability: absence disables only store install/update for this node.
+  thMiniAppStore: ThMiniAppStoreCapabilitiesSchema.optional(),
 }).strip();
 
 export type NodeAgentCapabilities = z.infer<typeof NodeAgentCapabilitiesSchema>;
@@ -199,6 +205,7 @@ export function normalizeNodeAgentCapabilities(capabilities: unknown): NodeAgent
   kubernetes: z.infer<typeof NodeAgentKubernetesCapabilitiesSchema>;
   managedGitCredentials: z.infer<typeof NodeAgentManagedGitCapabilitiesSchema>;
   managedModels: z.infer<typeof NodeAgentManagedModelCapabilitiesSchema>;
+  thMiniAppStore: z.infer<typeof ThMiniAppStoreCapabilitiesSchema>;
   agentExecution: z.infer<typeof NodeAgentAgentExecutionCapabilitiesSchema>;
   stories: z.infer<typeof NodeAgentStoryCapabilitiesSchema> & {
     agentToolCapabilities: z.infer<typeof NodeAgentStoryAgentToolCapabilitiesSchema>;
@@ -260,6 +267,8 @@ export function normalizeNodeAgentCapabilities(capabilities: unknown): NodeAgent
     )),
     managedGitCredentials: NodeAgentManagedGitCapabilitiesSchema.parse(current.managedGitCredentials || {}),
     managedModels: NodeAgentManagedModelCapabilitiesSchema.parse(current.managedModels || {}),
+    thMiniAppStore: ThMiniAppStoreCapabilitiesSchema.safeParse(current.thMiniAppStore).data
+      || unsupportedThMiniAppStoreCapabilities(),
     agentExecution: normalizedAgentExecution,
     stories: {
       ...NodeAgentStoryCapabilitiesSchema.parse(current.stories || {}),
@@ -502,4 +511,13 @@ export function supportsNodeRuntimeOperation(capabilities: unknown, runtime: { t
   }
   if (!["docker", "local", "wsl"].includes(runtime.type)) return false;
   return operation !== "metrics" || runtime.type === "docker";
+}
+
+export function nodeAgentThMiniAppStoreCapabilities(capabilities: unknown) {
+  return normalizeNodeAgentCapabilities(capabilities).thMiniAppStore;
+}
+
+export function supportsNodeThMiniAppStoreInstall(capabilities: unknown) {
+  const store = nodeAgentThMiniAppStoreCapabilities(capabilities);
+  return store.install && store.packageDownload && store.storeOrigin;
 }

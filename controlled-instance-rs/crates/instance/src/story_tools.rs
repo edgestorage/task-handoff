@@ -524,6 +524,9 @@ impl StoryToolService {
         let mut forwarded = arguments;
         crate::story_agent_tool_bridge::validate_tool_arguments(tool.as_str(), &forwarded)
             .map_err(|message| StoryToolError::new("STORY_TOOL_FAILED", message, 400))?;
+        if tool == AiSessionAgentToolName::ThMiniAppCheckout {
+            forwarded["workspace"] = Value::String(require_th_mini_app_workspace_path(session, ".")?);
+        }
         if matches!(
             tool,
             AiSessionAgentToolName::ThMiniAppCreate | AiSessionAgentToolName::ThMiniAppUpdate

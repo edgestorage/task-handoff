@@ -11,12 +11,14 @@ anyhow.workspace = true
 async-trait.workspace = true
 axum.workspace = true
 base64.workspace = true
+bytes.workspace = true
 chrono.workspace = true
 controlled-instance-ai-session = { path = "../ai-session" }
 controlled-instance-app-runtime = { path = "../app-runtime" }
 controlled-instance-core = { path = "../core" }
 controlled-instance-protocol = { path = "../protocol" }
 controlled-instance-workspace = { path = "../workspace" }
+flate2 = "1.1"
 futures-util.workspace = true
 hex.workspace = true
 http.workspace = true
@@ -33,6 +35,7 @@ serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
 subtle.workspace = true
+tar = "0.4"
 thiserror.workspace = true
 tokio.workspace = true
 toml.workspace = true

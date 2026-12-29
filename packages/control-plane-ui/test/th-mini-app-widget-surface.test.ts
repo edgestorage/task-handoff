@@ -39,6 +39,7 @@ test("the Widget card resolves copy from the top-level sessions namespace", () =
   for (const keyPath of [
     "sessions.widget.regionLabel",
     "sessions.widget.subtitle",
+    "sessions.widget.resize",
     "sessions.widget.openTab",
     "sessions.widget.dismiss",
     "sessions.widget.retry",
@@ -58,7 +59,7 @@ test("the Widget only offers tab expansion when the App declares the tab surface
 
   assert.match(widget, /<Button v-if="supportsTab"[^>]*@click="emit\('openTab', appId\)"/);
   assert.match(widget, /store\.appSurfaces\[[^\]]+\]\?\.includes\("tab"\) === true/);
-  assert.match(widget, /const minHeight = computed\(\(\) => Math\.min\(preferences\.value\?\.minHeight \?\? 200, hostMaxHeight\)\)/);
+  assert.match(store, /appWidgets\[key\] = app\.widget/);
   assert.match(store, /appSurfaces\[key\] = app\.surfaces/);
 });
 

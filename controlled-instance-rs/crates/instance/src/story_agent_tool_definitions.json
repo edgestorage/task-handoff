@@ -2507,19 +2507,37 @@
       "properties": {
         "page": {
           "default": 1,
+          "description": "Start at 1; follow pagination.nextPage until absent.",
           "type": "integer",
           "minimum": 1,
-          "maximum": 500,
-          "description": "Start at 1; follow pagination.nextPage until absent."
+          "maximum": 500
         },
         "pageSize": {
           "default": 20,
+          "description": "1-100 items, default 20. Keep fixed across pages.",
           "type": "integer",
           "minimum": 1,
-          "maximum": 100,
-          "description": "1-100 items, default 20. Keep fixed across pages."
+          "maximum": 100
+        },
+        "retention": {
+          "type": "string",
+          "enum": [
+            "temporary",
+            "saved"
+          ]
+        },
+        "source": {
+          "type": "string",
+          "enum": [
+            "local",
+            "store"
+          ]
         }
       },
+      "required": [
+        "page",
+        "pageSize"
+      ],
       "additionalProperties": false
     },
     "annotations": {
@@ -2574,6 +2592,20 @@
                   "archived"
                 ]
               },
+              "retention": {
+                "type": "string",
+                "enum": [
+                  "temporary",
+                  "saved"
+                ]
+              },
+              "source": {
+                "type": "string",
+                "enum": [
+                  "local",
+                  "store"
+                ]
+              },
               "frontendDigest": {
                 "type": "string",
                 "pattern": "^sha256:[a-f0-9]{64}$"
@@ -2586,6 +2618,23 @@
                 "type": "string",
                 "format": "date-time",
                 "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+              },
+              "surfaces": {
+                "minItems": 1,
+                "maxItems": 2,
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "enum": [
+                    "tab",
+                    "widget"
+                  ]
+                }
+              },
+              "agentToolCount": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
               }
             },
             "required": [
@@ -2594,6 +2643,8 @@
               "name",
               "revision",
               "status",
+              "retention",
+              "source",
               "frontendDigest",
               "updatedAt"
             ],
@@ -2695,6 +2746,20 @@
                 "archived"
               ]
             },
+            "retention": {
+              "type": "string",
+              "enum": [
+                "temporary",
+                "saved"
+              ]
+            },
+            "source": {
+              "type": "string",
+              "enum": [
+                "local",
+                "store"
+              ]
+            },
             "hasBackend": {
               "type": "boolean"
             },
@@ -2727,6 +2792,8 @@
             "name",
             "revision",
             "status",
+            "retention",
+            "source",
             "hasBackend",
             "updatedAt"
           ],
@@ -3003,11 +3070,18 @@
   },
   {
     "name": "th_mini_app_create",
-    "description": "Create a new TH Mini App from a runtime project directory containing th-mini-app.json, frontend/ and optional backend/. Story binding is optional. Returns appId and revision; use th_mini_app_update for later changes.",
+    "description": "Create a TH Mini App from a project with th-mini-app.json, frontend/ and optional backend/. Defaults to temporary history. Use saved for tools the user wants to keep.",
     "inputSchema": {
       "$schema": "http://json-schema.org/draft-07/schema#",
       "type": "object",
       "properties": {
+        "retention": {
+          "type": "string",
+          "enum": [
+            "temporary",
+            "saved"
+          ]
+        },
         "projectPath": {
           "type": "string",
           "minLength": 1,
@@ -3015,10 +3089,10 @@
           "description": "Runtime directory with th-mini-app.json, frontend/ and optional backend/. Relative to Session cwd unless absolute."
         },
         "storyId": {
+          "description": "Omit to create without a Story binding.",
           "type": "string",
           "minLength": 1,
-          "maxLength": 160,
-          "description": "Omit to create without a Story binding."
+          "maxLength": 120
         }
       },
       "required": [
@@ -3070,6 +3144,20 @@
             "archived"
           ]
         },
+        "retention": {
+          "type": "string",
+          "enum": [
+            "temporary",
+            "saved"
+          ]
+        },
+        "source": {
+          "type": "string",
+          "enum": [
+            "local",
+            "store"
+          ]
+        },
         "frontendDigest": {
           "type": "string",
           "pattern": "^sha256:[a-f0-9]{64}$"
@@ -3082,6 +3170,23 @@
           "type": "string",
           "format": "date-time",
           "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+        },
+        "surfaces": {
+          "minItems": 1,
+          "maxItems": 2,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "tab",
+              "widget"
+            ]
+          }
+        },
+        "agentToolCount": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
         }
       },
       "required": [
@@ -3090,6 +3195,8 @@
         "name",
         "revision",
         "status",
+        "retention",
+        "source",
         "frontendDigest",
         "updatedAt"
       ],
@@ -3121,13 +3228,17 @@
           "description": "Runtime directory with th-mini-app.json, frontend/ and optional backend/. Relative to Session cwd unless absolute."
         },
         "storyId": {
-          "type": [
-            "string",
-            "null"
-          ],
-          "minLength": 1,
-          "maxLength": 160,
-          "description": "Omit to keep the binding, pass null to detach, or provide a Story id to bind."
+          "description": "Omit to keep the binding, pass null to detach, or provide a Story id to bind.",
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 120
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [
@@ -3181,6 +3292,20 @@
             "archived"
           ]
         },
+        "retention": {
+          "type": "string",
+          "enum": [
+            "temporary",
+            "saved"
+          ]
+        },
+        "source": {
+          "type": "string",
+          "enum": [
+            "local",
+            "store"
+          ]
+        },
         "frontendDigest": {
           "type": "string",
           "pattern": "^sha256:[a-f0-9]{64}$"
@@ -3193,6 +3318,23 @@
           "type": "string",
           "format": "date-time",
           "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+        },
+        "surfaces": {
+          "minItems": 1,
+          "maxItems": 2,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "tab",
+              "widget"
+            ]
+          }
+        },
+        "agentToolCount": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
         }
       },
       "required": [
@@ -3201,6 +3343,305 @@
         "name",
         "revision",
         "status",
+        "retention",
+        "source",
+        "frontendDigest",
+        "updatedAt"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "th_mini_app_save",
+    "description": "Keep a temporary app and its project files without changing its identity or content revision.",
+    "inputSchema": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "type": "object",
+      "properties": {
+        "appId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "expectedRevision": {
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991
+        }
+      },
+      "required": [
+        "appId",
+        "expectedRevision"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": null,
+    "execution": {
+      "taskSupport": "forbidden"
+    },
+    "outputSchema": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "type": "object",
+      "properties": {
+        "instanceId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "appId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "storyId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "revision": {
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "active",
+            "archived"
+          ]
+        },
+        "retention": {
+          "type": "string",
+          "enum": [
+            "temporary",
+            "saved"
+          ]
+        },
+        "source": {
+          "type": "string",
+          "enum": [
+            "local",
+            "store"
+          ]
+        },
+        "frontendDigest": {
+          "type": "string",
+          "pattern": "^sha256:[a-f0-9]{64}$"
+        },
+        "backendDigest": {
+          "type": "string",
+          "pattern": "^sha256:[a-f0-9]{64}$"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+        },
+        "surfaces": {
+          "minItems": 1,
+          "maxItems": 2,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "tab",
+              "widget"
+            ]
+          }
+        },
+        "agentToolCount": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        }
+      },
+      "required": [
+        "instanceId",
+        "appId",
+        "name",
+        "revision",
+        "status",
+        "retention",
+        "source",
+        "frontendDigest",
+        "updatedAt"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "th_mini_app_checkout",
+    "description": "Copy a managed project into a new directory under the session working directory. Edit the copy, then use th_mini_app_update.",
+    "inputSchema": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "type": "object",
+      "properties": {
+        "appId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "expectedRevision": {
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991
+        }
+      },
+      "required": [
+        "appId",
+        "expectedRevision"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": null,
+    "execution": {
+      "taskSupport": "forbidden"
+    },
+    "outputSchema": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "type": "object",
+      "properties": {
+        "projectPath": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "projectPath"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "th_mini_app_fork",
+    "description": "Create an independent saved local copy without private data or store ownership. Prefer this for customizing store apps.",
+    "inputSchema": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "type": "object",
+      "properties": {
+        "appId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "expectedRevision": {
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991
+        }
+      },
+      "required": [
+        "appId",
+        "expectedRevision"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": null,
+    "execution": {
+      "taskSupport": "forbidden"
+    },
+    "outputSchema": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "type": "object",
+      "properties": {
+        "instanceId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "appId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "storyId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "revision": {
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "active",
+            "archived"
+          ]
+        },
+        "retention": {
+          "type": "string",
+          "enum": [
+            "temporary",
+            "saved"
+          ]
+        },
+        "source": {
+          "type": "string",
+          "enum": [
+            "local",
+            "store"
+          ]
+        },
+        "frontendDigest": {
+          "type": "string",
+          "pattern": "^sha256:[a-f0-9]{64}$"
+        },
+        "backendDigest": {
+          "type": "string",
+          "pattern": "^sha256:[a-f0-9]{64}$"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+        },
+        "surfaces": {
+          "minItems": 1,
+          "maxItems": 2,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "tab",
+              "widget"
+            ]
+          }
+        },
+        "agentToolCount": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        }
+      },
+      "required": [
+        "instanceId",
+        "appId",
+        "name",
+        "revision",
+        "status",
+        "retention",
+        "source",
         "frontendDigest",
         "updatedAt"
       ],
@@ -3360,26 +3801,57 @@
   },
   {
     "name": "send_notification",
-    "execution": { "taskSupport": "forbidden" },
+    "execution": {
+      "taskSupport": "forbidden"
+    },
     "description": "Post a notification from this session to the node's notification center and eligible subscribed devices. Use only when requested, for an important outcome, or when human attention is needed. Do not include secrets or routine progress. This does not end the turn. Accepted means saved on the node, not delivered or read.",
     "inputSchema": {
       "$schema": "http://json-schema.org/draft-07/schema#",
       "type": "object",
       "properties": {
-        "title": { "type": "string", "minLength": 1, "maxLength": 100 },
-        "message": { "type": "string", "minLength": 1, "maxLength": 500 },
-        "level": { "default": "info", "type": "string", "enum": ["info", "success", "warning", "error"] }
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "message": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 500
+        },
+        "level": {
+          "default": "info",
+          "type": "string",
+          "enum": [
+            "info",
+            "success",
+            "warning",
+            "error"
+          ]
+        }
       },
-      "required": ["title", "message"]
+      "required": [
+        "title",
+        "message"
+      ]
     },
     "outputSchema": {
       "$schema": "http://json-schema.org/draft-07/schema#",
       "type": "object",
       "properties": {
-        "status": { "type": "string", "const": "accepted" },
-        "notificationId": { "type": "string", "minLength": 1 }
+        "status": {
+          "type": "string",
+          "const": "accepted"
+        },
+        "notificationId": {
+          "type": "string",
+          "minLength": 1
+        }
       },
-      "required": ["status", "notificationId"],
+      "required": [
+        "status",
+        "notificationId"
+      ],
       "additionalProperties": false
     }
   },

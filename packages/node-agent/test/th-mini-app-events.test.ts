@@ -29,6 +29,7 @@ test("th-mini-app change and snapshot events keep their authoritative topic, sco
     name: "Workspace panel",
     revision: 2,
     stateRevision: 5,
+    retention: "temporary",
     status: "active",
     frontend: {
       kind: "frontend",

@@ -10,6 +10,14 @@ pub const TH_MINI_APP_DEFAULT_MAX_OUTPUT_BYTES: u64 = 1024 * 1024;
 pub const TH_MINI_APP_MAX_OUTPUT_BYTES: u64 = 16 * 1024 * 1024;
 pub const TH_MINI_APP_MAX_METHODS: usize = 128;
 pub const TH_MINI_APP_MAX_FRONTEND_PAGES: usize = 128;
+pub const TH_MINI_APP_MAX_PACKAGE_FILES: usize = 10_000;
+pub const TH_MINI_APP_MAX_PACKAGE_FILE_BYTES: u64 = 64 * 1024 * 1024;
+pub const TH_MINI_APP_MAX_PACKAGE_BYTES: u64 = 512 * 1024 * 1024;
+pub const TH_MINI_APP_STORE_ARCHIVE_CONTENT_TYPE: &str = "application/gzip";
+pub const TH_MINI_APP_STORE_INGEST_PATH: &str =
+    "/api/internal/node-agent/th-mini-apps/store/ingest";
+pub const TH_MINI_APP_STORE_DIGEST_HEADER: &str = "x-th-mini-app-package-digest";
+pub const TH_MINI_APP_STORE_SIZE_HEADER: &str = "x-th-mini-app-package-size";
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Hash)]
 pub enum ThMiniAppCapability {

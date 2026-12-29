@@ -156,6 +156,7 @@
     </div>
     <ThMiniAppsCatalog
       v-else-if="activeResource?.kind === 'th-mini-app-catalog'"
+      :instance="activeInstance"
       :apps="thMiniApps"
       @open="openCatalogThMiniApp"
     />
@@ -220,7 +221,7 @@ import { Boxes, CircleAlert, FileDiff, FolderTree, GitBranch, Globe2, LayoutGrid
 import { NodeIcon } from "../../../components/nodeIcon";
 import { normalizeControlledInstanceCapabilities, supportsBrowserTunnel } from "@task-handoff/protocol/control-plane";
 import { supportsDirectoryBrowserTunnel } from "@task-handoff/protocol/control-plane-directory";
-import type { ThMiniAppRecord } from "@task-handoff/protocol/th-mini-apps";
+import { canOpenThMiniAppTab, type ThMiniAppRecord } from "@task-handoff/protocol/th-mini-apps";
 import type { RepositorySessionKind } from "@task-handoff/protocol/repository";
 import type { AiSessionSummary, InstanceBoardItem, InstanceWithAiSessions, NodeLocalFolder } from "../../../api/types";
 import { canUseDesktopBrowserContext } from "../../../lib/desktopBridge";
@@ -301,7 +302,7 @@ const REPOSITORY_OPEN_OPTIONS: readonly { page: StoryRepositoryPage; labelKey: s
 
 const resourceMenuLabel = computed(() => resourceOpenBlocked.value ? t("stories.resources.selectAiSessionFirst") : t("sessions.browser.newTab"));
 const targetAiSession = computed(() => props.targetInstance?.aiSessions.sessions.find((session) => session.id === props.targetAiSessionId && isAiSessionRootSession(session)));
-const thMiniAppById = (appId: string) => props.thMiniApps.find((app) => app.id === appId);
+const thMiniAppById = (appId: string) => props.thMiniApps.find((app) => app.id === appId && canOpenThMiniAppTab(app));
 const resourceOpenBlocked = computed(() => !props.targetInstance || !props.targetAiSessionId);
 const targetApps = computed(() => props.targetInstance && supportsApps(props.targetInstance) ? launchableAppsForInstance(props.targetInstance, t) : []);
 const browserAvailable = computed(() => {
@@ -341,7 +342,7 @@ const openOptionGroups = computed(() => {
   ].filter((group) => group.options.length);
 });
 const availableShortcuts = computed(() => {
-  const options = [...openOptionGroups.value.flatMap((group) => group.options), ...props.thMiniApps.map(thMiniAppOption)];
+  const options = [...openOptionGroups.value.flatMap((group) => group.options), ...props.thMiniApps.filter(canOpenThMiniAppTab).map(thMiniAppOption)];
   if (props.thMiniApps.length) options.push(thMiniAppCatalogOption.value);
   return new Map(options.map((option) => [option.key, option]));
 });

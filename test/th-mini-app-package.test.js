@@ -1,4 +1,5 @@
 const assert = require("node:assert/strict");
+const crypto = require("node:crypto");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
@@ -231,6 +232,16 @@ test("garbage collection keeps live manifests, frontend and backend trees", () =
   write(recentProject, "frontend/recent.css", ".recent { color: blue; }");
   write(recentProject, "backend/recent.js", "export const recent = true;");
   const recent = store.importProject(recentProject);
+  const projectPath = (prepared) => path.join(root, "projects", prepared.projectDigest.slice(7));
+  for (const prepared of [live, old, recent]) {
+    const time = new Date(prepared === recent ? now : "2026-11-20T00:00:00.000Z");
+    fs.utimesSync(projectPath(prepared), time, time);
+  }
+  const appHash = (appId) => crypto.createHash("sha256").update(appId).digest("hex");
+  for (const appId of ["live", "deleted"]) {
+    write(root, `data/apps/${appHash(appId)}/state`, "value");
+    write(root, `storage/${appHash(appId)}.json`, "{}");
+  }
 
   for (const prepared of [live, old]) {
     setManifestStoredAt(root, prepared.manifestDigest, "2026-11-20T00:00:00.000Z");
@@ -242,6 +253,8 @@ test("garbage collection keeps live manifests, frontend and backend trees", () =
   setArtifactStoredAt(root, "backend", recent.backend.ref.digest, now);
 
   const result = store.collectGarbage({
+    deletedAppIds: ["deleted"],
+    liveProjectDigests: [live.projectDigest],
     liveManifestDigests: [live.manifestDigest],
     liveFrontendDigests: [live.frontend.ref.digest],
     liveBackendDigests: [live.backend.ref.digest],
@@ -251,11 +264,35 @@ test("garbage collection keeps live manifests, frontend and backend trees", () =
     removedManifestDigests: [old.manifestDigest],
     removedFrontendDigests: [old.frontend.ref.digest],
     removedBackendDigests: [old.backend.ref.digest],
-    skippedRecent: 3,
+    skippedRecent: 4,
   });
+  assert.equal(fs.existsSync(projectPath(old)), false);
+  assert.equal(fs.existsSync(projectPath(live)), true);
+  assert.equal(fs.existsSync(projectPath(recent)), true);
+  for (const appId of ["live", "deleted"]) {
+    assert.equal(fs.existsSync(path.join(root, "data/apps", appHash(appId))), appId === "live");
+    assert.equal(fs.existsSync(path.join(root, "storage", `${appHash(appId)}.json`)), appId === "live");
+  }
   assert.equal(store.readManifest(live.manifestDigest).manifest.name, "Workspace panel");
   assert.equal(store.readArtifact("frontend", recent.frontend.ref.digest, { verify: true }).ref.digest, recent.frontend.ref.digest);
   assert.equal(fs.existsSync(path.join(root, "manifests", old.manifestDigest.slice("sha256:".length))), false);
   assert.equal(fs.existsSync(path.join(root, "frontend", old.frontend.ref.digest.slice("sha256:".length))), false);
   assert.equal(fs.existsSync(path.join(root, "backend", old.backend.ref.digest.slice("sha256:".length))), false);
+});
+
+test("managed source survives workspace removal and checkout never mutates the snapshot", () => {
+  const root = workspace("mini-project-store-");
+  const source = projectSource(workspace("mini-project-input-"));
+  write(source, "src/source.ts", "original");
+  const store = new ThMiniAppPackageStore(root);
+  const { projectDigest } = store.importProject(source);
+  fs.rmSync(source, { recursive: true });
+  const target = workspace("mini-checkout-");
+  const first = store.checkoutProject(projectDigest, target);
+  write(first, "src/source.ts", "local");
+  const second = store.checkoutProject(projectDigest, target);
+  assert.notEqual(first, second);
+  assert.equal(fs.readFileSync(path.join(second, "src/source.ts"), "utf8"), "original");
+  store.collectGarbage({ deletedAppIds: [], liveManifestDigests: [], liveProjectDigests: [], liveFrontendDigests: [], liveBackendDigests: [], minimumAgeMs: 0 });
+  assert.throws(() => store.verifyProject(projectDigest));
 });

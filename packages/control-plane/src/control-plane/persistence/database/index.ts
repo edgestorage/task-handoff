@@ -25,6 +25,12 @@ const collectionMutationMethods = new Set([
   "recordTemplateChange",
   "putTemplateSnapshot",
   "nextRevision", "advance", "remove", "sequence", "enqueue", "finish", "retry", "release", "cancelNode",
+  "ensureOfficialSource",
+  "addSource",
+  "updateSourceEnabled",
+  "putSourceSnapshot",
+  "recordSourceRefreshFailure",
+  "removeSource",
 ]);
 
 function normalizeDatabaseMutationError(error: unknown) {

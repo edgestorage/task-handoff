@@ -9,6 +9,8 @@ import {
   ThMiniAppBridgeSessionCreateInputSchema,
   ThMiniAppBridgeSessionSchema,
   ThMiniAppCreateInputSchema,
+  ThMiniAppLifecycleInputSchema,
+  type ThMiniAppLifecycleInput,
   ThMiniAppEntryDocumentInputSchema,
   ThMiniAppEntryDocumentResultSchema,
   ThMiniAppEventsPageSchema,
@@ -63,6 +65,17 @@ import {
   type ThMiniAppAgentInvocationResultInput,
   type ThMiniAppSessionWidgetDismissInput,
 } from "@task-handoff/protocol/th-mini-app-widget";
+import {
+  ThMiniAppCatalogMutationResultSchema,
+  ThMiniAppCatalogSnapshotSchema,
+  ThMiniAppCatalogSourceCreateInputSchema,
+  ThMiniAppCatalogSourceUpdateInputSchema,
+  ThMiniAppStoreInstallInputSchema,
+  ThMiniAppStoreInstallResultSchema,
+  type ThMiniAppCatalogSourceCreateInput,
+  type ThMiniAppCatalogSourceUpdateInput,
+  type ThMiniAppStoreInstallInput,
+} from "@task-handoff/protocol/th-mini-app-catalog";
 
 const DataSchema = <T extends z.ZodType>(schema: T) => z.object({ data: schema });
 
@@ -87,10 +100,58 @@ function sessionWidgetBase(instanceId: string, sessionId: string) {
   return `/api/controlled-instances/${encodeURIComponent(instanceId)}/ai-sessions/${encodeURIComponent(sessionId)}/th-mini-app-widget`;
 }
 
+function catalogSourceBase(sourceId: string) {
+  return `/api/th-mini-app-catalog/sources/${encodeURIComponent(sourceId)}`;
+}
+
 export function createControlPlaneThMiniAppsApi(transport: ControlPlaneClientTransport) {
   const requestData = async <T>(path: string, schema: z.ZodType<T>, init?: RequestInit) =>
     (await transport.request(path, DataSchema(schema), init)).data;
   return {
+    storeCatalog(signal?: AbortSignal) {
+      return requestData("/api/th-mini-app-catalog", ThMiniAppCatalogSnapshotSchema, { signal });
+    },
+    addStoreCatalogSource(input: ThMiniAppCatalogSourceCreateInput) {
+      return requestData(
+        "/api/th-mini-app-catalog/sources",
+        ThMiniAppCatalogMutationResultSchema,
+        jsonRequest("POST", ThMiniAppCatalogSourceCreateInputSchema.parse(input)),
+      );
+    },
+    updateStoreCatalogSource(sourceId: string, input: ThMiniAppCatalogSourceUpdateInput) {
+      return requestData(
+        catalogSourceBase(sourceId),
+        ThMiniAppCatalogMutationResultSchema,
+        jsonRequest("PATCH", ThMiniAppCatalogSourceUpdateInputSchema.parse(input)),
+      );
+    },
+    refreshStoreCatalogSource(sourceId: string) {
+      return requestData(
+        `${catalogSourceBase(sourceId)}/refresh`,
+        ThMiniAppCatalogMutationResultSchema,
+        jsonRequest("POST", {}),
+      );
+    },
+    removeStoreCatalogSource(sourceId: string) {
+      return requestData(
+        catalogSourceBase(sourceId),
+        ThMiniAppCatalogMutationResultSchema,
+        { method: "DELETE" },
+      );
+    },
+    installFromStore(instanceId: string, input: Omit<ThMiniAppStoreInstallInput, "instanceId">) {
+      const parsed = ThMiniAppStoreInstallInputSchema.parse({ ...input, instanceId });
+      return requestData(
+        `${thMiniAppBase(instanceId)}/store/install`,
+        ThMiniAppStoreInstallResultSchema,
+        jsonRequest("POST", {
+          miniAppId: parsed.miniAppId,
+          clientRequestId: parsed.clientRequestId,
+          ...(parsed.expectedRevision === undefined ? {} : { expectedRevision: parsed.expectedRevision }),
+          overwriteLocalChanges: parsed.overwriteLocalChanges,
+        }),
+      );
+    },
     snapshot(instanceId: string, signal?: AbortSignal) {
       return requestData(thMiniAppBase(instanceId), ThMiniAppSnapshotSchema, { signal });
     },
@@ -151,6 +212,13 @@ export function createControlPlaneThMiniAppsApi(transport: ControlPlaneClientTra
         ThMiniAppRecordSchema,
         jsonRequest("PATCH", ThMiniAppUpdateInputSchema.parse(input)),
       );
+    },
+    lifecycle(instanceId: string, appId: string, input: ThMiniAppLifecycleInput) {
+      return requestData(`${thMiniAppBase(instanceId)}/${encodeURIComponent(appId)}/lifecycle`, ThMiniAppRecordSchema,
+        jsonRequest("POST", ThMiniAppLifecycleInputSchema.parse(input)));
+    },
+    clearTemporary(instanceId: string) {
+      return requestData(`${thMiniAppBase(instanceId)}/clear-temporary`, z.object({ removed: z.number().int().nonnegative() }), jsonRequest("POST"));
     },
     archive(instanceId: string, appId: string) {
       return requestData(`${thMiniAppBase(instanceId)}/${encodeURIComponent(appId)}/archive`, ThMiniAppRecordSchema, jsonRequest("POST"));

@@ -16,6 +16,7 @@ const record = {
   name: "Checks",
   revision: 3,
   stateRevision: 5,
+  retention: "temporary" as const,
   status: "active" as const,
   frontend: { kind: "frontend" as const, digest, sizeBytes: 10, fileCount: 1 },
   hasBackend: true,
@@ -47,7 +48,7 @@ function createFixture() {
     },
     async thMiniAppSnapshot(instanceId: string) {
       calls.push({ method: "snapshot", args: [instanceId] });
-      return { instanceId, revision: 5, apps: [record], settings: { maxActiveApps: 20, idleArchiveAfterMs: null }, activeAppCount: 1 };
+      return { instanceId, revision: 5, apps: [record], settings: { maxTemporaryApps: 20, temporaryIdleAfterMs: null }, temporaryAppCount: 1 };
     },
     async thMiniAppEvents(instanceId: string, after: number, limit?: number) {
       calls.push({ method: "events", args: [instanceId, after, limit] });

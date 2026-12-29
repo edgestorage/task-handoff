@@ -154,8 +154,8 @@ test("Compatibility for v0.0.62: th-mini-app migrations preserve existing instan
         instanceId,
         revision: 0,
         apps: [],
-        settings: { maxActiveApps: 20, idleArchiveAfterMs: 30 * 24 * 60 * 60 * 1_000 },
-        activeAppCount: 0,
+        settings: { maxTemporaryApps: 20, temporaryIdleAfterMs: 30 * 24 * 60 * 60 * 1_000 },
+        temporaryAppCount: 0,
       });
       const applied = database.client.prepare("SELECT id FROM na_migration_ledger ORDER BY id").all().map((row) => row.id);
       assert.ok(applied.includes("0022_th_mini_app_domain"));
@@ -283,11 +283,11 @@ test("th-mini-app archive, restore, Story binding, and deletion keep one authori
   }
 });
 
-test("th-mini-app retention protects opening leases and converges active limits by idle order", async () => {
+test("temporary history protects leases, busy apps and saved projects and deletes by idle order", async () => {
   const fixture = await createStoryDatabaseFixture("task-handoff-th-mini-app-retention-");
   try {
     const instanceId = seedInstance(fixture.database.client);
-    await fixture.repository.thMiniApps.updateSettings(instanceId, { maxActiveApps: 1, idleArchiveAfterMs: null });
+    await fixture.repository.thMiniApps.updateSettings(instanceId, { maxTemporaryApps: 1, temporaryIdleAfterMs: null });
     const first = await fixture.repository.thMiniApps.create({
       instanceId,
       name: "First",
@@ -303,10 +303,20 @@ test("th-mini-app retention protects opening leases and converges active limits 
     assert.ok(lease.leaseId.startsWith("th_mini_app_open_"));
     assert.ok(lease.app.lastOpenedAt);
 
-    await assert.rejects(
-      () => fixture.repository.thMiniApps.create({ instanceId, name: "Second", manifestDigest: manifestDigest("4"), frontend: frontend("3") }),
-      (error: any) => error.code === "TH_MINI_APP_ACTIVE_LIMIT_REACHED",
-    );
+    const repository = fixture.repository.thMiniApps;
+    const kept = await repository.create({ instanceId, name: "Keep", manifestDigest: manifestDigest("4"), frontend: frontend("3"), projectDigest: manifestDigest("8") });
+    assert.equal(kept.retention, "temporary");
+    assert.deepEqual(await repository.reconcileRetention(undefined, { busy: (id) => id === kept.id }), []);
+    const saved = await repository.lifecycle(instanceId, kept.id, { action: "save", expectedRevision: 1 });
+    assert.equal(saved.retention, "saved");
+    assert.equal(saved.stateRevision, 2);
+    assert.equal(saved.revision, 1);
+    assert.deepEqual(await repository.lifecycle(instanceId, kept.id, { action: "save", expectedRevision: 1 }), saved);
+    await assert.rejects(repository.lifecycle(instanceId, kept.id, { action: "fork", expectedRevision: 2 }), { code: "TH_MINI_APP_REVISION_CONFLICT" });
+    const copy = await repository.lifecycle(instanceId, kept.id, { action: "fork", expectedRevision: 1 });
+    assert.notEqual(copy.id, kept.id);
+    assert.equal(await repository.projectDigest(instanceId, copy.id, 1), manifestDigest("8"));
+    assert.equal(copy.retention, "saved");
     assert.equal((await fixture.repository.thMiniApps.get(instanceId, first.id))?.status, "active");
 
     await fixture.repository.thMiniApps.releaseOpening(instanceId, first.id, lease.leaseId);
@@ -318,20 +328,23 @@ test("th-mini-app retention protects opening leases and converges active limits 
       backend: backend("5"),
     });
     assert.equal((await fixture.repository.thMiniApps.get(instanceId, second.id))?.status, "active");
-    assert.equal((await fixture.repository.thMiniApps.get(instanceId, first.id))?.status, "archived");
+    fixture.database.client.prepare("UPDATE na_th_mini_apps SET idle_since_at = ? WHERE id = ?").run(timestamp, first.id);
+    assert.deepEqual((await repository.reconcileRetention()).map((record) => record.id), [first.id]);
+    assert.equal(await repository.get(instanceId, first.id), undefined);
 
-    const widened = await fixture.repository.thMiniApps.updateSettings(instanceId, { maxActiveApps: 2, idleArchiveAfterMs: null });
-    assert.deepEqual(widened, { maxActiveApps: 2, idleArchiveAfterMs: null });
-    assert.deepEqual(await fixture.repository.thMiniApps.settings(instanceId), { maxActiveApps: 2, idleArchiveAfterMs: null });
+    const widened = await fixture.repository.thMiniApps.updateSettings(instanceId, { maxTemporaryApps: 2, temporaryIdleAfterMs: null });
+    assert.deepEqual(widened, { maxTemporaryApps: 2, temporaryIdleAfterMs: null });
+    assert.deepEqual(await fixture.repository.thMiniApps.settings(instanceId), { maxTemporaryApps: 2, temporaryIdleAfterMs: null });
     const third = await fixture.repository.thMiniApps.create({ instanceId, name: "Third", manifestDigest: manifestDigest("6"), frontend: frontend("6") });
     const afterThird = await fixture.repository.thMiniApps.list(instanceId);
-    assert.equal(afterThird.filter((app) => app.status === "active").length, 2, JSON.stringify(afterThird));
+    assert.equal(afterThird.filter((app) => app.retention === "temporary").length, 2);
 
-    await fixture.repository.thMiniApps.updateSettings(instanceId, { maxActiveApps: 1, idleArchiveAfterMs: 60_000 });
-    const archivedBySettings = await fixture.repository.thMiniApps.reconcileRetention(new Date(Date.now() + 120_000).toISOString());
-    assert.ok(archivedBySettings.length >= 1);
-    assert.ok((await fixture.repository.thMiniApps.list(instanceId)).filter((app) => app.status === "active").length <= 1);
-    assert.equal((await fixture.repository.thMiniApps.get(instanceId, third.id))?.revision, 1);
+    await fixture.repository.thMiniApps.updateSettings(instanceId, { maxTemporaryApps: 1, temporaryIdleAfterMs: 60_000 });
+    const removed = await repository.reconcileRetention(new Date(Date.now() + 120_000).toISOString());
+    assert.equal(removed.length, 2);
+    assert.equal(await repository.get(instanceId, third.id), undefined);
+    assert.deepEqual(await repository.get(instanceId, kept.id), saved);
+    assert.equal((await repository.snapshot(instanceId)).temporaryAppCount, 0);
 
     const snapshot = await fixture.repository.thMiniApps.snapshot(instanceId);
     assert.ok(snapshot.revision > 0);
@@ -348,7 +361,7 @@ test("th-mini-app opening, conflict, and event semantics match the shared contra
   const fixture = await createStoryDatabaseFixture("task-handoff-th-mini-app-contract-");
   try {
     const instanceId = seedInstance(fixture.database.client);
-    await fixture.repository.thMiniApps.updateSettings(instanceId, { maxActiveApps: 1, idleArchiveAfterMs: null });
+    await fixture.repository.thMiniApps.updateSettings(instanceId, { maxTemporaryApps: 1, temporaryIdleAfterMs: null });
     const first = await fixture.repository.thMiniApps.create({
       instanceId,
       name: "First",
@@ -364,10 +377,7 @@ test("th-mini-app opening, conflict, and event semantics match the shared contra
     const lease = await fixture.repository.thMiniApps.acquireOpening(instanceId, first.id, opening);
     const repeated = await fixture.repository.thMiniApps.acquireOpening(instanceId, first.id, opening);
     assert.equal(repeated.leaseId, lease.leaseId);
-    await assert.rejects(
-      () => fixture.repository.thMiniApps.create({ instanceId, name: "Second", manifestDigest: manifestDigest("4"), frontend: frontend("3") }),
-      (error: any) => error.code === contract.concurrency.activeLimitCode,
-    );
+    assert.deepEqual(await fixture.repository.thMiniApps.reconcileRetention(undefined, { instanceId, clear: true }), []);
     await assert.rejects(
       () => fixture.repository.thMiniApps.commitRevision(instanceId, first.id, first.revision + 1, { frontend: frontend("4") }),
       (error: any) => error.code === contract.concurrency.revisionConflictCode,
@@ -443,7 +453,13 @@ test("th-mini-app live artifact references include every revision of surviving A
     });
     await fixture.repository.thMiniApps.delete(instanceId, deleted.id);
 
+    assert.deepEqual(await fixture.repository.thMiniApps.pendingCleanup(instanceId), [deleted.id]);
+    await fixture.repository.thMiniApps.acknowledgeCleanup(instanceId, [surviving.id]);
+    assert.deepEqual(await fixture.repository.thMiniApps.pendingCleanup(instanceId), [deleted.id]);
+    await fixture.repository.thMiniApps.acknowledgeCleanup(instanceId, [deleted.id]);
+    assert.deepEqual(await fixture.repository.thMiniApps.pendingCleanup(instanceId), []);
     assert.deepEqual(await fixture.repository.thMiniApps.liveArtifactDigests(instanceId), {
+      projectDigests: [],
       manifestDigests: [manifestDigest("3"), manifestDigest("5")].sort(),
       frontendDigests: [frontend("3").digest, frontend("5").digest].sort(),
       backendDigests: [backend("4").digest, backend("6").digest].sort(),
@@ -469,7 +485,7 @@ test("th-mini-app openings, archive state, and events survive a node-agent resta
     firstDatabase.client.prepare(`INSERT INTO na_stories
       (id, title, created_at, updated_at, max_idle_ai_sessions, next_document_sequence)
       VALUES ('story_restart', 'Restart', ?, ?, 5, 1)`).run(timestamp, timestamp);
-    await first.thMiniApps.updateSettings(instanceId, { maxActiveApps: 2, idleArchiveAfterMs: 60_000 });
+    await first.thMiniApps.updateSettings(instanceId, { maxTemporaryApps: 2, temporaryIdleAfterMs: 60_000 });
     const opened = await first.thMiniApps.create({
       instanceId,
       storyId: "story_restart",
@@ -486,6 +502,7 @@ test("th-mini-app openings, archive state, and events survive a node-agent resta
     const archived = await first.thMiniApps.create({
       instanceId,
       name: "Archived panel",
+      retention: "saved",
       manifestDigest: manifestDigest("3"),
       frontend: frontend("3"),
       backend: backend("4"),
@@ -509,7 +526,7 @@ test("th-mini-app openings, archive state, and events survive a node-agent resta
     const archivedAfterLease = await reopened.thMiniApps.reconcileRetention(new Date(Date.now() + 5 * 60_000).toISOString());
     assert.deepEqual(archivedAfterLease.map((record) => record.id), [opened.id]);
     const page = await reopened.thMiniApps.eventsAfter(instanceId, 0);
-    assert.deepEqual(page.events.map((event) => event.type), ["created", "updated", "created", "archived", "archived"]);
+    assert.deepEqual(page.events.map((event) => event.type), ["created", "updated", "created", "archived", "deleted"]);
     assert.equal(page.events.at(-1)?.revision, page.revision);
   } finally {
     await reopened?.close();
@@ -517,11 +534,11 @@ test("th-mini-app openings, archive state, and events survive a node-agent resta
   }
 });
 
-test("concurrent th-mini-app create and restore never exceed the active limit", async () => {
+test("concurrent temporary creates and restores converge without deleting an open app", async () => {
   const fixture = await createStoryDatabaseFixture("task-handoff-th-mini-app-concurrent-");
   try {
     const instanceId = seedInstance(fixture.database.client);
-    await fixture.repository.thMiniApps.updateSettings(instanceId, { maxActiveApps: 3, idleArchiveAfterMs: null });
+    await fixture.repository.thMiniApps.updateSettings(instanceId, { maxTemporaryApps: 3, temporaryIdleAfterMs: null });
     const apps = await Promise.all([1, 2, 3].map((digit) => fixture.repository.thMiniApps.create({
       instanceId,
       name: `App ${digit}`,
@@ -530,10 +547,11 @@ test("concurrent th-mini-app create and restore never exceed the active limit", 
       backend: backend(String(digit + 3)),
     })));
     for (const app of apps) await fixture.repository.thMiniApps.archive(instanceId, app.id);
-    await fixture.repository.thMiniApps.updateSettings(instanceId, { maxActiveApps: 1 });
+    await fixture.repository.thMiniApps.updateSettings(instanceId, { maxTemporaryApps: 1 });
 
     const restored = await Promise.allSettled(apps.map((app) => fixture.repository.thMiniApps.restore(instanceId, app.id)));
     assert.equal(restored.every((result) => result.status === "fulfilled"), true, JSON.stringify(restored));
+    await fixture.repository.thMiniApps.reconcileRetention();
     const afterRestore = await fixture.repository.thMiniApps.list(instanceId);
     assert.equal(afterRestore.filter((app) => app.status === "active").length, 1);
 
@@ -550,8 +568,8 @@ test("concurrent th-mini-app create and restore never exceed the active limit", 
       frontend: frontend(String(digit)),
       backend: backend(String(digit + 2)),
     })));
-    assert.equal(created.filter((result) => result.status === "fulfilled").length, 0);
-    assert.equal(created.every((result) => result.status === "rejected" && result.reason.code === "TH_MINI_APP_ACTIVE_LIMIT_REACHED"), true);
+    assert.equal(created.filter((result) => result.status === "fulfilled").length, 2);
+    assert.equal((await fixture.repository.thMiniApps.reconcileRetention()).length, 2);
     assert.equal((await fixture.repository.thMiniApps.get(instanceId, active.id))?.status, "active");
     assert.equal((await fixture.repository.thMiniApps.list(instanceId)).filter((app) => app.status === "active").length, 1);
     await fixture.repository.thMiniApps.releaseOpening(instanceId, active.id, lease.leaseId);

@@ -19,6 +19,7 @@ function app(id: string, name: string): ThMiniAppRecord {
     name,
     revision: 1,
     stateRevision: 1,
+    retention: 'temporary',
     status: 'active',
     hasBackend: false,
     frontend: {
@@ -38,8 +39,8 @@ function snapshot(revision: number, apps: ThMiniAppRecord[]): ThMiniAppSnapshot 
     instanceId: 'ins_1',
     revision,
     apps,
-    settings: { maxActiveApps: 20, idleArchiveAfterMs: 30 * 24 * 60 * 60 * 1_000 },
-    activeAppCount: apps.filter((entry) => entry.status === 'active').length,
+    settings: { maxTemporaryApps: 20, temporaryIdleAfterMs: 30 * 24 * 60 * 60 * 1_000 },
+    temporaryAppCount: apps.filter((entry) => entry.retention === 'temporary').length,
   };
 }
 
@@ -50,10 +51,10 @@ function Probe({ enabled = true }: { enabled?: boolean }) {
 
 test('loads the HTTP snapshot and refreshes it for authoritative WebSocket changes', async () => {
   let domain: MobileControlPlaneDomain | undefined;
-  const first = snapshot(1, [app('th_mini_app_1', 'First')]);
+  const first = snapshot(1, [app('th_mini_app_1', 'First'), { ...app('widget', 'Widget Demo'), supportsTab: false, hasProject: false }]);
   const second = snapshot(2, [app('th_mini_app_1', 'First'), app('th_mini_app_2', 'Second')]);
-  const third = snapshot(3, [app('th_mini_app_1', 'First'), app('th_mini_app_2', 'Second'), app('th_mini_app_3', 'Third')]);
-  const read = jest.fn().mockResolvedValueOnce(first).mockResolvedValueOnce(second).mockResolvedValueOnce(third);
+  const recovered = snapshot(5, [app('th_mini_app_3', 'Third')]);
+  const read = jest.fn().mockResolvedValueOnce(first).mockResolvedValueOnce(second).mockResolvedValueOnce(recovered);
   const register = jest.fn((next: MobileControlPlaneDomain) => {
     domain = next;
     void next.start(new AbortController().signal);
@@ -95,6 +96,15 @@ test('loads the HTTP snapshot and refreshes it for authoritative WebSocket chang
     } as MobileControlPlaneEvent);
   });
   await waitFor(() => expect(screen.getByTestId('apps').props.children).toBe('First,Second,Third'));
+  expect(read).toHaveBeenCalledTimes(2);
+  await act(async () => {
+    domain?.onEvent({
+      type: 'th-mini-app.changed',
+      topic: 'th-mini-apps',
+      payload: { type: 'deleted', instanceId: 'ins_1', appId: 'th_mini_app_2', revision: 5, stateRevision: 2 },
+    } as MobileControlPlaneEvent);
+  });
+  await waitFor(() => expect(screen.getByTestId('apps').props.children).toBe('Third'));
   expect(read).toHaveBeenCalledTimes(3);
 
   await act(async () => {

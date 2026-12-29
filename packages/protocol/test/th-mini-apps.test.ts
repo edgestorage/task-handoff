@@ -160,6 +160,7 @@ test("client App records expose hasBackend but never backend artifact internals"
     name: "Checks",
     revision: 1,
     stateRevision: 1,
+    retention: "temporary" as const,
     status: "active" as const,
     frontend: { kind: "frontend" as const, digest: `sha256:${"a".repeat(64)}`, sizeBytes: 10, fileCount: 1 },
     hasBackend: true,

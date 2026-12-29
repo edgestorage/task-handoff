@@ -33,6 +33,13 @@ test("TH Mini App launch ordering shows the five most recently opened apps first
   assert.equal(apps[0].id, "oldest");
 });
 
+test("widget-only revisions stay in the catalog without taking a launch slot, including beside v0.0.83 records", () => {
+  const widget = { ...app("widget", "2026-12-28T12:00:00Z"), supportsTab: false };
+  const legacy = app("legacy");
+  assert.deepEqual(recentThMiniApps([widget, legacy], 1), [legacy]);
+  assert.equal(hasMoreThMiniApps([widget]), true);
+});
+
 test("never-opened TH Mini Apps follow opened apps and fall back to catalog update order", () => {
   const apps = [
     app("unopened-old", undefined, "2026-11-20T10:00:00.000Z"),
@@ -47,9 +54,11 @@ test("all launch menus render only recent TH Mini Apps and expose the catalog ac
   const menu = read("shared/AppLaunchMenuItems.vue");
   const catalog = read("shared/ThMiniAppsCatalog.vue");
   assert.match(menu, /v-for="app in recentThMiniAppItems"/);
-  assert.match(menu, /v-if="hasMoreThMiniAppItems"[\s\S]*@select="\$emit\('more-th-mini-apps'\)"/);
+  assert.match(menu, /v-if="thMiniApps && miniAppsAvailable"[\s\S]*@select="\$emit\('more-th-mini-apps'\)"/);
   assert.match(menu, /recentThMiniApps\(props\.thMiniApps \|\| \[\]\)/);
-  assert.match(menu, /hasMoreThMiniApps\(props\.thMiniApps \|\| \[\]\)/);
+  assert.match(menu, /saveMiniApp\(app\)/);
+  assert.match(catalog, /InstanceThMiniAppsStoreSection/);
+  assert.match(catalog, /app.retention === view.value/);
   assert.match(catalog, /<ScrollArea[\s\S]*v-for="app in orderedApps"/);
   assert.match(catalog, /@click="\$emit\('open', app\.id\)"/);
   assert.match(catalog, /compareThMiniAppsForLaunch/);

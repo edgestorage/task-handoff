@@ -24,6 +24,7 @@ const record = {
   name: "Debug panel",
   revision: 3,
   stateRevision: 7,
+  retention: "temporary",
   status: "active",
   manifestDigest,
   frontend: { kind: "frontend", digest: frontendDigest, sizeBytes: 10, fileCount: 1 },

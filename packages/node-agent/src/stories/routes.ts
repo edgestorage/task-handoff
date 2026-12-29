@@ -64,6 +64,8 @@ import {
 import {
   TH_MINI_APP_AGENT_TOOL_NAMES,
   ThMiniAppAgentCreateInputSchema,
+  ThMiniAppAgentRevisionInputSchema,
+  ThMiniAppAgentCheckoutResultSchema,
   ThMiniAppAgentListInputSchema,
   ThMiniAppAgentListResultSchema,
   ThMiniAppAgentResultSchema,
@@ -186,6 +188,8 @@ function projectThMiniApp(record: ThMiniAppRecord, metadata?: ThMiniAppRevisionM
     ...(record.description ? { description: record.description } : {}),
     revision: record.revision,
     status: record.status,
+    retention: record.retention,
+    source: record.storeOrigin ? "store" : "local",
     frontendDigest: record.frontend.digest,
     ...(record.backend ? { backendDigest: record.backend.digest } : {}),
     updatedAt: record.updatedAt,
@@ -634,8 +638,9 @@ export function registerNodeStoryRoutes(app: FastifyInstance, state: NodeAgentSt
     }
     const body = z.object({ input: z.unknown() }).parse(request.body || {});
     if (tool === "th_mini_app_list") {
-      const { page, pageSize } = ThMiniAppAgentListInputSchema.parse(body.input ?? {});
-      const apps = await options.thMiniApps.listAgentApps(id);
+      const { page, pageSize, retention, source } = ThMiniAppAgentListInputSchema.parse(body.input ?? {});
+      const apps = (await options.thMiniApps.listAgentApps(id)).filter(({ record }) =>
+        (!retention || retention === record.retention) && (!source || source === (record.storeOrigin ? "store" : "local")));
       const offset = (page - 1) * pageSize;
       return {
         data: ThMiniAppAgentListResultSchema.parse({
@@ -659,6 +664,8 @@ export function registerNodeStoryRoutes(app: FastifyInstance, state: NodeAgentSt
             ...(record.description ? { description: record.description } : {}),
             revision: record.revision,
             status: record.status,
+            retention: record.retention,
+            source: record.storeOrigin ? "store" : "local",
             hasBackend: Boolean(record.backend),
             surfaces: metadata.surfaces,
             agentToolCount: metadata.agentTools.length,
@@ -704,6 +711,15 @@ export function registerNodeStoryRoutes(app: FastifyInstance, state: NodeAgentSt
           request.signal,
         )),
       };
+    }
+    if (tool === "th_mini_app_checkout") {
+      const input = ThMiniAppAgentRevisionInputSchema.extend({ workspace: z.string().min(1).max(4096) }).parse(body.input);
+      return { data: ThMiniAppAgentCheckoutResultSchema.parse(await options.thMiniApps.checkout(id, input.appId, input.expectedRevision, input.workspace)) };
+    }
+    if (tool === "th_mini_app_save" || tool === "th_mini_app_fork") {
+      const { appId, expectedRevision } = ThMiniAppAgentRevisionInputSchema.parse(body.input);
+      const record = await options.thMiniApps.lifecycle(id, appId, { expectedRevision, action: tool === "th_mini_app_save" ? "save" : "fork" });
+      return { data: projectThMiniApp(record) };
     }
     if (tool === "th_mini_app_create") {
       const input = ThMiniAppAgentCreateInputSchema.parse(body.input ?? {});

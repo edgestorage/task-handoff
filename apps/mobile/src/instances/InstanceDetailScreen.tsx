@@ -172,6 +172,7 @@ export function InstanceDetailScreen({ embeddedHeader = false, instanceId, pane 
       onCreateSession={() => router.push({ pathname: '/sessions/new', params: { instanceId } })}
       onLifecycleAction={requestLifecycleAction}
       onOpenThMiniApp={(app) => router.push({ pathname: '/th-mini-apps/[instanceId]/[appId]' as never, params: { instanceId, appId: app.id } })}
+      onOpenThMiniAppStore={() => router.push({ pathname: '/instances/[instanceId]/th-mini-app-store' as never, params: { instanceId } })}
       onRefreshThMiniApps={() => { void thMiniApps.refresh(); }}
       onOpenRemoteDesktop={() => router.push({ pathname: '/remote-desktop/[instanceId]' as never, params: { instanceId } })}
       onShowHistory={() => router.push({ pathname: '/history/[instanceId]', params: { instanceId } })}

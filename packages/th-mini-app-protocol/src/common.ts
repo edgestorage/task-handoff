@@ -23,6 +23,74 @@ export const ThMiniAppIdSchema = z.string().trim().min(1).max(160);
 export const ThMiniAppRevisionSchema = z.number().int().positive();
 export const ThMiniAppRequestIdSchema = z.string().trim().min(1).max(160);
 export const ThMiniAppClientRequestIdSchema = z.string().trim().min(1).max(160);
+
+/**
+ * Canonical SemVer 2.0.0. The store uses SemVer only for identity, ordering
+ * and downgrade checks; it does not implement ranges or dependency solving.
+ */
+export const TH_MINI_APP_SEMVER_PATTERN = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-((?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*)(?:\.(?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*))*))?(?:\+([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?$/;
+export const ThMiniAppSemVerSchema = z
+  .string()
+  .max(128)
+  .regex(TH_MINI_APP_SEMVER_PATTERN, "Version must be a canonical SemVer 2.0.0 version.");
+export type ThMiniAppSemVer = z.infer<typeof ThMiniAppSemVerSchema>;
+
+export type ParsedThMiniAppSemVer = {
+  major: bigint;
+  minor: bigint;
+  patch: bigint;
+  prerelease: string[];
+  build: string[];
+};
+
+export function parseThMiniAppSemVer(value: string): ParsedThMiniAppSemVer {
+  const parsed = ThMiniAppSemVerSchema.parse(value);
+  const match = TH_MINI_APP_SEMVER_PATTERN.exec(parsed);
+  if (!match) throw new Error(`Invalid SemVer 2.0.0 version: ${value}`);
+  return {
+    major: BigInt(match[1]),
+    minor: BigInt(match[2]),
+    patch: BigInt(match[3]),
+    prerelease: match[4] ? match[4].split(".") : [],
+    build: match[5] ? match[5].split(".") : [],
+  };
+}
+
+function compareSemVerIdentifiers(left: string, right: string): number {
+  if (left === right) return 0;
+  const leftNumeric = /^\d+$/.test(left);
+  const rightNumeric = /^\d+$/.test(right);
+  if (leftNumeric && rightNumeric) {
+    const leftValue = BigInt(left);
+    const rightValue = BigInt(right);
+    return leftValue < rightValue ? -1 : leftValue > rightValue ? 1 : 0;
+  }
+  if (leftNumeric !== rightNumeric) return leftNumeric ? -1 : 1;
+  return left < right ? -1 : 1;
+}
+
+/** Returns the SemVer 2.0.0 precedence comparison; build metadata is ignored. */
+export function compareThMiniAppSemVer(left: string, right: string): number {
+  const a = parseThMiniAppSemVer(left);
+  const b = parseThMiniAppSemVer(right);
+  if (a.major !== b.major) return a.major < b.major ? -1 : 1;
+  if (a.minor !== b.minor) return a.minor < b.minor ? -1 : 1;
+  if (a.patch !== b.patch) return a.patch < b.patch ? -1 : 1;
+  if (!a.prerelease.length && !b.prerelease.length) return 0;
+  if (!a.prerelease.length) return 1;
+  if (!b.prerelease.length) return -1;
+  const length = Math.max(a.prerelease.length, b.prerelease.length);
+  for (let index = 0; index < length; index += 1) {
+    const leftIdentifier = a.prerelease[index];
+    const rightIdentifier = b.prerelease[index];
+    if (leftIdentifier === undefined) return -1;
+    if (rightIdentifier === undefined) return 1;
+    const compared = compareSemVerIdentifiers(leftIdentifier, rightIdentifier);
+    if (compared !== 0) return compared;
+  }
+  return 0;
+}
+
 export const ThMiniAppDigestSchema = z
   .string()
   .regex(/^sha256:[a-f0-9]{64}$/, "Digest must be sha256:<64 lowercase hex characters>.");

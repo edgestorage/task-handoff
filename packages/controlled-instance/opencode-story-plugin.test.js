@@ -49,7 +49,10 @@ test("OpenCode Story plugin does not expose session identity as a model argument
     ...SESSION_TRIGGER_AGENT_TOOL_NAMES,
   ]);
   assert.equal(hooks.tool.browser_cdp_access.description, BROWSER_CDP_ACCESS_DESCRIPTION);
-  assert.deepEqual(Object.keys(hooks.tool.th_mini_app_create.args), ["projectPath", "storyId"]);
+  assert.deepEqual(Object.keys(hooks.tool.th_mini_app_create.args), ["retention", "projectPath", "storyId"]);
+  for (const action of ["save", "fork", "checkout"]) {
+    assert.deepEqual(Object.keys(hooks.tool[`th_mini_app_${action}`].args), ["appId", "expectedRevision"]);
+  }
   assert.deepEqual(Object.keys(hooks.tool.th_mini_app_update.args), ["appId", "expectedRevision", "projectPath", "storyId"]);
   assert.equal("sessionID" in hooks.tool.th_mini_app_create.args, false);
   assert.equal("instanceId" in hooks.tool.th_mini_app_create.args, false);

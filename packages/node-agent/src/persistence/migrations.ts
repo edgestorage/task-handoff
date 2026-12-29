@@ -759,6 +759,30 @@ CREATE TABLE na_kubernetes_profile (
 );
 `;
 
+const thMiniAppStoreDomain = `
+CREATE TABLE na_th_mini_app_store_origins (
+  app_id TEXT PRIMARY KEY NOT NULL REFERENCES na_th_mini_apps(id) ON DELETE CASCADE ON UPDATE CASCADE,
+  instance_id TEXT NOT NULL REFERENCES na_instances(id) ON DELETE CASCADE ON UPDATE CASCADE,
+  mini_app_id TEXT NOT NULL,
+  version TEXT NOT NULL,
+  package_digest TEXT NOT NULL,
+  installed_revision INTEGER NOT NULL CHECK(installed_revision > 0),
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  UNIQUE(instance_id, mini_app_id)
+);
+CREATE INDEX na_th_mini_app_store_origins_instance_idx ON na_th_mini_app_store_origins(instance_id);
+CREATE TABLE na_th_mini_app_store_requests (
+  instance_id TEXT NOT NULL REFERENCES na_instances(id) ON DELETE CASCADE ON UPDATE CASCADE,
+  request_id TEXT NOT NULL,
+  request_fingerprint TEXT NOT NULL,
+  mini_app_id TEXT NOT NULL,
+  result_json TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  PRIMARY KEY(instance_id, request_id)
+);
+`;
+
 // All Node Agent domains share this immutable migration sequence.
 export const nodeAgentMigrations = [
   migration("0001_story_domain", initialStoryDomain),
@@ -910,5 +934,18 @@ CREATE TABLE na_notification_retention (
   migration("0042_completion_notification_titles", `
 UPDATE na_notifications SET title = message, message = title
 WHERE instr(invocation_id, char(10) || 'session-completion:') = 1;
+`),
+  migration("0043_th_mini_app_store", thMiniAppStoreDomain),
+  migration("0044_th_mini_app_retention", `
+ALTER TABLE na_th_mini_apps ADD COLUMN retention TEXT NOT NULL DEFAULT 'saved' CHECK(retention IN ('temporary','saved'));
+ALTER TABLE na_th_mini_app_revisions ADD COLUMN project_digest TEXT;
+CREATE INDEX na_th_mini_app_retention_idx ON na_th_mini_apps(instance_id, retention, idle_since_at, id);
+CREATE TABLE na_th_mini_app_pending_cleanup (
+  instance_id TEXT NOT NULL REFERENCES na_instances(id) ON DELETE CASCADE,
+  app_id TEXT NOT NULL,
+  PRIMARY KEY(instance_id, app_id)
+);
+ALTER TABLE na_th_mini_app_settings RENAME COLUMN max_active_apps TO max_temporary_apps;
+ALTER TABLE na_th_mini_app_settings RENAME COLUMN idle_archive_after_ms TO temporary_idle_after_ms;
 `),
 ] as const;

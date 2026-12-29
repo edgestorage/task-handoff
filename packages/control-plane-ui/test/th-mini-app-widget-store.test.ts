@@ -124,12 +124,15 @@ test("reconnect reloads authoritative session, Widget, catalog, and pending invo
     agentInvocations: client.agentInvocations,
   };
   const calls = { snapshot: 0, eligibility: 0, catalog: 0, session: 0, invocations: 0 };
+  const widget = { minHeight: 180, defaultHeight: 320, maxHeight: 640 };
+  const otherWidget = { minHeight: 250, defaultHeight: 800, maxHeight: 1010 };
   const app = {
     id: appId,
     instanceId,
     name: "Widget",
     revision: 2,
     stateRevision: 2,
+    retention: "saved",
     status: "active",
     frontend: { kind: "frontend", digest: `sha256:${"a".repeat(64)}`, sizeBytes: 10, fileCount: 1 },
     hasBackend: false,
@@ -140,7 +143,10 @@ test("reconnect reloads authoritative session, Widget, catalog, and pending invo
   client.snapshot = async () => { calls.snapshot += 1; return { instanceId, revision: 2, apps: [app] }; };
   client.widgetEligibility = async () => {
     calls.eligibility += 1;
-    return { instanceId, revision: 2, apps: [{ appId, appRevision: 2, surfaces: ["widget"], widget: { minHeight: 180, defaultHeight: 320, maxHeight: 640 } }] };
+    return { instanceId, revision: 2, apps: [
+      { appId, appRevision: 2, surfaces: ["widget"], widget },
+      { appId: "other", appRevision: 1, surfaces: ["widget"], widget: otherWidget },
+    ] };
   };
   client.agentToolCatalog = async () => {
     calls.catalog += 1;
@@ -163,8 +169,13 @@ test("reconnect reloads authoritative session, Widget, catalog, and pending invo
     assert.deepEqual(calls, { snapshot: 1, eligibility: 1, catalog: 1, session: 1, invocations: 1 });
     assert.equal(store.sessions[`${instanceId}\u0000${sessionId}`]?.snapshot?.widget?.appRevision, 2);
     assert.equal(store.catalogs[`${instanceId}\u0000${appId}`]?.catalog?.appRevision, 2);
+    assert.deepEqual(store.appWidgets[`${instanceId}\u0000${appId}`], widget);
+    assert.deepEqual(store.appWidgets[`${instanceId}\u0000other`], otherWidget);
 
+    store.appWidgets[`${instanceId}\u0000${appId}`] = undefined;
     await store.recoverOpen();
+    assert.deepEqual(store.appWidgets[`${instanceId}\u0000${appId}`], widget);
+    assert.deepEqual(store.appWidgets[`${instanceId}\u0000other`], otherWidget);
     assert.deepEqual(calls, { snapshot: 2, eligibility: 2, catalog: 2, session: 2, invocations: 2 });
     const pending = store.sessions[`${instanceId}\u0000${sessionId}`]?.pending ?? [];
     assert.deepEqual(pending.map((request) => request.invocationId), ["invocation_reconnected"]);

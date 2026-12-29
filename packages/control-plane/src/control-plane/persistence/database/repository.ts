@@ -49,6 +49,10 @@ import type {
 } from "../../auth/database/cloud-device-trust-records.ts";
 import type { CloudDeviceAccessContext } from "../../device-trust/access-context.ts";
 import type { ThctlInstanceApprovalRecord } from "../../instances/thctl-instance-approval-record.ts";
+import type {
+  ThMiniAppCatalogSnapshotRecord,
+  ThMiniAppCatalogSourceRecord,
+} from "./th-mini-app-catalog-records.ts";
 export type { CloudDeviceAccessContext } from "../../device-trust/access-context.ts";
 
 export type ControlPlaneUserStoreMetadata = { schemaVersion: 1; initializedAt?: string };
@@ -160,6 +164,30 @@ export type ControlPlaneTriggerCatalogRepository = {
   deleteInstance(instanceId: string): Promise<ControlPlaneTriggerCatalogDeleteResult>;
 };
 
+export type ControlPlaneThMiniAppCatalogSourceResult = {
+  source: ThMiniAppCatalogSourceRecord;
+  changed: boolean;
+  revision: number;
+};
+
+export type ControlPlaneThMiniAppCatalogDeleteResult = {
+  deleted: boolean;
+  revision: number;
+};
+
+export type ControlPlaneThMiniAppCatalogRepository = {
+  getRevision(): Promise<number>;
+  listSources(): Promise<ThMiniAppCatalogSourceRecord[]>;
+  getSource(id: string): Promise<ThMiniAppCatalogSourceRecord | undefined>;
+  listSnapshots(): Promise<ThMiniAppCatalogSnapshotRecord[]>;
+  ensureOfficialSource(source: ThMiniAppCatalogSourceRecord): Promise<ControlPlaneThMiniAppCatalogSourceResult>;
+  addSource(source: ThMiniAppCatalogSourceRecord, document?: import("@task-handoff/protocol/th-mini-app-catalog").ThMiniAppCatalogDocument): Promise<ControlPlaneThMiniAppCatalogSourceResult>;
+  updateSourceEnabled(id: string, enabled: boolean, updatedAt: string): Promise<ControlPlaneThMiniAppCatalogSourceResult>;
+  putSourceSnapshot(sourceId: string, document: import("@task-handoff/protocol/th-mini-app-catalog").ThMiniAppCatalogDocument, fetchedAt: string): Promise<ControlPlaneThMiniAppCatalogSourceResult>;
+  recordSourceRefreshFailure(sourceId: string, message: string, attemptedAt: string): Promise<ControlPlaneThMiniAppCatalogSourceResult>;
+  removeSource(id: string): Promise<ControlPlaneThMiniAppCatalogDeleteResult>;
+};
+
 export type ControlPlaneTriggerTemplateCollection = ControlPlaneRecordCollection<ControlPlaneTriggerTemplateRecord>;
 
 export type NotificationReadRepository = {
@@ -197,6 +225,7 @@ export type ControlPlaneDatabaseRepository = {
   readonly thctlInstanceApprovals: ControlPlaneThctlInstanceApprovalCollection;
   readonly triggerTemplates: ControlPlaneTriggerTemplateCollection;
   readonly triggerCatalog: ControlPlaneTriggerCatalogRepository;
+  readonly thMiniAppCatalog: ControlPlaneThMiniAppCatalogRepository;
   readonly desktopTurn: DesktopTurnRepository;
   readonly notificationReads: NotificationReadRepository;
   readonly notificationPush: import("../../auth/database/notification-push.ts").NotificationPushRepository;

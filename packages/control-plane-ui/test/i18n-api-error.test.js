@@ -137,6 +137,33 @@ test("AI session launch failures keep their own code instead of a repository mes
   }
 });
 
+test("TH Mini App store failures use localized actionable messages", () => {
+  const cases = [
+    ["TH_MINI_APP_CATALOG_SOURCE_NOT_FOUND", "The catalog source was not found.", "未找到该目录来源。"],
+    ["TH_MINI_APP_CATALOG_SOURCE_DUPLICATE", "That catalog source is already configured.", "该目录来源已配置。"],
+    ["TH_MINI_APP_CATALOG_SOURCE_IMMUTABLE", "The official catalog source cannot be changed or removed.", "官方目录来源不可修改或移除。"],
+    ["TH_MINI_APP_CATALOG_SOURCE_INVALID", "The catalog source URL is invalid. Use an HTTPS URL without credentials or private addresses.", "目录来源地址无效。请使用不含凭据或私网地址的 HTTPS 地址。"],
+    ["TH_MINI_APP_CATALOG_REFRESH_FAILED", "The catalog source could not be refreshed. Check the URL and try again.", "无法刷新该目录来源，请检查地址后重试。"],
+    ["TH_MINI_APP_STORE_ENTRY_NOT_FOUND", "This TH Mini App is no longer available in the configured catalogs.", "配置的目录中已不存在该 TH 小程序。"],
+    ["TH_MINI_APP_STORE_ENTRY_CONFLICT", "The catalogs disagree about this TH Mini App version, so it cannot be installed or updated.", "多个目录对同一版本的小程序信息不一致，当前无法安装或更新。"],
+    ["TH_MINI_APP_STORE_CAPABILITY_UNAVAILABLE", "This instance does not support installing TH Mini Apps from the store. Update the node agent and controlled instance first.", "此实例不支持从商店安装 TH 小程序，请先更新节点代理和受控实例。"],
+    ["TH_MINI_APP_STORE_DOWNLOAD_FAILED", "The node agent could not download the TH Mini App package.", "节点代理无法下载该 TH 小程序包。"],
+    ["TH_MINI_APP_STORE_DOWNLOAD_DIGEST_MISMATCH", "The downloaded package does not match the catalog digest. Installation was stopped.", "下载的小程序包摘要与目录声明不一致，已停止安装。"],
+    ["TH_MINI_APP_STORE_DOWNLOAD_SIZE_MISMATCH", "The downloaded package size does not match the catalog. Installation was stopped.", "下载的小程序包大小与目录声明不一致，已停止安装。"],
+    ["TH_MINI_APP_STORE_MANIFEST_MISMATCH", "The package manifest does not match the catalog entry. Installation was stopped.", "小程序包的 manifest 与目录条目不一致，已停止安装。"],
+    ["TH_MINI_APP_STORE_DOWNGRADE", "This version is older than the installed version, and downgrades are not allowed.", "该版本低于已安装版本，不允许降级安装。"],
+    ["TH_MINI_APP_STORE_VERSION_CONFLICT", "The installed TH Mini App has a different version than expected. Refresh and try again.", "已安装的小程序版本与预期不一致，请刷新后重试。"],
+    ["TH_MINI_APP_STORE_LOCAL_MODIFICATIONS", "This TH Mini App has local modifications. Confirm that you want to overwrite them before updating.", "该 TH 小程序存在本地修改，请先确认覆盖这些修改再更新。"],
+    ["TH_MINI_APP_STORE_OPERATION_CONFLICT", "Another store operation is already running for this TH Mini App. Wait for it to finish and try again.", "该 TH 小程序已有商店操作正在进行，请等待完成后重试。"],
+  ];
+
+  for (const [code, englishMessage, chineseMessage] of cases) {
+    const error = { code, message: `raw server diagnostic for ${code}` };
+    assert.equal(translateApiError(error, english), englishMessage);
+    assert.equal(translateApiError(error, chinese), chineseMessage);
+  }
+});
+
 test("validation errors preserve the server field path and reason", () => {
   const message = "name: Invalid input: expected string, received number";
   const error = new ApiError(message, "VALIDATION_ERROR", 400);

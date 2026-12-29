@@ -254,6 +254,7 @@ export const sessions = {
   widget: {
     regionLabel: "TH小程序 Widget",
     subtitle: "由 AI 会话打开",
+    resize: "调整内容区高度，双击恢复默认高度",
     openTab: "在标签页打开",
     dismiss: "关闭TH小程序 Widget",
     retry: "重新加载TH小程序 Widget",

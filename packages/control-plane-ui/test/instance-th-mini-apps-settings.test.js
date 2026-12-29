@@ -20,17 +20,19 @@ test("instance settings exposes th-mini-app management only for the enabled capa
   assert.match(dialog, /@open-app="requestOpenThMiniApp\(\$event\)"/);
 });
 
-test("th-mini-app management covers the authoritative lifecycle and refreshes snapshots after mutations", () => {
+test("th-mini-app management shares the catalog lifecycle and keeps explicit refresh and package updates", () => {
   const section = read("src/apps/control-plane/instance-settings/InstanceThMiniAppsSettingsSection.vue");
+  const card = read("src/apps/control-plane/shared/ThMiniAppCard.vue");
   assert.match(section, /sharedControlPlaneClient\.thMiniApps\.update/);
-  assert.match(section, /sharedControlPlaneClient\.thMiniApps\.archive/);
-  assert.match(section, /sharedControlPlaneClient\.thMiniApps\.restore/);
-  assert.match(section, /sharedControlPlaneClient\.thMiniApps\.remove/);
+  assert.match(section, /<ThMiniAppCard [^>]*management[^>]*@update-package="beginUpdate\(app\)"/);
+  assert.match(card, /await api\.archive\(instanceId, id\)/);
+  assert.match(card, /await api\.restore\(instanceId, id\)/);
+  assert.match(card, /await api\.remove\(instanceId, id\)/);
   assert.match(section, /await props\.refresh\(props\.instance\.id\)/);
   assert.match(section, /expectedRevision: app\.revision/);
   assert.match(section, /projectPath: updateDraft\.projectPath\.trim\(\)/);
   assert.match(section, /<AlertDialog/);
-  assert.match(section, /thMiniAppsDeleteDescription/);
+  assert.match(card, /miniRemoveWarning/);
 });
 
 test("instance settings does not expose a manual th-mini-app creation flow", () => {

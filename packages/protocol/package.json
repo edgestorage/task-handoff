@@ -154,6 +154,14 @@
       "types": "./src/th-mini-app-internal.ts",
       "default": "./src/th-mini-app-internal.ts"
     },
+    "./th-mini-app-catalog": {
+      "types": "./src/th-mini-app-catalog.ts",
+      "default": "./src/th-mini-app-catalog.ts"
+    },
+    "./th-mini-app-store-internal": {
+      "types": "./src/th-mini-app-store-internal.ts",
+      "default": "./src/th-mini-app-store-internal.ts"
+    },
     "./browser-tunnel": {
       "types": "./src/browser-tunnel.ts",
       "default": "./src/browser-tunnel.ts"

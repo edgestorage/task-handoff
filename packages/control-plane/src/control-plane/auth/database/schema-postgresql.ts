@@ -311,3 +311,26 @@ export const triggerCatalogChanges = pgTable("cp_trigger_catalog_changes", {
   primaryKey({ columns: [table.revision, table.sequence] }),
   index("cp_trigger_catalog_changes_revision_idx").on(table.revision),
 ]);
+
+export const thMiniAppCatalogSources = pgTable("cp_th_mini_app_catalog_sources", {
+  id: text("id").primaryKey(),
+  kind: text("kind").notNull(),
+  url: text("url").notNull(),
+  enabled: boolean("enabled").notNull(),
+  status: text("status").notNull(),
+  lastAttemptAt: text("last_attempt_at"),
+  lastSuccessAt: text("last_success_at"),
+  lastError: text("last_error"),
+  ...timestamps,
+}, (table) => [uniqueIndex("cp_th_mini_app_catalog_sources_url_uq").on(table.url)]);
+
+export const thMiniAppCatalogSnapshots = pgTable("cp_th_mini_app_catalog_snapshots", {
+  sourceId: text("source_id").primaryKey().references(() => thMiniAppCatalogSources.id, { onDelete: "cascade" }),
+  document: jsonb("document_json").notNull(),
+  fetchedAt: text("fetched_at").notNull(),
+});
+
+export const thMiniAppCatalogRevisions = pgTable("cp_th_mini_app_catalog_revisions", {
+  scope: text("scope").primaryKey(),
+  revision: bigint("revision", { mode: "number" }).notNull(),
+});

@@ -35,6 +35,7 @@ function app(revision, digest, name = "Workspace") {
     name,
     revision,
     stateRevision: revision,
+    retention: "temporary",
     status: "active",
     frontend: { kind: "frontend", digest, manifestDigest: `sha256:${"b".repeat(64)}`, sizeBytes: 10, fileCount: 1 },
     hasBackend: true,

@@ -251,6 +251,7 @@ export const sessions = {
   widget: {
     regionLabel: "TH Mini App Widget",
     subtitle: "Opened by the AI session",
+    resize: "Resize content height. Double-click to reset.",
     openTab: "Open in a tab",
     dismiss: "Dismiss TH Mini App Widget",
     retry: "Reload TH Mini App Widget",

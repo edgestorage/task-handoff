@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import fs from "node:fs";
 import path from "node:path";
 import {
   ThMiniAppAppRevisionSchema,
@@ -17,6 +18,7 @@ import {
   ThMiniAppSettingsUpdateInputSchema,
   ThMiniAppUpdateInputSchema,
   type ThMiniAppCreateInput,
+  type ThMiniAppLifecycleInput,
   type ThMiniAppCreateInput as ThMiniAppCreateWireInput,
   type ThMiniAppBridgeBinding,
   type ThMiniAppBridgeCapabilities,
@@ -34,6 +36,17 @@ import {
   type ThMiniAppUpdateInput,
 } from "@task-handoff/protocol/th-mini-app-internal";
 import { parseThMiniAppBridgeDebugInvokeResult } from "@task-handoff/protocol/th-mini-app-internal";
+import {
+  TH_MINI_APP_STORE_ARCHIVE_CONTENT_TYPE,
+  TH_MINI_APP_STORE_DIGEST_HEADER,
+  TH_MINI_APP_STORE_INGEST_PATH,
+  TH_MINI_APP_STORE_SIZE_HEADER,
+  ThMiniAppStoreIngestResultSchema,
+  ThMiniAppStoreInstallCommandSchema,
+  type ThMiniAppResolvedCatalogEntry,
+  type ThMiniAppStoreIngestResult,
+  type ThMiniAppStoreInstallCommand,
+} from "@task-handoff/protocol/th-mini-app-store-internal";
 import type { ControlledInstance } from "@task-handoff/protocol/control-plane";
 import {
   compileThMiniAppJsonSchema,
@@ -68,7 +81,13 @@ import {
 import type { NodeAgentState } from "../state.ts";
 import type { AiSessionProjectionReader } from "../events.ts";
 import { projectThMiniAppEvent } from "./project.ts";
-import type { ThMiniAppRepository } from "./store.ts";
+import { thMiniAppStoreRequestFingerprint, type ThMiniAppRepository } from "./store.ts";
+import {
+  downloadThMiniAppStorePackage,
+  type ThMiniAppStoreDownload,
+} from "./store-download.ts";
+
+const TH_MINI_APP_STORE_UPLOAD_TIMEOUT_MS = 10 * 60_000;
 
 type ThMiniAppServiceOptions = {
   state: NodeAgentState;
@@ -77,7 +96,9 @@ type ThMiniAppServiceOptions = {
   resolveInstanceWeb: (instance: ControlledInstance) => Promise<string>;
   publish: (event: unknown) => void;
   onAppChanged?: (instanceId: string, appId: string) => void;
+  debuggingApps?: () => Set<string>;
   aiSessionProjection?: AiSessionProjectionReader;
+  downloadStorePackage?: (entry: ThMiniAppResolvedCatalogEntry) => Promise<ThMiniAppStoreDownload>;
 };
 
 type ThMiniAppAgentToolMode = "read" | "invoke";
@@ -133,7 +154,11 @@ export class ThMiniAppService {
   private readonly resolveInstanceWeb: (instance: ControlledInstance) => Promise<string>;
   private readonly publish: ThMiniAppServiceOptions["publish"];
   private readonly onAppChanged: ThMiniAppServiceOptions["onAppChanged"];
+  private readonly debuggingApps: ThMiniAppServiceOptions["debuggingApps"];
+  private readonly packageQueues = new Map<string, Promise<void>>();
+  private readonly retryGc = new Set<string>();
   private readonly aiSessionProjection: ThMiniAppServiceOptions["aiSessionProjection"];
+  private readonly downloadStorePackage: NonNullable<ThMiniAppServiceOptions["downloadStorePackage"]>;
   private readonly pendingAgentInvocations = new Map<string, PendingAgentInvocation>();
   private readonly bridgeSessions = new Map<string, {
     instanceId: string;
@@ -150,7 +175,10 @@ export class ThMiniAppService {
     this.resolveInstanceWeb = options.resolveInstanceWeb;
     this.publish = options.publish;
     this.onAppChanged = options.onAppChanged;
+    this.debuggingApps = options.debuggingApps;
     this.aiSessionProjection = options.aiSessionProjection;
+    this.downloadStorePackage = options.downloadStorePackage
+      || ((entry) => downloadThMiniAppStorePackage(entry));
   }
 
   snapshot(instanceId: string) {
@@ -306,7 +334,24 @@ export class ThMiniAppService {
     return ThMiniAppAgentInvocationResultAcceptedSchema.parse({ accepted: true });
   }
 
-  async invokeAgentTool(
+  private readonly activeOperations = new Map<string, number>();
+
+  private async usingApp<Result>(appId: string, operation: () => Promise<Result>) {
+    this.activeOperations.set(appId, (this.activeOperations.get(appId) ?? 0) + 1);
+    try {
+      return await operation();
+    } finally {
+      const remaining = this.activeOperations.get(appId)! - 1;
+      if (remaining) this.activeOperations.set(appId, remaining);
+      else this.activeOperations.delete(appId);
+    }
+  }
+
+  async invokeAgentTool(instanceId: string, sessionId: string, appId: string, toolName: string, args: Record<string, unknown>, signal?: AbortSignal) {
+    return this.usingApp(appId, () => this.runAgentTool(instanceId, sessionId, appId, toolName, args, signal));
+  }
+
+  private async runAgentTool(
     instanceId: string,
     sessionId: string,
     appId: string,
@@ -369,12 +414,30 @@ export class ThMiniAppService {
     return this.relayFrontendAgentTool(instanceId, sessionId, record, descriptor, args, mode, signal);
   }
 
+  private async withPackages<Result>(instanceId: string, operation: () => Promise<Result>): Promise<Result> {
+    const previous = this.packageQueues.get(instanceId) ?? Promise.resolve();
+    const result = previous.then(operation);
+    const tail = result.then(() => undefined, () => undefined);
+    this.packageQueues.set(instanceId, tail);
+    try {
+      return await result;
+    } finally {
+      if (this.packageQueues.get(instanceId) === tail) this.packageQueues.delete(instanceId);
+    }
+  }
+
   async create(instanceId: string, input: ThMiniAppCreateWireInput) {
+    return this.withPackages(instanceId, () => this.createProject(instanceId, input));
+  }
+
+  private async createProject(instanceId: string, input: ThMiniAppCreateWireInput) {
     const parsed = ThMiniAppCreateInputSchema.parse(input);
     const instance = this.requireInstance(instanceId);
-    const { appRevision, manifest } = await this.prepare(instance, 1, parsed.projectPath);
+    const { appRevision, manifest, projectDigest } = await this.prepare(instance, 1, parsed.projectPath);
     const record = await this.repository.create({
       instanceId,
+      retention: parsed.retention ?? "temporary",
+      projectDigest,
       ...(parsed.storyId ? { storyId: parsed.storyId } : {}),
       name: manifest.name,
       ...(manifest.description ? { description: manifest.description } : {}),
@@ -383,13 +446,18 @@ export class ThMiniAppService {
       ...(appRevision.backend ? { backend: appRevision.backend } : {}),
       metadata: revisionMetadataFromManifest(manifest),
     });
-    void this.publishChanged(instanceId, record.id, record.stateRevision);
+    await this.publishChanged(instanceId, record.id, record.stateRevision);
+    if (record.retention === "temporary") await this.reconcileRetention(instanceId, false, record.id);
     this.onAppChanged?.(instanceId, record.id);
     void this.reconcileSessionWidgets(instanceId, record.id);
     return record;
   }
 
   async update(instanceId: string, appId: string, input: ThMiniAppUpdateInput) {
+    return this.usingApp(appId, () => this.withPackages(instanceId, () => this.replaceProject(instanceId, appId, input)));
+  }
+
+  private async replaceProject(instanceId: string, appId: string, input: ThMiniAppUpdateInput) {
     const parsed = ThMiniAppUpdateInputSchema.parse(input);
     const instance = this.requireInstance(instanceId);
     const current = await this.repository.get(instanceId, appId);
@@ -401,8 +469,9 @@ export class ThMiniAppService {
         currentRevision: current.revision,
       });
     }
-    const { appRevision, manifest } = await this.prepare(instance, current.revision + 1, parsed.projectPath);
+    const { appRevision, manifest, projectDigest } = await this.prepare(instance, current.revision + 1, parsed.projectPath);
     const record = await this.repository.commitRevision(instanceId, appId, parsed.expectedRevision, {
+      projectDigest,
       manifestDigest: appRevision.manifestDigest,
       name: manifest.name,
       ...(manifest.description ? { description: manifest.description } : {}),
@@ -414,6 +483,67 @@ export class ThMiniAppService {
     this.onAppChanged?.(instanceId, record.id);
     void this.reconcileSessionWidgets(instanceId, record.id);
     return record;
+  }
+
+  async installFromStore(instanceId: string, rawCommand: ThMiniAppStoreInstallCommand) {
+    return this.withPackages(instanceId, () => this.installPackage(instanceId, rawCommand));
+  }
+
+  private async installPackage(instanceId: string, rawCommand: ThMiniAppStoreInstallCommand) {
+    const command = ThMiniAppStoreInstallCommandSchema.parse(rawCommand);
+    const instance = this.requireInstance(instanceId);
+    const requestFingerprint = thMiniAppStoreRequestFingerprint(command);
+    const preconditionInput = {
+      requestId: command.requestId,
+      requestFingerprint,
+      miniAppId: command.entry.miniAppId,
+      version: command.entry.version,
+      packageDigest: command.entry.package.digest,
+      ...(command.expectedRevision === undefined ? {} : { expectedRevision: command.expectedRevision }),
+      overwriteLocalChanges: command.overwriteLocalChanges,
+    };
+    const decision = await this.repository.storeInstallOperation(instanceId, preconditionInput);
+    if (decision.operation === "replay") return decision.replay;
+    if (decision.operation === "noop") {
+      return this.repository.storeInstallNoop(instanceId, preconditionInput);
+    }
+
+    const download = await this.downloadStorePackage(command.entry);
+    try {
+      const ingest = await this.ingestStorePackage(instance, download.archivePath, command.entry.package.digest, download.sizeBytes);
+      if (ingest.manifest.miniAppId !== command.entry.miniAppId || ingest.manifest.version !== command.entry.version) {
+        throw serviceError(
+          "TH_MINI_APP_STORE_MANIFEST_MISMATCH",
+          "The ingested package manifest does not match the resolved catalog entry identity.",
+          502,
+          {
+            expectedMiniAppId: command.entry.miniAppId,
+            expectedVersion: command.entry.version,
+            manifestMiniAppId: ingest.manifest.miniAppId,
+            manifestVersion: ingest.manifest.version,
+          },
+        );
+      }
+      const description = command.entry.description?.trim() || ingest.manifest.description?.trim();
+      const result = await this.repository.commitStoreInstall(instanceId, {
+        ...preconditionInput,
+        manifestDigest: ingest.manifestDigest,
+        projectDigest: ingest.projectDigest,
+        name: command.entry.name,
+        ...(description ? { description } : {}),
+        frontend: ingest.frontend,
+        ...(ingest.backend ? { backend: ingest.backend } : {}),
+        metadata: revisionMetadataFromManifest(ingest.manifest),
+      });
+      if (result.changed) {
+        void this.publishChanged(instanceId, result.record.id, result.record.stateRevision);
+        this.onAppChanged?.(instanceId, result.record.id);
+        void this.reconcileSessionWidgets(instanceId, result.record.id);
+      }
+      return result;
+    } finally {
+      download.cleanup();
+    }
   }
 
   async setAgentStory(instanceId: string, appId: string, expectedStateRevision: number, storyId: string | null) {
@@ -431,8 +561,35 @@ export class ThMiniAppService {
   async updateSettings(instanceId: string, input: ThMiniAppSettingsUpdateInput) {
     this.state.requireInstance(instanceId);
     const settings = await this.repository.updateSettings(instanceId, ThMiniAppSettingsUpdateInputSchema.parse(input));
+    await this.reconcileRetention(instanceId);
     void this.publishSnapshotChanged(instanceId);
     return settings;
+  }
+
+  private async managedProject(instanceId: string, appId: string, expectedRevision: number, workspace?: string) {
+    const projectDigest = await this.repository.projectDigest(instanceId, appId, expectedRevision);
+    return this.instanceRequest(this.requireInstance(instanceId), "/api/internal/node-agent/th-mini-apps/project", {
+      method: "POST", body: { projectDigest, workspace },
+    });
+  }
+
+  async checkout(instanceId: string, appId: string, expectedRevision: number, workspace: string) {
+    return this.usingApp(appId, () => this.managedProject(instanceId, appId, expectedRevision, requireRuntimePath(workspace, "workspace")));
+  }
+
+  async lifecycle(instanceId: string, appId: string, input: ThMiniAppLifecycleInput) {
+    return this.usingApp(appId, async () => {
+      if (input.action !== "unsave") {
+        const result = await this.managedProject(instanceId, appId, input.expectedRevision);
+        if (!result || typeof result !== "object" || !("verified" in result) || result.verified !== true) {
+          throw serviceError("TH_MINI_APP_PROJECT_MISSING", "Managed project could not be verified.", 409);
+        }
+      }
+      const record = await this.repository.lifecycle(instanceId, appId, input);
+      await this.publishChanged(instanceId, record.id, record.stateRevision);
+      if (record.retention === "temporary") await this.reconcileRetention(instanceId);
+      return record;
+    });
   }
 
   async archive(instanceId: string, appId: string) {
@@ -461,6 +618,22 @@ export class ThMiniAppService {
   }
 
   async collectGarbage(instanceId: string) {
+    return this.withPackages(instanceId, async () => {
+      this.retryGc.delete(instanceId);
+      try {
+        const deletedAppIds = await this.repository.pendingCleanup(instanceId);
+        const result = await this.collectPackages(instanceId, deletedAppIds);
+        if (deletedAppIds.length) await this.repository.acknowledgeCleanup(instanceId, deletedAppIds);
+        if (result.skippedRecent || deletedAppIds.length === 1000) this.retryGc.add(instanceId);
+        return result;
+      } catch (error) {
+        this.retryGc.add(instanceId);
+        throw error;
+      }
+    });
+  }
+
+  private async collectPackages(instanceId: string, deletedAppIds: string[]) {
     const instance = this.requireInstance(instanceId);
     const live = await this.repository.liveArtifactDigests(instanceId);
     return ThMiniAppPackageGcResultSchema.parse(await this.instanceRequest(
@@ -469,7 +642,9 @@ export class ThMiniAppService {
       {
         method: "POST",
         body: ThMiniAppPackageGcInputSchema.parse({
+          deletedAppIds,
           liveManifestDigests: live.manifestDigests,
+          liveProjectDigests: live.projectDigests,
           liveFrontendDigests: live.frontendDigests,
           liveBackendDigests: live.backendDigests,
         }),
@@ -492,10 +667,30 @@ export class ThMiniAppService {
     await this.publishChanged(instanceId, appId, stateRevision);
   }
 
-  async reconcileRetention() {
-    const archived = await this.repository.reconcileRetention();
-    for (const record of archived) void this.publishChanged(record.instanceId, record.id, record.stateRevision);
-    return archived;
+  async reconcileRetention(instanceId?: string, clear = false, protectedId?: string) {
+    this.pruneBridgeSessions();
+    const busy = this.debuggingApps?.() ?? new Set<string>();
+    for (const session of this.bridgeSessions.values()) busy.add(session.appId);
+    const removed = await this.repository.reconcileRetention(undefined, {
+      instanceId, clear,
+      busy: (appId) => appId === protectedId || this.activeOperations.has(appId) || busy.has(appId),
+    });
+    for (const record of removed) {
+      await this.publishChanged(record.instanceId, record.id, record.stateRevision + 1);
+      this.onAppChanged?.(record.instanceId, record.id);
+      await this.reconcileSessionWidgets(record.instanceId, record.id);
+    }
+    const cleanup = new Set(removed.map((record) => record.instanceId));
+    if (!instanceId && this.retryGc.size) {
+      for (const instance of this.state.listInstances()) {
+        if (this.retryGc.has(instance.id)) cleanup.add(instance.id);
+      }
+      this.retryGc.clear();
+    }
+    for (const id of cleanup) {
+      void this.collectGarbage(id).catch(() => undefined);
+    }
+    return removed;
   }
 
   async frontendDelivery(instanceId: string, appId: string): Promise<ThMiniAppFrontendDelivery> {
@@ -946,6 +1141,55 @@ export class ThMiniAppService {
       },
     });
     return ThMiniAppPreparedRevisionSchema.parse(prepared);
+  }
+
+  private async ingestStorePackage(
+    instance: ControlledInstance,
+    archivePath: string,
+    expectedDigest: string,
+    expectedSizeBytes: number,
+  ): Promise<ThMiniAppStoreIngestResult> {
+    if (!instance.registrationToken) throw serviceError("TH_MINI_APP_INSTANCE_UNAVAILABLE", "The controlled instance has no registration token.", 503);
+    const base = await this.resolveInstanceWeb(instance);
+    const body = fs.createReadStream(archivePath);
+    let response: Response;
+    try {
+      response = await this.fetchImpl(`${base}${TH_MINI_APP_STORE_INGEST_PATH}`, {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${instance.registrationToken}`,
+          "content-type": TH_MINI_APP_STORE_ARCHIVE_CONTENT_TYPE,
+          "content-length": String(expectedSizeBytes),
+          [TH_MINI_APP_STORE_DIGEST_HEADER]: expectedDigest,
+          [TH_MINI_APP_STORE_SIZE_HEADER]: String(expectedSizeBytes),
+        },
+        body: body as unknown as BodyInit,
+        duplex: "half",
+        signal: AbortSignal.timeout(TH_MINI_APP_STORE_UPLOAD_TIMEOUT_MS),
+      } as RequestInit & { duplex: "half" });
+    } catch (error) {
+      body.destroy();
+      throw serviceError("TH_MINI_APP_INSTANCE_UNAVAILABLE", "The controlled instance is unavailable while ingesting the package.", 503, {
+        cause: error instanceof Error ? error.message : String(error),
+      });
+    }
+    body.destroy();
+    const payload = await response.json().catch(() => ({})) as { data?: unknown; error?: { code?: string; message?: string; path?: string } };
+    if (!response.ok) {
+      throw serviceError(
+        payload.error?.code || "TH_MINI_APP_INSTANCE_REQUEST_FAILED",
+        payload.error?.message || `The controlled instance returned HTTP ${response.status}.`,
+        response.status,
+        payload.error?.path ? { path: payload.error.path } : undefined,
+      );
+    }
+    try {
+      return ThMiniAppStoreIngestResultSchema.parse(payload.data);
+    } catch (error) {
+      throw serviceError("TH_MINI_APP_STORE_MANIFEST_MISMATCH", "The controlled instance returned an invalid package ingest result.", 502, {
+        cause: error instanceof Error ? error.message : String(error),
+      });
+    }
   }
 
   private async instanceRequest(

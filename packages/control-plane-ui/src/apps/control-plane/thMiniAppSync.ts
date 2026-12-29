@@ -8,7 +8,7 @@ import {
   applyThMiniAppSettingsToSnapshot,
   parseThMiniAppChange,
   parseThMiniAppSnapshotSignal,
-} from "./thMiniAppCache.ts";
+} from "@task-handoff/control-plane-client";
 
 type ThMiniAppQueryStore = Pick<QueryClient, "getQueryData" | "setQueryData">;
 

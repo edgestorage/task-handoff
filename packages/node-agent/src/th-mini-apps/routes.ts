@@ -5,6 +5,7 @@ import {
   ThMiniAppBridgeCancelInputSchema,
   ThMiniAppBridgeInvokeInputSchema,
   ThMiniAppCreateInputSchema,
+  ThMiniAppLifecycleInputSchema,
   ThMiniAppFrontendFileExpectationSchema,
   ThMiniAppOpenInputSchema,
   ThMiniAppSettingsUpdateInputSchema,
@@ -27,6 +28,7 @@ import {
   ThMiniAppAgentInvocationResultInputSchema,
   ThMiniAppSessionWidgetDismissInputSchema,
 } from "@task-handoff/protocol/th-mini-app-widget";
+import { ThMiniAppStoreInstallCommandSchema } from "@task-handoff/protocol/th-mini-app-store-internal";
 
 const InstanceParamsSchema = z.object({ id: z.string().trim().min(1).max(160) });
 const InstanceSessionParamsSchema = InstanceParamsSchema.extend({
@@ -161,9 +163,32 @@ export function registerThMiniAppRoutes(
     return reply.code(201).send({ data: projectThMiniAppRecord(record) });
   });
 
+  app.post("/api/node-agent/instances/:id/th-mini-apps/store/install", async (request, reply) => {
+    const { id } = InstanceParamsSchema.parse(request.params);
+    const command = ThMiniAppStoreInstallCommandSchema.parse(request.body);
+    const result = await thMiniApps.installFromStore(id, command);
+    return reply.code(result.created && !result.replayed ? 201 : 200).send({
+      data: {
+        app: projectThMiniAppRecord(result.record),
+        created: result.created,
+        replayed: result.replayed,
+      },
+    });
+  });
+
   app.patch("/api/node-agent/instances/:id/th-mini-apps/:appId", async (request) => {
     const { id, appId } = AppParamsSchema.parse(request.params);
     return { data: projectThMiniAppRecord(await thMiniApps.update(id, appId, ThMiniAppUpdateInputSchema.parse(request.body))) };
+  });
+
+  app.post("/api/node-agent/instances/:id/th-mini-apps/:appId/lifecycle", async (request) => {
+    const { id, appId } = AppParamsSchema.parse(request.params);
+    return { data: projectThMiniAppRecord(await thMiniApps.lifecycle(id, appId, ThMiniAppLifecycleInputSchema.parse(request.body))) };
+  });
+
+  app.post("/api/node-agent/instances/:id/th-mini-apps/clear-temporary", async (request) => {
+    const { id } = InstanceParamsSchema.parse(request.params);
+    return { data: { removed: (await thMiniApps.reconcileRetention(id, true)).length } };
   });
 
   app.post("/api/node-agent/instances/:id/th-mini-apps/:appId/archive", async (request) => {

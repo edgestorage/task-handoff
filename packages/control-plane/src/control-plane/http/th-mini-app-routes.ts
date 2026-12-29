@@ -21,6 +21,11 @@ import {
   ThMiniAppAgentInvocationResultInputSchema,
   ThMiniAppSessionWidgetDismissInputSchema,
 } from "@task-handoff/protocol/th-mini-app-widget";
+import {
+  ThMiniAppCatalogSourceCreateInputSchema,
+  ThMiniAppCatalogSourceUpdateInputSchema,
+  ThMiniAppStoreInstallInputSchema,
+} from "@task-handoff/protocol/th-mini-app-catalog";
 import type { ControlPlaneService } from "../application/service.ts";
 import { assertCan, type ControlPlaneActor } from "../auth/authorization.ts";
 import { assertRequestInstanceVisible } from "./access-projection.ts";
@@ -67,6 +72,9 @@ const ThMiniAppDebugSocketParamsSchema = ThMiniAppParamsSchema.extend({
 });
 const ThMiniAppDebugSocketQuerySchema = z.object({
   token: z.string().trim().min(1).max(512),
+});
+const ThMiniAppCatalogSourceParamsSchema = z.object({
+  id: z.string().trim().min(1).max(160),
 });
 
 function thMiniAppBridgeActorRef(actor: ControlPlaneActor | undefined) {
@@ -118,6 +126,37 @@ export function registerThMiniAppRoutes(app: FastifyInstance, service: ControlPl
     assertCan(actor, "interactive-access", { type: "instance", id, instanceId: id, nodeId: instance.nodeId });
     return thMiniAppBridgeActorRef(actor);
   };
+
+  app.get("/api/th-mini-app-catalog", async () => {
+    return { data: await service.thMiniAppCatalogSnapshot() };
+  });
+
+  app.post("/api/th-mini-app-catalog/sources", async (request, reply) => {
+    const input = ThMiniAppCatalogSourceCreateInputSchema.parse(request.body || {});
+    return reply.code(201).send({ data: await service.addThMiniAppCatalogSource(input) });
+  });
+
+  app.patch("/api/th-mini-app-catalog/sources/:id", async (request) => {
+    const { id } = ThMiniAppCatalogSourceParamsSchema.parse(request.params);
+    const input = ThMiniAppCatalogSourceUpdateInputSchema.parse(request.body || {});
+    return { data: await service.updateThMiniAppCatalogSource(id, input) };
+  });
+
+  app.post("/api/th-mini-app-catalog/sources/:id/refresh", async (request) => {
+    const { id } = ThMiniAppCatalogSourceParamsSchema.parse(request.params);
+    return { data: await service.refreshThMiniAppCatalogSource(id) };
+  });
+
+  app.delete("/api/th-mini-app-catalog/sources/:id", async (request) => {
+    const { id } = ThMiniAppCatalogSourceParamsSchema.parse(request.params);
+    return { data: await service.removeThMiniAppCatalogSource(id) };
+  });
+
+  app.post("/api/controlled-instances/:id/th-mini-apps/store/install", async (request) => {
+    const { id } = ThMiniAppParamsSchema.pick({ id: true }).parse(request.params);
+    const input = ThMiniAppStoreInstallInputSchema.omit({ instanceId: true }).parse(request.body || {});
+    return { data: await service.installThMiniAppFromStore(id, { ...input, instanceId: id }) };
+  });
 
   app.get("/api/controlled-instances/:id/th-mini-apps", async (request) => {
     const { id } = ThMiniAppParamsSchema.pick({ id: true }).parse(request.params);
@@ -183,6 +222,16 @@ export function registerThMiniAppRoutes(app: FastifyInstance, service: ControlPl
   app.patch("/api/controlled-instances/:id/th-mini-apps/:appId", async (request) => {
     const { id, appId } = ThMiniAppParamsSchema.parse(request.params);
     return { data: await service.updateThMiniApp(id, appId, ThMiniAppUpdateInputSchema.parse(request.body)) };
+  });
+
+  app.post("/api/controlled-instances/:id/th-mini-apps/:appId/lifecycle", async (request) => {
+    const { id, appId } = ThMiniAppParamsSchema.parse(request.params);
+    return { data: await service.changeThMiniAppLifecycle(id, appId, request.body) };
+  });
+
+  app.post("/api/controlled-instances/:id/th-mini-apps/clear-temporary", async (request) => {
+    const { id } = ThMiniAppParamsSchema.pick({ id: true }).parse(request.params);
+    return { data: await service.clearTemporaryThMiniApps(id) };
   });
 
   app.post("/api/controlled-instances/:id/th-mini-apps/:appId/archive", async (request) => {

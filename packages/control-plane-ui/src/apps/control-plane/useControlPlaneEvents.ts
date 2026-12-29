@@ -23,6 +23,7 @@ import {
 import { AI_SESSION_BUILTIN_PROVIDERS, AiSessionEventType as ProtocolAiSessionEventType, AiSessionTimelineItemDeltaEventSchema, AiSessionTimelineItemEventSchema, normalizeAiSessionMessageDeltaEvent, normalizeAiSessionTimelineItemDeltaEvent, type AiSessionMessagePosition, type AiSessionTimelineItemDeltaEvent, type AiSessionTimelineItemEvent } from "@task-handoff/protocol/ai-sessions";
 import { safeParseResponse } from "@task-handoff/protocol/response-validation";
 import { ThctlInstanceConnectionsChangedEventSchema, type ThctlInstanceConnectionsChangedEvent } from "@task-handoff/protocol/thctl-instance-connections";
+import { TH_MINI_APP_CATALOG_CHANGED_EVENT_TYPE } from "@task-handoff/protocol/th-mini-app-catalog";
 import { ControlPlaneNodeFleetUpdatedEventSchema } from "@task-handoff/protocol/control-plane-directory";
 import { ControlPlaneAiSessionTriggerBoundEventSchema, ControlPlaneAiSessionTriggerUnboundEventSchema, TriggerIndexSchema, TriggerTemplateChangedEventSchema } from "@task-handoff/protocol/triggers";
 import { parseSessionTriggerRuntimeEvent } from "@task-handoff/control-plane-client";
@@ -138,6 +139,10 @@ export function useControlPlaneEvents(input: {
     applyEvent: (payload: unknown) => boolean;
     recoverOpen: () => void | Promise<void>;
   };
+  thMiniAppStore?: {
+    applyEvent: (payload: unknown) => boolean;
+    recoverOpen: () => void | Promise<void>;
+  };
   thMiniAppDebug?: {
     applyEvent: (payload: unknown) => boolean;
     recoverOpen: () => void | Promise<void>;
@@ -238,6 +243,7 @@ export function useControlPlaneEvents(input: {
       queueDomainInvalidation("nodeTrust");
       void input.appManagement?.recoverOpen();
       void input.thMiniApps?.recoverOpen();
+      void input.thMiniAppStore?.recoverOpen();
       void input.thMiniAppWidgets?.recoverOpen();
       void input.resourceMetrics?.recoverOpen();
       for (const triggerInstanceId of cachedInstanceIds(instanceId)) {
@@ -463,6 +469,11 @@ export function useControlPlaneEvents(input: {
     }
     if (event.type === "th-mini-app.session-widget.changed" || event.type === "th-mini-app.agent-invocation.requested" || event.type === "th-mini-app.agent-invocation.cancelled" || event.type === "th-mini-app.agent-invoked") {
       return input.thMiniAppWidgets?.applyEvent(event.payload) ?? false;
+    }
+    if (event.type === TH_MINI_APP_CATALOG_CHANGED_EVENT_TYPE) {
+      const handled = input.thMiniAppStore?.applyEvent(event.payload) ?? false;
+      if (!handled) void input.thMiniAppStore?.recoverOpen();
+      return true;
     }
     if (event.type?.startsWith("th-mini-app.")) {
       const handled = input.thMiniApps?.applyEvent(event.payload) ?? false;

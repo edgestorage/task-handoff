@@ -60,7 +60,8 @@ use controlled_instance_protocol::{
     TriggerSourceV2, TriggerTarget, TriggerTemplateChange, TriggerTemplateInput, TriggerV2Index,
     TriggerWhenBusy, AI_SESSION_TERMINAL_SNAPSHOT_DEFAULT_TAIL_LINES,
     AI_SESSION_TERMINAL_SNAPSHOT_MAX_BYTES, AI_SESSION_TERMINAL_SNAPSHOT_MAX_TAIL_LINES,
-    COMPACT_EVENT_ENVELOPE_VERSION, TTY_STREAM_PROTOCOL_VERSION,
+    COMPACT_EVENT_ENVELOPE_VERSION, TH_MINI_APP_MAX_PACKAGE_BYTES,
+    TH_MINI_APP_STORE_INGEST_PATH, TTY_STREAM_PROTOCOL_VERSION,
 };
 use controlled_instance_workspace::{
     branch_mutation_result, checkout_branch, checkout_branch_for_ai_session, commit_repository,
@@ -12381,6 +12382,7 @@ enum FastifyBodyMediaType {
     Json,
     Text,
     OctetStream,
+    Gzip,
     Unsupported,
 }
 
@@ -12402,6 +12404,7 @@ fn fastify_body_media_type(headers: &HeaderMap) -> Option<FastifyBodyMediaType> 
         "application/json" => FastifyBodyMediaType::Json,
         "text/plain" => FastifyBodyMediaType::Text,
         "application/octet-stream" => FastifyBodyMediaType::OctetStream,
+        "application/gzip" => FastifyBodyMediaType::Gzip,
         _ => FastifyBodyMediaType::Unsupported,
     })
 }
@@ -12435,6 +12438,9 @@ fn fastify_body_limit(method: &Method, path: &str) -> Option<usize> {
     if method == Method::POST && path == "/api/ai-sessions" {
         return Some(64 * 1024 * 1024);
     }
+    if *method == Method::POST && path == TH_MINI_APP_STORE_INGEST_PATH {
+        return Some(TH_MINI_APP_MAX_PACKAGE_BYTES as usize);
+    }
     if method == Method::POST
         && path.starts_with("/api/ai-sessions/")
         && path.ends_with("/messages")
@@ -12462,6 +12468,10 @@ fn fastify_raw_body_route(method: &Method, path: &str) -> bool {
         || (*method == Method::PUT
             && path.starts_with("/api/ai-session-attachments/draft-streams/")
             && !path.ends_with("/complete"))
+}
+
+fn fastify_stream_body_route(method: &Method, path: &str) -> bool {
+    *method == Method::POST && path == TH_MINI_APP_STORE_INGEST_PATH
 }
 
 async fn read_fastify_body(
@@ -12558,6 +12568,14 @@ async fn fastify_body_parser(request: Request, next: Next) -> Response {
         fastify_body_defaults_to_empty_object(request.method(), request.uri().path());
     let raw_body = fastify_raw_body_route(request.method(), request.uri().path());
     let media_type = fastify_body_media_type(request.headers());
+    if fastify_stream_body_route(request.method(), request.uri().path())
+        && matches!(
+            media_type,
+            Some(FastifyBodyMediaType::Gzip | FastifyBodyMediaType::OctetStream)
+        )
+    {
+        return next.run(request).await;
+    }
     if raw_body && media_type == Some(FastifyBodyMediaType::OctetStream) {
         // Fastify hands the stream to the upload owner. Validate scope/offset
         // before polling, then enforce the owner's declared-size invariant.
@@ -12657,6 +12675,11 @@ async fn fastify_request_body(request: Request) -> Result<Option<Value>, Respons
         Some(FastifyBodyMediaType::OctetStream) => Ok(Some(Value::String(
             String::from_utf8_lossy(&bytes).into_owned(),
         ))),
+        Some(FastifyBodyMediaType::Gzip) => Err(fastify_body_error(
+            StatusCode::UNSUPPORTED_MEDIA_TYPE,
+            "FST_ERR_CTP_INVALID_MEDIA_TYPE",
+            "Unsupported Media Type",
+        )),
         Some(FastifyBodyMediaType::Unsupported) => Err(fastify_body_error(
             StatusCode::UNSUPPORTED_MEDIA_TYPE,
             "FST_ERR_CTP_INVALID_MEDIA_TYPE",
@@ -20849,6 +20872,8 @@ mod tests {
                     .body(Body::from(
                         serde_json::to_vec(&json!({
                             "liveManifestDigests": [manifest_digest],
+                            "liveProjectDigests": [],
+                            "deletedAppIds": [],
                             "liveFrontendDigests": [frontend_digest],
                             "liveBackendDigests": [backend_digest],
                             "minimumAgeMs": 0,
@@ -20914,6 +20939,149 @@ mod tests {
         restore("TASK_HANDOFF_WORKSPACE", previous_workspace);
         assert_eq!(outside.status(), StatusCode::BAD_REQUEST);
         assert_eq!(body_json(outside).await["error"]["code"], "unsafe_path");
+    }
+
+    #[tokio::test]
+    async fn th_mini_app_store_ingest_route_enforces_headers_and_stores_content_addressed_artifacts() {
+        use sha2::{Digest, Sha256};
+
+        let (mut state, _root) = test_state();
+        enable_th_mini_apps(&mut state);
+        let storage_root = state
+            .config
+            .storage_paths
+            .data_dir
+            .join("th-mini-apps");
+        let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../test/fixtures/th-mini-app-store/valid-package.tar.gz");
+        let bytes = std::fs::read(&fixture).expect("store fixture bytes");
+        let digest = format!("sha256:{}", hex::encode(Sha256::digest(&bytes)));
+        let size = bytes.len().to_string();
+        let th_mini_apps = state.th_mini_apps.clone();
+        let app = router(state);
+
+        let build_request = |authorization: Option<&str>, digest: Option<&str>, size: Option<&str>, body: Vec<u8>| {
+            let mut builder = Request::builder()
+                .method(Method::POST)
+                .uri(TH_MINI_APP_STORE_INGEST_PATH)
+                .header(header::CONTENT_TYPE, "application/gzip");
+            if let Some(authorization) = authorization {
+                builder = builder.header(header::AUTHORIZATION, authorization);
+            }
+            if let Some(digest) = digest {
+                builder = builder.header("x-th-mini-app-package-digest", digest);
+            }
+            if let Some(size) = size {
+                builder = builder.header("x-th-mini-app-package-size", size);
+            }
+            builder.body(Body::from(body)).expect("store ingest request")
+        };
+
+        let unauthorized = app
+            .clone()
+            .oneshot(build_request(None, Some(&digest), Some(&size), bytes.clone()))
+            .await
+            .expect("unauthorized response");
+        assert_eq!(unauthorized.status(), StatusCode::FORBIDDEN);
+
+        let malformed_digest = app
+            .clone()
+            .oneshot(build_request(
+                Some("Bearer test-registration-token"),
+                Some("sha256:not-a-digest"),
+                Some(&size),
+                bytes.clone(),
+            ))
+            .await
+            .expect("malformed digest response");
+        assert_eq!(malformed_digest.status(), StatusCode::BAD_REQUEST);
+        assert_eq!(body_json(malformed_digest).await["error"]["code"], "invalid_package");
+
+        let too_large_declared = app
+            .clone()
+            .oneshot(build_request(
+                Some("Bearer test-registration-token"),
+                Some(&digest),
+                Some(&(TH_MINI_APP_MAX_PACKAGE_BYTES + 1).to_string()),
+                bytes.clone(),
+            ))
+            .await
+            .expect("too large declared size response");
+        assert_eq!(too_large_declared.status(), StatusCode::BAD_REQUEST);
+        assert_eq!(body_json(too_large_declared).await["error"]["code"], "invalid_package");
+
+        let digest_mismatch = app
+            .clone()
+            .oneshot(build_request(
+                Some("Bearer test-registration-token"),
+                Some(&format!("sha256:{}", "0".repeat(64))),
+                Some(&size),
+                bytes.clone(),
+            ))
+            .await
+            .expect("digest mismatch response");
+        assert_eq!(digest_mismatch.status(), StatusCode::BAD_REQUEST);
+        assert_eq!(body_json(digest_mismatch).await["error"]["code"], "invalid_package");
+
+        let size_mismatch = app
+            .clone()
+            .oneshot(build_request(
+                Some("Bearer test-registration-token"),
+                Some(&digest),
+                Some(&(bytes.len() + 1).to_string()),
+                bytes.clone(),
+            ))
+            .await
+            .expect("size mismatch response");
+        assert_eq!(size_mismatch.status(), StatusCode::BAD_REQUEST);
+        assert_eq!(body_json(size_mismatch).await["error"]["code"], "invalid_package");
+
+        let accepted = app
+            .clone()
+            .oneshot(build_request(
+                Some("Bearer test-registration-token"),
+                Some(&digest),
+                Some(&size),
+                bytes.clone(),
+            ))
+            .await
+            .expect("accepted response");
+        assert_eq!(accepted.status(), StatusCode::OK);
+        let accepted = body_json(accepted).await;
+        assert_eq!(accepted["data"]["manifest"]["miniAppId"], "store_fixture");
+        assert_eq!(accepted["data"]["manifest"]["version"], "1.2.3");
+        let manifest_digest = accepted["data"]["manifestDigest"]
+            .as_str()
+            .expect("manifest digest")
+            .to_string();
+        let frontend_digest = accepted["data"]["frontend"]["digest"]
+            .as_str()
+            .expect("frontend digest")
+            .to_string();
+        let backend_digest = accepted["data"]["backend"]["digest"]
+            .as_str()
+            .expect("backend digest")
+            .to_string();
+
+        {
+            let mut store = th_mini_apps
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let delivery = store
+                .read_frontend_delivery(&manifest_digest, &frontend_digest)
+                .expect("stored frontend delivery");
+            assert_eq!(delivery.reference.digest, frontend_digest);
+            let backend = store
+                .read_backend_package(&manifest_digest, &backend_digest)
+                .expect("stored backend package");
+            assert_eq!(backend.artifact.reference.digest, backend_digest);
+        }
+        assert_eq!(
+            std::fs::read_dir(storage_root.join("staging"))
+                .expect("staging directory")
+                .count(),
+            0
+        );
     }
 
     #[tokio::test]

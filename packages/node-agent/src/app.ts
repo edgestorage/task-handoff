@@ -1353,6 +1353,7 @@ export async function createNodeAgentApp(options: CreateNodeAgentAppOptions = {}
     resolveInstanceWeb,
     publish: publishThMiniAppEvent,
     aiSessionProjection: eventForwarder,
+    debuggingApps: () => thMiniAppDebug?.busyApps() ?? new Set<string>(),
     onAppChanged: (instanceId, appId) => {
       thMiniApps.revokeBridgeSessionsForApp(instanceId, appId);
       thMiniAppDebug?.revokeApp(instanceId, appId);
@@ -2236,6 +2237,11 @@ export async function createNodeAgentApp(options: CreateNodeAgentAppOptions = {}
     codexManagedSettings: true,
     openCodeBriefToolUpdates: true,
     controlPlaneTrust: true,
+    thMiniAppStore: {
+      install: thMiniAppsEnabled,
+      packageDownload: thMiniAppsEnabled,
+      storeOrigin: thMiniAppsEnabled,
+    },
     folderPlaces: true,
     folderPages: true,
     localFolderNameUpdate: true,

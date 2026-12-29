@@ -11,7 +11,10 @@ import {
   ThMiniAppArtifactDigestSchema,
   ThMiniAppIdSchema,
   ThMiniAppStatusSchema,
+  ThMiniAppRetentionSchema,
 } from "./th-mini-app-internal.ts";
+
+export { ThMiniAppWidgetPreferencesSchema };
 
 const InstanceIdSchema = z.string().trim().min(1).max(160);
 const SessionIdSchema = z.string().trim().min(1).max(160);
@@ -147,6 +150,8 @@ export const ThMiniAppAgentAppSummarySchema = z
     description: z.string().trim().max(500).optional(),
     revision: AppRevisionSchema,
     status: ThMiniAppStatusSchema,
+    retention: ThMiniAppRetentionSchema,
+    source: z.enum(["local", "store"]),
     hasBackend: z.boolean(),
     surfaces: z.array(ThMiniAppSurfaceSchema).min(1).max(2).optional(),
     agentToolCount: z.number().int().nonnegative().optional(),

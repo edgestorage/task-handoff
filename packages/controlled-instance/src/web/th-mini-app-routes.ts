@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import type { Readable } from "node:stream";
 import type { FastifyInstance, FastifyReply } from "fastify";
 import { z } from "zod";
 import {
@@ -15,8 +16,14 @@ import {
   ThMiniAppPackageGcInputSchema,
   ThMiniAppPackageGcResultSchema,
 } from "@task-handoff/protocol/th-mini-app-internal";
-import { ThMiniAppProtocolError } from "@task-handoff/th-mini-app-protocol";
+import { ThMiniAppDigestSchema, ThMiniAppProtocolError } from "@task-handoff/th-mini-app-protocol";
 import { ThMiniAppInstanceAgentCancelInputSchema } from "@task-handoff/protocol/th-mini-app-widget";
+import {
+  TH_MINI_APP_STORE_DIGEST_HEADER,
+  TH_MINI_APP_STORE_MAX_ARCHIVE_BYTES,
+  TH_MINI_APP_STORE_SIZE_HEADER,
+  ThMiniAppStoreIngestResultSchema,
+} from "@task-handoff/protocol/th-mini-app-store-internal";
 import { nodeAgentApiRoute } from "./auth";
 import { ThMiniAppPackageError, type ThMiniAppPackageStore } from "../th-mini-apps/package-store";
 import { ThMiniAppBridgeError, type ThMiniAppBridgeController } from "../th-mini-apps/bridge";
@@ -27,6 +34,18 @@ const ThMiniAppPrepareInputSchema = z
     revision: z.number().int().positive(),
     projectPath: z.string().trim().min(1).max(4_096),
   });
+
+const ThMiniAppStoreIngestDigestHeaderSchema = ThMiniAppDigestSchema;
+const ThMiniAppStoreIngestSizeHeaderSchema = z
+  .string()
+  .trim()
+  .regex(/^\d+$/)
+  .transform((value) => Number(value))
+  .pipe(z.number().int().positive().max(TH_MINI_APP_STORE_MAX_ARCHIVE_BYTES));
+
+function singleHeader(value: string | string[] | undefined) {
+  return Array.isArray(value) ? value[0] : value;
+}
 
 const ThMiniAppBridgeRequestSchema = <T extends z.ZodType>(input: T) => z.object({ binding: ThMiniAppBridgeBindingSchema, input });
 const ThMiniAppBridgeCatalogRequestSchema = z.object({ binding: ThMiniAppBridgeBindingSchema });
@@ -101,6 +120,28 @@ export function registerThMiniAppRoutes(
     }
   });
 
+  app.post<{ Body: Readable }>(
+    "/api/internal/node-agent/th-mini-apps/store/ingest",
+    { ...route, bodyLimit: TH_MINI_APP_STORE_MAX_ARCHIVE_BYTES },
+    async (request, reply) => {
+      try {
+        if (!request.body || typeof (request.body as Readable).pipe !== "function") {
+          throw new ThMiniAppPackageError("invalid_package", "Package archive stream is required.");
+        }
+        const digest = ThMiniAppStoreIngestDigestHeaderSchema.parse(
+          singleHeader(request.headers[TH_MINI_APP_STORE_DIGEST_HEADER]),
+        );
+        const sizeBytes = ThMiniAppStoreIngestSizeHeaderSchema.parse(
+          singleHeader(request.headers[TH_MINI_APP_STORE_SIZE_HEADER]),
+        );
+        const result = await store.ingestArchive(request.body, { digest, sizeBytes });
+        return { data: ThMiniAppStoreIngestResultSchema.parse(result) };
+      } catch (error) {
+        return sendThMiniAppError(reply, error);
+      }
+    },
+  );
+
   app.post("/api/internal/node-agent/th-mini-apps/agent/cancel", route, async (request, reply) => {
     try {
       const input = ThMiniAppInstanceAgentCancelInputSchema.parse(request.body);
@@ -153,9 +194,21 @@ export function registerThMiniAppRoutes(
       return {
         data: ThMiniAppPreparedRevisionSchema.parse({
           appRevision: ThMiniAppAppRevisionSchema.parse(prepared.appRevision),
+          projectDigest: prepared.projectDigest,
           manifest: prepared.manifest,
         }),
       };
+    } catch (error) {
+      return sendThMiniAppError(reply, error);
+    }
+  });
+
+  app.post<{ Body: unknown }>("/api/internal/node-agent/th-mini-apps/project", route, async (request, reply) => {
+    try {
+      const { projectDigest, workspace } = z.object({ projectDigest: ThMiniAppDigestSchema, workspace: z.string().min(1).optional() }).parse(request.body);
+      if (workspace) return { data: { projectPath: store.checkoutProject(projectDigest, authorizedPackageDirectory(workspace)) } };
+      store.verifyProject(projectDigest);
+      return { data: { verified: true } };
     } catch (error) {
       return sendThMiniAppError(reply, error);
     }

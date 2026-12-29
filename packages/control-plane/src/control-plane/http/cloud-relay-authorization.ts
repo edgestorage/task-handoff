@@ -64,6 +64,7 @@ const EVENT_PERMISSION_PREFIXES: ReadonlyArray<readonly [string, ControlPlanePer
   ["market", "public-directory:read"],
   ["story", "public-directory:read"],
   ["document", "public-directory:read"],
+  ["th-mini-app-catalog", "public-directory:read"],
   ["th-mini-app", "instances:read"],
   ["agent-subscription", "instances:read"],
   ["agent", "ai-sessions:read"],
@@ -129,6 +130,11 @@ function apiRouteAuthorization(method: string, path: string): { action: ControlP
   }
   if (path.startsWith("/api/control-plane/settings")) {
     return { action: method === "GET" ? "read" : "manage-settings", resource: { type: "control-plane-settings" } };
+  }
+  if (path === "/api/th-mini-app-catalog" || path.startsWith("/api/th-mini-app-catalog/")) {
+    return method === "GET" || method === "HEAD"
+      ? { action: "read", resource: { type: "public-directory" } }
+      : { action: "manage-settings", resource: { type: "control-plane-settings" } };
   }
   if (path === "/api/auth/mobile/logout" || path.startsWith("/api/auth/mobile/sessions")) return undefined;
   // CLI authorization and CLI session routes carry their own credential and CSRF rules.

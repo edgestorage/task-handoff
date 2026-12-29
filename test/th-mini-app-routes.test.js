@@ -181,7 +181,7 @@ test("private th-mini-app routes deliver frontend files and prepare frontend plu
   const deniedGc = await app.inject({
     method: "POST",
     url: "/api/internal/node-agent/th-mini-apps/gc",
-    payload: { liveManifestDigests: [], liveFrontendDigests: [], liveBackendDigests: [] },
+    payload: { deletedAppIds: [], liveProjectDigests: [], liveManifestDigests: [], liveFrontendDigests: [], liveBackendDigests: [] },
   });
   assert.equal(deniedGc.statusCode, 403);
   const gc = await app.inject({
@@ -190,6 +190,8 @@ test("private th-mini-app routes deliver frontend files and prepare frontend plu
     headers: authorization,
     payload: {
       liveManifestDigests: [prepared.manifestDigest],
+      liveProjectDigests: [prepared.projectDigest],
+      deletedAppIds: [],
       liveFrontendDigests: [prepared.frontend.ref.digest],
       liveBackendDigests: [prepared.backend.ref.digest],
       minimumAgeMs: 0,

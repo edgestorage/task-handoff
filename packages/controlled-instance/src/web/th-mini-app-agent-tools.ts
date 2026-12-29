@@ -1,6 +1,7 @@
 import type { AiSessionStatus } from "@task-handoff/protocol/ai-sessions";
 import {
   ThMiniAppAgentCreateInputSchema,
+  ThMiniAppAgentRevisionInputSchema,
   ThMiniAppAgentListInputSchema,
   ThMiniAppAgentUpdateInputSchema,
   type ThMiniAppAgentToolName,
@@ -29,6 +30,13 @@ export class ThMiniAppAgentToolService {
     if (tool === "th_mini_app_list") {
       const input = ThMiniAppAgentListInputSchema.parse(value ?? {});
       return this.nodeAgent.invokeThMiniAppAgentTool(session.id, tool, input, { signal });
+    }
+    if (tool === "th_mini_app_save" || tool === "th_mini_app_fork" || tool === "th_mini_app_checkout") {
+      const input = ThMiniAppAgentRevisionInputSchema.parse(value);
+      return this.nodeAgent.invokeThMiniAppAgentTool(session.id, tool, {
+        ...input,
+        ...(tool === "th_mini_app_checkout" ? { workspace: requireThMiniAppWorkspacePath(session, ".") } : {}),
+      }, { signal });
     }
     if (tool === "th_mini_app_create") {
       const input = ThMiniAppAgentCreateInputSchema.parse(value ?? {});

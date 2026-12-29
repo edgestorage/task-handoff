@@ -29,6 +29,54 @@
         </Tooltip>
       </TooltipProvider>
     </DefineAiSessionListToggle>
+    <DefineInstanceSwitcherMenu>
+      <InstanceSwitcherMenuContent
+        v-slot="{ openActions }"
+        :open="instanceSwitcherOpen"
+        :instances="switcherInstances"
+        :board-instances="sortedInstances"
+        :instance-name="switcherInstanceName"
+        :actions="settingsInstanceActionMenu"
+        @command="handleInstanceContextMenuCommand"
+        @open-window="openInstanceWindow"
+        @dismiss="updateInstanceSwitcherOpen(false)"
+      >
+        <ScrollArea
+          class="control-plane-instance-menu-scroll"
+          :horizontal="false"
+          :style="{ '--instance-menu-rows': String(Math.max(switcherInstances.length, 1)), '--instance-menu-groups': String(switcherMenuGroupCount), '--instance-menu-row-height': switcherGroupedByNode ? 'var(--instance-menu-row-height-compact)' : undefined }"
+        >
+          <div class="control-plane-instance-menu-list">
+            <template v-for="group in switcherInstanceGroups" :key="group.key">
+              <DropdownMenuLabel v-if="switcherGroupedByNode" class="control-plane-instance-menu-group">
+                {{ group.label }}
+              </DropdownMenuLabel>
+              <DropdownMenuItem
+                v-for="instance in group.instances"
+                :key="instance.id"
+                class="control-plane-instance-menu-item"
+                :class="{ selected: instance.id === selectedInstanceId }"
+                :aria-current="instance.id === selectedInstanceId ? 'true' : undefined"
+                @contextmenu.prevent.stop="openActions(instance.id, $event)"
+                @keydown.shift.f10.prevent.stop="openActions(instance.id, $event)"
+                @keydown.context-menu.prevent.stop="openActions(instance.id, $event)"
+                @select="selectInstance(instance.id)"
+              >
+                <ConnectionStatusIcon kind="instance" :runtime-type="instance.runtime?.type" :state="instance.connectionStatus" />
+                <span class="control-plane-instance-menu-copy">
+                  <strong>{{ switcherInstanceName(instance) }}</strong>
+                  <small v-if="!switcherGroupedByNode">{{ switcherNodeName(instance) }}</small>
+                </span>
+                <Check v-if="instance.id === selectedInstanceId" class="control-plane-instance-menu-check" aria-hidden="true" />
+              </DropdownMenuItem>
+            </template>
+            <DropdownMenuLabel v-if="!switcherInstances.length" class="control-plane-instance-menu-empty">
+              {{ t("instances.list.noMatches") }}
+            </DropdownMenuLabel>
+          </div>
+        </ScrollArea>
+      </InstanceSwitcherMenuContent>
+    </DefineInstanceSwitcherMenu>
     <ContextMenu>
       <ContextMenuTrigger as-child :disabled="compactShellMode">
     <template v-if="!compactShellMode">
@@ -197,39 +245,7 @@
               </span>
               </button>
             </DropdownMenuTrigger>
-            <DropdownMenuContent class="control-plane-instance-menu" align="start" :collision-padding="12" :side-offset="8">
-            <ScrollArea
-              class="control-plane-instance-menu-scroll"
-              :horizontal="false"
-              :style="{ '--instance-menu-rows': String(Math.max(switcherInstances.length, 1)), '--instance-menu-groups': String(switcherMenuGroupCount), '--instance-menu-row-height': switcherGroupedByNode ? 'var(--instance-menu-row-height-compact)' : undefined }"
-            >
-              <div class="control-plane-instance-menu-list">
-                <template v-for="group in switcherInstanceGroups" :key="group.key">
-                  <DropdownMenuLabel v-if="switcherGroupedByNode" class="control-plane-instance-menu-group">
-                    {{ group.label }}
-                  </DropdownMenuLabel>
-                  <DropdownMenuItem
-                    v-for="instance in group.instances"
-                    :key="instance.id"
-                    class="control-plane-instance-menu-item"
-                    :class="{ selected: instance.id === selectedInstanceId }"
-                    :aria-current="instance.id === selectedInstanceId ? 'true' : undefined"
-                    @select="selectInstance(instance.id)"
-                  >
-                    <ConnectionStatusIcon kind="instance" :runtime-type="instance.runtime?.type" :state="instance.connectionStatus" />
-                    <span class="control-plane-instance-menu-copy">
-                      <strong>{{ switcherInstanceName(instance) }}</strong>
-                      <small v-if="!switcherGroupedByNode">{{ switcherNodeName(instance) }}</small>
-                    </span>
-                    <Check v-if="instance.id === selectedInstanceId" class="control-plane-instance-menu-check" aria-hidden="true" />
-                  </DropdownMenuItem>
-                </template>
-                <DropdownMenuLabel v-if="!switcherInstances.length" class="control-plane-instance-menu-empty">
-                  {{ t("instances.list.noMatches") }}
-                </DropdownMenuLabel>
-              </div>
-            </ScrollArea>
-            </DropdownMenuContent>
+            <InstanceSwitcherMenu />
           </DropdownMenu>
         </div>
       </div>
@@ -557,39 +573,7 @@
               </span>
               </button>
             </DropdownMenuTrigger>
-            <DropdownMenuContent class="control-plane-instance-menu" align="start" :collision-padding="12" :side-offset="8">
-            <ScrollArea
-              class="control-plane-instance-menu-scroll"
-              :horizontal="false"
-              :style="{ '--instance-menu-rows': String(Math.max(switcherInstances.length, 1)), '--instance-menu-groups': String(switcherMenuGroupCount), '--instance-menu-row-height': switcherGroupedByNode ? 'var(--instance-menu-row-height-compact)' : undefined }"
-            >
-              <div class="control-plane-instance-menu-list">
-                <template v-for="group in switcherInstanceGroups" :key="group.key">
-                  <DropdownMenuLabel v-if="switcherGroupedByNode" class="control-plane-instance-menu-group">
-                    {{ group.label }}
-                  </DropdownMenuLabel>
-                  <DropdownMenuItem
-                    v-for="instance in group.instances"
-                    :key="instance.id"
-                    class="control-plane-instance-menu-item"
-                    :class="{ selected: instance.id === selectedInstanceId }"
-                    :aria-current="instance.id === selectedInstanceId ? 'true' : undefined"
-                    @select="selectInstance(instance.id)"
-                  >
-                    <ConnectionStatusIcon kind="instance" :runtime-type="instance.runtime?.type" :state="instance.connectionStatus" />
-                    <span class="control-plane-instance-menu-copy">
-                      <strong>{{ switcherInstanceName(instance) }}</strong>
-                      <small v-if="!switcherGroupedByNode">{{ switcherNodeName(instance) }}</small>
-                    </span>
-                    <Check v-if="instance.id === selectedInstanceId" class="control-plane-instance-menu-check" aria-hidden="true" />
-                  </DropdownMenuItem>
-                </template>
-                <DropdownMenuLabel v-if="!switcherInstances.length" class="control-plane-instance-menu-empty">
-                  {{ t("instances.list.noMatches") }}
-                </DropdownMenuLabel>
-              </div>
-            </ScrollArea>
-            </DropdownMenuContent>
+            <InstanceSwitcherMenu />
           </DropdownMenu>
         </div>
       </template>
@@ -1271,6 +1255,16 @@
       :th-mini-app-error="instanceSettingsId ? thMiniAppCatalog.errors[instanceSettingsId] || '' : ''"
       :refresh-th-mini-apps="thMiniAppCatalog.refresh"
       :update-th-mini-app-settings="thMiniAppCatalog.updateSettings"
+      :th-mini-app-store-snapshot="thMiniAppCatalog.storeSnapshot.value"
+      :th-mini-app-store-loading="thMiniAppCatalog.storeLoading.value"
+      :th-mini-app-store-error="thMiniAppCatalog.storeError.value"
+      :ensure-th-mini-app-store="thMiniAppCatalog.ensureStore"
+      :refresh-th-mini-app-store="thMiniAppCatalog.refreshStore"
+      :add-th-mini-app-store-source="thMiniAppCatalog.addStoreSource"
+      :update-th-mini-app-store-source="thMiniAppCatalog.updateStoreSource"
+      :refresh-th-mini-app-store-source="thMiniAppCatalog.refreshStoreSource"
+      :remove-th-mini-app-store-source="thMiniAppCatalog.removeStoreSource"
+      :install-th-mini-app-from-store="thMiniAppCatalog.installFromStore"
       @open-app-session="focusAppSessionById"
       @open-th-mini-app="openThMiniAppFromSettings"
       @open-model-settings="openControlPlaneModelSettings"
@@ -1389,6 +1383,7 @@ import { rememberSessionRemoteDesktopLink, sessionRemoteDesktopLinks } from "./i
 import { remoteDesktopAvailable } from "./remoteDesktopCapability";
 import RemoteDesktopSurfaceLayer from "./instance-detail/RemoteDesktopSurfaceLayer.vue";
 import InstanceList from "./instance-list/InstanceList.vue";
+import InstanceSwitcherMenuContent from "./instance-list/InstanceSwitcherMenuContent.vue";
 import ConfigSyncDialog from "./instance-list/ConfigSyncDialog.vue";
 import InstanceDeleteDialog from "./instance-list/InstanceDeleteDialog.vue";
 import SaveEnvironmentTemplateDialog from "./instance-list/SaveEnvironmentTemplateDialog.vue";
@@ -1423,7 +1418,7 @@ import { useWorkbenchInstances } from "./instance-list/useWorkbenchInstances";
 import { canManageAiSessionsKey, useAiSessionStore } from "./useAiSessionStore";
 import { useAppSessionStore } from "./useAppSessionStore";
 import { useControlPlaneEvents } from "./useControlPlaneEvents";
-import { useThMiniAppCatalog } from "./useThMiniAppCatalog";
+import { thMiniAppCatalogKey, useThMiniAppCatalog } from "./useThMiniAppCatalog";
 import { showDelayedControlPlaneLoadingToast, useControlPlaneToasts } from "./useControlPlaneToasts";
 import { useImagePullProgress } from "./useImagePullProgress";
 import { useGitProvisioningProgress } from "./useGitProvisioningProgress";
@@ -2062,6 +2057,7 @@ const currentControlPlaneId = ref<string>();
 const operationApprovalsAccessible = computed(() => canReadOperationApprovals(authSession.data.value));
 const deviceTrustStore = useDeviceTrustStore();
 const thMiniAppCatalog = useThMiniAppCatalog();
+provide(thMiniAppCatalogKey, thMiniAppCatalog);
 const thMiniAppWidgets = useThMiniAppWidgetStore();
 const managedNodeControlPlaneTrust = useNodeControlPlaneTrustInbox(() => canManageSettings.value);
 watch(() => [authSession.data.value?.user?.id, operationApprovalsAccessible.value, canManageSettings.value] as const, ([userId, operationApprovals, manageSettings], previous) => {
@@ -2895,6 +2891,10 @@ useControlPlaneEvents({
     recoverOpen: () => canManageSettings.value ? deviceTrustStore.recover() : undefined,
   },
   thMiniApps: thMiniAppCatalog,
+  thMiniAppStore: {
+    applyEvent: thMiniAppCatalog.applyStoreEvent,
+    recoverOpen: thMiniAppCatalog.recoverStoreOpen,
+  },
   thMiniAppWidgets,
   thMiniAppDebug: { applyEvent: handleThMiniAppDebugRequest, recoverOpen: recoverThMiniAppDebugRequests },
   onAuthoritativeState(authoritative, authorizationLost) {
@@ -3077,6 +3077,7 @@ function beginHomeDockCreation() {
   };
 }
 const [DefineAiSessionListToggle, AiSessionListToggle] = createReusableTemplate();
+const [DefineInstanceSwitcherMenu, InstanceSwitcherMenu] = createReusableTemplate();
 const aiSessionListToggleVisible = computed(() => instanceViewMode.value
   && !settingsMode.value
   && Boolean(activeInstanceWithAiSessions.value));
@@ -4347,7 +4348,7 @@ async function openAppUrl(url: string) {
   window.open(url, "_blank", "noopener,noreferrer");
 }
 
-async function openInstanceWindow(instance: InstanceBoardItem, session?: BoardSessionTab, aiSession?: AiSessionSummary) {
+async function openInstanceWindow(instance: Pick<InstanceBoardItem, "id">, session?: BoardSessionTab, aiSession?: AiSessionSummary) {
   if (session?.kind === "ai" && aiSession) {
     persistInstanceDetailSelection(instance.id, { kind: "ai", aiSessionId: aiSession.id });
   } else if (session) {

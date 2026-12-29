@@ -151,6 +151,9 @@ export function eventTopic(type: string) {
   if (type.startsWith("story.")) {
     return "stories";
   }
+  if (type.startsWith("th-mini-app-catalog.")) {
+    return "th-mini-app-catalog";
+  }
   if (type.startsWith("th-mini-app.")) {
     return "th-mini-apps";
   }

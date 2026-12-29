@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { applyThMiniAppChangeToSnapshot } from '@task-handoff/control-plane-client';
 import {
   ThMiniAppChangeEventSchema,
+  canOpenThMiniAppTab,
   ThMiniAppSnapshotChangedEventSchema,
   type ThMiniAppSnapshot,
 } from '@task-handoff/protocol/th-mini-apps';
@@ -14,7 +16,7 @@ export function useInstanceThMiniApps(instanceId: string, scope: string, enabled
   const [error, setError] = useState('');
   const controller = useRef<AbortController | undefined>(undefined);
   const generation = useRef(0);
-  const hasSnapshot = useRef(false);
+  const currentSnapshot = useRef<ThMiniAppSnapshot | undefined>(undefined);
 
   const load = useCallback(async (signal?: AbortSignal) => {
     if (!enabled || !runtime.api) return undefined;
@@ -25,12 +27,12 @@ export function useInstanceThMiniApps(instanceId: string, scope: string, enabled
     const abort = () => nextController.abort();
     if (signal?.aborted) abort();
     else signal?.addEventListener('abort', abort, { once: true });
-    setLoading((value) => value || !hasSnapshot.current);
+    setLoading((value) => value || currentSnapshot.current?.instanceId !== instanceId);
     try {
       const next = await runtime.api.thMiniApps.snapshot(instanceId, nextController.signal);
       if (current !== generation.current || nextController.signal.aborted) return undefined;
       setSnapshot(next);
-      hasSnapshot.current = true;
+      currentSnapshot.current = next;
       setError('');
       return next;
     } catch (cause) {
@@ -48,7 +50,7 @@ export function useInstanceThMiniApps(instanceId: string, scope: string, enabled
 
   useEffect(() => {
     if (!enabled) {
-      hasSnapshot.current = false;
+      currentSnapshot.current = undefined;
       let cancelled = false;
       queueMicrotask(() => {
         if (cancelled) return;
@@ -74,17 +76,27 @@ export function useInstanceThMiniApps(instanceId: string, scope: string, enabled
         if (event.topic !== 'th-mini-apps') return;
         const snapshotChanged = ThMiniAppSnapshotChangedEventSchema.safeParse(event.payload);
         const appChanged = ThMiniAppChangeEventSchema.safeParse(event.payload);
-        const changedInstance = snapshotChanged.success
-          ? snapshotChanged.data.instanceId
-          : appChanged.success ? appChanged.data.instanceId : undefined;
-        if (changedInstance === instanceId) void load();
+        if (snapshotChanged.success && snapshotChanged.data.instanceId === instanceId) {
+          void load();
+          return;
+        }
+        if (!appChanged.success || appChanged.data.instanceId !== instanceId) return;
+        const current = currentSnapshot.current;
+        const result = current && applyThMiniAppChangeToSnapshot(current, appChanged.data);
+        if (!result || result.state === 'gap' || controller.current) {
+          void load();
+        } else if (result.state === 'applied') {
+          currentSnapshot.current = result.snapshot;
+          setSnapshot(result.snapshot);
+        }
       },
       onConnectionError: () => undefined,
     });
   }, [enabled, instanceId, load, runtime.controlPlaneId, runtime.coordinator, scope]);
 
   return {
-    activeApps: snapshot?.apps.filter((app) => app.status === 'active') ?? [],
+    activeApps: snapshot?.apps.filter((app) => app.status === 'active' && canOpenThMiniAppTab(app)).sort((left, right) =>
+      Number(right.retention === 'saved') - Number(left.retention === 'saved') || right.idleSinceAt.localeCompare(left.idleSinceAt)) ?? [],
     error,
     loading,
     refresh,

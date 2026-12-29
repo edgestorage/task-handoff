@@ -6,11 +6,11 @@
  * package entry.
  */
 import { z } from "zod";
-import type { ThMiniAppBackendStatus } from "@task-handoff/th-mini-app-protocol";
+import { ThMiniAppSemVerSchema, type ThMiniAppBackendStatus } from "@task-handoff/th-mini-app-protocol";
 import {
   DEFAULT_TH_MINI_APP_SETTINGS,
-  TH_MINI_APP_DEFAULT_IDLE_ARCHIVE_AFTER_MS,
-  TH_MINI_APP_DEFAULT_MAX_ACTIVE_APPS,
+  TH_MINI_APP_DEFAULT_TEMPORARY_IDLE_AFTER_MS,
+  TH_MINI_APP_DEFAULT_MAX_TEMPORARY_APPS,
   TH_MINI_APP_PROTOCOL_VERSION,
   ThMiniAppArtifactDigestSchema,
   ThMiniAppBridgeCancelInputSchema,
@@ -36,6 +36,10 @@ import {
   ThMiniAppSettingsUpdateInputSchema,
   ThMiniAppSnapshotChangedEventSchema,
   ThMiniAppStatusSchema,
+  ThMiniAppRetentionSchema,
+  ThMiniAppLifecycleInputSchema,
+  type ThMiniAppRetention,
+  type ThMiniAppLifecycleInput,
   ThMiniAppUpdateInputSchema,
   assertSafeThMiniAppRelativePath,
   supportedThMiniAppCapabilities,
@@ -82,8 +86,16 @@ export const ThMiniAppRecordSchema = z
     revision: z.number().int().positive(),
     stateRevision: z.number().int().positive(),
     status: ThMiniAppStatusSchema,
+    retention: ThMiniAppRetentionSchema,
+    hasProject: z.boolean().optional(),
+    supportsTab: z.boolean().optional(),
     frontend: ThMiniAppFrontendArtifactRefSchema,
     hasBackend: z.boolean(),
+    storeOrigin: z.object({
+      miniAppId: ThMiniAppIdSchema,
+      version: ThMiniAppSemVerSchema,
+      locallyModified: z.boolean(),
+    }).passthrough().optional(),
     lastOpenedAt: z.string().datetime({ offset: true }).optional(),
     idleSinceAt: z.string().datetime({ offset: true }),
     archivedAt: z.string().datetime({ offset: true }).optional(),
@@ -92,13 +104,18 @@ export const ThMiniAppRecordSchema = z
   });
 export type ThMiniAppRecord = z.infer<typeof ThMiniAppRecordSchema>;
 
+export function canOpenThMiniAppTab(app: Pick<ThMiniAppRecord, "supportsTab">) {
+  // Compatibility for v0.0.83: existing tab launches predate the per-revision surface flag.
+  return app.supportsTab !== false;
+}
+
 export const ThMiniAppSnapshotSchema = z
   .object({
     instanceId: z.string().trim().min(1).max(160),
     revision: z.number().int().nonnegative(),
     apps: z.array(ThMiniAppRecordSchema),
     settings: ThMiniAppSettingsSchema,
-    activeAppCount: z.number().int().nonnegative(),
+    temporaryAppCount: z.number().int().nonnegative(),
   });
 export type ThMiniAppSnapshot = z.infer<typeof ThMiniAppSnapshotSchema>;
 
@@ -155,8 +172,8 @@ export type ThMiniAppEntryDocumentResult = z.infer<typeof ThMiniAppEntryDocument
 
 export {
   DEFAULT_TH_MINI_APP_SETTINGS,
-  TH_MINI_APP_DEFAULT_IDLE_ARCHIVE_AFTER_MS,
-  TH_MINI_APP_DEFAULT_MAX_ACTIVE_APPS,
+  TH_MINI_APP_DEFAULT_TEMPORARY_IDLE_AFTER_MS,
+  TH_MINI_APP_DEFAULT_MAX_TEMPORARY_APPS,
   TH_MINI_APP_PROTOCOL_VERSION,
   ThMiniAppArtifactDigestSchema,
   ThMiniAppBridgeCancelInputSchema,
@@ -182,6 +199,10 @@ export {
   ThMiniAppSettingsUpdateInputSchema,
   ThMiniAppSnapshotChangedEventSchema,
   ThMiniAppStatusSchema,
+  ThMiniAppRetentionSchema,
+  ThMiniAppLifecycleInputSchema,
+  type ThMiniAppRetention,
+  type ThMiniAppLifecycleInput,
   ThMiniAppUpdateInputSchema,
   assertSafeThMiniAppRelativePath,
   supportedThMiniAppCapabilities,

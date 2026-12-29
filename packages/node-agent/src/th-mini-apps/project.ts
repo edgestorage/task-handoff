@@ -19,8 +19,18 @@ import type {
 } from "@task-handoff/protocol/th-mini-app-internal";
 
 export function projectThMiniAppRecord(record: InternalThMiniAppRecord): ThMiniAppRecord {
-  const { backend: _backend, manifestDigest: _manifestDigest, ...publicRecord } = record;
-  return ThMiniAppRecordSchema.parse({ ...publicRecord, hasBackend: Boolean(_backend) });
+  const { backend: _backend, manifestDigest: _manifestDigest, storeOrigin, ...publicRecord } = record;
+  return ThMiniAppRecordSchema.parse({
+    ...publicRecord,
+    hasBackend: Boolean(_backend),
+    ...(storeOrigin ? {
+      storeOrigin: {
+        miniAppId: storeOrigin.miniAppId,
+        version: storeOrigin.version,
+        locallyModified: record.revision !== storeOrigin.installedRevision,
+      },
+    } : {}),
+  });
 }
 
 export function projectThMiniAppSnapshot(snapshot: InternalThMiniAppSnapshot): ThMiniAppSnapshot {

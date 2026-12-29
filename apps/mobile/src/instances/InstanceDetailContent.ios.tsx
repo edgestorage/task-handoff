@@ -73,7 +73,17 @@ export function InstanceDetailContent(props: InstanceDetailContentProps) {
           </Button>
         </Section> : null}
 
-        {props.thMiniAppsAvailable && (props.thMiniApps.length || props.thMiniAppsLoading || props.thMiniAppsError) ? <Section title={t('thMiniApps.title').toLocaleUpperCase()}>
+        {props.thMiniAppsAvailable ? <Section title={t('thMiniApps.title').toLocaleUpperCase()}>
+          <Button onPress={props.onOpenThMiniAppStore}>
+            <HStack spacing={10}>
+              <Image color={colors.primary} size={19} systemName="storefront" />
+              <VStack alignment="leading" spacing={2} modifiers={[frame({ maxWidth: Infinity, alignment: 'leading' })]}>
+                <Text modifiers={[font({ weight: 'medium' })]}>{t('thMiniApps.store.open')}</Text>
+                <Text modifiers={[font({ size: 12 }), foregroundStyle('secondary'), lineLimit(2)]}>{t('thMiniApps.store.description')}</Text>
+              </VStack>
+              <Image color={colors.textMuted} size={12} systemName="chevron.right" />
+            </HStack>
+          </Button>
           {props.thMiniAppsError ? <Button onPress={props.onRefreshThMiniApps}>
             <HStack spacing={10}>
               <Image color={colors.error} size={18} systemName="exclamationmark.circle" />
@@ -89,7 +99,7 @@ export function InstanceDetailContent(props: InstanceDetailContentProps) {
               <Image color={colors.primary} size={19} systemName="square.grid.2x2" />
               <VStack alignment="leading" spacing={2} modifiers={[frame({ maxWidth: Infinity, alignment: 'leading' })]}>
                 <Text modifiers={[font({ weight: 'medium' }), lineLimit(1)]}>{app.name}</Text>
-                <Text modifiers={[font({ size: 12 }), foregroundStyle('secondary'), lineLimit(1)]}>{app.description || t('thMiniApps.revision', { revision: app.revision })}</Text>
+                <Text modifiers={[font({ size: 12 }), foregroundStyle('secondary'), lineLimit(1)]}>{app.storeOrigin ? `${t('thMiniApps.store.title')} · ${app.storeOrigin.version}` : app.retention === 'saved' ? t('thMiniApps.saved') : t('thMiniApps.temporary')} · {app.description || t('thMiniApps.revision', { revision: app.revision })}</Text>
               </VStack>
               <Image color={colors.textMuted} size={12} systemName="chevron.right" />
             </HStack>

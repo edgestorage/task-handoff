@@ -12,6 +12,7 @@ import {
   ThMiniAppInvokeOutcomeSchema,
   ThMiniAppManifestSchema,
   TH_MINI_APP_MANIFEST_FILE,
+  ThMiniAppSemVerSchema,
   isSafeThMiniAppPackagePath,
   parseThMiniAppManifest,
   type ThMiniAppArtifactFile,
@@ -31,8 +32,8 @@ import {
 export const TH_MINI_APP_PROTOCOL_VERSION = FULL_STACK_TH_MINI_APP_PROTOCOL_VERSION;
 export const TH_MINI_APP_PACKAGE_SCHEMA_VERSION = 1;
 export const TH_MINI_APP_PACKAGE_MANIFEST_FILE = TH_MINI_APP_MANIFEST_FILE;
-export const TH_MINI_APP_DEFAULT_MAX_ACTIVE_APPS = 20;
-export const TH_MINI_APP_DEFAULT_IDLE_ARCHIVE_AFTER_MS = 30 * 24 * 60 * 60 * 1_000;
+export const TH_MINI_APP_DEFAULT_MAX_TEMPORARY_APPS = 20;
+export const TH_MINI_APP_DEFAULT_TEMPORARY_IDLE_AFTER_MS = 30 * 24 * 60 * 60 * 1_000;
 export const TH_MINI_APP_OPENING_LEASE_TTL_MS = 2 * 60 * 1_000;
 export const TH_MINI_APP_BRIDGE_SESSION_TTL_MS = 30 * 60 * 1_000;
 
@@ -121,7 +122,9 @@ export {
  */
 export const ThMiniAppPackageGcInputSchema = z
   .object({
+    deletedAppIds: z.array(z.string().min(1)).max(1000),
     liveManifestDigests: z.array(ThMiniAppArtifactDigestSchema).max(100_000),
+    liveProjectDigests: z.array(ThMiniAppArtifactDigestSchema).max(100_000),
     liveFrontendDigests: z.array(ThMiniAppArtifactDigestSchema).max(100_000),
     liveBackendDigests: z.array(ThMiniAppArtifactDigestSchema).max(100_000),
     minimumAgeMs: z.number().int().nonnegative().max(7 * 24 * 60 * 60 * 1_000).default(10 * 60_000),
@@ -166,6 +169,7 @@ export type ThMiniAppAppRevision = z.infer<typeof ThMiniAppAppRevisionSchema>;
 export const ThMiniAppPreparedRevisionSchema = z
   .object({
     appRevision: ThMiniAppAppRevisionSchema,
+    projectDigest: ThMiniAppArtifactDigestSchema,
     manifest: ThMiniAppManifestSchema,
   });
 export type ThMiniAppPreparedRevision = z.infer<typeof ThMiniAppPreparedRevisionSchema>;
@@ -202,7 +206,24 @@ export const ThMiniAppIdSchema = z.string().trim().min(1).max(160);
 export type ThMiniAppId = z.infer<typeof ThMiniAppIdSchema>;
 
 export const ThMiniAppStatusSchema = z.enum(["active", "archived"]);
+export const ThMiniAppRetentionSchema = z.enum(["temporary", "saved"]);
+export type ThMiniAppRetention = z.infer<typeof ThMiniAppRetentionSchema>;
+export const ThMiniAppLifecycleInputSchema = z.object({
+  expectedRevision: z.number().int().positive(),
+  action: z.enum(["save", "unsave", "fork"]),
+});
+export type ThMiniAppLifecycleInput = z.infer<typeof ThMiniAppLifecycleInputSchema>;
 export type ThMiniAppStatus = z.infer<typeof ThMiniAppStatusSchema>;
+
+export const ThMiniAppStoreOriginRecordSchema = z
+  .object({
+    miniAppId: ThMiniAppIdSchema,
+    version: ThMiniAppSemVerSchema,
+    packageDigest: ThMiniAppArtifactDigestSchema,
+    installedRevision: z.number().int().positive(),
+  })
+  .passthrough();
+export type ThMiniAppStoreOriginRecord = z.infer<typeof ThMiniAppStoreOriginRecordSchema>;
 
 /** The node-agent instance index is the authoritative App metadata model. */
 export const ThMiniAppRecordSchema = z
@@ -216,8 +237,12 @@ export const ThMiniAppRecordSchema = z
     manifestDigest: ThMiniAppArtifactDigestSchema,
     stateRevision: z.number().int().positive(),
     status: ThMiniAppStatusSchema,
+    retention: ThMiniAppRetentionSchema,
+    hasProject: z.boolean().optional(),
+    supportsTab: z.boolean().optional(),
     frontend: ThMiniAppFrontendArtifactRefSchema,
     backend: ThMiniAppBackendArtifactRefSchema.optional(),
+    storeOrigin: ThMiniAppStoreOriginRecordSchema.optional(),
     lastOpenedAt: z.string().datetime({ offset: true }).optional(),
     idleSinceAt: z.string().datetime({ offset: true }),
     archivedAt: z.string().datetime({ offset: true }).optional(),
@@ -228,15 +253,15 @@ export type ThMiniAppRecord = z.infer<typeof ThMiniAppRecordSchema>;
 
 export const ThMiniAppSettingsSchema = z
   .object({
-    maxActiveApps: z.number().int().min(1).max(1_000),
-    /** null disables time-based automatic archiving. */
-    idleArchiveAfterMs: z.number().int().min(60_000).max(365 * 24 * 60 * 60 * 1_000).nullable(),
+    maxTemporaryApps: z.number().int().min(1).max(1_000),
+    /** null disables time-based temporary cleanup. */
+    temporaryIdleAfterMs: z.number().int().min(60_000).max(365 * 24 * 60 * 60 * 1_000).nullable(),
   });
 export type ThMiniAppSettings = z.infer<typeof ThMiniAppSettingsSchema>;
 
 export const DEFAULT_TH_MINI_APP_SETTINGS: ThMiniAppSettings = Object.freeze({
-  maxActiveApps: TH_MINI_APP_DEFAULT_MAX_ACTIVE_APPS,
-  idleArchiveAfterMs: TH_MINI_APP_DEFAULT_IDLE_ARCHIVE_AFTER_MS,
+  maxTemporaryApps: TH_MINI_APP_DEFAULT_MAX_TEMPORARY_APPS,
+  temporaryIdleAfterMs: TH_MINI_APP_DEFAULT_TEMPORARY_IDLE_AFTER_MS,
 });
 
 export const ThMiniAppSettingsUpdateInputSchema = ThMiniAppSettingsSchema.partial();
@@ -248,7 +273,7 @@ export const ThMiniAppSnapshotSchema = z
     revision: z.number().int().nonnegative(),
     apps: z.array(ThMiniAppRecordSchema),
     settings: ThMiniAppSettingsSchema,
-    activeAppCount: z.number().int().nonnegative(),
+    temporaryAppCount: z.number().int().nonnegative(),
   });
 export type ThMiniAppSnapshot = z.infer<typeof ThMiniAppSnapshotSchema>;
 
@@ -293,6 +318,7 @@ export const ThMiniAppPackageSourceSchema = z
 export type ThMiniAppPackageSource = z.infer<typeof ThMiniAppPackageSourceSchema>;
 
 export const ThMiniAppCreateInputSchema = ThMiniAppPackageSourceSchema.extend({
+  retention: ThMiniAppRetentionSchema.optional(),
   storyId: z.string().trim().min(1).max(160).optional(),
 });
 export type ThMiniAppCreateInput = z.infer<typeof ThMiniAppCreateInputSchema>;

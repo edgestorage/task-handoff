@@ -1,7 +1,7 @@
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch, type ComputedRef, type Ref } from "vue";
 import { launchAppSession, stopAppSession } from "../../../api/queries";
 import type { AiSessionSummary, InstanceBoardItem, InstanceBoardItemWithAppSessions, InstanceWithAiSessions } from "../../../api/types";
-import type { ThMiniAppRecord } from "@task-handoff/protocol/th-mini-apps";
+import { canOpenThMiniAppTab, type ThMiniAppRecord } from "@task-handoff/protocol/th-mini-apps";
 import {
   aiSessionAppTab,
   appDisplayName,
@@ -778,6 +778,7 @@ export function useActiveInstanceSessions({
     renderMode: "iframe" | "electron-debug" = "iframe",
     debug?: { requestRef: string; debugSessionRef: string; revision: number; frontendDigest: string },
   ) {
+    if (renderMode === "iframe" && !canOpenThMiniAppTab(app)) return;
     const key = `th-mini-app:${instanceId}:${app.id}`;
     const tabs = thMiniAppSessionTabs[instanceId] ||= reactive<SessionTab[]>([]);
     const source = renderMode === "electron-debug" && debug

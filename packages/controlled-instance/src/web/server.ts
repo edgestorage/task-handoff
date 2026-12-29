@@ -1080,6 +1080,7 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
   });
   appRuntime.replaceRuntimeEnvironment(thctlInstanceHttpBroker.environment(thctlInstanceEndpoint()));
   app.addContentTypeParser("application/octet-stream", (_request, payload, done) => done(null, payload));
+  app.addContentTypeParser("application/gzip", (_request, payload, done) => done(null, payload));
   const desktopService = options.desktopService || new DesktopService({
     dataDir:storagePaths.dataDir,
     mode:["docker", "kubernetes"].includes(process.env.TASK_HANDOFF_RUNTIME_KIND || "") ? "virtual" : "local",

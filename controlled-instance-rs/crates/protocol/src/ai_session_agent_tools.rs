@@ -27,6 +27,9 @@ pub const AI_SESSION_AGENT_TOOL_NAMES: &[&str] = &[
     "th_mini_app_close",
     "th_mini_app_create",
     "th_mini_app_update",
+    "th_mini_app_save",
+    "th_mini_app_checkout",
+    "th_mini_app_fork",
     "th_mini_app_debug_access",
     "agent_run",
     "browser_cdp_access",
@@ -46,6 +49,9 @@ pub const TH_MINI_APP_AGENT_TOOL_NAMES: &[&str] = &[
     "th_mini_app_close",
     "th_mini_app_create",
     "th_mini_app_update",
+    "th_mini_app_save",
+    "th_mini_app_checkout",
+    "th_mini_app_fork",
     "th_mini_app_debug_access",
 ];
 pub const THCTL_INSTANCE_AGENT_TOOL_NAMES: &[&str] = &["thctl_instance_connection"];
@@ -80,6 +86,9 @@ pub enum AiSessionAgentToolName {
     ThMiniAppClose,
     ThMiniAppCreate,
     ThMiniAppUpdate,
+    ThMiniAppSave,
+    ThMiniAppCheckout,
+    ThMiniAppFork,
     ThMiniAppDebugAccess,
     AgentRun,
     BrowserCdpAccess,
@@ -114,6 +123,9 @@ impl AiSessionAgentToolName {
         Self::ThMiniAppClose,
         Self::ThMiniAppCreate,
         Self::ThMiniAppUpdate,
+        Self::ThMiniAppSave,
+        Self::ThMiniAppCheckout,
+        Self::ThMiniAppFork,
         Self::ThMiniAppDebugAccess,
         Self::AgentRun,
         Self::BrowserCdpAccess,
@@ -148,6 +160,9 @@ impl AiSessionAgentToolName {
             Self::ThMiniAppClose => "th_mini_app_close",
             Self::ThMiniAppCreate => "th_mini_app_create",
             Self::ThMiniAppUpdate => "th_mini_app_update",
+            Self::ThMiniAppSave => "th_mini_app_save",
+            Self::ThMiniAppCheckout => "th_mini_app_checkout",
+            Self::ThMiniAppFork => "th_mini_app_fork",
             Self::ThMiniAppDebugAccess => "th_mini_app_debug_access",
             Self::AgentRun => "agent_run",
             Self::BrowserCdpAccess => "browser_cdp_access",
@@ -177,6 +192,9 @@ impl AiSessionAgentToolName {
                 | Self::ThMiniAppClose
                 | Self::ThMiniAppCreate
                 | Self::ThMiniAppUpdate
+                | Self::ThMiniAppSave
+                | Self::ThMiniAppCheckout
+                | Self::ThMiniAppFork
                 | Self::ThMiniAppDebugAccess
         )
     }
