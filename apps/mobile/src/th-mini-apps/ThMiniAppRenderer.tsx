@@ -31,7 +31,7 @@ export function ThMiniAppRenderer({ app, instanceId, origin }: { app: ThMiniAppR
   const runtime = useMobileControlPlaneRuntime();
   const focused = useIsFocused();
   const isFocused = useRef(focused);
-  isFocused.current = focused;
+  useEffect(() => { isFocused.current = focused; }, [focused]);
   const controlPlaneId = runtime.controlPlaneId;
   const sessionId = origin?.controlPlaneId === controlPlaneId ? origin?.sessionId : undefined;
   const { colors } = useMobileTheme();
