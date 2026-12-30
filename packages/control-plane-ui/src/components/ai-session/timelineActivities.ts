@@ -43,8 +43,8 @@ function groupTurnItems(items: readonly AiSessionTimelineItem[]): TimelineTurnNo
   return nodes;
 }
 
-function splitTimelineTurnNodes(nodes: TimelineTurnNode[], retainFollowupUserMessages = false) {
-  const latestResponseIndex = nodes.findLastIndex(
+function splitTimelineTurnNodes(nodes: TimelineTurnNode[], retainFollowupUserMessages = false, pendingResponse = false) {
+  const latestResponseIndex = pendingResponse ? nodes.length : nodes.findLastIndex(
     (node) => node.type === "message" && node.message.type === "ai-message",
   );
   const primaryUserMessageIndex = nodes.findIndex(
@@ -74,7 +74,7 @@ function splitTimelineTurnNodes(nodes: TimelineTurnNode[], retainFollowupUserMes
         || node.message.type !== "user-message"
         || (retainFollowupUserMessages && index !== primaryUserMessageIndex)
       )),
-    latestResponse: latestResponseNode.type === "message" ? latestResponseNode.message : undefined,
+    latestResponse: latestResponseNode?.type === "message" ? latestResponseNode.message : undefined,
     trailing: nodes.slice(latestResponseIndex + 1)
       .filter((node, offset) => {
         const index = latestResponseIndex + 1 + offset;
@@ -106,6 +106,7 @@ export function conversationTimelineTurns(items: readonly AiSessionTimelineItem[
 export function compactTimelineForTurn(
   items: readonly AiSessionTimelineItem[],
   turn: Pick<AiSessionTurn, "id" | "providerTurnId"> | undefined,
+  pendingResponseId?: string,
 ) {
   const identities = turnIdentity(turn);
   const retryWarning = items
@@ -114,6 +115,7 @@ export function compactTimelineForTurn(
   const split = splitTimelineTurnNodes(
     groupTurnItems(items.filter((item) => identities.has(item.turnId))),
     true,
+    Boolean(pendingResponseId),
   );
   return {
     history: split.history,

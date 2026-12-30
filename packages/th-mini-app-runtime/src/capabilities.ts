@@ -8,6 +8,8 @@ import {
   ThMiniAppMkdirInputSchema,
   ThMiniAppRenameInputSchema,
   ThMiniAppWriteFileInputSchema,
+  thMiniAppBackendPermission,
+  type ThMiniAppBackendPermission,
   type ThMiniAppCapability,
   type ThMiniAppHostCallFrame,
   type ThMiniAppHostCallOperation,
@@ -48,18 +50,18 @@ export type ThMiniAppCapabilityEnvironment = {
   signal?: AbortSignal;
   /** Method-scoped grant. Omit to inspect every capability the host can provide. */
   allowedCapabilities?: readonly ThMiniAppCapability[];
+  allowedOperations?: readonly ThMiniAppBackendPermission[];
 };
 
 function operationCapability(
   operation: ThMiniAppHostCallOperation,
-  appId: string,
-  revision: number,
+  permission: ThMiniAppBackendPermission,
   views: { app: ThMiniAppFileView; workspace?: ThMiniAppFileView; instance?: ThMiniAppFileView; data: ThMiniAppFileView },
   input: unknown,
 ): ThMiniAppCapability | "app" {
-  if (operation.startsWith("storage.")) return "storage";
-  if (operation === "http.fetch") return "http.fetch";
-  if (operation.startsWith("ai.")) return "ai";
+  if (permission === "storage") return "storage";
+  if (permission === "http") return "http.fetch";
+  if (permission === "ai.read" || permission === "ai.write") return "ai";
   const pathInput = ThMiniAppHostCallInputSchemas[operation].parse(input) as { path?: string; from?: string; to?: string };
   const paths = [pathInput.path, pathInput.from, pathInput.to].filter((value): value is string => typeof value === "string");
   if (!paths.length) throw new ThMiniAppProtocolError("capability_denied", "A file operation must include a virtual path.");
@@ -73,7 +75,7 @@ function operationCapability(
   if (requested.some((value) => value !== requested[0])) {
     throw new ThMiniAppProtocolError("capability_denied", "A file operation cannot cross capability roots.");
   }
-  const write = operation === "fs.writeFile" || operation === "fs.remove" || operation === "fs.mkdir" || operation === "fs.rename";
+  const write = permission === "fs.write";
   if (requested[0] === "app") {
     if (write) throw new ThMiniAppProtocolError("capability_denied", "The App package view is read-only.");
     return "app";
@@ -127,10 +129,15 @@ export class ThMiniAppCapabilityBroker {
     const operation = ThMiniAppHostCallInputSchemas[call.operation];
     if (!operation) throw new ThMiniAppProtocolError("capability_denied", "The host operation is not supported.");
     const input = operation.parse(call.input);
-    const expected = operationCapability(call.operation, this.environment.appId, this.environment.revision, views, input);
+    const permission = thMiniAppBackendPermission(call.operation);
+    const expected = operationCapability(call.operation, permission, views, input);
     if (call.capability !== expected) {
       this.record(call, "denied");
       throw new ThMiniAppProtocolError("capability_denied", "The host call capability does not match its operation.");
+    }
+    if (this.environment.allowedOperations && !this.environment.allowedOperations.includes(permission)) {
+      this.record(call, "denied");
+      throw new ThMiniAppProtocolError("capability_denied", `Permission ${permission} is not declared for this method.`);
     }
     if (expected !== "app" && !this.has(expected)) {
       this.record(call, "denied");

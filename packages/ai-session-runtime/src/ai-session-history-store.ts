@@ -39,6 +39,7 @@ const HISTORY_ITEM_FIELDS = new Set([
   "archivedAt",
 ]);
 const HISTORY_TURN_FIELDS = new Set([
+  "goalTriggerObjective",
   "id",
   "providerTurnId",
   "userPrompt",

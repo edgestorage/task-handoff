@@ -26,7 +26,7 @@ fn task_handoff_mcp_instructions(policy: &InstanceToolPolicy) -> String {
     instructions
 }
 
-pub(crate) const TH_MINI_APP_MCP_INSTRUCTIONS: &str = "TH Apps (TH应用) are interactive apps on this TaskHandoff instance. No Story is required. Find an app with th_mini_app_list, inspect its tools and input schemas with th_mini_app_describe, then run a declared tool with th_mini_app_call. To show a Widget in this AI Session without running a tool, use th_mini_app_present. Use temporary previews by default. Use saved retention or th_mini_app_save when the user wants to keep an app. Use th_mini_app_fork for independent customizations and th_mini_app_checkout to edit a project before updating it. You can also dismiss Widgets and debug in Electron when available.";
+pub(crate) const TH_MINI_APP_MCP_INSTRUCTIONS: &str = "TH Apps (TH应用) are interactive apps on this TaskHandoff instance. No Story is required. Use list to find an app, describe to inspect its tools and input schemas, then call to run a declared tool. Use present to show a Widget in this AI Session without running a tool, and close to dismiss it. Use create with a project containing thapp.json. Previews are temporary by default. Set retention to saved or use save to keep an app. Use fork for independent customizations. To edit a managed app, use checkout, edit the project, then use update with the current revision. Use debug_access for Electron debugging when available.";
 
 static TOOL_DEFINITIONS: LazyLock<Vec<Value>> = LazyLock::new(|| {
     serde_json::from_str(include_str!("story_agent_tool_definitions.json"))
@@ -282,7 +282,7 @@ impl AgentMcpServer {
         match self {
             Self::TaskHandoff => ("task-handoff", Some(task_handoff_mcp_instructions(policy))),
             Self::MiniApp { .. } => (
-                "th-mini-app",
+                "th-app",
                 policy
                     .mini_apps_enabled()
                     .then(|| TH_MINI_APP_MCP_INSTRUCTIONS.to_string()),
@@ -290,28 +290,36 @@ impl AgentMcpServer {
         }
     }
 
+    fn exposed_name(self, tool: AiSessionAgentToolName) -> Option<&'static str> {
+        match self {
+            Self::TaskHandoff => (!tool.is_th_mini_app()).then_some(tool.as_str()),
+            Self::MiniApp {
+                debug_enabled: false,
+            } if tool == AiSessionAgentToolName::ThMiniAppDebugAccess => None,
+            Self::MiniApp { .. } => tool.th_app_mcp_name(),
+        }
+    }
+
     pub fn tool(self, name: &str) -> Option<AiSessionAgentToolName> {
-        let tool = name.parse::<AiSessionAgentToolName>().ok()?;
-        let allowed = match self {
-            Self::TaskHandoff => !tool.is_th_mini_app(),
-            Self::MiniApp { debug_enabled } => {
-                tool.is_th_mini_app()
-                    && (debug_enabled || tool != AiSessionAgentToolName::ThMiniAppDebugAccess)
-            }
-        };
-        allowed.then_some(tool)
+        AiSessionAgentToolName::ALL
+            .iter()
+            .copied()
+            .find(|tool| self.exposed_name(*tool) == Some(name))
     }
 
     pub fn tools(self, policy: &crate::story_tools::InstanceToolPolicy) -> Vec<Value> {
         TOOL_DEFINITIONS
             .iter()
-            .filter(|definition| {
-                definition["name"]
-                    .as_str()
-                    .and_then(|name| self.tool(name))
-                    .is_some_and(|tool| policy.allows(tool))
+            .filter_map(|definition| {
+                let tool = definition["name"].as_str()?.parse().ok()?;
+                let name = self.exposed_name(tool)?;
+                if !policy.allows(tool) {
+                    return None;
+                }
+                let mut exposed = definition.clone();
+                exposed["name"] = json!(name);
+                Some(exposed)
             })
-            .cloned()
             .collect()
     }
 }
@@ -438,11 +446,16 @@ mod tests {
         let server = AgentMcpServer::MiniApp {
             debug_enabled: false,
         };
-        assert!(server.tool("th_mini_app_debug_access").is_none());
+        assert!(server.tool("debug_access").is_none());
+        assert!(server.tool("th_mini_app_list").is_none());
+        assert_eq!(
+            server.tool("list"),
+            Some(AiSessionAgentToolName::ThMiniAppList)
+        );
         let hidden = server.tools(&policy);
         assert!(hidden
             .iter()
-            .all(|definition| definition["name"] != "th_mini_app_debug_access"));
+            .all(|definition| definition["name"] != "debug_access"));
         let shown = AgentMcpServer::MiniApp {
             debug_enabled: true,
         }
@@ -450,7 +463,7 @@ mod tests {
         assert_eq!(hidden.len(), shown.len() - 1);
         assert!(shown
             .iter()
-            .any(|definition| definition["name"] == "th_mini_app_debug_access"));
+            .any(|definition| definition["name"] == "debug_access"));
         assert_eq!(
             shown.len(),
             controlled_instance_protocol::TH_MINI_APP_AGENT_TOOL_NAMES.len()

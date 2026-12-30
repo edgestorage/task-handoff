@@ -224,7 +224,9 @@ export class LocalhostRuntimeAdapter implements RuntimeAdapter {
     fs.closeSync(err);
     try {
       await waitForChildSpawn(child);
+      context.onLocalProcessSpawned?.();
     } catch (error) {
+      if (child.pid && child.exitCode === null && child.signalCode === null) child.kill("SIGTERM");
       releaseGitBrokerEndpoint();
       const message = error instanceof Error ? error.message : String(error);
       try {

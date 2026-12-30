@@ -47,6 +47,8 @@ const emit = defineEmits<{
 
 const { t } = useI18n();
 const frameElement = ref<HTMLIFrameElement>();
+defineExpose({ active: () => !document.hidden && document.hasFocus() && document.activeElement === frameElement.value
+  && navigator.userActivation?.isActive !== false });
 
 function handleWindowMessage(event: MessageEvent) {
   const source = frameElement.value?.contentWindow;

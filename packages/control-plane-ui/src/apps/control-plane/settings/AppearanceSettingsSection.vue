@@ -19,7 +19,7 @@
           </div>
           <div v-if="mainWindowStyleEditable" class="setting-row compact-row">
             <div class="setting-copy"><strong>{{ t("settings.appearance.windowStyle") }}</strong><p>{{ t("settings.appearance.windowStyleDescription") }}</p></div>
-            <ToggleGroup class="main-window-style-choice row-control" type="single" :model-value="mainWindowStyle" :aria-label="t('settings.appearance.windowStyle')" @update:model-value="updateMainWindowStyle">
+            <ToggleGroup class="segmented-choice row-control" type="single" :model-value="mainWindowStyle" :aria-label="t('settings.appearance.windowStyle')" @update:model-value="updateMainWindowStyle">
               <ToggleGroupItem value="standard" size="sm">{{ t("settings.appearance.windowStyleStandard") }}</ToggleGroupItem>
               <ToggleGroupItem value="compact" size="sm">{{ t("settings.appearance.windowStyleCompact") }}</ToggleGroupItem>
             </ToggleGroup>
@@ -50,16 +50,34 @@
           </div>
           <div class="setting-row compact-row">
             <div class="setting-copy"><strong>{{ t("settings.appearance.queuePlacement") }}</strong><p>{{ t("settings.appearance.queuePlacementDescription") }}</p></div>
-            <ToggleGroup class="queue-placement-choice row-control" type="single" :model-value="queuePlacement" :aria-label="t('settings.appearance.queuePlacement')" @update:model-value="setQueuePlacement">
+            <ToggleGroup class="segmented-choice row-control" type="single" :model-value="queuePlacement" :aria-label="t('settings.appearance.queuePlacement')" @update:model-value="setQueuePlacement">
               <ToggleGroupItem value="detail" size="sm">{{ t("settings.appearance.queuePlacementDetail") }}</ToggleGroupItem>
               <ToggleGroupItem value="composer" size="sm">{{ t("settings.appearance.queuePlacementComposer") }}</ToggleGroupItem>
             </ToggleGroup>
           </div>
           <div class="setting-row compact-row">
             <div class="setting-copy"><strong>{{ t("settings.appearance.remoteDesktopPreview") }}</strong><p>{{ t("settings.appearance.remoteDesktopPreviewDescription") }}</p></div>
-            <ToggleGroup class="remote-desktop-preview-choice row-control" type="single" :model-value="sessionRemoteDesktopPreviewPresentation" :aria-label="t('settings.appearance.remoteDesktopPreview')" @update:model-value="setSessionRemoteDesktopPreviewPresentation">
+            <ToggleGroup class="segmented-choice row-control" type="single" :model-value="sessionRemoteDesktopPreviewPresentation" :aria-label="t('settings.appearance.remoteDesktopPreview')" @update:model-value="setSessionRemoteDesktopPreviewPresentation">
               <ToggleGroupItem value="floating" size="sm">{{ t("settings.appearance.remoteDesktopPreviewFloating") }}</ToggleGroupItem>
               <ToggleGroupItem value="expanded" size="sm">{{ t("settings.appearance.remoteDesktopPreviewExpanded") }}</ToggleGroupItem>
+            </ToggleGroup>
+          </div>
+        </div>
+      </section>
+
+      <section v-if="section === 'basic'" class="settings-group" aria-labelledby="markdown-display-heading">
+        <header class="group-heading">
+          <h3 id="markdown-display-heading">{{ t("settings.appearance.markdownDisplay") }}</h3>
+        </header>
+        <div class="group-surface">
+          <div class="setting-row compact-row">
+            <div class="setting-copy">
+              <strong>{{ t("settings.appearance.inlineCodeStyle") }}</strong>
+              <MarkdownContent class="inline-code-preview" :content="t('settings.appearance.inlineCodePreview')" />
+            </div>
+            <ToggleGroup class="segmented-choice row-control" type="single" :model-value="inlineCodeStyle" :aria-label="t('settings.appearance.inlineCodeStyle')" @update:model-value="saveInlineCodeStyle">
+              <ToggleGroupItem value="background" size="sm">{{ t("settings.appearance.inlineCodeBackground") }}</ToggleGroupItem>
+              <ToggleGroupItem value="highlight" size="sm">{{ t("settings.appearance.inlineCodeHighlight") }}</ToggleGroupItem>
             </ToggleGroup>
           </div>
         </div>
@@ -150,7 +168,8 @@ import { useI18n } from "vue-i18n";
 import { AlertTriangle, Archive, Check, Download, ExternalLink, Monitor, Moon, RefreshCw, RotateCw, Sun } from "@lucide/vue";
 import type { UpdateChannel, UpdateCheckResult, UpdateJob } from "../../../api/types";
 import { Badge } from "../../../components/ui/badge";
-import { COLOR_THEME_IDS, type ColorTheme, type ThemePreference } from "../../../utils/theme";
+import MarkdownContent from "@task-handoff/web-theme/MarkdownContent.vue";
+import { COLOR_THEME_IDS, saveInlineCodeStyle, useInlineCodeStyle, type ColorTheme, type ThemePreference } from "../../../utils/theme";
 import { Button } from "../../../components/ui/button";
 import { Checkbox } from "../../../components/ui/checkbox";
 import { ScrollArea } from "../../../components/ui/scroll-area";
@@ -171,6 +190,7 @@ import { translateStatus, updateJobStatusKeys } from "../../../i18n/status.ts";
 const props = defineProps<{ section: PreferenceSection; mainWindowStyleEditable?: boolean; updateCenterSupported?: boolean; updateCenterDisabled?: boolean; publicBaseUrl: string; publicBaseUrlMessage?: string; mentionTrigger: string; commandTrigger: string; commandTriggerError?: string; mentionTriggerError?: string; savingTriggerSettings?: boolean; triggerSettingsAtDefaults: boolean; triggerSettingsDirty: boolean; triggerSettingsMessage?: string; triggerSettingsMessageError?: boolean; savingPublicBaseUrl?: boolean; serverUpdatesAvailable: boolean; serverUnavailableReason: string; serverCurrentVersion?: string; serverUpdateChannel: UpdateChannel; serverUpdateCheck?: UpdateCheckResult; serverUpdateJob?: UpdateJob; checkingServerUpdate: boolean; applyingServerUpdate: boolean; desktopUpdatesAvailable: boolean; desktopUpdateState?: DesktopUpdateState; themePreference: ThemePreference; colorTheme: ColorTheme; diagnosticLogs: boolean; savingDiagnosticLogs: boolean; exportingDiagnosticLogs: boolean }>();
 const { t } = useI18n();
 const { preference, setPreference } = useControlPlaneLocale();
+const inlineCodeStyle = useInlineCodeStyle();
 const { mainWindowStyle, setMainWindowStyle } = useWorkbenchLayoutPreferences();
 const { queuePlacement, setQueuePlacement } = useAiSessionQueuePlacement();
 const { presentation: sessionRemoteDesktopPreviewPresentation, setSessionRemoteDesktopPreviewPresentation } = useSessionRemoteDesktopPreviewPresentation();
@@ -211,9 +231,10 @@ const desktopUpdateSummary = computed(() => { const state = props.desktopUpdateS
 .theme-color-swatch { display: grid; place-items: center; width: 15px; height: 15px; flex: 0 0 auto; border-radius: 50%; box-shadow: inset 0 0 0 1px rgb(255 255 255 / 24%), 0 0 0 1px var(--line-strong); color: var(--white); }
 .theme-color-swatch[data-color-theme="graphite"] { background: var(--theme-swatch-graphite); }
 .theme-color-swatch[data-color-theme="ink"] { background: var(--theme-swatch-ink); }
-.queue-placement-choice, .remote-desktop-preview-choice, .main-window-style-choice { display: inline-flex; width: fit-content; height: 32px; min-height: 32px; align-items: center; gap: 1px; border: 1px solid var(--line); border-radius: 7px; background: var(--surface-active); padding: 2px; }
-.queue-placement-choice :deep(button), .remote-desktop-preview-choice :deep(button), .main-window-style-choice :deep(button) { min-width: 82px; height: 26px; min-height: 26px; border-radius: 5px; color: var(--text-muted); font-size: 12px; font-weight: 500; padding: 0 10px; }
-.queue-placement-choice :deep(button[data-state="on"]), .remote-desktop-preview-choice :deep(button[data-state="on"]), .main-window-style-choice :deep(button[data-state="on"]) { background: var(--surface-raised); color: var(--text-strong); box-shadow: 0 1px 2px rgb(0 0 0 / 18%); }
+.inline-code-preview { font-size: 14px; }
+.segmented-choice { display: inline-flex; width: fit-content; height: 32px; min-height: 32px; align-items: center; gap: 1px; border: 1px solid var(--line); border-radius: 7px; background: var(--surface-active); padding: 2px; }
+.segmented-choice :deep(button) { min-width: 82px; height: 26px; min-height: 26px; border-radius: 5px; color: var(--text-muted); font-size: 12px; font-weight: 500; padding: 0 10px; }
+.segmented-choice :deep(button[data-state="on"]) { background: var(--surface-raised); color: var(--text-strong); box-shadow: 0 1px 2px rgb(0 0 0 / 18%); }
 .maintenance-control { display: grid; gap: 8px; min-width: 0; }
 .setting-form label, .composer-fields label { display: grid; gap: 5px; }
 .setting-form label > span { color: var(--text-muted); font-size: 12px; }
@@ -229,6 +250,6 @@ const desktopUpdateSummary = computed(() => { const state = props.desktopUpdateS
 .desktop-update-progress > code { color: var(--text-strong); display: grid; font-size: 12px; inset: 0; place-items: center; position: absolute; }
 .diagnostic-control { display: grid; gap: 8px; min-width: 0; }
 .diagnostic-toggle { align-items: center; color: var(--text-strong); cursor: pointer; display: flex; font-size: 13px; font-weight: 500; gap: 10px; min-height: 28px; }
-@media (max-width: 760px) { .language-select, .update-channel-select { width: 100%; } .queue-placement-choice, .remote-desktop-preview-choice, .main-window-style-choice { display: grid; width: 100%; grid-template-columns: repeat(2,minmax(0,1fr)); } .queue-placement-choice :deep(button), .remote-desktop-preview-choice :deep(button), .main-window-style-choice :deep(button) { min-width: 0; } .theme-color-choice-group { display: grid; width: 100%; grid-template-columns: repeat(3,minmax(0,1fr)); } .theme-color-choice { min-width: 0; } .update-toolbar { grid-template-columns: 1fr; } }
+@media (max-width: 760px) { .language-select, .update-channel-select { width: 100%; } .segmented-choice { display: grid; width: 100%; grid-template-columns: repeat(2,minmax(0,1fr)); } .segmented-choice :deep(button) { min-width: 0; } .theme-color-choice-group { display: grid; width: 100%; grid-template-columns: repeat(3,minmax(0,1fr)); } .theme-color-choice { min-width: 0; } .update-toolbar { grid-template-columns: 1fr; } }
 @media (max-width: 520px) { .composer-fields, .server-update-job { grid-template-columns: 1fr; } }
 </style>

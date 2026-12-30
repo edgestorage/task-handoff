@@ -20,6 +20,9 @@ export const STORY_TEXT_PREVIEW_MAX_BYTES = 1024 * 1024;
 export const STORY_MIN_IDLE_AI_SESSIONS = 1;
 export const STORY_DEFAULT_MAX_IDLE_AI_SESSIONS = 5;
 export const STORY_MAX_IDLE_AI_SESSIONS = 50;
+export const STORY_DEFAULT_MAX_VISIBLE_DOCUMENTS = 5;
+export const STORY_MAX_DOCUMENTS = 500;
+export const StoryMaxVisibleDocumentsSchema = z.number().int().min(1).max(STORY_MAX_DOCUMENTS);
 
 export const StorySessionRetentionSettingsSchema = z.object({
   maxIdleAiSessions: z.number().int().min(STORY_MIN_IDLE_AI_SESSIONS).max(STORY_MAX_IDLE_AI_SESSIONS).default(STORY_DEFAULT_MAX_IDLE_AI_SESSIONS),
@@ -102,10 +105,16 @@ export const StoryAutomationScheduleSchema = z.discriminatedUnion("scheduleKind"
 ]);
 
 export const StoryAutomationPolicySchema = z.object({
+  sessionMode: z.enum(["reuse", "new"]).optional().describe("Reuse this Automation's Session, creating one if needed (default), or start a new Session for every run. Reuse runs serially."),
   cooldownMs: z.number().int().min(0).max(86_400_000).optional().describe("Skip submissions within this many ms of the last start, even in queue mode."),
   maxConcurrentRuns: z.number().int().min(1).max(20).default(1).describe("Concurrent runs of this Automation: 1-20, default 1."),
   whenBusy: z.enum(["skip", "queue"]).default("skip").describe("At the concurrency limit, skip (default) or queue until a slot opens. A full queue skips new runs."),
 });
+
+export function storyAutomationPolicy(policy: StoryAutomationPolicy, fallback: NonNullable<StoryAutomationPolicy["sessionMode"]> = "reuse") {
+  const sessionMode = policy.sessionMode ?? fallback;
+  return { ...policy, sessionMode, maxConcurrentRuns: sessionMode === "reuse" ? 1 : policy.maxConcurrentRuns };
+}
 
 export const StoryAutomationSchema = z.object({
   id: z.string().trim().min(1).max(120),
@@ -288,7 +297,8 @@ export const StorySchema = z.object({
   ownerNodeId: z.string().trim().min(1).max(120),
   title: z.string().trim().min(1).max(240),
   description: z.string().trim().max(4000).optional(),
-  documents: z.array(StoryDocumentSchema).max(500).default([]),
+  documents: z.array(StoryDocumentSchema).max(STORY_MAX_DOCUMENTS).default([]),
+  maxVisibleDocuments: StoryMaxVisibleDocumentsSchema.optional(),
   actions: z.array(StoryActionSchema).max(50).default([]),
   createdAt: z.string().datetime(),
   updatedAt: z.string().datetime(),
@@ -303,6 +313,7 @@ export const StoryCreateInputSchema = z.object({
   title: StorySchema.shape.title,
   description: StorySchema.shape.description,
   actions: z.array(StoryActionInputSchema).max(50).optional(),
+  maxVisibleDocuments: StorySchema.shape.maxVisibleDocuments,
   maxIdleAiSessions: StorySessionRetentionSettingsSchema.shape.maxIdleAiSessions.optional(),
 });
 
@@ -310,6 +321,7 @@ export const StoryUpdateInputSchema = z.object({
   title: StorySchema.shape.title.optional(),
   description: StorySchema.shape.description.nullable().optional(),
   actions: z.array(StoryActionUpdateInputSchema).max(50).optional(),
+  maxVisibleDocuments: StorySchema.shape.maxVisibleDocuments,
   maxIdleAiSessions: StorySessionRetentionSettingsSchema.shape.maxIdleAiSessions.optional(),
 }).refine((value) => Object.keys(value).length > 0, "At least one Story field is required.");
 
@@ -319,7 +331,7 @@ export const StoryDocumentUpdateInputSchema = z.object({
 }).refine((value) => Object.keys(value).length > 0, "At least one document field is required.");
 
 export const StoryDocumentOrderInputSchema = z.object({
-  storyPaths: z.array(StoryPathSchema).max(500),
+  storyPaths: z.array(StoryPathSchema).max(STORY_MAX_DOCUMENTS),
 });
 
 export const StoryManagementContentSetInputSchema = z.object({
@@ -329,7 +341,7 @@ export const StoryManagementContentSetInputSchema = z.object({
 });
 
 export const StoryContentListSchema = z.object({
-  documents: z.array(StoryDocumentSchema).max(500),
+  documents: z.array(StoryDocumentSchema).max(STORY_MAX_DOCUMENTS),
 });
 
 const StoryContentPageIntegerSchema = z.union([

@@ -78,7 +78,7 @@ export class StoryActionExecutionService {
     };
   }
 
-  request(input: StoryAutomationExecutionInput, clientRequestId: string) {
+  request(input: StoryAutomationExecutionInput, clientRequestId: string, reuseSessionId?: string) {
     const preset = input.sessionPreset;
     return StoryAutomationInstanceCreateInputSchema.parse({
       agent: preset?.agent || "codex",
@@ -92,13 +92,14 @@ export class StoryActionExecutionService {
       modelSelection: preset?.modelSelection,
       reasoningEffort: preset?.reasoningEffort,
       storyId: input.storyId,
+      ...(reuseSessionId && input.reuseWhenBusy ? { reuseSession: { id: reuseSessionId, whenBusy: input.reuseWhenBusy } } : {}),
     });
   }
 
-  async dispatch(input: StoryAutomationExecutionInput, clientRequestId: string, senderControlPlaneId?: string) {
+  async dispatch(input: StoryAutomationExecutionInput, clientRequestId: string, senderControlPlaneId?: string, reuseSessionId?: string) {
     const instance = this.state.requireInstance(input.targetInstanceId);
     if (!instance.registrationToken) throw actionError("STORY_ACTION_INSTANCE_CREDENTIAL_MISSING", "Target instance has no registration credential.", 503);
-    const request = this.request(input, clientRequestId);
+    const request = this.request(input, clientRequestId, reuseSessionId);
     // An instance that predates the stable-identity split rejects the additive
     // field; drop it and let that instance resolve from its own catalog.
     const body = request.modelSelection

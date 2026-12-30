@@ -15,6 +15,7 @@ import {
   ThMiniAppSessionResultSchema,
   ThMiniAppSessionStateSchema,
   type ThMiniAppSessionMessage,
+  type ThMiniAppSessionInput,
   type ThMiniAppSessionState,
   createThMiniAppBridgePortBootstrapScript,
   createThMiniAppStandaloneBootstrapScript,
@@ -40,6 +41,7 @@ import {
 } from "@task-handoff/protocol/th-mini-apps";
 import type { ControlPlaneThMiniAppsApi } from "./th-mini-apps.ts";
 import type { ControlPlaneAiSessionSummary } from "./ai-sessions.ts";
+import type { ComposerInputEdit } from "./th-mini-app-input.ts";
 
 export type ThMiniAppSessionHost = {
   id: string;
@@ -47,6 +49,7 @@ export type ThMiniAppSessionHost = {
   subscribe(listener: () => void): () => void;
   confirm(input: ThMiniAppSessionMessage, signal: AbortSignal): Promise<boolean>;
   send(input: ThMiniAppSessionMessage): Promise<unknown>;
+  setInput?(edit: ComposerInputEdit): boolean | Promise<boolean>;
 };
 
 function sessionState(host: ThMiniAppSessionHost): ThMiniAppSessionState | undefined {
@@ -87,6 +90,7 @@ type ThMiniAppBridgeSdkApi = Pick<ControlPlaneThMiniAppsApi, "invokeBridge" | "c
 type ThMiniAppBridgeHostOptions = {
   instanceId: string;
   appId: string;
+  appName?: string;
   sessionId: string;
   capabilities: ThMiniAppBridgeCapabilities;
   hostPermissions?: readonly string[];
@@ -165,19 +169,31 @@ function createSessionChannel(options: ThMiniAppBridgeHostOptions) {
       unsubscribe?.();
     },
     async execute(request: ThMiniAppSdkRequest) {
-      if (request.operation !== "session.getState" && request.operation !== "session.sendMessage") {
+      if (request.operation !== "session.getState" && request.operation !== "session.sendMessage" && request.operation !== "session.setInput") {
         return executeThMiniAppBridgeRequest(options, request);
       }
       const fail = (code: ThMiniAppError["code"], message: string) => errorResponse(request.requestId, bridgeError(code, message));
       if (!host || !active()) return fail("no_session_context", "No AI session is bound to this view.");
       const reading = request.operation === "session.getState";
-      const steering = !reading && request.payload.mode === "steer";
-      if (!permissions.has(reading ? "session.read" : "session.send") || (steering && !permissions.has("session.steer"))) {
+      const steering = request.operation === "session.sendMessage" && request.payload.mode === "steer";
+      const permission = reading ? "session.read" : request.operation === "session.setInput" ? "session.input" : "session.send";
+      if (!permissions.has(permission) || (steering && !permissions.has("session.steer"))) {
         return fail("capability_denied", "The required session permission is not declared.");
       }
       const state = sessionState(host);
       if (!state) return fail("no_session_context", "The bound AI session is unavailable.");
       if (reading) return successResponse(request.requestId, state);
+      if (request.operation === "session.setInput") {
+        const { text, mode, focus, mentionSelf }: ThMiniAppSessionInput = request.payload;
+        if (!host.setInput || (mentionSelf && !options.appName)) return fail("capability_denied", "Input editing is unavailable.");
+        try {
+          const applied = await host.setInput({ text, mode, focus, app: mentionSelf ? { id: options.appId, name: options.appName! } : undefined });
+          if (!applied) return fail("capability_denied", "The bound input is not editable.");
+          return successResponse(request.requestId, null);
+        } catch {
+          return fail("bridge_request_failed", "The input could not be edited.");
+        }
+      }
       if (sending || !state.canSend || (steering && !state.canSteer)) return fail("capability_denied", "Cannot send in the current session state.");
       sending = true;
       try {

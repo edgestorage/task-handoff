@@ -18,6 +18,7 @@ export const stories = sqliteTable("na_stories", {
   updatedAt: text("updated_at").notNull(),
   archivedAt: text("archived_at"),
   maxIdleAiSessions: integer("max_idle_ai_sessions").notNull().default(5),
+  maxVisibleDocuments: integer("max_visible_documents").notNull().default(5),
   nextDocumentSequence: integer("next_document_sequence").notNull().default(1),
   agentToolsContent: integer("agent_tools_content", { mode: "boolean" }).notNull().default(true),
   agentToolsActions: integer("agent_tools_actions", { mode: "boolean" }).notNull().default(false),
@@ -27,6 +28,7 @@ export const stories = sqliteTable("na_stories", {
   agentToolsThMiniApps: integer("agent_tools_th_mini_apps", { mode: "boolean" }).notNull().default(false),
 }, (table) => [
   check("na_stories_max_idle_check", sql`${table.maxIdleAiSessions} BETWEEN 1 AND 50`),
+  check("na_stories_max_visible_documents_check", sql`${table.maxVisibleDocuments} BETWEEN 1 AND 500`),
   check("na_stories_next_document_sequence_check", sql`${table.nextDocumentSequence} > 0`),
   check("na_stories_agent_tools_content_check", sql`${table.agentToolsContent} IN (0, 1)`),
   check("na_stories_agent_tools_actions_check", sql`${table.agentToolsActions} IN (0, 1)`),

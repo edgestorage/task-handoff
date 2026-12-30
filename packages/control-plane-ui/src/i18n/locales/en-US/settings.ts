@@ -150,6 +150,11 @@ export const settings = {
     themeDescription: "Choose whether the control plane follows the system, light, or dark appearance.",
     colorTheme: "Color scheme",
     colorThemeDescription: "Switches the background, surface layers, borders, terminal, and accent together without changing the light or dark mode.",
+    markdownDisplay: "Markdown display",
+    inlineCodeStyle: "Inline code style",
+    inlineCodePreview: "Example: Run `git status` to see changes.",
+    inlineCodeBackground: "Rounded background",
+    inlineCodeHighlight: "Text color",
     colorThemes: {
       graphite: "Graphite",
       ink: "Ink",

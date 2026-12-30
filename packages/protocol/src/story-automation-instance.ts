@@ -24,13 +24,17 @@ export const StoryAutomationInstanceCreateInputSchema = z.object({
   modelSelection: AiSessionEntityModelSelectionSchema.optional(),
   reasoningEffort: AiSessionReasoningEffortSchema.optional(),
   storyId: StoryIdSchema,
+  reuseSession: z.object({
+    id: z.string().trim().min(1).max(120),
+    whenBusy: z.enum(["skip", "queue"]),
+  }).optional(),
 }).refine((value) => !(value.gitSelection && value.workspaceSelection), {
   message: "gitSelection and workspaceSelection are mutually exclusive.",
   path: ["workspaceSelection"],
 });
 
 export const StoryAutomationInstanceCreateResultSchema = z.object({
-  disposition: z.enum(["created", "already-created"]),
+  disposition: z.enum(["created", "already-created", "reused"]),
   aiSessionId: z.string().trim().min(1).max(120),
 });
 

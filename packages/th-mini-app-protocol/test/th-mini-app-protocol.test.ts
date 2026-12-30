@@ -2,6 +2,12 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import test from "node:test";
 import {
+  TH_MINI_APP_PERMISSION_CATALOG,
+  ThMiniAppHostCallOperationSchema,
+  thMiniAppBackendPermission,
+  type ThMiniAppHostCallOperation,
+  backendMethodDirectory,
+  thMiniAppEffectiveHostPermissions,
   ThMiniAppClientInvokeInputSchema,
   ThMiniAppExecutionBindingSchema,
   ThMiniAppManifestSchema,
@@ -16,6 +22,9 @@ const manifestMatrix = JSON.parse(fs.readFileSync(
   "utf8",
 )) as {
   base: Record<string, unknown>;
+  permissionCatalog: typeof TH_MINI_APP_PERMISSION_CATALOG;
+  permissionCalls: Record<string, ThMiniAppHostCallOperation[]>;
+  methodCases: Array<{ valid: boolean; declarations: Record<string, unknown> }>;
   cases: Array<{ name: string; valid: boolean; patch: Record<string, unknown> }>;
 };
 
@@ -74,6 +83,42 @@ test("the shared manifest matrix distinguishes Widget and agent-tool declaration
     const parsed = ThMiniAppManifestSchema.safeParse({ ...manifestMatrix.base, ...fixture.patch });
     assert.equal(parsed.success, fixture.valid, fixture.name);
   }
+});
+
+test("v0.0.85 packages default to declarative without rewriting the manifest; both modes validate the catalog", () => {
+  assert.deepEqual(TH_MINI_APP_PERMISSION_CATALOG, manifestMatrix.permissionCatalog);
+  const manifest = ThMiniAppManifestSchema.parse(manifestMatrix.base);
+  assert.equal(Object.hasOwn(manifest, "permissionMode"), false);
+  assert.deepEqual(new Set(Object.values(manifestMatrix.permissionCalls).flat()), new Set(ThMiniAppHostCallOperationSchema.options));
+  for (const [permission, calls] of Object.entries(manifestMatrix.permissionCalls)) {
+    for (const call of calls) assert.equal(thMiniAppBackendPermission(call), permission);
+  }
+  const legacy = ThMiniAppManifestSchema.parse({ ...manifestMatrix.base, host: { permissions: ["session.send", "session.steer"] } });
+  const host = { permissions: ["session.write" as const] };
+  assert.deepEqual(legacy.host, host);
+  const writeActions = ["session.input", "session.send", "session.steer"];
+  assert.deepEqual(thMiniAppEffectiveHostPermissions({ ...manifest, host }), ["session.read", ...writeActions]);
+  assert.deepEqual(thMiniAppEffectiveHostPermissions({ ...manifest, host, permissionMode: "enforced" }), writeActions);
+  assert.deepEqual(thMiniAppEffectiveHostPermissions({ ...manifest, permissionMode: "enforced" }), []);
+  const backend = manifest.backend!;
+  const { capabilities, ...method } = backend.methods[0]!;
+  assert.deepEqual(capabilities, ["storage", "http.fetch"]);
+  for (const permissionMode of ["declarative", "enforced"]) {
+    for (const { declarations, valid } of manifestMatrix.methodCases) {
+      const parsed = ThMiniAppManifestSchema.safeParse({
+        ...manifest, permissionMode, backend: { ...backend, methods: [{ ...method, ...declarations }] },
+      });
+      assert.equal(parsed.success, valid, JSON.stringify(declarations));
+    }
+  }
+  const updated = ThMiniAppManifestSchema.parse({
+    ...manifest, backend: { ...backend, methods: [{ ...method, operations: TH_MINI_APP_PERMISSION_CATALOG.backend }] },
+    tools: [{ name: method.id, implementation: "backend", description: "List items" }],
+  });
+  assert.equal(thMiniAppAgentToolDirectory(updated)[0]!.annotations.openWorldHint, true);
+  const [descriptor] = backendMethodDirectory(updated.backend!);
+  assert.equal(Object.hasOwn(descriptor!, "operations"), false);
+  assert.deepEqual(descriptor!.capabilities, ["storage", "ai", "http.fetch"]);
 });
 
 test("legacy and Widget manifests normalize one revision-bound presentation contract", () => {

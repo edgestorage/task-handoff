@@ -16,6 +16,11 @@
         :timestamp="timestamp"
         collapsible
       />
+      <AiSessionGoalTriggerLabel
+        v-else-if="goalObjective"
+        class="justify-self-start"
+        :objective="goalObjective"
+      />
       <template v-if="adjustments.length">
         <button
           v-if="middleAdjustments.length"
@@ -110,6 +115,7 @@ import { useI18n } from "vue-i18n";
 import { Check, ChevronDown, Copy } from "@lucide/vue";
 import type { AiSessionReference, AiSessionUserMessageDetail } from "@task-handoff/protocol/ai-sessions";
 import { Button } from "../ui/button";
+import AiSessionGoalTriggerLabel from "./AiSessionGoalTriggerLabel.vue";
 import AiSessionUserMessageBlock from "./AiSessionUserMessageBlock.vue";
 import {
   beginDisclosureTransition,
@@ -128,6 +134,7 @@ import { createRuntimeMarkdownImageResolver } from "./markdown-runtime-image";
 const props = withDefaults(defineProps<{
   codeTools?: { copiedLabel: string; copyLabel: string; plainTextLabel: string };
   content: string;
+  goalObjective?: string;
   instanceId?: string;
   runtimeCwd?: string;
   runtimeFilesSupported?: boolean;

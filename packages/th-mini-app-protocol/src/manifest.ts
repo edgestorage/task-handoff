@@ -27,6 +27,7 @@ import {
   isSafeThMiniAppPackagePath,
   type ThMiniAppCapability,
 } from "./common.ts";
+import type { ThMiniAppHostCallOperation } from "./executor.ts";
 
 export const ThMiniAppHostRequirementsSchema = z
   .object({
@@ -175,12 +176,42 @@ export const ThMiniAppBackendRuntimeSchema = z
   });
 export type ThMiniAppBackendRuntime = z.infer<typeof ThMiniAppBackendRuntimeSchema>;
 
+export const ThMiniAppBackendPermissionSchema = z.enum(["storage", "fs.read", "fs.write", "ai.read", "ai.write", "http"]);
+export type ThMiniAppBackendPermission = z.infer<typeof ThMiniAppBackendPermissionSchema>;
+
+const backendPermissions: Record<ThMiniAppHostCallOperation, ThMiniAppBackendPermission> = {
+  "storage.get": "storage",
+  "storage.set": "storage",
+  "storage.delete": "storage",
+  "storage.keys": "storage",
+  "fs.readFile": "fs.read",
+  "fs.readdir": "fs.read",
+  "fs.stat": "fs.read",
+  "fs.writeFile": "fs.write",
+  "fs.remove": "fs.write",
+  "fs.mkdir": "fs.write",
+  "fs.rename": "fs.write",
+  "ai.sessions.list": "ai.read",
+  "ai.sessions.read": "ai.read",
+  "ai.sessions.turns.read": "ai.read",
+  "ai.sessions.create": "ai.write",
+  "http.fetch": "http",
+};
+
+export function thMiniAppBackendPermission(operation: ThMiniAppHostCallOperation) {
+  return backendPermissions[operation];
+}
+
 export const ThMiniAppBackendMethodSchema = z
   .object({
     id: ThMiniAppMethodIdSchema,
     inputSchema: ThMiniAppJsonSchemaSchema,
     outputSchema: ThMiniAppJsonSchemaSchema,
     effect: ThMiniAppMethodEffectSchema,
+    operations: z.array(ThMiniAppBackendPermissionSchema).refine(
+      (values) => new Set(values).size === values.length, "Duplicate backend operation.",
+    ).optional(),
+    // Compatibility for v0.0.85: existing packages declare coarse capabilities only.
     capabilities: z.array(ThMiniAppCapabilitySchema).max(16).default([]),
     idempotent: z.boolean().default(false),
     timeoutMs: z.number().int().positive().max(TH_MINI_APP_MAX_TIMEOUT_MS).default(TH_MINI_APP_DEFAULT_TIMEOUT_MS),
@@ -195,10 +226,10 @@ export const ThMiniAppBackendMethodSchema = z
       }
       capabilities.add(capability);
     }
-    if (capabilities.has("workspace.write") && !capabilities.has("workspace.read")) {
+    if (method.operations && capabilities.size) {
       context.addIssue({
         code: "custom",
-        message: "workspace.write requires workspace.read because the method must inspect the files it changes.",
+        message: "Declare operations instead of legacy capabilities, not both.",
         path: ["capabilities"],
       });
     }
@@ -271,8 +302,14 @@ export const ThMiniAppAgentToolSchema = z.discriminatedUnion("implementation", [
 ]);
 export type ThMiniAppAgentTool = z.infer<typeof ThMiniAppAgentToolSchema>;
 
-export const ThMiniAppHostPermissionSchema = z.enum(["session.read", "session.send", "session.steer"]);
+export const ThMiniAppHostPermissionSchema = z.enum(["session.read", "session.write"]);
 export type ThMiniAppHostPermission = z.infer<typeof ThMiniAppHostPermissionSchema>;
+export const ThMiniAppPermissionModeSchema = z.enum(["declarative", "enforced"]);
+export type ThMiniAppPermissionMode = z.infer<typeof ThMiniAppPermissionModeSchema>;
+export const TH_MINI_APP_PERMISSION_CATALOG = Object.freeze({
+  host: Object.freeze([...ThMiniAppHostPermissionSchema.options]),
+  backend: Object.freeze([...ThMiniAppBackendPermissionSchema.options]),
+});
 
 export const ThMiniAppBackendConfigSchema = z
   .object({
@@ -304,7 +341,7 @@ export const ThMiniAppIconPathSchema = ThMiniAppPackagePathSchema.refine(
 );
 
 /** The only authoritative th-mini-app manifest; frontend and backend are file trees. */
-export const ThMiniAppManifestSchema = z
+const manifestSchema = z
   .object({
     schemaVersion: z.literal(TH_MINI_APP_PACKAGE_SCHEMA_VERSION),
     kind: z.literal("th-mini-app"),
@@ -315,6 +352,7 @@ export const ThMiniAppManifestSchema = z
     name: z.string().trim().min(1).max(120),
     description: z.string().trim().max(500).optional(),
     icon: ThMiniAppIconPathSchema.optional(),
+    permissionMode: ThMiniAppPermissionModeSchema.optional(),
     frontend: ThMiniAppFrontendConfigSchema,
     backend: ThMiniAppBackendConfigSchema.optional(),
     tools: z.array(ThMiniAppAgentToolSchema).max(TH_MINI_APP_MAX_METHODS).optional(),
@@ -356,6 +394,19 @@ export const ThMiniAppManifestSchema = z
       }
     }
   });
+// Compatibility for v0.0.85: packages predating permissionMode declared send and steer separately.
+const legacyHost = z.object({
+  host: z.object({ permissions: z.array(z.enum(["session.read", "session.send", "session.steer"])) }),
+});
+export const ThMiniAppManifestSchema = z.preprocess((input) => {
+  if (!input || typeof input !== "object" || !("host" in input) || "permissionMode" in input) return input;
+  const legacy = legacyHost.safeParse(input);
+  if (!legacy.success) return input;
+  const { permissions } = legacy.data.host;
+  if (new Set(permissions).size !== permissions.length || !permissions.some((name) => name !== "session.read")) return input;
+  const normalized = permissions.includes("session.read") ? ["session.read", "session.write"] : ["session.write"];
+  return { ...input, host: { permissions: normalized } };
+}, manifestSchema);
 export type ThMiniAppManifest = z.infer<typeof ThMiniAppManifestSchema>;
 
 /** MCP-shaped, revision-bound descriptor exposed to the agent. */
@@ -513,8 +564,25 @@ export function bindThMiniAppRevision(input: {
   return ThMiniAppAppRevisionBindingSchema.parse(input);
 }
 
+export function thMiniAppEffectiveHostPermissions(manifest: ThMiniAppManifest) {
+  const permissions = TH_MINI_APP_PERMISSION_CATALOG.host.filter((name) =>
+    manifest.permissionMode !== "enforced" || manifest.host?.permissions.includes(name),
+  );
+  // Compatibility for v0.0.85: Bridge clients consume individual action grants.
+  return permissions.flatMap((name) => name === "session.write" ? ["session.input", "session.send", "session.steer"] : [name]);
+}
+
 export function backendMethodDirectory(backend: ThMiniAppBackendConfig) {
-  return backend.methods.map((method) => ({ ...method, capabilities: [...method.capabilities] }));
+  // Compatibility for v0.0.85: descriptors reject extra fields. File capabilities depend on the runtime path.
+  return backend.methods.map(({ operations, ...method }) => {
+    const capabilities = new Set(method.capabilities);
+    for (const operation of operations ?? []) {
+      if (operation === "storage") capabilities.add("storage");
+      if (operation.startsWith("ai.")) capabilities.add("ai");
+      if (operation === "http") capabilities.add("http.fetch");
+    }
+    return { ...method, capabilities: [...capabilities] };
+  });
 }
 
 /** Normalized Widget presentation constraints; defaults apply when the manifest omits the block. */
@@ -549,7 +617,7 @@ export function thMiniAppAgentToolDirectory(manifest: ThMiniAppManifest): ThMini
           readOnlyHint: method.effect === "read",
           destructiveHint: method.effect === "write",
           idempotentHint: method.idempotent,
-          openWorldHint: method.capabilities.includes("http.fetch"),
+          openWorldHint: method.operations?.includes("http") ?? method.capabilities.includes("http.fetch"),
         },
         implementation: "backend",
         timeoutMs: method.timeoutMs,

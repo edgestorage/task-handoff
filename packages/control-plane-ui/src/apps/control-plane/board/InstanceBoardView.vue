@@ -1049,17 +1049,6 @@ function canLaunchBoardApp(instance: InstanceBoardItem) {
   pointer-events: none;
 }
 
-.board-ai-answer :deep(code) {
-  border-radius: 4px;
-  background: var(--ai-board-code-bg);
-  color: var(--ai-board-code-text);
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
-  font-size: 0.92em;
-  font-weight: 400;
-  padding: 1px 4px;
-  white-space: normal;
-}
-
 .board-ai-answer :deep(strong),
 .board-ai-answer :deep(b) {
   color: var(--ai-board-title);

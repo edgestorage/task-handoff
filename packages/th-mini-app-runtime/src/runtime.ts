@@ -9,6 +9,7 @@ import {
   ThMiniAppMethodDescriptorSchema,
   ThMiniAppRequestIdSchema,
   ThMiniAppProtocolError,
+  backendMethodDirectory,
   compileThMiniAppJsonSchema,
   thMiniAppJsonByteLength,
   TH_MINI_APP_CAPABILITIES,
@@ -28,7 +29,7 @@ import type { ThMiniAppInvocationDiagnostics } from "./debug-trace.ts";
 
 export type ThMiniAppRuntimeCapabilityOptions = Omit<
   ThMiniAppCapabilityEnvironment,
-  "appId" | "revision" | "requestId" | "method" | "appRoot" | "signal"
+  "appId" | "revision" | "requestId" | "method" | "appRoot" | "signal" | "allowedOperations"
 >;
 
 export type ThMiniAppRuntimeInvokeInput = {
@@ -63,10 +64,6 @@ type IdempotencyEntry = {
   expiresAt: number;
   promise: Promise<ThMiniAppInvokeOutcome>;
 };
-
-function methodDescriptor(value: ThMiniAppMethodDescriptor): ThMiniAppMethodDescriptor {
-  return ThMiniAppMethodDescriptorSchema.parse(value);
-}
 
 function normalizeProviderError(error: unknown, fallback: "provider_failed" | "executor_crashed" = "provider_failed") {
   if (error instanceof ThMiniAppProtocolError) {
@@ -137,11 +134,7 @@ export class ThMiniAppRuntime {
     }
     const capabilities: ThMiniAppCapabilityStatus[] = [...availability.entries()].map(([capability, available]) => ({ capability, available }));
     const providerAvailable = input.providerAvailable !== false;
-    const methods = providerAvailable
-      ? input.backend.manifest.methods
-        .filter((method) => method.capabilities.every((capability) => broker.has(capability)))
-        .map(methodDescriptor)
-      : [];
+    const methods = providerAvailable ? backendMethodDirectory(input.backend.manifest) : [];
     return ThMiniAppBackendStatusSchema.parse({
       available: providerAvailable,
       methods,
@@ -176,13 +169,11 @@ export class ThMiniAppRuntime {
         input.method,
         input.backend,
         input.capabilities,
-        { allowedCapabilities: descriptor.capabilities, signal: input.signal },
+        { signal: input.signal, ...(input.backend.permissionMode === "enforced" ? {
+          allowedOperations: descriptor.operations ?? (descriptor.capabilities.length ? undefined : []),
+          allowedCapabilities: descriptor.capabilities.length ? descriptor.capabilities : undefined,
+        } : {}) },
       );
-      for (const capability of descriptor.capabilities) {
-        if (!broker.has(capability)) {
-          throw new ThMiniAppProtocolError("capability_unavailable", `Capability ${capability} is not available for this App.`);
-        }
-      }
       const inputBytes = thMiniAppJsonByteLength(input.input);
       if (inputBytes > 1024 * 1024) throw new ThMiniAppProtocolError("limit_exceeded", "The method input exceeds the size limit.");
       const inputSchema = compileThMiniAppJsonSchema(descriptor.inputSchema);
@@ -281,7 +272,7 @@ export class ThMiniAppRuntime {
     method: string,
     backend: ThMiniAppLoadedBackendPackage,
     capabilities: ThMiniAppRuntimeCapabilityOptions,
-    invocation: { allowedCapabilities?: readonly ThMiniAppCapability[]; signal?: AbortSignal } = {},
+    invocation: Pick<ThMiniAppCapabilityEnvironment, "allowedCapabilities" | "allowedOperations" | "signal"> = {},
   ) {
     return new ThMiniAppCapabilityBroker({
       ...capabilities,
@@ -290,7 +281,10 @@ export class ThMiniAppRuntime {
       requestId,
       method,
       appRoot: backend.root,
-      ...(invocation.allowedCapabilities ? { allowedCapabilities: invocation.allowedCapabilities } : {}),
+      allowedOperations: invocation.allowedOperations,
+      allowedCapabilities: invocation.allowedCapabilities?.filter((value) =>
+        !capabilities.allowedCapabilities || capabilities.allowedCapabilities.includes(value),
+      ) ?? capabilities.allowedCapabilities,
       ...(invocation.signal ? { signal: invocation.signal } : {}),
     });
   }

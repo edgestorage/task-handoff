@@ -32,7 +32,7 @@
               <Monitor v-else-if="item.kind === 'remote-desktop'" :size="14" class="session-tab-icon" />
               <BrowserTabIcon v-else-if="item.kind === 'embedded-browser'" :src="item.faviconUrl" :size="14" class="session-tab-icon" />
               <AppWindow v-else-if="item.kind === 'app'" :size="14" class="session-tab-icon" />
-              <Boxes v-else-if="item.kind === 'th-mini-app'" :size="14" class="session-tab-icon" />
+              <ThMiniAppIcon v-else-if="item.kind === 'th-mini-app'" :app="item.thMiniApp" :size="14" class="session-tab-icon" />
               <LayoutGrid v-else-if="item.kind === 'th-mini-app-catalog'" :size="14" class="session-tab-icon" />
               <FolderTree v-else-if="item.kind === 'files'" :size="14" class="session-tab-icon" />
               <FileDiff v-else-if="item.kind === 'changes-review'" :size="14" class="session-tab-icon" />
@@ -65,11 +65,12 @@
             <Pencil :size="14" />
             <span>{{ t("sessions.tabs.rename") }}</span>
           </ContextMenuItem>
+          <ThMiniAppSaveMenuItem v-if="item.thMiniApp" :app="item.thMiniApp" />
           <ContextMenuItem v-if="item.favorite" class="instance-action-item" :disabled="item.favorite.disabled" @select="item.favorite.toggle()">
             <Star :size="14" aria-hidden="true" />
             <span>{{ t(item.favorite.disabled ? 'stories.resources.websiteFavoritesFull' : item.favorite.selected ? 'stories.resources.removeFavorite' : 'stories.resources.addFavorite', { label: item.label }) }}</span>
           </ContextMenuItem>
-          <ContextMenuSeparator v-if="item.rename || item.favorite" />
+          <ContextMenuSeparator v-if="item.rename || item.favorite || item.thMiniApp?.hasProject" />
           <ContextMenuItem class="instance-action-item" :disabled="item.closing" @select="$emit('close', item.key)">
             <X :size="14" />
             <span>{{ item.closeLabel }}</span>
@@ -82,7 +83,8 @@
   </ResourceTabStrip>
   <Teleport to="body">
     <div v-if="pointerDrag" class="session-tab-pointer-overlay" :style="pointerOverlayStyle" aria-hidden="true">
-      <component :is="dragIcon" :size="14" class="session-tab-icon" />
+      <ThMiniAppIcon v-if="pointerDrag.item.kind === 'th-mini-app'" :app="pointerDrag.item.thMiniApp" :size="14" class="session-tab-icon" />
+      <component :is="dragIcon" v-else :size="14" class="session-tab-icon" />
       <strong>{{ pointerDrag.item.label }}</strong>
     </div>
     <Transition name="session-tab-detail">
@@ -97,13 +99,16 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, watch, type ComponentPublicInstance } from "vue";
 import { useI18n } from "vue-i18n";
-import { AppWindow, Boxes, FileDiff, FolderTree, GitBranch, Globe2, LayoutGrid, Monitor, Pencil, Star, Terminal, X } from "@lucide/vue";
+import { AppWindow, FileDiff, FolderTree, GitBranch, Globe2, LayoutGrid, Monitor, Pencil, Star, Terminal, X } from "@lucide/vue";
 import type { ComposerMentionCandidate } from "@task-handoff/control-plane-client";
+import type { ThMiniAppRecord } from "@task-handoff/protocol/th-mini-apps";
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuTrigger } from "../../../components/ui/context-menu";
 import { composerHoverMentionKey, useComposerHoverMentionController } from "../../../components/ai-session/hoverMention";
 import { translateApiError } from "../../../i18n/apiError";
 import { showControlPlaneToast } from "../useControlPlaneToasts";
 import BrowserTabIcon from "../shared/BrowserTabIcon.vue";
+import ThMiniAppIcon from "../shared/ThMiniAppIcon.vue";
+import ThMiniAppSaveMenuItem from "../shared/ThMiniAppSaveMenuItem.vue";
 import ResourceTabItem from "../shared/ResourceTabItem.vue";
 import { focusResourceTabTitleInput } from "../shared/resourceTabRename.ts";
 import { animateResourceTabEnter } from "../shared/resourceTabEnter.ts";
@@ -120,6 +125,7 @@ export type StoryResourceTabItem = {
   kind: "terminal" | "app" | "th-mini-app" | "th-mini-app-catalog" | "remote-desktop" | "embedded-browser" | "files" | "changes-review" | "worktrees";
   status?: string;
   faviconUrl?: string;
+  thMiniApp?: ThMiniAppRecord;
   mentionCandidate?: ComposerMentionCandidate;
   closing?: boolean;
   rename?: "enabled" | "unavailable";
@@ -362,7 +368,6 @@ const dragIcon = computed(() => {
   if (kind === "remote-desktop") return Monitor;
   if (kind === "embedded-browser") return Globe2;
   if (kind === "app") return AppWindow;
-  if (kind === "th-mini-app") return Boxes;
   if (kind === "th-mini-app-catalog") return LayoutGrid;
   if (kind === "files") return FolderTree;
   if (kind === "changes-review") return FileDiff;

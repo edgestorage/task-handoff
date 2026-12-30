@@ -4,11 +4,10 @@ import type {
   ControlPlaneInstanceResourceEntry,
 } from '@task-handoff/control-plane-client';
 import { normalizeManualStoryOrder, orderStorySessionRootsByPin, reorderStoryKeys } from '@task-handoff/control-plane-client';
-import type { Story, StoryDocument } from '@task-handoff/protocol/stories';
+import type { Story } from '@task-handoff/protocol/stories';
 import type { StorySortMode } from './story-view-preferences';
 import { deriveAiSessionForest, flattenAiSessionForest } from '@task-handoff/protocol/ai-session-hierarchy';
 
-export const STORY_TREE_DOCUMENT_LIMIT = 5;
 export const STORY_TREE_ROW_GAP = 8;
 
 export type StoryTreeSession = {
@@ -140,12 +139,6 @@ export function unassignedStoryRootInstanceIds(snapshot: ControlPlaneAiSessions 
   return new Set(storyTreeSessionForest(snapshot).roots
     .filter((root) => !root.session.storyId)
     .map((root) => root.session.instanceId));
-}
-
-export function visibleStoryTreeDocuments(documents: readonly StoryDocument[], expanded: boolean) {
-  return expanded || documents.length <= STORY_TREE_DOCUMENT_LIMIT
-    ? documents
-    : documents.slice(-STORY_TREE_DOCUMENT_LIMIT);
 }
 
 export function mergeStoryTreeSnapshot(current: readonly Story[], incoming: readonly Story[], unavailableNodeIds: readonly string[]) {

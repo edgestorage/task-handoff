@@ -39,36 +39,39 @@
       @leave-cancelled="cancelDisclosureTransition"
     >
       <div v-if="interactive && expanded" class="ai-session-tool-activity-expanded">
-        <div class="ai-session-tool-activity-expanded-content">
-          <span v-if="loading || (!contentLoaded && !error && !unavailable)">{{ t("sessions.timeline.activityLoading") }}</span>
-          <span v-else-if="error" role="alert">{{ error }}</span>
-          <span v-else-if="unavailable">{{ t("sessions.timeline.activityUnavailable") }}</span>
-          <template v-else-if="displayNodes.length">
-            <template v-for="node in displayNodes" :key="node.id">
-              <article
-                v-if="node.type === 'message'"
-                class="ai-session-tool-activity-message"
-                :class="{ 'ai-session-tool-activity-message-user': node.message.type === 'user-message' }"
-              >
-                <MarkdownContent :content="node.message.text" :code-tools="markdownCodeTools" />
-              </article>
-              <AiSessionActivityGroup v-else :activities="node.activities" :instance-id="instanceId" :session-id="sessionId" open :summary-visible="false" @add-to-conversation="$emit('addToConversation', $event)" />
+        <ScrollArea class="ai-session-tool-activity-scroll" :horizontal="false" fade-top fade-bottom>
+          <div ref="activityContent" class="ai-session-tool-activity-expanded-content">
+            <span v-if="loading || (!contentLoaded && !error && !unavailable)">{{ t("sessions.timeline.activityLoading") }}</span>
+            <span v-else-if="error" role="alert">{{ error }}</span>
+            <span v-else-if="unavailable">{{ t("sessions.timeline.activityUnavailable") }}</span>
+            <template v-else-if="displayNodes.length">
+              <template v-for="node in displayNodes" :key="node.id">
+                <article
+                  v-if="node.type === 'message'"
+                  class="ai-session-tool-activity-message"
+                  :class="{ 'ai-session-tool-activity-message-user': node.message.type === 'user-message' }"
+                >
+                  <MarkdownContent :content="node.message.text" :code-tools="markdownCodeTools" />
+                </article>
+                <AiSessionActivityGroup v-else :activities="node.activities" :instance-id="instanceId" :session-id="sessionId" open :summary-visible="false" @add-to-conversation="$emit('addToConversation', $event)" />
+              </template>
             </template>
-          </template>
-          <span v-else>{{ t("sessions.timeline.noActivities") }}</span>
-        </div>
+            <span v-else>{{ t("sessions.timeline.noActivities") }}</span>
+          </div>
+        </ScrollArea>
       </div>
     </Transition>
   </section>
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { ChevronDown, ListTree, LoaderCircle } from "@lucide/vue";
 import type { AiSessionTimelineActivity } from "@task-handoff/protocol/ai-sessions";
 import type { AiSessionLifecycle, AiSessionPhase, AiSessionTool } from "../../api/types";
 import MarkdownContent from "@task-handoff/web-theme/MarkdownContent.vue";
+import { ScrollArea } from "../ui/scroll-area";
 import { aiSessionActivityText } from "./aiSessionActivityText";
 import AiSessionActivityGroup from "./AiSessionActivityGroup.vue";
 import type { TimelineTurnNode } from "./timelineActivities";
@@ -128,6 +131,19 @@ const displayNodes = computed<TimelineTurnNode[]>(() => props.nodes.length
   : props.activities.length
     ? [{ id: `activities:${props.activities[0].id}`, type: "activities", activities: props.activities }]
     : []);
+
+const activityContent = ref<HTMLElement>();
+const latestItemId = computed(() => {
+  const last = displayNodes.value.at(-1);
+  return last?.type === "activities" ? last.activities.at(-1)?.id : last?.id;
+});
+watch([activityContent, latestItemId], async ([content], [previousContent]) => {
+  const viewport = content?.closest<HTMLElement>("[data-task-handoff-scroll-viewport]");
+  if (!viewport) return;
+  if (content === previousContent && viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop > 2) return;
+  await nextTick();
+  viewport.scrollTop = viewport.scrollHeight;
+});
 
 const count = computed(() => Math.max(0, props.toolCallsSinceLastMessage));
 const visible = computed(() => props.status === "running" || props.status === "waiting");
@@ -326,16 +342,29 @@ const statusText = computed(() => {
   line-height: 1.45;
 }
 .ai-session-tool-activity-expanded {
+  --tool-activity-gap: 6px;
+  --tool-activity-line-height: 1.45;
   flex: 0 0 100%;
   min-width: 0;
   transition: height 180ms ease, opacity 180ms ease;
   will-change: height;
 }
+.ai-session-tool-activity-scroll > :deep([data-task-handoff-scroll-viewport]) {
+  --activity-step: calc(1lh + var(--tool-activity-gap));
+  --activity-peek: 18px;
+  line-height: var(--tool-activity-line-height);
+  max-height: min(228px, 35dvh);
+  @supports (max-height: round(down, 100px, 1lh)) {
+    --full-rows-limit: min(35dvh - var(--activity-peek), 8 * var(--activity-step));
+    max-height: calc(round(down, var(--full-rows-limit), var(--activity-step)) + var(--activity-peek));
+  }
+}
 .ai-session-tool-activity-expanded-content {
   display: grid;
-  gap: 6px;
+  gap: var(--tool-activity-gap);
   min-width: 0;
-  padding-top: 6px;
+  padding-top: var(--tool-activity-gap);
+  padding-inline-end: var(--scrollbar-track-size);
 }
 .tool-activity-expand-enter-active,
 .tool-activity-expand-leave-active { overflow: hidden; }

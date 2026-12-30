@@ -17,6 +17,7 @@ import {
   parseAiSessionResourceMentionPath,
 } from '@task-handoff/protocol/ai-sessions';
 import { normalizeAppSessionStatus } from '@task-handoff/protocol/app-sessions';
+import type { ThMiniAppMentionCandidate } from './th-mini-app-input.ts';
 
 export type AiSessionMentionToken = { start: number; end: number; query: string };
 export type InstanceMentionSource = {
@@ -36,7 +37,7 @@ export type InstanceMentionCandidate = {
   status: string;
   connectionStatus: string;
 };
-export type ComposerMentionCandidate = AiSessionMentionCandidate | AiSessionResourceMentionCandidate | AiSessionBrowserTargetMentionCandidate | InstanceMentionCandidate;
+export type ComposerMentionCandidate = AiSessionMentionCandidate | AiSessionResourceMentionCandidate | AiSessionBrowserTargetMentionCandidate | InstanceMentionCandidate | ThMiniAppMentionCandidate;
 
 export function instanceMentionCandidate(instance: InstanceMentionSource, disambiguate = false): InstanceMentionCandidate {
   return {
@@ -123,12 +124,13 @@ export function aiSessionMentionDescription(candidate: AiSessionResourceMentionC
   return [candidate.description, status, candidate.cwd].filter(Boolean).join(' · ');
 }
 
-const kindOrder: Record<AiSessionReferenceKind, number> = {
+const kindOrder: Record<ComposerMentionCandidate['kind'], number> = {
   plugin: 0,
   skill: 1,
   file: 2,
   directory: 3,
   app: 4,
+  'th-mini-app': 4.5,
   terminal: 5,
   instance: 6,
   'ai-session': 7,
@@ -180,7 +182,7 @@ export function mergeMentionCandidates<T extends Pick<ComposerMentionCandidate, 
   const serverFilteredSourceIndexes = new Set(options.serverFilteredSourceIndexes ?? []);
   for (const [sourceIndex, source] of sources.entries()) {
     for (const candidate of source) {
-      if (!supports(candidate.kind)) continue;
+      if (candidate.kind !== 'th-mini-app' && !supports(candidate.kind)) continue;
       const key = mentionCandidateKey(candidate);
       merged.set(key, candidate);
       // When the server already applied a richer query (for example AI Session

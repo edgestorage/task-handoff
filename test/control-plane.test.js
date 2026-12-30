@@ -8767,12 +8767,14 @@ test("node agent starts localhost runtime as a host controlled-instance process"
       "const fs = require('node:fs');",
       "const http = require('node:http');",
       "const port = Number(process.env.TASK_HANDOFF_WEB_PORT);",
+      "const processIncarnationId = `local-${process.pid}`;",
       "(async () => {",
       "const registered = await fetch(`${process.env.TASK_HANDOFF_NODE_AGENT_URL}/api/node-agent/instances/${process.env.TASK_HANDOFF_INSTANCE_ID}/register`, {",
       "  method: 'POST',",
       "  headers: { 'content-type': 'application/json', authorization: `Bearer ${process.env.TASK_HANDOFF_REGISTRATION_TOKEN}` },",
       "  body: JSON.stringify({",
       "    instanceId: process.env.TASK_HANDOFF_INSTANCE_ID,",
+      "    processIncarnationId,",
       "    nodeId: process.env.TASK_HANDOFF_NODE_ID,",
       "    runtimeId: process.env.TASK_HANDOFF_RUNTIME_ID,",
       `    protocolVersion: '${CONTROL_PLANE_PROTOCOL_VERSION}',`,
@@ -8790,6 +8792,7 @@ test("node agent starts localhost runtime as a host controlled-instance process"
       "  headers: { 'content-type': 'application/json', authorization: `Bearer ${process.env.TASK_HANDOFF_REGISTRATION_TOKEN}` },",
       "  body: JSON.stringify({",
       "    status: 'running',",
+      "    processIncarnationId,",
       "    health: 'ok',",
       `    protocolVersion: '${CONTROL_PLANE_PROTOCOL_VERSION}',`,
       "    build: { component: 'controlled-instance' },",
@@ -8872,6 +8875,7 @@ test("node agent starts localhost runtime as a host controlled-instance process"
   assert.equal(started.json().data.target.web, `http://127.0.0.1:${started.json().data.runtime.port}`);
   assert.equal(started.json().data.target.status, "reachable");
   const firstPid = started.json().data.runtime.pid;
+  assert.equal(app.nodeAgentState.requireInstance("inst_local_process").processIncarnationId, `local-${firstPid}`);
   const envLines = fs.readFileSync(envLog, "utf8").trim().split(/\n/).map((line) => JSON.parse(line));
   assert.equal(envLines[0].argv.includes("--receiver-auto-start"), false);
   assert.equal(envLines[0].runtimeKind, "local");
@@ -8904,6 +8908,7 @@ test("node agent starts localhost runtime as a host controlled-instance process"
   assert.equal(restarted.statusCode, 200);
   assert.equal(restarted.json().data.status, "running");
   assert.notEqual(restarted.json().data.runtime.pid, firstPid);
+  assert.equal(app.nodeAgentState.requireInstance("inst_local_process").processIncarnationId, `local-${restarted.json().data.runtime.pid}`);
   await waitForProcessExit(firstPid, "replaced localhost controlled instance");
   const restartedEnvLines = fs.readFileSync(envLog, "utf8").trim().split(/\n/).map((line) => JSON.parse(line));
   assert.equal(restartedEnvLines.length, 2);
@@ -10115,6 +10120,20 @@ test("node agent rejects heartbeat reports from an obsolete process incarnation"
   assert.equal(duplicateRegistration.statusCode, 201, duplicateRegistration.body);
   assert.equal(duplicateRegistration.json().data.status, "running");
 
+  const registerProcess = (processIncarnationId) => app.inject({
+    method: "POST",
+    url: "/api/node-agent/instances/inst_incarnation/register",
+    headers: { authorization: `Bearer ${registrationToken}` },
+    payload: { protocolVersion: CONTROL_PLANE_PROTOCOL_VERSION, appInventory: emptyAppInventory(), processIncarnationId },
+  });
+  const before = app.nodeAgentState.requireInstance("inst_incarnation");
+  for (const identity of ["unrelated-process", undefined]) {
+    const conflicting = await registerProcess(identity);
+    assert.equal(conflicting.statusCode, 409);
+    assert.equal(conflicting.json().error.code, "INSTANCE_PROCESS_INCARNATION_MISMATCH");
+  }
+  assert.equal(app.nodeAgentState.requireInstance(before.id).stateRevision, before.stateRevision);
+
   const staleHeartbeat = await app.inject({
     method: "POST",
     url: "/api/node-agent/instances/inst_incarnation/heartbeat",
@@ -10132,6 +10151,18 @@ test("node agent rejects heartbeat reports from an obsolete process incarnation"
   const stored = app.nodeAgentState.controlledInstances.get("inst_incarnation");
   assert.equal(stored.status, "running");
   assert.equal(stored.health, currentHeartbeat.json().data.health);
+  assert.equal(stored.processIncarnationId, "process-current");
+  app.nodeAgentState.applyInstanceLifecycle(stored.id, { type: "local-process-spawned" });
+  assert.throws(() => app.nodeAgentState.heartbeatInstance(stored.id, {
+    protocolVersion: CONTROL_PLANE_PROTOCOL_VERSION,
+    appInventory: emptyAppInventory(),
+    processIncarnationId: "process-current",
+    status: "running",
+  }, registrationToken), { code: "INSTANCE_PROCESS_INCARNATION_MISMATCH" });
+  const replacement = await registerProcess("process-replacement");
+  assert.equal(replacement.statusCode, 201, replacement.body);
+  assert.equal(app.nodeAgentState.requireInstance(stored.id).processIncarnationId, "process-replacement");
+  assert.equal((await registerProcess("process-current")).statusCode, 409);
 });
 
 test("node agent migrates legacy local stored endpoint-shaped instances on startup", async (t) => {

@@ -145,6 +145,7 @@ const props = withDefaults(defineProps<{
   fileLinks?: boolean;
   instanceId: string;
   isLatest?: boolean;
+  heightManagedByTimeline?: boolean;
   responseContent?: string;
   showQueue?: boolean;
   retryWarning?: string;
@@ -223,8 +224,8 @@ provide(selectionFilesKey, computed(() => props.fileLinks ? {
 const turnElement = ref<HTMLElement>();
 const turnContentElement = ref<HTMLElement>();
 const turnMinHeight = ref(0);
-const turnHeightBuffer = createLatestTurnHeightBuffer(100);
-let turnResizeObserver: ResizeObserver | undefined;
+const turnHeightBuffer = createLatestTurnHeightBuffer();
+let stopObservingTurnHeight: (() => void) | undefined;
 let heightReclaimAnimation: Animation | undefined;
 let heightReclaimAnchorElement: HTMLElement | undefined;
 let heightReclaimLayoutActive = false;
@@ -304,29 +305,28 @@ function bufferLatestTurnHeight() {
 }
 
 function observeTurnHeight() {
-  turnResizeObserver?.disconnect();
-  turnResizeObserver = undefined;
+  stopObservingTurnHeight?.();
+  stopObservingTurnHeight = undefined;
   const content = turnContentElement.value;
-  if (!content) {
+  if (!content || props.heightManagedByTimeline || !props.isLatest || props.tone !== "detail") {
     turnMinHeight.value = 0;
     return;
   }
   bufferLatestTurnHeight();
   if (typeof ResizeObserver !== "undefined") {
-    turnResizeObserver = new ResizeObserver(bufferLatestTurnHeight);
-    turnResizeObserver.observe(content);
+    stopObservingTurnHeight = turnHeightBuffer.observe(content, bufferLatestTurnHeight);
   }
 }
 
 watch(turnContentElement, () => void nextTick(observeTurnHeight), { flush: "post" });
-watch(() => [props.isLatest, props.tone] as const, () => {
+watch([() => props.isLatest, () => props.tone, () => props.heightManagedByTimeline], () => {
   cancelHeightReclaim();
   turnHeightBuffer.reset();
   turnMinHeight.value = 0;
   void nextTick(observeTurnHeight);
 });
 onBeforeUnmount(() => {
-  turnResizeObserver?.disconnect();
+  stopObservingTurnHeight?.();
   cancelHeightReclaim();
 });
 onBeforeUpdate(() => {

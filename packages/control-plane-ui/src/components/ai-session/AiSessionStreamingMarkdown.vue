@@ -223,8 +223,6 @@ watch(
   --blockquote-fg: var(--markdown-muted-color, var(--text-muted, currentColor));
   --footnote-border: var(--markdown-border-color, var(--line, currentColor));
   --hr-border: var(--markdown-border-color, var(--line, currentColor));
-  --inline-code-bg: var(--markdown-code-bg, var(--surface, rgb(127 127 127 / 14%)));
-  --inline-code-border: var(--markdown-border-color, var(--line-subtle, transparent));
   --link-color: var(--markdown-link-color, currentColor);
   --list-counter-marker: var(--markdown-text-color, var(--text, currentColor));
   --list-marker: var(--markdown-text-color, var(--text, currentColor));
@@ -277,14 +275,14 @@ watch(
 }
 
 .ai-session-streaming-markdown :deep(.inline-code) {
-  border: 1px solid var(--inline-code-border);
+  border: 0;
   border-radius: 4px;
-  background: var(--inline-code-bg);
-  color: var(--text, inherit);
+  background: var(--markdown-inline-code-bg);
+  color: var(--markdown-inline-code-color, inherit);
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
-  font-size: 0.9em;
+  font-size: var(--markdown-inline-code-font-size, 0.9em);
   line-height: inherit;
-  padding: 0.12em 0.35em;
+  padding: var(--markdown-inline-code-padding);
 }
 
 .ai-session-streaming-markdown :deep(del) {

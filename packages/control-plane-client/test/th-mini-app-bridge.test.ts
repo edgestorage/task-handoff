@@ -52,7 +52,7 @@ class TestMessagePort {
 }
 
 function sdkRequest(
-  operation: "backend.invoke" | "backend.cancel" | "backend.catalog" | "session.getState" | "session.sendMessage",
+  operation: "backend.invoke" | "backend.cancel" | "backend.catalog" | "session.getState" | "session.sendMessage" | "session.setInput",
   payload: unknown,
   requestId = "sdk-request-1",
 ) {
@@ -95,6 +95,7 @@ test("standalone apps get immutable metadata, no legacy aliases and a settled se
   assert.ok(Object.isFrozen(sdk.app));
   for (const key of ["agent", "composer", "ui", "context"]) assert.equal(key in sdk, false);
   await assert.rejects(sdk.session.getState(), { code: "no_session_context" });
+  await assert.rejects(sdk.session.setInput({ text: "张三" }), { code: "no_session_context" });
   await assert.rejects(sdk.session.sendMessage({ text: " " }), { code: "input_invalid" });
 });
 
@@ -135,6 +136,40 @@ test("session access is bound by the host and separates read, send, steering and
   aiSession.confirm = async () => { host.close(); return true; };
   await denied(host, send, "cancelled");
   assert.equal(sent.length, 1);
+});
+
+test("session.input writes only the bound composer, never discloses drafts or authorizes sending", async () => {
+  const { windowObject, port1, handshakes } = createPortBootstrapContext();
+  const edits: unknown[] = [];
+  const aiSession: ThMiniAppSessionHost = {
+    id: "bound", current: () => ({ id: "bound", agent: "codex", status: "running", queue: { items: [] } }) as ReturnType<ThMiniAppSessionHost["current"]>,
+    subscribe: () => () => {}, confirm: async () => assert.fail(), send: async () => assert.fail(),
+    setInput(edit) { edits.push(edit); return true; },
+  };
+  const options = { instanceId: "instance", appId: "owner", appName: "通讯录", sessionId: "bridge", capabilities: bridge, api: bridgeApi(), aiSession };
+  const host = createThMiniAppBridgePortHost({ ...options, handshakeNonce, hostPermissions: ["session.input"] });
+  const endpoint = new TestMessagePort();
+  endpoint.postMessage = data => port1.onmessage?.({ data });
+  port1.postMessage = data => endpoint.onmessage?.({ data });
+  assert.ok(host.acceptHandshake(handshakes[0].message, endpoint as unknown as MessagePort));
+  const session = (windowObject.thapp as any).session;
+  assert.equal(await session.setInput({ text: " 张三 ", mentionSelf: true, appId: "other", sessionId: "other" }), undefined);
+  await session.setInput({ text: "", mode: "replace", focus: false });
+  await assert.rejects(session.setInput({ text: "hello", mentionSelf: "true" }), { code: "input_invalid" });
+  await assert.rejects(session.getState(), { code: "capability_denied" });
+  await assert.rejects(session.sendMessage({ text: "hello" }), { code: "capability_denied" });
+  windowObject.navigator = { userActivation: { isActive: false } };
+  await assert.rejects(session.setInput({ text: "background" }), { code: "capability_denied" });
+  const native = createThMiniAppBridgeHost({ ...options, token, hostPermissions: ["session.send", "session.read"] });
+  const request = nativeEnvelope(sdkRequest("session.setInput", { text: "unauthorized" }));
+  const result = await native.handleMessage(request);
+  assert.equal(result && !result.ok && result.error.code, "capability_denied");
+  assert.deepEqual(edits, [
+    { text: " 张三 ", mode: "insert", focus: true, app: { id: "owner", name: "通讯录" } },
+    { text: "", mode: "replace", focus: false, app: undefined },
+  ]);
+  host.close();
+  native.close();
 });
 
 test("session changes reach the injected SDK once and unsubscribe on disposal", async () => {

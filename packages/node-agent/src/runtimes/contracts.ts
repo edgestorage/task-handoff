@@ -44,6 +44,7 @@ export type ExecutorContext = {
   privateConfigPath?: string;
   gitWorkspaceProvisioning?: GitWorkspaceProvisioningInput;
   completeGitWorkspaceProvisioning?: () => void;
+  onLocalProcessSpawned?: () => void;
   signal?: AbortSignal;
   /** Private accepted request; never projected into the instance wire model. */
   operationIntent?: import("../persistence/topology-repository.ts").InstanceOperationIntent;

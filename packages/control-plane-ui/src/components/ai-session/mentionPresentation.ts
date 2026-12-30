@@ -1,17 +1,16 @@
-import type { InstanceMentionSource } from "@task-handoff/control-plane-client";
+import type { ComposerReference, InstanceMentionSource } from "@task-handoff/control-plane-client";
 import {
   parseAiSessionBrowserTargetMentionPath,
   parseAiSessionInstanceMentionPath,
   parseAiSessionResourceMentionPath,
-  type AiSessionReference,
 } from "@task-handoff/protocol/ai-sessions";
 import { aiSessionStatusKeys, runtimeTypeKeys, type Translate } from "../../i18n/status.ts";
 import type { AiSessionMentionPreview } from "./mentions.ts";
 import { instanceMentionStatus } from "./resourceMentionNavigation.ts";
 
-export function mentionDisplayName(reference: AiSessionReference, translate: Translate) {
+export function mentionDisplayName(reference: ComposerReference, translate: Translate) {
   const { kind, name, path } = reference;
-  if (kind === "file" || kind === "directory" || kind === "skill") return name;
+  if (kind === "file" || kind === "directory" || kind === "skill" || kind === "th-mini-app") return name;
   const target = kind === "instance"
     ? { resourceId: parseAiSessionInstanceMentionPath(path) }
     : kind === "browser-tab"
@@ -25,12 +24,13 @@ export function mentionDisplayName(reference: AiSessionReference, translate: Tra
 }
 
 export function mentionTooltipDetail(
-  reference: AiSessionReference,
+  reference: ComposerReference,
   preview: AiSessionMentionPreview | undefined,
   instance: InstanceMentionSource | undefined,
   translate: Translate,
 ) {
   switch (reference.kind) {
+    case "th-mini-app": return reference.path;
     case "file":
     case "directory":
       return reference.path !== reference.name ? reference.path : undefined;

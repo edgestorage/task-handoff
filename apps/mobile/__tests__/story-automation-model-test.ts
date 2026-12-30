@@ -14,6 +14,7 @@ test('creates a valid mobile Automation payload from the selected Action', () =>
   expect(storyAutomationCreateInput(draft, story.id)).toEqual(expect.objectContaining({
     storyId: story.id,
     actionId: 'deploy',
+    policy: { sessionMode: 'reuse', maxConcurrentRuns: 1, whenBusy: 'skip' },
     schedule: { scheduleKind: 'interval', intervalMs: 3_600_000 },
   }));
 });
@@ -24,7 +25,8 @@ test('Automation updates do not resend immutable Story and Action ownership', ()
     effectiveStatus: 'scheduled', currentRuns: [],
   });
   const input = storyAutomationUpdateInput(storyAutomationDraft(story, status));
-  expect(input).toEqual(expect.objectContaining({ schedule: status.automation.schedule, policy: status.automation.policy }));
+  expect(input).toEqual(expect.objectContaining({ schedule: status.automation.schedule, policy: { ...status.automation.policy, sessionMode: 'new' } }));
+  expect(storyAutomationUpdateInput(storyAutomationDraft(story, status, false)).policy).toEqual(status.automation.policy);
   expect(input).not.toHaveProperty('storyId');
   expect(input).not.toHaveProperty('actionId');
 });

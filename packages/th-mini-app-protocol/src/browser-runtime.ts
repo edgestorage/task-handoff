@@ -257,6 +257,19 @@ function thMiniAppSdkFacadeSource(
     tools,
     session: Object.freeze({
       getState() { return call("session.getState", {}).then(Object.freeze); },
+      setInput(input) {
+        if (!input || typeof input.text !== "string" ||
+          (input.mode !== undefined && !["insert", "append", "replace"].includes(input.mode)) ||
+          (input.focus !== undefined && typeof input.focus !== "boolean") ||
+          (input.mentionSelf !== undefined && typeof input.mentionSelf !== "boolean")) {
+          return Promise.reject(sdkError("input_invalid", "Invalid session input."));
+        }
+        if (document.hidden || window.navigator?.userActivation?.isActive === false) {
+          return Promise.reject(sdkError("capability_denied", "A user action is required to edit the input."));
+        }
+        const { text, mode, focus, mentionSelf } = input;
+        return call("session.setInput", { text, mode, focus, mentionSelf }).then(() => undefined);
+      },
       onStateChange(listener) {
         if (typeof listener !== "function") throw sdkError("input_invalid", "Expected a session state listener.");
         stateListeners.add(listener);

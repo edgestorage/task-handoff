@@ -3746,11 +3746,16 @@ export const INSTANCE_LIVENESS_TIMEOUT_MS = 30_000;
 
 export type InstanceLivenessState = "fresh" | "expired" | "unknown";
 
-export function instanceLivenessAt(lastHeartbeatAt: string | undefined, nowMs: number): InstanceLivenessState {
-  if (!lastHeartbeatAt) return "unknown";
+export function instanceHeartbeatAgeMs(lastHeartbeatAt: string | undefined, nowMs: number): number | undefined {
+  if (!lastHeartbeatAt) return undefined;
   const heartbeatAt = Date.parse(lastHeartbeatAt);
-  if (!Number.isFinite(heartbeatAt)) return "unknown";
-  return Math.max(0, nowMs - heartbeatAt) > INSTANCE_LIVENESS_TIMEOUT_MS ? "expired" : "fresh";
+  return Number.isFinite(heartbeatAt) ? Math.max(0, nowMs - heartbeatAt) : undefined;
+}
+
+export function instanceLivenessAt(lastHeartbeatAt: string | undefined, nowMs: number): InstanceLivenessState {
+  const ageMs = instanceHeartbeatAgeMs(lastHeartbeatAt, nowMs);
+  if (ageMs === undefined) return "unknown";
+  return ageMs > INSTANCE_LIVENESS_TIMEOUT_MS ? "expired" : "fresh";
 }
 
 export function projectInstanceConnectionStatus(input: {

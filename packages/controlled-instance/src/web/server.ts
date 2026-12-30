@@ -117,7 +117,7 @@ import { AppInstallEnvironmentError, AppInstallEnvironmentManager } from "./app-
 import { configSyncPresets, configSyncPrograms, listConfigSyncFolders, runConfigSync, runConfigSyncBatch, type ConfigSyncOptions } from "./config-sync";
 import { ConfigSyncRequestSchema, type ConfigSyncRequest } from "@task-handoff/protocol/config-sync";
 import { aiSessionRetentionCandidates, aiSessionRootNode, aiSessionSubtreePostorder, deriveAiSessionForest } from "@task-handoff/protocol/ai-session-hierarchy";
-import { AiSessionHistorySearchInputSchema, isAiSessionSideChat } from "@task-handoff/protocol/ai-sessions";
+import { AiSessionHistorySearchInputSchema, isAiSessionRootSession, isAiSessionSideChat } from "@task-handoff/protocol/ai-sessions";
 import { searchInstanceAiSessionHistory } from "./ai-session-history-search.ts";
 import { applyManagedCodexModelConfig, codexProviderId, type ManagedCodexModelConfigResult } from "./codex-model-config";
 import { CodexBuiltinProviderRuntime } from "./codex-builtin-provider";
@@ -2857,8 +2857,19 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
 
   app.post<{ Body: unknown }>("/api/internal/node-agent/story-automation/ai-sessions", nodeAgentProcessRoute, async (request, reply) => {
     try {
-      const body = await applyAssistantStorySessionPolicy(StoryAutomationInstanceCreateInputSchema.parse(request.body || {}));
+      const { reuseSession, ...body } = await applyAssistantStorySessionPolicy(StoryAutomationInstanceCreateInputSchema.parse(request.body || {}));
       const senderControlPlaneId = aiSessionSenderControlPlaneId(request.headers);
+      const existing = reuseSession && aiSessions.get(reuseSession.id);
+      if (existing && existing.storyId === body.storyId && existing.agent === body.agent && isAiSessionRootSession(existing)) {
+        await aiSessionController.sendMessage(existing.id, {
+          message: body.message,
+          clientRequestId: body.clientRequestId,
+          mode: reuseSession.whenBusy === "skip" ? "immediate" : "auto",
+          senderControlPlaneId,
+        });
+        publishAiSessionSnapshot("control-action");
+        return { data: StoryAutomationInstanceCreateResultSchema.parse({ disposition: "reused", aiSessionId: existing.id }) };
+      }
       let result: AiSessionCreateResult;
       if (body.gitSelection || body.workspaceSelection) {
         result = await repositoryAiSessionWorkspace.createAiSessionWorkspace({ ...body, attachments: [], references: [] }, senderControlPlaneId);

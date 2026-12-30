@@ -75,6 +75,7 @@ export type AiSessionPatch = Partial<
 };
 
 export type ApplyAiSessionPatchOptions = {
+  goalTriggerObjective?: string;
   updatedAt?: string;
   preserveUpdatedAt?: boolean;
   replaceActivity?: boolean;
@@ -106,7 +107,11 @@ function buildAiSessionPatch(
     approvals: current.counters.approvals + counterDelta.approvals,
   };
   const updatedAt = options.preserveUpdatedAt ? current.updatedAt : options.updatedAt ?? current.updatedAt;
-  const turnPatch = options.suppressPromptTurn ? { ...patch, userPrompt: undefined } : patch;
+  const turnPatch = {
+    ...patch,
+    userPrompt: options.suppressPromptTurn ? undefined : patch.userPrompt,
+    goalTriggerObjective: options.goalTriggerObjective,
+  };
   const turns = options.suppressTurnUpdate
     ? options.replaceTurns ? normalizeTurns(patch.turns) : current.turns
     : updateTurns(options.replaceTurns ? undefined : current.turns, turnPatch, updatedAt, options.meta);
@@ -427,7 +432,10 @@ export function reduceAiSessionRealtime(
       phase: event.phase || "thinking",
       nextInputSuggestion: undefined,
       nextInputSuggestionError: undefined,
-    }, { updatedAt, meta, clearError: true });
+    }, {
+      updatedAt, meta, clearError: true,
+      goalTriggerObjective: current.goal?.status === "active" ? current.goal.objective : undefined,
+    });
   }
   if (event.kind === "user-message") {
     return applyAiSessionPatch(current, {

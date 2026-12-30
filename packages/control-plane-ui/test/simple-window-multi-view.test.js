@@ -175,7 +175,7 @@ test("standalone renders Home, Story, Board, AI, and Agent without main workbenc
   assert.doesNotMatch(workbench, /<AgentView v-if="!standaloneMode/);
 });
 
-test("compact and standalone approvals sit left of the titlebar sidebar button or at the far right", () => {
+test("compact and standalone notifications and approvals move together before the bound resource tabs", () => {
   assert.match(workbench, /const compactSessionToolbarVisible = computed\(\(\) => compactShellMode\.value[\s\S]*?instanceViewMode\.value\s*&& !hasSessionSplit\.value[\s\S]*?!settingsMode\.value[\s\S]*?!workbenchLoadingOverlayVisible\.value[\s\S]*?standaloneOwnershipReady\.value[\s\S]*?activeInstanceWithAiSessions\.value[\s\S]*?!standaloneDetailError\.value[\s\S]*?!board\.error\.value\);/);
   assert.match(workbench, /const compactSessionToolbarTarget = computed\(\(\) => compactSessionToolbarVisible\.value\s*\? "#instance-detail-titlebar-tabs"\s*: undefined\);/);
   assert.match(workbench, /const actionInboxVisible = computed\(\(\) => actionInboxItems\.value\.length > 0 \|\| Boolean\(actionInboxError\.value\)\);/);
@@ -183,6 +183,10 @@ test("compact and standalone approvals sit left of the titlebar sidebar button o
   assert.doesNotMatch(workbench, /<template #session-tools>/);
   const actionsStart = workbench.indexOf('<template #actions>');
   const actions = workbench.slice(actionsStart, workbench.indexOf('</SimpleWindowTitlebar>', actionsStart));
+  const inboxTriggers = [...actions.matchAll(/<Teleport defer to="#simple-window-titlebar-inbox" :disabled="!compactStoryResourceTabsBound">\s*<(\w+)[^>]*\/>\s*<\/Teleport>/g)];
+  assert.deepEqual(inboxTriggers.map((match) => match[1]), ["NotificationCenter", "ActionInboxTrigger"]);
+  assert.match(titlebar, /id="simple-window-titlebar-inbox"[^>]*\/>\s*<div class="simple-window-titlebar-trailing">\s*<span v-if="showTabsDivider" class="instance-detail-titlebar-divider"/);
+  assert.match(titlebar, /\.simple-window-titlebar-inbox:empty\s*\{\s*display: none;/);
   const fullscreenToggle = actions.indexOf('story-resource-fullscreen-toggle');
   const storyTrigger = actions.indexOf('<ActionInboxTrigger');
   const storyToggle = actions.indexOf('story-resource-toggle', storyTrigger);
@@ -204,13 +208,13 @@ test("Story shows the fullscreen control only with the resource panel and hides 
   assert.match(storySidebar, /<header class="story-resource-header" :class="\{ 'in-titlebar': Boolean\(headerTarget\) \}">/);
   assert.match(storySidebar, /\.story-resource-header\.in-titlebar :deep\(\.session-tab-strip-frame\) \{ flex:0 1 auto; min-width:0; \}/);
   assert.match(titlebar, /<div class="simple-window-titlebar-trailing">[\s\S]*?<div id="instance-detail-titlebar-tabs"[\s\S]*?class="simple-window-titlebar-actions"/);
-  assert.match(titlebar, /\.simple-window-titlebar\.story-resource-tabs-bound \.simple-window-titlebar-trailing \{[\s\S]*?flex: 0 0 var\(--story-resource-tabs-width\);[\s\S]*?width: var\(--story-resource-tabs-width\);/);
+  assert.match(titlebar, /\.simple-window-titlebar\.story-resource-tabs-bound \.simple-window-titlebar-trailing \{\s*flex: 0 1 var\(--story-resource-tabs-width\);/);
   assert.match(titlebar, /\.simple-window-titlebar\.story-resource-tabs-bound \.instance-detail-titlebar-divider \{[\s\S]*?margin-left: 0;/);
   assert.match(workbench, /<template #actions>[\s\S]*?<template v-if="storyMode && !settingsMode && !storyResourceFullscreen">[\s\S]*?class="control-plane-icon-button story-resource-toggle"[\s\S]*?<PanelRight :size="16"/);
   const fullscreenToggle = workbench.indexOf("story-resource-fullscreen-toggle");
   const sidebarToggle = workbench.indexOf("story-resource-toggle", fullscreenToggle + 1);
   assert.ok(fullscreenToggle >= 0 && sidebarToggle > fullscreenToggle);
-  assert.match(workbench, /<template #actions>\s*<div id="workbench-floating-panel-actions" class="contents" \/>\s*<NotificationCenter\s+v-if="notificationAccess"[^>]*\/>\s*<template v-if="storyResourceSidebar\.panelVisible\.value">[\s\S]*?story-resource-fullscreen-toggle[\s\S]*?@click="storyResourceSidebar\.toggleFullscreen"/);
+  assert.match(workbench, /<template #actions>\s*<div id="workbench-floating-panel-actions" class="contents" \/>\s*<Teleport[^>]*>\s*<NotificationCenter\s+v-if="notificationAccess"[^>]*\/>\s*<\/Teleport>\s*<template v-if="storyResourceSidebar\.panelVisible\.value">[\s\S]*?story-resource-fullscreen-toggle[\s\S]*?@click="storyResourceSidebar\.toggleFullscreen"/);
   assert.match(workbench, /:aria-label="t\(storyResourceFullscreen \? 'stories\.resources\.restore' : 'stories\.resources\.fullscreen'\)"/);
   const fullscreenButton = workbench.slice(
     workbench.lastIndexOf("<Button", fullscreenToggle),

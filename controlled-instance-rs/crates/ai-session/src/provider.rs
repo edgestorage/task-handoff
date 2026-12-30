@@ -16,9 +16,9 @@ use controlled_instance_protocol::{
     ai_session_side_chat_parent_provider_session_id, is_ai_session_root_lineage,
     is_ai_session_side_chat_lineage, mint_entity_id, AiSessionAttachmentKind,
     AiSessionAttachmentScopeType, AiSessionCommandInput, AiSessionCommandResult,
-    AiSessionConversationAttachment, AiSessionGoal, AiSessionHistoryItem, AiSessionMentionCatalog,
-    AiSessionMentionFileSearch, AiSessionMessageAttachmentMeta, AiSessionMessageTrigger,
-    AiSessionMessageTriggerSourceType, AiSessionProviderCapability,
+    AiSessionConversationAttachment, AiSessionGoal, AiSessionGoalStatus, AiSessionHistoryItem,
+    AiSessionMentionCatalog, AiSessionMentionFileSearch, AiSessionMessageAttachmentMeta,
+    AiSessionMessageTrigger, AiSessionMessageTriggerSourceType, AiSessionProviderCapability,
     AiSessionProviderTimelineCapabilities, AiSessionQueue, AiSessionTimeline,
     AiSessionTimelineItem, AiSessionTurnTimeline, AppSession, EmbeddedBrowserPage,
     BROWSER_AGENT_TOOL_NAMES,
@@ -4278,7 +4278,11 @@ impl AiSessionController {
                         session.phase = "thinking".to_string();
                         session.actions = Some(self.session_actions_for(session, Some("running")));
                         let turns = session.turns.get_or_insert_with(Vec::new);
-                        let turn = ensure_turn(turns, &turn_id, &timestamp);
+                        let goal = session
+                            .goal
+                            .as_ref()
+                            .filter(|goal| goal.status == AiSessionGoalStatus::Active);
+                        let turn = ensure_started_turn(turns, &turn_id, &timestamp, goal);
                         let object = turn.as_object_mut().expect("turn object");
                         object.insert("source".to_string(), json!("realtime"));
                         object.insert("status".to_string(), json!("running"));
@@ -5458,6 +5462,15 @@ fn apply_approval_resolution(session: &mut AiSession, decision: &str) -> bool {
 }
 
 fn ensure_turn<'a>(turns: &'a mut Vec<Value>, turn_id: &str, timestamp: &str) -> &'a mut Value {
+    ensure_started_turn(turns, turn_id, timestamp, None)
+}
+
+fn ensure_started_turn<'a>(
+    turns: &'a mut Vec<Value>,
+    turn_id: &str,
+    timestamp: &str,
+    goal: Option<&AiSessionGoal>,
+) -> &'a mut Value {
     let index = turns.iter().position(|turn| {
         turn.get("id").and_then(Value::as_str) == Some(turn_id)
             || turn.get("providerTurnId").and_then(Value::as_str) == Some(turn_id)
@@ -5465,7 +5478,7 @@ fn ensure_turn<'a>(turns: &'a mut Vec<Value>, turn_id: &str, timestamp: &str) ->
     let index = match index {
         Some(index) => index,
         None => {
-            turns.push(json!({
+            let mut turn = json!({
                 "id": turn_id,
                 "providerTurnId": turn_id,
                 "source": "realtime",
@@ -5474,7 +5487,11 @@ fn ensure_turn<'a>(turns: &'a mut Vec<Value>, turn_id: &str, timestamp: &str) ->
                 "revision": 0,
                 "startedAt": timestamp,
                 "updatedAt": timestamp,
-            }));
+            });
+            if let Some(goal) = goal {
+                turn["goalTriggerObjective"] = json!(goal.objective);
+            }
+            turns.push(turn);
             turns.len() - 1
         }
     };
@@ -8925,6 +8942,83 @@ mod tests {
                 "modelUpstreamName": "upstream-primary"
             }))
         );
+    }
+
+    #[tokio::test]
+    async fn goal_trigger_stays_with_the_original_turn_after_pause_and_completion() {
+        let (runtime, controller, _directory) = test_controller();
+        let goal = |status| ProviderEvent::GoalUpdated {
+            provider_session_id: "thread-1".to_string(),
+            goal: Some(AiSessionGoal {
+                objective: "original".to_string(),
+                status,
+                token_budget: None,
+                tokens_used: 0,
+                time_used_seconds: 0,
+            }),
+        };
+        let start = |id: &str| ProviderEvent::TurnStarted {
+            provider_session_id: "thread-1".to_string(),
+            turn_id: id.to_string(),
+            started_at: None,
+        };
+        for event in [
+            goal(AiSessionGoalStatus::Active),
+            start("auto"),
+            ProviderEvent::AdapterSnapshot {
+                provider_session_id: "thread-1".to_string(),
+                snapshot: Box::new(crate::ProviderSessionSnapshot {
+                    cwd: String::new(),
+                    title: String::new(),
+                    model_selection: None,
+                    reasoning_effort: None,
+                    status: "running".to_string(),
+                    phase: "thinking".to_string(),
+                    turns: vec![json!({"id": "auto", "status": "running"})],
+                    active_turn_id: Some("auto".to_string()),
+                    user_prompt: Some("previous prompt".to_string()),
+                    last_message: None,
+                    last_message_item_id: None,
+                    summary: None,
+                    error: None,
+                    current_tool: None,
+                    tool_calls_since_last_message: 0,
+                    sub_agents: None,
+                    merge_existing_sub_agents: false,
+                }),
+            },
+            goal(AiSessionGoalStatus::Paused),
+            ProviderEvent::TurnCompleted {
+                provider_session_id: "thread-1".to_string(),
+                turn_id: Some("auto".to_string()),
+                status: Some("completed".to_string()),
+                error: None,
+                completed_at: None,
+            },
+            start("other"),
+            goal(AiSessionGoalStatus::Active),
+            start("manual"),
+            ProviderEvent::UserMessage {
+                provider_session_id: "thread-1".to_string(),
+                turn_id: "manual".to_string(),
+                item_id: "input".to_string(),
+                text: "manual input".to_string(),
+                observed_at: None,
+                completed: true,
+            },
+        ] {
+            controller.apply_scoped_provider_event("codex", event).await;
+        }
+        let session = runtime.get("ses_0000000000001").expect("session");
+        let restored =
+            crate::persistence::decode_persisted_session(&json!(session)).expect("restored");
+        let turns = restored.turns.as_ref().expect("turns");
+        assert_eq!(turns[0]["goalTriggerObjective"], "original");
+        assert!(turns[1].get("goalTriggerObjective").is_none());
+        assert!(turns[2].get("goalTriggerObjective").is_none());
+        assert_eq!(restored.conversation_turns()[0]["id"], "auto");
+        let history = crate::history::AiSessionHistoryStore::turns_for_session(&restored);
+        assert_eq!(history[0]["goalTriggerObjective"], "original");
     }
 
     #[tokio::test]

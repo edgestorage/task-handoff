@@ -107,6 +107,8 @@ export const NodeAgentStoryCapabilitiesSchema = z.object({
   // Additive capability: absence only disables the Node-local default assistant.
   assistantStories: NodeAgentStoryAssistantCapabilitiesSchema.optional(),
   sessionRetention: z.boolean().default(false),
+  documentListLimit: z.boolean().optional(),
+  automationSessionMode: z.boolean().optional(),
   maxFileBytes: z.number().int().positive().default(32 * 1024 * 1024),
   maxBatchPaths: z.number().int().min(1).max(100).default(20),
 }).strip();
@@ -242,7 +244,7 @@ export function normalizeNodeAgentCapabilities(capabilities: unknown): NodeAgent
     automaticCompletionNotifications: source.notifications === true && source.automaticCompletionNotifications === true,
     cloudRelayReplacement: source.cloudRelayReplacement === true,
     updateObservation: typeof source.updateObservation === "boolean" ? source.updateObservation : undefined,
-    ...(rawStories ? { stories: { ...rawStories, contextSettings, assistantStories } } : {}),
+    ...(rawStories ? { stories: { ...rawStories, contextSettings, assistantStories, documentListLimit: rawStories.documentListLimit === true, automationSessionMode: rawStories.automationSessionMode === true } } : {}),
     agentExecution: undefined,
     kubernetes: undefined,
   });
@@ -281,6 +283,14 @@ export function normalizeNodeAgentCapabilities(capabilities: unknown): NodeAgent
       assistantStories,
     },
   };
+}
+
+export function supportsNodeStoryDocumentListLimit(capabilities: unknown) {
+  return normalizeNodeAgentCapabilities(capabilities).stories.documentListLimit === true;
+}
+
+export function supportsNodeStoryAutomationSessionMode(capabilities: unknown) {
+  return normalizeNodeAgentCapabilities(capabilities).stories.automationSessionMode === true;
 }
 
 export function nodeStoryContextCapabilities(capabilities: unknown) {

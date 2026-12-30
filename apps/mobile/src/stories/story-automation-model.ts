@@ -1,3 +1,4 @@
+import { storyAutomationPolicy } from '@task-handoff/protocol/stories';
 import type {
   Story,
   StoryAction,
@@ -16,13 +17,14 @@ export type StoryAutomationDraft = {
   dayOfMonth: string;
   maxConcurrentRuns: string;
   scheduleKind: StoryAutomationSchedule['scheduleKind'];
+  sessionMode?: StoryAutomationInput['policy']['sessionMode'];
   timeOfDay: string;
   timezone: string;
   weekdays: number[];
   whenBusy: 'skip' | 'queue';
 };
 
-export function storyAutomationDraft(story: Story, status?: StoryAutomationStatus): StoryAutomationDraft {
+export function storyAutomationDraft(story: Story, status?: StoryAutomationStatus, sessionModeSupported = true): StoryAutomationDraft {
   const schedule = status?.automation.schedule;
   return {
     actionId: status?.automation.actionId || story.actions.find((action) => action.targetInstanceId)?.id || '',
@@ -32,6 +34,7 @@ export function storyAutomationDraft(story: Story, status?: StoryAutomationStatu
     dayOfMonth: schedule?.scheduleKind === 'monthly' ? String(schedule.dayOfMonth) : '1',
     maxConcurrentRuns: String(status?.automation.policy.maxConcurrentRuns || 1),
     scheduleKind: schedule?.scheduleKind || 'interval',
+    sessionMode: sessionModeSupported ? (status ? status.automation.policy.sessionMode ?? 'new' : 'reuse') : undefined,
     timeOfDay: schedule && schedule.scheduleKind !== 'interval' ? schedule.timeOfDay : '09:00',
     timezone: schedule && schedule.scheduleKind !== 'interval' ? schedule.timezone : Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
     weekdays: schedule?.scheduleKind === 'weekly' ? [...schedule.weekdays] : [1],
@@ -47,7 +50,7 @@ export function storyAutomationDraftValid(draft: StoryAutomationDraft, story: St
 export function storyAutomationDraftConfigValid(draft: StoryAutomationDraft) {
   const maxConcurrentRuns = Number(draft.maxConcurrentRuns);
   const cooldownMinutes = Number(draft.cooldownMinutes);
-  if (!Number.isInteger(maxConcurrentRuns) || maxConcurrentRuns < 1 || maxConcurrentRuns > 20) return false;
+  if (draft.sessionMode !== 'reuse' && (!Number.isInteger(maxConcurrentRuns) || maxConcurrentRuns < 1 || maxConcurrentRuns > 20)) return false;
   if (!Number.isFinite(cooldownMinutes) || cooldownMinutes < 0 || cooldownMinutes > 1_440) return false;
   if (draft.scheduleKind === 'interval') {
     const intervalMinutes = Number(draft.intervalMinutes);
@@ -74,13 +77,14 @@ function scheduleInput(draft: StoryAutomationDraft): StoryAutomationSchedule {
 
 function mutableInput(draft: StoryAutomationDraft): StoryAutomationWithActionInput['automation'] {
   const cooldownMs = Math.round(Number(draft.cooldownMinutes) * 60_000);
+  const policy = {
+    maxConcurrentRuns: Number(draft.maxConcurrentRuns),
+    whenBusy: draft.whenBusy,
+    ...(cooldownMs ? { cooldownMs } : {}),
+  };
   return {
     enabled: draft.enabled,
-    policy: {
-      maxConcurrentRuns: Number(draft.maxConcurrentRuns),
-      whenBusy: draft.whenBusy,
-      ...(cooldownMs ? { cooldownMs } : {}),
-    },
+    policy: draft.sessionMode ? storyAutomationPolicy({ ...policy, sessionMode: draft.sessionMode }) : policy,
     schedule: scheduleInput(draft),
   };
 }

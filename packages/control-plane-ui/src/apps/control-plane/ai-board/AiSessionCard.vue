@@ -463,18 +463,6 @@ const agentDisplayName = computed(() => {
   margin: 0;
 }
 
-.ai-board-question :deep(code),
-.ai-board-message :deep(code) {
-  border-radius: 4px;
-  background: var(--ai-board-code-bg);
-  color: var(--ai-board-code-text);
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
-  font-size: 0.92em;
-  font-weight: 400;
-  padding: 1px 4px;
-  white-space: normal;
-}
-
 .ai-board-message :deep(strong),
 .ai-board-message :deep(b) {
   color: var(--ai-board-title);

@@ -1,7 +1,8 @@
 import { ControlPlaneAiSessionsSchema, normalizeManualStoryOrder, reorderStoryKeys, type ControlPlaneInstanceResourceEntry } from '@task-handoff/control-plane-client';
 import type { Story } from '@task-handoff/protocol/stories';
 
-import { groupStoryTreeSessions, mergeStoryTreeSnapshot, replaceVisibleStoryOrder, sortStoryTree, storyDragPreview, storyDragRowHeight, storyDragShifts, storyTreeSessionForest, STORY_TREE_ROW_GAP, unassignedStoryRootInstanceIds, visibleStoryTreeDocuments } from '../src/stories/story-tree-model';
+import { visibleStoryTreeDocuments } from '@task-handoff/control-plane-client';
+import { groupStoryTreeSessions, mergeStoryTreeSnapshot, replaceVisibleStoryOrder, sortStoryTree, storyDragPreview, storyDragRowHeight, storyDragShifts, storyTreeSessionForest, STORY_TREE_ROW_GAP, unassignedStoryRootInstanceIds } from '../src/stories/story-tree-model';
 
 const story = (id: string, ownerNodeId: string, title: string): Story => ({
   id,
@@ -185,8 +186,9 @@ describe('mobile Story tree model', () => {
 
   test('shows only the latest five documents until expanded', () => {
     const documents = Array.from({ length: 7 }, (_, index) => ({ title: `Doc ${index + 1}`, storyPath: `doc-${index + 1}.md`, revision: 'r1' }));
-    expect(visibleStoryTreeDocuments(documents, false).map((item) => item.storyPath)).toEqual(['doc-3.md', 'doc-4.md', 'doc-5.md', 'doc-6.md', 'doc-7.md']);
-    expect(visibleStoryTreeDocuments(documents, true)).toHaveLength(7);
+    expect(visibleStoryTreeDocuments({ documents }).map((item) => item.storyPath)).toEqual(['doc-3.md', 'doc-4.md', 'doc-5.md', 'doc-6.md', 'doc-7.md']);
+    expect(visibleStoryTreeDocuments({ documents, maxVisibleDocuments: 2 })).toEqual(documents.slice(-2));
+    expect(visibleStoryTreeDocuments({ documents, maxVisibleDocuments: 2 }, 2)).toHaveLength(7);
   });
 
   test('retains the last authoritative Stories for unavailable nodes', () => {

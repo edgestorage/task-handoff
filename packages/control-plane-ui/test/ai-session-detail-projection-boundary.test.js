@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import test from "node:test";
+import ts from "typescript";
+import * as vue from "vue";
+import * as client from "@task-handoff/control-plane-client";
 
 const conversation = fs.readFileSync(new URL("../src/components/ai-session/AiSessionConversationContent.vue", import.meta.url), "utf8");
 const stickyContext = fs.readFileSync(new URL("../src/components/ai-session/AiSessionStickyContext.vue", import.meta.url), "utf8");
@@ -46,8 +49,8 @@ test("AI Session detail does not render the list summary projection as conversat
   assert.match(promptTransition, /@media \(prefers-reduced-motion: reduce\)/);
   assert.doesNotMatch(panelCss, /session-ai-prompt-fade/);
   assert.match(board, /:detail-state="selectedCardContentState"/);
-  assert.match(projection, /const hadRenderableContent = conversations\.hasRenderableProjection\(instanceId, summary\.id\) && boundaryReady/);
-  assert.match(projection, /if \(!hadRenderableContent\) loadState\.value = "loading"/);
+  assert.match(panel, /if \(effectiveTimelineViewMode\.value === "full"\) return selectedSessionTimelineState\.value/);
+  assert.match(board, /if \(effectiveTimelineViewMode\.value === "full"\) return selectedCardTimelineState\.value/);
   assert.match(projection, /if \(next\[1\] !== previous\[1\]\) void refresh\(\{ detail: true \}\)/);
   assert.match(projection, /if \(next\[2\] !== previous\[2\]\) void refresh\(\{ index: true \}\)/);
   assert.match(dock, /:detail-state="detailState"/);
@@ -60,6 +63,100 @@ test("AI Session detail does not render the list summary projection as conversat
   assert.match(panel, /if \(!selectedSessionTurnBoundaryReady\.value\) return "loading"/);
   assert.match(board, /hasRenderableSelectedCardTurn\(turn\.id\) \? "ready" : "loading"/);
   for (const source of [panel, board]) assert.match(source, /useAiSessionConversationProjection/);
+});
+
+test("an incoming Turn keeps mounted history ready without making the previous Turn current", async (context) => {
+  const pendingIndex = Promise.withResolvers();
+  const index = (revision, ids) => ({ kind: "updated", revision, index: {
+    sessionId: "current", turns: ids.map((id) => ({ id, bodyRevision: id })),
+  } });
+  const modules = {
+    vue, "@task-handoff/control-plane-client": client,
+    "./useStreamingMessagesStore": { useStreamingMessagesStore: () => ({ applyAuthoritativeTurnBody() {} }) },
+    "./aiSessionReadDiagnostics": { recordAiSessionRead() {} },
+    "../../api/queries": {
+      getAiSessionDetail: async (instanceId, id) => ({ kind: "updated", revision: "detail", detail: { id } }),
+      getAiSessionTurnIndex: async (instanceId, id, cached) => cached ? pendingIndex.promise : index("first", ["old"]),
+      getAiSessionTurnBody: async (instanceId, sessionId, id) => ({ kind: "updated", revision: id, body: { sessionId, turn: { id } } }),
+    },
+  };
+  const compiled = ts.transpileModule(projection, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } });
+  const exports = {};
+  new Function("require", "exports", compiled.outputText)((name) => modules[name], exports);
+  const summary = vue.ref({ id: "current", detailRevision: "detail", turnsRevision: "first", latestTurnRef: { id: "old", bodyRevision: "old" } });
+  const scope = vue.effectScope();
+  context.after(() => scope.stop());
+  const detail = scope.run(() => exports.useAiSessionConversationProjection({ instanceId: "instance", summary }));
+  const flush = () => new Promise((resolve) => setImmediate(resolve));
+  assert.equal(detail.timelineState.value, "loading");
+  await flush();
+  assert.equal(detail.state.value, "ready");
+  summary.value = { ...summary.value, turnsRevision: "second", activeTurnId: "new", latestTurnRef: { id: "new", bodyRevision: "new" } };
+  await flush();
+  assert.equal(detail.state.value, "loading");
+  assert.equal(detail.timelineState.value, "ready");
+  assert.deepEqual(detail.turns.value.map((turn) => turn.id), ["old"]);
+  pendingIndex.resolve(index("second", ["old", "new"]));
+  await flush();
+  assert.equal(detail.state.value, "ready");
+  assert.deepEqual(detail.turns.value.map((turn) => turn.id), ["old", "new"]);
+  summary.value = { ...summary.value, id: "other" };
+  await vue.nextTick();
+  assert.equal(detail.timelineState.value, "loading");
+});
+
+test("cold timeline waits for recent bodies, not remote history, and retries failed initial reads", async (context) => {
+  const oldest = Promise.withResolvers();
+  const recent = Promise.withResolvers();
+  const requests = [];
+  let fail = true;
+  const modules = {
+    vue, "@task-handoff/control-plane-client": client,
+    "./useStreamingMessagesStore": { useStreamingMessagesStore: () => ({ applyAuthoritativeTurnBody() {} }) },
+    "./aiSessionReadDiagnostics": { recordAiSessionRead() {} },
+    "../../api/queries": {
+      getAiSessionDetail: async (instanceId, id) => ({ kind: "updated", revision: "detail", detail: { id } }),
+      getAiSessionTurnIndex: async (instanceId, sessionId) => ({ kind: "updated", revision: "index", index: {
+        sessionId, turns: Array.from({ length: 12 }, (_, index) => ({ id: `msg-${index}`, bodyRevision: "rev" })),
+      } }),
+      async getAiSessionTurnBody(instanceId, sessionId, id) {
+        requests.push(id);
+        if (sessionId === "cold" && id === "msg-0") await oldest.promise;
+        if (sessionId === "cold" && id === "msg-10") await recent.promise;
+        if (sessionId === "retry" && id === "msg-10" && fail) throw new Error("unavailable");
+        return { kind: "updated", revision: "rev", body: { sessionId, turn: { id } } };
+      },
+    },
+  };
+  const compiled = ts.transpileModule(projection, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } });
+  const exports = {};
+  new Function("require", "exports", compiled.outputText)((name) => modules[name], exports);
+  const summary = vue.ref({ id: "cold", detailRevision: "detail", turnsRevision: "index" });
+  const scope = vue.effectScope();
+  context.after(() => scope.stop());
+  const detail = scope.run(() => exports.useAiSessionConversationProjection({ instanceId: "instance", summary }));
+  const flush = () => new Promise((resolve) => setImmediate(resolve));
+  await flush();
+  const loading = detail.loadAllTurns();
+  await flush();
+  assert.equal(requests[0], "msg-11");
+  assert.equal(detail.state.value, "ready");
+  assert.equal(detail.timelineState.value, "loading");
+  recent.resolve();
+  await flush();
+  assert.equal(detail.timelineState.value, "ready");
+  assert.equal(detail.allTurnsReady.value, false);
+  oldest.resolve();
+  await loading;
+  assert.equal(detail.allTurnsReady.value, true);
+  summary.value = { ...summary.value, id: "retry" };
+  await flush();
+  await detail.loadAllTurns();
+  assert.equal(detail.timelineState.value, "error");
+  fail = false;
+  await detail.refresh();
+  await flush();
+  assert.equal(detail.timelineState.value, "ready");
 });
 
 test("only the outer layer fades during a session switch", () => {
@@ -101,6 +198,8 @@ test("sticky prompt context expands over the user message without changing its l
 });
 
 test("session switches preserve the outgoing prompt until the replacement is ready", () => {
+  const switchHandler = panel.slice(panel.indexOf("detailStartScrollPending = true;"), panel.indexOf("observeDetailScroll();", panel.indexOf("detailStartScrollPending = true;")));
+  assert.doesNotMatch(switchHandler, /timelineStickyUserMessage\.value = undefined/);
   assert.match(panelCss, /\.session-ai-detail-prompt-stage \{[\s\S]*?position: relative;[\s\S]*?display: grid;/);
   assert.match(promptTransition, /\.ai-session-prompt-transition-content \{[\s\S]*?grid-area: 1 \/ 1;[\s\S]*?align-self: start;/);
   assert.match(promptTransition, /\.ai-session-prompt-transition-ghost \{[\s\S]*?position: absolute;[\s\S]*?inset: 0 0 auto;[\s\S]*?pointer-events: none;/);

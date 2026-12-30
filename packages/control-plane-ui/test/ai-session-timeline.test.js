@@ -6,13 +6,13 @@ import * as vue from "vue";
 import { supportsAiSessionTimelineCapability } from "@task-handoff/protocol/control-plane";
 import { compactTimelineForTurn, conversationTimelineTurns, groupTimelineTurns, turnElapsedEnd, turnElapsedSeconds } from "../src/components/ai-session/timelineActivities.ts";
 import { useAiSessionTimelineStore } from "../src/apps/control-plane/useAiSessionTimelineStore.ts";
-import { useStreamingMessagesStore } from "../src/apps/control-plane/useStreamingMessagesStore.ts";
+import { streamingMessageMatchesTurn, useStreamingMessagesStore } from "../src/apps/control-plane/useStreamingMessagesStore.ts";
 
 const panelUrl = new URL("../src/apps/control-plane/instance-detail/AiSessionPanel.vue", import.meta.url);
 const presentationSource = fs.readFileSync(new URL("../src/apps/control-plane/useAiSessionTimelinePresentation.ts", import.meta.url), "utf8");
 const toolActivityWindowSource = fs.readFileSync(new URL("../src/apps/control-plane/useAiSessionToolActivityWindow.ts", import.meta.url), "utf8");
 
-function loadTimelinePresentation(readTimeline, readTurnTimeline, syncTimeline, syncTurnTimeline) {
+function loadTimelinePresentation(readTimeline, readTurnTimeline, syncTimeline, syncTurnTimeline, readWindow) {
   const compiled = ts.transpileModule(presentationSource, {
     compilerOptions: {
       module: ts.ModuleKind.CommonJS,
@@ -36,9 +36,9 @@ function loadTimelinePresentation(readTimeline, readTurnTimeline, syncTimeline, 
     "../../components/ai-session/timelineActivities": { compactTimelineForTurn },
     "./useInstanceSessions": { aiSessionTurns: (session) => session?.turns || [] },
     "./useAiSessionTimelineStore": { useAiSessionTimelineStore },
-    "./useStreamingMessagesStore": { useStreamingMessagesStore },
+    "./useStreamingMessagesStore": { streamingMessageMatchesTurn, useStreamingMessagesStore },
     "./useAiSessionToolActivityWindow": {
-      useAiSessionToolActivityWindow: () => ({
+      useAiSessionToolActivityWindow: readWindow ? loadToolActivityWindow(readWindow) : () => ({
         conversationToolActivityWindows: vue.ref({}),
         loadToolActivityWindow: async () => undefined,
         selectedToolActivityWindow: vue.ref({ status: "idle", items: [], total: 0, truncated: false }),
@@ -76,7 +76,10 @@ function loadToolActivityWindow(readWindow, timelineStore = useAiSessionTimeline
     if (name in modules) return modules[name];
     throw new Error(`Unexpected tool activity window import: ${name}`);
   }, module.exports, module);
-  return module.exports.useAiSessionToolActivityWindow;
+  return (options) => module.exports.useAiSessionToolActivityWindow({
+    turnTimelineState: (turn) => timelineStore.turnState(vue.toValue(options.instance).id, vue.toValue(options.session).id, turn),
+    ...options,
+  });
 }
 
 test("bounded tool activity hydrates only on demand and refetches after returning to a session", async () => {
@@ -195,6 +198,99 @@ test("bounded tool activity keeps later live events without another HTTP read", 
   } finally {
     scope.stop();
     timelineStore.cleanupInstance(instanceId);
+  }
+});
+
+test("the first response delta archives the previous message and tools before the timeline item completes", async () => {
+  const instanceId = "instance-response-boundary";
+  const sessionId = "session-response-boundary";
+  const turn = { id: "turn", providerTurnId: "provider", status: "running", revision: 1, lastMessageItemId: "msg-1", lastMessage: "previous" };
+  const instance = { id: instanceId, capabilities: { features: { aiSessionTimeline: {
+    turnReadAgents: ["codex"], liveItemAgents: ["codex"], toolActivityAgents: ["codex"],
+  } } } };
+  const session = { id: sessionId, agent: "codex", turns: [turn] };
+  const messages = useStreamingMessagesStore();
+  const timeline = useAiSessionTimelineStore();
+  const identity = { instanceId, sessionId, turnId: turn.providerTurnId };
+  const message = (id) => ({ id, turnId: turn.providerTurnId, type: "ai-message", text: id });
+  const activity = (id) => ({ id, turnId: turn.providerTurnId, type: "activity", activityKind: "commandExecution", status: "completed" });
+  const append = (itemId, delta) => messages.appendDelta({ identity: { ...identity, itemId }, streamId: "stream", delta });
+  const initial = [message("msg-1"), activity("cmd-1")];
+  let reads = 0;
+  const usePresentation = loadTimelinePresentation(undefined, undefined, undefined, undefined, async () => {
+    reads += 1;
+    return { boundaryItemId: "msg-1", items: [initial[1]], total: 1, truncated: false, revision: "r1" };
+  });
+  const scope = vue.effectScope();
+  try {
+    append("msg-1", "previous");
+    const view = scope.run(() => usePresentation({ instance, session, promptIndex: 0 }));
+    await vue.nextTick();
+    timeline.resolveTurn(instanceId, sessionId, turn, initial, "r1");
+    await view.loadToolActivityWindow(turn.id);
+    const check = (history, boundary, live) => {
+      assert.deepEqual(view.selectedTurnTimeline.value.history.map((node) => node.id), history);
+      const full = view.conversationTurnTimelines.value[turn.id];
+      assert.deepEqual(compactTimelineForTurn(full.items, turn, full.pendingResponseId).history.map((node) => node.id), history);
+      for (const window of [view.selectedToolActivityWindow.value, view.conversationToolActivityWindows.value[turn.id]]) {
+        assert.equal(window.boundaryItemId, boundary);
+        assert.deepEqual(window.items.map((item) => item.id), live);
+        assert.equal(window.total, live.length);
+        assert.equal(window.truncated, false);
+      }
+    };
+    check([], "msg-1", ["cmd-1"]);
+    append("msg-2", "n");
+    const archived = ["msg-1", "activities:cmd-1"];
+    check(archived, "msg-2", []);
+    append("msg-2", "ext");
+    assert.deepEqual(timeline.authoritativeTurnItemIds(instanceId, sessionId, turn.id), ["msg-1", "cmd-1"]);
+    timeline.apply({ instanceId, sessionId, item: message("msg-2") });
+    check(archived, "msg-2", []);
+    timeline.apply({ instanceId, sessionId, item: activity("cmd-2") });
+    check(archived, "msg-2", ["cmd-2"]);
+    timeline.resolveTurn(instanceId, sessionId, turn, [...initial, message("msg-2"), activity("cmd-2")], "r2");
+    check(archived, "msg-2", ["cmd-2"]);
+    assert.equal(reads, 1);
+  } finally {
+    scope.stop();
+    timeline.cleanupInstance(instanceId);
+    messages.cleanupInstance(instanceId);
+  }
+});
+
+test("an open tool window follows the stream without loading history, including a late HTTP response", async () => {
+  const instanceId = "instance-late-window";
+  const sessionId = "session-late-window";
+  const turn = { id: "turn", providerTurnId: "provider", status: "running" };
+  const instance = { id: instanceId, capabilities: { features: { aiSessionTimeline: {
+    liveItemAgents: ["codex"], toolActivityAgents: ["codex"],
+  } } } };
+  const session = { id: sessionId, agent: "codex", turns: [turn] };
+  const messages = useStreamingMessagesStore();
+  const timeline = useAiSessionTimelineStore();
+  const window = Promise.withResolvers();
+  const usePresentation = loadTimelinePresentation(undefined, undefined, undefined, undefined, () => window.promise);
+  const scope = vue.effectScope();
+  const append = (itemId) => messages.appendDelta({
+    identity: { instanceId, sessionId, turnId: turn.id, itemId }, streamId: "stream", delta: "text",
+  });
+  try {
+    const view = scope.run(() => usePresentation({ instance, session, promptIndex: 0 }));
+    const load = view.loadToolActivityWindow(turn.id);
+    append("msg-1");
+    window.resolve({ boundaryItemId: "msg-1", items: [], total: 0, truncated: false });
+    await load;
+    timeline.apply({ instanceId, sessionId, item: { id: "cmd-1", turnId: turn.providerTurnId, type: "activity" } });
+    assert.deepEqual(view.selectedToolActivityWindow.value.items.map((item) => item.id), ["cmd-1"]);
+    append("msg-2");
+    assert.deepEqual(view.selectedToolActivityWindow.value.items, []);
+    assert.equal(view.selectedToolActivityWindow.value.boundaryItemId, "msg-2");
+    assert.equal(timeline.turnState(instanceId, sessionId, turn).status, "idle");
+  } finally {
+    scope.stop();
+    timeline.cleanupInstance(instanceId);
+    messages.cleanupInstance(instanceId);
   }
 });
 
@@ -1150,7 +1246,7 @@ test("conversation Timeline composes every turn from the same compact result com
   const english = fs.readFileSync(new URL("../src/i18n/locales/en-US/sessions.ts", import.meta.url), "utf8");
   const chinese = fs.readFileSync(new URL("../src/i18n/locales/zh-CN/sessions.ts", import.meta.url), "utf8");
   assert.match(timeline, /sourceTurns = computed\(\(\) => props\.session\?\.turns \|\| props\.storedTurns\)/);
-  assert.match(timeline, /compactTimelineForTurn\(state\.items, turn\)/);
+  assert.match(timeline, /compactTimelineForTurn\(state\.items, turn, state\.pendingResponseId\)/);
   assert.match(timeline, /turn\.lastMessage\?\.trim\(\)/);
   assert.doesNotMatch(timeline, /projected\?\.latestResponse|projected\?\.userMessages/);
   assert.doesNotMatch(timeline, /loadVisibleTurnTimelines|scheduleVisibleTurnTimelines|timelineScrollIntent/);
@@ -1216,11 +1312,14 @@ test("conversation Timeline composes every turn from the same compact result com
   assert.doesNotMatch(markdownContent, /:where\(\.markdown-content\) :deep\(> :(?:first|last)-child\)/);
   assert.match(timeline, /<AiSessionResult[\s\S]*:is-latest="isLatestTurn\(virtualTurn\.index\)"[\s\S]*:response-content="turns\[virtualTurn\.index\]\.latestResponse\?\.text \|\| ''"[\s\S]*:session="session"[\s\S]*:activities="turns\[virtualTurn\.index\]\.toolActivityWindow\.items"[\s\S]*:activity-loaded="turns\[virtualTurn\.index\]\.toolActivityWindow\.status === 'ready'"[\s\S]*:activity-loading="turns\[virtualTurn\.index\]\.toolActivityWindow\.status === 'loading'"[\s\S]*:activity-unavailable="!supportsToolActivity"[\s\S]*:activity-history="turns\[virtualTurn\.index\]\.history"[\s\S]*activity-interactive[\s\S]*@load-tool-activity="\$emit\('loadToolActivityWindow', turns\[virtualTurn\.index\]\.id\)"/);
   assert.doesNotMatch(timeline, /<AiSessionTurnHistory|<AiSessionActivityGroup/);
-  assert.match(timeline, /return index === turns\.value\.length - 1/);
+  assert.match(timeline, /if \(index !== turns\.value\.length - 1\) return false;/);
+  assert.match(timeline, /const currentId = props\.session\?\.activeTurnId \|\| props\.session\?\.latestTurnRef\?\.id;/);
+  assert.match(timeline, /return !currentId \|\| turn\?\.id === currentId \|\| turn\?\.providerTurnId === currentId;/);
   assert.match(timeline, /import \{ elementScroll, useVirtualizer \} from "@tanstack\/vue-virtual"/);
   assert.match(timeline, /v-for="virtualTurn in virtualTurns"[\s\S]*:ref="measureVirtualTurn"[\s\S]*:data-index="virtualTurn\.index"[\s\S]*virtualTurn\.start - scrollMargin/);
   assert.match(timeline, /const timelineOverscan = ref\(1\)/);
-  assert.match(timeline, /useVirtualizer\(computed\(\(\) => \(\{[\s\S]*count: turns\.value\.length,[\s\S]*gap: 24,[\s\S]*initialOffset: \(\) => \{[\s\S]*return overflow > viewportHeight \? overflow : 0;[\s\S]*getItemKey:[\s\S]*getScrollElement:[\s\S]*overscan: timelineOverscan\.value,[\s\S]*scrollMargin: scrollMargin\.value/);
+  assert.match(timeline, /useVirtualizer\(computed\(\(\) => \(\{[\s\S]*count: turns\.value\.length,[\s\S]*gap: conversationMotion \? 0 : 24,[\s\S]*initialOffset: \(\) => \{[\s\S]*return overflow > viewportHeight \? overflow : 0;[\s\S]*getItemKey:[\s\S]*getScrollElement:[\s\S]*overscan: timelineOverscan\.value,[\s\S]*scrollMargin: scrollMargin\.value/);
+  assert.match(timeline, /\.ai-session-timeline-turn-content\.has-turn-spacing \{ padding-top: 24px; \}/);
   assert.match(timeline, /scrollToFn:[\s\S]*?\(timelineElement\.value \?\? scrollElement\.value\)\?\.closest\("\.ai-session-conversation-stage"\)[\s\S]*?querySelectorAll\(":scope > \.ai-session-conversation-layer:not\(\.is-outgoing-overlay\)"\)\.length > 1\) return/);
   assert.match(panel, /classList\.toggle\("is-user-layout-changing", active\)/);
   assert.match(timeline, /anchorTo: scrollAdjustmentSuppressed\.value \? "start" : VIRTUALIZER_ANCHOR/);
@@ -1337,7 +1436,7 @@ test("conversation Timeline composes every turn from the same compact result com
   assert.match(toolActivity, /<ListTree class="ai-session-tool-activity-icon" :size="15" aria-hidden="true" \/>/);
   assert.match(toolActivity, /<ChevronDown v-else class="ai-session-tool-activity-chevron" :class="\{ open: expanded \}" :size="15" aria-hidden="true" \/>/);
   assert.match(toolActivity, /\.ai-session-tool-activity-trigger > \.ai-session-tool-activity-chevron \{ transform: rotate\(-90deg\); \}/);
-  assert.match(toolActivity, /\.ai-session-tool-activity-expanded-content \{[\s\S]*padding-top: 6px;/);
+  assert.match(toolActivity, /\.ai-session-tool-activity-expanded-content \{[\s\S]*padding-top: var\(--tool-activity-gap\);/);
   assert.doesNotMatch(toolActivity, /\.ai-session-tool-activity-expanded-content \{[^}]*padding-left:/);
   assert.doesNotMatch(toolActivity, /\.ai-session-tool-activity-error \{[^}]*padding-left:/);
   assert.match(group, /<component :is="activityIcon\(activity\)" v-else class="ai-session-activity-kind-icon"/);

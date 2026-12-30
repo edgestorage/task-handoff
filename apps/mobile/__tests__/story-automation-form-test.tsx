@@ -22,7 +22,7 @@ const story = StorySchema.parse({
 
 test('keeps automation fields below the transparent navigation header', async () => {
   jest.mocked(useMobileControlPlaneRuntime).mockReturnValue({
-    api: { stories: { get: jest.fn().mockResolvedValue(story) } },
+    api: { stories: { get: jest.fn().mockResolvedValue(story) }, resources: { node: jest.fn().mockResolvedValue({}) } },
   } as unknown as ReturnType<typeof useMobileControlPlaneRuntime>);
   jest.mocked(useActiveDirectories).mockReturnValue({
     state: { instances: [{ id: 'instance-1', name: 'Instance', nodeId: 'node-1', ready: true }], nodes: [] },
@@ -31,6 +31,7 @@ test('keeps automation fields below the transparent navigation header', async ()
   const screen = await render(<StoryAutomationForm nodeId="node-1" onSaved={jest.fn()} storyId={story.id} />);
 
   await screen.findByText('Schedule');
+  expect(screen.queryByText('Session mode')).toBeNull();
   expect(screen.getByTestId('story-automation-scroll').props.contentInsetAdjustmentBehavior).toBe('automatic');
 });
 
@@ -50,6 +51,7 @@ test('creates a new Automation Action through the shared session composer', asyn
     api: {
       stories: { get: jest.fn().mockResolvedValue(story), createAutomationWithAction },
       resources: {
+        node: jest.fn().mockResolvedValue({ capabilities: { agent: { capabilities: { stories: { automationSessionMode: true } } } } }),
         nodeLocalFolders: jest.fn().mockResolvedValue([{ id: 'folder-1', name: 'Workspace', path: '/host/workspace' }]),
         instanceWorkspaceSource: jest.fn().mockResolvedValue({ type: 'local-folder', localFolderId: 'folder-1', path: '/host/workspace' }),
         models: jest.fn().mockResolvedValue({ models: [] }),
@@ -61,6 +63,10 @@ test('creates a new Automation Action through the shared session composer', asyn
 
   const screen = await render(<StoryAutomationForm nodeId="node-1" onSaved={onSaved} storyId={story.id} />);
   await fireEvent.press(await screen.findByRole('radio', { name: 'New action' }));
+  expect(screen.getByRole('radio', { name: 'Reuse session' })).toBeChecked();
+  expect(screen.queryByLabelText('Maximum concurrent runs')).toBeNull();
+  await fireEvent.press(screen.getByRole('radio', { name: 'New session each run' }));
+  expect(screen.getByLabelText('Maximum concurrent runs')).toBeTruthy();
   await screen.findByText('Workspace');
   expect(screen.getByTestId('new-session-embedded')).toBeTruthy();
   await fireEvent.changeText(screen.getByLabelText('Action title'), 'Ship release');
@@ -78,7 +84,7 @@ test('creates a new Automation Action through the shared session composer', asyn
     },
     automation: {
       enabled: true,
-      policy: { maxConcurrentRuns: 1, whenBusy: 'skip' },
+      policy: { sessionMode: 'new', maxConcurrentRuns: 1, whenBusy: 'skip' },
       schedule: { intervalMs: 3_600_000, scheduleKind: 'interval' },
     },
   }));

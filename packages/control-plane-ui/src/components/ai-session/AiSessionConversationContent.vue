@@ -54,6 +54,7 @@
       <div v-if="mode === 'full'" class="ai-session-conversation-timeline-state">
         <AiSessionTimelineView
           v-if="aiSessionTurns(session).length"
+          :sticky-enabled="!presentationPending"
           :allow-save-preset="allowSavePreset"
           :busy="busy"
           :can-interrupt="canInterrupt"
@@ -260,11 +261,12 @@ const compactTurnTime = computed(() => {
   return turn?.completedAt || turn?.startedAt || "";
 });
 const compactUserPrompt = computed(() => aiSessionTurnDisplayPrompt(selectedTurn.value));
-const selectedTimeline = computed(() => compactTimelineForTurn(props.selectedTurnState.items, selectedTurn.value));
+const selectedTimeline = computed(() => compactTimelineForTurn(props.selectedTurnState.items, selectedTurn.value, props.selectedTurnState.pendingResponseId));
 const SESSION_LAYER_FADE_DURATION_MS = 180;
 const SESSION_LAYER_READY_TIMEOUT_MS = 250;
 type SessionLayerState = {
   animation?: Animation;
+  releasePosition?: () => void;
   enterDone?: () => void;
   enterPending: boolean;
   leaveDone?: () => void;
@@ -272,7 +274,7 @@ type SessionLayerState = {
 };
 const sessionLayerStates = new WeakMap<HTMLElement, SessionLayerState>();
 const sessionLayerEntering = ref(true);
-let presentationPending = true;
+const presentationPending = ref(true);
 let sessionLayerCrossfadeFrame = 0;
 let sessionLayerReadyTimeout: ReturnType<typeof setTimeout> | undefined;
 let activeConversationTransitions = 0;
@@ -324,6 +326,9 @@ function beginSessionLayerEnter(element: Element) {
   const layer = element as HTMLElement;
   const state = sessionLayerState(layer);
   state.enterPending = true;
+  if (stageEl.value?.querySelector(":scope > .ai-session-conversation-layer")) {
+    layer.classList.add("is-measuring");
+  }
   layer.style.opacity = "0";
   layer.style.pointerEvents = "none";
   layer.style.willChange = "opacity";
@@ -352,6 +357,7 @@ function leaveSessionLayer(element: Element, done: () => void) {
 }
 
 function finishSessionLayerAnimation(element: HTMLElement, state: SessionLayerState, targetOpacity: number) {
+  state.releasePosition?.();
   state.animation?.cancel();
   state.animation = undefined;
   element.style.opacity = `${targetOpacity}`;
@@ -408,15 +414,27 @@ function placeOutgoingLayers(stage: HTMLElement, outgoing: HTMLElement[], reveal
   const origins = positions.map(({ layer }) => layer.getBoundingClientRect().top);
   for (const [index, { layer, bounds }] of positions.entries()) {
     const top = Math.min(bounds.top, viewportBottom);
-    layer.style.top = `${top - origins[index]}px`;
+    const offset = top - origins[index];
+    layer.style.top = `${offset}px`;
     layer.style.height = `${Math.min(bounds.height, viewportBottom - top)}px`;
+    if (viewport) {
+      const state = sessionLayerState(layer);
+      state.releasePosition?.();
+      const initialScroll = viewport.scrollTop;
+      const position = () => { layer.style.top = `${offset + viewport.scrollTop - initialScroll}px`; };
+      viewport.addEventListener("scroll", position, { passive: true });
+      state.releasePosition = () => {
+        viewport.removeEventListener("scroll", position);
+        state.releasePosition = undefined;
+      };
+    }
   }
 }
 
 function notifyContentWillReveal() {
-  if (!presentationPending) return;
-  presentationPending = false;
+  if (!presentationPending.value) return;
   emit("contentWillReveal", props.detailState);
+  presentationPending.value = false;
 }
 
 function onLoadingPlaceholderVisible(event: AnimationEvent) {
@@ -443,9 +461,13 @@ function applySessionLayerCrossfade(timedOut = false) {
   clearSessionLayerReadyTimeout();
   if (outgoing.length) {
     if (props.detailState === "loading") incoming.classList.add("is-loading-handoff");
-    placeOutgoingLayers(stage, outgoing, notifyContentWillReveal);
-  } else if (props.detailState !== "loading" || prefersReducedMotion()) {
-    notifyContentWillReveal();
+    placeOutgoingLayers(stage, outgoing, () => {
+      incoming.classList.remove("is-measuring");
+      notifyContentWillReveal();
+    });
+  } else {
+    incoming.classList.remove("is-measuring");
+    if (props.detailState !== "loading" || prefersReducedMotion()) notifyContentWillReveal();
   }
   animateSessionLayer(incoming, incomingState, 1);
   for (const layer of outgoing) animateSessionLayer(layer, sessionLayerState(layer), 0);
@@ -460,6 +482,7 @@ function cancelSessionLayerCrossfadeFrame() {
 function cancelSessionLayerEnter(element: Element) {
   const layer = element as HTMLElement;
   const state = sessionLayerState(layer);
+  layer.classList.remove("is-measuring");
   layer.style.opacity = window.getComputedStyle(layer).opacity;
   state.enterPending = false;
   state.enterDone = undefined;
@@ -473,6 +496,7 @@ function cancelSessionLayerEnter(element: Element) {
 function cancelSessionLayerLeave(element: Element) {
   const layer = element as HTMLElement;
   const state = sessionLayerState(layer);
+  state.releasePosition?.();
   state.leavePending = false;
   state.leaveDone = undefined;
   state.animation?.cancel();
@@ -497,11 +521,20 @@ watch(() => props.session.id, () => {
 }, { flush: "pre" });
 
 watch([() => props.session.id, () => props.detailState], () => {
-  presentationPending = true;
+  presentationPending.value = true;
   scheduleSessionLayerCrossfade();
-}, { flush: "post" });
+});
+
+watch(() => props.mode === "full" && !presentationPending.value && (
+  props.detailState === "error" || (props.detailState === "ready" && !aiSessionTurns(props.session).length)
+), (withoutTimeline) => {
+  if (withoutTimeline) emit("stickyUserMessageChange", undefined);
+});
 
 onBeforeUnmount(() => {
+  for (const layer of stageEl.value?.querySelectorAll<HTMLElement>(":scope > .ai-session-conversation-layer") ?? []) {
+    sessionLayerStates.get(layer)?.releasePosition?.();
+  }
   cancelSessionLayerCrossfadeFrame();
   clearSessionLayerReadyTimeout();
 });
@@ -525,6 +558,13 @@ onBeforeUnmount(() => {
   grid-area: 1 / 1;
   align-self: start;
   min-width: 0;
+}
+
+.ai-session-conversation-layer.is-measuring {
+  height: 0;
+  overflow: clip;
+  align-content: start;
+  overflow-anchor: none;
 }
 
 .ai-session-conversation-layer.is-outgoing-overlay {

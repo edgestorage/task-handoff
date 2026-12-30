@@ -66,6 +66,41 @@ async function fixture(
   return { ...database, store, scheduler, automation, instance, state, stories };
 }
 
+test("scheduled ticks reuse the same Automation session across scheduler restarts", async (testContext) => {
+  const targets: unknown[] = [];
+  const dispatch: typeof fetch = async (_url, init) => {
+    const request = JSON.parse(String(init?.body));
+    targets.push(request.reuseSession);
+    return Response.json({ data: { disposition: request.reuseSession ? "reused" : "created", aiSessionId: "scheduled_session" } });
+  };
+  const context = await fixture(dispatch);
+  const { id } = context.automation;
+  const restarted = new StoryScheduler(context.state as any, context.stories as any, context.store, dispatch, async () => "http://instance");
+  testContext.mock.timers.enable({ apis: ["Date", "setTimeout"], now: Date.now() + 1000 });
+  try {
+    await context.scheduler.start();
+    await context.scheduler.setEnabled(id, true);
+    testContext.mock.timers.tick(60_000);
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    assert.equal((await context.scheduler.runs(id))[0]?.status, "running");
+    context.instance.aiSessions.sessions.push({ id: "scheduled_session", status: "idle" });
+    await context.scheduler.reconcileInstances();
+    await context.scheduler.stop();
+    await restarted.start();
+    testContext.mock.timers.tick(60_000);
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    assert.deepEqual(targets, [undefined, { id: "scheduled_session", whenBusy: "queue" }]);
+    const runs = await restarted.runs(id);
+    assert.equal(runs.length, 2);
+    assert.ok(runs.every((run) => run.eventType === "schedule" && run.aiSessionId === "scheduled_session"));
+  } finally {
+    await context.scheduler.stop();
+    await restarted.stop();
+    testContext.mock.timers.reset();
+    await context.close();
+  }
+});
+
 test("Story Scheduler returns the same manual run for a repeated clientRequestId", async () => {
   const context = await fixture(async () => new Response(JSON.stringify({ data: { disposition: "created", aiSessionId: "session_1" } }), { status: 200, headers: { "content-type": "application/json" } }));
   try {
@@ -166,6 +201,35 @@ test("Story Scheduler retries an ambiguous dispatch with the same immutable requ
   } finally { await first.close(); }
 });
 
+test("a lost reuse response holds the slot and retries the identical target on instance recovery", async () => {
+  const requests: string[] = [];
+  const context = await fixture(async (_url, init) => {
+    requests.push(String(init?.body));
+    if (requests.length === 2) throw new Error("response lost");
+    return Response.json({ data: { disposition: requests.length === 1 ? "created" : "reused", aiSessionId: "session_1" } });
+  });
+  try {
+    await context.scheduler.start();
+    const submit = (clientRequestId: string) => context.scheduler.manualRun(context.automation.id, { clientRequestId });
+    const first = await submit("first");
+    await waitFor(async () => (await context.store.run(first!.id))?.status === "running");
+    context.instance.aiSessions.sessions.push({ id: "session_1", status: "idle" });
+    await context.scheduler.reconcileInstances();
+    const second = await submit("second");
+    await waitFor(() => requests.length === 2);
+    const third = await submit("third");
+    assert.equal((await context.store.run(third!.id))?.status, "queued");
+    context.instance.aiSessions.sessions[0]!.status = "running";
+    await context.scheduler.reconcileInstances(context.instance.id);
+    await waitFor(async () => (await context.store.run(second!.id))?.status === "running");
+    assert.equal(requests[1], requests[2]);
+    assert.equal(JSON.parse(requests[2]!).reuseSession.id, "session_1");
+  } finally {
+    await context.scheduler.stop();
+    await context.close();
+  }
+});
+
 test("disabling an Automation skips runs still waiting in its queue", async () => {
   let sessionIndex = 0;
   const context = await fixture(async () => new Response(JSON.stringify({ data: { disposition: "created", aiSessionId: `session_${++sessionIndex}` } }), { status: 200, headers: { "content-type": "application/json" } }));
@@ -184,10 +248,12 @@ test("disabling an Automation skips runs still waiting in its queue", async () =
 
 test("Story Scheduler releases concurrency on Session terminal state and drains FIFO", async () => {
   const dispatched: string[] = [];
+  const targets: unknown[] = [];
   const context = await fixture(async (_url, init) => {
     const request = JSON.parse(String(init?.body));
     dispatched.push(request.clientRequestId);
-    return new Response(JSON.stringify({ data: { disposition: "created", aiSessionId: `session_${dispatched.length}` } }), { status: 200, headers: { "content-type": "application/json" } });
+    targets.push(request.reuseSession);
+    return Response.json({ data: { disposition: request.reuseSession ? "reused" : "created", aiSessionId: request.reuseSession?.id ?? `session_${dispatched.length}` } });
   });
   try {
     await context.scheduler.start();
@@ -199,12 +265,47 @@ test("Story Scheduler releases concurrency on Session terminal state and drains 
     await context.scheduler.reconcileInstances();
     await waitFor(async () => (await context.store.run(second!.id))?.status === "running");
     assert.equal((await context.store.run(third!.id))?.status, "queued");
+    assert.deepEqual(targets, [undefined, { id: "session_1", whenBusy: "queue" }]);
+    assert.equal((await context.store.run(second!.id))?.aiSessionId, "session_1");
     assert.deepEqual(dispatched, [
       schedulerExecutionKey(context.automation.id, "manual", "first"),
       schedulerExecutionKey(context.automation.id, "manual", "second"),
     ]);
     await context.scheduler.stop();
   } finally { await context.close(); }
+});
+
+test("Story Scheduler preserves the last session after a busy skip and can switch to independent sessions", async () => {
+  const targets: unknown[] = [];
+  const context = await fixture(async (_url, init) => {
+    const { reuseSession } = JSON.parse(String(init?.body));
+    targets.push(reuseSession);
+    if (targets.length === 2) return Response.json({ error: { code: "AI_SESSION_BUSY", message: "Busy" } }, { status: 409 });
+    return Response.json({ data: { disposition: reuseSession ? "reused" : "created", aiSessionId: reuseSession?.id ?? `session_${targets.length}` } });
+  }, "skip", { maxConcurrentRuns: 3 });
+  try {
+    await context.scheduler.start();
+    const { id, policy } = context.automation;
+    assert.deepEqual(policy, { sessionMode: "reuse", maxConcurrentRuns: 1, whenBusy: "skip" });
+    const submit = async (clientRequestId: string, status = "running") => {
+      const run = await context.scheduler.manualRun(id, { clientRequestId });
+      await waitFor(async () => (await context.store.run(run!.id))?.status === status);
+    };
+    await submit("first");
+    context.instance.aiSessions.sessions.push({ id: "session_1", status: "idle" });
+    await context.scheduler.reconcileInstances();
+    await submit("busy", "skipped");
+    await submit("next");
+    await context.scheduler.reconcileInstances();
+    await context.scheduler.update(id, { policy: { sessionMode: "new", maxConcurrentRuns: 2, whenBusy: "skip" } });
+    await submit("independent");
+    await submit("parallel");
+    const target = { id: "session_1", whenBusy: "skip" };
+    assert.deepEqual(targets, [undefined, target, target, undefined, undefined]);
+  } finally {
+    await context.scheduler.stop();
+    await context.close();
+  }
 });
 
 test("Story Scheduler completes a run after an authoritative snapshot drops its closed AI Session", async () => {

@@ -1174,6 +1174,7 @@
                 <AiSessionCompactPrompt
                   :code-tools="markdownCodeTools"
                   :content="displayedPromptSnapshot.content"
+                  :goal-objective="displayedPromptSnapshot.goalObjective"
                   :instance-id="instance.id"
                   :session-id="displayedPromptSnapshot.sessionId"
                   :timestamp="displayedPromptSnapshot.timestamp"
@@ -1373,6 +1374,7 @@
             v-model:attachments="messageAttachments"
             v-model:mention-bindings="messageMentionBindings"
             class="session-ai-compose"
+            :class="{ 'is-sending-conversation': sendingConversation }"
             :busy="aiSessionActionBusy"
             :can-interrupt="canInterrupt(selectedSession)"
             :provider="selectedSession.agent"
@@ -1392,6 +1394,7 @@
             :default-permission-mode="instance.config.defaultCodexPermissionMode"
             :max-file-attachment-bytes="instance.config.aiSessionMaxFileAttachmentBytes"
             :mention-context="mentionContext"
+            :input-scope="[instance.id, selectedSession.id]"
             :mention-trigger="mentionTrigger"
             :mention-open-path="(path) => openMarkdownFile(selectedSession, path)"
             :mention-reference-action="resourceMentionReferenceAction"
@@ -1582,7 +1585,9 @@
 <script setup lang="ts">
 import { instanceCwdFolderAccess, instanceProjectFolderSource } from "@task-handoff/protocol/control-plane";
 import { aiSessionApprovalDecisions } from "../action-inbox/aiSessionApprovals";
-import { computed, inject, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch, type CSSProperties } from "vue";
+import { computed, inject, nextTick, onBeforeUnmount, onMounted, provide, reactive, ref, watch, type CSSProperties } from "vue";
+import { conversationSendPromptKey, createConversationSendMotion } from "../../../components/ai-session/conversationSendMotion";
+import { useAiSessionTimelineStore } from "../useAiSessionTimelineStore";
 import { useElementBounding, useMediaQuery } from "@vueuse/core";
 import { useI18n } from "vue-i18n";
 import { formatRelativeTime } from "../../../i18n/presentation";
@@ -1652,6 +1657,7 @@ import { prepareQueuedMessageEditAttachments, queuedMessageComposerAttachments, 
 import AiSessionConversationContent from "../../../components/ai-session/AiSessionConversationContent.vue";
 import AiSessionTriggerList from "../../../components/ai-session/AiSessionTriggerList.vue";
 import AiSessionCompactPrompt from "../../../components/ai-session/AiSessionCompactPrompt.vue";
+import { turnGoalObjective } from "../../../components/ai-session/aiSessionUserMessages";
 import AiSessionPromptTransition from "../../../components/ai-session/AiSessionPromptTransition.vue";
 import AiSessionStreamingMarkdown from "../../../components/ai-session/AiSessionStreamingMarkdown.vue";
 import { vAiSessionCardAutoScroll } from "../../../components/ai-session/aiSessionCardAutoScroll";
@@ -2096,6 +2102,7 @@ const {
   loadTurn: loadSelectedSessionTurn,
   refresh: loadSelectedSessionDetail,
   state: selectedSessionDetailState,
+  timelineState: selectedSessionTimelineState,
   turnBoundaryReady: selectedSessionTurnBoundaryReady,
   turnIndexKey: selectedSessionTurnIndexKey,
 } = useAiSessionConversationProjection({ instanceId: () => props.instance.id, summary: selectedSession, consumer: "instance-panel" });
@@ -2159,9 +2166,8 @@ const showEndedSessionTriggerList = computed(() => {
   return promptIndexFor(session) >= promptCount(session) - 1;
 });
 const selectedSessionContentState = computed(() => {
-  if (selectedSessionDetailState.value !== "ready" || effectiveTimelineViewMode.value === "full") {
-    return selectedSessionDetailState.value;
-  }
+  if (effectiveTimelineViewMode.value === "full") return selectedSessionTimelineState.value;
+  if (selectedSessionDetailState.value !== "ready") return selectedSessionDetailState.value;
   const summary = selectedSession.value;
   const conversation = selectedConversationSession.value;
   if (!summary || !conversation) return "loading";
@@ -2171,6 +2177,7 @@ const selectedSessionContentState = computed(() => {
 });
 const selectedPromptCandidate = computed<{
   content: string;
+  goalObjective?: string;
   sessionId: string;
   turnId: string;
   timestamp: string;
@@ -2184,6 +2191,7 @@ const selectedPromptCandidate = computed<{
   const turn = aiSessionTurns(session)[promptIndex];
   return {
     content: displayAiSessionTitle(session, promptIndex, t),
+    goalObjective: selectedSessionContentState.value === "ready" ? turnGoalObjective(summary, turn) : undefined,
     sessionId: summary.id,
     turnId: turn?.id || "",
     timestamp: turn?.startedAt || session.startedAt,
@@ -2972,6 +2980,9 @@ const detailPromptSectionEl = ref<HTMLElement>();
 const detailActionsEl = ref<HTMLElement>();
 const detailBottomAnchorEl = ref<HTMLElement>();
 const timelineStickyUserMessage = ref<{ id: string; text: string }>();
+watch([() => props.instance.id, effectiveTimelineViewMode, historyMode, showNewSession, () => Boolean(selectedSession.value)], () => {
+  timelineStickyUserMessage.value = undefined;
+});
 const stickyContextVisible = computed(() => {
   if (effectiveTimelineViewMode.value === "full") return Boolean(timelineStickyUserMessage.value);
   return detailScrolled.value && !detailTransitioning.value;
@@ -3007,6 +3018,18 @@ const detailLayoutAnchor = createLayoutScrollAnchor(
 );
 const isFollowingLatest = ref(true);
 const isSmoothFollowingLatest = ref(false);
+const sendingConversation = ref(false);
+const sendMotion = createConversationSendMotion();
+const { recoveryRevision } = useAiSessionTimelineStore();
+provide(conversationSendPromptKey, {
+  motion: sendMotion,
+  following: () => isFollowingLatest.value && !isSmoothFollowingLatest.value && !detailTransitioning.value && !userDetailLayoutGuard.isActive(),
+});
+watch([() => props.instance.id, () => selectedSession.value?.id, effectiveTimelineViewMode, historyMode, showNewSession, () => recoveryRevision.value], () => {
+  sendingConversation.value = false;
+  sendMotion.cancel();
+});
+onBeforeUnmount(sendMotion.cancel);
 const detailCanScroll = ref(false);
 const selectedSessionShowsLatest = computed(() => {
   const session = selectedSession.value;
@@ -3018,7 +3041,7 @@ useNotificationSessionView(() => {
   const session = selectedSession.value;
   if (!session || historyMode.value || showNewSession.value) return;
   return { nodeId: props.instance.nodeId, instanceId: props.instance.id, sessionId: session.id,
-    canRead: selectedSessionShowsLatest.value && selectedSessionContentState.value === "ready" };
+    canRead: selectedSessionShowsLatest.value && selectedSessionTurnBoundaryReady.value && selectedSessionContentState.value === "ready" };
 });
 let markingReadSessionId = "";
 watch(() => ({
@@ -4587,35 +4610,68 @@ async function uploadMessageAttachments(instanceId: string, sessionId: string) {
   return uploadAttachments(instanceId, sessionId, messageAttachments.value);
 }
 
+function latestConversationTurnVisible(viewport: HTMLElement, sessionId: string) {
+  const content = Array.from(viewport.querySelectorAll<HTMLElement>("[data-latest-turn-session]"))
+    .find((element) => element.dataset.latestTurnSession === sessionId);
+  if (!content?.firstElementChild) return false;
+  const view = viewport.getBoundingClientRect();
+  const sticky = detailEl.value?.querySelector(".session-ai-timeline-sticky-prompt");
+  const top = Math.max(view.top, sticky?.getBoundingClientRect().bottom ?? view.top);
+  const bottom = Math.min(view.bottom, composerStackEl.value?.getBoundingClientRect().top ?? view.bottom);
+  return Math.max(top, content.firstElementChild.getBoundingClientRect().top)
+    < Math.min(bottom, content.getBoundingClientRect().bottom);
+}
+
 async function sendSelectedSessionMessage(permissionMode?: AiSessionPermissionMode) {
   const session = selectedSession.value;
-  const message = messageDraft.value.trim();
+  const instanceId = props.instance.id;
+  const draft = messageDraft.value;
+  const message = draft.trim();
   if (!session || (!message && !messageAttachments.value.length) || aiSessionActionBusy.value) {
     return;
   }
+  const inConversation = effectiveTimelineViewMode.value === "full";
+  const previousTurn = aiSessionTurns(selectedConversationSession.value || session).at(-1);
   const keepFollowingAfterSend = detailScrollViewport
-    ? distanceFromBottom(detailScrollViewport) <= STREAMING_SCROLL_FOLLOW_THRESHOLD
+    ? inConversation
+      ? !previousTurn || latestConversationTurnVisible(detailScrollViewport, session.id)
+      : distanceFromBottom(detailScrollViewport) <= STREAMING_SCROLL_FOLLOW_THRESHOLD
     : scrollFollow?.isFollowing() !== false;
-  if (keepFollowingAfterSend) scrollFollow?.followLatest();
+  const sendScroll = keepFollowingAfterSend ? scrollFollow : undefined;
+  if (inConversation && sendScroll) userDetailLayoutGuard.cancel();
+  if (inConversation) sendScroll?.jumpLatest();
+  else sendScroll?.followLatest();
+  sendingConversation.value = inConversation;
+  const acknowledge = inConversation && keepFollowingAfterSend
+    ? sendMotion.begin(session.id, previousTurn?.id)
+    : undefined;
   aiSessionActionBusy.value = true;
   try {
-    const attachments = await uploadMessageAttachments(props.instance.id, session.id);
-    const { references, mentions } = mentionMessageForBindings(messageDraft.value, messageMentionBindings.value);
-    await sendAiSessionMessage(props.instance.id, session.id, aiSessionMessageText(message, supportsAiSessionAttachmentOnlyMessages(props.instance.capabilities)), undefined, attachments, references, permissionMode, supportsAiSessionMessageMentions(props.instance.capabilities) ? mentions : undefined);
+    const { references, mentions } = mentionMessageForBindings(draft, messageMentionBindings.value);
+    const capabilities = props.instance.capabilities;
+    const attachments = await uploadMessageAttachments(instanceId, session.id);
+    const receipt = await sendAiSessionMessage(instanceId, session.id, aiSessionMessageText(message, supportsAiSessionAttachmentOnlyMessages(capabilities)), undefined, attachments, references, permissionMode, supportsAiSessionMessageMentions(capabilities) ? mentions : undefined);
+    acknowledge?.(receipt);
     clearAiSessionDraft(session.id);
+    if (props.instance.id !== instanceId || selectedSession.value?.id !== session.id || messageDraft.value !== draft) return;
+    if (sendingConversation.value) composerEl.value?.animateSendReset();
     messageDraft.value = "";
     messageMentionBindings.value = [];
     messageAttachments.value = [];
-    if (keepFollowingAfterSend && scrollFollow?.isFollowing()) {
+    if (sendScroll) {
       await nextTick();
-      scrollFollow?.followLatest();
-      scrollFollow?.notifyContentResize();
+      if (sendScroll === scrollFollow && sendScroll.isFollowing()) {
+        if (!inConversation) sendScroll.followLatest();
+        sendScroll.notifyContentResize();
+      }
     }
   } catch (error) {
+    sendMotion.cancel();
     showControlPlaneToast(translateApiError(error, t, t("sessions.panel.sendFailed")), "error");
   } finally {
+    sendingConversation.value = false;
     aiSessionActionBusy.value = false;
-    composerEl.value?.focus();
+    if (props.instance.id === instanceId && selectedSession.value?.id === session.id) composerEl.value?.focus();
   }
 }
 
@@ -5298,6 +5354,7 @@ function updateDetailCanScroll() {
 }
 
 function pauseDetailScrollFollow(event: WheelEvent | TouchEvent) {
+  sendMotion.cancel();
   userDetailLayoutGuard.cancel();
   detailLayoutAnchor.cancel();
   // Wheel events fire before the resulting scroll event. Lock following until
@@ -5351,7 +5408,6 @@ watch(() => `${props.instance.id}\u0000${selectedSession.value?.id || ""}`, () =
   const draft = selectedSession.value ? loadAiSessionDraftPayload(selectedSession.value.id) : { value: "", bindings: [] };
   messageDraft.value = draft.value;
   messageMentionBindings.value = draft.bindings;
-  timelineStickyUserMessage.value = undefined;
   void nextTick(() => {
     promptResizeObserver?.disconnect();
     if (typeof ResizeObserver !== "undefined") {

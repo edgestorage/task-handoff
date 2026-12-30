@@ -69,6 +69,26 @@ test("Node Agent migration checksum mismatch fails without overwriting the ledge
   } finally { fs.rmSync(dataDir, { recursive: true, force: true }); }
 });
 
+test("v0.0.85 Stories keep the five-document default on upgrade", async () => {
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "task-handoff-story-limit-"));
+  const paths = nodeAgentStorePaths(dataDir);
+  try {
+    const first = await openNodeAgentDatabase(paths);
+    try {
+      first.client.exec("ALTER TABLE na_stories DROP COLUMN max_visible_documents");
+      first.client.prepare("DELETE FROM na_migration_ledger WHERE id = ?").run("0047_story_document_list_limit");
+      const timestamp = "2026-11-29T00:00:00.000Z";
+      first.client.prepare("INSERT INTO na_stories (id, title, created_at, updated_at, max_idle_ai_sessions) VALUES (?, ?, ?, ?, ?)")
+        .run("story_existing", "Existing", timestamp, timestamp, 9);
+    } finally { await first.close(); }
+    const upgraded = await openNodeAgentDatabase(paths);
+    try {
+      const row = upgraded.client.prepare("SELECT max_visible_documents, max_idle_ai_sessions FROM na_stories WHERE id = ?").get("story_existing");
+      assert.deepEqual({ ...row }, { max_visible_documents: 5, max_idle_ai_sessions: 9 });
+    } finally { await upgraded.close(); }
+  } finally { fs.rmSync(dataDir, { recursive: true, force: true }); }
+});
+
 test("assistant migration creates private tables without backfilling existing Stories", async () => {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "task-handoff-assistant-migration-"));
   const paths = nodeAgentStorePaths(dataDir);

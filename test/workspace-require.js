@@ -2,6 +2,8 @@ const Module = require("node:module");
 const fs = require("node:fs");
 const path = require("node:path");
 
+if (process.env.NODE_TEST_CONTEXT) require("./isolated-runtime-environment.js");
+
 let registered = false;
 
 function registerWorkspaceRequire(rootDir = path.resolve(__dirname, "..")) {

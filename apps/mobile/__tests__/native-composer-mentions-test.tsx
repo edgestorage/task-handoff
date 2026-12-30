@@ -3,19 +3,23 @@ import { Pressable, StyleSheet, Text } from 'react-native';
 import { act, fireEvent, render, renderHook, waitFor } from '@testing-library/react-native';
 import type { ControlPlaneAiSessions, ControlPlaneClient } from '@task-handoff/control-plane-client';
 import { normalizeAiSessionMentionCapabilities } from '@task-handoff/protocol/ai-session-provider-capabilities';
-import type { AiSessionMentionSpan } from '@task-handoff/protocol/ai-sessions';
+import type { ComposerSpan } from '@task-handoff/control-plane-client';
 
 import { ComposerMentionMenu, NativeComposerInput, useComposerMentionPicker, useNativeComposerInput } from '../src/ai-sessions/NativeComposerInput';
 import { useComposerMentions, type ComposerMentionContext } from '../src/ai-sessions/use-composer-mentions';
+import { SessionComposer } from '../src/ai-sessions/SessionComposer';
+import { mobileSessionInputs } from '../src/th-mini-apps/session-input';
+import { useSharedValue } from 'react-native-reanimated';
 
 const mockReplace = jest.fn().mockResolvedValue(true);
 const mockIsCurrent = jest.fn().mockResolvedValue(true);
 const mockBlur = jest.fn().mockResolvedValue(undefined);
+const mockFocus = jest.fn().mockResolvedValue(undefined);
 jest.mock('../modules/task-handoff-composer', () => {
   const React = jest.requireActual<typeof import('react')>('react');
   const { View } = jest.requireActual<typeof import('react-native')>('react-native');
   return { NativeComposer: React.forwardRef(function MockNativeComposer(props: object, ref) {
-    React.useImperativeHandle(ref, () => ({ blurInput: mockBlur, replaceRange: mockReplace, isCurrent: mockIsCurrent }));
+    React.useImperativeHandle(ref, () => ({ blurInput: mockBlur, focusInput: mockFocus, replaceRange: mockReplace, isCurrent: mockIsCurrent }));
     return <View {...props} />;
   }) };
 });
@@ -100,7 +104,7 @@ test('native editor receives the exact selection and target, without echoing edi
   const initialText = '\u{1f600} @re @review';
   const context = { client, instanceId: 'i', sessionId: 's', cwd: '/workspace', capabilities };
   function Editor() {
-    const [draft, setDraft] = useState<{ text: string; mentions?: AiSessionMentionSpan[] }>({ text: initialText });
+    const [draft, setDraft] = useState<{ text: string; mentions?: ComposerSpan[] }>({ text: initialText });
     const editor = useNativeComposerInput({ enabled: true, ...draft, onChange: (text, mentions) => setDraft({ text, mentions }) });
     const mentions = useComposerMentionPicker({ context, editor, enabled: true, trigger: '@' });
     return <>
@@ -164,6 +168,46 @@ test('stale catalog and file results cannot cross into a different workspace', a
   expect(creationMentionFiles).toHaveBeenCalledWith('i', { query: '', workspaceSelection: { type: 'worktree', repositoryContextId: 'repo', worktreeId: 'tree' } }, expect.anything());
 });
 
+test('TH App selection edits the bound native revision and focuses only on return', async () => {
+  const scope = ['plane', 'instance', 'owner'] as const;
+  const send = jest.fn();
+  const noop = () => undefined;
+  function Input({ visible }: { visible: boolean }) {
+    const height = useSharedValue(60);
+    const expansion = useSharedValue(0);
+    return <SessionComposer action="send" actionBusy={false} actionDisabled={false} editable focused={false}
+      expandedHeight={height} expansion={expansion} inputScope={scope} screenFocused={visible} value="给旧人发消息"
+      fileDisabled imageDisabled runtimeFileDisabled permissionMode="ask" permissionModes={['ask']}
+      onAction={send} onAddCamera={noop} onAddFile={noop} onAddImage={noop} onAddRuntimeFile={noop}
+      onPasteImages={noop} onPasteText={noop} onExpandedHeightChange={noop} onFocusChange={noop}
+      onPermissionModeChange={noop} onValueChange={noop} />;
+  }
+  const screen = await render(<Input visible={false} />);
+  await fireEvent(screen.getByTestId('session-message-input-frame'), 'layout', { nativeEvent: { layout: { width: 320, height: 60 } } });
+  await fireEvent(screen.getByTestId('session-message-input'), 'snapshot', { nativeEvent: {
+    generation: 0, revision: 7, text: '给旧人发消息', start: 1, end: 3, mentions: [], composing: false,
+  } });
+  const edit = { mode: 'insert' as const, text: '张三', focus: true, app: { id: 'contacts', name: '通讯录' } };
+  expect(await mobileSessionInputs.write(scope, edit)).toBe(true);
+  const [revision, start, end, replacement] = mockReplace.mock.lastCall!;
+  expect([revision, start, end]).toEqual([7, 1, 3]);
+  expect(JSON.parse(replacement).mentions[0].reference).toEqual({ kind: 'th-mini-app', name: '通讯录', path: 'contacts' });
+  expect(mockFocus).not.toHaveBeenCalled();
+  await screen.rerender(<Input visible />);
+  expect(mockFocus).toHaveBeenCalledTimes(1);
+  expect(send).not.toHaveBeenCalled();
+});
+
+test('TH App mentions use active apps independently of provider connectors', async () => {
+  const context: ComposerMentionContext = {
+    instanceId: 'instance', sessionId: 'session', cwd: '/work', client: {} as ControlPlaneClient,
+    capabilities: normalizeAiSessionMentionCapabilities({ agent: 'codex', actions: {}, timeline: {}, mentions: {} }),
+    miniApps: [{ id: 'contacts', name: 'Contacts', status: 'active' }, { id: 'other', name: 'Projects', status: 'active' }],
+  };
+  const { result } = await renderHook(() => useComposerMentions(context, 'contact'));
+  expect(result.current.candidates).toEqual([expect.objectContaining({ kind: 'th-mini-app', path: 'contacts', name: 'Contacts' })]);
+});
+
 test('instance mentions use directory nodes for discovery without fetching a session catalog', async () => {
   const { client, resourceMentionCatalog } = fixture();
   const context: ComposerMentionContext = {
@@ -193,7 +237,7 @@ test('native Terminal selection replaces only its token and keeps surrounding te
   const { client, resourceMentionCatalog } = fixture();
   const context: ComposerMentionContext = { client, instanceId: 'i', sessionId: 's', cwd: '/workspace', capabilities: resourceCapabilities };
   function Editor() {
-    const [draft, setDraft] = useState<{ text: string; mentions?: AiSessionMentionSpan[] }>({ text: 'prefix @bu suffix' });
+    const [draft, setDraft] = useState<{ text: string; mentions?: ComposerSpan[] }>({ text: 'prefix @bu suffix' });
     const editor = useNativeComposerInput({ enabled: true, ...draft, onChange: (text, mentions) => setDraft({ text, mentions }) });
     const mentions = useComposerMentionPicker({ context, editor, enabled: true, trigger: '@' });
     return <>
@@ -259,7 +303,7 @@ test.each([true, false])('native AI Session selection preserves its canonical re
   const { client, resourceMentionCatalog } = fixture();
   const context: ComposerMentionContext = creating ? creationContext(client) : { client, instanceId: 'i', sessionId: 's', cwd: '/workspace', capabilities: resourceCapabilities };
   function Editor() {
-    const [draft, setDraft] = useState<{ text: string; mentions?: AiSessionMentionSpan[] }>({ text: 'prefix @pl suffix' });
+    const [draft, setDraft] = useState<{ text: string; mentions?: ComposerSpan[] }>({ text: 'prefix @pl suffix' });
     const editor = useNativeComposerInput({ enabled: true, ...draft, onChange: (text, mentions) => setDraft({ text, mentions }) });
     const mentions = useComposerMentionPicker({ context, editor, enabled: true, trigger: '@' });
     return <>

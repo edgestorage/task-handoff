@@ -3,11 +3,13 @@ import {
   StoryAutomationRunSchema,
   StoryAutomationSchema,
   StoryAutomationUpdateInputSchema,
+  storyAutomationPolicy,
   type StoryAutomation,
   type StoryAutomationInput,
   type StoryAutomationRun,
 } from "@task-handoff/protocol/stories";
 import { createId } from "@task-handoff/runtime-shared/persistence/store";
+import { isDeepStrictEqual } from "node:util";
 import {
   StoredStoryAutomationErrorSchema,
   StoredStoryAutomationPolicySchema,
@@ -25,7 +27,7 @@ const MAX_TERMINAL_RUNS = 100;
 const terminalStatuses = new Set<StoryAutomationRun["status"]>(["completed", "failed", "skipped"]);
 const allowedTransitions: Record<StoryAutomationRun["status"], StoryAutomationRun["status"][]> = {
   queued: ["dispatching", "skipped"],
-  dispatching: ["running", "failed"],
+  dispatching: ["running", "failed", "skipped"],
   running: ["completed", "failed"],
   completed: [], failed: [], skipped: [],
 };
@@ -64,7 +66,7 @@ export class StoryAutomationStore {
       actionId: parsed.actionId,
       schedule: StoredStoryAutomationScheduleSchema.parse(parsed.schedule),
       enabled: parsed.enabled,
-      policy: StoredStoryAutomationPolicySchema.parse(parsed.policy),
+      policy: storyAutomationPolicy(parsed.policy),
       scheduleAnchorAt: timestamp,
       createdAt: timestamp,
       updatedAt: timestamp,
@@ -82,6 +84,7 @@ export class StoryAutomationStore {
       const resetAnchor = patch.schedule !== undefined || (patch.enabled === true && !current.enabled);
       const updated = await repository.automations.update(id, {
         ...patch,
+        ...(patch.policy ? { policy: storyAutomationPolicy(patch.policy, current.policy.sessionMode ?? "new") } : {}),
         ...(resetAnchor ? { scheduleAnchorAt: timestamp } : {}),
         updatedAt: timestamp,
       });
@@ -152,9 +155,14 @@ export class StoryAutomationStore {
       if (current.status === status) return current;
       if (!allowedTransitions[current.status].includes(status)) throw automationError("STORY_AUTOMATION_RUN_TRANSITION_INVALID", `Cannot transition run from ${current.status} to ${status}.`, 409);
       const timestamp = this.now().toISOString();
+      const reuseTarget = status === "dispatching" && current.executionInput.reuseWhenBusy
+        ? await repository.runs.latestSession(current.automationId)
+        : undefined;
       const updated = await repository.runs.update(id, {
         ...patch,
         status,
+        ...(reuseTarget && canReuse(storedRun(reuseTarget).executionInput, current.executionInput) ? { aiSessionId: reuseTarget.aiSessionId } : {}),
+        ...(current.status === "dispatching" && status !== "running" ? { aiSessionId: null } : {}),
         ...(status === "dispatching" ? { startedAt: timestamp } : {}),
         ...(terminalStatuses.has(status) ? { completedAt: timestamp } : {}),
       });
@@ -180,6 +188,12 @@ export class StoryAutomationStore {
   async pendingRuns() { return (await this.repository.runs.pending()).map(storedRun); }
 }
 
+function canReuse(previous: StoryAutomationExecutionInput, next: StoryAutomationExecutionInput) {
+  return previous.storyId === next.storyId && previous.actionId === next.actionId
+    && previous.targetInstanceId === next.targetInstanceId && previous.cwd === next.cwd
+    && isDeepStrictEqual(previous.sessionPreset, next.sessionPreset);
+}
+
 function storedAutomation(record: StoryAutomationRecord) {
   return {
     ...publicAutomation(record),
@@ -192,7 +206,8 @@ function publicAutomation(record: StoryAutomationRecord): StoryAutomation {
     id: record.id, storyId: record.storyId, actionId: record.actionId,
     schedule: StoredStoryAutomationScheduleSchema.parse(record.schedule),
     enabled: record.enabled,
-    policy: StoredStoryAutomationPolicySchema.parse(record.policy),
+    // Compatibility for v0.0.85: existing schedules ran in independent Sessions.
+    policy: storyAutomationPolicy(StoredStoryAutomationPolicySchema.parse(record.policy), "new"),
     createdAt: record.createdAt, updatedAt: record.updatedAt,
   });
 }
@@ -217,7 +232,7 @@ function publicRun(record: StoryAutomationRunRecord): StoryAutomationRun {
     executionInput: _executionInput,
     ...run
   } = storedRun(record);
-  return StoryAutomationRunSchema.parse(run);
+  return StoryAutomationRunSchema.parse(run.status === "dispatching" ? { ...run, aiSessionId: undefined } : run);
 }
 
 function automationError(code: string, message: string, statusCode: number) {

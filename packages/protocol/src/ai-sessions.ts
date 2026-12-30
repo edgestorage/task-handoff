@@ -747,7 +747,7 @@ function truncateUtf16(value: string, maxLength: number) {
   return value.slice(0, end);
 }
 
-export function aiSessionMentionSpansFitText(text: string, spans: readonly AiSessionMentionSpan[]) {
+export function aiSessionMentionSpansFitText(text: string, spans: readonly Pick<AiSessionMentionSpan, "start" | "end">[]) {
   if (spans.length > AI_SESSION_MAX_MENTION_SPANS) return false;
   let previousEnd = 0;
   for (const { start, end } of spans) {
@@ -1688,6 +1688,7 @@ export const AiSessionTurnSchema = z
     id: NonEmptyTrimmedTextSchema.max(240),
     providerTurnId: TrimmedTextSchema.max(240).optional(),
     source: AiSessionSourceSchema.optional(),
+    goalTriggerObjective: AiSessionGoalSchema.shape.objective.optional(),
     userPrompt: TrimmedTextSchema.optional(),
     userMessages: z.array(AiSessionUserMessageDetailSchema).max(100).optional(),
     status: z.enum(["queued", "running", "waiting", "completed", "failed"]).default("running"),
@@ -1732,6 +1733,7 @@ export const AiSessionNextInputSuggestionErrorSchema = z
 export const AiSessionHistoryTurnSchema = AiSessionTurnSchema.pick({
   id: true,
   providerTurnId: true,
+  goalTriggerObjective: true,
   userPrompt: true,
   userMessages: true,
   status: true,

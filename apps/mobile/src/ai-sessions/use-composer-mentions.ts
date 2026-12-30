@@ -1,4 +1,6 @@
 import { useEffect, useState } from 'react';
+import { thMiniAppMentionCandidate } from '@task-handoff/control-plane-client';
+import type { ThMiniAppRecord } from '@task-handoff/protocol/th-mini-apps';
 import { mergeMentionCandidates, searchAiSessionMentionCandidates, searchInstanceMentionCandidates, type ComposerMentionCandidate, type ControlPlaneAiSessions, type ControlPlaneClient, type InstanceMentionSource } from '@task-handoff/control-plane-client';
 import { supportsAiSessionComposerMentionKind, type AiSessionMentionCapabilities } from '@task-handoff/protocol/ai-session-provider-capabilities';
 import type { AiSessionMentionCandidate, AiSessionMentionDiagnostic, AiSessionResourceMentionCandidate } from '@task-handoff/protocol/ai-sessions';
@@ -6,6 +8,7 @@ import type { AiSessionMentionCandidate, AiSessionMentionDiagnostic, AiSessionRe
 type CreationSearchInput = Parameters<ControlPlaneClient['aiSessions']['creationMentionFiles']>[1];
 
 type MentionContextBase = {
+  miniApps?: readonly Pick<ThMiniAppRecord, 'name' | 'id' | 'status'>[];
   client: ControlPlaneClient;
   instanceId: string;
   cwd: string;
@@ -103,7 +106,8 @@ export function useComposerMentions(context: ComposerMentionContext | undefined,
     ? mergeMentionCandidates<ComposerMentionCandidate>(
         [activeCatalog?.candidates ?? [], activeFiles?.candidates ?? [],
           context?.creation && query !== undefined ? creationSessionCandidates(context, query) : activeResources?.candidates ?? [],
-          context && query !== undefined ? instanceCandidates(context, query) : []],
+          context && query !== undefined ? instanceCandidates(context, query) : [],
+          query !== undefined ? context?.miniApps?.filter(app => app.status === 'active').map(thMiniAppMentionCandidate) ?? [] : []],
         query ?? '',
         (kind) => supportsAiSessionComposerMentionKind(capabilities, kind),
         { serverFilteredSourceIndexes: [2, 3] },

@@ -12,6 +12,13 @@ pub struct StoryAutomationRuntimePath {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct StoryAutomationReuseSession {
+    pub id: String,
+    pub when_busy: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct StoryAutomationInstanceCreateInput {
     pub agent: String,
@@ -31,10 +38,19 @@ pub struct StoryAutomationInstanceCreateInput {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reasoning_effort: Option<String>,
     pub story_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reuse_session: Option<StoryAutomationReuseSession>,
 }
 
 impl StoryAutomationInstanceCreateInput {
     pub fn validate(&self) -> Result<(), String> {
+        if self.reuse_session.as_ref().is_some_and(|target| {
+            target.id.trim().is_empty()
+                || target.id.chars().count() > 120
+                || !matches!(target.when_busy.as_str(), "skip" | "queue")
+        }) {
+            return Err("reuseSession is invalid.".to_string());
+        }
         if self.agent.trim().is_empty() || self.agent.trim().chars().count() > 80 {
             return Err("agent is invalid.".to_string());
         }

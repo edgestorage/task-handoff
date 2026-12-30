@@ -19,7 +19,7 @@ This matrix separates the frozen 202-route `v0.0.47` release snapshot from 133 t
 | Web | Web token from bearer header or `token` query parameter when enabled | Every route not listed as public, node-agent, or agent-tool scoped |
 | Node Agent process | `TASK_HANDOFF_REGISTRATION_TOKEN`; most routes are controlled-mode only | `/api/internal/node-agent/*`, `/api/internal/node-agent-connection`, `/api/internal/instance-shell` |
 | Node Agent private config | `TASK_HANDOFF_REGISTRATION_TOKEN` | `/api/internal/ai-session-persistence-settings`, `/api/internal/model-environment`, `/api/internal/model-catalog`, `/api/internal/codex-settings`, `/api/internal/opencode-settings` |
-| Agent tool | Ephemeral agent tool bridge token | `POST /api/internal/agent-tools/invoke`, `GET/POST/DELETE /api/internal/agent-tools/mcp`, `GET/POST/DELETE /api/internal/agent-tools/th-mini-app/mcp` |
+| Agent tool | Ephemeral agent tool bridge token | `POST /api/internal/agent-tools/invoke`, `GET/POST/DELETE /api/internal/agent-tools/mcp`, `GET/POST/DELETE /api/internal/agent-tools/th-app/mcp` |
 | Thctl instance connection | `TASK_HANDOFF_REGISTRATION_TOKEN`; proxy routes also verify Control Plane/user headers, broker routes use a one-shot instance credential | `/api/thctl-instance-connections/*`, `/api/internal/thctl-instance-http`, `/api/internal/thctl-instance-ws`, `/api/internal/thctl-instance-connection` |
 | Browser control proxy | `TASK_HANDOFF_REGISTRATION_TOKEN` plus verified Control Plane/user headers | `/api/browser-control/*` |
 | Browser CDP | AI Session-scoped CDP token via bearer or `token` query; instance browser access must be active | `/json/*`, `/devtools/*` |
@@ -248,13 +248,13 @@ This section freezes 202 explicit Node registrations at tag `v0.0.47`, including
 
 ## Target-current Node extensions after `v0.0.47`
 
-These 133 registrations are outside the pinned `v0.0.47` release snapshot. The `th_mini_app` MCP serves only TH App tools, including `th_mini_app_call`. The `task_handoff` MCP neither lists nor accepts them. Both use the same instance token and resolve the current session from trusted thread metadata.
+These 133 registrations are outside the pinned `v0.0.47` release snapshot. The `th_app` MCP (server name `th-app`) serves only TH App tools, including `call`. The `task_handoff` MCP neither lists nor accepts them. Both use the same instance token and resolve the current session from trusted thread metadata.
 
 | Method | Path | Auth | Transport | Success / notes |
 | --- | --- | --- | --- | --- |
-| `DELETE` | `/api/internal/agent-tools/th-mini-app/mcp` | Agent tool | MCP JSON/SSE | 200 |
-| `GET` | `/api/internal/agent-tools/th-mini-app/mcp` | Agent tool | MCP JSON/SSE | 200 |
-| `POST` | `/api/internal/agent-tools/th-mini-app/mcp` | Agent tool | MCP JSON/SSE | 200 |
+| `DELETE` | `/api/internal/agent-tools/th-app/mcp` | Agent tool | MCP JSON/SSE | 200 |
+| `GET` | `/api/internal/agent-tools/th-app/mcp` | Agent tool | MCP JSON/SSE | 200 |
+| `POST` | `/api/internal/agent-tools/th-app/mcp` | Agent tool | MCP JSON/SSE | 200 |
 | `GET` | `/api/trigger-templates` | Web | JSON | 200 |
 | `POST` | `/api/trigger-templates` | Web | JSON | 200 |
 | `PUT` | `/api/trigger-templates/:templateId` | Web | JSON | 200 |

@@ -4,6 +4,9 @@
 @tailwind utilities;
 
 :root {
+  --markdown-inline-code-border: 0;
+  --markdown-inline-code-bg: color-mix(in srgb, currentColor 9%, transparent);
+  --markdown-inline-code-padding: 0.12em 0.35em;
   --control-plane-titlebar-height: 56px;
   --th-assistant-accent: #849bcf;
   --control-plane-menu-icon-size: 14px;
@@ -22,6 +25,13 @@
     0px,
     calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw))
   );
+}
+
+:root[data-inline-code-style="highlight"] {
+  --markdown-inline-code-bg: transparent;
+  --markdown-inline-code-color: color-mix(in srgb, var(--markdown-link-color) 65%, var(--text));
+  --markdown-inline-code-font-size: 0.93em;
+  --markdown-inline-code-padding: 0;
 }
 
 ::-webkit-scrollbar {
@@ -402,9 +412,6 @@
   --ai-session-chip-stale-text: var(--status-danger);
   --ai-session-code-bg: var(--terminal-bg);
   --ai-session-code-text: var(--terminal-text);
-  --ai-session-inline-code-border: rgb(174 174 178 / 28%);
-  --ai-session-inline-code-bg: rgb(242 242 247 / 8%);
-  --ai-session-inline-code-text: var(--text);
   --ai-session-floating-border: rgb(174 174 178 / 22%);
   --ai-session-floating-bg: rgb(174 174 178 / 8%);
   --ai-session-floating-text: var(--text-muted);

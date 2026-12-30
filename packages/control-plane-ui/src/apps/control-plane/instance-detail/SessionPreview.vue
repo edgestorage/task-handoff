@@ -89,6 +89,7 @@
                           <LoaderCircle v-else-if="session.kind === 'embedded-browser' && session.status === 'loading'" :size="14" class="session-tab-icon session-tab-icon-loading" />
                           <BrowserTabIcon v-else-if="session.kind === 'embedded-browser'" :src="typeof session.source?.faviconUrl === 'string' ? session.source.faviconUrl : undefined" :size="14" class="session-tab-icon" />
                           <Monitor v-else-if="session.kind === 'remote-desktop'" :size="14" class="session-tab-icon" />
+                          <ThMiniAppIcon v-else-if="session.kind === 'th-mini-app'" :app="miniAppForTab(session)" :size="14" class="session-tab-icon" />
                           <Boxes v-else-if="session.kind === 'th-mini-app-catalog'" :size="14" class="session-tab-icon" />
                           <AppWindow v-else :size="14" class="session-tab-icon" />
                         </template>
@@ -135,6 +136,7 @@
                         <Pencil :size="14" />
                         <span>{{ t("sessions.tabs.rename") }}</span>
                       </ContextMenuItem>
+                      <ThMiniAppSaveMenuItem v-if="session.kind === 'th-mini-app'" :app="miniAppForTab(session)" />
                     </WorkbenchLayoutContextMenu>
                   </ContextMenu>
                 </span>
@@ -319,6 +321,7 @@
         <LoaderCircle v-else-if="sessionTabPointerDrag.session.kind === 'embedded-browser' && sessionTabPointerDrag.session.status === 'loading'" :size="14" class="session-tab-icon session-tab-icon-loading" />
         <BrowserTabIcon v-else-if="sessionTabPointerDrag.session.kind === 'embedded-browser'" :src="typeof sessionTabPointerDrag.session.source?.faviconUrl === 'string' ? sessionTabPointerDrag.session.source.faviconUrl : undefined" :size="14" class="session-tab-icon" />
         <Monitor v-else-if="sessionTabPointerDrag.session.kind === 'remote-desktop'" :size="14" class="session-tab-icon" />
+        <ThMiniAppIcon v-else-if="sessionTabPointerDrag.session.kind === 'th-mini-app'" :app="miniAppForTab(sessionTabPointerDrag.session)" :size="14" class="session-tab-icon" />
         <Boxes v-else-if="sessionTabPointerDrag.session.kind === 'th-mini-app-catalog'" :size="14" class="session-tab-icon" />
         <AppWindow v-else :size="14" class="session-tab-icon" />
         <strong>{{ sessionDisplayName(sessionTabPointerDrag.session, t) }}</strong>
@@ -451,6 +454,8 @@ import ProjectFolderPicker from "../shared/ProjectFolderPicker.vue";
 import RepositoryEnvironment from "./RepositoryEnvironment.vue";
 import WorkbenchLayoutContextMenu from "../shared/WorkbenchLayoutContextMenu.vue";
 import BrowserTabIcon from "../shared/BrowserTabIcon.vue";
+import ThMiniAppIcon from "../shared/ThMiniAppIcon.vue";
+import ThMiniAppSaveMenuItem from "../shared/ThMiniAppSaveMenuItem.vue";
 import ResourceTabItem from "../shared/ResourceTabItem.vue";
 import { focusResourceTabTitleInput } from "../shared/resourceTabRename.ts";
 import { animateResourceTabEnter } from "../shared/resourceTabEnter.ts";
@@ -889,6 +894,10 @@ async function commitSessionRename(session: SessionTab) {
 function launchApp(appId: string, cwdFolderId?: string, profileId?: string) {
   emit("update:appLaunchMenuOpen", false);
   emit("launchApp", props.instance, appId, cwdFolderId, profileId ? { profileId } : undefined);
+}
+
+function miniAppForTab(session: SessionTab) {
+  return props.thMiniApps.find(app => app.id === session.source?.appId);
 }
 
 function launchThMiniAppDebug(appId: string) {

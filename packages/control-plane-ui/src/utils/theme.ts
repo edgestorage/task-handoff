@@ -4,14 +4,18 @@ export type ThemePreference = "system" | "light" | "dark";
 export type ResolvedTheme = Exclude<ThemePreference, "system">;
 export const COLOR_THEME_IDS = ["graphite", "ink"] as const;
 export type ColorTheme = (typeof COLOR_THEME_IDS)[number];
+type InlineCodeStyle = "background" | "highlight";
 
 const THEME_STORAGE_KEY = "task-handoff.theme";
 const COLOR_THEME_STORAGE_KEY = "task-handoff.color-theme";
+const INLINE_CODE_STYLE_STORAGE_KEY = "task-handoff.markdown-inline-code-style";
 const DEFAULT_THEME: ThemePreference = "system";
 const DEFAULT_COLOR_THEME: ColorTheme = "graphite";
+const DEFAULT_INLINE_CODE_STYLE: InlineCodeStyle = "background";
 const selectedThemePreference = ref<ThemePreference>(DEFAULT_THEME);
 const appliedTheme = ref<ResolvedTheme>("dark");
 const appliedColorTheme = ref<ColorTheme>(DEFAULT_COLOR_THEME);
+const inlineCodeStyle = ref<InlineCodeStyle>(DEFAULT_INLINE_CODE_STYLE);
 let themeSyncInitialized = false;
 
 export function useSelectedThemePreference() {
@@ -26,6 +30,10 @@ export function useThemePreference() {
 
 export function useColorTheme() {
   return readonly(appliedColorTheme);
+}
+
+export function useInlineCodeStyle() {
+  return readonly(inlineCodeStyle);
 }
 
 function isThemePreference(value: unknown): value is ThemePreference {
@@ -47,28 +55,30 @@ export function resolveThemePreference(theme: ThemePreference): ResolvedTheme {
   return theme === "system" ? getSystemTheme() : theme;
 }
 
-export function getThemePreference(): ThemePreference {
-  if (typeof window === "undefined") {
-    return DEFAULT_THEME;
-  }
+function readPreference(key: string) {
   try {
-    const stored = window.localStorage.getItem(THEME_STORAGE_KEY);
-    return isThemePreference(stored) ? stored : DEFAULT_THEME;
+    return window.localStorage.getItem(key);
   } catch {
-    return DEFAULT_THEME;
+    return null;
   }
 }
 
-export function getColorTheme(): ColorTheme {
-  if (typeof window === "undefined") {
-    return DEFAULT_COLOR_THEME;
-  }
+function writePreference(key: string, value: string) {
   try {
-    const stored = window.localStorage.getItem(COLOR_THEME_STORAGE_KEY);
-    return isColorTheme(stored) ? stored : DEFAULT_COLOR_THEME;
+    window.localStorage.setItem(key, value);
   } catch {
-    return DEFAULT_COLOR_THEME;
+    // Storage can be unavailable in restricted browser contexts; the live theme still applies.
   }
+}
+
+export function getThemePreference(): ThemePreference {
+  const stored = readPreference(THEME_STORAGE_KEY);
+  return isThemePreference(stored) ? stored : DEFAULT_THEME;
+}
+
+export function getColorTheme(): ColorTheme {
+  const stored = readPreference(COLOR_THEME_STORAGE_KEY);
+  return isColorTheme(stored) ? stored : DEFAULT_COLOR_THEME;
 }
 
 export function applyThemePreference(theme: ThemePreference) {
@@ -87,11 +97,7 @@ export function applyThemePreference(theme: ThemePreference) {
 
 export function saveThemePreference(theme: ThemePreference) {
   applyThemePreference(theme);
-  try {
-    window.localStorage.setItem(THEME_STORAGE_KEY, theme);
-  } catch {
-    // Storage can be unavailable in restricted browser contexts; the live theme still applies.
-  }
+  writePreference(THEME_STORAGE_KEY, theme);
 }
 
 export function applyColorTheme(theme: ColorTheme) {
@@ -101,19 +107,32 @@ export function applyColorTheme(theme: ColorTheme) {
 
 export function saveColorTheme(theme: ColorTheme) {
   applyColorTheme(theme);
-  try {
-    window.localStorage.setItem(COLOR_THEME_STORAGE_KEY, theme);
-  } catch {
-    // Storage can be unavailable in restricted browser contexts; the live theme still applies.
-  }
+  writePreference(COLOR_THEME_STORAGE_KEY, theme);
+}
+
+function applyInlineCodeStyle(value: string | null) {
+  const style = value === "highlight" ? value : DEFAULT_INLINE_CODE_STYLE;
+  document.documentElement.dataset.inlineCodeStyle = style;
+  inlineCodeStyle.value = style;
+}
+
+export function saveInlineCodeStyle(value: unknown) {
+  if (value !== "background" && value !== "highlight") return;
+  applyInlineCodeStyle(value);
+  writePreference(INLINE_CODE_STYLE_STORAGE_KEY, value);
 }
 
 export function initializeThemePreference() {
   applyThemePreference(getThemePreference());
   applyColorTheme(getColorTheme());
+  applyInlineCodeStyle(readPreference(INLINE_CODE_STYLE_STORAGE_KEY));
   if (themeSyncInitialized || typeof window === "undefined") return;
   themeSyncInitialized = true;
   window.addEventListener("storage", (event) => {
+    if (event.key === INLINE_CODE_STYLE_STORAGE_KEY || event.key === null) {
+      applyInlineCodeStyle(event.newValue);
+      return;
+    }
     if (event.key === COLOR_THEME_STORAGE_KEY) {
       if (event.newValue === null) {
         applyColorTheme(DEFAULT_COLOR_THEME);

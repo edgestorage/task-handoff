@@ -62,7 +62,7 @@ test("Story UI pins the local assistant with its icon and excludes it from ordin
   assert.match(view, /\.story-tree-assistant \.story-assistant-glyph \{ color:var\(--th-assistant-accent\); \}/);
   assert.doesNotMatch(view, /\.story-tree-assistant \.story-assistant-glyph \{ color:var\(--brand-accent\); \}/);
   assert.equal(appStyles.match(/--th-assistant-accent:/g)?.length, 1);
-  assert.match(appStyles, /:root \{\n  --control-plane-titlebar-height: 56px;\n  --th-assistant-accent: #849bcf;/);
+  assert.match(appStyles, /:root\s*\{[^}]*--th-assistant-accent:\s*#849bcf;/);
   assert.match(view, /<BookOpen v-else/);
   assert.match(view, /v-if="isAssistantStory\(selectedResource\.story\)" #new-session-portrait><ThAssistantPortrait/);
   assert.match(view, /:hide-new-session-title="isAssistantStory\(selectedResource\.story\)"/);

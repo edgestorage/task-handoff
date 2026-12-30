@@ -1292,8 +1292,8 @@ test("Codex start, resume and fork force direct exposure only for task_handoff a
     const enabledConfig = {
       "mcp_servers.task_handoff.enabled": true,
       "mcp_servers.task_handoff.enabled_tools": ["story_list_content", "story_list_actions"],
-      "mcp_servers.th_mini_app.enabled": true,
-      "mcp_servers.th_mini_app.enabled_tools": ["th_mini_app_list", "th_mini_app_call"],
+      "mcp_servers.th_app.enabled": true,
+      "mcp_servers.th_app.enabled_tools": ["list", "call"],
       ...(direct ? { "mcp_servers.task_handoff.omit_tools_from": ["deferred", "code_mode"] } : {}),
     };
 
@@ -1304,7 +1304,7 @@ test("Codex start, resume and fork force direct exposure only for task_handoff a
     await client.startThread({ cwd: "/workspace" });
 
     assert.deepEqual(requests.map(({ params }) => params.config), [
-      enabledConfig, enabledConfig, enabledConfig, { "mcp_servers.task_handoff.enabled": false, "mcp_servers.th_mini_app.enabled": false }, undefined,
+      enabledConfig, enabledConfig, enabledConfig, { "mcp_servers.task_handoff.enabled": false, "mcp_servers.th_app.enabled": false }, undefined,
     ], version);
   }
 });

@@ -133,6 +133,7 @@
         </DropdownMenuContent>
       </DropdownMenu>
     </div>
+    <div id="simple-window-titlebar-inbox" class="simple-window-titlebar-inbox" @dblclick.stop />
     <div class="simple-window-titlebar-trailing">
       <span v-if="showTabsDivider" class="instance-detail-titlebar-divider" aria-hidden="true" />
       <div id="instance-detail-titlebar-tabs" class="instance-detail-titlebar-tabs" />
@@ -289,15 +290,28 @@ function openHelpLink(url: string) {
   justify-content: flex-end;
 }
 
+.simple-window-titlebar.story-resource-tabs-bound .simple-window-titlebar-left {
+  flex: 1 0 0;
+  min-width: var(--native-titlebar-controls-left-width, 0px);
+}
+
 .simple-window-titlebar.story-resource-tabs-bound .simple-window-titlebar-trailing {
-  flex: 0 0 var(--story-resource-tabs-width);
-  width: var(--story-resource-tabs-width);
+  flex: 0 1 var(--story-resource-tabs-width);
 }
 
 .simple-window-titlebar.story-resource-tabs-bound .instance-detail-titlebar-divider {
   margin-left: 0;
 }
 
+.simple-window-titlebar-inbox:empty {
+  display: none;
+}
+
+.simple-window-titlebar-inbox {
+  margin-right: 8px;
+}
+
+.simple-window-titlebar-inbox,
 .simple-window-titlebar-actions {
   -webkit-app-region: no-drag;
   display: flex;

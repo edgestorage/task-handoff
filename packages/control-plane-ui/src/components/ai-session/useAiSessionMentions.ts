@@ -1,13 +1,15 @@
 import { useQueryClient } from "@tanstack/vue-query";
 import { computed, inject, onBeforeUnmount, ref, toValue, watch, type InjectionKey, type MaybeRefOrGetter, type Ref } from "vue";
-import { searchInstanceMentionCandidates } from "@task-handoff/control-plane-client";
+import { searchInstanceMentionCandidates, thMiniAppMentionCandidate } from "@task-handoff/control-plane-client";
+import { thMiniAppCatalogKey } from "../../apps/control-plane/useThMiniAppCatalog";
 import type { AiSessionMentionCandidate, AiSessionMentionCatalog, AiSessionMentionDiagnostic, InstanceBoardItem, InstanceWithAiSessions } from "../../api/types";
 import {
   hasAiSessionMentions,
   supportsAiSessionComposerMentionKind,
   type AiSessionMentionCapabilities,
 } from "@task-handoff/protocol/ai-session-provider-capabilities";
-import { normalizeControlledInstanceCapabilities, supportsAiSessionCreationMentions } from "@task-handoff/protocol/control-plane";
+import { normalizeControlledInstanceCapabilities, supportsAiSessionCreationMentions, supportsControlledInstanceThMiniApps } from "@task-handoff/protocol/control-plane";
+import { isFeatureEnabled } from "../../lib/featureFlags";
 import { directoryAiSessionComposerMentionCapabilities } from "@task-handoff/protocol/control-plane-directory";
 import type { AiSessionWorkspaceSelection } from "@task-handoff/protocol/repository";
 import type { AiSessionBrowserTargetMentionCandidate, AiSessionResourceMentionCandidate } from "@task-handoff/protocol/ai-sessions";
@@ -22,6 +24,7 @@ type AiSessionMentionContextBase = {
   provider: string;
   cwd: string;
   mentions: AiSessionMentionCapabilities;
+  miniApps?: boolean;
   runtimeType?: "docker" | "kubernetes" | "local" | "wsl";
   runtimePathAccess?: "desktop-local";
 };
@@ -62,9 +65,11 @@ export function aiSessionSessionMentionContext(input: {
 }): AiSessionSessionMentionContext | undefined {
   const features = normalizeControlledInstanceCapabilities(input.capabilities).features;
   const mentions = directoryAiSessionComposerMentionCapabilities(features, input.provider);
-  if (!hasAiSessionMentions(mentions)) return undefined;
+  const miniApps = isFeatureEnabled("thMiniApps") && supportsControlledInstanceThMiniApps(input.capabilities);
+  if (!miniApps && !hasAiSessionMentions(mentions)) return undefined;
   return {
     kind: "session",
+    miniApps,
     instanceId: input.instanceId,
     sessionId: input.sessionId,
     provider: input.provider,
@@ -105,9 +110,11 @@ export function aiSessionCreationMentionContext(input: {
     browserTabs,
     references: { ...providerMentions.references, terminal, aiSessions, browserTabs },
   };
-  if (!hasAiSessionMentions(mentions)) return undefined;
+  const miniApps = isFeatureEnabled("thMiniApps") && supportsControlledInstanceThMiniApps(input.capabilities);
+  if (!miniApps && !hasAiSessionMentions(mentions)) return undefined;
   return {
     kind: "creation",
+    miniApps,
     instanceId: input.instanceId,
     provider: input.provider,
     cwd: input.cwd,
@@ -122,6 +129,7 @@ export function aiSessionCreationMentionContext(input: {
 
 export function useAiSessionMentions(context: MaybeRefOrGetter<AiSessionMentionContext | undefined>, t: Translate) {
   const instances = inject(aiSessionMentionInstancesKey, undefined);
+  const miniApps = inject(thMiniAppCatalogKey, undefined);
   const queryClient = useQueryClient();
   const open = ref(false);
   const query = ref("");
@@ -161,6 +169,7 @@ export function useAiSessionMentions(context: MaybeRefOrGetter<AiSessionMentionC
       open.value && supportsAiSessionComposerMentionKind(current.mentions, "instance")
         ? searchInstanceMentionCandidates(instances?.value ?? (current.kind === "creation" ? current.instances : []), current.instanceId, query.value)
         : [],
+      open.value && current.miniApps ? miniApps?.apps(current.instanceId).map(thMiniAppMentionCandidate) ?? [] : [],
     ];
     return mergeMentionCandidates<ComposerMentionCandidate>(
       sources,
@@ -172,7 +181,8 @@ export function useAiSessionMentions(context: MaybeRefOrGetter<AiSessionMentionC
 
   async function show(nextQuery: string) {
     const current = toValue(context);
-    if (!current || (current.kind === "session" && !current.cwd) || !hasAiSessionMentions(current.mentions)) {
+    if (current?.miniApps) void miniApps?.ensure([current.instanceId]);
+    if (!current || (current.kind === "session" && !current.cwd) || (!current.miniApps && !hasAiSessionMentions(current.mentions))) {
       close();
       return;
     }

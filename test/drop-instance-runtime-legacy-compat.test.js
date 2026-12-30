@@ -42,6 +42,7 @@ const RETAINED_NODE_AGENT_COMPAT_SITES = new Map([
   ["packages/node-agent/src/runtimes/workspace-git-environment.ts", "更新链路：artifact 热替换"],
   ["packages/node-agent/src/schemas.ts", "客户端边界：旧控制面的可选字段"],
   ["packages/node-agent/src/stories/action-execution-service.ts", "历史数据：历史 Story Action"],
+  ["packages/node-agent/src/stories/automation-store.ts", "历史数据：v0.0.85 未保存 sessionMode 的自动化仍每次新建会话"],
   ["packages/node-agent/src/stories/idle-retention.ts", "历史数据：缺失时间戳的旧会话"],
   ["packages/node-agent/src/stories/routes.ts", "客户端边界：管理上传响应"],
   ["packages/node-agent/src/updates.ts", "更新与救援链路"],

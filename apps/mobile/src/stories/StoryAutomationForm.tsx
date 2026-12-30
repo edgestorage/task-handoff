@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { ActivityIndicator, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
 import type { Story, StoryAction, StoryAutomationStatus } from '@task-handoff/protocol/stories';
+import { nodeAgentCapabilitiesFromPublicNode, supportsNodeStoryAutomationSessionMode } from '@task-handoff/protocol/node-agent-capabilities';
 
 import { NewSessionContextMenu } from '../ai-sessions/NewSessionContextMenu';
 import { ContextPill } from '../components/ContextPill';
@@ -41,11 +42,13 @@ export function StoryAutomationForm({ automationId, nodeId, onSaved, storyId }: 
     void Promise.all([
       runtime.api.stories.get(storyId, nodeId),
       automationId ? runtime.api.stories.getAutomation(storyId, automationId, nodeId) : Promise.resolve(undefined),
-    ]).then(([storyValue, statusValue]) => {
+      runtime.api.resources.node(nodeId).catch(() => undefined),
+    ]).then(([storyValue, statusValue, ownerNode]) => {
       if (!live) return;
       setStory(storyValue);
       setStatus(statusValue);
-      setDraft(storyAutomationDraft(storyValue, statusValue));
+      const supported = supportsNodeStoryAutomationSessionMode(nodeAgentCapabilitiesFromPublicNode(ownerNode?.capabilities));
+      setDraft(storyAutomationDraft(storyValue, statusValue, supported));
     }).catch((cause) => { if (live) setError(cause instanceof Error ? cause.message : String(cause)); }).finally(() => { if (live) setLoading(false); });
     return () => { live = false; };
   }, [automationId, nodeId, runtime.api, storyId]);
@@ -105,8 +108,9 @@ export function StoryAutomationForm({ automationId, nodeId, onSaved, storyId }: 
       </FormSection>
 
       <FormSection title={t('triggers.form.policy')}>
+        {draft.sessionMode ? <SegmentedChoices label={t('stories.automationSessionMode')} onSelect={(value) => set('sessionMode', value as StoryAutomationDraft['sessionMode'])} options={[{ value: 'reuse', label: t('stories.automationReuseSession') }, { value: 'new', label: t('stories.automationNewSession') }]} selected={draft.sessionMode} /> : null}
         <SegmentedChoices label={t('triggers.form.whenBusy')} onSelect={(value) => set('whenBusy', value as StoryAutomationDraft['whenBusy'])} options={busyOptions(t)} selected={draft.whenBusy} />
-        <Field keyboard="number-pad" label={t('stories.automationConcurrency')} onChange={(value) => set('maxConcurrentRuns', value)} value={draft.maxConcurrentRuns} />
+        {draft.sessionMode !== 'reuse' ? <Field keyboard="number-pad" label={t('stories.automationConcurrency')} onChange={(value) => set('maxConcurrentRuns', value)} value={draft.maxConcurrentRuns} /> : null}
         <Field keyboard="number-pad" label={t('stories.cooldownMinutes')} onChange={(value) => set('cooldownMinutes', value)} suffix={t('triggers.form.unit.minute')} value={draft.cooldownMinutes} />
         <View style={styles.switchRow}><Text style={[styles.label, { color: colors.text }]}>{t('stories.automationEnabled')}</Text><Switch onValueChange={(value) => set('enabled', value)} trackColor={{ false: colors.border, true: colors.primary }} value={draft.enabled} /></View>
       </FormSection>

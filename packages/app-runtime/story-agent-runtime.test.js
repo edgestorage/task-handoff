@@ -21,11 +21,11 @@ test("Codex receives an ephemeral MCP configuration without embedding its token"
     "-c",
     "mcp_servers.task_handoff.tool_input_schema_max_bytes=8192",
     "-c",
-    "mcp_servers.th_mini_app.url='http://127.0.0.1:8080/api/internal/agent-tools/th-mini-app/mcp'",
+    "mcp_servers.th_app.url='http://127.0.0.1:8080/api/internal/agent-tools/th-app/mcp'",
     "-c",
-    "mcp_servers.th_mini_app.bearer_token_env_var='TASK_HANDOFF_AGENT_TOOLS_TOKEN'",
+    "mcp_servers.th_app.bearer_token_env_var='TASK_HANDOFF_AGENT_TOOLS_TOKEN'",
     "-c",
-    "mcp_servers.th_mini_app.tool_input_schema_max_bytes=8192",
+    "mcp_servers.th_app.tool_input_schema_max_bytes=8192",
   ]);
   assert.equal(args.join(" ").includes("private-token"), false);
   // A win32 `.cmd` shim sends these through cmd.exe, which rewrites any value

@@ -261,6 +261,7 @@ export function createThMiniAppSurfaceController(options: ThMiniAppSurfaceContro
         bridgeHost = createBridgeHost({
           instanceId: binding.instanceId,
           appId: binding.appId,
+          appName: lease.app.name,
           sessionId: bridgeSession.id,
           handshakeNonce,
           capabilities: bridgeSession.bridge,

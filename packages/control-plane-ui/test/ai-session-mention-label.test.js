@@ -3,13 +3,15 @@ import fs from "node:fs";
 import test from "node:test";
 import { mentionDisplayName, mentionTooltipDetail } from "../src/components/ai-session/mentionPresentation.ts";
 
-const label = fs.readFileSync(new URL("../src/components/ai-session/AiSessionMentionLabel.vue", import.meta.url), "utf8");
+const mention = fs.readFileSync(new URL("../src/components/ai-session/AiSessionMentionLabel.vue", import.meta.url), "utf8");
+const label = fs.readFileSync(new URL("../src/components/ai-session/AiSessionInlineLabel.vue", import.meta.url), "utf8");
 
 test("composer and message mentions share a bounded, single-line label", () => {
   for (const surface of ["AiSessionComposerMention", "AiSessionUserMessageContent"]) {
     const source = fs.readFileSync(new URL(`../src/components/ai-session/${surface}.vue`, import.meta.url), "utf8");
     assert.match(source, /<AiSessionMentionLabel\b/);
   }
+  assert.match(mention, /<AiSessionInlineLabel\s[\s\S]*?:icon="icons\[reference.kind\]"/);
   assert.match(label, /\.ai-session-mention\s*\{[^}]*max-inline-size: min\(100%, 240px\);/);
   assert.match(label, /\.ai-session-mention-label > span\s*\{[^}]*overflow: hidden;[^}]*text-overflow: ellipsis;[^}]*white-space: nowrap;/);
   assert.match(label, /:aria-label="displayName"/);
@@ -24,22 +26,24 @@ test("resource mentions use an interactive hover card instead of a click popover
 });
 
 test("hover cards expose a localized go-to action for navigable resources", () => {
-  assert.match(label, /const canGoToResource = computed\(\(\) => Boolean\(resourceAction\.value\?\.available && resourceAction\.value\.open\)\);/);
+  assert.match(mention, /const canGoToResource = computed\(\(\) => Boolean\(resourceAction\.value\?\.available && resourceAction\.value\.open\)\);/);
   assert.match(label, /t\("sessions\.composer\.goTo"\)/);
-  assert.match(label, /<Button v-if="actionable"[^>]*@click\.stop="activate"/);
-  assert.match(label, /props\.reference\.kind === "browser-tab"[\s\S]*referenceAction\?\.\(props\.reference\)/);
+  assert.match(label, /<Button v-if="actionable"[^>]*@click\.stop="emit\('activate'\)"/);
+  assert.match(mention, /props\.reference\.kind === "browser-tab"[\s\S]*referenceAction\?\.\(props\.reference\)/);
 });
 
 test("resource mention labels preserve canonical navigation on activation", () => {
-  assert.match(label, /const actionable = computed\(\(\) => openable\.value \|\| canGoToResource\.value\);/);
-  assert.match(label, /function activate\(\) \{[\s\S]*else if \(canGoToResource\.value\) resourceAction\.value\?\.open\?\.\(\);/);
+  assert.match(mention, /:actionable="actionable"[\s\S]*@activate="activate"/);
+  assert.match(mention, /const actionable = computed\(\(\) => openable\.value \|\| canGoToResource\.value\);/);
+  assert.match(mention, /function activate\(\) \{[\s\S]*else if \(canGoToResource\.value\) resourceAction\.value\?\.open\?\.\(\);/);
 });
 
 test("instance mentions show details and availability without a go-to action", () => {
-  const actions = label.slice(label.indexOf("const resourceAction ="), label.indexOf("const unavailableLabel ="));
+  const actions = mention.slice(mention.indexOf("const resourceAction ="), mention.indexOf("const unavailableLabel ="));
   assert.doesNotMatch(actions, /"instance"/);
-  assert.match(label, /v-if="resourceUnavailable"[^>]*>\{\{ unavailableLabel \}\}<\/span>\s*<span v-else-if="detail"/);
-  assert.match(label, /const resourceUnavailable = computed\(\(\) => props\.reference\.kind === "instance"\s*\? !targetInstance\.value/);
+  assert.match(label, /v-if="unavailableLabel"[^>]*>\{\{ unavailableLabel \}\}<\/span>\s*<span v-else-if="detail"/);
+  assert.match(mention, /:unavailable-label="resourceUnavailable \? unavailableLabel : undefined"/);
+  assert.match(mention, /const resourceUnavailable = computed\(\(\) => props\.reference\.kind === "instance"\s*\? !targetInstance\.value/);
 });
 
 test("mention tooltips stay inside the floating content bounds", () => {

@@ -27,6 +27,7 @@ export const sessions = {
   },
   goal: {
     label: "Goal",
+    triggered: "Triggered by goal",
     edit: "Edit goal",
     pause: "Pause goal",
     resume: "Resume goal",

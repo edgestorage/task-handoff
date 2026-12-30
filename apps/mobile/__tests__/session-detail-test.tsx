@@ -2093,6 +2093,30 @@ test('timeline detail follows the Web three-part layout around the final AI resp
   await screen.unmount();
 });
 
+test.each(['conversation', 'turn'])('%s archives the previous reply and clears its loaded tool window on the first delta', (mode) => {
+  const turn = { ...session.turns![0], providerTurnId: 'provider', lastMessageItemId: 'msg-1', lastMessage: 'Previous' };
+  const active = { ...session, turns: [turn], currentTool: undefined, phase: 'responding' as const };
+  const command: AiSessionTimelineActivity = { id: 'cmd-1', turnId: 'provider', type: 'activity', activityKind: 'commandExecution', title: 'Command', status: 'completed' };
+  const timelines = { [turn.id]: { status: 'ready' as const, items: [
+    { type: 'ai-message' as const, id: 'msg-1', turnId: 'provider', text: 'Previous' }, command,
+  ] } };
+  const project = (itemId: string, boundaryItemId: string, tool: AiSessionTimelineActivity) => {
+    const messages = [{ instanceId: 'instance-1', sessionId: active.id, turnId: 'provider', itemId, receivedText: 'N', status: 'streaming' as const, updatedAt: session.updatedAt }];
+    const windows = { [turn.id]: { status: 'ready' as const, boundaryItemId, items: [tool], total: 1, truncated: false } };
+    return mode === 'conversation'
+      ? conversationDetailItems(active, messages, undefined, timelines, true, true, windows)
+      : detailItems(active, messages, 0, undefined, timelines, true, true, windows);
+  };
+  expect(project('msg-1', 'msg-1', command).at(-1)?.history?.[0].activities).toEqual([command]);
+  const rows = project('msg-2', 'msg-1', command);
+  expect(rows.map((row) => row.role)).toEqual(['user', 'history', 'assistant', 'current']);
+  expect(rows[1].history?.map((item) => item.messageId ?? item.activities?.[0].id)).toEqual(['msg-1', 'cmd-1']);
+  expect(rows[2]).toMatchObject({ messageId: 'msg-2', text: 'N' });
+  expect(rows[3].history).toEqual([]);
+  const next = { ...command, id: 'cmd-2' };
+  expect(project('msg-2', 'msg-2', next).at(-1)?.history?.[0].activities).toEqual([next]);
+});
+
 test('current tool activity waits for its loaded window before expanding', async () => {
   const load = jest.fn();
   const timelines = { 'turn-1': { status: 'ready' as const, items: [] } };

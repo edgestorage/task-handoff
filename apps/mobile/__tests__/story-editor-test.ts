@@ -63,6 +63,7 @@ describe('StoryEditor', () => {
     const screen = await render(createElement(StoryEditor, { nodeId: 'node-1', onSaved: jest.fn(), storyId: 'story-1' }));
     await expandAdvanced(screen);
     const retentionInput = await screen.findByLabelText('Keep idle AI Sessions');
+    expect(screen.queryByLabelText('Maximum documents shown in the list')).toBeNull();
     expect(retentionInput.props.value).toBe('7');
 
     await act(async () => { fireEvent.changeText(retentionInput, '9'); });
@@ -74,6 +75,30 @@ describe('StoryEditor', () => {
 
     expect(retentionSettings).toHaveBeenCalledWith('story-1', 'node-1');
     expect(update).toHaveBeenCalledWith('story-1', 'node-1', expect.objectContaining({ maxIdleAiSessions: 9 }));
+    expect(update.mock.calls[0][2]).not.toHaveProperty('maxVisibleDocuments');
+  });
+
+  test('loads, validates and saves the Story document limit independently of context settings', async () => {
+    const story = StorySchema.parse({
+      id: 'story-1', ownerNodeId: 'node-1', title: 'Release', maxVisibleDocuments: 12,
+      createdAt: '2026-09-05T00:00:00.000Z', updatedAt: '2026-09-05T00:00:00.000Z',
+    });
+    const update = jest.fn().mockResolvedValue(story);
+    mockRuntime.mockReturnValue({ api: {
+      resources: { node: contextNode({ enabled: true, documentListLimit: true }), nodeLocalFolders: jest.fn().mockResolvedValue([]) },
+      stories: { get: jest.fn().mockResolvedValue(story), retentionSettings: jest.fn().mockResolvedValue({ maxIdleAiSessions: 5 }), update },
+    } } as unknown as ReturnType<typeof useMobileControlPlaneRuntime>);
+    const screen = await render(createElement(StoryEditor, { nodeId: 'node-1', onSaved: jest.fn(), storyId: 'story-1' }));
+    await expandAdvanced(screen);
+    const input = await screen.findByLabelText('Maximum documents shown in the list');
+    expect(input.props.value).toBe('12');
+    await fireEvent.changeText(input, '0');
+    expect(screen.getByText('Enter a whole number from 1 to 500.')).toBeTruthy();
+    await fireEvent.press(screen.getByText('Save'));
+    expect(update).not.toHaveBeenCalled();
+    await fireEvent.changeText(input, '3');
+    await fireEvent.press(screen.getByText('Save'));
+    expect(update).toHaveBeenCalledWith('story-1', 'node-1', expect.objectContaining({ maxVisibleDocuments: 3 }));
   });
 
   test('displays the localized assistant name, locks the title input, and persists the fixed English name', async () => {

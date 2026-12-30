@@ -10,7 +10,7 @@ import Animated, {
 } from 'react-native-reanimated';
 import { MenuView, type MenuAction } from '../components/InlineMenuView';
 import { BookOpen, MessageSquare } from 'lucide-react-native';
-import { aiSessionStatusGroup, nodeIsVisible, normalizeManualStoryOrder, reorderStoryKeys, storySessionAttentionByKey } from '@task-handoff/control-plane-client';
+import { aiSessionStatusGroup, nodeIsVisible, normalizeManualStoryOrder, reorderStoryKeys, storyDocumentListLimit, storySessionAttentionByKey, visibleStoryTreeDocuments } from '@task-handoff/control-plane-client';
 import type { Story, StoryDocument } from '@task-handoff/protocol/stories';
 
 import { mobileAiSessionStatusLabel } from '../ai-sessions/SessionDetail';
@@ -47,8 +47,6 @@ import {
   storyDragPreview,
   storyTreeKey,
   storyTreeSessionForest,
-  visibleStoryTreeDocuments,
-  STORY_TREE_DOCUMENT_LIMIT,
   STORY_TREE_ROW_GAP,
   unassignedStoryRootInstanceIds,
 } from './story-tree-model';
@@ -95,7 +93,7 @@ export function StoryInbox({ activeSessionTriggerKeys, onAddAction, onAddAutomat
   const { stories, unavailableNodeIds, phase, error, localAssistant } = storyState;
   const savedExpandedStoryKeys = useSyncExternalStore(subscribeExpandedStoryKeys, getExpandedStoryKeys, getExpandedStoryKeys);
   const expandedStoryKeys = useMemo(() => new Set(savedExpandedStoryKeys), [savedExpandedStoryKeys]);
-  const [expandedDocumentKeys, setExpandedDocumentKeys] = useState<Set<string>>(() => new Set());
+  const [expandedDocumentLimits, setExpandedDocumentLimits] = useState<Map<string, number>>(() => new Map());
   const [expandedSessionIds, setExpandedSessionIds] = useState<Set<string>>(() => new Set());
   const [manualOrderPreview, setManualOrderPreview] = useState<string[]>();
   const [storyDragShiftsByKey, setStoryDragShiftsByKey] = useState<Map<string, number>>();
@@ -348,7 +346,7 @@ export function StoryInbox({ activeSessionTriggerKeys, onAddAction, onAddAutomat
         const storySessions = sessionsByStory.get(key) ?? [];
         const attention = sessionAttention.get(key);
         const attentionColor = attention === 'approval' ? colors.sessionWaiting : attention === 'failed' ? colors.error : colors.primary;
-        const documents = visibleStoryTreeDocuments(story.documents, expandedDocumentKeys.has(key));
+        const documents = visibleStoryTreeDocuments(story, expandedDocumentLimits.get(key));
         const newSessionDefaults = isAssistant
           ? localAssistantSessionDefaults(assistantSnapshot, directory.instances, story.ownerNodeId, sessions) || {}
           : storyAiSessionCreationDefaults(directory.instances, sessions, story.id, story.ownerNodeId);
@@ -463,7 +461,7 @@ export function StoryInbox({ activeSessionTriggerKeys, onAddAction, onAddAutomat
             <View style={styles.nodeIcon}><Icon color={colors.textMuted} name="document-text-outline" size={18} /></View>
             <View style={styles.rowCopy}><Text numberOfLines={1} style={[styles.childTitle, { color: colors.text }]}>{document.title}</Text>{preferences.viewMode === 'detailed' ? <Text numberOfLines={1} style={[styles.meta, { color: colors.textMuted }]}>{document.storyPath}</Text> : null}</View>
           </Pressable></MenuView>)}
-          {story.documents.length > STORY_TREE_DOCUMENT_LIMIT && !expandedDocumentKeys.has(key) ? <Pressable accessibilityRole="button" onPress={() => setExpandedDocumentKeys((current) => new Set(current).add(key))} style={({ pressed }) => [styles.moreRow, pressed && styles.pressed]}><Text style={[styles.moreText, { color: colors.primary }]}>{t('stories.moreDocuments')}</Text></Pressable> : null}
+          {documents.length < story.documents.length ? <Pressable accessibilityRole="button" onPress={() => setExpandedDocumentLimits((current) => new Map(current).set(key, storyDocumentListLimit(story)))} style={({ pressed }) => [styles.moreRow, pressed && styles.pressed]}><Text style={[styles.moreText, { color: colors.primary }]}>{t('stories.moreDocuments')}</Text></Pressable> : null}
           {storySessions.map((entry) => {
             const statusGroup = aiSessionStatusGroup(entry.session);
             const isSessionSelected = Boolean(

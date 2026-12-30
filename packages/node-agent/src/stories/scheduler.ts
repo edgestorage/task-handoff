@@ -28,6 +28,7 @@ export class StoryScheduler {
   private readonly runtime: SchedulerExecutionRuntime<StorySchedulerEvent>;
   private readonly nextRunAt = new Map<string, string>();
   private readonly completion = new Map<string, { promise: Promise<void>; resolve: () => void }>();
+  private readonly awaitingInstance = new Map<string, { instanceId: string; resume: (retry: boolean) => void }>();
   private readonly registeredAutomationIds = new Set<string>();
   private readonly backgroundMutations = new Set<Promise<void>>();
   private readonly state: NodeAgentState;
@@ -71,6 +72,8 @@ export class StoryScheduler {
 
   async stop() {
     this.runtime.stop();
+    for (const pending of this.awaitingInstance.values()) pending.resume(false);
+    this.awaitingInstance.clear();
     this.nextRunAt.clear();
     await Promise.allSettled([...this.backgroundMutations]);
   }
@@ -187,6 +190,11 @@ export class StoryScheduler {
   }
 
   async reconcileInstances(authoritativeInstanceId?: string) {
+    for (const [runId, pending] of this.awaitingInstance) {
+      if (pending.instanceId !== authoritativeInstanceId) continue;
+      this.awaitingInstance.delete(runId);
+      pending.resume(true);
+    }
     for (const run of (await this.automations.pendingRuns()).filter((candidate) => candidate.status === "running" && candidate.aiSessionId)) {
       if (authoritativeInstanceId && run.targetInstanceId !== authoritativeInstanceId) continue;
       const instance = this.state.listInstances().find((candidate) => candidate.id === run.targetInstanceId);
@@ -236,7 +244,10 @@ export class StoryScheduler {
     executionKey: string,
     senderControlPlaneId?: string,
   ) {
-    const executionInput = await this.executionInput(automation);
+    const executionInput = {
+      ...await this.executionInput(automation),
+      ...(automation.policy.sessionMode === "reuse" ? { reuseWhenBusy: automation.policy.whenBusy } : {}),
+    };
     const request = this.actionExecution.request(executionInput, executionKey);
     return this.automations.createRun({
       automationId: automation.id,
@@ -252,36 +263,37 @@ export class StoryScheduler {
   private async resume(run: StoredStoryAutomationRun) {
     const automation = await this.automations.get(run.automationId);
     if (!automation) return;
-    if (run.status === "running") {
-      this.runtime.submit(automation.id, { runId: run.id }, automation.policy);
-      return;
-    }
-    this.runtime.submit(automation.id, { runId: run.id }, automation.policy);
+    const policy = run.executionInput.reuseWhenBusy ? { ...automation.policy, maxConcurrentRuns: 1 } : automation.policy;
+    this.runtime.submit(automation.id, { runId: run.id }, { ...policy, cooldownMs: 0, whenBusy: "queue" });
   }
 
   private async executeRun(runId: string) {
     let run = (await this.automations.pendingRuns()).find((candidate) => candidate.id === runId);
     if (!run) return;
     if (run.status === "queued") run = await this.automations.transition(run.id, "dispatching");
-    if (run.status === "dispatching") {
+    while (run.status === "dispatching") {
       try {
-        try {
-          const result = await this.actionExecution.dispatch(run.executionInput, run.executionKey, run.senderControlPlaneId);
-          run = await this.automations.transition(run.id, "running", { aiSessionId: result.aiSessionId });
-          await this.publishRun(run);
-        } catch (error) {
-          if (error && typeof error === "object" && "retryable" in error && error.retryable === true) {
-            await this.publishStatus(run.automationId, "status");
-            return;
-          }
-          throw error;
-        }
+        const result = await this.actionExecution.dispatch(run.executionInput, run.executionKey, run.senderControlPlaneId, run.aiSessionId);
+        run = await this.automations.transition(run.id, "running", { aiSessionId: result.aiSessionId });
       } catch (error) {
-        const failed = await this.automations.transition(run.id, "failed", { error: errorProjection(error) });
+        if (error && typeof error === "object" && "retryable" in error && error.retryable === true) {
+          await this.publishStatus(run.automationId, "status");
+          if (!run.executionInput.reuseWhenBusy) return;
+          const instanceId = run.targetInstanceId;
+          const retry = await new Promise<boolean>((resume) => this.awaitingInstance.set(runId, { instanceId, resume }));
+          if (!retry) return;
+          continue;
+        }
+        const projected = errorProjection(error);
+        const busy = run.aiSessionId && run.executionInput.reuseWhenBusy === "skip" && projected.code === "AI_SESSION_BUSY";
+        const failed = await this.automations.transition(run.id, busy ? "skipped" : "failed", { error: projected });
         await this.publishRun(failed);
         await this.publishStatus(run.automationId, "status");
         return;
       }
+      const completion = this.completionFor(run.id);
+      await this.publishRun(run);
+      return completion.promise;
     }
     await this.completionFor(run.id).promise;
   }

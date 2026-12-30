@@ -1,14 +1,14 @@
 <script setup lang="ts">
 import { computed, inject } from "vue";
 import { NodeViewWrapper, nodeViewProps } from "@tiptap/vue-3";
-import type { AiSessionReference } from "@task-handoff/protocol/ai-sessions";
+import type { ComposerReference } from "@task-handoff/control-plane-client";
 import AiSessionMentionLabel from "./AiSessionMentionLabel.vue";
 import type { AiSessionMentionPreview } from "./mentions";
 import { composerMentionNavigationKey } from "./resourceMentionNavigation";
 
 const props = defineProps(nodeViewProps);
 const navigation = inject(composerMentionNavigationKey, undefined);
-const reference = computed(() => props.node.attrs.reference as AiSessionReference);
+const reference = computed(() => props.node.attrs.reference as ComposerReference);
 const preview = computed(() => props.node.attrs.preview as AiSessionMentionPreview | undefined);
 const openPath = computed(() => navigation?.value?.openPath);
 const referenceAction = computed(() => navigation?.value?.referenceAction);

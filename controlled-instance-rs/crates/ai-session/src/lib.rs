@@ -622,7 +622,11 @@ impl AiSession {
             .as_deref()
             .unwrap_or_default()
             .iter()
-            .filter(|turn| is_meaningful_turn(turn))
+            .filter(|turn| {
+                self.active_turn_id.as_deref().is_some_and(|id| {
+                    !id.is_empty() && (turn["id"] == id || turn["providerTurnId"] == id)
+                }) || is_meaningful_turn(turn)
+            })
             .collect()
     }
 
@@ -1866,17 +1870,21 @@ pub(crate) fn compact_text(value: &str, max: usize) -> String {
 }
 
 fn is_meaningful_turn(turn: &Value) -> bool {
-    ["userPrompt", "lastMessage", "summary"]
-        .iter()
-        .any(|field| {
-            turn.get(*field)
-                .and_then(Value::as_str)
-                .is_some_and(|value| !value.trim().is_empty())
-        })
-        || turn
-            .get("contextCompactions")
-            .and_then(Value::as_array)
-            .is_some_and(|items| !items.is_empty())
+    [
+        "userPrompt",
+        "goalTriggerObjective",
+        "lastMessage",
+        "summary",
+    ]
+    .iter()
+    .any(|field| {
+        turn.get(*field)
+            .and_then(Value::as_str)
+            .is_some_and(|value| !value.trim().is_empty())
+    }) || turn
+        .get("contextCompactions")
+        .and_then(Value::as_array)
+        .is_some_and(|items| !items.is_empty())
         || turn
             .get("userMessages")
             .and_then(Value::as_array)
@@ -2308,6 +2316,26 @@ mod tests {
         assert_eq!(actions["approval"], false);
         assert_eq!(actions["openApp"], false);
         assert_eq!(actions["close"], true);
+    }
+
+    #[test]
+    fn active_turn_is_indexed_before_its_first_message() {
+        let mut current = session("session", None, "running");
+        current.turns = Some(vec![
+            json!({"id": "previous", "status": "completed", "lastMessage": "done"}),
+            json!({"id": "empty", "status": "completed"}),
+            json!({"id": "next", "providerTurnId": "provider-next", "status": "running"}),
+        ]);
+        let initial = current.turns_revision();
+        assert_eq!(current.conversation_turns().len(), 1);
+        for active in ["next", "provider-next"] {
+            current.active_turn_id = Some(active.to_string());
+            let summary = current.summary();
+            assert_ne!(current.turns_revision(), initial);
+            assert_eq!(summary.turn_count, Some(2));
+            assert_eq!(summary.latest_turn_ref.unwrap().id, "next");
+            assert_eq!(current.conversation_turns()[1]["id"], "next");
+        }
     }
 
     #[test]

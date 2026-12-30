@@ -34,7 +34,7 @@ import { SessionSubAgents } from './SessionSubAgents';
 import { SessionTriggerList } from './SessionTriggerList';
 import { translate, useI18n, type Translate } from '../i18n';
 import { TimelineActivityGroup } from './TimelineActivityGroup';
-import type { MobileToolActivityWindow } from './use-tool-activity-window';
+import { toolActivityWindowForMessage, type MobileToolActivityWindow } from './use-tool-activity-window';
 import { formatSessionTurnTime } from '../session-time';
 import { useSessionPreviewPresentation } from '../remote-desktop/session-preview-presentation';
 import { mobileWebMetric, mobileWebType } from '../components/mobile-web-typography';
@@ -917,8 +917,10 @@ function placeRetryWarningBeforeResponse(items: DetailItem[]) {
   ];
 }
 
-function appendCurrentActivity(items: DetailItem[], text: string, turn: DetailTurn, running: boolean, window?: MobileToolActivityWindow) {
+function appendCurrentActivity(items: DetailItem[], text: string, turn: DetailTurn, running: boolean, loadedWindow?: MobileToolActivityWindow) {
   const responseIndex = items.findLastIndex((item) => item.role === 'assistant');
+  const response = items[responseIndex];
+  const window = loadedWindow && response?.streaming ? toolActivityWindowForMessage(loadedWindow, response.messageId) : loadedWindow;
   const historyIndex = items.findIndex((item) => item.role === 'history');
   const splitIndex = responseIndex >= 0 ? responseIndex + 1 : historyIndex >= 0 ? historyIndex + 1 : Math.min(1, items.length);
   const trailing = items.slice(splitIndex).filter((item) => item.role !== 'error' && item.role !== 'warning');

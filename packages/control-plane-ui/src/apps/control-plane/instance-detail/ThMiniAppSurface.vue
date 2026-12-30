@@ -16,6 +16,7 @@
   />
   <ThMiniAppIframeHost
     v-else
+    ref="iframeHost"
     :app-id="appId"
     :entry-document-url="state.entryDocumentUrl"
     :error="state.error"
@@ -52,6 +53,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Button } from "../../../components/ui/button";
 import { ScrollArea } from "../../../components/ui/scroll-area";
 import ThMiniAppIframeHost from "./ThMiniAppIframeHost.vue";
+import { writeSessionInput } from "../../../components/ai-session/thMiniAppInput";
 import ThMiniAppWebviewHost from "./ThMiniAppWebviewHost.vue";
 import {
   createThMiniAppSurfaceController,
@@ -96,6 +98,7 @@ const props = withDefaults(defineProps<{
 });
 
 const { t } = useI18n();
+const iframeHost = ref<InstanceType<typeof ThMiniAppIframeHost>>();
 const pending = ref<{ id: string; mode: string; text: string; finish: (allow: boolean) => void }>();
 
 function sessionHost(): ThMiniAppSessionHost | undefined {
@@ -107,6 +110,12 @@ function sessionHost(): ThMiniAppSessionHost | undefined {
   return {
     id,
     current,
+    async setInput(edit) {
+      if (!current() || pending.value || !iframeHost.value?.active()) return false;
+      const applied = await writeSessionInput(instanceId, id, edit);
+      if (applied && edit.focus) emit("focusSession", instanceId, id);
+      return applied;
+    },
     subscribe: (listener) => watch(() => {
       const session = current();
       return [session?.title, session?.agent, session?.status, session?.phase, session?.queue.items.length, session?.actions?.send, session?.actions?.interrupt];
@@ -129,7 +138,7 @@ function sessionHost(): ThMiniAppSessionHost | undefined {
     }),
   };
 }
-const emit = defineEmits<{ readyChange: [ready: boolean] }>();
+const emit = defineEmits<{ readyChange: [ready: boolean]; focusSession: [instanceId: string, sessionId: string] }>();
 const backendTraces = ref<ThMiniAppDebugBackendInvocation[]>([]);
 const state = reactive<ThMiniAppSurfaceSnapshot>({
   phase: "loading",
@@ -186,7 +195,17 @@ let removeRevoked: (() => void) | undefined;
 let removeTrace: (() => void) | undefined;
 
 watch(
-  () => [props.appId, props.appRevision, props.frontendDigest, props.instanceId, props.aiSession?.id, props.renderMode, props.requiresAgentChannel, props.debugRequestRef, props.debugSessionRef] as const,
+  [
+    () => props.appId,
+    () => props.appRevision,
+    () => props.frontendDigest,
+    () => props.instanceId,
+    () => props.aiSession?.id,
+    () => props.renderMode,
+    () => props.requiresAgentChannel,
+    () => props.debugRequestRef,
+    () => props.debugSessionRef,
+  ],
   () => {
     backendTraces.value = [];
     void controller.load();

@@ -11,7 +11,7 @@ import type { AiSessionSummary, InstanceWithAiSessions } from "../../api/types";
 import { getAiSessionToolActivityWindow } from "../../api/queries";
 import { translateApiError } from "../../i18n/apiError";
 import { aiSessionTurns } from "./useInstanceSessions";
-import { useAiSessionTimelineStore } from "./useAiSessionTimelineStore";
+import { useAiSessionTimelineStore, type AiSessionTurnTimelineState } from "./useAiSessionTimelineStore";
 
 export type AiSessionToolActivityWindowStatus = "idle" | "loading" | "ready" | "error";
 
@@ -29,62 +29,41 @@ function emptyWindow(): AiSessionToolActivityWindowState {
   return { status: "idle", items: [], total: 0, truncated: false };
 }
 
-function latestAiMessageIndex(items: readonly AiSessionTimelineItem[]) {
-  for (let index = items.length - 1; index >= 0; index -= 1) {
-    if (items[index].type === "ai-message") return index;
-  }
-  return -1;
-}
-
 function mergeLiveToolActivity(
   window: AiSessionToolActivityWindowState,
   liveItems: readonly AiSessionTimelineItem[],
+  timeline: AiSessionTurnTimelineState,
 ): AiSessionToolActivityWindowState {
-  const latestAiIndex = latestAiMessageIndex(liveItems);
-  const latestAi = latestAiIndex >= 0 ? liveItems[latestAiIndex] : undefined;
-  const baseBoundaryIndex = window.boundaryItemId
-    ? liveItems.findIndex((item) => item.type === "ai-message" && item.id === window.boundaryItemId)
-    : -1;
-  const boundaryChanged = Boolean(latestAi && latestAi.id !== window.boundaryItemId);
-  const liveActivities = liveItems
-    .slice(boundaryChanged ? latestAiIndex + 1 : Math.max(0, baseBoundaryIndex + 1))
-    .filter((item): item is AiSessionTimelineActivity => item.type === "activity");
-
-  if (!liveActivities.length) {
+  if (timeline.pendingResponseId && timeline.pendingResponseId !== window.boundaryItemId) {
     return {
-      status: "ready",
-      items: window.items,
-      total: window.total,
-      truncated: window.truncated,
-      revision: window.revision,
-      ...(window.boundaryItemId ? { boundaryItemId: window.boundaryItemId } : {}),
+      ...window, boundaryItemId: timeline.pendingResponseId, items: [], total: 0, truncated: false,
     };
   }
 
-  const baseItems = boundaryChanged ? [] : window.items;
-  const baseIds = new Set(baseItems.map((item) => item.id));
-  const byId = new Map(baseItems.map((item) => [item.id, item]));
-  const order = baseItems.map((item) => item.id);
-  for (const item of liveActivities) {
-    if (!byId.has(item.id)) {
-      order.push(item.id);
-    }
+  const liveAiIndex = liveItems.findLastIndex((item) => item.type === "ai-message");
+  if (timeline.pendingResponseId && liveAiIndex >= 0) return window;
+  const latestAiIndex = timeline.items.findLastIndex((item) => item.type === "ai-message");
+  const latestAi = timeline.items[latestAiIndex];
+  const boundaryChanged = !timeline.pendingResponseId && latestAi && latestAi.id !== window.boundaryItemId && (
+    !window.boundaryItemId || liveItems[liveAiIndex]?.id === latestAi.id
+    || timeline.items.some((item) => item.id === window.boundaryItemId)
+  );
+  const tail = boundaryChanged ? timeline.items.slice(latestAiIndex + 1) : liveItems.slice(liveAiIndex + 1);
+  if (!boundaryChanged && !tail.length) return window;
+  const byId = new Map((boundaryChanged ? [] : window.items).map((item) => [item.id, item]));
+  let total = boundaryChanged ? 0 : window.total;
+  for (const item of tail) {
+    if (item.type !== "activity") continue;
+    if (!byId.has(item.id)) total += 1;
     byId.set(item.id, item);
   }
-  const allItems = order
-    .map((id) => byId.get(id))
-    .filter((item): item is AiSessionTimelineActivity => Boolean(item));
-  const items = allItems.slice(-AI_SESSION_TOOL_ACTIVITY_WINDOW_MAX_ITEMS);
-  const total = boundaryChanged
-    ? liveActivities.length
-    : Math.max(window.total, window.items.length + liveActivities.filter((item) => !baseIds.has(item.id)).length);
+  const items = [...byId.values()].slice(-AI_SESSION_TOOL_ACTIVITY_WINDOW_MAX_ITEMS);
   return {
-    status: "ready",
+    ...window,
     items,
     total,
     truncated: items.length < total,
-    revision: window.revision,
-    ...(latestAi ? { boundaryItemId: latestAi.id } : window.boundaryItemId ? { boundaryItemId: window.boundaryItemId } : {}),
+    ...(boundaryChanged ? { boundaryItemId: latestAi.id } : {}),
   };
 }
 
@@ -92,6 +71,7 @@ export function useAiSessionToolActivityWindow(options: {
   instance: MaybeRefOrGetter<InstanceWithAiSessions | undefined>;
   promptIndex: MaybeRefOrGetter<number>;
   session: MaybeRefOrGetter<AiSessionSummary | undefined>;
+  turnTimelineState: (turn: AiSessionTurn) => AiSessionTurnTimelineState;
 }) {
   const { t } = useI18n();
   const timelineStore = useAiSessionTimelineStore();
@@ -136,8 +116,7 @@ export function useAiSessionToolActivityWindow(options: {
     const currentSession = session.value;
     if (state.status !== "ready" || !currentInstance || !currentSession || !turn) return state;
     const liveItems = timelineStore.realtimeTurnState(currentInstance.id, currentSession.id, turn).items;
-    if (!liveItems.length) return state;
-    return mergeLiveToolActivity(state, liveItems);
+    return mergeLiveToolActivity(state, liveItems, options.turnTimelineState(turn));
   }
 
   const selectedWindow = computed(() => turnWindow(selectedTurn.value));

@@ -16,6 +16,7 @@ import {
   type ThMiniAppAgentHostInvokedMessage,
   type ThMiniAppIdentity,
   type ThMiniAppSessionMessage,
+  type ThMiniAppSessionInputOptions,
   type ThMiniAppSessionResult,
   type ThMiniAppSessionState,
 } from "@task-handoff/th-mini-app-protocol";
@@ -62,6 +63,7 @@ export type ThMiniAppBrowserSdk = ThMiniAppSdk & {
   };
   readonly session: {
     getState(): Promise<Readonly<ThMiniAppSessionState>>;
+    setInput(input: ThMiniAppSessionInputOptions): Promise<void>;
     onStateChange(listener: (state: Readonly<ThMiniAppSessionState>) => void): () => void;
     sendMessage(input: { text: string; mode?: ThMiniAppSessionMessage["mode"] }): Promise<ThMiniAppSessionResult>;
   };

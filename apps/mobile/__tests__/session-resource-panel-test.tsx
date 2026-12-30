@@ -4,10 +4,11 @@ import { TH_MINI_APP_PROTOCOL_VERSION } from '@task-handoff/protocol/th-mini-app
 import { ThMiniAppEntry } from '../src/th-mini-apps/ThMiniAppEntry';
 import { takeMiniAppOrigin } from '../src/th-mini-apps/launch';
 
-jest.mock('expo-crypto', () => ({ randomUUID: () => 'launch-token' }));
 import { SessionResourcePanel } from '../src/ai-sessions/SessionResourcePanel';
+import { ResourceDockContext } from '../src/ai-sessions/SessionResourceDock';
 import { mobileResourceWorkspaceStore, openSessionResource, resourceContextKey } from '../src/ai-sessions/resource-workspace-model';
 
+jest.mock('expo-crypto', () => ({ randomUUID: () => 'launch-token' }));
 const mockLaunch = jest.fn();
 const mockOpenRemoteDesktop = jest.fn();
 const mockUpsert = jest.fn();
@@ -78,6 +79,16 @@ test('resource header uses tabs without a resource title or back button', async 
   expect(screen.queryByText(/Resources|资源/)).toBeNull();
   expect(screen.queryByLabelText(/Back to session|返回会话/)).toBeNull();
   expect(screen.getByRole('tab', { name: /Files|文件/ })).toBeTruthy();
+  await screen.unmount();
+});
+
+test('the resource header restores a minimized session to composer mode', async () => {
+  const setMode = jest.fn();
+  const screen = await render(<ResourceDockContext.Provider value={{ mode: 'minimized', setMode, onClose: jest.fn(), topInset: 0, compactHeight: 0, setCompactHeight: jest.fn() }}>
+    <SessionResourcePanel {...props('session-minimized')} />
+  </ResourceDockContext.Provider>);
+  await fireEvent.press(screen.getByRole('button', { name: 'Restore composer' }));
+  expect(setMode).toHaveBeenCalledWith('composer');
   await screen.unmount();
 });
 

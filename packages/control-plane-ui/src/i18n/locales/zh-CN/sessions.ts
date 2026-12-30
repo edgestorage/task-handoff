@@ -30,6 +30,7 @@ export const sessions = {
   },
   goal: {
     label: "目标",
+    triggered: "目标触发",
     edit: "编辑目标",
     pause: "暂停目标",
     resume: "恢复目标",

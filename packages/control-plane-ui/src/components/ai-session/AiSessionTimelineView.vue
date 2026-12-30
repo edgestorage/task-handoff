@@ -11,201 +11,214 @@
         v-for="virtualTurn in virtualTurns"
         :key="turns[virtualTurn.index].id"
         :ref="measureVirtualTurn"
+        @vue:before-unmount="releaseVirtualTurn"
         class="ai-session-timeline-turn"
         :data-index="virtualTurn.index"
         :style="{ transform: `translateY(${virtualTurn.start - scrollMargin}px)` }"
       >
         <div
-          v-if="promptTurns[virtualTurn.index].firstMessage"
-          class="ai-session-timeline-user-message"
-          data-role="user-message"
-          :data-message-id="promptTurns[virtualTurn.index].id"
+          class="ai-session-timeline-turn-content"
+          :class="{ 'has-turn-spacing': conversationMotion && virtualTurn.index > 0 }"
+          :data-latest-turn-session="isLatestTurn(virtualTurn.index) ? session?.id : undefined"
         >
-          <article class="ai-session-timeline-message">
-            <div class="ai-session-timeline-prompt-message">
-              <AiSessionMessageAttachments
-                v-if="promptTurns[virtualTurn.index].firstMessage?.attachments?.length && conversationSessionId"
-                :instance-id="instanceId"
-                :session-id="conversationSessionId"
-                :message-id="promptTurns[virtualTurn.index].firstMessage?.id || ''"
-                :attachments="promptTurns[virtualTurn.index].firstMessage?.attachments || []"
-              />
-              <AiSessionUserMessageContent
-                v-if="promptTurns[virtualTurn.index].firstMessage?.text.trim() || promptTurns[virtualTurn.index].firstMessage?.trigger"
-                :content="promptTurns[virtualTurn.index].firstMessage?.text || ''"
-                :mentions="promptTurns[virtualTurn.index].firstMessage?.mentions"
-                :trigger="promptTurns[virtualTurn.index].firstMessage?.trigger"
-                :code-tools="markdownCodeTools"
-                :open-path="fileLinks ? (path) => emit('openFile', path) : undefined"
-                :reference-action="referenceAction"
-                :resolve-image-src="markdownImageSrc"
-              />
-            </div>
-            <template v-if="promptTurns[virtualTurn.index].adjustments.length">
-              <button
-                v-if="promptTurns[virtualTurn.index].middleAdjustments.length"
-                type="button"
-                class="ai-session-timeline-prompt-history-toggle"
-                :aria-expanded="promptTurns[virtualTurn.index].historyExpanded"
-                @click="togglePromptHistory($event, promptTurns[virtualTurn.index].id)"
-              >
-                <span>{{ t("sessions.detail.adjustmentHistory") }}</span>
-                <ChevronDown :size="12" :class="{ open: promptTurns[virtualTurn.index].historyExpanded }" />
-              </button>
-              <span v-else class="ai-session-timeline-prompt-history-label">{{ t("sessions.detail.adjustmentHistory") }}</span>
-              <Transition
-                name="prompt-history-disclosure"
-                @before-enter="prepareDisclosureEnter"
-                @enter="runDisclosureEnter"
-                @after-enter="finishDisclosureEnter"
-                @enter-cancelled="cancelDisclosureTransition"
-                @before-leave="prepareDisclosureLeave"
-                @leave="runDisclosureLeave"
-                @after-leave="finishDisclosureLeave"
-                @leave-cancelled="cancelDisclosureTransition"
-              >
-                <div
-                  v-if="promptTurns[virtualTurn.index].historyExpanded && promptTurns[virtualTurn.index].middleAdjustments.length"
-                  class="ai-session-timeline-prompt-history"
-                >
-                  <div class="ai-session-timeline-prompt-history-content">
-                    <div
-                      v-for="message in promptTurns[virtualTurn.index].middleAdjustments"
-                      :key="message.id"
-                      class="ai-session-timeline-prompt-message"
-                    >
-                      <AiSessionMessageAttachments
-                        v-if="message.attachments?.length && conversationSessionId"
-                        :instance-id="instanceId"
-                        :session-id="conversationSessionId"
-                        :message-id="message.id"
-                        :attachments="message.attachments"
-                      />
-                      <AiSessionUserMessageContent
-                        v-if="message.text.trim() || message.trigger"
-                        :content="message.text"
-                        :mentions="message.mentions"
-                        :trigger="message.trigger"
-                        :code-tools="markdownCodeTools"
-                        :open-path="fileLinks ? (path) => emit('openFile', path) : undefined"
-                        :reference-action="referenceAction"
-                        :resolve-image-src="markdownImageSrc"
-                      />
-                    </div>
-                  </div>
-                </div>
-              </Transition>
-              <div
-                v-if="promptTurns[virtualTurn.index].lastAdjustment"
-                class="ai-session-timeline-prompt-message"
-              >
+          <div
+            v-if="promptTurns[virtualTurn.index].firstMessage"
+            class="ai-session-timeline-user-message"
+            data-role="user-message"
+            :data-message-id="promptTurns[virtualTurn.index].id"
+          >
+            <article class="ai-session-timeline-message">
+              <div class="ai-session-timeline-prompt-message">
                 <AiSessionMessageAttachments
-                  v-if="promptTurns[virtualTurn.index].lastAdjustment?.attachments?.length && conversationSessionId"
+                  v-if="promptTurns[virtualTurn.index].firstMessage?.attachments?.length && conversationSessionId"
                   :instance-id="instanceId"
                   :session-id="conversationSessionId"
-                  :message-id="promptTurns[virtualTurn.index].lastAdjustment?.id || ''"
-                  :attachments="promptTurns[virtualTurn.index].lastAdjustment?.attachments || []"
+                  :message-id="promptTurns[virtualTurn.index].firstMessage?.id || ''"
+                  :attachments="promptTurns[virtualTurn.index].firstMessage?.attachments || []"
                 />
                 <AiSessionUserMessageContent
-                  v-if="promptTurns[virtualTurn.index].lastAdjustment?.text.trim() || promptTurns[virtualTurn.index].lastAdjustment?.trigger"
-                  :content="promptTurns[virtualTurn.index].lastAdjustment?.text || ''"
-                  :mentions="promptTurns[virtualTurn.index].lastAdjustment?.mentions"
-                  :trigger="promptTurns[virtualTurn.index].lastAdjustment?.trigger"
+                  v-if="promptTurns[virtualTurn.index].firstMessage?.text.trim() || promptTurns[virtualTurn.index].firstMessage?.trigger"
+                  :content="promptTurns[virtualTurn.index].firstMessage?.text || ''"
+                  :mentions="promptTurns[virtualTurn.index].firstMessage?.mentions"
+                  :trigger="promptTurns[virtualTurn.index].firstMessage?.trigger"
                   :code-tools="markdownCodeTools"
                   :open-path="fileLinks ? (path) => emit('openFile', path) : undefined"
                   :reference-action="referenceAction"
                   :resolve-image-src="markdownImageSrc"
                 />
               </div>
-            </template>
-          </article>
-          <footer class="ai-session-user-message-actions" :aria-label="t('sessions.timeline.turnActions')">
-            <time
-              v-if="promptTurns[virtualTurn.index].startedAt"
-              class="ai-session-turn-time"
-              :datetime="promptTurns[virtualTurn.index].startedAt"
-              :title="formatTurnDateTime(promptTurns[virtualTurn.index].startedAt || '')"
-            >{{ formatTurnTime(promptTurns[virtualTurn.index].startedAt || '') }}</time>
-            <Button
-              type="button"
-              size="xs"
-              variant="ghost"
-              class="ai-session-user-message-copy"
-              :aria-label="copiedPromptId === promptTurns[virtualTurn.index].id ? t('sessions.markdown.copied') : t('sessions.markdown.copy')"
-              :title="copiedPromptId === promptTurns[virtualTurn.index].id ? t('sessions.markdown.copied') : t('sessions.markdown.copy')"
-              @click="copyTurnPrompt(promptTurns[virtualTurn.index])"
+              <template v-if="promptTurns[virtualTurn.index].adjustments.length">
+                <button
+                  v-if="promptTurns[virtualTurn.index].middleAdjustments.length"
+                  type="button"
+                  class="ai-session-timeline-prompt-history-toggle"
+                  :aria-expanded="promptTurns[virtualTurn.index].historyExpanded"
+                  @click="togglePromptHistory($event, promptTurns[virtualTurn.index].id)"
+                >
+                  <span>{{ t("sessions.detail.adjustmentHistory") }}</span>
+                  <ChevronDown :size="12" :class="{ open: promptTurns[virtualTurn.index].historyExpanded }" />
+                </button>
+                <span v-else class="ai-session-timeline-prompt-history-label">{{ t("sessions.detail.adjustmentHistory") }}</span>
+                <Transition
+                  name="prompt-history-disclosure"
+                  @before-enter="prepareDisclosureEnter"
+                  @enter="runDisclosureEnter"
+                  @after-enter="finishDisclosureEnter"
+                  @enter-cancelled="cancelDisclosureTransition"
+                  @before-leave="prepareDisclosureLeave"
+                  @leave="runDisclosureLeave"
+                  @after-leave="finishDisclosureLeave"
+                  @leave-cancelled="cancelDisclosureTransition"
+                >
+                  <div
+                    v-if="promptTurns[virtualTurn.index].historyExpanded && promptTurns[virtualTurn.index].middleAdjustments.length"
+                    class="ai-session-timeline-prompt-history"
+                  >
+                    <div class="ai-session-timeline-prompt-history-content">
+                      <div
+                        v-for="message in promptTurns[virtualTurn.index].middleAdjustments"
+                        :key="message.id"
+                        class="ai-session-timeline-prompt-message"
+                      >
+                        <AiSessionMessageAttachments
+                          v-if="message.attachments?.length && conversationSessionId"
+                          :instance-id="instanceId"
+                          :session-id="conversationSessionId"
+                          :message-id="message.id"
+                          :attachments="message.attachments"
+                        />
+                        <AiSessionUserMessageContent
+                          v-if="message.text.trim() || message.trigger"
+                          :content="message.text"
+                          :mentions="message.mentions"
+                          :trigger="message.trigger"
+                          :code-tools="markdownCodeTools"
+                          :open-path="fileLinks ? (path) => emit('openFile', path) : undefined"
+                          :reference-action="referenceAction"
+                          :resolve-image-src="markdownImageSrc"
+                        />
+                      </div>
+                    </div>
+                  </div>
+                </Transition>
+                <div
+                  v-if="promptTurns[virtualTurn.index].lastAdjustment"
+                  class="ai-session-timeline-prompt-message"
+                >
+                  <AiSessionMessageAttachments
+                    v-if="promptTurns[virtualTurn.index].lastAdjustment?.attachments?.length && conversationSessionId"
+                    :instance-id="instanceId"
+                    :session-id="conversationSessionId"
+                    :message-id="promptTurns[virtualTurn.index].lastAdjustment?.id || ''"
+                    :attachments="promptTurns[virtualTurn.index].lastAdjustment?.attachments || []"
+                  />
+                  <AiSessionUserMessageContent
+                    v-if="promptTurns[virtualTurn.index].lastAdjustment?.text.trim() || promptTurns[virtualTurn.index].lastAdjustment?.trigger"
+                    :content="promptTurns[virtualTurn.index].lastAdjustment?.text || ''"
+                    :mentions="promptTurns[virtualTurn.index].lastAdjustment?.mentions"
+                    :trigger="promptTurns[virtualTurn.index].lastAdjustment?.trigger"
+                    :code-tools="markdownCodeTools"
+                    :open-path="fileLinks ? (path) => emit('openFile', path) : undefined"
+                    :reference-action="referenceAction"
+                    :resolve-image-src="markdownImageSrc"
+                  />
+                </div>
+              </template>
+            </article>
+            <footer class="ai-session-user-message-actions" :aria-label="t('sessions.timeline.turnActions')">
+              <time
+                v-if="promptTurns[virtualTurn.index].startedAt"
+                class="ai-session-turn-time"
+                :datetime="promptTurns[virtualTurn.index].startedAt"
+                :title="formatTurnDateTime(promptTurns[virtualTurn.index].startedAt || '')"
+              >{{ formatTurnTime(promptTurns[virtualTurn.index].startedAt || '') }}</time>
+              <Button
+                type="button"
+                size="xs"
+                variant="ghost"
+                class="ai-session-user-message-copy"
+                :aria-label="copiedPromptId === promptTurns[virtualTurn.index].id ? t('sessions.markdown.copied') : t('sessions.markdown.copy')"
+                :title="copiedPromptId === promptTurns[virtualTurn.index].id ? t('sessions.markdown.copied') : t('sessions.markdown.copy')"
+                @click="copyTurnPrompt(promptTurns[virtualTurn.index])"
+              >
+                <Check v-if="copiedPromptId === promptTurns[virtualTurn.index].id" :size="13" />
+                <Copy v-else :size="13" />
+              </Button>
+            </footer>
+          </div>
+          <AiSessionGoalTriggerLabel
+            v-else-if="turns[virtualTurn.index].goalObjective"
+            class="justify-self-end"
+            :objective="turns[virtualTurn.index].goalObjective!"
+          />
+          <div class="ai-session-timeline-response">
+            <AiSessionResult
+              v-if="session"
+              :busy="busy"
+              :can-interrupt="canInterrupt"
+              :can-resolve-approval="canResolveApproval"
+              :approval-decisions="approvalDecisions"
+              :instance-id="instanceId"
+              :file-links="fileLinks"
+              :is-latest="isLatestTurn(virtualTurn.index)"
+              :height-managed-by-timeline="Boolean(conversationMotion)"
+              :provider-turn-id="completedTurn(turns[virtualTurn.index].id)?.providerTurnId"
+              :response-content="turns[virtualTurn.index].latestResponse?.text || ''"
+              :retry-warning="turns[virtualTurn.index].retryWarning"
+              :runtime-path-access="runtimePathAccess"
+              :runtime-files-supported="runtimeFilesSupported"
+              :turn-started-at="turns[virtualTurn.index].startedAt"
+              :turn-ended-at="turns[virtualTurn.index].endedAt"
+              :session="session"
+              :turn-id="completedTurn(turns[virtualTurn.index].id)?.id || turns[virtualTurn.index].id"
+              :activities="turns[virtualTurn.index].toolActivityWindow.items"
+              :activity-loaded="turns[virtualTurn.index].toolActivityWindow.status === 'ready'"
+              :activity-loading="turns[virtualTurn.index].toolActivityWindow.status === 'loading'"
+              :activity-error="turns[virtualTurn.index].toolActivityWindow.error"
+              :activity-unavailable="!supportsToolActivity"
+              :activity-history="turns[virtualTurn.index].history"
+              :activity-history-status="turns[virtualTurn.index].timelineStatus"
+              :activity-history-error="turns[virtualTurn.index].timelineError"
+              activity-interactive
+              @layout-will-change="$emit('layoutWillChange')"
+              @layout-committed="commitVirtualTurnLayout(virtualTurn.index, $event)"
+              @layout-animation-start="beginLayoutAnimation"
+              @layout-animation-end="endLayoutAnimation"
+              @edit-queued-message="$emit('editQueuedMessage', $event)"
+              @open-file="$emit('openFile', $event)"
+              @add-to-conversation="$emit('addToConversation', $event)"
+              @steer-queued-message="$emit('steerQueuedMessage', $event)"
+              @retry-queued-message="$emit('retryQueuedMessage', $event)"
+              @remove-queued-message="$emit('removeQueuedMessage', $event)"
+              @reorder-queued-messages="$emit('reorderQueuedMessages', $event)"
+              @resolve-approval="$emit('resolveApproval', $event)"
+              @load-activity-history="$emit('loadTurnTimeline', turns[virtualTurn.index].id)"
+              @load-tool-activity="$emit('loadToolActivityWindow', turns[virtualTurn.index].id)"
+              @retry-activity-history="$emit('loadTurnTimeline', turns[virtualTurn.index].id, true)"
             >
-              <Check v-if="copiedPromptId === promptTurns[virtualTurn.index].id" :size="13" />
-              <Copy v-else :size="13" />
-            </Button>
-          </footer>
-        </div>
-        <div class="ai-session-timeline-response">
-          <AiSessionResult
-            v-if="session"
-            :busy="busy"
-            :can-interrupt="canInterrupt"
-            :can-resolve-approval="canResolveApproval"
-            :approval-decisions="approvalDecisions"
-            :instance-id="instanceId"
-            :file-links="fileLinks"
-            :is-latest="isLatestTurn(virtualTurn.index)"
-            :provider-turn-id="completedTurn(turns[virtualTurn.index].id)?.providerTurnId"
-            :response-content="turns[virtualTurn.index].latestResponse?.text || ''"
-            :retry-warning="turns[virtualTurn.index].retryWarning"
-            :runtime-path-access="runtimePathAccess"
-            :runtime-files-supported="runtimeFilesSupported"
-            :turn-started-at="turns[virtualTurn.index].startedAt"
-            :turn-ended-at="turns[virtualTurn.index].endedAt"
-            :session="session"
-            :turn-id="completedTurn(turns[virtualTurn.index].id)?.id || turns[virtualTurn.index].id"
-            :activities="turns[virtualTurn.index].toolActivityWindow.items"
-            :activity-loaded="turns[virtualTurn.index].toolActivityWindow.status === 'ready'"
-            :activity-loading="turns[virtualTurn.index].toolActivityWindow.status === 'loading'"
-            :activity-error="turns[virtualTurn.index].toolActivityWindow.error"
-            :activity-unavailable="!supportsToolActivity"
-            :activity-history="turns[virtualTurn.index].history"
-            :activity-history-status="turns[virtualTurn.index].timelineStatus"
-            :activity-history-error="turns[virtualTurn.index].timelineError"
-            activity-interactive
-            @layout-will-change="$emit('layoutWillChange')"
-            @layout-committed="commitVirtualTurnLayout(virtualTurn.index, $event)"
-            @layout-animation-start="beginLayoutAnimation"
-            @layout-animation-end="endLayoutAnimation"
-            @edit-queued-message="$emit('editQueuedMessage', $event)"
-            @open-file="$emit('openFile', $event)"
-            @add-to-conversation="$emit('addToConversation', $event)"
-            @steer-queued-message="$emit('steerQueuedMessage', $event)"
-            @retry-queued-message="$emit('retryQueuedMessage', $event)"
-            @remove-queued-message="$emit('removeQueuedMessage', $event)"
-            @reorder-queued-messages="$emit('reorderQueuedMessages', $event)"
-            @resolve-approval="$emit('resolveApproval', $event)"
-            @load-activity-history="$emit('loadTurnTimeline', turns[virtualTurn.index].id)"
-            @load-tool-activity="$emit('loadToolActivityWindow', turns[virtualTurn.index].id)"
-            @retry-activity-history="$emit('loadTurnTimeline', turns[virtualTurn.index].id, true)"
-          >
-            <template #turn-footer>
-              <AiSessionTurnActions
-                v-if="turns[virtualTurn.index].latestResponse && completedTurn(turns[virtualTurn.index].id)"
-                :allow-save-preset="allowSavePreset"
-                :busy="busy"
-                :can-continue="Boolean(continuableTurn(turns[virtualTurn.index].id))"
+              <template #turn-footer>
+                <AiSessionTurnActions
+                  v-if="turns[virtualTurn.index].latestResponse && completedTurn(turns[virtualTurn.index].id)"
+                  :allow-save-preset="allowSavePreset"
+                  :busy="busy"
+                  :can-continue="Boolean(continuableTurn(turns[virtualTurn.index].id))"
+                  :content="turns[virtualTurn.index].latestResponse?.text || ''"
+                  :timestamp="turnTime(turns[virtualTurn.index].id)"
+                  @continue="continueFromTurn(turns[virtualTurn.index].id)"
+                  @save-as-preset="$emit('saveAsPreset', { turnId: turns[virtualTurn.index].id, prompt: turnUserPrompt(virtualTurn.index) })"
+                />
+              </template>
+            </AiSessionResult>
+            <section
+              v-else-if="turns[virtualTurn.index].latestResponse"
+              class="ai-session-timeline-stored-response"
+            >
+              <MarkdownContent
                 :content="turns[virtualTurn.index].latestResponse?.text || ''"
-                :timestamp="turnTime(turns[virtualTurn.index].id)"
-                @continue="continueFromTurn(turns[virtualTurn.index].id)"
-                @save-as-preset="$emit('saveAsPreset', { turnId: turns[virtualTurn.index].id, prompt: turnUserPrompt(virtualTurn.index) })"
+                :code-tools="markdownCodeTools"
               />
-            </template>
-          </AiSessionResult>
-          <section
-            v-else-if="turns[virtualTurn.index].latestResponse"
-            class="ai-session-timeline-stored-response"
-          >
-            <MarkdownContent
-              :content="turns[virtualTurn.index].latestResponse?.text || ''"
-              :code-tools="markdownCodeTools"
-            />
-          </section>
+            </section>
+          </div>
         </div>
       </section>
     </div>
@@ -214,7 +227,10 @@
 
 <script setup lang="ts">
 import { elementScroll, useVirtualizer } from "@tanstack/vue-virtual";
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, inject, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { conversationSendPromptKey } from "./conversationSendMotion";
+import { observeLatestTurnHeight } from "../../lib/latest-turn-height";
+import type { VNode } from "vue";
 import { useI18n } from "vue-i18n";
 import { Check, ChevronDown, Copy } from "@lucide/vue";
 import MarkdownContent from "@task-handoff/web-theme/MarkdownContent.vue";
@@ -226,11 +242,14 @@ import { Button } from "../ui/button";
 import AiSessionResult from "./AiSessionResult.vue";
 import AiSessionTurnActions from "./AiSessionTurnActions.vue";
 import AiSessionMessageAttachments from "./AiSessionMessageAttachments.vue";
+import AiSessionGoalTriggerLabel from "./AiSessionGoalTriggerLabel.vue";
 import AiSessionUserMessageContent from "./AiSessionUserMessageContent.vue";
 import { createRuntimeMarkdownImageResolver } from "./markdown-runtime-image";
-import { joinAiSessionUserMessageText } from "./aiSessionUserMessages";
+import { aiSessionUserMessageSegments, joinAiSessionUserMessageText, turnGoalObjective } from "./aiSessionUserMessages";
 import {
   beginDisclosureTransition,
+  acquireTransitionScrollAnchor,
+  releaseTransitionScrollAnchor,
   cancelDisclosureTransition,
   finishDisclosureEnter,
   finishDisclosureLeave,
@@ -255,6 +274,7 @@ const props = withDefaults(defineProps<{
   conversationSessionId?: string;
   session?: AiSessionSummary;
   storedTurns?: AiSessionHistoryTurn[];
+  stickyEnabled?: boolean;
   turnBodiesReady?: boolean;
   turnTimelines?: Record<string, AiSessionTurnTimelineState>;
   toolActivityWindows?: Record<string, AiSessionToolActivityWindowState>;
@@ -266,6 +286,7 @@ const props = withDefaults(defineProps<{
   allowSavePreset: true,
   approvalDecisions: () => ["allow", "deny", "skip"],
   storedTurns: () => [],
+  stickyEnabled: true,
   runtimeFilesSupported: false,
   turnBodiesReady: true,
   turnTimelines: () => ({}),
@@ -304,6 +325,8 @@ const markdownImageSrc = computed(() => createRuntimeMarkdownImageResolver({
 
 type DisplayConversationTurn = {
   id: string;
+  goalObjective?: string;
+  firstMessageId?: string;
   startedAt?: string;
   endedAt?: string;
   userMessages: (Extract<TimelineMessage, { type: "user-message" }> & { mentions?: AiSessionMentionSpan[]; trigger?: AiSessionMessageTrigger })[];
@@ -318,14 +341,12 @@ type DisplayConversationTurn = {
 const sourceTurns = computed(() => props.session?.turns || props.storedTurns);
 const turns = computed<DisplayConversationTurn[]>(() => sourceTurns.value.map((turn) => {
   const state = props.turnTimelines[turn.id] || { status: "idle" as const, items: [] };
-  const timeline = compactTimelineForTurn(state.items, turn);
+  const timeline = compactTimelineForTurn(state.items, turn, state.pendingResponseId);
   const toolActivityWindow = props.toolActivityWindows[turn.id] || { status: "idle" as const, items: [], total: 0, truncated: false };
   const retainedUserMessages = "userMessages" in turn && Array.isArray(turn.userMessages) ? turn.userMessages : [];
-  const userMessages = retainedUserMessages.length
-    ? retainedUserMessages.map((message) => ({ ...message, turnId: turn.id, type: "user-message" as const }))
-    : turn.userPrompt?.trim()
-    ? [{ id: `${turn.id}:user-summary`, turnId: turn.id, type: "user-message" as const, text: turn.userPrompt.trim(), attachments: [] }]
-    : [];
+  const userMessages = aiSessionUserMessageSegments(retainedUserMessages, {
+    id: `${turn.id}:user-summary`, text: turn.userPrompt?.trim(),
+  }).map((message) => ({ ...message, turnId: turn.id, type: "user-message" as const }));
   const responseText = turn.lastMessage?.trim() || (!props.session ? turn.summary?.trim() : "");
   const lastMessageItemId = "lastMessageItemId" in turn && typeof turn.lastMessageItemId === "string"
     ? turn.lastMessageItemId
@@ -340,6 +361,8 @@ const turns = computed<DisplayConversationTurn[]>(() => sourceTurns.value.map((t
     : undefined;
   return {
     id: turn.id,
+    goalObjective: turnGoalObjective(props.session, turn),
+    firstMessageId: retainedUserMessages.length ? userMessages[0]?.id : undefined,
     startedAt: turn.startedAt,
     endedAt: turnElapsedEnd(turn),
     userMessages,
@@ -368,13 +391,15 @@ const promptTurns = computed(() => turns.value.map((turn) => {
 }));
 const copiedPromptId = ref("");
 const timelineElement = ref<HTMLElement>();
+const conversationMotion = inject(conversationSendPromptKey, undefined);
+let latestHeight: ReturnType<typeof observeLatestTurnHeight> | undefined;
 const scrollElement = ref<HTMLElement>();
 const scrollMargin = ref(0);
 const timelineOverscan = ref(1);
 const disclosureAnimationActive = ref(false);
 const layoutAnimationCount = ref(0);
 let overscanRestoreTimer: ReturnType<typeof setTimeout> | undefined;
-let stickyUserMessageId = "";
+let stickyUserMessageId: string | undefined;
 let stickyUserMessageFrame = 0;
 let copiedTurnTimer: ReturnType<typeof setTimeout> | undefined;
 let disclosureAnimationTimer: ReturnType<typeof setTimeout> | undefined;
@@ -386,7 +411,7 @@ const turnVirtualizer = useVirtualizer(computed(() => ({
   // End anchoring queues per-frame height deltas behind scrollToFn; replaying
   // them after a layout animation looks like one late scroll jump.
   anchorTo: scrollAdjustmentSuppressed.value ? "start" : VIRTUALIZER_ANCHOR,
-  gap: 24,
+  gap: conversationMotion ? 0 : 24,
   initialOffset: () => {
     const estimatedHeight = turns.value.length * 420 + Math.max(0, turns.value.length - 1) * 24;
     const viewportHeight = typeof window === "undefined" ? 800 : Math.max(320, window.innerHeight);
@@ -426,7 +451,6 @@ function syncScrollElement() {
   scrollElement.value = viewport || undefined;
   if (!viewport || !timelineElement.value) {
     scrollMargin.value = 0;
-    updateStickyUserMessage("");
     return;
   }
   scrollMargin.value = timelineElement.value.getBoundingClientRect().top
@@ -476,13 +500,11 @@ function updateStickyUserMessage(turnId: string) {
 
 function scheduleStickyUserMessageUpdate() {
   cancelAnimationFrame(stickyUserMessageFrame);
+  if (!props.stickyEnabled) return;
   stickyUserMessageFrame = requestAnimationFrame(() => {
     const timeline = timelineElement.value;
     const viewport = scrollElement.value;
-    if (!timeline || !viewport) {
-      updateStickyUserMessage("");
-      return;
-    }
+    if (!timeline || !viewport || !props.stickyEnabled || !virtualTurns.value.length) return;
 
     const viewportTop = viewport.getBoundingClientRect().top;
     let nearestId = "";
@@ -494,15 +516,66 @@ function scheduleStickyUserMessageUpdate() {
         nearestTop = naturalTop;
       }
     }
+    if (!nearestId && stickyUserMessageId === undefined && !props.turnBodiesReady) return;
     updateStickyUserMessage(nearestId);
   });
 }
 
+function releaseVirtualTurn(node: VNode) {
+  if (latestHeight && latestHeight.row === node.el) {
+    latestHeight.dispose();
+    latestHeight = undefined;
+  }
+}
+
+function syncTurnHeight(row: HTMLElement, index: number) {
+  if (!conversationMotion || !props.session || typeof ResizeObserver === "undefined") return;
+  if (!isLatestTurn(index)) {
+    if (latestHeight?.row === row && !conversationMotion.motion.sendingFrom(props.session.id, turns.value[index].id)) {
+      latestHeight.dispose();
+      latestHeight = undefined;
+    }
+    return;
+  }
+  if (latestHeight?.row === row) {
+    latestHeight.measure();
+    return;
+  }
+  const entering = conversationMotion.motion.entering(props.session.id, turns.value[index].id);
+  const previousRow = latestHeight?.row;
+  const previousIndex = Number(previousRow?.dataset.index);
+  const transfer = entering && previousRow && previousIndex >= 0 && previousIndex === index - 1
+    && conversationMotion.motion.sendingFrom(props.session.id, turns.value[previousIndex].id);
+  const before = transfer ? previousRow.getBoundingClientRect().height : 0;
+  latestHeight?.dispose();
+  const after = transfer ? previousRow.getBoundingClientRect().height : 0;
+  latestHeight = observeLatestTurnHeight(row, row.firstElementChild as HTMLElement, {
+    entering,
+    initialHeight: Math.max(0, Math.round(before - after)),
+    canAnimateGrowth: () => conversationMotion.following() && !disclosureAnimationActive.value,
+    onAnimating(active) {
+      if (active) {
+        acquireTransitionScrollAnchor(row);
+        beginLayoutAnimation();
+      } else {
+        releaseTransitionScrollAnchor(row);
+        endLayoutAnimation();
+      }
+    },
+  });
+  if (before !== after) turnVirtualizer.value.resizeItem(previousIndex, Math.ceil(after));
+}
+
+watch(() => conversationMotion?.following(), (following) => {
+  if (!following) latestHeight?.settle();
+});
+
 function measureVirtualTurn(element: unknown) {
   if (!(element instanceof HTMLElement)) return;
-  turnVirtualizer.value.measureElement(element);
   const index = Number(element.dataset.index);
   if (!Number.isInteger(index)) return;
+  syncTurnHeight(element, index);
+  turnVirtualizer.value.measureElement(element);
   // TanStack deliberately skips its synchronous measurement path during a
   // user scroll and waits for ResizeObserver. For these dynamic Turn rows that
   // leaves the estimate in the DOM for one paint; the later correction then
@@ -510,16 +583,30 @@ function measureVirtualTurn(element: unknown) {
   // is patched but before paint, so commit the first real size here while still
   // keeping measureElement registered for subsequent content changes.
   turnVirtualizer.value.resizeItem(index, Math.ceil(element.getBoundingClientRect().height));
+  if (conversationMotion && isLatestTurn(index) && props.session) {
+    const prompt = promptTurns.value[index];
+    if (prompt.firstMessage) conversationMotion.motion.rendered({
+      sessionId: props.session.id,
+      turnId: prompt.id,
+      messageId: turns.value[index].firstMessageId,
+      hasAttachments: Boolean(prompt.firstMessage.attachments?.length),
+      row: element,
+    });
+  }
 }
 
 function commitVirtualTurnLayout(index: number, element: HTMLElement) {
   const turn = element.closest<HTMLElement>(".ai-session-timeline-turn");
+  if (turn && latestHeight?.row === turn) latestHeight.measure();
   if (turn) turnVirtualizer.value.resizeItem(index, Math.ceil(turn.getBoundingClientRect().height));
   void nextTick(() => emit("layoutCommitted"));
 }
 
 function isLatestTurn(index: number) {
-  return index === turns.value.length - 1;
+  if (index !== turns.value.length - 1) return false;
+  const currentId = props.session?.activeTurnId || props.session?.latestTurnRef?.id;
+  const turn = props.session?.turns?.[index];
+  return !currentId || turn?.id === currentId || turn?.providerTurnId === currentId;
 }
 
 function sessionTurn(turnId: string): AiSessionTurn | undefined {
@@ -607,9 +694,9 @@ onBeforeUnmount(() => {
   clearTimeout(overscanRestoreTimer);
   cancelAnimationFrame(stickyUserMessageFrame);
   detachViewportListeners(scrollElement.value);
-  updateStickyUserMessage("");
   window.removeEventListener("resize", syncScrollElement);
 });
+watch([() => props.stickyEnabled, () => props.turnBodiesReady], scheduleStickyUserMessageUpdate, { flush: "post" });
 watch(() => props.turnTimelines, () => void nextTick(scheduleStickyUserMessageUpdate), { flush: "post" });
 watch(virtualTurns, () => void nextTick(scheduleStickyUserMessageUpdate), { flush: "post" });
 watch(virtualTotalSize, () => void nextTick(() => emit("layoutCommitted")), { flush: "post" });
@@ -645,10 +732,29 @@ watch([() => props.initialTurnId, () => turns.value.length], async ([turnId]) =>
   position: absolute;
   top: 0;
   left: 0;
-  display: grid;
   width: 100%;
+}
+
+.ai-session-timeline-turn-content {
+  display: grid;
   gap: 24px;
   min-width: 0;
+}
+
+.ai-session-timeline-turn-content.has-turn-spacing { padding-top: 24px; }
+
+.is-turn-entering :deep(.ai-session-turn-history),
+.is-turn-entering :deep(.ai-session-turn-history-status) {
+  animation: turn-status-enter 160ms ease-out 80ms backwards;
+}
+
+.is-turn-entering :deep(.ai-session-tool-activity) {
+  animation: turn-status-enter 160ms ease-out 120ms backwards;
+}
+
+@keyframes turn-status-enter {
+  from { opacity: 0; }
+  to { opacity: 1; }
 }
 
 /* The outer TanStack list owns offscreen sizing for each mounted turn. */
@@ -755,6 +861,7 @@ watch([() => props.initialTurnId, () => turns.value.length], async ([turnId]) =>
 
 .ai-session-timeline-message {
   max-width: 100%;
+  transform-origin: bottom right;
   border-radius: 14px;
   background: var(--ai-session-user-message-bg, var(--surface-hover));
   padding: 12px 14px;

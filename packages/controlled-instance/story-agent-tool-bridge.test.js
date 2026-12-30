@@ -33,6 +33,7 @@ function collectSchemaDescriptions(value, path = [], descriptions = new Map()) {
 }
 
 const allInstanceTools = [...SESSION_TRIGGER_AGENT_TOOL_NAMES, "send_notification", ...THCTL_INSTANCE_AGENT_TOOL_NAMES, ...TH_MINI_APP_AGENT_TOOL_NAMES];
+const thAppMcpNames = ["list", "describe", "present", "call", "close", "create", "update", "save", "checkout", "fork", "debug_access"];
 
 function testBridge(invocations, thctlInstanceTools, thMiniAppDebugEnabled = true, resolveInstanceTools = async () => allInstanceTools) {
   const removedTriggerIds = new Set();
@@ -192,27 +193,29 @@ test("instance switches revoke stale MCP and OpenCode calls without affecting ot
   const mini = new Client({ name: "mini", version: "1" });
   context.after(async () => { await main.close(); await mini.close(); await app.close(); });
   await main.connect(bridgeTransport(app));
-  await mini.connect(bridgeTransport(app, "/th-mini-app/mcp"));
+  await mini.connect(bridgeTransport(app, "/th-app/mcp"));
   const names = async (client) => (await client.listTools()).tools.map((tool) => tool.name);
   const initial = await names(main);
   assert.ok(initial.includes("set_session_trigger"));
   assert.ok(initial.includes("send_notification"));
   assert.ok(initial.includes("thctl_instance_connection"));
-  assert.deepEqual(await names(mini), TH_MINI_APP_AGENT_TOOL_NAMES);
+  assert.deepEqual(await names(mini), thAppMcpNames);
+  enabled = ["th_mini_app_list"];
+  assert.deepEqual(await names(mini), ["list"]);
   enabled = [];
   assert.deepEqual(await names(mini), []);
   const remaining = await names(main);
   assert.ok(remaining.includes("browser_cdp_access"));
   assert.ok(allInstanceTools.every((tool) => !remaining.includes(tool)));
-  for (const [client, name, args] of [
-    [main, "list_session_triggers", {}], [mini, "th_mini_app_list", {}],
+  for (const [client, name, args, permission = name] of [
+    [main, "list_session_triggers", {}], [mini, "list", {}, "th_mini_app_list"],
     [main, "send_notification", { title: "Ready", message: "Review" }], [main, "thctl_instance_connection", {}],
   ]) {
     const result = await client.callTool({ name, arguments: args, _meta: { threadId: "codex-provider-session", toolCallId: "stale" } });
     assert.equal(result.isError, true);
     const response = await app.inject({
       method: "POST", url: "/api/internal/agent-tools/invoke", headers: { authorization: "Bearer bridge-token" },
-      payload: { provider: "opencode", providerSessionId: "opencode-provider-session", tool: name, arguments: args, callId: "stale" },
+      payload: { provider: "opencode", providerSessionId: "opencode-provider-session", tool: permission, arguments: args, callId: "stale" },
     });
     assert.equal(response.statusCode, 403);
     assert.equal(response.json().error.code, "AGENT_TOOL_DISABLED");
@@ -425,32 +428,33 @@ test("TH App MCP enforces server boundaries, debug visibility and trusted thread
   const main = new Client({ name: "main-test", version: "1.0.0" });
   const mini = new Client({ name: "mini-test", version: "1.0.0" });
   try {
-    const denied = await app.inject({ method: "POST", url: "/api/internal/agent-tools/th-mini-app/mcp", payload: {} });
+    const denied = await app.inject({ method: "POST", url: "/api/internal/agent-tools/th-app/mcp", payload: {} });
     assert.equal(denied.statusCode, 403);
     await main.connect(bridgeTransport(app));
-    await mini.connect(bridgeTransport(app, "/th-mini-app/mcp"));
+    await mini.connect(bridgeTransport(app, "/th-app/mcp"));
     assert.equal(main.getServerVersion().name, "task-handoff");
-    assert.equal(mini.getServerVersion().name, "th-mini-app");
+    assert.equal(mini.getServerVersion().name, "th-app");
     assert.doesNotMatch(main.getInstructions(), /TH App/);
     assert.equal(mini.getInstructions(), readFileSync(new URL(
       "../../controlled-instance-rs/crates/instance/tests/fixtures/mini-app-mcp-instructions.txt", import.meta.url,
     ), "utf8").trimEnd());
     const { tools } = await mini.listTools();
-    assert.deepEqual(tools.map(({ name }) => name), TH_MINI_APP_AGENT_TOOL_NAMES.filter((name) => name !== "th_mini_app_debug_access"));
-    assert.deepEqual(tools.filter((tool) => tool.annotations?.readOnlyHint).map(({ name }) => name), ["th_mini_app_list", "th_mini_app_describe"]);
+    assert.deepEqual(tools.map(({ name }) => name), thAppMcpNames.filter((name) => name !== "debug_access"));
+    assert.deepEqual(tools.filter((tool) => tool.annotations?.readOnlyHint).map(({ name }) => name), ["list", "describe"]);
     const meta = { threadId: "codex-provider-session", sessionId: "spoofed" };
-    for (const [client, name] of [[main, "th_mini_app_list"], [mini, "story_list_content"], [mini, "th_mini_app_debug_access"], [mini, "th_mini_app_read"], [mini, "th_mini_app_invoke"]]) {
+    for (const [client, name] of [[main, "list"], [main, "th_mini_app_list"], [mini, "story_list_content"], [mini, "debug_access"], [mini, "th_mini_app_list"], [mini, "read"], [mini, "invoke"]]) {
       const result = await client.callTool({ name, arguments: {}, _meta: meta });
       assert.equal(result.isError, true);
       assert.match(result.content[0].text, /not found/);
     }
     const args = { appId: "th_mini_app_1", name: "workspace.write", arguments: {} };
-    assert.equal((await mini.callTool({ name: "th_mini_app_call", arguments: args })).isError, true);
+    assert.equal((await mini.callTool({ name: "call", arguments: args })).isError, true);
     assert.equal(invocations.length, 0);
-    const result = await mini.callTool({ name: "th_mini_app_call", arguments: { ...args, mode: "read" }, _meta: meta });
+    const result = await mini.callTool({ name: "call", arguments: { ...args, mode: "read" }, _meta: meta });
     assert.equal(result.isError, undefined, JSON.stringify(result.content));
     assert.equal(result.structuredContent.isError, false);
     assert.equal(invocations.length, 1);
+    assert.equal(invocations[0].tool, "th_mini_app_call");
     assert.equal(invocations[0].session.id, "codex-ai-session");
     assert.deepEqual(invocations[0].args, args);
   } finally {
@@ -466,10 +470,11 @@ test("MCP tools/list keeps all Node and Rust descriptions aligned within the Cod
   const mini = new Client({ name: "mini-catalog-test", version: "1.0.0" });
   try {
     await client.connect(bridgeTransport(app));
-    await mini.connect(bridgeTransport(app, "/th-mini-app/mcp"));
+    await mini.connect(bridgeTransport(app, "/th-app/mcp"));
     const catalog = await mini.listTools();
-    assert.deepEqual(catalog.tools.map(({ name }) => name), TH_MINI_APP_AGENT_TOOL_NAMES);
-    const tools = [...(await client.listTools()).tools, ...catalog.tools];
+    assert.deepEqual(catalog.tools.map(({ name }) => name), thAppMcpNames);
+    assert.doesNotMatch(JSON.stringify(catalog.tools), /th_mini_app_/);
+    const tools = [...(await client.listTools()).tools, ...catalog.tools.map((tool) => ({ ...tool, name: `th_mini_app_${tool.name}` }))];
     assert.deepEqual(tools.map((tool) => tool.name).sort(), rustTools.map((tool) => tool.name).sort());
     for (const { name, description, inputSchema, outputSchema } of tools) {
       const rust = rustTools.find((tool) => tool.name === name);

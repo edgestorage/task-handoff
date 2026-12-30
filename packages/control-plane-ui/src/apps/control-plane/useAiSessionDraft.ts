@@ -1,4 +1,4 @@
-import { AiSessionReferenceSchema } from "@task-handoff/protocol/ai-sessions";
+import { ComposerReferenceSchema } from "@task-handoff/control-plane-client";
 export { AI_SESSION_ATTACHMENT_ONLY_MESSAGE, aiSessionMessageText } from "@task-handoff/control-plane-client";
 import type { AiSessionMentionBinding } from "../../components/ai-session/mentions";
 
@@ -156,7 +156,7 @@ export function clearAiSessionDraft(sessionId: string) {
 function parseBinding(value: unknown): AiSessionMentionBinding[] {
   if (!value || typeof value !== "object" || Array.isArray(value)) return [];
   const binding = value as Partial<AiSessionMentionBinding>;
-  const reference = AiSessionReferenceSchema.safeParse(binding.reference);
+  const reference = ComposerReferenceSchema.safeParse(binding.reference);
   if (!reference.success || typeof binding.id !== "string" || typeof binding.token !== "string"
     || !Number.isInteger(binding.start) || !Number.isInteger(binding.end)
     || (binding.start as number) < 0 || (binding.end as number) <= (binding.start as number)) return [];

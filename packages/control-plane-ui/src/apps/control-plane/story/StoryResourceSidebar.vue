@@ -113,6 +113,7 @@
             >
               <template #icon>
                 <AppLaunchIcon v-if="option.kind === 'app'" :app="option.app" :size="16" aria-hidden="true" />
+                <ThMiniAppIcon v-else-if="option.kind === 'th-mini-app'" :app="option.app" :size="16" />
                 <component :is="option.icon" v-else :size="16" aria-hidden="true" />
               </template>
             </StoryResourceHomeRow>
@@ -133,6 +134,7 @@
               >
                 <template #icon>
                   <AppLaunchIcon v-if="option.kind === 'app'" :app="option.app" :size="16" aria-hidden="true" />
+                  <ThMiniAppIcon v-else-if="option.kind === 'th-mini-app'" :app="option.app" :size="16" />
                   <component :is="option.icon" v-else :size="16" aria-hidden="true" />
                 </template>
               </StoryResourceHomeRow>
@@ -237,6 +239,7 @@ import AppLaunchIcon from "../shared/AppLaunchIcon.vue";
 import AppLaunchMenuItems from "../shared/AppLaunchMenuItems.vue";
 import AiSessionPanel from "../instance-detail/AiSessionPanel.vue";
 import ThMiniAppsCatalog from "../shared/ThMiniAppsCatalog.vue";
+import ThMiniAppIcon from "../shared/ThMiniAppIcon.vue";
 import { hasMoreThMiniApps, recentThMiniApps } from "../shared/thMiniAppLaunch";
 import { buildAppSessionTabs, canRenameAppSession, EMBEDDED_BROWSER_APP_ID, launchableAppsForInstance, type LaunchableApp, type RepositoryWorkspaceTabTarget, type SessionTab } from "../useInstanceSessions";
 import StoryBrowserQuickOpen from "./StoryBrowserQuickOpen.vue";
@@ -287,7 +290,7 @@ const emit = defineEmits<{
 const { t } = useI18n();
 
 type StoryResourceAppOpenOption = { key: string; kind: "app"; app: LaunchableApp; label: string };
-type StoryResourceThMiniAppOpenOption = { key: string; kind: "th-mini-app"; app: ThMiniAppRecord; label: string; icon: Component };
+type StoryResourceThMiniAppOpenOption = { key: string; kind: "th-mini-app"; app: ThMiniAppRecord; label: string };
 type StoryResourceThMiniAppCatalogOpenOption = { key: "th-mini-app-catalog"; kind: "th-mini-app-catalog"; label: string; icon: Component };
 type StoryResourceRepositoryOpenOption = { key: string; kind: "repository"; page: StoryRepositoryPage; label: string; icon: Component };
 type StoryResourceWebsiteOpenOption = { key: string; kind: "website"; url: string; label: string; icon: Component };
@@ -327,7 +330,7 @@ const { shortcutKeys, websites, websiteUrls, websiteLimitReached, orderedFavorit
 );
 const thMiniAppCatalogOption = computed<StoryResourceThMiniAppCatalogOpenOption>(() => ({ key: "th-mini-app-catalog", kind: "th-mini-app-catalog", label: t("sessions.tabs.allThMiniApps"), icon: LayoutGrid }));
 function thMiniAppOption(app: ThMiniAppRecord): StoryResourceThMiniAppOpenOption {
-  return { key: `th-mini-app:${app.id}`, kind: "th-mini-app", app, label: app.name, icon: Boxes };
+  return { key: `th-mini-app:${app.id}`, kind: "th-mini-app", app, label: app.name };
 }
 const openOptionGroups = computed(() => {
   const apps: StoryResourceOpenOption[] = targetApps.value.map((app) => ({ key: `app:${app.id}`, kind: "app", app, label: app.label }));
@@ -557,6 +560,7 @@ const tabItems = computed<StoryResourceTabItem[]>(() => props.resources.map((res
   const mentionCandidate = terminalTabMentionCandidate(resource.instanceId, app);
   return {
     key: storyResourceKey(resource), label, instanceLabel, description: `${label} · ${instanceLabel}`,
+    thMiniApp,
     closeLabel: resource.kind === "app-session" ? t("stories.resources.stopApp") : t("stories.resources.closeTab"),
     kind: resource.kind === "repository" ? resource.page : resource.kind === "th-mini-app" ? "th-mini-app" : resource.kind === "th-mini-app-catalog" ? "th-mini-app-catalog" : resource.kind === "embedded-browser" || resource.kind === "remote-desktop" ? resource.kind : app?.kind === "terminal" ? "terminal" : "app",
     ...(resource.kind === "embedded-browser" && resource.faviconUrl ? { faviconUrl: resource.faviconUrl } : {}),

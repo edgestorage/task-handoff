@@ -9,7 +9,9 @@ import Animated, {
 } from 'react-native-reanimated';
 import { AI_SESSION_LONG_PASTE_CODE_POINT_THRESHOLD, commandTokenAt, matchingCommands, replaceCommandToken, type AiSessionCommandCandidate } from '@task-handoff/control-plane-client';
 
-import { isAiSessionBuiltinModelSelection } from '@task-handoff/protocol/ai-sessions';
+import { AI_SESSION_MAX_MENTION_SPANS, isAiSessionBuiltinModelSelection } from '@task-handoff/protocol/ai-sessions';
+import { composerInputReplacement } from '@task-handoff/control-plane-client';
+import { mobileSessionInputs } from '../th-mini-apps/session-input';
 import { AiAgentIcon } from '../components/AiAgentIcon';
 import { Icon } from '../components/Icon';
 import { useMobileTheme } from '../components/theme';
@@ -78,7 +80,7 @@ export function SessionComposer(props: SessionComposerProps) {
     : undefined;
   const modelControlsVisible = Boolean(modelGroups.length || props.reasoningEffortEnabled);
   const [permissionLabelMeasurement, setPermissionLabelMeasurement] = useState<{ label: string; width: number }>();
-  const expansion = props.expansion;
+  const { embedded, expansion } = props;
   const inputRef = useRef<TextInput>(null);
   const [selectedCommandText, setSelectedCommandText] = useState<string>();
   const editor = useNativeComposerInput({ enabled: Boolean(NativeComposer), text: props.value, mentions: props.mentions, onChange: (text, mentions) => {
@@ -90,6 +92,33 @@ export function SessionComposer(props: SessionComposerProps) {
   const focusNativeInput = editor.focus;
   const [plainSelection, setSelection] = useState({ start: 0, end: 0 });
   const selection = nativeSnapshot ?? plainSelection;
+  const focusOnReturn = useRef(false);
+  useEffect(() => {
+    if (!props.inputScope) return;
+    return mobileSessionInputs.register(props.inputScope, async (edit) => {
+      if (!props.editable || props.actionBusy || props.editingLabel || editor.composing) return false;
+      const { start, end, text, mentions } = composerInputReplacement(edit, props.value, selection, props.mentionTrigger);
+      if (NativeComposer) {
+        if (!nativeSnapshot || nativeSnapshot.text !== props.value) return false;
+        const kept = nativeSnapshot.mentions.filter(span => span.end <= start || span.start >= end);
+        if (kept.length + mentions.length > AI_SESSION_MAX_MENTION_SPANS) return false;
+        if (!await editor.replace(nativeSnapshot.revision, start, end, JSON.stringify({ text, mentions }))) return false;
+      } else {
+        props.onValueChange(props.value.slice(0, start) + text + props.value.slice(end));
+        const cursor = start + text.length;
+        setSelection({ start: cursor, end: cursor });
+        inputRef.current?.setNativeProps({ selection: { start: cursor, end: cursor } });
+      }
+      focusOnReturn.current = edit.focus;
+      return true;
+    });
+  }, [editor, nativeSnapshot, props, selection]);
+  useEffect(() => {
+    if (!props.screenFocused || !focusOnReturn.current) return;
+    focusOnReturn.current = false;
+    if (NativeComposer) focusNativeInput();
+    else inputRef.current?.focus();
+  }, [focusNativeInput, props.screenFocused]);
   const commandTrigger = props.commandTrigger;
   const canSuggest = props.focused && props.editable && !props.actionBusy && !props.editingLabel && !editor.composing;
   const commandToken = commandTrigger && canSuggest
@@ -135,10 +164,11 @@ export function SessionComposer(props: SessionComposerProps) {
   }, [focusNativeInput, props.focusRequestKey, props.selectionEnd, props.selectionRequestKey]);
   useEffect(() => {
     if (!props.blurRequestKey) return;
-    blurNativeInput();
+    if (NativeComposer) blurNativeInput();
+    else inputRef.current?.blur();
   }, [blurNativeInput, props.blurRequestKey]);
   const animatedContainerStyle = useAnimatedStyle(() => ({
-    borderRadius: interpolate(expansion.value, [0, 1], [SESSION_COMPOSER_COLLAPSED_RADIUS, SESSION_COMPOSER_EXPANDED_RADIUS]),
+    borderRadius: embedded ? 0 : interpolate(expansion.value, [0, 1], [SESSION_COMPOSER_COLLAPSED_RADIUS, SESSION_COMPOSER_EXPANDED_RADIUS]),
     height: interpolate(expansion.value, [0, 1], [SESSION_COMPOSER_COLLAPSED_HEIGHT, props.expandedHeight.value]),
   }));
   const measuredPermissionWidth = permissionLabelMeasurement?.label === currentPermissionLabel
@@ -209,28 +239,30 @@ export function SessionComposer(props: SessionComposerProps) {
       style={[
         styles.composer,
         animatedContainerStyle,
-        { borderColor: colors.border },
+        !embedded && [styles.surface, { borderColor: colors.border }],
       ]}
     >
-      <View
-        pointerEvents="none"
-        style={StyleSheet.absoluteFill}
-        testID="session-composer-blur"
-      >
-        <BlurView
-          accessibilityElementsHidden
-          importantForAccessibility="no-hide-descendants"
-          intensity={56}
+      {!embedded ? <>
+        <View
           pointerEvents="none"
           style={StyleSheet.absoluteFill}
-          tint={dark ? 'systemUltraThinMaterialDark' : 'systemUltraThinMaterialLight'}
+          testID="session-composer-blur"
+        >
+          <BlurView
+            accessibilityElementsHidden
+            importantForAccessibility="no-hide-descendants"
+            intensity={56}
+            pointerEvents="none"
+            style={StyleSheet.absoluteFill}
+            tint={dark ? 'systemUltraThinMaterialDark' : 'systemUltraThinMaterialLight'}
+          />
+        </View>
+        <View
+          pointerEvents="none"
+          style={[StyleSheet.absoluteFill, { backgroundColor: dark ? 'rgba(23, 24, 28, 0.30)' : 'rgba(255, 255, 255, 0.44)' }]}
+          testID="session-composer-material"
         />
-      </View>
-      <View
-        pointerEvents="none"
-        style={[StyleSheet.absoluteFill, { backgroundColor: dark ? 'rgba(23, 24, 28, 0.30)' : 'rgba(255, 255, 255, 0.44)' }]}
-        testID="session-composer-material"
-      />
+      </> : null}
       <Animated.View pointerEvents="box-none" style={[StyleSheet.absoluteFill, androidInputWrapperStyle]}>
         <TextInputWrapper
           interceptTextPasteAbove={
@@ -408,9 +440,9 @@ function estimatedPermissionWidth(mode: SessionComposerProps['permissionMode']) 
 }
 
 const styles = StyleSheet.create({
-  composer: {
+  composer: { overflow: 'hidden' },
+  surface: {
     borderWidth: StyleSheet.hairlineWidth,
-    overflow: 'hidden',
     shadowColor: '#000000',
     shadowOffset: { width: 0, height: 5 },
     shadowOpacity: 0.1,

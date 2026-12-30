@@ -1,14 +1,15 @@
 import { computed, ref, toValue, watch, watchEffect, type MaybeRefOrGetter } from "vue";
 import { useI18n } from "vue-i18n";
 import { supportsAiSessionTimelineCapability } from "@task-handoff/protocol/control-plane";
+import type { AiSessionTurn } from "@task-handoff/protocol/ai-sessions";
 import type { AiSessionSummary, InstanceWithAiSessions } from "../../api/types";
 import { getAiSessionTimeline, getAiSessionTurnTimeline, syncAiSessionTimeline, syncAiSessionTurnTimeline } from "../../api/queries";
 import { translateApiError } from "../../i18n/apiError";
 import { compactTimelineForTurn } from "../../components/ai-session/timelineActivities";
 import { aiSessionTurns } from "./useInstanceSessions";
-import { useAiSessionTimelineStore } from "./useAiSessionTimelineStore";
+import { useAiSessionTimelineStore, type AiSessionTurnTimelineState } from "./useAiSessionTimelineStore";
 import { useAiSessionToolActivityWindow } from "./useAiSessionToolActivityWindow";
-import { useStreamingMessagesStore } from "./useStreamingMessagesStore";
+import { streamingMessageMatchesTurn, useStreamingMessagesStore } from "./useStreamingMessagesStore";
 
 const activeTurnTimelineLoads = new Map<string, Promise<void>>();
 const activeSessionTimelineLoads = new Map<string, Promise<void>>();
@@ -41,12 +42,6 @@ export function useAiSessionTimelinePresentation(options: {
   const instance = computed(() => toValue(options.instance));
   const session = computed(() => toValue(options.session));
   const promptIndex = computed(() => toValue(options.promptIndex));
-  const {
-    conversationToolActivityWindows,
-    loadToolActivityWindow,
-    selectedToolActivityWindow,
-    supportsToolActivity,
-  } = useAiSessionToolActivityWindow({ instance, promptIndex, session });
   const timelineRefreshEpoch = ref(0);
   const supportsSessionRead = computed(() => {
     const current = session.value;
@@ -66,30 +61,40 @@ export function useAiSessionTimelinePresentation(options: {
     const current = session.value;
     return current ? aiSessionTurns(current)[promptIndex.value] : undefined;
   });
-  const selectedTurnState = computed(() => {
+  const streamingItemId = computed(() => {
     const current = session.value;
-    const turn = selectedTurn.value;
     const currentInstance = instance.value;
-    if (!currentInstance || !current || !turn) return { status: "ready" as const, items: [] };
-    if (supportsTimelineReads.value) return timelineStore.turnState(currentInstance.id, current.id, turn);
-    return supportsLiveItems.value
-      ? timelineStore.realtimeTurnState(currentInstance.id, current.id, turn)
-      : { status: "ready" as const, items: [] };
+    const turn = current && aiSessionTurns(current).at(-1);
+    if (!currentInstance || !current || !turn || turn.status !== "running") return;
+    const message = streamingMessages.activeMessage(currentInstance.id, current.id).value?.value;
+    return message?.receivedText && streamingMessageMatchesTurn(message, turn) ? message.itemId : undefined;
   });
-  const selectedTurnTimeline = computed(() => compactTimelineForTurn(selectedTurnState.value.items, selectedTurn.value));
+
+  function turnTimelineState(turn?: AiSessionTurn): AiSessionTurnTimelineState {
+    const current = session.value;
+    const currentInstance = instance.value;
+    if (!currentInstance || !current || !turn || !supportsTimeline.value) return { status: "ready", items: [] };
+    const state = supportsTimelineReads.value
+      ? timelineStore.turnState(currentInstance.id, current.id, turn)
+      : timelineStore.realtimeTurnState(currentInstance.id, current.id, turn);
+    const itemId = streamingItemId.value;
+    if (!itemId || turn.id !== aiSessionTurns(current).at(-1)?.id || state.items.some((item) => item.id === itemId)) return state;
+    return { ...state, pendingResponseId: itemId };
+  }
+
+  const selectedTurnState = computed(() => turnTimelineState(selectedTurn.value));
+  const selectedTurnTimeline = computed(() => compactTimelineForTurn(selectedTurnState.value.items, selectedTurn.value, selectedTurnState.value.pendingResponseId));
   const conversationTurnTimelines = computed(() => {
     const current = session.value;
-    const currentInstance = instance.value;
-    if (!currentInstance || !current) return {};
-    return Object.fromEntries(aiSessionTurns(current).map((turn) => [
-      turn.id,
-      supportsTimelineReads.value
-        ? timelineStore.turnState(currentInstance.id, current.id, turn)
-        : supportsLiveItems.value
-          ? timelineStore.realtimeTurnState(currentInstance.id, current.id, turn)
-          : { status: "ready" as const, items: [] },
-    ]));
+    if (!current || !instance.value) return {};
+    return Object.fromEntries(aiSessionTurns(current).map((turn) => [turn.id, turnTimelineState(turn)]));
   });
+  const {
+    conversationToolActivityWindows,
+    loadToolActivityWindow,
+    selectedToolActivityWindow,
+    supportsToolActivity,
+  } = useAiSessionToolActivityWindow({ instance, promptIndex, session, turnTimelineState });
 
   async function loadFullTimeline(current: AiSessionSummary, force = false) {
     const currentInstance = instance.value;

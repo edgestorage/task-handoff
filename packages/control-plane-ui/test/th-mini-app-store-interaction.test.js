@@ -79,6 +79,49 @@ async function compileCard(modules, reka) {
   return compileComponent("apps/control-plane/shared/ThMiniAppCard.vue", modules);
 }
 
+test("Widget surface keeps its session host across tool updates and reloads on binding changes", async (context) => {
+  const { vue, modules, mount } = await setupComponents(context);
+  const hosts = [];
+  const noop = () => {};
+  Object.assign(modules, {
+    "../../../api/sharedClient.ts": { sharedControlPlaneClient: { thMiniApps: {} } },
+    "../../../components/ai-session/thMiniAppInput": {},
+    "../../../lib/random-id": {},
+    "../../../lib/desktopBridge": {
+      canUseDesktopThMiniAppDebug: () => false,
+      onDesktopThMiniAppDebugGuestAttached: noop, onDesktopThMiniAppDebugReady: noop,
+      onDesktopThMiniAppDebugRevoked: noop, onDesktopThMiniAppDebugTrace: noop,
+    },
+    "./ThMiniAppIframeHost.vue": () => vue.h("iframe"),
+    "./ThMiniAppWebviewHost.vue": {},
+    "./thMiniAppDebugTrace": {},
+    "./thMiniAppSurfaceController": {
+      createThMiniAppSurfaceController: ({ sessionHost }) => ({ load: () => hosts.push(sessionHost()), dispose: noop }),
+    },
+  });
+  const Surface = compileComponent("apps/control-plane/instance-detail/ThMiniAppSurface.vue", modules);
+  const props = vue.reactive({
+    instanceId: "node", appId: "widget", appRevision: 1, frontendDigest: "one", title: "Widget",
+    aiSession: { id: "session", status: "running", phase: "tool" },
+  });
+  mount(() => vue.h(Surface, { ...props }));
+  assert.equal(hosts.length, 1);
+  for (const summary of ["tool started", "tool progress", "tool completed"]) {
+    props.aiSession = { ...props.aiSession, summary };
+    await vue.nextTick();
+    assert.equal(hosts.length, 1);
+    assert.equal(hosts[0].current().summary, summary);
+  }
+  props.aiSession = { ...props.aiSession, id: "other" };
+  await vue.nextTick();
+  assert.equal(hosts[0].current(), undefined);
+  assert.equal(hosts[1].id, "other");
+  props.appRevision++;
+  await vue.nextTick();
+  assert.equal(hosts.length, 3);
+  assert.equal(hosts[1].current(), undefined);
+});
+
 test("Widget actions use tooltips and resizing follows the current content height limits", async (context) => {
   const { vue, reka, modules, mount } = await setupComponents(context);
   const protocol = await import("@task-handoff/protocol/th-mini-app-widget");

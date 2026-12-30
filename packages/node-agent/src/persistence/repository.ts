@@ -1,6 +1,6 @@
 import { runInTransaction, runInAsyncTransaction } from "./transaction-journal.ts";
 import { AsyncLocalStorage } from "node:async_hooks";
-import { and, asc, count, desc, eq, inArray, notInArray, sql } from "drizzle-orm";
+import { and, asc, count, desc, eq, inArray, isNotNull, notInArray, sql } from "drizzle-orm";
 import type { NodeSQLiteDatabase } from "drizzle-orm/node-sqlite";
 import type { NodeAgentDatabase } from "./database.ts";
 import * as schema from "../stories/database/schema.ts";
@@ -158,7 +158,7 @@ function storyRepository(db: NodeSQLiteDatabase, read: Read, mutate: Mutate) {
       return read(async () => (await db.select().from(schema.stories).where(eq(schema.stories.id, id)).limit(1))[0]);
     },
     async insert(value: NewStoryRecord) {
-      return mutate(async () => { await db.insert(schema.stories).values(value); return value as StoryRecord; });
+      return mutate(async () => (await db.insert(schema.stories).values(value).returning())[0]);
     },
     async update(id: string, patch: Partial<Omit<NewStoryRecord, "id" | "createdAt">>) {
       return mutate(async () => {
@@ -347,7 +347,14 @@ function automationRepository(db: NodeSQLiteDatabase, read: Read, mutate: Mutate
 
 function runRepository(db: NodeSQLiteDatabase, read: Read, mutate: Mutate) {
   const activeStatuses = ["queued", "dispatching", "running"] as const;
+  const runs = schema.automationRuns;
+  const latestSession = (automationId: string) => db.select().from(runs).where(and(
+    eq(runs.automationId, automationId), isNotNull(runs.aiSessionId), inArray(runs.status, ["completed", "failed"]),
+  )).orderBy(desc(runs.startedAt), desc(runs.id)).limit(1);
   return {
+    latestSession(automationId: string) {
+      return read(async () => (await latestSession(automationId))[0]);
+    },
     list(automationId: string) {
       return read(() => db.select().from(schema.automationRuns).where(eq(schema.automationRuns.automationId, automationId)).orderBy(desc(schema.automationRuns.queuedAt)));
     },
@@ -379,8 +386,11 @@ function runRepository(db: NodeSQLiteDatabase, read: Read, mutate: Mutate) {
       return mutate(async () => {
         const terminal = await db.select({ id: schema.automationRuns.id }).from(schema.automationRuns)
           .where(and(eq(schema.automationRuns.automationId, automationId), inArray(schema.automationRuns.status, ["completed", "failed", "skipped"])))
-          .orderBy(desc(schema.automationRuns.queuedAt)).limit(2_147_483_647).offset(retain);
-        if (terminal.length) await db.delete(schema.automationRuns).where(inArray(schema.automationRuns.id, terminal.map((row) => row.id)));
+          .orderBy(desc(runs.queuedAt), desc(runs.id)).limit(2_147_483_647).offset(retain - 1);
+        if (terminal.length <= 1) return;
+        const lastSession = (await latestSession(automationId))[0];
+        const keep = terminal.find((row) => row.id === lastSession?.id) ?? terminal[0]!;
+        await db.delete(runs).where(inArray(runs.id, terminal.filter((row) => row !== keep).map((row) => row.id)));
       });
     },
   };

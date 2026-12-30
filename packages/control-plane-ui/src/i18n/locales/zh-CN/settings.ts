@@ -153,6 +153,11 @@ export const settings = {
     themeDescription: "选择控制面板使用浅色、深色还是跟随系统。",
     colorTheme: "颜色色系",
     colorThemeDescription: "同时切换背景、表面层级、边框、终端和强调色，不改变明暗模式。",
+    markdownDisplay: "Markdown 显示",
+    inlineCodeStyle: "行内代码样式",
+    inlineCodePreview: "示例：用 `git status` 查看更改。",
+    inlineCodeBackground: "圆角背景",
+    inlineCodeHighlight: "文字高亮",
     colorThemes: {
       graphite: "石墨",
       ink: "墨黑",

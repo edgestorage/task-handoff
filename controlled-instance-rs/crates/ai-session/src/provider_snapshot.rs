@@ -210,11 +210,19 @@ pub(crate) fn apply_snapshot(session: &mut AiSession, snapshot: ProviderSessionS
         } else {
             &snapshot.status
         };
-        let prompt_changed = snapshot.active_turn_id.is_some()
-            && snapshot
-                .user_prompt
-                .as_ref()
-                .is_some_and(|prompt| turn["userPrompt"] != *prompt);
+        let active_prompt = snapshot.active_turn_id.as_ref().and_then(|_| {
+            match snapshot
+                .turns
+                .iter()
+                .find(|incoming| identity(turn, incoming))
+            {
+                Some(incoming) => incoming["userPrompt"]
+                    .as_str()
+                    .or_else(|| incoming["userMessages"].as_array()?.last()?["text"].as_str()),
+                None => snapshot.user_prompt.as_deref(),
+            }
+        });
+        let prompt_changed = active_prompt.is_some_and(|prompt| turn["userPrompt"] != prompt);
         // The top-level response and turn response share the snapshot rule:
         // while the active transcript has no response, pending-permission
         // descriptions cannot overwrite an already observed response summary.
@@ -236,7 +244,7 @@ pub(crate) fn apply_snapshot(session: &mut AiSession, snapshot: ProviderSessionS
             object.insert("source".to_string(), json!("adapter-snapshot"));
         }
         if prompt_changed {
-            object.insert("userPrompt".to_string(), json!(snapshot.user_prompt));
+            object.insert("userPrompt".to_string(), json!(active_prompt));
         }
         if let Some(summary) = summary {
             object.insert("summary".to_string(), json!(summary));

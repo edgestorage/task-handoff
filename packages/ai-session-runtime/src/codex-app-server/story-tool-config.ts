@@ -1,13 +1,14 @@
 import type { AiSessionAgentToolName } from "@task-handoff/protocol/ai-session-agent-tools";
-import { isThMiniAppAgentToolName } from "@task-handoff/protocol/th-mini-app-agent-tools";
+import { isThMiniAppAgentToolName, thAppMcpToolName } from "@task-handoff/protocol/th-mini-app-agent-tools";
 
 export function codexThreadConfig(reasoningEffort?: string, storyAgentTools?: AiSessionAgentToolName[], directTaskHandoff = false): Record<string, unknown> {
   const config: Record<string, unknown> = {};
   if (reasoningEffort) config.model_reasoning_effort = reasoningEffort;
   if (!storyAgentTools) return config;
-  const groups: Record<string, AiSessionAgentToolName[]> = { task_handoff: [], th_mini_app: [] };
+  const groups: Record<"task_handoff" | "th_app", string[]> = { task_handoff: [], th_app: [] };
   for (const tool of storyAgentTools) {
-    groups[isThMiniAppAgentToolName(tool) ? "th_mini_app" : "task_handoff"].push(tool);
+    if (isThMiniAppAgentToolName(tool)) groups.th_app.push(thAppMcpToolName(tool));
+    else groups.task_handoff.push(tool);
   }
   for (const [server, tools] of Object.entries(groups)) {
     const prefix = `mcp_servers.${server}`;

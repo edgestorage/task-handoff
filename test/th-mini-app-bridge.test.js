@@ -76,13 +76,16 @@ async function fixture(t, options = {}) {
   const fixturePackages = path.join(__dirname, "fixtures/th-mini-app-packages");
   const store = new ThMiniAppPackageStore(path.join(root, "store"));
   let projectDir = fixturePackages;
-  if (options.backendDir === null) {
+  if (options.backendDir === null || options.configureManifest) {
     projectDir = path.join(root, "static-project");
     fs.cpSync(fixturePackages, projectDir, { recursive: true });
-    fs.rmSync(path.join(projectDir, "backend"), { recursive: true, force: true });
     const manifestPath = path.join(projectDir, "thapp.json");
     const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
-    delete manifest.backend;
+    if (options.backendDir === null) {
+      fs.rmSync(path.join(projectDir, "backend"), { recursive: true, force: true });
+      delete manifest.backend;
+    }
+    options.configureManifest?.(manifest);
     fs.writeFileSync(manifestPath, JSON.stringify(manifest));
   }
   const prepared = store.prepareRevision({
@@ -171,6 +174,33 @@ test("Bridge binds a frontend and backend into one session without exposing the 
   assert.deepEqual(outcome.result, { path: "/workspace/hello.txt", content: "hello from workspace" });
   assert.equal(JSON.stringify(outcome).includes(workspace), false);
   assert.equal(JSON.stringify(outcome).includes(prepared.backend.ref.digest), false);
+});
+
+test("Bridge uses one permission mode for host permissions and backend permission groups", async (t) => {
+  for (const [permissionMode, operations, allowed] of [
+    [undefined, ["fs.write", "http"], true],
+    ["enforced", ["fs.write"], false],
+    ["enforced", ["fs.read"], true],
+  ]) {
+    const { controller, prepared } = await fixture(t, {
+      configureManifest(manifest) {
+        manifest.permissionMode = permissionMode;
+        manifest.host = { permissions: ["session.write"] };
+        delete manifest.backend.methods[0].capabilities;
+        manifest.backend.methods[0].operations = operations;
+      },
+    });
+    const session = await start(controller, prepared);
+    assert.deepEqual(session.hostPermissions, permissionMode === "enforced"
+      ? ["session.input", "session.send", "session.steer"] : ["session.read", "session.input", "session.send", "session.steer"]);
+    assert.equal(session.backend.methods.length, 1);
+    assert.equal("operations" in session.backend.methods[0], false);
+    const outcome = await controller.invoke(binding(prepared), {
+      requestId: "req_operations", method: "workspace.read", input: { path: "/workspace/hello.txt" },
+    });
+    assert.equal(outcome.ok, allowed, JSON.stringify(outcome));
+    if (!allowed) assert.equal(outcome.error.code, "capability_denied");
+  }
 });
 
 test("Bridge authorization errors stay frozen by the shared actor and revision boundary", async (t) => {

@@ -17,6 +17,7 @@ const TURN_FIELDS: &[&str] = &[
     "id",
     "providerTurnId",
     "source",
+    "goalTriggerObjective",
     "userPrompt",
     "userMessages",
     "status",
@@ -548,6 +549,15 @@ fn normalize_turns(value: Option<&Value>) -> Vec<Value> {
         }
         if let Some(source) = source {
             turn.insert("source".to_string(), Value::String(source.to_string()));
+        }
+        if user_prompt.as_deref().unwrap_or_default().is_empty()
+            && user_messages.as_ref().is_none_or(Vec::is_empty)
+        {
+            if let Some(objective) = required_trimmed_text(record.get("goalTriggerObjective"), 4000)
+                .filter(|value| value.encode_utf16().count() <= 4000)
+            {
+                turn.insert("goalTriggerObjective".to_string(), Value::String(objective));
+            }
         }
         if let Some(user_prompt) = user_prompt {
             turn.insert("userPrompt".to_string(), Value::String(user_prompt));

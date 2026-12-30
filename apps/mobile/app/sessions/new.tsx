@@ -4,7 +4,10 @@ import { router, useLocalSearchParams } from 'expo-router';
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { AI_SESSION_DEFAULT_REASONING_EFFORT, aiSessionMessageForMentionSpans, type AiSessionMentionSpan, type AiSessionModelSelection, type AiSessionPermissionMode, type AiSessionReasoningEffort } from '@task-handoff/protocol/ai-sessions';
+import { AI_SESSION_DEFAULT_REASONING_EFFORT, type AiSessionModelSelection, type AiSessionPermissionMode, type AiSessionReasoningEffort } from '@task-handoff/protocol/ai-sessions';
+import { composerMessage, type ComposerSpan } from '@task-handoff/control-plane-client';
+import { mobileThMiniAppsAvailable } from '../../src/th-mini-apps/launch';
+import { useInstanceThMiniApps } from '../../src/th-mini-apps/use-instance-th-mini-apps';
 import { supportsAiSessionComposerMentionKind, normalizeAiSessionReasoningEffortCapabilities } from '@task-handoff/protocol/ai-session-provider-capabilities';
 import { aiSessionMessageText, selectPreferredAiSessionCreationAgent, type AiSessionCatalogModelEntity, type ControlPlaneClient } from '@task-handoff/control-plane-client';
 import { directoryAiSessionComposerMentionCapabilities, directoryAiSessionProviderCapability, supportsDirectoryAiSessionAttachmentOnlyMessages, supportsDirectoryAiSessionCreationMentions, supportsDirectoryAiSessionMessageMentions } from '@task-handoff/protocol/control-plane-directory';
@@ -63,7 +66,7 @@ export default function NewAiSessionRoute() {
   const [selection, setSelection] = useState<{ instanceId?: string; agent?: string; folderId?: string }>({});
   const [useRequestedDefaults, setUseRequestedDefaults] = useState(true);
   const [message, setMessage] = useState(typeof requestedMessage === 'string' ? requestedMessage : '');
-  const [messageMentions, setMessageMentions] = useState<{ scope: string; mentions: AiSessionMentionSpan[] }>();
+  const [messageMentions, setMessageMentions] = useState<{ scope: string; mentions: ComposerSpan[] }>();
   const [mentionSettings, setMentionSettings] = useState<{ client: ControlPlaneClient; trigger: string }>();
   const [permissionSelection, setPermissionSelection] = useState<{ instanceId: string; mode: AiSessionPermissionMode }>();
   const [savingPermission, setSavingPermission] = useState(false);
@@ -254,13 +257,14 @@ export default function NewAiSessionRoute() {
     ? { type: 'worktree' as const, repositoryContextId: workspaceSelection.repositoryContextId, worktreeId: workspaceSelection.worktreeId }
     : workspaceMode === 'current-folder' ? { type: 'current' as const } : undefined;
   const workspaceFiles = Boolean(selectedFolder && mentionWorkspace && !workspaceLoading && supportsDirectoryAiSessionCreationMentions(selectedInstance?.capabilities));
-  const creationSupportsMentions = (workspaceFiles && (mentionCapabilities.files || mentionCapabilities.directories))
+  const miniApps = useInstanceThMiniApps(selectedInstanceId, 'mentions:new', mobileThMiniAppsAvailable(selectedInstance?.capabilities));
+  const creationSupportsMentions = Boolean(miniApps.snapshot?.apps.length) || (workspaceFiles && (mentionCapabilities.files || mentionCapabilities.directories))
     || mentionCapabilities.aiSessions || supportsAiSessionComposerMentionKind(mentionCapabilities, 'instance');
   const mentionClient = creationSupportsMentions && runtime.controlPlaneId === controlPlaneId && runtime.phase === 'connected' ? runtime.api : undefined;
   const mentionSettingsReady = mentionSettings?.client === mentionClient ? mentionSettings : undefined;
   const mentionContext = mentionSettingsReady
     ? {
-        client: mentionSettingsReady.client, instanceId: selectedInstanceId, cwd: selectedFolder?.path ?? '', directory: state, sessions,
+        client: mentionSettingsReady.client, instanceId: selectedInstanceId, cwd: selectedFolder?.path ?? '', directory: state, sessions, miniApps: miniApps.snapshot?.apps,
         capabilities: {
           ...mentionCapabilities, skills: false, plugins: false, apps: false, terminal: false, browserTabs: false,
           files: workspaceFiles && mentionCapabilities.files, directories: workspaceFiles && mentionCapabilities.directories,
@@ -308,7 +312,7 @@ export default function NewAiSessionRoute() {
     try {
       const profile = await mobileProfileStore.active();
       if (!profile || profile.identity.controlPlaneId !== controlPlaneId) throw new Error('No active Control Plane.');
-      const composed = aiSessionMessageForMentionSpans(message, currentMentions ?? []);
+      const composed = composerMessage(message, currentMentions ?? []);
       const prompt = aiSessionMessageText(composed.message, supportsDirectoryAiSessionAttachmentOnlyMessages(selectedInstance.capabilities));
       const references = composed.references.length ? { references: composed.references } : {};
       const spans = composed.mentions.length && supportsDirectoryAiSessionMessageMentions(selectedInstance.capabilities) ? { mentions: composed.mentions } : {};

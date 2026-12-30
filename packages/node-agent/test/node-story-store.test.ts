@@ -42,6 +42,27 @@ test("missing indexed files are removed but unindexed files are ignored", async 
   } finally { await close(); }
 });
 
+test("Story document limits persist independently and v0.0.85 edits leave them intact", async () => {
+  const { store, close } = await createStore();
+  try {
+    const first = await store.create({ title: "First", maxVisibleDocuments: 1 });
+    const second = await store.create({ title: "Second" });
+    assert.equal(first.maxVisibleDocuments, 1);
+    assert.equal(second.maxVisibleDocuments, 5);
+    await store.writeContent(first.id, { storyPath: "a.md", title: "First document", stream: Readable.from(["first"]) });
+    await store.writeContent(first.id, { storyPath: "b.md", title: "Second document", stream: Readable.from(["second"]) });
+    assert.equal((await store.get(first.id))?.documents.length, 2);
+    assert.equal((await store.update(first.id, { maxVisibleDocuments: 500 })).maxVisibleDocuments, 500);
+    await store.update(first.id, { title: "Renamed", maxIdleAiSessions: 7 });
+    for (const maxVisibleDocuments of [0, 1.5, 501]) {
+      await assert.rejects(() => store.update(first.id, { maxVisibleDocuments }));
+    }
+    const stories = await store.list();
+    assert.equal(stories.find((story) => story.id === first.id)?.maxVisibleDocuments, 500);
+    assert.equal(stories.find((story) => story.id === second.id)?.maxVisibleDocuments, 5);
+  } finally { await close(); }
+});
+
 test("Story idle Session retention settings default and persist", async () => {
   const { store, close } = await createStore();
   try {

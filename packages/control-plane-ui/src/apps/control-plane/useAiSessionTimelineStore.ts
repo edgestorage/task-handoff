@@ -5,6 +5,7 @@ export type AiSessionTurnTimelineStatus = "idle" | "loading" | "ready" | "stale"
 export type AiSessionTurnTimelineState = {
   status: AiSessionTurnTimelineStatus;
   items: AiSessionTimelineItem[];
+  pendingResponseId?: string;
   error?: string;
   revision?: string;
 };

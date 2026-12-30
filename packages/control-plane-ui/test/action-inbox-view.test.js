@@ -33,7 +33,7 @@ test("notifications and approvals share the tool group after the fixed settings 
   assert.match(workbenchStyles, /transition:[^;]*margin-left 180ms/);
 });
 
-test("compact and standalone shells reuse one approval panel and place the trigger left of the titlebar sidebar button", () => {
+test("compact and standalone shells move the same approval trigger before the expanded Story sidebar", () => {
   assert.equal((workbench.match(/<ActionInbox\b/g) ?? []).length, 1);
   assert.doesNotMatch(workbench, /<ActionInbox\s+v-if="!standaloneMode"/);
   assert.doesNotMatch(workbench, /v-if="!standaloneMode && actionInboxCollapsed"/);
@@ -48,7 +48,7 @@ test("compact and standalone shells reuse one approval panel and place the trigg
   assert.ok(fullscreenToggle >= 0 && storyTrigger > fullscreenToggle && sidebarToggle > storyTrigger);
   assert.equal(actions.match(/<ActionInboxTrigger/g)?.length, 1);
   assert.match(actions, /<ActionInboxTrigger\s+v-if="actionInboxVisible"\s+:items="actionInboxItems"[\s\S]*?@toggle="toggleActionInbox"/);
-  assert.doesNotMatch(actions, /<Teleport\b/);
+  assert.match(actions, /<Teleport defer to="#simple-window-titlebar-inbox" :disabled="!compactStoryResourceTabsBound">\s*<ActionInboxTrigger[^>]*\/>\s*<\/Teleport>/);
 });
 
 test("expanded inbox renders one panel with the collapse tab jutting out of its top border", () => {

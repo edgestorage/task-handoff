@@ -261,7 +261,7 @@ use crate::{
 };
 
 const TASK_HANDOFF_MCP_PATH: &str = "/api/internal/agent-tools/mcp";
-const TH_MINI_APP_MCP_PATH: &str = "/api/internal/agent-tools/th-mini-app/mcp";
+const TH_MINI_APP_MCP_PATH: &str = "/api/internal/agent-tools/th-app/mcp";
 
 fn is_mcp_path(path: &str) -> bool {
     matches!(path, TASK_HANDOFF_MCP_PATH | TH_MINI_APP_MCP_PATH)
@@ -12952,7 +12952,7 @@ async fn call_mcp_tool(
         tool,
         params.get("arguments").cloned().unwrap_or(Value::Null),
     );
-    if let Err(error) = validate_tool_arguments(name, &arguments) {
+    if let Err(error) = validate_tool_arguments(tool.as_str(), &arguments) {
         return Ok(mcp_tool_error_text(&format!(
             "MCP error -32602: Input validation error: Invalid arguments for tool {name}: {error}"
         )));
@@ -12975,7 +12975,7 @@ async fn call_mcp_tool(
     )
     .await
     {
-        Ok(value) => match validate_tool_output(name, &value) {
+        Ok(value) => match validate_tool_output(tool.as_str(), &value) {
             Ok(()) => Ok(json!({
                 "content": [{"type": "text", "text": value.to_string()}],
                 "structuredContent": value
@@ -16266,6 +16266,40 @@ async fn create_story_automation_ai_session(
     }
     let workspace_selected = input.git_selection.is_some() || input.workspace_selection.is_some();
     let sender_control_plane_id = ai_session_sender_control_plane_id(&headers);
+    if let Some(target) = wire.reuse_session.filter(|target| {
+        state.ai_sessions.get(&target.id).is_some_and(|session| {
+            session.story_id == input.story_id
+                && session.agent == input.agent
+                && controlled_instance_protocol::is_ai_session_root_lineage(
+                    session.lineage.as_ref(),
+                )
+        })
+    }) {
+        use controlled_instance_ai_session::{AiSessionSendMode, ProviderMessageInput};
+        input.message.permission_mode = None;
+        input.message.mode = Some(if target.when_busy == "skip" {
+            AiSessionSendMode::Immediate
+        } else {
+            AiSessionSendMode::Auto
+        });
+        let message = ProviderMessageInput::from_wire(&input.message)
+            .with_sender(sender_control_plane_id.as_deref());
+        if let Err(error) = state
+            .ai_session_controller
+            .send_message(&target.id, message)
+            .await
+        {
+            return ai_session_provider_error(error);
+        }
+        state.publish_ai_session_snapshot("control-action");
+        return Json(ApiEnvelope {
+            data: StoryAutomationInstanceCreateResult {
+                disposition: "reused".to_string(),
+                ai_session_id: target.id,
+            },
+        })
+        .into_response();
+    }
     let result = if workspace_selected {
         match create_workspace_ai_session(&state, input, sender_control_plane_id.as_deref()).await {
             Ok(result) => result,
@@ -18312,14 +18346,9 @@ mod tests {
                 TASK_HANDOFF_MCP_PATH,
                 "task-handoff",
                 "story_list_content",
-                "th_mini_app_call",
+                "call",
             ),
-            (
-                TH_MINI_APP_MCP_PATH,
-                "th-mini-app",
-                "th_mini_app_call",
-                "story_list_content",
-            ),
+            (TH_MINI_APP_MCP_PATH, "th-app", "call", "story_list_content"),
         ] {
             let request = |authorized: bool, body: &Value| {
                 let mut builder = Request::post(path)
@@ -21244,6 +21273,100 @@ mod tests {
                 .count(),
             0
         );
+    }
+
+    #[tokio::test]
+    async fn th_mini_app_permission_mode_applies_to_host_and_backend_operations() {
+        use controlled_instance_protocol::ThMiniAppCapability::WorkspaceRead;
+
+        let (mut state, root) = test_state();
+        let workspace = bind_test_workspace(&mut state, &root);
+        enable_th_mini_apps(&mut state);
+        let engines = state.th_mini_app_bridge.engine_capabilities();
+        let provider_available = engines.iter().any(|engine| engine.available);
+        let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../test/fixtures/th-mini-app-packages");
+        let project = workspace.join("permission-app");
+        for file in ["backend/index.js", "frontend/index.html"] {
+            std::fs::create_dir_all(project.join(file).parent().unwrap()).unwrap();
+            std::fs::copy(fixture.join(file), project.join(file)).unwrap();
+        }
+        std::fs::write(workspace.join("hello.txt"), "hello").unwrap();
+        let mut manifest: Value =
+            serde_json::from_slice(&std::fs::read(fixture.join("thapp.json")).unwrap()).unwrap();
+        manifest["host"] = json!({ "permissions": ["session.write"] });
+        manifest["backend"]["methods"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("capabilities");
+        for (revision, operations, allowed) in [
+            (1, json!(["fs.write", "http"]), true),
+            (2, json!(["fs.write"]), false),
+            (3, json!(["fs.read"]), true),
+        ] {
+            if revision > 1 {
+                manifest["permissionMode"] = json!("enforced");
+            }
+            manifest["backend"]["methods"][0]["operations"] = operations;
+            std::fs::write(project.join("thapp.json"), manifest.to_string()).unwrap();
+            let (binding, session) = {
+                let mut store = state.th_mini_apps.lock().unwrap();
+                let prepared = store.prepare_revision(revision, &project).unwrap();
+                let backend = store
+                    .read_backend_package(
+                        &prepared.manifest_digest,
+                        &prepared.backend.as_ref().unwrap().reference.digest,
+                    )
+                    .unwrap();
+                let (grants, operations) = backend.manifest.methods[0]
+                    .effective_grants(backend.permission_mode, vec![WorkspaceRead]);
+                assert_eq!(grants, [WorkspaceRead]);
+                assert_eq!(
+                    operations.is_none_or(|names| names.iter().any(|name| name == "fs.read")),
+                    allowed
+                );
+                let binding: controlled_instance_protocol::ThMiniAppBridgeBinding = serde_json::from_value(json!({
+                    "sessionId": format!("session_{revision}"), "actorRef": "actor_0000000011",
+                    "appId": "th_mini_app_0000000000011", "viewId": "view_route", "revision": revision,
+                    "manifestDigest": prepared.manifest_digest, "frontendDigest": prepared.frontend.reference.digest,
+                    "backendDigest": prepared.backend.unwrap().reference.digest
+                })).unwrap();
+                let session = state
+                    .th_mini_app_bridge
+                    .start(&mut store, binding.clone())
+                    .unwrap();
+                (binding, session)
+            };
+            let expected = if revision == 1 {
+                vec![
+                    "session.read",
+                    "session.input",
+                    "session.send",
+                    "session.steer",
+                ]
+            } else {
+                vec!["session.input", "session.send", "session.steer"]
+            };
+            assert_eq!(session.host_permissions.unwrap(), expected);
+            assert_eq!(session.backend.available, provider_available, "{engines:?}");
+            if !provider_available {
+                assert!(session.backend.methods.is_empty());
+                continue;
+            }
+            assert_eq!(session.backend.methods.len(), 1);
+            let input = serde_json::from_value(json!({
+                "requestId": format!("req_{revision}"), "method": "workspace.read", "input": { "path": "/workspace/hello.txt" }
+            })).unwrap();
+            let outcome = state
+                .th_mini_app_bridge
+                .invoke(&binding, input)
+                .await
+                .unwrap();
+            assert_eq!(outcome.ok, allowed, "{outcome:?}");
+            if !allowed {
+                assert_eq!(json!(outcome.error.unwrap().code), "capability_denied");
+            }
+        }
     }
 
     #[tokio::test]
@@ -27492,6 +27615,43 @@ mod tests {
             body_json(invalid).await["error"]["code"],
             "VALIDATION_ERROR"
         );
+    }
+
+    #[tokio::test]
+    async fn story_automation_reuses_a_busy_session_without_creating_another() {
+        let (state, root) = test_state();
+        state
+            .ai_session_controller
+            .register_provider(Arc::new(DurableTimelineProvider(
+                controlled_instance_ai_session::AiSessionTimelineStore::new(
+                    &root.path().join("data"),
+                ),
+            )));
+        let mut session = ai_session_record("ses_0000000000410", "app-automation");
+        session.story_id = Some("story-auto".into());
+        session.creation_source = "ai-session".into();
+        session.app_session_id = None;
+        state.ai_sessions.save(session).unwrap();
+        let app = router(state.clone());
+        let path = "/api/internal/node-agent/story-automation/ai-sessions";
+        let mut payload = json!({
+            "agent": "codex", "storyId": "story-auto", "message": "Continue",
+            "cwd": { "type": "runtime-path", "path": "/workspace" },
+            "clientRequestId": "automation-skip",
+            "reuseSession": { "id": "ses_0000000000410", "whenBusy": "skip" }
+        });
+        let skipped = node_agent_post_json(&app, path, payload.clone()).await;
+        assert_eq!(body_json(skipped).await["error"]["code"], "AI_SESSION_BUSY");
+        payload["clientRequestId"] = json!("automation-queue");
+        payload["reuseSession"]["whenBusy"] = json!("queue");
+        let queued = node_agent_post_json(&app, path, payload).await;
+        assert_eq!(
+            body_json(queued).await["data"],
+            json!({
+                "disposition": "reused", "aiSessionId": "ses_0000000000410"
+            })
+        );
+        assert_eq!(state.ai_sessions.list().len(), 1);
     }
 
     #[tokio::test]

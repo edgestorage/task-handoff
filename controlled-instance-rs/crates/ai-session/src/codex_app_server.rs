@@ -842,22 +842,21 @@ pub struct CodexAppServerClient {
 
 pub fn codex_story_mcp_args(endpoint: &str) -> Vec<String> {
     let endpoint = endpoint.trim_end_matches('/');
-    [
-        ("task_handoff", "/mcp"),
-        ("th_mini_app", "/th-mini-app/mcp"),
-    ]
-    .into_iter()
-    .flat_map(|(server, path)| {
-        [
-            "-c".to_string(),
-            format!("mcp_servers.{server}.url='{endpoint}{path}'"),
-            "-c".to_string(),
-            format!("mcp_servers.{server}.bearer_token_env_var='TASK_HANDOFF_AGENT_TOOLS_TOKEN'"),
-            "-c".to_string(),
-            format!("mcp_servers.{server}.tool_input_schema_max_bytes=8192"),
-        ]
-    })
-    .collect()
+    [("task_handoff", "/mcp"), ("th_app", "/th-app/mcp")]
+        .into_iter()
+        .flat_map(|(server, path)| {
+            [
+                "-c".to_string(),
+                format!("mcp_servers.{server}.url='{endpoint}{path}'"),
+                "-c".to_string(),
+                format!(
+                    "mcp_servers.{server}.bearer_token_env_var='TASK_HANDOFF_AGENT_TOOLS_TOKEN'"
+                ),
+                "-c".to_string(),
+                format!("mcp_servers.{server}.tool_input_schema_max_bytes=8192"),
+            ]
+        })
+        .collect()
 }
 
 impl CodexAppServerClient {
@@ -6344,16 +6343,25 @@ fn thread_config(
                     || (parsed.version == MCP_EXPOSURE_SURFACES_MIN_VERSION
                         && parsed.prerelease.is_none())
             });
-        let (mini_app, main): (Vec<_>, Vec<_>) = tools.iter().partition(|tool| {
-            controlled_instance_protocol::TH_MINI_APP_AGENT_TOOL_NAMES.contains(&tool.as_str())
-        });
+        let mut th_app = Vec::new();
+        let mut main = Vec::new();
+        for name in tools {
+            match name
+                .parse::<controlled_instance_protocol::AiSessionAgentToolName>()
+                .ok()
+                .and_then(|tool| tool.th_app_mcp_name())
+            {
+                Some(short_name) => th_app.push(short_name),
+                None => main.push(name.as_str()),
+            }
+        }
         if direct_task_handoff && !main.is_empty() {
             config.insert(
                 "mcp_servers.task_handoff.omit_tools_from".to_string(),
                 json!(["deferred", "code_mode"]),
             );
         }
-        for (server, names) in [("task_handoff", main), ("th_mini_app", mini_app)] {
+        for (server, names) in [("task_handoff", main), ("th_app", th_app)] {
             config.insert(
                 format!("mcp_servers.{server}.enabled"),
                 json!(!names.is_empty()),
@@ -9091,7 +9099,7 @@ mod tests {
     fn codex_story_tool_config_disables_mcp_when_the_tool_list_is_empty() {
         let empty = thread_config(None, Some(&[]), Some("0.165.0"));
         assert_eq!(empty["mcp_servers.task_handoff.enabled"], false);
-        assert_eq!(empty["mcp_servers.th_mini_app.enabled"], false);
+        assert_eq!(empty["mcp_servers.th_app.enabled"], false);
         assert_eq!(empty.len(), 2);
 
         assert!(thread_config(None, None, Some("0.165.0")).is_empty());
@@ -9101,10 +9109,7 @@ mod tests {
     fn codex_story_tool_config_splits_mini_app_permissions() {
         let tools = ["th_mini_app_call".to_string(), "agent_run".to_string()];
         let config = thread_config(None, Some(&tools), Some("0.165.0"));
-        assert_eq!(
-            config["mcp_servers.th_mini_app.enabled_tools"],
-            json!(["th_mini_app_call"])
-        );
+        assert_eq!(config["mcp_servers.th_app.enabled_tools"], json!(["call"]));
         assert_eq!(
             config["mcp_servers.task_handoff.enabled_tools"],
             json!(["agent_run"])
@@ -9113,12 +9118,12 @@ mod tests {
             config["mcp_servers.task_handoff.omit_tools_from"],
             json!(["deferred", "code_mode"])
         );
-        assert!(!config.contains_key("mcp_servers.th_mini_app.omit_tools_from"));
+        assert!(!config.contains_key("mcp_servers.th_app.omit_tools_from"));
         let mini_only = thread_config(None, Some(&tools[..1]), Some("0.165.0"));
         assert_eq!(mini_only["mcp_servers.task_handoff.enabled"], false);
-        assert_eq!(mini_only["mcp_servers.th_mini_app.enabled"], true);
+        assert_eq!(mini_only["mcp_servers.th_app.enabled"], true);
         assert!(!mini_only.contains_key("mcp_servers.task_handoff.omit_tools_from"));
-        assert!(!mini_only.contains_key("mcp_servers.th_mini_app.omit_tools_from"));
+        assert!(!mini_only.contains_key("mcp_servers.th_app.omit_tools_from"));
     }
 
     #[test]

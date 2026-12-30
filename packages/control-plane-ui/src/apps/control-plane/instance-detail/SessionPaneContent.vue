@@ -121,17 +121,13 @@
       @open="(appId) => $emit('launchApp', instance, appId)"
     />
     <section v-else-if="session?.kind === 'th-mini-app'" class="mini-app-tab">
-      <header>
-        <ThMiniAppIcon :app="currentMiniApp" :size="18" class="text-muted-foreground" />
-        <span>{{ session.title || session.label }}</span>
-        <ThMiniAppSaveButton :app="currentMiniApp" />
-      </header>
       <div v-if="currentMiniApp && !canOpenThMiniAppTab(currentMiniApp) && session.renderMode !== 'electron-debug'" role="status">{{ t('instances.settings.miniWidgetOnly') }}</div>
       <ThMiniAppSurface
       v-else
       :app-id="String(session.source?.appId || '')"
       :app-revision="Number(session.source?.appRevision || 0)"
       :ai-session="instance.aiSessions?.sessions.find(candidate => candidate.id === session?.source?.aiSessionId)"
+      @focus-session="(instanceId, sessionId) => $emit('selectAiSession', instanceId, sessionId)"
       :debug-request-ref="String(session.source?.debugRequestRef || '')"
       :debug-session-ref="String(session.source?.debugSessionRef || '')"
       :frontend-digest="String(session.source?.frontendDigest || '')"
@@ -193,8 +189,6 @@ import RepositoryWorktreesTab from "./RepositoryWorktreesTab.vue";
 import RepositoryWorkspaceTab from "./RepositoryWorkspaceTab.vue";
 import ThMiniAppSurface from "./ThMiniAppSurface.vue";
 import ThMiniAppsCatalog from "../shared/ThMiniAppsCatalog.vue";
-import ThMiniAppIcon from "../shared/ThMiniAppIcon.vue";
-import ThMiniAppSaveButton from "../shared/ThMiniAppSaveButton.vue";
 import ImagePullStatus from "./ImagePullStatus.vue";
 import GitProvisioningStatus from "./GitProvisioningStatus.vue";
 import type { NativeNodeFolderPicker } from "../nodePath";
@@ -319,9 +313,7 @@ function imagePreparationStepState(index: number) {
 </script>
 
 <style scoped>
-.mini-app-tab { display:grid; grid-template-rows:auto minmax(0,1fr); width:100%; height:100%; min-height:0; min-width:0; }
-.mini-app-tab > header { display:flex; align-items:center; gap:8px; padding:3px 10px; border-bottom:1px solid var(--line); font-size:13px; }
-.mini-app-tab > header > span { flex:1; min-width:0; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+.mini-app-tab { display:grid; grid-template-rows:minmax(0,1fr); width:100%; height:100%; min-height:0; min-width:0; }
 </style>
 
 <style scoped>

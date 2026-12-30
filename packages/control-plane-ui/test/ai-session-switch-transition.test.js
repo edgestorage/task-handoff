@@ -5,14 +5,18 @@ import { JSDOM } from "jsdom";
 import ts from "typescript";
 import { compileScript, parse } from "vue/compiler-sfc";
 
-const filename = "AiSessionConversationContent.vue";
-const source = fs.readFileSync(new URL(`../src/components/ai-session/${filename}`, import.meta.url), "utf8");
-const { descriptor } = parse(source, { filename });
-const compiled = ts.transpileModule(compileScript(descriptor, { id: "session-switch-test", inlineTemplate: true }).content, {
-  compilerOptions: { module: ts.ModuleKind.CommonJS },
-}).outputText;
+function compileComponent(filename, imports) {
+  const source = fs.readFileSync(new URL(`../src/components/ai-session/${filename}`, import.meta.url), "utf8");
+  const { descriptor } = parse(source, { filename });
+  const compiled = ts.transpileModule(compileScript(descriptor, { id: "session-switch-test", inlineTemplate: true }).content, {
+    compilerOptions: { module: ts.ModuleKind.CommonJS },
+  }).outputText;
+  const exports = {};
+  new Function("require", "exports", compiled)((name) => imports[name], exports);
+  return exports.default;
+}
 
-test("session handoff uses incoming scroll geometry and preserves outgoing screen position", async (context) => {
+test("session handoff preserves the outgoing position and replaces sticky titles without a blank frame", async (context) => {
   const { window } = new JSDOM('<div id="app" data-task-handoff-scroll-viewport></div>');
   for (const key of ["window", "document", "Element", "HTMLElement", "SVGElement"]) globalThis[key] = window[key];
   globalThis.getComputedStyle = window.getComputedStyle.bind(window);
@@ -27,24 +31,28 @@ test("session handoff uses incoming scroll geometry and preserves outgoing scree
   context.mock.timers.enable({ apis: ["setTimeout"] });
 
   const vue = await import("vue");
-  const renderedTurn = {
-    props: ["session"],
-    setup: (props) => () => vue.h("p", { "data-height": props.session.height }, props.session.id),
-  };
+  const stub = { render: () => null };
   const imports = {
     vue,
-    "@lucide/vue": {},
+    "@lucide/vue": { Copy: stub },
     "vue-i18n": { useI18n: () => ({ t: (key) => key }) },
-    "../../apps/control-plane/useInstanceSessions": { aiSessionTurns: () => [{}] },
-    "./timelineActivities": {},
+    "../../apps/control-plane/useInstanceSessions": { aiSessionTurns: (session) => session.turns },
+    "./timelineActivities": { compactTimelineForTurn: () => ({ history: [] }), turnElapsedEnd: () => undefined },
     "../../apps/control-plane/useAiSessionQueuePlacement": { useAiSessionQueuePlacement: () => ({}) },
-    "./AiSessionTimelineView.vue": renderedTurn,
-    "./AiSessionResult.vue": {},
-    "./AiSessionTurnActions.vue": {},
-    "../ui/button": {},
+    "./AiSessionResult.vue": { props: ["session"], setup: (props) => () => vue.h("p", { "data-height": props.session.height }, props.session.id) },
+    "./AiSessionTurnActions.vue": stub,
+    "./AiSessionUserMessageContent.vue": stub,
+    "./conversationSendMotion": { conversationSendPromptKey: Symbol() },
+    "./aiSessionUserMessages": await import("../src/components/ai-session/aiSessionUserMessages.ts"),
+    "./markdown-runtime-image": { createRuntimeMarkdownImageResolver: () => undefined },
+    "./disclosureTransition": {},
+    "../ui/button": { Button: stub },
+    "@tanstack/vue-virtual": { useVirtualizer: () => vue.shallowRef({
+      getVirtualItems: () => [{ index: 0, start: 0 }], getTotalSize: () => 0, measureElement() {}, resizeItem() {},
+    }) },
   };
-  const exports = {};
-  new Function("require", "exports", compiled)((name) => imports[name], exports);
+  imports["./AiSessionTimelineView.vue"] = compileComponent("AiSessionTimelineView.vue", imports);
+  const Conversation = compileComponent("AiSessionConversationContent.vue", imports);
   const viewport = document.querySelector("#app");
   Object.defineProperty(viewport, "clientHeight", { value: 600 });
   const layers = () => [...viewport.querySelectorAll(".ai-session-conversation-layer")];
@@ -64,13 +72,17 @@ test("session handoff uses incoming scroll geometry and preserves outgoing scree
     return { finished, cancel() {} };
   };
 
-  const session = vue.ref({ id: "long", height: 1600 });
+  const conversation = (id, height) => ({ id, height, turns: [{ id: `turn-${id}`, userPrompt: id }] });
+  const session = vue.ref(conversation("long", 1600));
   const detailState = vue.ref("loading");
   const reveals = [];
+  const titles = [];
   const app = vue.createApp({
-    setup: () => () => vue.h(exports.default, {
+    setup: () => () => vue.h(Conversation, {
       instanceId: "instance", mode: "full", promptCount: 1, promptIndex: 0,
       session: session.value, detailState: detailState.value,
+      turnBodiesReady: session.value.turns.every((turn) => Boolean(turn.userPrompt)),
+      onStickyUserMessageChange: (message) => titles.push(message?.text),
       onContentWillReveal(state) {
         if (state === "ready") viewport.scrollTop = scrollHeight() - viewport.clientHeight;
         reveals.push([state, viewport.scrollTop]);
@@ -108,22 +120,40 @@ test("session handoff uses incoming scroll geometry and preserves outgoing scree
   await renderFrame();
   assert.deepEqual(reveals, [["loading", 0], ["ready", 1000]]);
   await finishAnimations();
-  const [outgoing] = layers();
-  const originalTop = outgoing.getBoundingClientRect().top;
-  assert.equal(viewport.scrollTop, 1000);
-
-  session.value = { id: "short", height: 300 };
+  await renderFrame();
+  assert.equal(titles.at(-1), "long");
+  titles.length = 0;
+  session.value = conversation("skipped", 900);
   detailState.value = "loading";
   await renderFrame();
-  assert.equal(viewport.scrollTop, 1000);
+  assert.deepEqual(titles, []);
+  session.value = { id: "next-long", height: 1800, turns: [{ id: "turn-next-long" }] };
+  detailState.value = "ready";
+  await renderFrame();
+  await renderFrame();
+  assert.deepEqual(titles, []);
+  session.value = conversation("next-long", 1800);
+  await renderFrame();
+  await finishAnimations();
+  assert.deepEqual(titles, ["next-long"]);
+  const [outgoing] = layers();
+  const originalTop = outgoing.getBoundingClientRect().top;
+  assert.equal(viewport.scrollTop, 1200);
+
+  session.value = conversation("short", 300);
+  detailState.value = "loading";
+  await renderFrame();
+  assert.equal(viewport.scrollTop, 1200);
   assert.equal(overlay(outgoing), false);
+  assert.ok(layers().at(-1).classList.contains("is-measuring"));
   assert.equal(animations.length, 0);
 
   detailState.value = "ready";
   await renderFrame();
   const incoming = layers().find((layer) => layer !== outgoing);
+  assert.equal(incoming.classList.contains("is-measuring"), false);
   assert.equal(viewport.scrollTop, 0);
-  assert.deepEqual(reveals, [["loading", 0], ["ready", 1000], ["ready", 0]]);
+  assert.deepEqual(reveals, [["loading", 0], ["ready", 1000], ["ready", 1200], ["ready", 0]]);
   assert.equal(outgoing.getBoundingClientRect().top, originalTop);
   assert.equal(outgoing.getBoundingClientRect().bottom, 610);
   assert.equal(outgoing.inert, true);
@@ -131,10 +161,19 @@ test("session handoff uses incoming scroll geometry and preserves outgoing scree
   assert.deepEqual(animations.map(({ element, keyframes, scrollTop }) => [element, keyframes.at(-1).opacity, scrollTop]), [
     [incoming, 1, 0], [outgoing, 0, 0],
   ]);
+  viewport.scrollTop = 47;
+  viewport.dispatchEvent(new window.Event("scroll"));
+  assert.equal(outgoing.getBoundingClientRect().top, originalTop);
   await finishAnimations();
+  const releasedTop = outgoing.style.top;
+  viewport.scrollTop = 0;
+  viewport.dispatchEvent(new window.Event("scroll"));
+  assert.equal(outgoing.style.top, releasedTop);
+  await renderFrame();
+  assert.deepEqual(titles, ["next-long", undefined]);
   assert.deepEqual(layers(), [incoming]);
 
-  session.value = { id: "slow", height: 450 };
+  session.value = conversation("slow", 450);
   detailState.value = "loading";
   await renderFrame();
   context.mock.timers.tick(250);
@@ -143,4 +182,14 @@ test("session handoff uses incoming scroll geometry and preserves outgoing scree
   await finishAnimations();
   assert.equal(layers().length, 1);
   assert.ok(layers()[0].querySelector(".ai-session-conversation-detail-skeleton"));
+
+  session.value = conversation("loaded", 1100);
+  detailState.value = "ready";
+  await renderFrame();
+  await renderFrame();
+  await finishAnimations();
+  assert.equal(titles.at(-1), "loaded");
+  session.value = { id: "empty", turns: [] };
+  await renderFrame();
+  assert.equal(titles.at(-1), undefined);
 });

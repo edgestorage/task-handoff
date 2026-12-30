@@ -240,10 +240,13 @@ test("Node executor runs isolated methods, capability files, storage, and enforc
     assert.equal(symlink.ok, true);
     assert.equal((symlink.result as { value: string }).value, "capability_denied");
 
-    const readOnlyWrite = await runtime.invoke({ ...common, method: "files.read-only-write", input: {} });
+    const readOnlyWrite = await runtime.invoke({ ...common, backend: { ...fixture.backend, permissionMode: "enforced" }, method: "files.read-only-write", input: {} });
     assert.equal(readOnlyWrite.ok, true);
     assert.equal((readOnlyWrite.result as { value: string }).value, "capability_denied");
     assert.equal(fs.existsSync(path.join(fixture.workspace, "denied.txt")), false);
+    const defaultWrite = await runtime.invoke({ ...common, method: "files.read-only-write", input: {} });
+    assert.deepEqual(defaultWrite.ok && defaultWrite.result, { value: "written" });
+    assert.equal(fs.readFileSync(path.join(fixture.workspace, "denied.txt"), "utf8"), "denied");
 
     const stored = await runtime.invoke({ ...common, method: "storage.roundtrip", input: { value: "persisted" } });
     assert.equal(stored.ok, true);

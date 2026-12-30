@@ -1,5 +1,6 @@
 import {
   CONTROL_PLANE_PROTOCOL_VERSION,
+  instanceHeartbeatAgeMs,
   instanceLivenessAt,
   projectInstanceConnectionStatus,
   type ControlledInstance,
@@ -60,7 +61,7 @@ function boardInstance(input: {
   node?: Node;
   runtime?: NodeRuntime;
 }) {
-  const heartbeatAgeMs = input.instance.lastHeartbeatAt ? input.currentTime - Date.parse(input.instance.lastHeartbeatAt) : undefined;
+  const heartbeatAgeMs = instanceHeartbeatAgeMs(input.instance.lastHeartbeatAt, input.currentTime);
   const nodeDisconnected = input.node?.connectionEnabled === false;
   const connectionStatus = projectInstanceConnectionStatus({
     current: input.instance.connectionStatus,

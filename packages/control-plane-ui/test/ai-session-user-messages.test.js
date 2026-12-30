@@ -2,10 +2,51 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import test from "node:test";
 
-import { aiSessionUserMessageSegments, joinAiSessionUserMessageText } from "../src/components/ai-session/aiSessionUserMessages.ts";
+import { aiSessionUserMessageSegments, joinAiSessionUserMessageText, turnGoalObjective } from "../src/components/ai-session/aiSessionUserMessages.ts";
 
 const compactPrompt = fs.readFileSync(new URL("../src/components/ai-session/AiSessionCompactPrompt.vue", import.meta.url), "utf8");
 const userMessageBlock = fs.readFileSync(new URL("../src/components/ai-session/AiSessionUserMessageBlock.vue", import.meta.url), "utf8");
+
+test("recorded goals survive changes and only the current turn can use an unrecorded goal", () => {
+  const goal = { status: "active", objective: "finish the task" };
+  const turn = { id: "next", providerTurnId: "provider-next" };
+  const session = { activeTurnId: turn.id, goal };
+  const recorded = { ...turn, goalTriggerObjective: "original" };
+  assert.equal(turnGoalObjective(undefined, recorded), "original");
+  assert.equal(turnGoalObjective(session, recorded), "original");
+  assert.equal(turnGoalObjective({ ...session, activeTurnId: "later" }, recorded), "original");
+  assert.equal(turnGoalObjective(session, turn), goal.objective);
+  assert.equal(turnGoalObjective({ ...session, activeTurnId: turn.providerTurnId }, turn), goal.objective);
+  assert.equal(turnGoalObjective(session, { id: "previous" }), undefined);
+  assert.equal(turnGoalObjective(session, undefined), undefined);
+  assert.equal(turnGoalObjective({ goal }, { id: "next" }), undefined);
+  assert.equal(turnGoalObjective({ activeTurnId: turn.id }, turn), undefined);
+  for (const status of ["paused", "complete", "blocked", "budgetLimited", "usageLimited"]) {
+    const changed = { ...session, goal: { ...goal, status } };
+    assert.equal(turnGoalObjective(changed, recorded), "original");
+    assert.equal(turnGoalObjective(changed, turn), status === "paused" ? goal.objective : undefined);
+  }
+});
+
+test("compact and conversation modes share the goal label without replacing messages or creating copy actions", () => {
+  const timeline = fs.readFileSync(new URL("../src/components/ai-session/AiSessionTimelineView.vue", import.meta.url), "utf8");
+  const label = fs.readFileSync(new URL("../src/components/ai-session/AiSessionGoalTriggerLabel.vue", import.meta.url), "utf8");
+  assert.match(label, /<AiSessionInlineLabel[\s\S]*?sessions\.goal\.triggered[\s\S]*?:detail="objective"/);
+  assert.match(compactPrompt, /<AiSessionUserMessageBlock\s+v-if="firstMessage"[^>]*\/>\s*<AiSessionGoalTriggerLabel\s+v-else-if="goalObjective"/);
+  assert.match(timeline, /<\/footer>\s*<\/div>\s*<AiSessionGoalTriggerLabel\s+v-else-if="turns\[virtualTurn.index\].goalObjective"/);
+  assert.match(timeline, /goalObjective: turnGoalObjective\(props.session, turn\)/);
+  assert.match(compactPrompt, /<footer\s+v-if="messages.length"/);
+  for (const input of [{ text: "manual" }, { attachments: [{ id: "image" }] }, { trigger: { name: "scheduled" } }]) {
+    const message = { id: "message", text: "", attachments: [], ...input };
+    assert.deepEqual(aiSessionUserMessageSegments([message]), [message]);
+  }
+  assert.equal(aiSessionUserMessageSegments([], { text: "/compact" })[0].text, "/compact");
+  for (const path of ["instance-detail/AiSessionPanel", "ai-board/AiSessionFloatingDock"]) {
+    const source = fs.readFileSync(new URL(`../src/apps/control-plane/${path}.vue`, import.meta.url), "utf8");
+    assert.match(source, /<AiSessionCompactPrompt\s[^>]*:goal-objective=/);
+    assert.match(source, /turnGoalObjective\(/);
+  }
+});
 
 test("user message groups keep every steer message in order", () => {
   const messages = [

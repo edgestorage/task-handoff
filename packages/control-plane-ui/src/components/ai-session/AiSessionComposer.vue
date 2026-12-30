@@ -48,6 +48,7 @@ import { composerInputOverflowsSingleRow, fitComposerInputHeight } from "./compo
 import { composerHoverMentionSupported, hoverMentionListEntries, useComposerHoverMentionController } from "./hoverMention";
 import { composerMentionNavigationKey, type AiSessionMentionReferenceAction, type ComposerMentionNavigation } from "./resourceMentionNavigation";
 import { registerComposerTypeToFocus } from "./composerTypeToFocus";
+import { inputReplacement, sessionInputTargets } from "./thMiniAppInput";
 import { appendTerminalSelection, restoreComposerDockKey, terminalSelectionKey } from "./terminalSelection";
 
 export type AiSessionComposerAttachment = {
@@ -80,6 +81,7 @@ const props = defineProps<{
   mentionBindings?: AiSessionMentionBinding[];
   automaticMentionId?: string;
   mentionContext?: AiSessionMentionContext;
+  inputScope?: readonly [string, string];
   maxFileAttachmentBytes?: number;
   mentionTrigger?: string;
   mentionOpenPath?: (path: string) => void;
@@ -354,6 +356,7 @@ const mentionGroups = [
   { kind: "file", labelKey: "sessions.composer.files", diagnosticCategory: "files" },
   { kind: "directory", labelKey: "sessions.composer.directories", diagnosticCategory: "files" },
   { kind: "app", labelKey: "sessions.composer.apps", diagnosticCategory: "apps" },
+  { kind: "th-mini-app", labelKey: "sessions.tabs.thMiniApps" },
   { kind: "terminal", labelKey: "sessions.composer.terminal" },
   { kind: "instance", labelKey: "sessions.composer.instances" },
   { kind: "ai-session", labelKey: "sessions.composer.aiSessions" },
@@ -660,9 +663,39 @@ function focus() {
   void nextTick(() => inputEl.value?.focus());
 }
 
-defineExpose({ focus });
+let sendResetMotion: Animation | undefined;
+function animateSendReset() {
+  const form = composerEl.value;
+  if (!form?.animate || window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
+  sendResetMotion?.cancel();
+  const before = form.getBoundingClientRect().height;
+  const key = inputKey.value;
+  requestAnimationFrame(() => {
+    if (!form.isConnected || inputKey.value !== key || props.modelValue) return;
+    const after = form.getBoundingClientRect().height;
+    if (before <= after) return;
+    sendResetMotion = form.animate([{ minHeight: `${before}px` }, { minHeight: `${after}px` }], {
+      duration: 180, easing: "cubic-bezier(0.22, 1, 0.36, 1)",
+    });
+  });
+}
+watch(inputKey, () => sendResetMotion?.cancel());
+onBeforeUnmount(() => sendResetMotion?.cancel());
+defineExpose({ focus, animateSendReset });
 
 const restoreDock = inject(restoreComposerDockKey, undefined);
+watch(() => props.inputScope, (scope, _, cleanup) => {
+  if (!scope) return;
+  cleanup(sessionInputTargets.register(scope, (edit) => {
+    const input = inputEl.value;
+    const draft = input?.editableSelection();
+    if (!input || !draft || props.busy || editing.value) return false;
+    const replacement = inputReplacement(edit, draft, mentionTrigger.value);
+    if (!replacement) return false;
+    if (edit.focus) restoreDock?.();
+    return input.replaceRange(replacement.start, replacement.end, replacement.text, replacement.bindings, edit.focus) === true;
+  }));
+}, { immediate: true });
 const unregisterTerminalSelection = inject(terminalSelectionKey, undefined)?.register({
   floating: () => Boolean(props.floating),
   context: () => !props.busy && !editing.value && inputEl.value?.element()?.isConnected ? props.mentionContext : undefined,
@@ -731,6 +764,7 @@ watch(heightStep, resizeInput, { flush: "post" });
 watch(compactLayout, resizeInput, { flush: "post" });
 watch(inputKey, () => {
   compactOverflowExpanded.value = false;
+  restoreFocusAfterAction = false;
 });
 watch(compact, (isCompact) => {
   if (!isCompact) compactOverflowExpanded.value = false;
@@ -1141,7 +1175,7 @@ function acceptHoverMention() {
     cursor: draft.cursor,
     trigger: mentionTrigger.value,
     candidate,
-    bindReference: props.mentionContext
+    bindReference: props.mentionContext && candidate.kind !== "th-mini-app"
       ? supportsAiSessionMentionReferenceKind(props.mentionContext.mentions, candidate.kind)
       : false,
   });
@@ -1266,7 +1300,7 @@ function selectMention(candidate: ComposerMentionCandidate, event?: Event) {
     trigger: mentionTrigger.value,
     candidate,
     bindings: [],
-    bindReference: props.mentionContext
+    bindReference: props.mentionContext && candidate.kind !== "th-mini-app"
       ? supportsAiSessionMentionReferenceKind(props.mentionContext.mentions, candidate.kind)
       : false,
   });
@@ -1281,7 +1315,7 @@ function mentionIcon(candidate: ComposerMentionCandidate) {
   if (candidate.kind === "skill") return WandSparkles;
   if (candidate.kind === "file") return File;
   if (candidate.kind === "directory") return Folder;
-  if (candidate.kind === "app") return AppWindow;
+  if (candidate.kind === "app" || candidate.kind === "th-mini-app") return AppWindow;
   if (candidate.kind === "terminal") return SquareTerminal;
   if (candidate.kind === "instance") return Boxes;
   if (candidate.kind === "ai-session") return MessagesSquare;
@@ -2147,6 +2181,13 @@ watch(() => props.busy, (busy) => {
   flex: 0 0 auto;
 }
 
+@media (prefers-reduced-motion: no-preference) {
+  .ai-session-composer.is-sending-conversation .ai-session-composer__input-anchor {
+    opacity: 0;
+    transition: opacity 100ms ease-out;
+  }
+}
+
 .ai-session-composer__suggestion-hint {
   position: absolute;
   width: 1px;
@@ -2334,6 +2375,7 @@ watch(() => props.busy, (busy) => {
 
 .ai-session-composer__toolbar {
   display: flex;
+  margin-top: auto;
   flex: 0 0 auto;
   align-items: center;
   justify-content: space-between;

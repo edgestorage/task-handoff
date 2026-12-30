@@ -20,24 +20,28 @@ export type MobileToolActivityWindow = {
   error?: string;
 };
 
+export function toolActivityWindowForMessage(window: MobileToolActivityWindow, itemId?: string): MobileToolActivityWindow {
+  if (window.status !== 'ready' || !itemId || itemId === window.boundaryItemId) return window;
+  return { ...window, boundaryItemId: itemId, items: [], total: 0, truncated: false };
+}
+
 // This projection belongs to the activity disclosure, never to full timeline
 // history. Read only authoritative live items when extending the HTTP window.
 export function mergeMobileToolActivityWindow(window: MobileToolActivityWindow, live: readonly AiSessionTimelineItem[]): MobileToolActivityWindow {
   if (window.status !== 'ready') return window;
   const boundary = live.findLastIndex((item) => item.type === 'ai-message');
-  const message = boundary >= 0 ? live[boundary] : undefined;
-  const changed = Boolean(message && message.id !== window.boundaryItemId);
+  const base = toolActivityWindowForMessage(window, live[boundary]?.id);
   const activities = live.slice(boundary + 1).filter((item): item is AiSessionTimelineActivity => item.type === 'activity');
-  const base = changed ? [] : window.items;
-  const byId = new Map(base.map((item) => [item.id, item]));
+  if (!activities.length) return base;
+  const byId = new Map(base.items.map((item) => [item.id, item]));
   let added = 0;
   for (const item of activities) {
     if (!byId.has(item.id)) added += 1;
     byId.set(item.id, item);
   }
-  const total = (changed ? 0 : window.total) + added;
+  const total = base.total + added;
   const items = [...byId.values()].slice(-AI_SESSION_TOOL_ACTIVITY_WINDOW_MAX_ITEMS);
-  return { ...window, items, total, truncated: items.length < total, boundaryItemId: message?.id ?? window.boundaryItemId };
+  return { ...base, items, total, truncated: items.length < total };
 }
 
 type ActivityTurn = Pick<AiSessionTurn, 'id' | 'providerTurnId'>;

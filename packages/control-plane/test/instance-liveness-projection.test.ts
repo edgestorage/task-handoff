@@ -68,6 +68,12 @@ test("fresh liveness projects online", () => {
   assert.equal(item.connectionStatus, "online");
 });
 
+test("a heartbeat ahead of the control plane clock has zero age and remains fresh", () => {
+  const item = project(instance({ lastHeartbeatAt: "2026-12-04T00:01:10.000Z", connectionStatus: "offline" }));
+  assert.equal(item.connectionStatus, "online");
+  assert.equal(item.heartbeatAgeMs, 0);
+});
+
 test("fresh liveness preserves an unreachable endpoint", () => {
   const item = project(instance({
     lastHeartbeatAt: "2026-12-04T00:00:45.000Z",

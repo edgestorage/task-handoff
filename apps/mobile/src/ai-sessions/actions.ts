@@ -1,5 +1,5 @@
-import { waitForAiSessionAuthority, type ControlPlaneClient } from '@task-handoff/control-plane-client';
-import { readAiSessionMentionSpans, type AiSessionCommandInput, type AiSessionForkResult, type AiSessionMentionSpan, type AiSessionMessageAttachmentRef, type AiSessionMessageRefInput, type AiSessionModelSelection, type AiSessionPermissionMode, type AiSessionQueueEditInput, type AiSessionReasoningEffort, type AiSessionRenameInput, type AiSessionSendMode } from '@task-handoff/protocol/ai-sessions';
+import { readComposerSpans, waitForAiSessionAuthority, type ComposerSpan, type ControlPlaneClient } from '@task-handoff/control-plane-client';
+import type { AiSessionCommandInput, AiSessionForkResult, AiSessionMessageAttachmentRef, AiSessionMessageRefInput, AiSessionModelSelection, AiSessionPermissionMode, AiSessionQueueEditInput, AiSessionReasoningEffort, AiSessionRenameInput, AiSessionSendMode } from '@task-handoff/protocol/ai-sessions';
 import { randomUUID } from 'expo-crypto';
 import type { AiSessionTagColor } from '@task-handoff/protocol/ai-sessions';
 
@@ -267,11 +267,11 @@ function isUncertainFailure(cause: unknown) {
 const DRAFT_VERSION = 1;
 const MOBILE_DRAFT_TEXT_LIMIT = 20_000;
 
-export type MobileAiSessionDraft = { text: string; mentions?: AiSessionMentionSpan[] };
+export type MobileAiSessionDraft = { text: string; mentions?: ComposerSpan[] };
 
 function sanitizeDraft(draft: MobileAiSessionDraft): MobileAiSessionDraft {
   const text = draft.text.slice(0, MOBILE_DRAFT_TEXT_LIMIT);
-  const mentions = readAiSessionMentionSpans(draft.text, draft.mentions)?.filter(({ end }) => end <= text.length);
+  const mentions = readComposerSpans(draft.text, draft.mentions)?.filter(({ end }) => end <= text.length);
   return { text, ...(mentions?.length ? { mentions } : {}) };
 }
 

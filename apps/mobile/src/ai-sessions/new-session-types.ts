@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
-import type { AiSessionMentionSpan, AiSessionModelSelection, AiSessionPermissionMode, AiSessionReasoningEffort } from '@task-handoff/protocol/ai-sessions';
+import type { ComposerSpan } from '@task-handoff/control-plane-client';
+import type { AiSessionModelSelection, AiSessionPermissionMode, AiSessionReasoningEffort } from '@task-handoff/protocol/ai-sessions';
 import type { RepositoryAiSessionWorkspace } from '@task-handoff/protocol/repository';
 import type { ControlPlaneInstanceDirectoryEntry, ControlPlaneNodeDirectoryEntry } from '@task-handoff/protocol/control-plane-directory';
 import { controlPlaneLocalFolderDisplayName, latestStorySessionForCreation, relativeNodePathSegments, selectableLocalFolders, type ControlPlaneAiSessions, type ControlPlaneNodeLocalFolder } from '@task-handoff/control-plane-client';
@@ -35,7 +36,7 @@ export type NewSessionFormProps = {
   selectedWorktreeLabel?: string;
   workspaceLoading?: boolean;
   message: string;
-  mentions?: AiSessionMentionSpan[];
+  mentions?: ComposerSpan[];
   mentionContext?: ComposerMentionContext;
   mentionTrigger?: string;
   permissionMode: AiSessionPermissionMode;
@@ -63,7 +64,7 @@ export type NewSessionFormProps = {
   onBranchChange?(value: string): void;
   onWorktreeChange?(value: string): void;
   onNewWorktree?(): void;
-  onMessageChange(value: string, mentions?: AiSessionMentionSpan[]): void;
+  onMessageChange(value: string, mentions?: ComposerSpan[]): void;
   onAddCamera(): void;
   onAddImage(): void;
   onAddFile(): void;

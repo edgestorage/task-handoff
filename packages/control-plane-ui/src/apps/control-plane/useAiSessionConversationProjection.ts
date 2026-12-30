@@ -7,6 +7,7 @@ import { useStreamingMessagesStore } from "./useStreamingMessagesStore";
 import { recordAiSessionRead } from "./aiSessionReadDiagnostics";
 
 const conversations = new AiSessionConversationCache(80);
+const INITIAL_TIMELINE_TURNS = 8;
 const activeLoads = new Map<string, Promise<unknown>>();
 let consumerSequence = 0;
 
@@ -32,6 +33,7 @@ export function useAiSessionConversationProjection(options: {
   const streamingMessages = useStreamingMessagesStore();
   const cacheRevision = ref(0);
   const loadState = ref<"loading" | "ready" | "error">("loading");
+  const initialTimelineState = ref<"loading" | "ready" | "error">("loading");
   let retryTimer: ReturnType<typeof setTimeout> | undefined;
   let retryAttempt = 0;
   const currentKey = computed(() => {
@@ -59,9 +61,8 @@ export function useAiSessionConversationProjection(options: {
     cacheRevision.value;
     const summary = toValue(options.summary);
     const instanceId = toValue(options.instanceId);
-    return summary && instanceId
-      ? conversations.turnIndex(instanceId, summary.id)?.turns.map((turn) => `${turn.id}:${turn.bodyRevision}`).join("|") || ""
-      : "";
+    const index = summary && instanceId ? conversations.turnIndex(instanceId, summary.id) : undefined;
+    return index ? `${currentKey.value}:${index.turns.map((turn) => `${turn.id}:${turn.bodyRevision}`).join("|")}` : "";
   });
   const conversation = computed<AiSessionSummary | undefined>(() => {
     return projection.value;
@@ -122,6 +123,12 @@ export function useAiSessionConversationProjection(options: {
     const instanceId = toValue(options.instanceId);
     return Boolean(summary && instanceId && conversations.hasCurrentTurn(instanceId, summary.id, turnId));
   }
+
+  // Only gate the first presentation. Appending a turn must not unmount visible history.
+  watch(() => loadState.value === "ready" && initialTimelineState.value !== "ready"
+    && turns.value.slice(-INITIAL_TIMELINE_TURNS).every((turn) => hasRenderableTurn(turn.id)), (ready) => {
+    if (ready) initialTimelineState.value = "ready";
+  });
 
   async function loadTurn(turnId: string, validate = true, expectedRevision?: string, source = "consumer"): Promise<boolean> {
     const summary = toValue(options.summary);
@@ -188,7 +195,17 @@ export function useAiSessionConversationProjection(options: {
     const instanceId = toValue(options.instanceId);
     if (!summary || !instanceId) return;
     const index = conversations.turnIndex(instanceId, summary.id);
-    await Promise.allSettled((index?.turns || []).map((turn) => loadTurn(turn.id, false, undefined, "all-turns")));
+    if (!index) return;
+    const key = currentKey.value;
+    const reads = [...index.turns].reverse().map((turn) => loadTurn(turn.id, false, undefined, "all-turns"));
+    const remaining = Promise.allSettled(reads.slice(INITIAL_TIMELINE_TURNS));
+    await Promise.allSettled(reads.slice(0, INITIAL_TIMELINE_TURNS));
+    if (currentKey.value === key && conversations.turnIndex(instanceId, summary.id) === index
+      && initialTimelineState.value !== "ready"
+      && index.turns.slice(-INITIAL_TIMELINE_TURNS).some((turn) => !hasRenderableTurn(turn.id))) {
+      initialTimelineState.value = "error";
+    }
+    await remaining;
   }
 
   async function refresh(domains: { detail?: boolean; index?: boolean } = { detail: true, index: true }) {
@@ -199,14 +216,11 @@ export function useAiSessionConversationProjection(options: {
       loadState.value = "loading";
       return;
     }
-    // Revision changes refresh their own data domains in place. Only a session
-    // with no cached projection enters the conversation-level loading state.
-    // A Turn boundary change is different from a same-Turn revision update: the
-    // previous Turn may still be renderable, but it is no longer the current
-    // session content while the new Turn index is converging.
-    const boundaryReady = conversations.hasTurnBoundary(instanceId, summary);
-    const hadRenderableContent = conversations.hasRenderableProjection(instanceId, summary.id) && boundaryReady;
-    if (!hadRenderableContent) loadState.value = "loading";
+    const retryTimeline = initialTimelineState.value === "error";
+    if (retryTimeline) initialTimelineState.value = "loading";
+    // Keep mounted history during an index refresh. The current Turn still
+    // requires a matching boundary, and changing the session resets loadState.
+    if (!conversations.hasRenderableProjection(instanceId, summary.id)) loadState.value = "loading";
     const cachedDetailRevision = conversations.detailRevision(instanceId, summary.id);
     const cachedTurnsRevision = conversations.turnsRevision(instanceId, summary.id);
     recordAiSessionRead("projection.refresh", {
@@ -238,8 +252,10 @@ export function useAiSessionConversationProjection(options: {
     if (updated) changed();
     const valid = conversations.hasProjection(instanceId, currentSummary);
     const currentBoundaryReady = conversations.hasTurnBoundary(instanceId, currentSummary);
-    const renderable = conversations.hasRenderableProjection(instanceId, currentSummary.id) && currentBoundaryReady;
+    const renderable = conversations.hasRenderableProjection(instanceId, currentSummary.id)
+      && (currentBoundaryReady || loadState.value === "ready");
     loadState.value = renderable ? "ready" : currentBoundaryReady ? "error" : "loading";
+    if (retryTimeline && renderable) void loadAllTurns();
     if (valid && currentBoundaryReady) {
       clearRetry();
       retryAttempt = 0;
@@ -273,6 +289,7 @@ export function useAiSessionConversationProjection(options: {
         clearRetry();
         retryAttempt = 0;
         loadState.value = "loading";
+        initialTimelineState.value = "loading";
         void refresh();
         return;
       }
@@ -304,6 +321,7 @@ export function useAiSessionConversationProjection(options: {
     loadTurn,
     refresh,
     state,
+    timelineState: computed(() => loadState.value === "ready" ? initialTimelineState.value : loadState.value),
     turnBoundaryReady,
     turnIndexKey,
     turns,

@@ -2256,6 +2256,8 @@ export async function createNodeAgentApp(options: CreateNodeAgentAppOptions = {}
       agentTools: true,
       agentToolCapabilities: { policy: true, actions: true, automations: true, aiSessionRead: true, decisions: true, thMiniApps: thMiniAppsEnabled },
       contextSettings: { settings: true, projects: true, sessionPrompting: true },
+      documentListLimit: true,
+      automationSessionMode: true,
       ...(assistantStories.status().ready
         ? { assistantStories: { defaultEntry: true, workspaceUpdate: true, visibility: true } }
         : {}),

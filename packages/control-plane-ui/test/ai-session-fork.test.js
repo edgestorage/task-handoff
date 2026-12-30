@@ -1,8 +1,15 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
+import { JSDOM } from "jsdom";
 import ts from "typescript";
-import * as vue from "vue";
+import { compileScript, parse } from "vue/compiler-sfc";
+
+const { window } = new JSDOM('<main id="app"></main>', { pretendToBeVisual: true });
+for (const key of ["window", "document", "Document", "ShadowRoot", "Node", "NodeFilter", "Element", "HTMLElement", "SVGElement", "MutationObserver", "CustomEvent", "Event", "HTMLInputElement"]) globalThis[key] = window[key];
+for (const key of ["getComputedStyle", "requestAnimationFrame", "cancelAnimationFrame"]) globalThis[key] = window[key].bind(window);
+test.after(() => window.close());
+const vue = await import("vue");
 
 function compile(file) {
   const source = readFileSync(new URL(`../src/apps/control-plane/${file}`, import.meta.url), "utf8");
@@ -75,20 +82,46 @@ test("current-workspace fork waits for the matching authoritative session", asyn
   assert.equal(fork.isForking("instance", source.id), false);
 });
 
-test("a running session needs confirmation before forking into a worktree", async () => {
+test("a busy fork is consumed by the confirm button, not by closing the dialog", async (context) => {
+  const reka = await import("reka-ui");
+  const filename = "AiSessionForkConfirmDialog.vue";
+  const sourceText = readFileSync(new URL(`../src/components/ai-session/${filename}`, import.meta.url), "utf8");
+  const script = compileScript(parse(sourceText, { filename }).descriptor, { id: filename, inlineTemplate: true });
+  const compiled = ts.transpileModule(script.content, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } });
+  const Dialog = load(compiled.outputText, {
+    vue,
+    "vue-i18n": { useI18n: () => ({ t: (key) => key }) },
+    "../ui/alert-dialog": { ...reka, AlertDialog: reka.AlertDialogRoot, AlertDialogHeader: "header", AlertDialogFooter: "footer" },
+    "../ui/button": { Button: "button" },
+  }).default;
   const fork = setup();
-  const running = { ...source, status: "running" };
-  fork.request(running, "managed-worktree");
-  assert.ok(fork.pendingBusyFork.value);
-  assert.deepEqual(fork.requests, []);
-  fork.pendingBusyFork.value = undefined;
-  await fork.confirmBusyFork();
-  assert.deepEqual(fork.requests, []);
-  fork.request(running, "managed-worktree");
   fork.projected.value = { id: result.aiSessionId, providerSessionId: result.providerSessionId };
-  await fork.confirmBusyFork();
-  assert.deepEqual(fork.requests, [["instance", source.id, { clientRequestId: "request-1", workspace: { mode: "managed-worktree" } }]]);
-  assert.deepEqual(fork.selected, [result.aiSessionId]);
+  let confirmation;
+  const app = vue.createApp(() => vue.h(Dialog, {
+    open: Boolean(fork.pendingBusyFork.value),
+    "onUpdate:open": (open) => { if (!open) fork.pendingBusyFork.value = undefined; },
+    onConfirm: () => { confirmation = fork.confirmBusyFork(); },
+  }));
+  app.mount("#app");
+  context.after(() => app.unmount());
+  for (const [status, mode] of [["running", "current"], ["waiting", "managed-worktree"]]) {
+    const count = fork.requests.length;
+    for (const action of ["common.actions.cancel", "sessions.actions.forkConfirm"]) {
+      fork.request({ ...source, status }, mode);
+      await vue.nextTick();
+      assert.equal(fork.requests.length, count);
+      const button = [...document.querySelectorAll('[role="alertdialog"] button')].find((item) => item.textContent === action);
+      assert.ok(button, action);
+      confirmation = undefined;
+      button.click();
+      await confirmation;
+      await vue.nextTick();
+      assert.equal(fork.pendingBusyFork.value, undefined);
+      assert.equal(fork.requests.length, action === "common.actions.cancel" ? count : count + 1);
+    }
+    assert.deepEqual(fork.requests[count], ["instance", source.id, { clientRequestId: `request-${count + 1}`, workspace: { mode } }]);
+    assert.equal(fork.selected[count], result.aiSessionId);
+  }
 });
 
 test("unsupported forks are ignored and retrying a historical fork preserves its request ID", async () => {

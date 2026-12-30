@@ -199,6 +199,10 @@ impl AiSessionAgentToolName {
         )
     }
 
+    pub fn th_app_mcp_name(self) -> Option<&'static str> {
+        self.as_str().strip_prefix("th_mini_app_")
+    }
+
     pub fn is_session_trigger(self) -> bool {
         SESSION_TRIGGER_AGENT_TOOL_NAMES.contains(&self.as_str())
     }

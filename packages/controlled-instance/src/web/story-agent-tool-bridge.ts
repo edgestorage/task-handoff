@@ -20,6 +20,7 @@ import {
   TH_MINI_APP_AGENT_TOOL_NAMES,
   TH_MINI_APP_AGENT_TOOL_SCHEMAS,
   isThMiniAppAgentToolName,
+  thAppMcpToolName,
 } from "@task-handoff/protocol/th-mini-app-agent-tools";
 import {
   AGENT_INVOCATION_TOOL_DESCRIPTION,
@@ -51,7 +52,7 @@ const taskHandoffMcpInstructions = (enabledTools: readonly AiSessionAgentToolNam
     : "Use browser_cdp_access for the embedded browser.",
 ].filter(Boolean).join("\n\n");
 
-const TH_MINI_APP_MCP_INSTRUCTIONS = "TH Apps (TH应用) are interactive apps on this TaskHandoff instance. No Story is required. Find an app with th_mini_app_list, inspect its tools and input schemas with th_mini_app_describe, then run a declared tool with th_mini_app_call. To show a Widget in this AI Session without running a tool, use th_mini_app_present. Use temporary previews by default. Use saved retention or th_mini_app_save when the user wants to keep an app. Use th_mini_app_fork for independent customizations and th_mini_app_checkout to edit a project before updating it. You can also dismiss Widgets and debug in Electron when available.";
+const TH_MINI_APP_MCP_INSTRUCTIONS = "TH Apps (TH应用) are interactive apps on this TaskHandoff instance. No Story is required. Use list to find an app, describe to inspect its tools and input schemas, then call to run a declared tool. Use present to show a Widget in this AI Session without running a tool, and close to dismiss it. Use create with a project containing thapp.json. Previews are temporary by default. Set retention to saved or use save to keep an app. Use fork for independent customizations. To edit a managed app, use checkout, edit the project, then use update with the current revision. Use debug_access for Electron debugging when available.";
 
 const InvocationSchema = z.object({
   provider: z.literal("opencode"),
@@ -220,7 +221,7 @@ export class StoryAgentToolBridge {
     app.route({
       ...mcpOptions,
       method: ["GET", "POST", "DELETE"],
-      url: "/api/internal/agent-tools/th-mini-app/mcp",
+      url: "/api/internal/agent-tools/th-app/mcp",
       handler: async (request, reply) => this.handleMcpRequest(this.createMiniAppMcpServer(await this.options.resolveInstanceTools()), request, reply),
     });
   }
@@ -247,12 +248,12 @@ export class StoryAgentToolBridge {
   }
 
   private createMiniAppMcpServer(enabledTools: AiSessionAgentToolName[]) {
-    const server = new McpServer({ name: "th-mini-app", version: "1.0.0" }, {
+    const server = new McpServer({ name: "th-app", version: "1.0.0" }, {
       instructions: enabledTools.some(isThMiniAppAgentToolName) ? TH_MINI_APP_MCP_INSTRUCTIONS : undefined,
     });
     for (const name of TH_MINI_APP_AGENT_TOOL_NAMES) {
       if (name === "th_mini_app_debug_access" && !this.options.thMiniAppDebugEnabled) continue;
-      const tool = server.registerTool(name, {
+      const tool = server.registerTool(thAppMcpToolName(name), {
         description: TH_MINI_APP_AGENT_TOOL_DESCRIPTIONS[name],
         inputSchema: TH_MINI_APP_AGENT_TOOL_SCHEMAS[name].input as z.ZodObject,
         outputSchema: TH_MINI_APP_AGENT_TOOL_SCHEMAS[name].output as z.ZodObject,

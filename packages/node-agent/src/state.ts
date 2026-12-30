@@ -132,6 +132,17 @@ function throwConflict(code: string, message: string): never {
   throw Object.assign(new Error(message), { statusCode: 409, code });
 }
 
+function verifyProcessIncarnation(instance: ControlledInstance, report: "register" | "heartbeat", processIncarnationId: string | undefined) {
+  const local = instance.runtime.kind === "local";
+  if (!local && (report === "register" || !processIncarnationId)) return;
+  const awaitingRegistration = local && report === "heartbeat" && instance.status === "registering" && !instance.processIncarnationId;
+  if (!awaitingRegistration && (!instance.processIncarnationId || instance.processIncarnationId === processIncarnationId)) return;
+  throwConflict(
+    "INSTANCE_PROCESS_INCARNATION_MISMATCH",
+    `Instance ${instance.id} report belongs to an obsolete controlled-instance process.`,
+  );
+}
+
 function warnProtocolVersion(protocolVersion: string, peer: string) {
   if (protocolVersion === CONTROL_PLANE_PROTOCOL_VERSION) return;
   console.warn(JSON.stringify({
@@ -1091,6 +1102,7 @@ export class NodeAgentState {
       throw error;
     }
     this.validateInstanceReport(existing, parsed, token);
+    verifyProcessIncarnation(existing, "register", parsed.processIncarnationId);
     if (parsed.processIncarnationId && parsed.processIncarnationId === existing.processIncarnationId) {
       return existing;
     }
@@ -1141,12 +1153,7 @@ export class NodeAgentState {
       aiSessionsRevision: _aiSessionsRevision,
       ...heartbeat
     } = parsed;
-    if (current.processIncarnationId && parsed.processIncarnationId && parsed.processIncarnationId !== current.processIncarnationId) {
-      throwConflict(
-        "INSTANCE_PROCESS_INCARNATION_MISMATCH",
-        `Instance ${id} report belongs to an obsolete controlled-instance process.`,
-      );
-    }
+    verifyProcessIncarnation(current, "heartbeat", parsed.processIncarnationId);
     // Until the replacement registers, heartbeats still belong to the process
     // the Kubernetes restart is retiring. Registration owns the handover.
     if (current.runtime.kind === "kubernetes" && ["stopping", "starting"].includes(current.status)
@@ -1226,6 +1233,7 @@ export class NodeAgentState {
       runtime: this.requireRuntime(instance.runtimeId),
       instance,
       operationIntent: this.instanceOperationIntent(instance.id),
+      onLocalProcessSpawned: () => this.applyInstanceLifecycle(instance.id, { type: "local-process-spawned" }),
       nodeAgentUrl: this.containerUrl,
       modelEnv: effectiveModelEnv,
       privateConfigPath: this.instancePrivateConfigs.filePath(privateConfig.instanceId),

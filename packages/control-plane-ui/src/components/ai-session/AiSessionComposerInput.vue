@@ -125,7 +125,7 @@ const editor = useEditor({
 watch(() => [props.value, props.bindings], syncDraft);
 watch(() => [!props.value, props.disabled, props.placeholder, props.describedBy], syncAttributes);
 
-function replaceRange(start: number, end: number, value: string, bindings: AiSessionMentionBinding[] = []) {
+function replaceRange(start: number, end: number, value: string, bindings: AiSessionMentionBinding[] = [], focus = true) {
   const current = editor.value;
   if (!current) return;
   const { state, view } = current;
@@ -136,7 +136,18 @@ function replaceRange(start: number, end: number, value: string, bindings: AiSes
   const transaction = closeHistory(state.tr.replaceWith(from, to, fragment));
   transaction.setSelection(TextSelection.create(transaction.doc, from + fragment.size));
   view.dispatch(transaction.scrollIntoView());
-  view.focus();
+  if (focus) view.focus();
+  return true;
+}
+
+function editableSelection() {
+  const current = editor.value;
+  if (!current || !current.view.editable || current.view.composing || !current.view.dom.isConnected) return;
+  const { doc, selection } = current.state;
+  const draft = composerDraft(doc, selection.from);
+  const start = draft.cursor!;
+  const end = selection.empty ? start : composerDraft(doc, selection.to).cursor!;
+  return { ...draft, start, end };
 }
 
 function read() {
@@ -148,7 +159,7 @@ function refreshCursor() {
   if (current && !current.view.composing) emit("cursor", currentDraft(current.state));
 }
 
-defineExpose({ element: () => editor.value?.view.dom, focus: () => editor.value?.view.focus(), read, replaceRange });
+defineExpose({ element: () => editor.value?.view.dom, focus: () => editor.value?.view.focus(), read, replaceRange, editableSelection });
 </script>
 
 <template>

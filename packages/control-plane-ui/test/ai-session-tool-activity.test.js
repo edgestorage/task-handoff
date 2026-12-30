@@ -302,7 +302,8 @@ test("detail context folder reuses the shared path menu for desktop-local open a
 
 test("floating user prompts collapse to three lines and become compact when sticky", () => {
   assert.match(floatingDock, /<AiSessionCompactPrompt[\s\S]*:timestamp="promptTimestamp"[\s\S]*tone="board"/);
-  assert.match(floatingDock, /aiSessionTurns\(props\.conversationSession\)\[props\.promptIndex\]\?\.startedAt[\s\S]*props\.conversationSession\.startedAt/);
+  assert.match(floatingDock, /const promptTurn = computed\(\(\) => aiSessionTurns\(props\.conversationSession\)\[props\.promptIndex\]\)/);
+  assert.match(floatingDock, /promptTurn\.value\?\.startedAt \|\| props\.conversationSession\.startedAt/);
   assert.match(floatingDock, /promptStickyPlaceholderHeight/);
   assert.match(floatingDock, /\.ai-board-floating-scroll \[data-task-handoff-scroll-viewport\]/);
   assert.doesNotMatch(floatingDock, /data-reka-scroll-area-viewport/);

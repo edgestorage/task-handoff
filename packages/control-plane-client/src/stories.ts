@@ -1,6 +1,8 @@
 import { z } from "zod";
 import {
   StoryActionRunResultSchema,
+  STORY_DEFAULT_MAX_VISIBLE_DOCUMENTS,
+  type Story,
   StoryCreateInputSchema,
   StoryAutomationInputSchema,
   StoryAutomationListSchema,
@@ -59,6 +61,15 @@ import {
   sanitizeLocalAssistantStoryEntry,
   type LocalAssistantStoryEntry,
 } from "@task-handoff/protocol/local-assistant-story";
+
+export function storyDocumentListLimit(story: Pick<Story, "maxVisibleDocuments">) {
+  return story.maxVisibleDocuments ?? STORY_DEFAULT_MAX_VISIBLE_DOCUMENTS;
+}
+
+export function visibleStoryTreeDocuments<Document>(story: { documents: readonly Document[]; maxVisibleDocuments?: number }, expandedAtLimit?: number) {
+  const limit = storyDocumentListLimit(story);
+  return expandedAtLimit === limit || story.documents.length <= limit ? story.documents : story.documents.slice(-limit);
+}
 
 export function storyDocumentPreviewKind(storyPath: string) {
   const path = storyPath.toLowerCase();

@@ -1,5 +1,5 @@
 use std::{
-    collections::{HashMap, HashSet},
+    collections::HashMap,
     fs,
     path::{Path, PathBuf},
     sync::{
@@ -36,7 +36,7 @@ use crate::{
     th_mini_app_executor::{
         ThMiniAppExecutionRequest, ThMiniAppHostCallHandler, ThMiniAppNodeExecutor,
     },
-    th_mini_apps::{ThMiniAppBackendPackage, ThMiniAppPackageStore},
+    th_mini_apps::{ThMiniAppBackendMethod, ThMiniAppBackendPackage, ThMiniAppPackageStore},
 };
 
 const TH_MINI_APP_MAX_INPUT_BYTES: usize = 1024 * 1024;
@@ -272,7 +272,7 @@ impl ThMiniAppBridgeController {
             revision: input.revision,
             frontend_digest: input.frontend_digest.clone(),
             story_id: input.story_id.clone(),
-            host_permissions: manifest.host.map(|host| host.permissions),
+            host_permissions: Some(manifest.effective_host_permissions()),
             frontend_tools: manifest.tools.map(|tools| {
                 tools
                     .into_iter()
@@ -412,7 +412,7 @@ impl ThMiniAppBridgeController {
         self: &Arc<Self>,
         backend: crate::th_mini_apps::ThMiniAppBackendPackage,
         binding: ThMiniAppBridgeBinding,
-        method: ThMiniAppMethodDescriptor,
+        method: ThMiniAppBackendMethod,
         input: ThMiniAppBridgeInvokeInput,
     ) -> Result<Value, ThMiniAppError> {
         self.require_enabled().map_err(|error| {
@@ -519,7 +519,7 @@ impl ThMiniAppBridgeController {
         self: &Arc<Self>,
         session: &StoredBridgeSession,
         backend: &ThMiniAppBackendPackage,
-        method: ThMiniAppMethodDescriptor,
+        method: ThMiniAppBackendMethod,
         input: ThMiniAppBridgeInvokeInput,
         client_request_id: &str,
         trace: Option<SharedThMiniAppDebugTrace>,
@@ -588,7 +588,7 @@ impl ThMiniAppBridgeController {
         self: &Arc<Self>,
         session: &StoredBridgeSession,
         backend: &ThMiniAppBackendPackage,
-        method: ThMiniAppMethodDescriptor,
+        method: ThMiniAppBackendMethod,
         input: ThMiniAppBridgeInvokeInput,
         trace: Option<SharedThMiniAppDebugTrace>,
     ) -> Result<Value, ThMiniAppError> {
@@ -613,18 +613,6 @@ impl ThMiniAppBridgeController {
                 format!("The method input does not match its schema: {cause}"),
             )
         })?;
-        let available = self.available_capabilities(session.workspace_root.as_deref());
-        for capability in &method.capabilities {
-            if !available.contains(capability) {
-                return Err(th_mini_app_error(
-                    ThMiniAppErrorCode::CapabilityUnavailable,
-                    format!(
-                        "Capability {} is not available for this App.",
-                        capability.as_str()
-                    ),
-                ));
-            }
-        }
         let runtime = &backend.manifest.runtime;
         let Some(node) = runtime.node.as_ref() else {
             return Err(th_mini_app_error(
@@ -687,7 +675,11 @@ impl ThMiniAppBridgeController {
             );
         }
 
-        let allowed = method.capabilities.clone();
+        let (available, operations) = method.effective_grants(
+            backend.permission_mode,
+            self.available_capabilities(session.workspace_root.as_deref()),
+        );
+        let allowed = Arc::new((available.clone(), operations));
         let host_self = self.clone();
         let host_session = session.clone();
         let host_trace = trace.clone();
@@ -698,7 +690,13 @@ impl ThMiniAppBridgeController {
             let trace = host_trace.clone();
             Box::pin(async move {
                 bridge
-                    .handle_host_call(&session, &allowed, trace.as_deref(), call)
+                    .handle_host_call(
+                        &session,
+                        &allowed.0,
+                        allowed.1.as_deref(),
+                        trace.as_deref(),
+                        call,
+                    )
                     .await
             })
         });
@@ -711,7 +709,7 @@ impl ThMiniAppBridgeController {
             entry_path: backend.entry_path.clone(),
             method: method.id.clone(),
             input: input.input,
-            capabilities: method.capabilities.clone(),
+            capabilities: available,
             timeout_ms,
             max_output_bytes,
             cancelled,
@@ -746,11 +744,6 @@ impl ThMiniAppBridgeController {
                     .host_capability_available(capability, self.workspace_root.as_deref()),
             })
             .collect::<Vec<_>>();
-        let available_set = capabilities
-            .iter()
-            .filter(|status| status.available)
-            .map(|status| status.capability)
-            .collect::<HashSet<_>>();
         ThMiniAppBackendStatus {
             available,
             methods: if available {
@@ -758,13 +751,7 @@ impl ThMiniAppBridgeController {
                     .manifest
                     .methods
                     .iter()
-                    .filter(|method| {
-                        method
-                            .capabilities
-                            .iter()
-                            .all(|capability| available_set.contains(capability))
-                    })
-                    .cloned()
+                    .map(ThMiniAppBackendMethod::catalog_descriptor)
                     .collect()
             } else {
                 Vec::new()
@@ -773,10 +760,7 @@ impl ThMiniAppBridgeController {
         }
     }
 
-    fn available_capabilities(
-        &self,
-        workspace_root: Option<&Path>,
-    ) -> HashSet<ThMiniAppCapability> {
+    fn available_capabilities(&self, workspace_root: Option<&Path>) -> Vec<ThMiniAppCapability> {
         self.all_capabilities()
             .into_iter()
             .filter(|capability| self.host_capability_available(*capability, workspace_root))
@@ -811,6 +795,7 @@ impl ThMiniAppBridgeController {
         &self,
         session: &StoredBridgeSession,
         allowed: &[ThMiniAppCapability],
+        operations: Option<&[String]>,
         trace: Option<&ThMiniAppDebugTraceCollector>,
         call: Value,
     ) -> Result<Value, ThMiniAppError> {
@@ -833,7 +818,8 @@ impl ThMiniAppBridgeController {
                 )
             })?;
         let input = call.get("input").cloned().unwrap_or(Value::Null);
-        let required = required_capability(operation, &input)?;
+        let permission = backend_permission(operation)?;
+        let required = required_capability(operation, permission, &input)?;
         if declared != required.as_str() {
             if let Some(trace) = trace {
                 trace.record_host_call(declared, operation, ThMiniAppDebugHostCallOutcome::Denied);
@@ -841,6 +827,15 @@ impl ThMiniAppBridgeController {
             return Err(th_mini_app_error(
                 ThMiniAppErrorCode::CapabilityDenied,
                 "The host call capability does not match its operation.",
+            ));
+        }
+        if operations.is_some_and(|names| !names.iter().any(|name| name == permission)) {
+            if let Some(trace) = trace {
+                trace.record_host_call(declared, operation, ThMiniAppDebugHostCallOutcome::Denied);
+            }
+            return Err(th_mini_app_error(
+                ThMiniAppErrorCode::CapabilityDenied,
+                format!("Permission {permission} is not declared for this method."),
             ));
         }
         if let HostCapability::Grant(grant) = required {
@@ -1759,14 +1754,33 @@ impl HostCapability {
     }
 }
 
-fn required_capability(operation: &str, input: &Value) -> Result<HostCapability, ThMiniAppError> {
-    if operation.starts_with("storage.") {
+fn backend_permission(operation: &str) -> Result<&'static str, ThMiniAppError> {
+    match operation {
+        "storage.get" | "storage.set" | "storage.delete" | "storage.keys" => Ok("storage"),
+        "fs.readFile" | "fs.readdir" | "fs.stat" => Ok("fs.read"),
+        "fs.writeFile" | "fs.remove" | "fs.mkdir" | "fs.rename" => Ok("fs.write"),
+        "ai.sessions.list" | "ai.sessions.read" | "ai.sessions.turns.read" => Ok("ai.read"),
+        "ai.sessions.create" => Ok("ai.write"),
+        "http.fetch" => Ok("http"),
+        _ => Err(th_mini_app_error(
+            ThMiniAppErrorCode::CapabilityDenied,
+            "The host operation is not supported.",
+        )),
+    }
+}
+
+fn required_capability(
+    operation: &str,
+    permission: &str,
+    input: &Value,
+) -> Result<HostCapability, ThMiniAppError> {
+    if permission == "storage" {
         return Ok(HostCapability::Grant(ThMiniAppCapability::Storage));
     }
-    if operation == "http.fetch" {
+    if permission == "http" {
         return Ok(HostCapability::Grant(ThMiniAppCapability::HttpFetch));
     }
-    if operation.starts_with("ai.") {
+    if matches!(permission, "ai.read" | "ai.write") {
         return Ok(HostCapability::Grant(ThMiniAppCapability::Ai));
     }
     let paths = if operation == "fs.rename" {
@@ -1799,10 +1813,7 @@ fn required_capability(operation: &str, input: &Value) -> Result<HostCapability,
             "A file operation cannot cross capability roots.",
         ));
     }
-    let write = matches!(
-        operation,
-        "fs.writeFile" | "fs.remove" | "fs.mkdir" | "fs.rename"
-    );
+    let write = permission == "fs.write";
     match roots.first().copied() {
         Some("app") if write => Err(th_mini_app_error(
             ThMiniAppErrorCode::CapabilityDenied,
@@ -2121,6 +2132,23 @@ fn truncate_text(value: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn backend_calls_match_shared_permission_groups() {
+        let matrix: Value = serde_json::from_str(include_str!(
+            "../tests/fixtures/th-mini-app-manifest-matrix.json"
+        ))
+        .unwrap();
+        for (permission, calls) in matrix["permissionCalls"].as_object().unwrap() {
+            for call in calls.as_array().unwrap() {
+                assert_eq!(
+                    backend_permission(call.as_str().unwrap()).unwrap(),
+                    permission
+                );
+            }
+        }
+        assert!(backend_permission("storage.unknown").is_err());
+    }
 
     #[test]
     fn th_mini_app_storage_file_lives_outside_the_app_data_view() {

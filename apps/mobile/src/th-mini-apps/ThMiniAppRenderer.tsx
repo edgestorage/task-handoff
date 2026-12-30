@@ -2,6 +2,8 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import * as Crypto from 'expo-crypto';
 import { ActivityIndicator, Alert, AppState, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useIsFocused } from 'expo-router/react-navigation';
+import { router } from 'expo-router';
+import { mobileSessionInputs } from './session-input';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { WebView } from 'react-native-webview';
 import {
@@ -41,6 +43,7 @@ export function ThMiniAppRenderer({ app, instanceId, origin }: { app: ThMiniAppR
   const frontendKind = app.frontend.kind;
   const frontendSizeBytes = app.frontend.sizeBytes;
   const webView = useRef<WebView>(null);
+  const lastTouch = useRef(0);
   const [document, setDocument] = useState('');
   const [baseUrl, setBaseUrl] = useState('');
   const [readAccessUri, setReadAccessUri] = useState('');
@@ -127,6 +130,13 @@ export function ThMiniAppRenderer({ app, instanceId, origin }: { app: ThMiniAppR
           id: sessionId,
           current: () => mobileAiSessionStore.sessionSummary(controlPlaneId, instanceId, sessionId),
           subscribe: listener => mobileAiSessionStore.subscribeSession(controlPlaneId, instanceId, sessionId, listener),
+          async setInput(edit) {
+            if (!active() || !lastTouch.current || Date.now() - lastTouch.current > 5000) return false;
+            lastTouch.current = 0;
+            const applied = await mobileSessionInputs.write([controlPlaneId, instanceId, sessionId], edit);
+            if (applied && edit.focus && active() && router.canGoBack()) router.back();
+            return applied === true;
+          },
           confirm: ({ text, mode }, abort) => new Promise(resolve => {
             if (!active() || abort.aborted) return resolve(false);
             const target = mobileAiSessionStore.sessionSummary(controlPlaneId, instanceId, sessionId);
@@ -154,6 +164,7 @@ export function ThMiniAppRenderer({ app, instanceId, origin }: { app: ThMiniAppR
           },
           instanceId,
           appId: app.id,
+          appName: lease.app.name,
           sessionId: session.id,
           token,
           capabilities: session.bridge,
@@ -217,6 +228,7 @@ export function ThMiniAppRenderer({ app, instanceId, origin }: { app: ThMiniAppR
   return <SafeAreaView edges={['left', 'right']} style={[styles.safeArea, { backgroundColor: colors.background }]}>
     {document && !error ? <WebView
       ref={webView}
+      onTouchStart={() => { lastTouch.current = Date.now(); }}
       allowFileAccess
       allowFileAccessFromFileURLs={false}
       allowingReadAccessToURL={readAccessUri}

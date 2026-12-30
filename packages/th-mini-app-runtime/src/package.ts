@@ -6,6 +6,7 @@ import {
   type ThMiniAppArtifactFile,
   type ThMiniAppBackendConfig,
   type ThMiniAppManifest,
+  type ThMiniAppPermissionMode,
 } from "@task-handoff/th-mini-app-protocol";
 
 export type ThMiniAppLoadedBackendPackage = {
@@ -14,6 +15,7 @@ export type ThMiniAppLoadedBackendPackage = {
   digest: string;
   manifestDigest: string;
   manifest: ThMiniAppBackendConfig;
+  permissionMode: ThMiniAppPermissionMode;
   toolNames?: readonly string[];
   files: readonly ThMiniAppArtifactFile[];
 };
@@ -88,7 +90,10 @@ export function loadThMiniAppBackendPackage(input: {
     }
   }
   const toolNames = input.manifest.tools?.filter((tool) => tool.implementation === "backend").map((tool) => tool.name) ?? [];
-  return Object.freeze({ root, digest, manifestDigest, manifest: backend, toolNames: Object.freeze(toolNames), files: Object.freeze(files) });
+  return Object.freeze({
+    root, digest, manifestDigest, manifest: backend, permissionMode: input.manifest.permissionMode ?? "declarative",
+    toolNames: Object.freeze(toolNames), files: Object.freeze(files),
+  });
 }
 
 export function thMiniAppBackendEntryPath(backend: ThMiniAppLoadedBackendPackage) {

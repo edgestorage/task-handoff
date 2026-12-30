@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { supportsNodeStoryAutomationSessionMode } from "../src/node-agent-capabilities.ts";
 import {
   StoryActionSchema,
   StoryActionInputSchema,
@@ -49,6 +50,16 @@ test("Story Automation owns schedule and policy wire models without parameter va
   assert.equal(StoryAutomationScheduleSchema.safeParse({ scheduleKind: "monthly", dayOfMonth: -3, timeOfDay: "09:00", timezone: "UTC" }).success, true);
   assert.equal(StoryAutomationScheduleSchema.safeParse({ scheduleKind: "monthly", dayOfMonth: 0, timeOfDay: "09:00", timezone: "UTC" }).success, false);
   assert.equal(StoryAutomationScheduleSchema.safeParse({ scheduleKind: "monthly", dayOfMonth: 32, timeOfDay: "09:00", timezone: "UTC" }).success, false);
+});
+
+test("Story Automation mode is optional for v0.0.85 nodes and only accepts explicit supported choices", () => {
+  assert.equal(supportsNodeStoryAutomationSessionMode({ stories: { enabled: true } }), false);
+  assert.equal(supportsNodeStoryAutomationSessionMode({ stories: { automationSessionMode: true } }), true);
+  assert.equal(supportsNodeStoryAutomationSessionMode({ stories: { automationSessionMode: "true" } }), false);
+  for (const sessionMode of ["new", "reuse"]) {
+    assert.equal(StoryAutomationUpdateInputSchema.parse({ policy: { sessionMode } }).policy?.sessionMode, sessionMode);
+  }
+  assert.equal(StoryAutomationUpdateInputSchema.safeParse({ policy: { sessionMode: "random" } }).success, false);
 });
 
 test("Story Automation ownership cannot be changed by an update", () => {

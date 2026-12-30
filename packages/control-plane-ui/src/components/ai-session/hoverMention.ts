@@ -170,7 +170,7 @@ export function composerHoverMentionSupported(
   candidate: ComposerMentionCandidate,
   context: AiSessionMentionContext | undefined,
 ) {
-  if (!context || !supportsAiSessionMentionReferenceKind(context.mentions, candidate.kind)) return false;
+  if (!context || candidate.kind === "th-mini-app" || !supportsAiSessionMentionReferenceKind(context.mentions, candidate.kind)) return false;
   if (candidate.kind === "ai-session") {
     const parsed = parseAiSessionResourceMentionPath("ai-session", candidate.path);
     if (!parsed) return false;

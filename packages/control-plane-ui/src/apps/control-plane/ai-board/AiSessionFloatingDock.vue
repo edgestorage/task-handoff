@@ -95,6 +95,7 @@
           <section v-if="timelineMode === 'compact'" ref="promptSectionEl" class="ai-board-floating-block ai-board-floating-block-user">
             <AiSessionCompactPrompt
               :content="detailState === 'ready' ? displayAiSessionTitle(conversationSession, promptIndex, t) : ''"
+              :goal-objective="detailState === 'ready' ? turnGoalObjective(conversationSession, promptTurn) : undefined"
               :instance-id="card.instance.id"
               :session-id="conversationSession.id"
               :timestamp="promptTimestamp"
@@ -272,6 +273,7 @@ import AiSessionHeightTransition from "../../../components/ai-session/AiSessionH
 import AiSessionRunningTurnCapsule from "../../../components/ai-session/AiSessionRunningTurnCapsule.vue";
 import AiSessionQueue from "../../../components/ai-session/AiSessionQueue.vue";
 import AiSessionCompactPrompt from "../../../components/ai-session/AiSessionCompactPrompt.vue";
+import { turnGoalObjective } from "../../../components/ai-session/aiSessionUserMessages";
 import AiSessionConversationContent from "../../../components/ai-session/AiSessionConversationContent.vue";
 import type { AiSessionTurnTimelineState } from "../useAiSessionTimelineStore";
 import type { AiSessionToolActivityWindowState } from "../useAiSessionToolActivityWindow";
@@ -399,10 +401,8 @@ const showsComposeQueue = computed(() => (
 const minimizedTitle = computed(() => props.card.session.title || displayAiSessionTitle(props.card.session, undefined, t) || props.card.session.id);
 const detailScrolled = ref(false);
 const promptSectionEl = ref<HTMLElement>();
-const promptTimestamp = computed(() => (
-  aiSessionTurns(props.conversationSession)[props.promptIndex]?.startedAt
-  || props.conversationSession.startedAt
-));
+const promptTurn = computed(() => aiSessionTurns(props.conversationSession)[props.promptIndex]);
+const promptTimestamp = computed(() => promptTurn.value?.startedAt || props.conversationSession.startedAt);
 const promptUserMessages = computed(() => (
   props.detailState === "ready" ? retainedPromptUserMessages() : []
 ));
@@ -433,7 +433,7 @@ const agentDisplayName = computed(() => {
 });
 
 function retainedPromptUserMessages() {
-  const turn = aiSessionTurns(props.conversationSession)[props.promptIndex];
+  const turn = promptTurn.value;
   return turn && "userMessages" in turn && Array.isArray(turn.userMessages) ? turn.userMessages : [];
 }
 
@@ -747,15 +747,6 @@ onBeforeUnmount(() => {
   min-height: 0;
   margin-top: -8px;
   pointer-events: none;
-}
-
-.ai-board-floating-block :deep(code) {
-  border-radius: 4px;
-  background: var(--ai-board-code-bg);
-  color: var(--ai-board-code-text);
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
-  font-size: 0.92em;
-  padding: 1px 4px;
 }
 
 .ai-board-floating-restore {

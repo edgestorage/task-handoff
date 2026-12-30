@@ -54,7 +54,8 @@ test("selected session details use the streaming message view", () => {
 test("detail exposes an intent-aware shadcn return-to-latest control", () => {
   assert.match(panel, /<Button[\s\S]*?v-if="detailCanScroll && !isFollowingLatest"[\s\S]*?@click="followLatest"/);
   assert.match(panel, /keepFollowingAfterSend = detailScrollViewport[\s\S]*distanceFromBottom\(detailScrollViewport\) <= STREAMING_SCROLL_FOLLOW_THRESHOLD/);
-  assert.match(panel, /keepFollowingAfterSend && scrollFollow\?\.isFollowing\(\)[\s\S]*await nextTick\(\);[\s\S]*scrollFollow\?\.followLatest\(\);[\s\S]*scrollFollow\?\.notifyContentResize\(\);/);
+  assert.match(panel, /if \(inConversation\) sendScroll\?\.jumpLatest\(\);\s*else sendScroll\?\.followLatest\(\);/);
+  assert.match(panel, /sendScroll === scrollFollow && sendScroll\.isFollowing\(\)[\s\S]*?sendScroll\.notifyContentResize\(\);/);
   assert.match(panel, /<ChevronDown :size="17" \/>/);
   assert.match(panel, /new ResizeObserver\(\(\) => \{[\s\S]*!userDetailLayoutGuard\.isActive\(\)[\s\S]*scrollFollow\?\.notifyContentResize\(\)/);
   assert.match(panel, /createLayoutScrollAnchor/);
@@ -173,6 +174,29 @@ test("Markdown images open the shared zoomable preview", () => {
   assert.match(message, /<AiSessionImagePreview/);
 });
 
+test("static and streaming Markdown share the inline code preference without styling fenced code", () => {
+  const styles = fs.readFileSync(new URL("../src/styles/app.css", import.meta.url), "utf8");
+  const settings = fs.readFileSync(new URL("../src/apps/control-plane/settings/AppearanceSettingsSection.vue", import.meta.url), "utf8");
+  assert.match(settings, /:model-value="inlineCodeStyle"[^>]*@update:model-value="saveInlineCodeStyle"/);
+  assert.match(styles, /--markdown-inline-code-border: 0;/);
+  assert.match(styles, /--markdown-inline-code-bg: color-mix\(in srgb, currentColor/);
+  assert.match(styles, /:root\[data-inline-code-style="highlight"\] \{[^}]*--markdown-inline-code-font-size: 0\.93em;/);
+  assert.match(styles, /:root\[data-inline-code-style="highlight"\] \{[^}]*--markdown-inline-code-bg: transparent;[^}]*--markdown-inline-code-color: color-mix\([^}]*--markdown-inline-code-padding: 0;/);
+  const staticRule = markdownContent.match(/:deep\(code:not\(pre code\)\) \{([^}]+)\}/)?.[1];
+  const streamingRule = message.match(/:deep\(\.inline-code\) \{([^}]+)\}/)?.[1];
+  assert.match(staticRule, /border: var\(--markdown-inline-code-border,/);
+  assert.match(streamingRule, /border: 0;/);
+  for (const rule of [staticRule, streamingRule]) {
+    assert.match(rule, /background: var\(--markdown-inline-code-bg/);
+    assert.match(rule, /color: var\(--markdown-inline-code-color, inherit\)/);
+    assert.match(rule, /font-size: var\(--markdown-inline-code-font-size, 0\.9em\);/);
+    assert.match(rule, /padding: var\(--markdown-inline-code-padding/);
+  }
+  for (const parent of [panelStyles, card, dock]) {
+    assert.doesNotMatch(parent, /:deep\(code\) \{|\.session-ai-(?:question|message) code \{/);
+  }
+});
+
 test("streaming Markdown keeps the existing session typography, semantic colors, code blocks, and tables", () => {
   assert.match(message, /class="ai-session-streaming-markdown"/);
   assert.match(message, /--ms-text-body: 1em/);
@@ -187,8 +211,6 @@ test("streaming Markdown keeps the existing session typography, semantic colors,
   assert.match(message, /--link-color: var\(--markdown-link-color, currentColor\)/);
   assert.match(message, /:deep\(\.link-node\),[\s\S]*?:deep\(\.link-loading\),[\s\S]*?:deep\(\.footnote-link\)\s*\{\s*text-decoration: underline;/);
   assert.match(message, /--footnote-border: var\(--markdown-border-color, var\(--line, currentColor\)\)/);
-  assert.match(message, /--inline-code-bg: var\(--markdown-code-bg, var\(--surface/);
-  assert.match(message, /--inline-code-border: var\(--markdown-border-color, var\(--line-subtle/);
   assert.match(result, /color: var\(--markdown-text-color, var\(--detail-activity-text\)\)/);
   assert.match(card, /\.ai-board-message \{[^}]*color: var\(--markdown-text-color, var\(--text\)\)/s);
   assert.match(panelStyles, /\.session-ai-message \{[^}]*color: var\(--markdown-text-color, var\(--text\)\)/s);
@@ -209,7 +231,6 @@ test("streaming Markdown keeps the existing session typography, semantic colors,
   assert.match(codeBlock, /background: var\(--surface/);
   assert.match(codeBlock, /color: var\(--text/);
   assert.match(codeBlock, /background: var\(--surface-raised\)/);
-  assert.match(panelStyles, /\.session-ai-message code \{[\s\S]*?background: var\(--surface\);[\s\S]*?color: var\(--text\);/);
   assert.match(message, /\.hljs-keyword/);
   assert.match(message, /:deep\(pre code\)/);
   assert.match(message, /:deep\(\.table-node-wrapper\)/);

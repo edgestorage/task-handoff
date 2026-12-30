@@ -17,6 +17,7 @@ test("Story editor keeps secondary fields inside a collapsed advanced section", 
   assert.ok(maxIdleAiSessions > advancedStart);
   assert.match(storyView, /<Collapsible v-model:open="editorAdvancedOpen">\s*<CollapsibleTrigger as-child>/);
   const advanced = storyView.slice(advancedStart, storyView.indexOf('</CollapsibleContent>', advancedStart));
+  assert.match(advanced, /stories\.editor\.maxVisibleDocuments[\s\S]*?v-model="draftMaxVisibleDocuments" type="number"/);
   assert.match(advanced, /stories\.editor\.maxIdleAiSessions[\s\S]*?agentToolSettingsState[\s\S]*?storyAgentEntriesState/);
   assert.match(storyView, /\.story-editor-advanced-toggle\[aria-expanded="true"\] svg \{ transform:rotate\(90deg\); \}/);
 });
@@ -27,14 +28,17 @@ test("Story editor opens the advanced section collapsed and keeps default values
   assert.match(storyView, /editorAdvancedOpen\.value = false;\s*draftTitle\.value = "";/);
   assert.match(storyView, /editorAdvancedOpen\.value = false;\s*draftTitle\.value = storyDisplayTitle\(story\);/);
   assert.match(storyView, /const draftMaxIdleAiSessions = ref\(STORY_DEFAULT_MAX_IDLE_AI_SESSIONS\)/);
+  assert.match(storyView, /draftMaxVisibleDocuments\.value = STORY_DEFAULT_MAX_VISIBLE_DOCUMENTS;/);
+  assert.match(storyView, /draftMaxVisibleDocuments\.value = storyDocumentListLimit\(story\);/);
   assert.match(storyView, /const draftAgentToolPolicy = ref<StoryAgentToolPolicy>\(\{ \.\.\.DEFAULT_STORY_AGENT_TOOL_POLICY \}\)/);
 });
 
-test("Story editor scroll fade targets the rendered viewport", () => {
+test("fading scroll areas clip only at the masked viewport to avoid Chromium zoom artifacts", () => {
   assert.match(storyView, /<ScrollArea class="story-editor-scroll" :horizontal="false" fade-top>/);
   assert.match(scrollArea, /fadeTop\?: boolean/);
-  assert.match(scrollArea, /'fade-top': fadeTop/);
-  assert.match(scrollArea, /\.fade-top > :deep\(\[data-task-handoff-scroll-viewport\]\) \{ mask-image:linear-gradient/);
+  assert.match(scrollArea, /fadeTop \|\| fadeBottom \? 'scroll-area-fade' : 'overflow-hidden'/);
+  assert.match(scrollArea, /\.scroll-area-fade > :deep\(\[data-task-handoff-scroll-viewport\]\)\s*\{\s*mask-image: linear-gradient/);
+  assert.doesNotMatch(scrollArea, /mask-(?:position|size):/);
 });
 
 test("advanced settings leave room for focused control rings", () => {

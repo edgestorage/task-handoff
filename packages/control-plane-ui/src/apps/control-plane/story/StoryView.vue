@@ -457,6 +457,7 @@
                   :story="selectedResource.story"
                   :actions="selectedResource.story.actions"
                   :create-with-action="createAutomationWithAction"
+                  :session-mode-supported="supportsNodeStoryAutomationSessionMode(nodeAgentCapabilitiesFromPublicNode(nodeById(selectedResource.story.ownerNodeId)?.capabilities))"
                   :disabled="Boolean(selectedResource.story.archivedAt)"
                   :initial-preset="assistantBinding ? { cwdFolderId: assistantBinding.cwdFolderId } : undefined"
                   :instances="storyInstances"
@@ -532,6 +533,11 @@
       <CollapsibleTrigger as-child><button type="button" class="story-editor-advanced-toggle"><ChevronRight :size="15" aria-hidden="true" /><span>{{ t("stories.editor.advancedSettings") }}</span></button></CollapsibleTrigger>
       <CollapsibleContent class="story-advanced-motion"><div class="story-editor-advanced-settings">
         <label>{{ t("stories.editor.maxIdleAiSessions") }}<Input v-model.number="draftMaxIdleAiSessions" type="number" :min="STORY_MIN_IDLE_AI_SESSIONS" :max="STORY_MAX_IDLE_AI_SESSIONS" /></label>
+        <label v-if="documentListLimitSupported">
+          {{ t("stories.editor.maxVisibleDocuments") }}
+          <Input v-model="draftMaxVisibleDocuments" type="number" min="1" :max="STORY_MAX_DOCUMENTS" step="1" :aria-invalid="invalidDocumentLimit" />
+          <span v-if="invalidDocumentLimit" class="story-editor-error" role="alert">{{ t("stories.editor.invalidDocumentLimit", { max: STORY_MAX_DOCUMENTS }) }}</span>
+        </label>
         <fieldset v-if="storyContextVisible && draftStoryContextPromptSupported && (storyContextState === 'ready' || !draftStoryContextProjectsSupported)" class="story-agent-tool-settings story-context-settings story-context-prompt-settings" :disabled="saving || storyContextState !== 'ready'">
           <legend :class="{ 'sr-only': storyContextState === 'ready' }">{{ t("stories.editor.storyContextPrompt") }}</legend>
           <div v-if="!draftStoryContextProjectsSupported && storyContextState === 'loading'" class="story-agent-tool-state" role="status">{{ t("stories.editor.storyContextLoading") }}</div>
@@ -581,7 +587,7 @@
         </fieldset>
       </div></CollapsibleContent></Collapsible>
       <div v-if="storyEditorError" class="story-editor-error" role="alert">{{ storyEditorError }}</div>
-    </div></ScrollArea><DialogFooter class="story-details-footer"><Button variant="ghost" @click="editorOpen = false">{{ t("common.actions.cancel") }}</Button><Button :disabled="!draftTitle.trim() || !draftNodeId || saving" @click="saveStory">{{ saving ? t("stories.editor.saving") : t("common.actions.save") }}</Button></DialogFooter></DialogContent>
+    </div></ScrollArea><DialogFooter class="story-details-footer"><Button variant="ghost" @click="editorOpen = false">{{ t("common.actions.cancel") }}</Button><Button :disabled="!draftTitle.trim() || !draftNodeId || saving || invalidDocumentLimit" @click="saveStory">{{ saving ? t("stories.editor.saving") : t("common.actions.save") }}</Button></DialogFooter></DialogContent>
   </Dialog>
   <Dialog v-model:open="assignSessionOpen"><DialogContent class="story-editor-dialog"><DialogHeader class="story-dialog-header"><div><DialogTitle>{{ t("stories.assign.title") }}</DialogTitle><DialogDescription>{{ t("stories.assign.description") }}</DialogDescription></div><DialogClose as-child><button type="button" class="story-dialog-close" :aria-label="t('stories.close')"><X :size="16" /></button></DialogClose></DialogHeader><div class="story-editor-fields"><label>{{ t("stories.assign.session") }}<ControlPlaneSelect v-model="assignSessionId"><ControlPlaneSelectItem v-for="entry in availableSessions" :key="`${entry.instance.id}:${entry.session.id}`" :value="`${entry.instance.id}:${entry.session.id}`">{{ entry.session.title || entry.session.userPrompt || entry.session.id }} · {{ entry.instance.name }}</ControlPlaneSelectItem></ControlPlaneSelect></label></div><DialogFooter><Button variant="outline" @click="assignSessionOpen = false">{{ t("common.actions.cancel") }}</Button><Button :disabled="!assignSessionId || assigningSession" @click="assignExistingSession">{{ assigningSession ? t("stories.assign.adding") : t("stories.assign.submit") }}</Button></DialogFooter></DialogContent></Dialog>
   <Dialog :open="actionEditorOpen" @update:open="handleActionEditorOpenChange">
@@ -695,12 +701,14 @@ import { translateApiError } from "../../../i18n/apiError";
 import { createBrowserUuid } from "../../../lib/random-id";
 import { isFeatureEnabled } from "../../../lib/featureFlags";
 import type { AiSessionSummary, InstanceBoardItem, InstanceWithAiSessions, Node, NodeLocalFolder } from "../../../api/types";
-import { STORY_DEFAULT_MAX_IDLE_AI_SESSIONS, STORY_MAX_IDLE_AI_SESSIONS, STORY_MIN_IDLE_AI_SESSIONS, type Story, type StoryAction, type StoryAutomationRun, type StoryAutomationSchedule, type StoryAutomationStatus, type StoryDecision, type StorySessionPreset } from "@task-handoff/protocol/stories";
+import { STORY_DEFAULT_MAX_IDLE_AI_SESSIONS, STORY_DEFAULT_MAX_VISIBLE_DOCUMENTS, STORY_MAX_DOCUMENTS, STORY_MAX_IDLE_AI_SESSIONS, STORY_MIN_IDLE_AI_SESSIONS, StoryMaxVisibleDocumentsSchema, type Story, type StoryAction, type StoryAutomationRun, type StoryAutomationSchedule, type StoryAutomationStatus, type StoryAutomationWithActionInput, type StoryDecision, type StorySessionPreset } from "@task-handoff/protocol/stories";
 import { DEFAULT_STORY_AGENT_TOOL_POLICY, type StoryAgentToolPolicy } from "@task-handoff/protocol/story-agent-tools";
 import {
   nodeAgentCapabilitiesFromPublicNode,
   nodeStoryAgentToolCapabilities,
   nodeStoryContextCapabilities,
+  supportsNodeStoryAutomationSessionMode,
+  supportsNodeStoryDocumentListLimit,
   supportsNodeStoryContextProjects,
   supportsNodeStoryContextSettings,
   supportsNodeStorySessionPrompting,
@@ -725,7 +733,7 @@ import type { InstanceActionMenuBindings, InstanceContextMenuCommandEvent } from
 import type { InstanceAction } from "../useInstanceActions";
 import { canUseNativeProjectFolderPicker, type NativeNodeFolderPicker } from "../nodePath";
 import { aiSessionLaunchableAppsForInstance, launchableAppsForInstance, sessionStatusLabel, terminalAppIdForLaunchableApps, type RepositoryWorkspaceTabTarget, type SessionTab } from "../useInstanceSessions";
-import { latestStoryDocuments, STORY_TREE_DOCUMENT_LIMIT } from "./storyDocuments";
+import { storyDocumentListLimit, visibleStoryTreeDocuments } from "@task-handoff/control-plane-client";
 import { normalizeManualStoryOrder, reorderStoryKeys, reuseEqualStoryActivityTimes, sortStories, storyDropTargetAt, storySortKey, type StorySortMode } from "./storySort";
 import { isStoryOnline, isStorySessionOnline } from "./storyAvailability";
 import { useAiSessionTriggers } from "../useAiSessionTriggers";
@@ -796,7 +804,7 @@ const STORY_MANUAL_ORDER_STORAGE_KEY = "task-handoff.control-plane.stories.manua
 const SHOW_NODE_NAMES_STORAGE_KEY = "task-handoff.control-plane.stories.show-node-names";
 const STORY_SIDEBAR_COMPACT_BREAKPOINT = 500;
 function storedShowNodeNames() {
-  try { return window.localStorage?.getItem(SHOW_NODE_NAMES_STORAGE_KEY) !== "false"; } catch { return true; }
+  try { return window.localStorage?.getItem(SHOW_NODE_NAMES_STORAGE_KEY) === "true"; } catch { return false; }
 }
 const showNodeNames = ref(storedShowNodeNames());
 function setShowNodeNames(value: boolean) {
@@ -949,7 +957,8 @@ const storyUnavailableNodeIds = computed(() => storyCatalog.unavailableNodeIds.v
 const storyPausedNodeIds = computed(() => storyCatalog.pausedNodeIds.value);
 const retryingStoryNodeIds = ref<Set<string>>(new Set());
 const retryingUnavailableStoryNodes = computed(() => storyUnavailableNodeIds.value.some((nodeId) => retryingStoryNodeIds.value.has(nodeId)));
-const selectedResource = ref<Resource>(); const expandedStoryKeys = ref(storedExpandedStoryKeys()); const expandedDocumentStoryKeys = ref(new Set<string>()); const error = ref("");
+const selectedResource = ref<Resource>(); const expandedStoryKeys = ref(storedExpandedStoryKeys()); const error = ref("");
+const expandedDocumentLimits = ref(new Map<string, number>());
 const documentRenameTarget = ref<{ storyId: string; nodeId: string; document: Story["documents"][number] }>();
 let storyOverviewExit: { finish: () => void; reveal: () => void } | undefined;
 
@@ -1243,6 +1252,12 @@ const decisionToolSupported = computed(() => {
   return Boolean(story && nodeSupportsStoryDecisions(story.ownerNodeId));
 });
 /** 编辑器内的 决策 选项跟随草稿所属节点：新建时是所选节点，编辑时是 Story 所属节点。 */
+const draftMaxVisibleDocuments = ref<string | number>(STORY_DEFAULT_MAX_VISIBLE_DOCUMENTS);
+const documentListLimitSupported = computed(() => supportsNodeStoryDocumentListLimit(
+  nodeAgentCapabilitiesFromPublicNode(nodeById(draftNodeId.value)?.capabilities),
+));
+const parsedDocumentLimit = computed(() => StoryMaxVisibleDocumentsSchema.safeParse(Number(draftMaxVisibleDocuments.value)).data);
+const invalidDocumentLimit = computed(() => documentListLimitSupported.value && parsedDocumentLimit.value === undefined);
 const draftDecisionToolSupported = computed(() => nodeSupportsStoryDecisions(draftNodeId.value));
 const agentToolSettingsError = ref("");
 const storyAgentEntriesState = ref<StorySettingsState>("hidden");
@@ -1712,9 +1727,9 @@ const isStoryOpen = (story: Story) => expandedStoryKeys.value.has(storyKey(story
 const isStorySelected = (story: Story) => (selectedResource.value?.kind === "story" || selectedResource.value?.kind === "new-session") && isSelectedStory(story);
 const isDocumentSelected = (story: Story, path: string) => selectedResource.value?.kind === "document" && isSelectedStory(story) && selectedResource.value.document.storyPath === path;
 const isSessionSelected = (story: Story, id: string) => selectedResource.value?.kind === "session" && isSelectedStory(story) && selectedResource.value.entry.session.id === id;
-const treeDocumentsFor = (story: Story) => latestStoryDocuments(story.documents, expandedDocumentStoryKeys.value.has(storyKey(story)));
-const hasMoreTreeDocuments = (story: Story) => story.documents.length > STORY_TREE_DOCUMENT_LIMIT && !expandedDocumentStoryKeys.value.has(storyKey(story));
-function showAllTreeDocuments(story: Story) { expandedDocumentStoryKeys.value = new Set(expandedDocumentStoryKeys.value).add(storyKey(story)); }
+const treeDocumentsFor = (story: Story) => visibleStoryTreeDocuments(story, expandedDocumentLimits.value.get(storyKey(story)));
+const hasMoreTreeDocuments = (story: Story) => treeDocumentsFor(story).length < story.documents.length;
+function showAllTreeDocuments(story: Story) { expandedDocumentLimits.value.set(storyKey(story), storyDocumentListLimit(story)); }
 function setStoryExpanded(story: Story, expanded: boolean) { const next = new Set(expandedStoryKeys.value); const key = storyKey(story); if (expanded) next.add(key); else next.delete(key); expandedStoryKeys.value = next; persistExpandedStoryKeys(next); }
 function toggleStoryExpanded(story: Story) { setStoryExpanded(story, !isStoryOpen(story)); }
 function selectStory(story: Story) { if (storyIsOnline(story)) selectedResource.value = { kind: "story", story }; }
@@ -2088,6 +2103,7 @@ function openCreate() {
   editorAdvancedOpen.value = false;
   draftTitle.value = "";
   draftDescription.value = "";
+  draftMaxVisibleDocuments.value = STORY_DEFAULT_MAX_VISIBLE_DOCUMENTS;
   draftMaxIdleAiSessions.value = STORY_DEFAULT_MAX_IDLE_AI_SESSIONS;
   draftAgentToolPolicy.value = { ...DEFAULT_STORY_AGENT_TOOL_POLICY };
   savedAgentToolPolicy.value = { ...DEFAULT_STORY_AGENT_TOOL_POLICY };
@@ -2148,6 +2164,7 @@ async function openEdit() {
   draftTitle.value = storyDisplayTitle(story);
   draftDescription.value = story.description || "";
   draftNodeId.value = story.ownerNodeId;
+  draftMaxVisibleDocuments.value = storyDocumentListLimit(story);
   draftMaxIdleAiSessions.value = STORY_DEFAULT_MAX_IDLE_AI_SESSIONS;
   draftAgentToolPolicy.value = { ...DEFAULT_STORY_AGENT_TOOL_POLICY };
   savedAgentToolPolicy.value = { ...DEFAULT_STORY_AGENT_TOOL_POLICY };
@@ -2465,7 +2482,7 @@ async function saveAction(draft: AiSessionCreationPresetDraft) {
     if (refreshed) selectStory(refreshed);
   } catch (cause) { error.value = cause instanceof Error ? cause.message : String(cause); } finally { actionSaving.value = false; }
 }
-async function createAutomationWithAction(payload: { action: StoryAction; config: { schedule: StoryAutomationSchedule; enabled: boolean; policy: { maxConcurrentRuns: number; whenBusy: "skip" | "queue"; cooldownMs?: number } } }) {
+async function createAutomationWithAction(payload: { action: StoryAction; config: StoryAutomationWithActionInput["automation"] }) {
   const story = selectedResource.value?.story;
   if (!story || actionSaving.value) return;
   const assistant = isAssistantStory(story) ? localAssistantSnapshot.value?.assistant : undefined;
@@ -2504,7 +2521,8 @@ function storyActionCreationFinished(story: Story) {
 }
 async function assignExistingSession() { const story = selectedResource.value?.story; const [instanceId, sessionId] = assignSessionId.value.split(":"); if (!story || !instanceId || !sessionId || assigningSession.value) return; assigningSession.value = true; try { const response = await fetch(`/api/controlled-instances/${encodeURIComponent(instanceId)}/ai-sessions/${encodeURIComponent(sessionId)}/story`, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ storyId: story.id }) }); if (!response.ok) throw new Error(t("stories.errors.assignFailed")); assignSessionOpen.value = false; await load(story.ownerNodeId); const refreshed = stories.value.find((item) => item.id === story.id && item.ownerNodeId === story.ownerNodeId); if (refreshed) selectStory(refreshed); } catch (cause) { error.value = cause instanceof Error ? cause.message : String(cause); } finally { assigningSession.value = false; } }
 async function saveStory() {
-  if (!draftTitle.value.trim() || !draftNodeId.value || saving.value) return;
+  if (!draftTitle.value.trim() || !draftNodeId.value || saving.value || invalidDocumentLimit.value) return;
+  const documentLimit = documentListLimitSupported.value ? { maxVisibleDocuments: parsedDocumentLimit.value } : {};
   const maxIdleAiSessions = Number(draftMaxIdleAiSessions.value);
   saving.value = true;
   storyEditorError.value = "";
@@ -2517,12 +2535,14 @@ async function saveStory() {
       story = await sharedControlPlaneClient.stories.update(existing.id, draftNodeId.value, {
         title: isAssistantStory(existing) ? ASSISTANT_STORY_TITLE : draftTitle.value.trim(),
         description: draftDescription.value.trim() || null,
+        ...documentLimit,
         maxIdleAiSessions,
       });
     } else {
       createdStory = await sharedControlPlaneClient.stories.create(draftNodeId.value, {
         title: draftTitle.value.trim(),
         description: draftDescription.value.trim() || undefined,
+        ...documentLimit,
         maxIdleAiSessions,
       });
       story = createdStory;

@@ -9,7 +9,7 @@ Use `thctl` to operate TaskHandoff. The executable is **`thctl`** (package `@tas
 
 ## Fast path
 
-For **TH Apps (TH应用)** and interactive session Widgets, start with [TH Apps](./references/mini-apps.md). Use the session's `th_mini_app_*` MCP tools and their advertised schemas. No CLI connection is required for these tools.
+For **TH Apps (TH应用)** and interactive session Widgets, start with [TH Apps](./references/mini-apps.md). Use the session's `th_app` MCP server (`th-app`) and its advertised tools and schemas. No CLI connection is required for these tools.
 
 Run familiar commands directly in the established connection. No routine help, schema, profile, identity or version preflight. Reuse the IDs and scope from the current task. Read a reference only for a workflow you need, especially before sensitive operations.
 

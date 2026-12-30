@@ -11,8 +11,9 @@ import { RepositoryChangeDiffBody, RepositoryChangeDiffHeader } from './Reposito
 import { buildReviewTree, compareReviewEntries, flattenReviewTree, matchesReviewScope, reviewChangeKey, scopeBadge, type ReviewScope, type ReviewTreeNode } from './repositoryChangePresentation';
 import { expandGap, hasExpandedContext, type ContextControl, type GapExpansion, type RepositoryDiffViewMode } from './repositoryDiffPresentation';
 import { repositoryFailureCopy, repositoryFailureKind } from './repositoryError';
+import { ReviewCell, ReviewViewport } from './ReviewViewport';
 
-const changesViewabilityConfig = { itemVisiblePercentThreshold: 10, minimumViewTime: 80 };
+const changesViewabilityConfig = { viewAreaCoveragePercentThreshold: 0, minimumViewTime: 80 };
 const emptyExpandedGaps: ReadonlyMap<string, GapExpansion> = new Map();
 
 type ReviewSection = {
@@ -45,14 +46,22 @@ export function RepositoryChangesReview({ active, changes, client, context, fail
   const [viewMode, setViewMode] = useState<RepositoryDiffViewMode>('unified');
   const [width, setWidth] = useState(0);
   const list = useRef<SectionList<RepositoryChangeEntry, ReviewSection>>(null);
+  const [viewport] = useState(() => new ReviewViewport());
+  const attachList = useCallback((node: SectionList<RepositoryChangeEntry, ReviewSection> | null) => {
+    list.current = node;
+    if (node) viewport.update(0, viewport.snapshot().height);
+  }, [viewport]);
   const entries = useMemo(() => changes?.entries || [], [changes?.entries]);
   const filteredEntries = useMemo(() => entries
     .filter((entry) => matchesReviewScope(entry, scope))
     .sort(compareReviewEntries), [entries, scope]);
-  const pickedEntries = useMemo(() => filteredEntries
-    .filter((entry) => !filter.trim() || entry.path.toLocaleLowerCase().includes(filter.trim().toLocaleLowerCase())), [filter, filteredEntries]);
-  const pickedFileCount = useMemo(() => new Set(pickedEntries.map((entry) => entry.path)).size, [pickedEntries]);
-  const treeRows = useMemo(() => flattenReviewTree(buildReviewTree(pickedEntries), collapsedDirectories, Boolean(filter.trim())), [collapsedDirectories, filter, pickedEntries]);
+  const picker = useMemo(() => {
+    if (!filesOpen) return undefined;
+    const query = filter.trim().toLocaleLowerCase();
+    const picked = query ? filteredEntries.filter((entry) => entry.path.toLocaleLowerCase().includes(query)) : filteredEntries;
+    return { tree: buildReviewTree(picked), count: new Set(picked.map((entry) => entry.path)).size, searching: Boolean(query) };
+  }, [filesOpen, filter, filteredEntries]);
+  const treeRows = useMemo(() => picker ? flattenReviewTree(picker.tree, collapsedDirectories, picker.searching) : [], [collapsedDirectories, picker]);
   const sections = useMemo<ReviewSection[]>(() => filteredEntries.map((entry) => ({
     changeKey: reviewChangeKey(entry),
     data: [entry],
@@ -95,7 +104,7 @@ export function RepositoryChangesReview({ active, changes, client, context, fail
     if (index >= 0) list.current?.scrollToLocation({ animated: true, itemIndex: 0, sectionIndex: index, viewPosition: 0 });
   }, [filteredEntries]);
   const onViewableItemsChanged = useCallback(({ viewableItems }: { viewableItems: readonly { isViewable?: boolean; item?: RepositoryChangeEntry }[] }) => {
-    const visible = viewableItems.find((candidate) => candidate.isViewable && candidate.item);
+    const visible = viewableItems.find((candidate) => candidate.isViewable && candidate.item && 'path' in candidate.item);
     if (visible?.item) setActiveChangeKey(reviewChangeKey(visible.item));
   }, []);
   const toggleDirectory = useCallback((path: string) => setCollapsedDirectories((current) => {
@@ -193,14 +202,19 @@ export function RepositoryChangesReview({ active, changes, client, context, fail
       : statusCopy ? <StatusState colors={colors} detail={statusCopy.detail} icon={statusCopy.icon} onRetry={onRefresh} retryLabel={t('common.retry')} title={statusCopy.title} />
         : !changes ? <View style={styles.loading}><ActivityIndicator color={colors.textMuted} /><Text style={[styles.loadingText, { color: colors.textMuted }]}>{t('sessionResources.reviewLoading')}</Text></View>
           : <SectionList
+            key={scope}
+            CellRendererComponent={ReviewCell}
             contentContainerStyle={[styles.listContent, !filteredEntries.length && styles.listContentEmpty]}
             extraData={{ active, collapsed, expandedGapsByChange, viewMode: effectiveViewMode }}
             initialNumToRender={3}
             keyboardShouldPersistTaps="handled"
             keyExtractor={reviewChangeKey}
+            onLayout={({ nativeEvent }) => viewport.update(viewport.snapshot().top, nativeEvent.layout.height)}
+            onScroll={({ nativeEvent }) => viewport.update(nativeEvent.contentOffset.y, nativeEvent.layoutMeasurement.height)}
+            scrollEventThrottle={32}
             ListEmptyComponent={<View style={styles.empty}><Icon color={colors.textMuted} name="checkmark-circle-outline" size={30} /><Text style={[styles.emptyTitle, { color: colors.text }]}>{t('sessionResources.reviewEmptyTitle')}</Text><Text style={[styles.emptyDetail, { color: colors.textMuted }]}>{t('sessionResources.reviewEmptyDetail')}</Text></View>}
             onScrollToIndexFailed={({ averageItemLength, index }) => list.current?.getScrollResponder()?.scrollTo({ animated: true, y: Math.max(0, averageItemLength * index) })}
-            ref={list}
+            ref={attachList}
             refreshControl={<RefreshControl onRefresh={onRefresh} refreshing={false} tintColor={colors.textMuted} />}
             renderItem={({ section }) => collapsed.has(section.changeKey) ? null : <RepositoryChangeDiffBody
               active={active}
@@ -209,6 +223,7 @@ export function RepositoryChangesReview({ active, changes, client, context, fail
               expandedGaps={expandedGapsByChange.get(expandedChangeKey(section.entry)) || emptyExpandedGaps}
               onExpandContext={(control) => expandContext(section.entry, control)}
               target={target}
+              viewport={viewport}
               viewMode={effectiveViewMode}
             />}
             renderSectionHeader={({ section }) => <RepositoryChangeDiffHeader
@@ -224,14 +239,14 @@ export function RepositoryChangesReview({ active, changes, client, context, fail
             onViewableItemsChanged={onViewableItemsChanged}
             testID="repository-changes-list"
             viewabilityConfig={changesViewabilityConfig}
-            windowSize={5}
+            windowSize={3}
           />}
 
     <FilesPicker
       colors={colors}
       activeChangeKey={activeChangeKey}
       collapsedDirectories={collapsedDirectories}
-      fileCount={pickedFileCount}
+      fileCount={picker?.count ?? 0}
       nodes={treeRows}
       filter={filter}
       onDirectoryPress={toggleDirectory}

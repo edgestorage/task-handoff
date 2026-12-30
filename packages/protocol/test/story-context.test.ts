@@ -17,6 +17,7 @@ import {
   normalizeNodeAgentCapabilities,
   supportsNodeStoryContextProjects,
   supportsNodeStoryContextSettings,
+  supportsNodeStoryDocumentListLimit,
   supportsNodeStorySessionPrompting,
 } from "../src/node-agent-capabilities.ts";
 import { StoryListSchema, StorySchema } from "../src/stories.ts";
@@ -76,6 +77,15 @@ test("Story context capability is additive and normalize missing or invalid fiel
   assert.equal(malformed.stories.enabled, true);
   assert.equal(malformed.stories.sessionRetention, true);
   assert.deepEqual(malformed.stories.contextSettings, { settings: false, projects: false, sessionPrompting: false });
+});
+
+test("Story document limit capability is absent on v0.0.85 and independent of other settings", () => {
+  const legacy = { enabled: true, sessionRetention: true };
+  assert.equal(supportsNodeStoryDocumentListLimit({ stories: legacy }), false);
+  assert.equal(supportsNodeStoryDocumentListLimit({ stories: { ...legacy, documentListLimit: true, future: true } }), true);
+  const invalid = normalizeNodeAgentCapabilities({ stories: { ...legacy, documentListLimit: "yes" } });
+  assert.equal(supportsNodeStoryDocumentListLimit(invalid), false);
+  assert.equal(invalid.stories.sessionRetention, true);
 });
 
 test("Story list and detail models stay unchanged for old clients", () => {

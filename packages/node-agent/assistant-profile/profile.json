@@ -13,9 +13,9 @@
   "skills": [
     {
       "name": "taskhandoff",
-      "version": "20261230-e95174b2dfaf",
+      "version": "20261231-82039cad2905",
       "path": "skills/taskhandoff",
-      "sha256": "c22292bcbd753e086018d07fceb155fa40c66d5f67ed350edb51d2c2f50aefec"
+      "sha256": "82039cad29056799aa202e1b8989ad43e5f2ee118fe863526ba5092d799130d6"
     }
   ]
 }

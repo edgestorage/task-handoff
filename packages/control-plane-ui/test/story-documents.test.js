@@ -3,8 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { storyDocumentPreviewKind } from "@task-handoff/control-plane-client";
-import { latestStoryDocuments, STORY_TREE_DOCUMENT_LIMIT } from "../src/apps/control-plane/story/storyDocuments.ts";
+import { storyDocumentListLimit, storyDocumentPreviewKind, visibleStoryTreeDocuments } from "@task-handoff/control-plane-client";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const storyView = fs.readFileSync(path.join(root, "src/apps/control-plane/story/StoryView.vue"), "utf8");
@@ -12,15 +11,24 @@ const storyView = fs.readFileSync(path.join(root, "src/apps/control-plane/story/
 test("Story tree shows only the latest five documents in their canonical order", () => {
   const documents = ["one", "two", "three", "four", "five", "six", "seven"];
 
-  assert.equal(STORY_TREE_DOCUMENT_LIMIT, 5);
-  assert.deepEqual(latestStoryDocuments(documents, false), ["three", "four", "five", "six", "seven"]);
-  assert.deepEqual(latestStoryDocuments(documents, true), documents);
+  assert.equal(storyDocumentListLimit({}), 5);
+  assert.deepEqual(visibleStoryTreeDocuments({ documents }), ["three", "four", "five", "six", "seven"]);
+  assert.equal(visibleStoryTreeDocuments({ documents }, 5), documents);
+});
+
+test("Story tree uses the saved limit even after expanding at a previous limit", () => {
+  const documents = [1, 2, 3, 4, 5, 6, 7];
+  const story = { documents, maxVisibleDocuments: 2 };
+  assert.deepEqual(visibleStoryTreeDocuments(story, 5), [6, 7]);
+  assert.equal(visibleStoryTreeDocuments(story, storyDocumentListLimit(story)), documents);
+  assert.deepEqual(visibleStoryTreeDocuments({ documents, maxVisibleDocuments: 6 }), [2, 3, 4, 5, 6, 7]);
 });
 
 test("Story tree does not truncate document lists at or below the limit", () => {
   const documents = ["one", "two", "three", "four", "five"];
 
-  assert.equal(latestStoryDocuments(documents, false), documents);
+  assert.equal(visibleStoryTreeDocuments({ documents }), documents);
+  assert.equal(visibleStoryTreeDocuments({ documents, maxVisibleDocuments: 10 }), documents);
 });
 
 test("Story tree exposes an inline control that expands truncated documents", () => {

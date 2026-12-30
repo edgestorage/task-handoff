@@ -10,18 +10,55 @@ import { createSplitRows, diffLineMarker, diffPresentationRows, hunkRange, isPat
 import { sourceLanguageForPath } from './sourceLanguage';
 
 const maxRenderedLines = 1_800;
+const maxHighlightedLineLength = 2_000;
 const lineNumberWidth = 44;
 const lineMarkerWidth = 20;
 const gutterWidth = lineNumberWidth * 2 + lineMarkerWidth;
 const splitGutterWidth = lineNumberWidth + lineMarkerWidth;
+const lineHeight = 20;
+const controlHeight = 22;
+type DiffWindow = { start: number; end: number };
 
-export function RepositoryDiffView({ colors, diff, expandedGaps, onExpandContext, path, viewMode }: {
+function highlightLanguage(line: RepositoryDiff['lines'][number] | undefined, language: string) {
+  if (!line || line.content.length > maxHighlightedLineLength) return '';
+  return line.kind === 'context' || line.kind === 'addition' || line.kind === 'deletion' ? language : '';
+}
+
+function useRowWindow<Row extends DiffPresentationRow | SplitRow>(rows: readonly Row[], window?: DiffWindow) {
+  const offsets = useMemo(() => {
+    const values = [0];
+    for (const row of rows) {
+      const height = row.kind === 'context-control' || row.kind === 'control' ? controlHeight : lineHeight;
+      values.push(values[values.length - 1] + height);
+    }
+    return values;
+  }, [rows]);
+  const lowerBound = (position: number) => {
+    let low = 0;
+    let high = rows.length;
+    while (low < high) {
+      const middle = Math.floor((low + high) / 2);
+      if (offsets[middle] < position) low = middle + 1;
+      else high = middle;
+    }
+    return low;
+  };
+  const first = window ? Math.max(0, lowerBound(window.start) - 1) : 0;
+  const last = window ? lowerBound(window.end) : rows.length;
+  return {
+    first, rows: rows.slice(first, last),
+    spacer: { marginTop: offsets[first], marginBottom: offsets[rows.length] - offsets[last] },
+  };
+}
+
+export function RepositoryDiffView({ colors, diff, expandedGaps, onExpandContext, path, viewMode, window }: {
   colors: MobileThemeColors;
   diff: RepositoryDiff;
   expandedGaps: ReadonlyMap<string, GapExpansion>;
   onExpandContext(control: ContextControl): void;
   path: string;
   viewMode: RepositoryDiffViewMode;
+  window: DiffWindow;
 }) {
   const { t } = useI18n();
   const rows = useMemo(() => diffPresentationRows(diff, expandedGaps)
@@ -33,67 +70,73 @@ export function RepositoryDiffView({ colors, diff, expandedGaps, onExpandContext
   const limit = rows.length >= maxRenderedLines ? <Text style={[styles.limit, { backgroundColor: colors.notice, color: colors.noticeText }]}>{t('sessionResources.diff.truncatedLines', { count: maxRenderedLines })}</Text> : null;
 
   return <>
-    <CodeDiffRows colors={colors} language={language} onExpandContext={onExpandContext} rows={rows} viewMode={viewMode} />
+    <CodeDiffRows colors={colors} language={language} onExpandContext={onExpandContext} rows={rows} viewMode={viewMode} window={window} />
     {limit}
   </>;
 }
 
-export function CodeDiffRows({ colors, language, onExpandContext, rows, viewMode = 'unified' }: {
+export function CodeDiffRows({ colors, language, onExpandContext, rows, viewMode = 'unified', window }: {
   colors: MobileThemeColors;
   language: string;
   onExpandContext?(control: ContextControl): void;
   rows: readonly DiffPresentationRow[];
   viewMode?: RepositoryDiffViewMode;
+  window?: DiffWindow;
 }) {
   const [viewportWidth, setViewportWidth] = useState(0);
   return <View onLayout={(event) => setViewportWidth(event.nativeEvent.layout.width)} style={[styles.frame, { backgroundColor: colors.surface }]}>
     {viewMode === 'split' && onExpandContext
-      ? <SplitDiffView colors={colors} language={language} onExpandContext={onExpandContext} rows={rows} viewportWidth={viewportWidth} />
-      : <UnifiedDiffView colors={colors} language={language} onExpandContext={onExpandContext} rows={rows} viewportWidth={viewportWidth} />}
+      ? <SplitDiffView colors={colors} language={language} onExpandContext={onExpandContext} rows={rows} viewportWidth={viewportWidth} window={window} />
+      : <UnifiedDiffView colors={colors} language={language} onExpandContext={onExpandContext} rows={rows} viewportWidth={viewportWidth} window={window} />}
   </View>;
 }
 
-function UnifiedDiffView({ colors, language, onExpandContext, rows, viewportWidth }: {
+function UnifiedDiffView({ colors, language, onExpandContext, rows, viewportWidth, window }: {
   colors: MobileThemeColors;
   language: string;
   onExpandContext?(control: ContextControl): void;
   rows: readonly DiffPresentationRow[];
   viewportWidth: number;
+  window?: DiffWindow;
 }) {
-  return <>
+  const visible = useRowWindow(rows, window);
+  return <View style={visible.spacer}>
     <ScrollView contentContainerStyle={styles.scrollContent} horizontal showsHorizontalScrollIndicator={false}>
       <View style={{ minWidth: viewportWidth }}>
-        {rows.map((row, index) => row.kind === 'context-control'
-          ? <ContextControlLine colors={colors} key={`context:${index}`} row={row} />
-          : <DiffLine colors={colors} key={`line:${index}`} language={language} line={row} width={viewportWidth} />)}
+        {visible.rows.map((row, index) => row.kind === 'context-control'
+          ? <ContextControlLine colors={colors} key={`context:${visible.first + index}`} row={row} />
+          : <DiffLine colors={colors} key={`line:${visible.first + index}`} language={language} line={row} width={viewportWidth} />)}
       </View>
     </ScrollView>
     <View pointerEvents="box-none" style={styles.gutter}>
-      {rows.map((row, index) => row.kind === 'context-control'
-        ? onExpandContext && <ContextControlGutter colors={colors} key={`context-gutter:${index}`} onExpandContext={onExpandContext} row={row} />
-        : <DiffLineGutter colors={colors} key={`line-gutter:${index}`} line={row} />)}
+      {visible.rows.map((row, index) => row.kind === 'context-control'
+        ? onExpandContext && <ContextControlGutter colors={colors} key={`context-gutter:${visible.first + index}`} onExpandContext={onExpandContext} row={row} />
+        : <DiffLineGutter colors={colors} key={`line-gutter:${visible.first + index}`} line={row} />)}
     </View>
-  </>;
+  </View>;
 }
 
-function SplitDiffView({ colors, language, onExpandContext, rows, viewportWidth }: {
+function SplitDiffView({ colors, language, onExpandContext, rows, viewportWidth, window }: {
   colors: MobileThemeColors;
   language: string;
   onExpandContext(control: ContextControl): void;
   rows: readonly DiffPresentationRow[];
   viewportWidth: number;
+  window?: DiffWindow;
 }) {
   const splitRows = useMemo(() => createSplitRows(rows), [rows]);
+  const visible = useRowWindow(splitRows, window);
   const paneWidth = Math.max(160, Math.floor((viewportWidth || 320) / 2));
-  return <View style={[styles.splitFrame, { backgroundColor: colors.workbenchCardBorder }]}>
-    <SplitPane colors={colors} language={language} onExpandContext={onExpandContext} rows={splitRows} side="old" width={paneWidth} />
+  return <View style={[styles.splitFrame, visible.spacer, { backgroundColor: colors.workbenchCardBorder }]}>
+    <SplitPane colors={colors} language={language} onExpandContext={onExpandContext} rows={visible.rows} first={visible.first} side="old" width={paneWidth} />
     <View style={[styles.splitDivider, { backgroundColor: colors.workbenchCardBorder }]} />
-    <SplitPane colors={colors} language={language} onExpandContext={onExpandContext} rows={splitRows} side="new" width={paneWidth} />
+    <SplitPane colors={colors} language={language} onExpandContext={onExpandContext} rows={visible.rows} first={visible.first} side="new" width={paneWidth} />
   </View>;
 }
 
-function SplitPane({ colors, language, onExpandContext, rows, side, width }: {
+function SplitPane({ colors, first, language, onExpandContext, rows, side, width }: {
   colors: MobileThemeColors;
+  first: number;
   language: string;
   onExpandContext(control: ContextControl): void;
   rows: SplitRow[];
@@ -103,11 +146,11 @@ function SplitPane({ colors, language, onExpandContext, rows, side, width }: {
   return <View style={styles.splitPane}>
     <ScrollView contentContainerStyle={styles.scrollContent} horizontal showsHorizontalScrollIndicator={false}>
       <View style={{ minWidth: width }}>
-        {rows.map((row, index) => <SplitLine colors={colors} key={`${side}:${index}`} language={language} row={row} side={side} width={width} />)}
+        {rows.map((row, index) => <SplitLine colors={colors} key={`${side}:${first + index}`} language={language} row={row} side={side} width={width} />)}
       </View>
     </ScrollView>
     <View pointerEvents="box-none" style={styles.splitGutter}>
-      {rows.map((row, index) => <SplitGutter colors={colors} key={`${side}-gutter:${index}`} onExpandContext={onExpandContext} row={row} side={side} />)}
+      {rows.map((row, index) => <SplitGutter colors={colors} key={`${side}-gutter:${first + index}`} onExpandContext={onExpandContext} row={row} side={side} />)}
     </View>
   </View>;
 }
@@ -127,7 +170,7 @@ function SplitLine({ colors, language, row, side, width }: {
     {row.kind === 'full' ? null : <RepositoryCodeText
       colors={colors}
       content={line?.content || ''}
-      language={line && (line.kind === 'context' || line.kind === 'addition' || line.kind === 'deletion') ? language : ''}
+      language={highlightLanguage(line, language)}
       style={[styles.code, { color: foreground }]}
     />}
     {row.kind === 'full' ? <Text style={[styles.fullCode, { color: foreground }]}>{line?.content || ' '}</Text> : null}
@@ -141,7 +184,7 @@ function SplitGutter({ colors, onExpandContext, row, side }: {
   side: 'old' | 'new';
 }) {
   const { t } = useI18n();
-  if (row.kind === 'control') return <View pointerEvents="box-none" style={[styles.splitGutterLine, { backgroundColor: colors.primarySoft }]}>
+  if (row.kind === 'control') return <View pointerEvents="box-none" style={[styles.contextGutter, { backgroundColor: colors.primarySoft }]}>
     {side === 'old' ? <View pointerEvents="box-none" style={[styles.splitContextControls, { borderRightColor: colors.workbenchCardBorder }]}>
       {row.control.controls.map((control) => {
         const label = t(control.direction === 'up' ? 'sessionResources.diff.expandEarlier' : 'sessionResources.diff.expandLater', { count: control.lineCount });
@@ -172,7 +215,7 @@ function DiffLine({ colors, language, line, width }: {
     <RepositoryCodeText
       colors={colors}
       content={line.content}
-      language={line.kind === 'context' || line.kind === 'addition' || line.kind === 'deletion' ? language : ''}
+      language={highlightLanguage(line, language)}
       style={[styles.code, { color: foreground }]}
     />
   </View>;
@@ -248,14 +291,14 @@ const styles = StyleSheet.create({
   frame: { width: '100%' },
   scrollContent: { paddingBottom: 6 },
   gutter: { bottom: 0, left: 0, position: 'absolute', top: 0, width: gutterWidth },
-  line: { alignItems: 'stretch', flexDirection: 'row', height: 20 },
-  gutterLine: { alignItems: 'stretch', flexDirection: 'row', height: 20 },
+  line: { alignItems: 'stretch', flexDirection: 'row', height: lineHeight },
+  gutterLine: { alignItems: 'stretch', flexDirection: 'row', height: lineHeight },
   lineNumber: { borderRightWidth: StyleSheet.hairlineWidth, flexShrink: 0, fontSize: 12, lineHeight: 20, paddingHorizontal: 7, textAlign: 'right', width: lineNumberWidth },
   marker: { flexShrink: 0, fontSize: 12, lineHeight: 20, textAlign: 'center', width: lineMarkerWidth },
   code: { flexGrow: 0, flexShrink: 0, fontFamily: 'Menlo', fontSize: 12, lineHeight: 20, paddingRight: 18 },
   fullCode: { flexGrow: 0, flexShrink: 0, fontFamily: 'Menlo', fontSize: 12, lineHeight: 20, paddingRight: 18 },
-  contextLine: { alignItems: 'stretch', flexDirection: 'row', height: 22 },
-  contextGutter: { alignItems: 'stretch', flexDirection: 'row', height: 22 },
+  contextLine: { alignItems: 'stretch', flexDirection: 'row', height: controlHeight },
+  contextGutter: { alignItems: 'stretch', flexDirection: 'row', height: controlHeight },
   contextControls: { alignItems: 'center', borderRightWidth: StyleSheet.hairlineWidth, flexDirection: 'row', flexShrink: 0, width: lineNumberWidth * 2 },
   contextButton: { alignItems: 'center', height: 22, justifyContent: 'center', width: lineNumberWidth },
   hunkText: { flexShrink: 0, fontFamily: 'Menlo', fontSize: 12, lineHeight: 22, paddingLeft: 18, paddingRight: 16 },
@@ -263,9 +306,9 @@ const styles = StyleSheet.create({
   splitPane: { flex: 1, minWidth: 0, position: 'relative' },
   splitDivider: { width: StyleSheet.hairlineWidth },
   splitGutter: { bottom: 0, left: 0, position: 'absolute', top: 0, width: splitGutterWidth },
-  splitLine: { alignItems: 'stretch', flexDirection: 'row', height: 20 },
-  splitContextLine: { alignItems: 'stretch', flexDirection: 'row', height: 22 },
-  splitGutterLine: { alignItems: 'stretch', flexDirection: 'row', height: 20 },
+  splitLine: { alignItems: 'stretch', flexDirection: 'row', height: lineHeight },
+  splitContextLine: { alignItems: 'stretch', flexDirection: 'row', height: controlHeight },
+  splitGutterLine: { alignItems: 'stretch', flexDirection: 'row', height: lineHeight },
   splitLineNumber: { borderRightWidth: StyleSheet.hairlineWidth, flexShrink: 0, fontSize: 12, lineHeight: 20, paddingHorizontal: 7, textAlign: 'right', width: lineNumberWidth },
   splitContextControls: { alignItems: 'center', borderRightWidth: StyleSheet.hairlineWidth, flexDirection: 'row', flexShrink: 0, width: lineNumberWidth },
   empty: { alignItems: 'center', justifyContent: 'center', minHeight: 120, padding: 20 },

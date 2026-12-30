@@ -5,6 +5,7 @@ import { VueQueryPlugin } from "@tanstack/vue-query";
 import { createServer } from "vite";
 import { createSSRApp, h, ref } from "vue";
 import { renderToString } from "vue/server-renderer";
+import { composerInputReplacement, createSessionInputTargets, thMiniAppMentionCandidate } from "@task-handoff/control-plane-client";
 import {
   mentionCandidateIndex,
   mentionCandidateKey,
@@ -19,6 +20,35 @@ import {
 import { aiSessionMentionNavigationTarget, aiSessionMentionSessionId, browserTabMentionNavigationTarget, terminalMentionAppSessionId } from "../src/components/ai-session/resourceMentionNavigation.ts";
 
 const docs = { kind: "skill", name: "Docs", path: "/workspace/docs/SKILL.md" };
+
+test("typed TH mentions and mentionSelf use identical identities without impersonating provider apps", () => {
+  const app = { id: "app-1", name: "通讯录" };
+  const manual = replaceMentionToken({ value: "@通", cursor: 2, trigger: "@", candidate: thMiniAppMentionCandidate(app), bindings: [] });
+  const edit = { text: "张三 ", mode: "insert", app, focus: true };
+  const inserted = composerInputReplacement(edit, "给 旧名字 发消息", { start: 2, end: 5 });
+  assert.equal(inserted.text, manual.value + "张三 ");
+  assert.deepEqual(inserted.mentions[0].reference, manual.bindings[0].reference);
+  const sent = mentionMessageForBindings(manual.value, manual.bindings);
+  assert.equal(sent.message, "@通讯录 (TH App appId=app-1)");
+  assert.deepEqual(sent.references, []);
+  assert.deepEqual(sent.mentions, []);
+  assert.equal(composerInputReplacement({ ...edit, mode: "append" }, "😀", { start: 0, end: 0 }).start, 2);
+  assert.deepEqual(composerInputReplacement({ ...edit, mode: "replace", app: undefined }, "hello", { start: 1, end: 2 }),
+    { start: 0, end: 5, text: "张三 ", mentions: [] });
+});
+
+test("composer writers are scoped, reject ambiguous targets and unregister on disposal", () => {
+  const targets = createSessionInputTargets();
+  const scope = ["plane", "instance", "session"];
+  const unregister = targets.register(scope, () => true);
+  assert.equal(targets.write(["other", "instance", "session"], {}), undefined);
+  assert.equal(targets.write(scope, {}), true);
+  const removeDuplicate = targets.register(scope, () => true);
+  assert.equal(targets.write(scope, {}), false);
+  removeDuplicate();
+  unregister();
+  assert.equal(targets.write(scope, {}), undefined);
+});
 const plugin = { kind: "plugin", name: "Docs", path: "plugin://docs" };
 const mentionLoader = fs.readFileSync(new URL("../src/components/ai-session/useAiSessionMentions.ts", import.meta.url), "utf8");
 const queries = fs.readFileSync(new URL("../src/api/queries.ts", import.meta.url), "utf8");

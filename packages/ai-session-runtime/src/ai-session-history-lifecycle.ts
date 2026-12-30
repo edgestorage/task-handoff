@@ -18,6 +18,7 @@ export function aiSessionHistoryTurns(session: AiSessionStatus): AiSessionHistor
   const turns = (session.turns || []).slice(-50).map((turn) => AiSessionHistoryTurnSchema.parse({
     id: turn.id,
     providerTurnId: turn.providerTurnId,
+    goalTriggerObjective: turn.goalTriggerObjective,
     userPrompt: turn.userPrompt,
     userMessages: turn.userMessages,
     status: turn.status,

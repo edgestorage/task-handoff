@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
-import { AiSessionConversationAttachmentSchema, readAiSessionMentionSpans, readAiSessionMessageTrigger } from "@task-handoff/protocol/ai-sessions";
+import { AiSessionConversationAttachmentSchema, AiSessionGoalSchema, readAiSessionMentionSpans, readAiSessionMessageTrigger } from "@task-handoff/protocol/ai-sessions";
 import type {
   AiSessionPhase,
   AiSessionSnapshotInput,
@@ -180,12 +180,18 @@ export function normalizeTurns(values?: unknown[], meta: TurnMeta = {}) {
     if (!record) {
       continue;
     }
+    const userPrompt = record.userPrompt ? messageText(record.userPrompt) : undefined;
+    const userMessages = normalizeUserMessages(record.userMessages);
+    const goalTriggerObjective = !userPrompt && !userMessages?.length && record.goalTriggerObjective
+      ? AiSessionGoalSchema.shape.objective.safeParse(record.goalTriggerObjective).data
+      : undefined;
     const turn = {
       id: record.id ? compact(record.id, 240) : legacyTurnId(record, index),
       providerTurnId: record.providerTurnId ? compact(record.providerTurnId, 240) : meta.providerTurnId,
       source: record.source || meta.source,
-      userPrompt: record.userPrompt ? messageText(record.userPrompt) : undefined,
-      userMessages: normalizeUserMessages(record.userMessages),
+      ...(goalTriggerObjective ? { goalTriggerObjective } : {}),
+      userPrompt,
+      userMessages,
       status: record.status || "completed",
       phase: record.phase,
       summary: record.summary ? compact(record.summary, 1000) : undefined,
@@ -425,6 +431,7 @@ export function nextActiveTurnId(current: AiSessionStatus, event: Pick<AiSession
 
 export type TurnUpdatePatch = {
   activeTurnId?: AiSessionStatus["activeTurnId"];
+  goalTriggerObjective?: string;
   userPrompt?: AiSessionStatus["userPrompt"];
   turns?: AiSessionStatus["turns"];
   status?: AiSessionStatus["status"];
@@ -454,10 +461,12 @@ export function updateTurns(
   const merged = mergeTurns(current, patch.turns, meta);
   const turns = merged.turns;
   const activeTurnId = patch.activeTurnId ? compact(patch.activeTurnId, 240) : "";
-  const activeTurnPrompt = activeTurnId
-    ? patch.turns?.find((turn) => sharesTurnIdentity(turn, { id: activeTurnId }))?.userPrompt
+  const activeTurnSnapshot = activeTurnId
+    ? patch.turns?.find((turn) => sharesTurnIdentity(turn, { id: activeTurnId }))
     : undefined;
-  const prompt = messageText(activeTurnPrompt || patch.userPrompt);
+  const prompt = messageText(activeTurnSnapshot
+    ? activeTurnSnapshot.userPrompt ?? activeTurnSnapshot.userMessages?.at(-1)?.text
+    : patch.userPrompt);
   if (prompt) {
     const last = turns.at(-1);
     const activeTurnIndex = activeTurnId ? findTurnIndex(turns, { id: activeTurnId }) : -1;
@@ -606,6 +615,7 @@ export function updateTurns(
       last = {
         id: activeTurnId,
         ...meta,
+        goalTriggerObjective: patch.goalTriggerObjective,
         status: turnStatusFromSessionStatus(patch.status),
         phase: patch.phase,
         revision: 1,

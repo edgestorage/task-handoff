@@ -17,6 +17,7 @@ export type RuntimeLifecycleObservation = {
 
 export type InstanceLifecycleEvent =
   | { type: "start-requested" }
+  | { type: "local-process-spawned" }
   | { type: "restart-requested" }
   | { type: "stop-requested" }
   | { type: "stop-failed"; baseline: ControlledInstance }
@@ -94,6 +95,15 @@ export function reduceInstanceLifecycle(
   observedAt = new Date().toISOString(),
 ) {
   switch (event.type) {
+    case "local-process-spawned":
+      if (current.runtime.kind !== "local") return current;
+      return ControlledInstanceSchema.parse({
+        ...current,
+        status: "registering",
+        ready: false,
+        processIncarnationId: undefined,
+        updatedAt: observedAt,
+      });
     case "start-requested":
       return ControlledInstanceSchema.parse({
         ...current,

@@ -1,7 +1,4 @@
-import {
-  aiSessionMessageForMentionSpans,
-  type AiSessionReference,
-} from "@task-handoff/protocol/ai-sessions";
+import { composerMessage, composerMentionToken, type ComposerReference } from "@task-handoff/control-plane-client";
 import { mentionCandidateKey, mentionTokenAt, type ComposerMentionCandidate } from "@task-handoff/control-plane-client";
 export { mentionCandidateKey, mentionTokenAt, mergeMentionCandidates, sortMentionCandidates, type AiSessionMentionToken, type ComposerMentionCandidate } from "@task-handoff/control-plane-client";
 
@@ -18,7 +15,7 @@ export type AiSessionMentionBinding = {
   token: string;
   start: number;
   end: number;
-  reference: AiSessionReference;
+  reference: ComposerReference;
   preview?: AiSessionMentionPreview;
 };
 
@@ -28,7 +25,7 @@ export function mentionCandidateIndex(candidates: readonly ComposerMentionCandid
   return index >= 0 ? index : 0;
 }
 
-const STRUCTURED_KINDS = new Set(["plugin", "skill", "app", "terminal", "instance", "ai-session", "browser-tab"]);
+const STRUCTURED_KINDS = new Set(["plugin", "skill", "app", "th-mini-app", "terminal", "instance", "ai-session", "browser-tab"]);
 
 export function reconcileMentionBindings(value: string, bindings: AiSessionMentionBinding[]) {
   let end = 0;
@@ -51,7 +48,7 @@ export function replaceMentionToken(input: {
   const active = mentionTokenAt(input.value, input.cursor, input.trigger);
   if (!active) return undefined;
   const structured = STRUCTURED_KINDS.has(input.candidate.kind) || input.bindReference === true;
-  const token = structured ? `${input.trigger}${mentionLabel(input.candidate.name)}` : input.candidate.path;
+  const token = structured ? composerMentionToken(input.trigger, input.candidate) : input.candidate.path;
   const needsSpace = active.end >= input.value.length || !/\s/.test(input.value[active.end] || "");
   const inserted = `${token}${needsSpace ? " " : ""}`;
   const value = `${input.value.slice(0, active.start)}${inserted}${input.value.slice(active.end)}`;
@@ -68,10 +65,10 @@ export function replaceMentionToken(input: {
       start: active.start,
       end: active.start + token.length,
       reference: {
-        kind: input.candidate.kind as AiSessionReference["kind"],
+        kind: input.candidate.kind,
         name: input.candidate.name,
         path: input.candidate.path,
-      } as AiSessionReference,
+      } as ComposerReference,
       ...mentionCandidatePreview(input.candidate),
     });
   }
@@ -87,7 +84,7 @@ export function insertMentionCandidate(input: {
 }) {
   const cursor = Math.max(0, Math.min(input.cursor, input.value.length));
   const structured = STRUCTURED_KINDS.has(input.candidate.kind) || input.bindReference === true;
-  const token = structured ? `${input.trigger}${mentionLabel(input.candidate.name)}` : input.candidate.path;
+  const token = structured ? composerMentionToken(input.trigger, input.candidate) : input.candidate.path;
   const prefix = cursor > 0 && !/\s/.test(input.value[cursor - 1] || "") ? " " : "";
   const suffix = cursor >= input.value.length || !/\s/.test(input.value[cursor] || "") ? " " : "";
   const inserted = `${prefix}${token}${suffix}`;
@@ -100,10 +97,10 @@ export function insertMentionCandidate(input: {
         start: tokenStart,
         end: tokenEnd,
         reference: {
-          kind: input.candidate.kind as AiSessionReference["kind"],
+          kind: input.candidate.kind,
           name: input.candidate.name,
           path: input.candidate.path,
-        } as AiSessionReference,
+        } as ComposerReference,
         ...mentionCandidatePreview(input.candidate),
       }
     : undefined;
@@ -129,15 +126,11 @@ export function withoutAutomaticMention(value: string, bindings: AiSessionMentio
 }
 
 export function mentionMessageForBindings(value: string, bindings: AiSessionMentionBinding[]) {
-  return aiSessionMessageForMentionSpans(value, reconcileMentionBindings(value, bindings));
+  return composerMessage(value, reconcileMentionBindings(value, bindings));
 }
 
 export function referencesForBindings(value: string, bindings: AiSessionMentionBinding[]) {
   return mentionMessageForBindings(value, bindings).references;
-}
-
-function mentionLabel(name: string) {
-  return name.trim().replace(/\s+/g, "-");
 }
 
 function mentionCandidatePreview(candidate: ComposerMentionCandidate) {

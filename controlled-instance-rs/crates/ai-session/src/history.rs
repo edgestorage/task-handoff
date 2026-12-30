@@ -19,7 +19,8 @@ use thiserror::Error;
 
 use crate::{AiSession, AiSessionModelSelection};
 
-const HISTORY_TURN_FIELDS: [&str; 12] = [
+const HISTORY_TURN_FIELDS: [&str; 13] = [
+    "goalTriggerObjective",
     "id",
     "providerTurnId",
     "userPrompt",
@@ -968,6 +969,11 @@ fn sanitize_turn(value: &Value) -> Option<Value> {
     let mut turn = Map::new();
     turn.insert("id".to_string(), Value::String(id));
     insert_optional(&mut turn, "providerTurnId", provider_turn_id);
+    insert_optional(
+        &mut turn,
+        "goalTriggerObjective",
+        required_trimmed(record.get("goalTriggerObjective"), 4000),
+    );
     insert_optional(&mut turn, "userPrompt", user_prompt);
     if let Some(value) = user_messages {
         turn.insert("userMessages".to_string(), value);

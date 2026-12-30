@@ -112,6 +112,7 @@ export class NodeStoryStore {
         id: createId("story"), title: parsed.title, description: parsed.description,
         createdAt: timestamp, updatedAt: timestamp,
         maxIdleAiSessions: parsed.maxIdleAiSessions ?? STORY_DEFAULT_MAX_IDLE_AI_SESSIONS,
+        maxVisibleDocuments: parsed.maxVisibleDocuments,
         nextDocumentSequence: 1,
         // 新建 Story 的 Agent 工具默认策略由协议定义，落库时物化，保证与客户端草稿一致。
         agentToolsContent: DEFAULT_STORY_AGENT_TOOL_POLICY.content,
@@ -170,6 +171,7 @@ export class NodeStoryStore {
         ...(parsed.title !== undefined ? { title: parsed.title } : {}),
         ...(parsed.description !== undefined ? { description: parsed.description || null } : {}),
         ...(parsed.maxIdleAiSessions !== undefined ? { maxIdleAiSessions: parsed.maxIdleAiSessions } : {}),
+        ...(parsed.maxVisibleDocuments !== undefined ? { maxVisibleDocuments: parsed.maxVisibleDocuments } : {}),
         updatedAt: timestamp,
       });
     });
@@ -476,6 +478,7 @@ export class NodeStoryStore {
     return StorySchema.parse({
       id: story.id, ownerNodeId: this.ownerNodeId, title: story.title,
       description: story.description || undefined, actions, documents: valid,
+      maxVisibleDocuments: story.maxVisibleDocuments,
       createdAt: story.createdAt, updatedAt: story.updatedAt, archivedAt: story.archivedAt || undefined,
     });
   }

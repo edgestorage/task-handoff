@@ -218,7 +218,7 @@ function runtimePathBasename(path: string) {
 
 <style scoped>
 .ai-session-activity-group {
-  --ai-session-activity-gap: 6px;
+  --ai-session-activity-gap: var(--tool-activity-gap, 6px);
   display: grid;
   gap: var(--ai-session-activity-gap);
   min-width: 0;
@@ -278,7 +278,7 @@ function runtimePathBasename(path: string) {
   min-width: 0;
   color: var(--text-muted);
   font-size: 14px;
-  line-height: 1.45;
+  line-height: var(--tool-activity-line-height, 1.45);
   list-style: none;
   white-space: nowrap;
 }

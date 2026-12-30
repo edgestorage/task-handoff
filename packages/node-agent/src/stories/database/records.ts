@@ -14,6 +14,7 @@ export const StoryAutomationExecutionInputSchema = z.object({
   prompt: z.string().trim().min(1).max(32_000),
   sessionPreset: StorySessionPresetSchema.optional(),
   cwd: z.string().trim().min(1).max(4096),
+  reuseWhenBusy: StoryAutomationPolicySchema.shape.whenBusy.removeDefault().optional(),
 });
 
 export const StoredStoryAutomationScheduleSchema = StoryAutomationScheduleSchema;

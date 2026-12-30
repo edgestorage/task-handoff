@@ -89,9 +89,9 @@ test("official Codex app-server launch forces openai and removes ambient API-key
       "-c", "mcp_servers.task_handoff.url='https://tools.example/mcp'",
       "-c", "mcp_servers.task_handoff.bearer_token_env_var='TASK_HANDOFF_AGENT_TOOLS_TOKEN'",
       "-c", "mcp_servers.task_handoff.tool_input_schema_max_bytes=8192",
-      "-c", "mcp_servers.th_mini_app.url='https://tools.example/th-mini-app/mcp'",
-      "-c", "mcp_servers.th_mini_app.bearer_token_env_var='TASK_HANDOFF_AGENT_TOOLS_TOKEN'",
-      "-c", "mcp_servers.th_mini_app.tool_input_schema_max_bytes=8192",
+      "-c", "mcp_servers.th_app.url='https://tools.example/th-app/mcp'",
+      "-c", "mcp_servers.th_app.bearer_token_env_var='TASK_HANDOFF_AGENT_TOOLS_TOKEN'",
+      "-c", "mcp_servers.th_app.tool_input_schema_max_bytes=8192",
       "-c", "model_provider='openai'",
     ]);
     assert.equal(spawn.args.includes("app-server"), true);

@@ -73,7 +73,7 @@ test("typing preserves the active mention and reloads candidate data silently", 
   assert.match(composer, /const mentionListEntries = computed\(\(\) => hoverMentionListEntries\(/);
   assert.match(composer, /const activeMentionIndex = computed\(\(\) => \{[\s\S]*mentionListEntries\.value\.findIndex\(\(entry\) => entry\.key === activeMentionKey\.value\)/);
   assert.match(composer, /if \(!mentions\.open\.value\) activeMentionKey\.value = "";/);
-  assert.match(mentionLoader, /if \(!current \|\| \(current\.kind === "session" && !current\.cwd\) \|\| !hasAiSessionMentions\(current\.mentions\)\) \{/);
+  assert.match(mentionLoader, /if \(!current \|\| \(current\.kind === "session" && !current\.cwd\) \|\| \(!current\.miniApps && !hasAiSessionMentions\(current\.mentions\)\)\) \{/);
   assert.doesNotMatch(mentionLoader, /current\.provider !== "codex"/);
   const scheduleStart = mentionLoader.indexOf("function scheduleFileSearch");
   const scheduleEnd = mentionLoader.indexOf("function close", scheduleStart);
@@ -140,7 +140,7 @@ test("the composer restores focus after submitting through a temporary busy stat
   const submit = composer.slice(composer.indexOf("function submit()"), composer.indexOf("function handleInputKeydown"));
   assert.match(submit, /emit\("run"[\s\S]*retainFocusAfterAction\(\);/);
   assert.match(composer, /watch\(\(\) => props\.busy, \(busy\) => \{[\s\S]*else if \(restoreFocusAfterAction\)[\s\S]*focus\(\);/);
-  assert.match(panel, /async function sendSelectedSessionMessage[\s\S]*finally \{\s*aiSessionActionBusy\.value = false;\s*composerEl\.value\?\.focus\(\);/);
+  assert.match(panel, /async function sendSelectedSessionMessage[\s\S]*finally \{\s*sendingConversation\.value = false;\s*aiSessionActionBusy\.value = false;\s*if \(props\.instance\.id === instanceId && selectedSession\.value\?\.id === session\.id\) composerEl\.value\?\.focus\(\);/);
   assert.match(board, /async function sendSelectedSessionMessage[\s\S]*finally \{\s*aiSessionActionBusy\.value = false;\s*floatingDockEl\.value\?\.focusComposer\(\);/);
 });
 

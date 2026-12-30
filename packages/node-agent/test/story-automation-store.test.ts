@@ -30,6 +30,7 @@ async function fixture() {
       targetInstanceId: "instance_1",
       prompt: "Keep {{literal}} unchanged",
       cwd: "/workspace",
+      reuseWhenBusy: "queue",
     },
   });
   return { ...databaseFixture, store, automation, createRun };
@@ -82,16 +83,35 @@ test("Story Automation update and delete enforce atomic expectedUpdatedAt", asyn
   }
 });
 
-test("Story Automation store retains all active runs and only the newest 100 terminal runs", async () => {
+test("v0.0.85 policies keep independent sessions and legacy edits preserve an explicit session mode", async () => {
+  const { close, repository, store, automation } = await fixture();
+  try {
+    assert.equal(automation.policy.sessionMode, "reuse");
+    const policy = { maxConcurrentRuns: 3, whenBusy: "skip" as const };
+    await repository.automations.update(automation.id, { policy });
+    assert.deepEqual((await store.get(automation.id))?.policy, { ...policy, sessionMode: "new" });
+    await store.update(automation.id, { policy: { ...policy, sessionMode: "reuse" } });
+    const updated = await store.update(automation.id, { policy });
+    assert.deepEqual(updated?.policy, { ...policy, maxConcurrentRuns: 1, sessionMode: "reuse" });
+  } finally { await close(); }
+});
+
+test("Story Automation history preserves the last session within its 100 terminal runs after repeated skips", async () => {
   const { close, store, automation, createRun } = await fixture();
   try {
+    const original = await createRun("original");
+    await store.transition(original.id, "dispatching");
+    await store.transition(original.id, "running", { aiSessionId: "session_original" });
+    await store.transition(original.id, "completed");
     const active = await createRun("active");
     for (let index = 0; index < 105; index += 1) {
       const run = await createRun(`terminal_${index}`);
       await store.transition(run.id, "skipped", { error: { code: "TEST", message: "test" } });
     }
     const runs = await store.runsFor(automation.id);
-    assert.equal(runs.filter((run) => run.status === "skipped").length, 100);
+    assert.equal(runs.filter((run) => run.status === "skipped").length, 99);
+    assert.equal((await store.transition(active.id, "dispatching")).aiSessionId, "session_original");
+    assert.equal((await store.run(active.id))?.aiSessionId, undefined);
     assert.equal(runs.some((run) => run.id === active.id), true);
     await assert.rejects(() => store.delete(automation.id), (error: any) => error.code === "STORY_AUTOMATION_RUN_ACTIVE");
   } finally {

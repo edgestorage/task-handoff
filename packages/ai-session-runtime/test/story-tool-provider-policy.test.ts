@@ -10,11 +10,11 @@ test("Codex Story MCP config is isolated per thread allowlist", () => {
     model_reasoning_effort: "high",
     "mcp_servers.task_handoff.enabled": true,
     "mcp_servers.task_handoff.enabled_tools": ["story_list_content", "story_list_actions"],
-    "mcp_servers.th_mini_app.enabled": false,
+    "mcp_servers.th_app.enabled": false,
   });
   assert.deepEqual(codexThreadConfig(undefined, []), {
     "mcp_servers.task_handoff.enabled": false,
-    "mcp_servers.th_mini_app.enabled": false,
+    "mcp_servers.th_app.enabled": false,
   });
 });
 
@@ -54,7 +54,7 @@ test("Agent invocation is projected into provider thread policy only when grante
   assert.deepEqual(codexThreadConfig(undefined, ["agent_run"]), {
     "mcp_servers.task_handoff.enabled": true,
     "mcp_servers.task_handoff.enabled_tools": ["agent_run"],
-    "mcp_servers.th_mini_app.enabled": false,
+    "mcp_servers.th_app.enabled": false,
   });
 });
 
@@ -68,12 +68,12 @@ test("Codex separates TH App permissions by MCP server while OpenCode uses exact
     "mcp_servers.task_handoff.enabled": true,
     "mcp_servers.task_handoff.enabled_tools": ["browser_cdp_access"],
     "mcp_servers.task_handoff.omit_tools_from": ["deferred", "code_mode"],
-    "mcp_servers.th_mini_app.enabled": true,
-    "mcp_servers.th_mini_app.enabled_tools": ["th_mini_app_list", "th_mini_app_create"],
+    "mcp_servers.th_app.enabled": true,
+    "mcp_servers.th_app.enabled_tools": ["list", "create"],
   });
   assert.deepEqual(codexThreadConfig(undefined, ["th_mini_app_call"], true), {
     "mcp_servers.task_handoff.enabled": false,
-    "mcp_servers.th_mini_app.enabled": true,
-    "mcp_servers.th_mini_app.enabled_tools": ["th_mini_app_call"],
+    "mcp_servers.th_app.enabled": true,
+    "mcp_servers.th_app.enabled_tools": ["call"],
   });
 });

@@ -116,6 +116,23 @@ fn validate_story_automation_create(body: &Value) -> Result<Value, Vec<Issue>> {
     let mut issues = Vec::new();
     let mut normalized = Map::new();
 
+    if let Some(value) = object.get("reuseSession") {
+        if let Some(target) = required_object(Some(value), &["reuseSession"], &mut issues) {
+            let id = required_text(target, "id", &["reuseSession", "id"], 1, 120, &mut issues);
+            let busy = required_enum(
+                target,
+                "whenBusy",
+                &["reuseSession", "whenBusy"],
+                &["skip", "queue"],
+                &mut issues,
+            );
+            normalized.insert(
+                "reuseSession".to_string(),
+                serde_json::json!({ "id": id, "whenBusy": busy }),
+            );
+        }
+    }
+
     if let Some(value) = required_text(object, "agent", &["agent"], 1, 80, &mut issues) {
         normalized.insert("agent".to_string(), Value::String(value));
     }
@@ -2415,6 +2432,15 @@ mod tests {
         assert_eq!(normalized["cwdFolderId"], "folder");
         assert_eq!(normalized["message"], "run");
         assert_eq!(normalized["gitSelection"]["branch"], "main");
+
+        let mut reuse = story.clone();
+        reuse["reuseSession"] = json!({"id": " session_1 ", "whenBusy": "skip"});
+        assert_eq!(
+            normalize_story_automation_create_body(&reuse).unwrap()["reuseSession"],
+            json!({"id": "session_1", "whenBusy": "skip"})
+        );
+        reuse["reuseSession"]["whenBusy"] = json!("invalid");
+        assert!(normalize_story_automation_create_body(&reuse).is_err());
 
         let mut oversized_story = story.clone();
         oversized_story["storyId"] = json!("😀".repeat(121));

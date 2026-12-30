@@ -1,4 +1,5 @@
-import type { AiSessionMentionSpan, AiSessionModelSelection, AiSessionPermissionMode, AiSessionReasoningEffort } from '@task-handoff/protocol/ai-sessions';
+import type { ComposerSpan } from '@task-handoff/control-plane-client';
+import type { AiSessionModelSelection, AiSessionPermissionMode, AiSessionReasoningEffort } from '@task-handoff/protocol/ai-sessions';
 import type { MobileModelGroup } from './model-selection';
 import type { SharedValue } from 'react-native-reanimated';
 import type { ComposerMentionContext } from './use-composer-mentions';
@@ -15,6 +16,7 @@ export type SessionComposerProps = {
   commandTrigger?: string;
   editable: boolean;
   editingLabel?: string;
+  embedded?: boolean;
   expandedHeight: SharedValue<number>;
   expansion: SharedValue<number>;
   fileDisabled: boolean;
@@ -22,7 +24,9 @@ export type SessionComposerProps = {
   focusRequestKey?: number;
   imageDisabled: boolean;
   mentionContext?: ComposerMentionContext;
-  mentions?: AiSessionMentionSpan[];
+  mentions?: ComposerSpan[];
+  inputScope?: readonly [string, string, string];
+  screenFocused?: boolean;
   mentionTrigger?: string;
   permissionMode: AiSessionPermissionMode;
   permissionModes: AiSessionPermissionMode[];
@@ -51,5 +55,5 @@ export type SessionComposerProps = {
   onPermissionModeChange(mode: AiSessionPermissionMode): void;
   onModelSelectionChange?(selection: AiSessionModelSelection): void;
   onReasoningEffortChange?(effort: AiSessionReasoningEffort): void;
-  onValueChange(value: string, mentions?: AiSessionMentionSpan[]): void;
+  onValueChange(value: string, mentions?: ComposerSpan[]): void;
 };

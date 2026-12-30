@@ -81,6 +81,15 @@ export const ThMiniAppSessionStateSchema = z.object({
 });
 export type ThMiniAppSessionState = z.infer<typeof ThMiniAppSessionStateSchema>;
 
+export const ThMiniAppSessionInputSchema = z.object({
+  text: z.string(),
+  mode: z.enum(["insert", "append", "replace"]).default("insert"),
+  focus: z.boolean().default(true),
+  mentionSelf: z.boolean().default(false),
+});
+export type ThMiniAppSessionInput = z.output<typeof ThMiniAppSessionInputSchema>;
+export type ThMiniAppSessionInputOptions = z.input<typeof ThMiniAppSessionInputSchema>;
+
 export const ThMiniAppSessionMessageSchema = z.object({
   text: z.string().trim().min(1),
   mode: z.enum(["auto", "queue", "steer", "immediate"]).default("auto"),
@@ -102,6 +111,7 @@ const sessionRequest = z.object({
 
 export const ThMiniAppSdkRequestSchema = z.discriminatedUnion("operation", [
   sessionRequest.extend({ operation: z.literal("session.getState"), payload: z.object({}) }),
+  sessionRequest.extend({ operation: z.literal("session.setInput"), payload: ThMiniAppSessionInputSchema }),
   sessionRequest.extend({ operation: z.literal("session.sendMessage"), payload: ThMiniAppSessionMessageSchema }),
   z
     .object({

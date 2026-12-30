@@ -217,11 +217,86 @@ pub struct ThMiniAppBackendRuntime {
     pub node: Option<ThMiniAppNodeRuntime>,
 }
 
+const HOST_PERMISSIONS: &[&str] = &["session.read", "session.write"];
+const BACKEND_OPERATIONS: &[&str] = &[
+    "storage", "fs.read", "fs.write", "ai.read", "ai.write", "http",
+];
+
+#[derive(Debug, Default, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum ThMiniAppPermissionMode {
+    #[default]
+    Declarative,
+    Enforced,
+}
+
+fn present<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
+    deserializer: D,
+) -> Result<Option<T>, D::Error> {
+    T::deserialize(deserializer).map(Some)
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct ThMiniAppBackendMethod {
+    #[serde(flatten)]
+    pub descriptor: ThMiniAppMethodDescriptor,
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub operations: Option<Vec<String>>,
+}
+
+impl std::ops::Deref for ThMiniAppBackendMethod {
+    type Target = ThMiniAppMethodDescriptor;
+
+    fn deref(&self) -> &Self::Target {
+        &self.descriptor
+    }
+}
+
+impl ThMiniAppBackendMethod {
+    pub(crate) fn effective_grants(
+        &self,
+        mode: ThMiniAppPermissionMode,
+        mut available: Vec<ThMiniAppCapability>,
+    ) -> (Vec<ThMiniAppCapability>, Option<Vec<String>>) {
+        let operations = match mode {
+            ThMiniAppPermissionMode::Declarative => None,
+            ThMiniAppPermissionMode::Enforced if !self.capabilities.is_empty() => {
+                available.retain(|capability| self.capabilities.contains(capability));
+                None
+            }
+            ThMiniAppPermissionMode::Enforced => Some(self.operations.clone().unwrap_or_default()),
+        };
+        (available, operations)
+    }
+
+    pub fn catalog_descriptor(&self) -> ThMiniAppMethodDescriptor {
+        // Compatibility for v0.0.85: file capabilities depend on the path, not just the operation.
+        let mut descriptor = self.descriptor.clone();
+        for operation in self.operations.iter().flatten() {
+            let capability = match operation.split('.').next() {
+                Some("storage") => ThMiniAppCapability::Storage,
+                Some("ai") => ThMiniAppCapability::Ai,
+                Some("http") => ThMiniAppCapability::HttpFetch,
+                _ => continue,
+            };
+            if !descriptor.capabilities.contains(&capability) {
+                descriptor.capabilities.push(capability);
+            }
+        }
+        descriptor
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ThMiniAppBackendConfig {
     pub runtime: ThMiniAppBackendRuntime,
-    pub methods: Vec<ThMiniAppMethodDescriptor>,
+    pub methods: Vec<ThMiniAppBackendMethod>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -280,6 +355,13 @@ pub struct ThMiniAppHostConfig {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ThMiniAppManifest {
+    #[serde(
+        rename = "permissionMode",
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub permission_mode: Option<ThMiniAppPermissionMode>,
     pub schema_version: u32,
     pub kind: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -298,6 +380,29 @@ pub struct ThMiniAppManifest {
     pub tools: Option<Vec<ThMiniAppAgentTool>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub host: Option<ThMiniAppHostConfig>,
+}
+
+impl ThMiniAppManifest {
+    pub fn effective_host_permissions(&self) -> Vec<String> {
+        let mut grants = Vec::new();
+        for permission in HOST_PERMISSIONS {
+            if self.permission_mode == Some(ThMiniAppPermissionMode::Enforced)
+                && !self
+                    .host
+                    .as_ref()
+                    .is_some_and(|host| host.permissions.iter().any(|name| name == permission))
+            {
+                continue;
+            }
+            // Compatibility for v0.0.85: Bridge clients consume individual action grants.
+            if *permission == "session.write" {
+                grants.extend(["session.input", "session.send", "session.steer"].map(String::from));
+            } else {
+                grants.push(permission.to_string());
+            }
+        }
+        grants
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -338,6 +443,7 @@ pub struct ThMiniAppStoredArtifact {
 
 #[derive(Debug, Clone)]
 pub struct ThMiniAppBackendPackage {
+    pub permission_mode: ThMiniAppPermissionMode,
     pub tool_names: Vec<String>,
     pub artifact: ThMiniAppStoredArtifact,
     pub manifest: ThMiniAppBackendConfig,
@@ -997,11 +1103,7 @@ fn validate_host_and_tools(manifest: &ThMiniAppManifest) -> Result<(), ThMiniApp
     if let Some(host) = &manifest.host {
         let mut seen = HashSet::new();
         for permission in &host.permissions {
-            if !matches!(
-                permission.as_str(),
-                "session.read" | "session.send" | "session.steer"
-            ) || !seen.insert(permission)
-            {
+            if !HOST_PERMISSIONS.contains(&permission.as_str()) || !seen.insert(permission) {
                 return Err(ThMiniAppPackageError::at(
                     ThMiniAppPackageErrorCode::InvalidManifest,
                     "Unknown or duplicate host permission.",
@@ -1259,14 +1361,19 @@ fn validate_backend_config(manifest: &ThMiniAppBackendConfig) -> Result<(), ThMi
                 ));
             }
         }
-        if capabilities.contains(&ThMiniAppCapability::WorkspaceWrite)
-            && !capabilities.contains(&ThMiniAppCapability::WorkspaceRead)
-        {
-            return Err(ThMiniAppPackageError::at(
-                ThMiniAppPackageErrorCode::InvalidManifest,
-                "workspace.write requires workspace.read.",
-                format!("methods[{index}].capabilities"),
-            ));
+        if let Some(operations) = &method.operations {
+            let mut seen = HashSet::new();
+            if !capabilities.is_empty()
+                || operations.iter().any(|operation| {
+                    !BACKEND_OPERATIONS.contains(&operation.as_str()) || !seen.insert(operation)
+                })
+            {
+                return Err(ThMiniAppPackageError::at(
+                    ThMiniAppPackageErrorCode::InvalidManifest,
+                    "Use known, unique operations without legacy capabilities.",
+                    format!("methods[{index}].operations"),
+                ));
+            }
         }
         validate_json_schema(
             &method.input_schema,
@@ -1362,6 +1469,21 @@ fn parse_manifest(value: Value) -> Result<ThMiniAppManifest, ThMiniAppPackageErr
     validate_frontend_config(&manifest.frontend)?;
     if let Some(backend) = manifest.backend.as_ref() {
         validate_backend_config(backend)?;
+    }
+    // Compatibility for v0.0.85: normalize legacy send/steer declarations on read only.
+    if manifest.permission_mode.is_none() {
+        if let Some(host) = &mut manifest.host {
+            let names: HashSet<_> = host.permissions.iter().map(String::as_str).collect();
+            if names.len() == host.permissions.len()
+                && names
+                    .iter()
+                    .all(|name| matches!(*name, "session.read" | "session.send" | "session.steer"))
+                && (names.contains("session.send") || names.contains("session.steer"))
+            {
+                host.permissions.retain(|name| name == "session.read");
+                host.permissions.push("session.write".into());
+            }
+        }
     }
     validate_host_and_tools(&manifest)?;
     Ok(manifest)
@@ -2699,6 +2821,7 @@ impl ThMiniAppPackageStore {
                 _ => None,
             })
             .collect();
+        let permission_mode = manifest.permission_mode.unwrap_or_default();
         let manifest = manifest.backend.ok_or_else(|| {
             ThMiniAppPackageError::new(
                 ThMiniAppPackageErrorCode::InvalidManifest,
@@ -2722,6 +2845,7 @@ impl ThMiniAppPackageStore {
             ));
         }
         Ok(ThMiniAppBackendPackage {
+            permission_mode,
             tool_names,
             artifact,
             manifest,
@@ -2983,7 +3107,7 @@ impl ThMiniAppPackageStore {
 pub fn backend_method<'a>(
     manifest: &'a ThMiniAppBackendConfig,
     method_id: &str,
-) -> Option<&'a ThMiniAppMethodDescriptor> {
+) -> Option<&'a ThMiniAppBackendMethod> {
     manifest
         .methods
         .iter()
@@ -3230,6 +3354,44 @@ mod tests {
         )
         .expect("manifest matrix json");
         let base = fixture["base"].clone();
+        assert_eq!(
+            fixture["permissionCatalog"]["host"],
+            json!(HOST_PERMISSIONS)
+        );
+        assert_eq!(
+            fixture["permissionCatalog"]["backend"],
+            json!(BACKEND_OPERATIONS)
+        );
+        let mut legacy = parse_manifest(base.clone()).expect("v0.0.85 manifest");
+        assert_eq!(legacy.permission_mode, None);
+        assert_eq!(
+            legacy.effective_host_permissions(),
+            [
+                "session.read",
+                "session.input",
+                "session.send",
+                "session.steer"
+            ]
+        );
+        legacy.permission_mode = Some(ThMiniAppPermissionMode::Enforced);
+        assert!(legacy.effective_host_permissions().is_empty());
+        legacy.host = Some(ThMiniAppHostConfig {
+            permissions: vec!["session.write".into()],
+        });
+        assert_eq!(
+            legacy.effective_host_permissions(),
+            ["session.input", "session.send", "session.steer"]
+        );
+        for mode in ["declarative", "enforced"] {
+            for case in fixture["methodCases"].as_array().unwrap() {
+                let mut value = base.clone();
+                value["permissionMode"] = json!(mode);
+                let method = value["backend"]["methods"][0].as_object_mut().unwrap();
+                method.remove("capabilities");
+                method.extend(case["declarations"].as_object().unwrap().clone());
+                assert_eq!(parse_manifest(value).is_ok(), case["valid"], "{case}");
+            }
+        }
         for case in fixture["cases"].as_array().expect("manifest cases") {
             let patch = case["patch"].as_object().expect("manifest patch");
             let mut value = base.as_object().expect("manifest base").clone();

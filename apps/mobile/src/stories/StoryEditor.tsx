@@ -1,9 +1,12 @@
 import { useEffect, useMemo, useState } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
-import type { ControlPlaneNodeLocalFolder } from '@task-handoff/control-plane-client';
+import { storyDocumentListLimit, type ControlPlaneNodeLocalFolder } from '@task-handoff/control-plane-client';
 import { ASSISTANT_STORY_TITLE } from '@task-handoff/protocol/assistant-stories';
 import {
   STORY_DEFAULT_MAX_IDLE_AI_SESSIONS,
+  STORY_DEFAULT_MAX_VISIBLE_DOCUMENTS,
+  STORY_MAX_DOCUMENTS,
+  StoryMaxVisibleDocumentsSchema,
   STORY_MAX_IDLE_AI_SESSIONS,
   STORY_MIN_IDLE_AI_SESSIONS,
   type Story,
@@ -18,6 +21,7 @@ import {
   nodeAgentCapabilitiesFromPublicNode,
   nodeStoryAgentToolCapabilities,
   nodeStoryContextCapabilities,
+  supportsNodeStoryDocumentListLimit,
 } from '@task-handoff/protocol/node-agent-capabilities';
 
 import { NewSessionContextMenu } from '../ai-sessions/NewSessionContextMenu';
@@ -56,6 +60,8 @@ export function StoryEditor({ storyId, nodeId, onSaved }: { storyId?: string; no
   const [description, setDescription] = useState('');
   const [advancedOpen, setAdvancedOpen] = useState(false);
   const [maxIdleAiSessions, setMaxIdleAiSessions] = useState(String(STORY_DEFAULT_MAX_IDLE_AI_SESSIONS));
+  const [maxVisibleDocuments, setMaxVisibleDocuments] = useState(String(STORY_DEFAULT_MAX_VISIBLE_DOCUMENTS));
+  const [documentLimitNodeId, setDocumentLimitNodeId] = useState<string>();
   const [ownerNodeId, setOwnerNodeId] = useState(() => resolveStoryOwnerNodeId(nodeId || '', nodes));
   const [story, setStory] = useState<Story>();
   const [agentToolPolicy, setAgentToolPolicy] = useState<StoryAgentToolPolicy>({ ...DEFAULT_STORY_AGENT_TOOL_POLICY });
@@ -81,6 +87,9 @@ export function StoryEditor({ storyId, nodeId, onSaved }: { storyId?: string; no
   );
   const selectedOwnerNodeId = resolveStoryOwnerNodeId(ownerNodeId, nodes);
   const parsedMaxIdleAiSessions = parseStoryMaxIdleAiSessions(maxIdleAiSessions);
+  const documentLimitSupported = documentLimitNodeId === selectedOwnerNodeId;
+  const parsedDocumentLimit = StoryMaxVisibleDocumentsSchema.safeParse(Number(maxVisibleDocuments)).data;
+  const invalidDocumentLimit = documentLimitSupported && parsedDocumentLimit === undefined;
   const contextVisible = contextCapabilities.settings
     && (contextCapabilities.projects || contextCapabilities.sessionPrompting);
   const contextDirty = storyContextPrompt !== savedStoryContextPrompt
@@ -109,6 +118,7 @@ export function StoryEditor({ storyId, nodeId, onSaved }: { storyId?: string; no
       setTitle(value.title);
       setDescription(value.description || '');
       setMaxIdleAiSessions(String(settings.maxIdleAiSessions));
+      setMaxVisibleDocuments(String(storyDocumentListLimit(value)));
       if (!ownerNodeResult.ok) {
         setAgentToolState('unavailable');
         return;
@@ -165,7 +175,11 @@ export function StoryEditor({ storyId, nodeId, onSaved }: { storyId?: string; no
       setContextError(undefined);
     });
     void Promise.all([
-      api.resources.node(selectedOwnerNodeId),
+      api.resources.node(selectedOwnerNodeId).then((node) => {
+        const capabilities = nodeAgentCapabilitiesFromPublicNode(node.capabilities);
+        if (!cancelled) setDocumentLimitNodeId(supportsNodeStoryDocumentListLimit(capabilities) ? selectedOwnerNodeId : undefined);
+        return node;
+      }),
       api.resources.nodeLocalFolders(selectedOwnerNodeId, controller.signal),
     ]).then(async ([ownerNode, nextFolders]) => {
       if (cancelled) return;
@@ -227,8 +241,10 @@ export function StoryEditor({ storyId, nodeId, onSaved }: { storyId?: string; no
   const folderById = (folderId: string) => folders.find((folder) => folder.id === folderId);
   const availableFolders = folders.filter((folder) => !projectFolderIds.includes(folder.id));
 
+  const saveDisabled = busy || !title.trim() || !selectedOwnerNodeId || parsedMaxIdleAiSessions === undefined || invalidDocumentLimit;
   const save = async () => {
-    if (!runtime.api || !title.trim() || !selectedOwnerNodeId || parsedMaxIdleAiSessions === undefined) return;
+    if (!runtime.api || saveDisabled) return;
+    const documentLimit = documentLimitSupported ? { maxVisibleDocuments: parsedDocumentLimit } : {};
     const persistedTitle = assistantStory ? ASSISTANT_STORY_TITLE : title.trim();
     setBusy(true);
     setError(undefined);
@@ -237,11 +253,13 @@ export function StoryEditor({ storyId, nodeId, onSaved }: { storyId?: string; no
         ? await runtime.api.stories.update(story.id, story.ownerNodeId, {
           title: persistedTitle,
           description: description.trim() || null,
+          ...documentLimit,
           maxIdleAiSessions: parsedMaxIdleAiSessions,
         })
         : await runtime.api.stories.create(selectedOwnerNodeId, {
           title: persistedTitle,
           description: description.trim() || undefined,
+          ...documentLimit,
           maxIdleAiSessions: parsedMaxIdleAiSessions,
         });
       if (!story) setStory(savedStory);
@@ -270,7 +288,6 @@ export function StoryEditor({ storyId, nodeId, onSaved }: { storyId?: string; no
   };
 
   if (busy && storyId && !story) return <ActivityIndicator accessibilityLabel={t('common.loading')} style={styles.loading} />;
-  const saveDisabled = busy || !title.trim() || !selectedOwnerNodeId || parsedMaxIdleAiSessions === undefined;
   return <ScrollView automaticallyAdjustKeyboardInsets contentInsetAdjustmentBehavior="automatic" contentContainerStyle={[styles.content, { backgroundColor: colors.background }]} keyboardShouldPersistTaps="handled">
     <View style={styles.field}>
       <Text style={[styles.label, { color: colors.text }]}>{t('stories.title')}</Text>
@@ -358,6 +375,19 @@ export function StoryEditor({ storyId, nodeId, onSaved }: { storyId?: string; no
             style={[styles.input, { backgroundColor: colors.surface, borderColor: parsedMaxIdleAiSessions === undefined ? colors.error : colors.border, color: colors.text }]}
           />
         </View>
+
+        {documentLimitSupported ? <View style={styles.field}>
+          <Text style={[styles.label, { color: colors.text }]}>{t('stories.maxVisibleDocuments')}</Text>
+          <TextInput
+            accessibilityLabel={t('stories.maxVisibleDocuments')}
+            inputMode="numeric"
+            keyboardType="number-pad"
+            onChangeText={setMaxVisibleDocuments}
+            value={maxVisibleDocuments}
+            style={[styles.input, { backgroundColor: colors.surface, borderColor: invalidDocumentLimit ? colors.error : colors.border, color: colors.text }]}
+          />
+          {invalidDocumentLimit ? <Text accessibilityRole="alert" style={[styles.error, { color: colors.error }]}>{t('stories.invalidDocumentLimit', { max: STORY_MAX_DOCUMENTS })}</Text> : null}
+        </View> : null}
 
         {contextVisible && contextCapabilities.sessionPrompting && (contextState === 'ready' || !contextCapabilities.projects) ? <View style={styles.contextSettings}>
           <Text style={[styles.sectionTitle, { color: colors.text }]}>{t('stories.storyContextPrompt')}</Text>

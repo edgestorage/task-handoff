@@ -124,7 +124,7 @@ test("runtime rejects unknown methods, invalid input, and invalid output without
   assert.equal(calls, 1);
 });
 
-test("runtime filters methods whose capabilities are unavailable", () => {
+test("declarations do not hide methods when a provider is unavailable", () => {
   const fixture = backendFixture({ capabilities: ["ai"] });
   const provider = new TestingExecutionProvider({ handler: () => ({ ok: true, result: {} }) });
   const runtime = runtimeOptions(provider);
@@ -134,7 +134,7 @@ test("runtime filters methods whose capabilities are unavailable", () => {
     backend: fixture.backend,
     capabilities: capabilityOptions(fixture.root),
   });
-  assert.equal(catalog.methods.length, 0);
+  assert.equal(catalog.methods.length, 1);
   assert.equal(catalog.capabilities.find((entry) => entry.capability === "ai")?.available, false);
 });
 
@@ -220,7 +220,7 @@ test("the same method returns the same contract through local and remote provide
 });
 
 test("host capability calls are scoped to app, workspace, and data roots", async () => {
-  const fixture = backendFixture({ capabilities: ["storage", "workspace.read", "workspace.write"] });
+  const fixture = backendFixture({ capabilities: ["http.fetch"] });
   const workspace = path.join(fixture.root, "workspace");
   fs.mkdirSync(workspace, { recursive: true });
   fs.writeFileSync(path.join(workspace, "input.txt"), "hello");

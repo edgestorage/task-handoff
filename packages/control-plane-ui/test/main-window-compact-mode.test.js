@@ -82,7 +82,7 @@ test("main window compact style is configurable only outside standalone windows"
   assert.match(settingsModal, /:main-window-style-editable="mainWindowStyleEditable"/);
   assert.match(settingsModal, /mainWindowStyleEditable\?: boolean;/);
   assert.match(appearance, /v-if="mainWindowStyleEditable"/);
-  assert.match(appearance, /<ToggleGroup class="main-window-style-choice row-control" type="single" :model-value="mainWindowStyle"/);
+  assert.match(appearance, /<ToggleGroup class="segmented-choice row-control" type="single" :model-value="mainWindowStyle"/);
   assert.match(appearance, /<ToggleGroupItem value="standard" size="sm">/);
   assert.match(appearance, /<ToggleGroupItem value="compact" size="sm">/);
   assert.match(chinese, /windowStyle: "窗口样式"/);

@@ -21,9 +21,9 @@ const FEATURE_DISABLED_FALLBACKS = new Set([
   "ANY /api/internal/node-agent/th-mini-apps/*",
 ]);
 const POST_BASELINE_ROUTES = new Set([
-  "DELETE /api/internal/agent-tools/th-mini-app/mcp",
-  "GET /api/internal/agent-tools/th-mini-app/mcp",
-  "POST /api/internal/agent-tools/th-mini-app/mcp",
+  "DELETE /api/internal/agent-tools/th-app/mcp",
+  "GET /api/internal/agent-tools/th-app/mcp",
+  "POST /api/internal/agent-tools/th-app/mcp",
   "DELETE /api/browser-control/access",
   "DELETE /api/browser-control/creation-context",
   "DELETE /api/browser-control/sources/{}",

@@ -159,13 +159,13 @@ export const ThMiniAppAgentAppSummarySchema = z
   });
 export type ThMiniAppAgentAppSummary = z.infer<typeof ThMiniAppAgentAppSummarySchema>;
 
-const ThMiniAppAgentAppIdSchema = ThMiniAppIdSchema.describe("App id from th_mini_app_list or th_mini_app_create.");
+const ThMiniAppAgentAppIdSchema = ThMiniAppIdSchema.describe("App id from list or create.");
 export const ThMiniAppAgentDescribeInputSchema = z.object({ appId: ThMiniAppAgentAppIdSchema });
 export const ThMiniAppAgentPresentInputSchema = z.object({ appId: ThMiniAppAgentAppIdSchema });
 export const ThMiniAppAgentCallInputSchema = z
   .object({
     appId: ThMiniAppAgentAppIdSchema,
-    name: ThMiniAppAgentToolNameSchema.describe("Exact tool name from th_mini_app_describe."),
+    name: ThMiniAppAgentToolNameSchema.describe("Exact tool name from describe."),
     arguments: z.record(z.string(), z.unknown()).default({}).describe("Object matching that tool's inputSchema, not a JSON string. Defaults to {}."),
   });
 export const ThMiniAppAgentCloseInputSchema = z.object({});

@@ -218,8 +218,11 @@ export function aiSessionTurnBodyRevision(turn: NonNullable<AiSessionStatus["tur
 }
 
 export function aiSessionConversationTurns(session: AiSessionStatus) {
+  const activeTurnId = session.activeTurnId;
   return (session.turns || []).filter((turn) => (
-    turn.userPrompt?.trim()
+    (activeTurnId && (turn.id === activeTurnId || turn.providerTurnId === activeTurnId))
+    || turn.goalTriggerObjective
+    || turn.userPrompt?.trim()
     || turn.userMessages?.some((message) => message.text.trim() || message.attachments.length)
     || turn.lastMessage?.trim()
     || turn.summary?.trim()

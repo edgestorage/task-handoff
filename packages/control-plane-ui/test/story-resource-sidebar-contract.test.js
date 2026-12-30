@@ -26,6 +26,23 @@ const tabRename = fs.readFileSync(new URL("../src/apps/control-plane/shared/reso
 const zhStories = fs.readFileSync(new URL("../src/i18n/locales/zh-CN/stories.ts", import.meta.url), "utf8");
 const enStories = fs.readFileSync(new URL("../src/i18n/locales/en-US/stories.ts", import.meta.url), "utf8");
 
+test("TH App shortcuts, favorites, tabs and drag previews use catalog icons", () => {
+  assert.equal(sidebar.match(/<ThMiniAppIcon v-else-if="option.kind === 'th-mini-app'" :app="option.app"/g)?.length, 2);
+  assert.match(sidebar, /const thMiniApp = resource.kind === "th-mini-app" \? thMiniAppById\(resource.appId\)[\s\S]*?\bthMiniApp,/);
+  assert.match(tabStrip, /<ThMiniAppIcon [^>]*:app="item.thMiniApp"/);
+  assert.match(tabStrip, /<ThMiniAppIcon [^>]*:app="pointerDrag.item.thMiniApp"/);
+  assert.match(sessionPreview, /<ThMiniAppIcon [^>]*:app="miniAppForTab\(session\)"/);
+  assert.match(sessionPreview, /<ThMiniAppIcon [^>]*:app="miniAppForTab\(sessionTabPointerDrag.session\)"/);
+});
+
+test("TH App panes omit the duplicate title and both tab menus offer save", () => {
+  const appPane = pane.match(/class="mini-app-tab">([\s\S]*?)<\/section>/)?.[1];
+  assert.match(appPane, /<ThMiniAppSurface/);
+  assert.doesNotMatch(appPane, /<header|<ThMiniAppSaveButton/);
+  assert.match(tabStrip, /<ThMiniAppSaveMenuItem [^>]*:app="item.thMiniApp"/);
+  assert.match(sessionPreview, /<ThMiniAppSaveMenuItem [^>]*:app="miniAppForTab\(session\)"/);
+});
+
 test("inline rename editor keeps the shared tab label metric in every strip", () => {
   assert.match(sharedTabItem, /\.session-tab-text strong \{[\s\S]*font-size: 13px;[\s\S]*font-weight: 400;/);
   assert.match(sharedTabItem, /\.session-tab-title-input \{[\s\S]*font-family: inherit;[\s\S]*font-size: 13px;[\s\S]*font-weight: 400;[\s\S]*line-height: 18px;/);
@@ -206,7 +223,7 @@ test("inline tab rename keeps the editor focused after its context menu closes",
 
 test("Story tab context menu keeps rename and close on the shared instance action menu chrome", () => {
   assert.match(tabStrip, /<ContextMenuContent class="instance-action-menu story-resource-tab-menu" @close-auto-focus="holdRenameFocus">/);
-  assert.match(tabStrip, /<Pencil :size="14" \/>\s*<span>\{\{ t\("sessions\.tabs\.rename"\) \}\}<\/span>[\s\S]*<ContextMenuSeparator v-if="item\.rename \|\| item\.favorite" \/>\s*<ContextMenuItem class="instance-action-item" :disabled="item\.closing" @select="\$emit\('close', item\.key\)">\s*<X :size="14" \/>/);
+  assert.match(tabStrip, /<Pencil :size="14" \/>\s*<span>\{\{ t\("sessions\.tabs\.rename"\) \}\}<\/span>[\s\S]*<ContextMenuSeparator v-if="item\.rename \|\| item\.favorite \|\| item\.thMiniApp\?\.hasProject" \/>\s*<ContextMenuItem class="instance-action-item" :disabled="item\.closing" @select="\$emit\('close', item\.key\)">\s*<X :size="14" \/>/);
   assert.match(tabStrip, /:disabled="item\.rename === 'unavailable' \|\| item\.closing"[\s\S]*@select="beginRename\(item\)"/);
   assert.match(tabStrip, /async function beginRename\(item: StoryResourceTabItem\) \{\s*if \(item\.rename !== "enabled" \|\| !props\.renameResource \|\| item\.closing\) return;[\s\S]*await focusResourceTabTitleInput\(renameInput\);/);
   assert.match(tabStrip, /function holdRenameFocus\(event: Event\) \{\s*if \(editingKey\.value\) event\.preventDefault\(\);/);

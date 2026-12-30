@@ -14,6 +14,7 @@ const modules = {
   "vue-i18n": { useI18n: () => ({ t: (key) => key }) },
   "@lucide/vue": {},
   "@task-handoff/web-theme/MarkdownContent.vue": {},
+  "../ui/scroll-area": {},
   "./AiSessionActivityGroup.vue": {},
   "./aiSessionActivityText": { aiSessionActivityText: () => "" },
   "./disclosureTransition": transitions,
@@ -87,6 +88,38 @@ function withBrowserStorage(storage) {
 function waitForRestoredExpansion() {
   return new Promise((resolve) => setTimeout(resolve, 230));
 }
+
+test("expanded tool activity follows new calls only while at the bottom", async (context) => {
+  const activity = mountActivity({ contentLoaded: true, activities: [{ id: "first" }] });
+  context.after(activity.stop);
+  const viewport = {
+    clientHeight: 216,
+    scrollHeight: 300,
+    offset: 0,
+    get scrollTop() { return this.offset; },
+    set scrollTop(value) { this.offset = Math.min(value, this.scrollHeight - this.clientHeight); },
+  };
+  activity.toggle();
+  activity.state.activityContent.value = { closest: () => viewport };
+  await vue.nextTick();
+  await vue.nextTick();
+  assert.equal(viewport.scrollTop, 84);
+
+  async function appendCall(id) {
+    activity.props.activities.push({ id });
+    await vue.nextTick();
+    viewport.scrollHeight += 26;
+    await vue.nextTick();
+  }
+  await appendCall("second");
+  assert.equal(viewport.scrollTop, 110);
+  viewport.scrollTop = 30;
+  await appendCall("third");
+  assert.equal(viewport.scrollTop, 30);
+  viewport.scrollTop = viewport.scrollHeight;
+  await appendCall("fourth");
+  assert.equal(viewport.scrollTop, 162);
+});
 
 test("tool activity waits for loaded content before starting its expansion", async (context) => {
   const activity = mountActivity();

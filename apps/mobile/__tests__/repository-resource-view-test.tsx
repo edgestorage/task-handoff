@@ -4,6 +4,8 @@ import { SafeAreaInsetsContext } from 'react-native-safe-area-context';
 import type { ControlPlaneClient } from '@task-handoff/control-plane-client';
 import type { RepositoryChanges, RepositoryContext, RepositoryDiff } from '@task-handoff/protocol/repository';
 import { RepositoryResourceView } from '../src/repository/RepositoryResourceView';
+import { RepositoryChangeDiffBody } from '../src/repository/RepositoryChangeDiffCard';
+import { ReviewCell, ReviewViewport } from '../src/repository/ReviewViewport';
 
 const mockWriteImage = jest.fn();
 const mockDeleteImage = jest.fn();
@@ -350,6 +352,71 @@ test('repository failures use localized copy instead of raw server messages and 
   expect(directory).toHaveBeenCalledTimes(2);
 });
 
+test('diff reads prioritize visible files, bound concurrency and discard work after fast scrolling', async () => {
+  const viewport = new ReviewViewport();
+  viewport.update(320, 480);
+  const entries = Array.from({ length: 12 }, (_, index) => ({ path: `${index}.txt`, scope: 'unstaged', status: 'modified', binary: false, version: 'version_000000001' } as const));
+  const pending: { path: string; signal: AbortSignal; response: ReturnType<typeof deferred<RepositoryDiff>> }[] = [];
+  const client = { repository: { diff: (_target: unknown, { path }: { path: string }, { signal }: { signal: AbortSignal }) => {
+    const response = deferred<RepositoryDiff>();
+    pending.push({ path, signal, response });
+    return response.promise;
+  } } } as unknown as ControlPlaneClient;
+  const content = (active: boolean) => <>{entries.map((entry, index) => <ReviewCell key={entry.path} cellKey={entry.path} index={index * 3 + 1} item={entry} style={undefined}>
+    <RepositoryChangeDiffBody active={active} client={client} entry={entry} expandedGaps={new Map()} onExpandContext={jest.fn()} target={target} viewport={viewport} viewMode="unified" />
+  </ReviewCell>)}</>;
+  const screen = await render(content(true));
+  const cells = entries.map((entry) => screen.getByTestId(`repository-change-cell-unstaged:${entry.path}`));
+  await act(async () => {
+    cells.forEach((cell, index) => cell.props.onLayout({ nativeEvent: { layout: { y: index * 160, height: 120 } } }));
+  });
+  expect(pending.map((item) => item.path)).toEqual(['2.txt', '3.txt', '4.txt']);
+  await act(async () => { viewport.update(1600, 320); });
+  expect(pending.every((item) => item.signal.aborted)).toBe(true);
+  const stale: RepositoryDiff = { ...entries[2], complete: true, truncated: false, byteLimit: 131072, content: '', snapshotId: 'snapshot_1', contextGaps: [], lines: [{ kind: 'addition', content: 'old data', newLine: 1 }] };
+  await act(async () => { pending.slice(0, 3).forEach((item) => item.response.resolve(stale)); });
+  expect(pending.slice(3).map((item) => item.path)).toEqual(['10.txt', '11.txt', '9.txt']);
+  expect(screen.queryByText('old data')).toBeNull();
+  await screen.rerender(content(false));
+  expect(pending.every((item) => item.signal.aborted)).toBe(true);
+  await act(async () => { pending.slice(3).forEach((item) => item.response.resolve(stale)); });
+  expect(pending).toHaveLength(6);
+  await screen.unmount();
+});
+
+test('a long file only mounts the visible diff lines and moves the window on scroll', async () => {
+  const entry = { path: 'large.txt', scope: 'unstaged', status: 'modified', version: 'version_000000001', binary: false } as const;
+  const changes: RepositoryChanges = { entries: [entry], snapshotId: 'snapshot_1', summary: { unstaged: 1, staged: 0, untracked: 0, conflicts: 0 } };
+  const diff: RepositoryDiff = {
+    ...entry, complete: true, truncated: false, byteLimit: 131072, content: '', snapshotId: changes.snapshotId, contextGaps: [],
+    lines: Array.from({ length: 600 }, (_, index) => ({ kind: 'addition', content: `line-${index}`, newLine: index + 1 })),
+  };
+  const read = jest.fn().mockResolvedValue(diff);
+  const client = { repository: { changes: async () => changes, diff: read } } as unknown as ControlPlaneClient;
+  const screen = await render(<RepositoryResourceView active client={client} page="changes" ready target={target} workspaceIdentity="large-review" />);
+  const cell = await screen.findByTestId('repository-change-cell-unstaged:large.txt');
+  expect(read).not.toHaveBeenCalled();
+  const list = screen.getByTestId('repository-changes-list');
+  const headerHeight = 44;
+  await fireEvent(list, 'layout', { nativeEvent: { layout: { x: 0, y: 0, width: 390, height: 640 } } });
+  await fireEvent(cell, 'layout', { nativeEvent: { layout: { x: 0, y: headerHeight, width: 390, height: 96 } } });
+  await screen.findByText('line-0');
+  expect(screen.getAllByTestId('repository-diff-addition')).toHaveLength(46);
+  expect(screen.queryByText('line-580')).toBeNull();
+  await fireEvent(cell, 'layout', { nativeEvent: { layout: { x: 0, y: headerHeight, width: 390, height: 12006 } } });
+  await fireEvent.scroll(list, { nativeEvent: { contentOffset: { x: 0, y: 11450 }, layoutMeasurement: { width: 390, height: 600 }, contentSize: { width: 390, height: 12050 } } });
+  expect(screen.getByText('line-580')).toBeTruthy();
+  expect(screen.queryByText('line-0')).toBeNull();
+  expect(read).toHaveBeenCalledTimes(1);
+  await fireEvent(screen.getByTestId('repository-changes-review'), 'layout', { nativeEvent: { layout: { height: 600, width: 1100, x: 0, y: 0 } } });
+  await fireEvent.press(screen.getByLabelText('Show split diff'));
+  expect(screen.getByText('line-580')).toBeTruthy();
+  expect(screen.getAllByTestId('repository-diff-new-addition').length).toBeLessThan(100);
+  expect(screen.queryByText('line-0')).toBeNull();
+  expect(read).toHaveBeenCalledTimes(1);
+  await screen.unmount();
+});
+
 test('changes review renders web-style summary, scope filters, file cards and unified diff metadata', async () => {
   const context: RepositoryContext = {
     availability: 'available', sessionKind: 'ai-session', sessionId: 'session_1', observedAt: '2026-11-07T10:00:00.000Z',
@@ -385,6 +452,7 @@ test('changes review renders web-style summary, scope filters, file cards and un
   expect(screen.getByText('0 conflicts · 1 staged · 1 working')).toBeTruthy();
   expect(screen.getByText('project · main')).toBeTruthy();
   expect(screen.getByText(/Working tree · Modified/)).toBeTruthy();
+  await fireEvent(screen.getByTestId('repository-change-cell-unstaged:src/live.ts'), 'layout', { nativeEvent: { layout: { x: 0, y: 44, width: 390, height: 96 } } });
   await waitFor(() => expect(repositoryDiff).toHaveBeenCalledWith(target, expect.objectContaining({ includeContext: true, path: 'src/live.ts', scope: 'unstaged' }), expect.objectContaining({ signal: expect.anything() })));
   expect(screen.getByTestId('repository-change-unstaged:src/live.ts')).toBeTruthy();
   const liveBody = screen.getByTestId('repository-change-body-unstaged:src/live.ts');

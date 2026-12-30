@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, type ReactNode, type Ref } from 'react';
+import { useCallback, useContext, useEffect, useImperativeHandle, useMemo, useRef, useState, type ReactNode, type Ref } from 'react';
 import { AI_SESSION_MAX_MESSAGE_ATTACHMENTS } from '@task-handoff/protocol/ai-sessions';
 import { appendRepositoryPath, canAttachRuntimeFile, isAbsoluteRuntimePath, runtimeFileAttachment } from '@task-handoff/control-plane-client';
 import * as Crypto from 'expo-crypto';
@@ -12,7 +12,9 @@ import { subscribeToAppLifecycle } from '../platform/lifecycle';
 import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
 import { aiSessionCommandRequiresIdle, aiSessionMessageText, canInterruptAiSession, isAiSessionApprovalPending, parseAiSessionCommand, type ControlPlaneAiSessionSummary, type ControlPlaneClient } from '@task-handoff/control-plane-client';
 import type { MobileModelGroup } from './model-selection';
-import { AI_SESSION_DEFAULT_REASONING_EFFORT, AiSessionCommandInputSchema, aiSessionMessageForMentionSpans, type AiSessionCommandInput, type AiSessionGoal, type AiSessionMentionCandidate, type AiSessionPermissionMode, type AiSessionQueuedMessage, type AiSessionReasoningEffort } from '@task-handoff/protocol/ai-sessions';
+import { AI_SESSION_DEFAULT_REASONING_EFFORT, AiSessionCommandInputSchema, type AiSessionCommandInput, type AiSessionGoal, type AiSessionMentionCandidate, type AiSessionPermissionMode, type AiSessionQueuedMessage, type AiSessionReasoningEffort } from '@task-handoff/protocol/ai-sessions';
+import { composerMessage } from '@task-handoff/control-plane-client';
+import type { ComposerMentionContext } from './use-composer-mentions';
 import { directoryAiSessionComposerMentionCapabilities, directoryAiSessionProviderCapability, supportsDirectoryAiSessionAttachmentOnlyMessages, supportsDirectoryAiSessionMessageMentions, supportsDirectoryAiSessionQueuePause, supportsDirectoryAiSessionSendIdempotency, supportsDirectoryAiSessionTimelineCapability, supportsDirectoryRuntimeFiles, type ControlPlaneInstanceDirectoryEntry } from '@task-handoff/protocol/control-plane-directory';
 import { hasAiSessionMentions, normalizeAiSessionReasoningEffortCapabilities } from '@task-handoff/protocol/ai-session-provider-capabilities';
 import { StoryDecisionChangedEventType, type StoryDecision } from '@task-handoff/protocol/stories';
@@ -21,7 +23,8 @@ import type { SessionTriggerView } from '@task-handoff/protocol/triggers';
 import { mobileAiSessionBusyKey, MobileAiSessionActionCoordinator, MobileAiSessionDraftStore, type MobileActionResult, type MobileAiSessionDraft, type MobileAiSessionGoalCommand } from './actions';
 import { rememberAiSessionCreationPreferences } from './creation-preferences';
 import { useToolActivityWindow } from './use-tool-activity-window';
-import { aiSessionDisplayTurns, sessionActivityText, SESSION_SCROLL_CONTROL_HEIGHT, SessionDetail, type SessionDetailMode } from './SessionDetail';
+import { aiSessionDisplayTurns, latestAiSessionMessage, sessionActivityText, SESSION_SCROLL_CONTROL_HEIGHT, SessionDetail, type SessionDetailMode } from './SessionDetail';
+import { ResourceDockAccessories, ResourceDockContext, SessionResourceDock } from './SessionResourceDock';
 import { mobileAiSessionStore, type MobileStreamingMessage, type MobileTurnTimelineState } from './store';
 import { isCameraPermissionDeniedError, pickCamera, pickDocument, pickImage, type MobileLocalFile } from '../platform/file-picker';
 import { mobilePastedImage, mobilePastedText, runtimeAttachmentFromServerCandidate, uploadingMobileAttachment, uploadMobileAttachment, usableQueueEditRefs, usableUploadRefs, type MobilePendingAttachment } from './attachments';
@@ -96,6 +99,7 @@ export function SessionWorkspace({
   aiSessions,
   timelines = {},
   instanceCapabilities,
+  miniApps,
   actions,
   drafts,
   permissions,
@@ -140,6 +144,7 @@ export function SessionWorkspace({
   aiSessions?: readonly Record<string, unknown>[];
   timelines?: Readonly<Record<string, MobileTurnTimelineState>>;
   instanceCapabilities?: ControlPlaneInstanceDirectoryEntry['capabilities'];
+  miniApps?: ComposerMentionContext['miniApps'];
   actions?: MobileAiSessionActionCoordinator;
   drafts?: MobileAiSessionDraftStore;
   permissions?: MobileAiSessionPermissionStore;
@@ -170,6 +175,13 @@ export function SessionWorkspace({
   onRetryLoad?(): void;
 }) {
   const insets = useSafeAreaInsets();
+  const dock = useContext(ResourceDockContext);
+  const detailVisible = !dock || dock.mode === 'expanded';
+  const reportVisibility = useCallback((visible: boolean) => onLatestVisibilityChange?.(detailVisible && visible), [detailVisible, onLatestVisibilityChange]);
+  const openResourceFile = useCallback((href: string) => {
+    dock?.setMode('composer');
+    return onOpenFile?.(href);
+  }, [dock, onOpenFile]);
   const composerBottomInset = Math.max(insets.bottom, 8);
   const [appActive, setAppActive] = useState(true);
   useEffect(() => subscribeToAppLifecycle((phase) => setAppActive(phase === 'active')), []);
@@ -213,7 +225,7 @@ export function SessionWorkspace({
   const [composerOverlayHeight, setComposerOverlayHeight] = useState(
     () => SESSION_COMPOSER_COLLAPSED_HEIGHT + 16 + composerBottomInset,
   );
-  useApprovalCenterOcclusion('composer', focused && Boolean(session), composerOverlayHeight + SESSION_SCROLL_CONTROL_HEIGHT);
+  useApprovalCenterOcclusion('composer', focused && Boolean(session) && dock?.mode !== 'minimized', composerOverlayHeight + SESSION_SCROLL_CONTROL_HEIGHT);
   const [, rerender] = useState(0);
   const [attachments, setAttachments] = useState<MobilePendingAttachment[]>([]);
   const attachmentsRef = useRef(attachments);
@@ -261,6 +273,9 @@ export function SessionWorkspace({
   goalEditRef.current = goalEdit;
   const [composerFocusRequest, setComposerFocusRequest] = useState(0);
   const [composerBlurRequest, setComposerBlurRequest] = useState(0);
+  useEffect(() => {
+    if (!detailVisible) setComposerBlurRequest((value) => value + 1);
+  }, [detailVisible]);
   const [composerSelectionEnd, setComposerSelectionEnd] = useState<number>();
   const [composerSelectionRequestKey, setComposerSelectionRequestKey] = useState<number>();
   const [queueOrderPreview, setQueueOrderPreview] = useState<string[]>();
@@ -647,6 +662,7 @@ export function SessionWorkspace({
       if (draftTimer.current) clearTimeout(draftTimer.current);
       if (drafts) void drafts.write(controlPlaneId, instanceId, session.id, next);
     }
+    dock?.setMode('expanded');
     return true;
   });
   const queueDragStyle = useAnimatedStyle(() => ({
@@ -998,7 +1014,7 @@ export function SessionWorkspace({
     const selectedPermissionMode = requestedPermissionMode && permissionModes.includes(requestedPermissionMode)
       ? requestedPermissionMode
       : permissionModes[0];
-    const { message, mentions, references } = aiSessionMessageForMentionSpans(draft, composerDraft.mentions ?? []);
+    const { message, mentions, references } = composerMessage(draft, composerDraft.mentions ?? []);
     const annotation = mentions.length && supportsDirectoryAiSessionMessageMentions(instanceCapabilities) ? { mentions } : {};
     const result = await performAction(t('composer.send'), () => actions.send(instanceId, session.id, aiSessionMessageText(message, supportsDirectoryAiSessionAttachmentOnlyMessages(instanceCapabilities)), selectedPermissionMode, refs, 'auto', { idempotent: supportsSendIdempotency, ...(references.length ? { references } : {}), ...annotation }));
     if (result.disposition === 'accepted') {
@@ -1140,8 +1156,8 @@ export function SessionWorkspace({
   const currentSettings = composerSettings?.client === client && composerSettings?.controlPlaneId === controlPlaneId ? composerSettings : undefined;
   const commandTrigger = session.agent === 'codex' ? currentSettings?.commandTrigger : undefined;
   const mentionCapabilities = session ? directoryAiSessionComposerMentionCapabilities(instanceCapabilities, session.agent) : undefined;
-  const mentionContext = client && session.cwd && mentionCapabilities && hasAiSessionMentions(mentionCapabilities)
-    ? { client, instanceId, sessionId: session.id, cwd: session.cwd, capabilities: mentionCapabilities, directory } : undefined;
+  const mentionContext = client && session.cwd && mentionCapabilities && (miniApps || hasAiSessionMentions(mentionCapabilities))
+    ? { client, instanceId, sessionId: session.id, cwd: session.cwd, capabilities: mentionCapabilities, directory, miniApps } : undefined;
   const command = commandTrigger && !activeQueueEdit && !activeGoalEdit ? parseAiSessionCommand(draft, commandTrigger, session.agent) : undefined;
   const parsedCommand = command ? AiSessionCommandInputSchema.safeParse(command) : undefined;
   const sessionBusy = session.status === 'running' || session.status === 'waiting';
@@ -1172,6 +1188,7 @@ export function SessionWorkspace({
     else void send();
   };
   const setComposerFocus = (focused: boolean) => {
+    if (focused) dock?.setMode('expanded');
     if (!focused && activeQueueEdit) restoreDraftAfterQueueEdit(activeQueueEdit);
     setComposerFocused(focused);
   };
@@ -1189,17 +1206,22 @@ export function SessionWorkspace({
     ? { left: adaptive.contentInsets.left, right: adaptive.contentInsets.right }
     : undefined;
   return (
-    <View style={[styles.fill, { backgroundColor: colors.background }]} testID="session-workspace-background">
-      <KeyboardAvoidingView behavior={sessionKeyboardAvoidingBehavior(Platform.OS)} style={[styles.fill, { backgroundColor: colors.background }]} testID="session-workspace">
-      <View onTouchStart={dismissKeyboard} style={[styles.fill, { backgroundColor: colors.background }]} testID="session-content">
-        <MarkdownPlaybackContext.Provider value={focused && appActive}>
+    <View pointerEvents="box-none" style={[styles.fill, !dock && { backgroundColor: colors.background }]} testID="session-workspace-background">
+      <KeyboardAvoidingView pointerEvents="box-none" behavior={sessionKeyboardAvoidingBehavior(Platform.OS)} style={[styles.fill, !dock && { backgroundColor: colors.background }]} testID="session-workspace">
+      <SessionResourceDock
+        title={session.title || workspaceName || session.agent}
+        activity={approvalPending ? t('sessions.approvalNeeded') : sessionActivityText(session, t)}
+        lastMessage={dock?.mode === 'composer' ? latestAiSessionMessage(session, messages) : undefined}
+        running={session.status === 'running'} queueCount={session.queue.items.length}
+        onDetailTouchStart={dismissKeyboard}
+        detail={<MarkdownPlaybackContext.Provider value={focused && appActive && detailVisible}>
         <SessionDetail
           aiSessions={aiSessions}
           appSessions={appSessions}
           client={client}
           instanceId={instanceId}
           runtimeFilesSupported={supportsDirectoryRuntimeFiles(instanceCapabilities)}
-          bottomInset={composerOverlayHeight}
+          bottomInset={dock ? 0 : composerOverlayHeight}
           contentLoading={initialTurnLoading}
           keyboardViewportRevision={keyboardViewportRevision}
           onScrollBeginDrag={dismissKeyboard}
@@ -1214,7 +1236,7 @@ export function SessionWorkspace({
           toolActivityEnabled={supportsToolActivity}
           toolActivityWindows={toolActivity.windows}
           onOpenBuiltinBrowser={onOpenBuiltinBrowser}
-          onOpenFile={onOpenFile}
+          onOpenFile={onOpenFile && openResourceFile}
           onOpenTerminal={onOpenTerminal}
           onOpenAiSession={onOpenAiSession}
           onOpenInstance={onOpenInstance}
@@ -1232,7 +1254,7 @@ export function SessionWorkspace({
           }}
           onRetryContent={onRetryLoad}
           onContinueFromTurn={continueFromTurn}
-          onLatestVisibilityChange={onLatestVisibilityChange}
+          onLatestVisibilityChange={reportVisibility}
           onTurnIndexChange={requestTurnSelection}
           pendingTurnIndex={pendingTurnIndex}
           remoteDesktopTarget={remoteDesktopTarget}
@@ -1249,9 +1271,9 @@ export function SessionWorkspace({
           contentError={loadError}
           workspaceName={workspaceName}
         />
-        </MarkdownPlaybackContext.Provider>
-      </View>
-      <>
+        </MarkdownPlaybackContext.Provider>}
+      >
+      {!dock ? <>
         <Animated.View pointerEvents="none" style={[styles.composerBackdrop, overlayInsetStyle, { height: 16 }, composerFadeBackdropStyle]} testID="session-composer-fade-backdrop">
           <Svg height="100%" width="100%">
             <Defs>
@@ -1276,8 +1298,10 @@ export function SessionWorkspace({
             <Rect fill="url(#session-composer-bottom-gradient)" height="100%" width="100%" />
           </Svg>
         </View>
-      </>
-      <View onLayout={(event) => setComposerOverlayHeight(event.nativeEvent.layout.height)} style={[styles.actions, overlayInsetStyle, { paddingBottom: composerBottomInset }]} testID="session-actions">
+      </> : null}
+      <View onLayout={(event) => setComposerOverlayHeight(event.nativeEvent.layout.height)} style={dock ? styles.dockActions : [styles.actions, overlayInsetStyle, { paddingBottom: composerBottomInset }]} testID="session-actions">
+        <ResourceDockAccessories dragging={Boolean(draggingQueueId)}>
+        {detailVisible ? <>
         {!authoritativeActionsEnabled && offlineNoticeVisible ? (
           <View style={[styles.notice, { backgroundColor: colors.notice }]}> 
             <Icon color={colors.noticeText} name="cloud-offline-outline" size={16} />
@@ -1352,8 +1376,8 @@ export function SessionWorkspace({
           keyExtractor={(item) => item.id}
           keyboardShouldPersistTaps="handled"
           nestedScrollEnabled
-          scrollEnabled={queueListScrollEnabled(draggingQueueId)}
-          style={styles.queueList}
+          scrollEnabled={!dock && queueListScrollEnabled(draggingQueueId)}
+          style={dock ? undefined : styles.queueList}
           testID="queued-message-list"
           ItemSeparatorComponent={() => <View style={[styles.queueSeparator, { backgroundColor: colors.border }]} />}
           renderItem={({ item }) => {
@@ -1400,7 +1424,7 @@ export function SessionWorkspace({
             );
           }}
         /></View> : null}
-        {runtimeCandidates.length ? <FlatList accessibilityLabel="Runtime files" data={runtimeCandidates} keyExtractor={(candidate) => candidate.path} keyboardShouldPersistTaps="handled" nestedScrollEnabled style={[styles.runtimeFiles, { backgroundColor: colors.background }]} contentContainerStyle={styles.runtimeFilesContent} renderItem={({ item: candidate }) => <Pressable accessibilityLabel={`${candidate.name}, ${candidate.path}`} accessibilityRole="button" onPress={() => {
+        {runtimeCandidates.length ? <FlatList accessibilityLabel="Runtime files" data={runtimeCandidates} keyExtractor={(candidate) => candidate.path} keyboardShouldPersistTaps="handled" nestedScrollEnabled scrollEnabled={!dock} style={[!dock && styles.runtimeFiles, { backgroundColor: colors.background }]} contentContainerStyle={styles.runtimeFilesContent} renderItem={({ item: candidate }) => <Pressable accessibilityLabel={`${candidate.name}, ${candidate.path}`} accessibilityRole="button" onPress={() => {
           if (!session.cwd) return;
           try {
             const uploadRef = runtimeAttachmentFromServerCandidate(candidate, session.cwd);
@@ -1423,7 +1447,9 @@ export function SessionWorkspace({
           message={visibleSuggestionError.message}
           onOpen={openNextInputSuggestionError}
         /> : null}
+        </> : null}
         <ComposerAttachments attachments={attachments} onRemove={removeAttachment} onRetry={(attachment) => { void retryAttachment(attachment); }} />
+        </ResourceDockAccessories>
         <SessionComposer
           key={turnScope}
           provider={session.agent}
@@ -1436,6 +1462,7 @@ export function SessionWorkspace({
           commandTrigger={commandTrigger}
           editable={authoritativeActionsEnabled}
           editingLabel={activeQueueEdit ? t('workspace.editMessage') : activeGoalEdit ? t('workspace.editGoal') : undefined}
+          embedded={Boolean(dock)}
           expandedHeight={composerExpandedHeight}
           expansion={composerExpansion}
           fileDisabled={!authoritativeActionsEnabled || !client}
@@ -1443,13 +1470,15 @@ export function SessionWorkspace({
           focusRequestKey={composerFocusRequest}
           imageDisabled={!authoritativeActionsEnabled || !client}
           mentionContext={mentionContext}
+          inputScope={[controlPlaneId, instanceId, session.id]}
+          screenFocused={focused}
           mentions={composerDraft.mentions}
           mentionTrigger={currentSettings?.mentionTrigger}
           onAction={runComposerAction}
           onAddCamera={() => { void selectLocal('camera'); }}
           onAddFile={() => { void selectLocal('file'); }}
           onAddImage={() => { void selectLocal('image'); }}
-          onAddRuntimeFile={() => { void loadRuntimeFiles(); }}
+          onAddRuntimeFile={() => { dock?.setMode('expanded'); void loadRuntimeFiles(); }}
           onPasteImages={(uris) => { void pasteImages(uris); }}
           onPasteText={(text) => { void pasteText(text); }}
           onCancelEdit={() => {
@@ -1477,6 +1506,7 @@ export function SessionWorkspace({
           value={draft}
         />
       </View>
+      </SessionResourceDock>
       </KeyboardAvoidingView>
     </View>
   );
@@ -1585,6 +1615,7 @@ function queuePermissionLabel(mode: AiSessionPermissionMode, t: Translate) {
 
 const styles = StyleSheet.create({
   fill: { flex: 1 },
+  dockActions: { flexShrink: 1, gap: 2, paddingHorizontal: 2, paddingBottom: 2 },
   actions: { bottom: 0, gap: 8, left: 0, paddingHorizontal: 12, paddingTop: 16, position: 'absolute', right: 0, zIndex: 10 },
   composerBackdrop: { left: 0, position: 'absolute', right: 0, zIndex: 9 },
   actionRow: { alignItems: 'center', flexDirection: 'row', gap: 6 },

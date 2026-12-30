@@ -196,12 +196,26 @@ onBeforeUnmount(() => {
 
 .markdown-content :deep(code),
 .markdown-content :deep(kbd) {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+  font-size: 0.9em;
+}
+
+.markdown-content :deep(code:not(pre code)) {
+  border: var(--markdown-inline-code-border, 1px solid var(--markdown-border-color, var(--line, transparent)));
+  border-radius: 4px;
+  background: var(--markdown-inline-code-bg, var(--markdown-code-bg, var(--surface-inset, rgb(127 127 127 / 14%))));
+  color: var(--markdown-inline-code-color, inherit);
+  font-size: var(--markdown-inline-code-font-size, 0.9em);
+  padding: var(--markdown-inline-code-padding, 0.12em 0.35em);
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+}
+
+.markdown-content :deep(kbd) {
   border: 1px solid var(--markdown-border-color, var(--line, transparent));
   border-radius: 4px;
   background: var(--markdown-code-bg, var(--surface-inset, rgb(127 127 127 / 14%)));
   color: inherit;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
-  font-size: 0.9em;
   padding: 0.12em 0.35em;
 }
 
@@ -219,6 +233,7 @@ onBeforeUnmount(() => {
   border: 0;
   border-radius: 0;
   background: transparent;
+  color: inherit;
   padding: 0;
   white-space: pre;
 }

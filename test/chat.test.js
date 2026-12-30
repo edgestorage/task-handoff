@@ -9821,7 +9821,7 @@ test("controlled instance Story Automation create endpoint is private and idempo
     supportsThreadSettingsUpdate: () => false,
     async createSession(input) {
       creates += 1;
-      return { providerSessionId: "thread_story_automation", creationSource: "ai-session", cwd: input.cwd };
+      return { providerSessionId: `thread_story_automation_${creates}`, creationSource: "ai-session", cwd: input.cwd };
     },
     async startMessage(session, input) {
       messages.push({ sessionId: session.id, storyId: session.storyId, message: input.message });
@@ -9849,6 +9849,28 @@ test("controlled instance Story Automation create endpoint is private and idempo
     assert.equal(repeated.json().data.disposition, "already-created");
     assert.equal(creates, 1);
     assert.deepEqual(messages, [{ sessionId: first.json().data.aiSessionId, storyId: "story_automation_1", message: "Keep {{literal}} text" }]);
+    const dispatch = (overrides) => app.inject({
+      method: "POST", url: "/api/internal/node-agent/story-automation/ai-sessions",
+      headers: { authorization: "Bearer instance-registration-token" },
+      payload: { ...payload, ...overrides },
+    });
+    const reuseSession = { id: first.json().data.aiSessionId, whenBusy: "skip" };
+    const next = { reuseSession, clientRequestId: "story-automation-execution-2", message: "Continue" };
+    for (const attempt of [1, 2]) {
+      const reused = await dispatch(next);
+      assert.equal(reused.statusCode, 200, `attempt ${attempt}: ${reused.body}`);
+      assert.deepEqual(reused.json().data, { disposition: "reused", aiSessionId: reuseSession.id });
+    }
+    assert.equal(creates, 1);
+    assert.equal(messages.length, 2);
+    assert.deepEqual(messages[1], { sessionId: reuseSession.id, storyId: payload.storyId, message: "Continue" });
+    const moved = await dispatch({ reuseSession, clientRequestId: "other-story", storyId: "story_other" });
+    assert.equal(moved.json().data.disposition, "created");
+    assert.notEqual(moved.json().data.aiSessionId, reuseSession.id);
+    const missing = await dispatch({ reuseSession: { ...reuseSession, id: "closed" }, clientRequestId: "after-close" });
+    assert.equal(missing.json().data.disposition, "created");
+    assert.notEqual(missing.json().data.aiSessionId, reuseSession.id);
+    assert.equal(creates, 3);
   } finally {
     await app.close();
     restoreEnv();

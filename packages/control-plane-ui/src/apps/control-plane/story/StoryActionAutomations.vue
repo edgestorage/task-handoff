@@ -161,8 +161,15 @@
           </template>
         </fieldset>
         <div class="story-automation-policy-heading">{{ t("stories.automation.runPolicy") }}</div>
+        <fieldset v-if="sessionModeSupported" class="story-automation-schedule">
+          <legend>{{ t("stories.automation.sessionMode") }}</legend>
+          <ToggleGroup type="single" :aria-label="t('stories.automation.sessionMode')" :model-value="sessionMode" class="story-automation-schedule-kinds" @update:model-value="setSessionMode">
+            <ToggleGroupItem value="reuse">{{ t("stories.automation.reuseSession") }}</ToggleGroupItem>
+            <ToggleGroupItem value="new">{{ t("stories.automation.newSession") }}</ToggleGroupItem>
+          </ToggleGroup>
+        </fieldset>
         <label>{{ t("stories.automation.whenBusy") }}<ControlPlaneSelect v-model="whenBusy"><ControlPlaneSelectItem value="skip">{{ t("stories.automation.skip") }}</ControlPlaneSelectItem><ControlPlaneSelectItem value="queue">{{ t("stories.automation.queue") }}</ControlPlaneSelectItem></ControlPlaneSelect></label>
-        <label>{{ t("stories.automation.maxConcurrentRuns") }}<Input v-model.number="maxConcurrentRuns" type="number" min="1" max="20" /></label>
+        <label v-if="!sessionModeSupported || sessionMode === 'new'">{{ t("stories.automation.maxConcurrentRuns") }}<Input v-model.number="maxConcurrentRuns" type="number" min="1" max="20" /></label>
         <label>{{ t("stories.automation.cooldownMinutes") }}<Input v-model.number="cooldownMinutes" type="number" min="0" max="1440" /></label>
         <label class="story-automation-enabled"><Checkbox v-model="enabled" />{{ t("stories.automation.enabled") }}</label>
         <div v-if="editorError" class="story-automation-error" role="alert">{{ editorError }}</div>
@@ -180,7 +187,7 @@ import { isAiSessionSideChat } from "@task-handoff/protocol/ai-sessions";
 import { useI18n } from "vue-i18n";
 import { useQuery } from "@tanstack/vue-query";
 import { CalendarClock, ChevronDown, ExternalLink, History, LoaderCircle, Pause, Pencil, Play, Plus, Power, Trash2 } from "@lucide/vue";
-import type { Story, StoryAction, StoryAutomationRun, StoryAutomationSchedule, StoryAutomationStatus, StorySessionPreset } from "@task-handoff/protocol/stories";
+import { storyAutomationPolicy, type Story, type StoryAction, type StoryAutomationRun, type StoryAutomationSchedule, type StoryAutomationStatus, type StoryAutomationWithActionInput, type StorySessionPreset } from "@task-handoff/protocol/stories";
 import type { InstanceWithAiSessions, NodeLocalFolder } from "../../../api/types";
 import { sharedControlPlaneClient } from "../../../api/sharedClient.ts";
 import { controlPlaneQueryKeys } from "../../../api/queryKeys.ts";
@@ -205,7 +212,7 @@ import StoryActionEditorContent from "./StoryActionEditorContent.vue";
 import { storyAutomationDayOfMonthLabel } from "./storyAutomationPresentation";
 
 type AutomationView = StoryAutomationStatus & { recentRuns: StoryAutomationRun[] };
-type AutomationConfig = { schedule: StoryAutomationSchedule; enabled: boolean; policy: { maxConcurrentRuns: number; whenBusy: "skip" | "queue"; cooldownMs?: number } };
+type AutomationConfig = StoryAutomationWithActionInput["automation"];
 const props = defineProps<{
   actions: StoryAction[];
   createWithAction: (payload: { action: StoryAction; config: AutomationConfig }) => Promise<void>;
@@ -213,6 +220,7 @@ const props = defineProps<{
   initialPreset?: StorySessionPreset;
   instances: InstanceWithAiSessions[];
   nodeLocalFoldersByNodeId: Record<string, NodeLocalFolder[]>;
+  sessionModeSupported: boolean;
   story: Story;
   workspaceLocked?: boolean;
 }>();
@@ -237,6 +245,7 @@ const timeOfDay = ref("09:00");
 const timezone = ref(currentTimezone());
 const weekdays = ref<number[]>([1]);
 const whenBusy = ref<"skip" | "queue">("skip");
+const sessionMode = ref<NonNullable<AutomationConfig["policy"]["sessionMode"]>>("reuse");
 const maxConcurrentRuns = ref(1);
 const cooldownMinutes = ref(0);
 const enabled = ref(true);
@@ -296,6 +305,7 @@ function resetEditor() {
   timezone.value = currentTimezone();
   weekdays.value = [1];
   whenBusy.value = "skip";
+  sessionMode.value = "reuse";
   maxConcurrentRuns.value = 1;
   cooldownMinutes.value = 0;
   enabled.value = true;
@@ -313,6 +323,7 @@ function openEdit(entry: StoryAutomationStatus) {
   if (schedule.scheduleKind === "interval") setIntervalFromMilliseconds(schedule.intervalMs);
   else { timeOfDay.value = schedule.timeOfDay; timezone.value = schedule.timezone; if (schedule.scheduleKind === "weekly") weekdays.value = [...schedule.weekdays]; else if (schedule.scheduleKind === "monthly") dayOfMonth.value = schedule.dayOfMonth; }
   whenBusy.value = entry.automation.policy.whenBusy;
+  sessionMode.value = entry.automation.policy.sessionMode ?? "new";
   maxConcurrentRuns.value = entry.automation.policy.maxConcurrentRuns;
   cooldownMinutes.value = (entry.automation.policy.cooldownMs || 0) / 60_000;
   enabled.value = entry.automation.enabled;
@@ -320,6 +331,9 @@ function openEdit(entry: StoryAutomationStatus) {
 }
 function setScheduleKind(value: unknown) {
   if (value === "interval" || value === "daily" || value === "weekly" || value === "monthly") scheduleKind.value = value;
+}
+function setSessionMode(value: unknown) {
+  if (value === "reuse" || value === "new") sessionMode.value = value;
 }
 function setWeekdays(value: unknown) {
   if (!Array.isArray(value)) return;
@@ -344,7 +358,15 @@ function scheduleInput(): StoryAutomationSchedule {
   return { scheduleKind: "monthly", dayOfMonth: normalizedDay, timeOfDay: timeOfDay.value, timezone: timezone.value.trim() };
 }
 function automationConfig(): AutomationConfig {
-  return { schedule: scheduleInput(), enabled: enabled.value, policy: { maxConcurrentRuns: maxConcurrentRuns.value, whenBusy: whenBusy.value, ...(cooldownMinutes.value ? { cooldownMs: Math.round(cooldownMinutes.value * 60_000) } : {}) } };
+  const policy = {
+    maxConcurrentRuns: maxConcurrentRuns.value,
+    whenBusy: whenBusy.value,
+    ...(cooldownMinutes.value ? { cooldownMs: Math.round(cooldownMinutes.value * 60_000) } : {}),
+  };
+  return {
+    schedule: scheduleInput(), enabled: enabled.value,
+    policy: props.sessionModeSupported ? storyAutomationPolicy({ ...policy, sessionMode: sessionMode.value }) : policy,
+  };
 }
 async function save() {
   if (!editingId.value && actionMode.value === "new") {

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 import type { ControlPlaneClient, RepositorySessionTarget } from '@task-handoff/control-plane-client';
 import type { RepositoryChangeEntry, RepositoryDiff } from '@task-handoff/protocol/repository';
@@ -10,6 +10,7 @@ import { RepositoryDiffView } from './RepositoryDiffView';
 import { changeStatusMessageKey, reviewChangeKey } from './repositoryChangePresentation';
 import { contextLineLimit, type ContextControl, type GapExpansion, type RepositoryDiffViewMode } from './repositoryDiffPresentation';
 import { repositoryFailureCopy, repositoryFailureKind } from './repositoryError';
+import { useDiffWindow, type ReviewViewport } from './ReviewViewport';
 
 export function RepositoryChangeDiffHeader({ collapsed, entry, hasExpandedContext, onCollapseContexts, onOpenFile, onToggle }: {
   collapsed: boolean;
@@ -58,14 +59,26 @@ export function RepositoryChangeDiffHeader({ collapsed, entry, hasExpandedContex
   </View>;
 }
 
-export function RepositoryChangeDiffBody({ active, client, entry, expandedGaps, onExpandContext, target, viewMode }: {
+type DiffBodyProps = {
   active: boolean;
   client?: ControlPlaneClient;
   entry: RepositoryChangeEntry;
   expandedGaps: ReadonlyMap<string, GapExpansion>;
   onExpandContext(control: ContextControl): void;
   target: RepositorySessionTarget;
+  viewport: ReviewViewport;
   viewMode: RepositoryDiffViewMode;
+};
+
+export function RepositoryChangeDiffBody(props: DiffBodyProps) {
+  const { active, entry, viewport } = props;
+  const window = useDiffWindow(viewport);
+  if (!active || !window) return <View style={{ height: viewport.heights.get(entry) ?? 96 }} />;
+  return <MountedDiff {...props} window={window} />;
+}
+
+function MountedDiff({ client, entry, expandedGaps, onExpandContext, target, viewport, viewMode, window }: DiffBodyProps & {
+  window: NonNullable<ReturnType<typeof useDiffWindow>>;
 }) {
   const { colors } = useMobileTheme();
   const { t } = useI18n();
@@ -75,37 +88,47 @@ export function RepositoryChangeDiffBody({ active, client, entry, expandedGaps, 
   const requestKey = JSON.stringify([entry.path, entry.scope, entry.version, contextLines, retry]);
   const diff = result?.key === requestKey ? result.diff : undefined;
   const error = result?.key === requestKey ? result.error : undefined;
+  const distance = useRef(window.distance);
+  useLayoutEffect(() => { distance.current = window.distance; }, [window.distance]);
 
   useEffect(() => {
-    if (!active || !client || entry.binary) return;
+    if (!client || entry.binary) return;
     const abort = new AbortController();
-    void client.repository.diff(target, {
-      byteLimit: 128 * 1024,
-      contextLines,
-      includeContext: true,
-      path: entry.path,
-      scope: entry.scope,
-    }, { signal: abort.signal }).then((next) => {
-      if (!abort.signal.aborted) setResult({ diff: next, key: requestKey });
-    }).catch((cause: unknown) => {
-      if (!abort.signal.aborted) setResult({ error: cause, key: requestKey });
+    const dequeue = viewport.enqueue({
+      distance: () => distance.current,
+      async run() {
+        try {
+          const next = await client.repository.diff(target, {
+            byteLimit: 128 * 1024,
+            contextLines,
+            includeContext: true,
+            path: entry.path,
+            scope: entry.scope,
+          }, { signal: abort.signal });
+          if (!abort.signal.aborted) setResult({ diff: next, key: requestKey });
+        } catch (cause) {
+          if (!abort.signal.aborted) setResult({ error: cause, key: requestKey });
+        }
+      },
     });
-    return () => abort.abort();
-  }, [active, client, contextLines, entry.binary, entry.path, entry.scope, requestKey, target]);
+    return () => { dequeue(); abort.abort(); };
+  }, [client, contextLines, entry.binary, entry.path, entry.scope, requestKey, target, viewport]);
 
   const failure = error ? repositoryFailureCopy(repositoryFailureKind(error), t) : undefined;
 
-  return <View style={[styles.body, { backgroundColor: colors.surface }]} testID={`repository-change-body-${reviewChangeKey(entry)}`}>
+  return <View style={[styles.body, { backgroundColor: colors.surface }]}
+    onLayout={(event) => viewport.heights.set(entry, event.nativeEvent.layout.height)}
+    testID={`repository-change-body-${reviewChangeKey(entry)}`}>
     {entry.binary ? <FileState colors={colors} detail={t('sessionResources.diff.binaryHint')} icon="document-outline" title={t('sessionResources.diff.binary')} />
       : failure ? <View style={styles.state}>
         <Icon color={colors.error} name={failure.icon} size={20} />
         <View style={styles.stateCopy}><Text style={[styles.stateTitle, { color: colors.text }]}>{failure.title}</Text><Text style={[styles.stateDetail, { color: colors.textMuted }]}>{failure.detail}</Text></View>
         <Pressable accessibilityRole="button" onPress={() => setRetry((current) => current + 1)} style={({ pressed }) => [styles.retry, { backgroundColor: colors.surfaceInset }, pressed && styles.pressed]}><Text style={[styles.retryText, { color: colors.primary }]}>{t('common.retry')}</Text></Pressable>
       </View>
-        : !diff ? <View style={styles.loading}><ActivityIndicator color={colors.textMuted} /><Text style={[styles.loadingText, { color: colors.textMuted }]}>{t('sessionResources.diff.loading')}</Text></View>
+        : !diff ? <View style={[styles.loading, { height: viewport.heights.get(entry) }]}><ActivityIndicator color={colors.textMuted} /><Text style={[styles.loadingText, { color: colors.textMuted }]}>{t('sessionResources.diff.loading')}</Text></View>
           : <>
             {diff.truncated ? <View style={[styles.warning, { backgroundColor: colors.notice }]}><Icon color={colors.noticeText} name="warning-outline" size={14} /><Text style={[styles.warningText, { color: colors.noticeText }]}>{t('sessionResources.diff.truncatedBytes', { count: diff.byteLimit })}</Text></View> : null}
-            <RepositoryDiffView colors={colors} diff={diff} expandedGaps={expandedGaps} onExpandContext={onExpandContext} path={entry.path} viewMode={viewMode} />
+            <RepositoryDiffView colors={colors} diff={diff} expandedGaps={expandedGaps} onExpandContext={onExpandContext} path={entry.path} viewMode={viewMode} window={window} />
           </>}
   </View>;
 }

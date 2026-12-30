@@ -579,7 +579,9 @@
       </template>
       <template #actions>
         <div id="workbench-floating-panel-actions" class="contents" />
-        <NotificationCenter v-if="notificationAccess" v-bind="notificationProps" @open="openNotification" @retry="recoverNotifications" />
+        <Teleport defer to="#simple-window-titlebar-inbox" :disabled="!compactStoryResourceTabsBound">
+          <NotificationCenter v-if="notificationAccess" v-bind="notificationProps" @open="openNotification" @retry="recoverNotifications" />
+        </Teleport>
         <template v-if="storyResourceSidebar.panelVisible.value">
           <TooltipProvider :delay-duration="120">
             <Tooltip>
@@ -602,13 +604,15 @@
             </Tooltip>
           </TooltipProvider>
         </template>
-        <ActionInboxTrigger
-          v-if="actionInboxVisible"
-          :items="actionInboxItems"
-          :expanded="!actionInboxCollapsed"
-          :preview="actionInboxPreview"
-          @toggle="toggleActionInbox"
-        />
+        <Teleport defer to="#simple-window-titlebar-inbox" :disabled="!compactStoryResourceTabsBound">
+          <ActionInboxTrigger
+            v-if="actionInboxVisible"
+            :items="actionInboxItems"
+            :expanded="!actionInboxCollapsed"
+            :preview="actionInboxPreview"
+            @toggle="toggleActionInbox"
+          />
+        </Teleport>
         <template v-if="storyMode && !settingsMode && !storyResourceFullscreen">
           <TooltipProvider :delay-duration="120">
             <Tooltip>

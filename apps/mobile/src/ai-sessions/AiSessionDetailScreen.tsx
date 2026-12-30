@@ -4,13 +4,15 @@ import { useHeaderHeight, useIsFocused } from 'expo-router/react-navigation';
 import { AccessibilityInfo, Alert, findNodeHandle, Platform, Pressable, StyleSheet, View } from 'react-native';
 import * as Crypto from 'expo-crypto';
 import { MenuView } from '../components/MenuView';
+import { useInstanceThMiniApps } from '../th-mini-apps/use-instance-th-mini-apps';
+import { mobileThMiniAppsAvailable } from '../th-mini-apps/launch';
 
 import { clearRepositoryViewProfile } from '../repository/view-memory';
 import { SessionResourceLayout } from './SessionResourceLayout';
 import { SessionResourcePanel } from './SessionResourcePanel';
 import { mobileResourceWorkspaceStore, openRepositoryFileResource, resourceContextKey, sessionResourceTopInset } from './resource-workspace-model';
 import { SessionWorkspace, type RepositoryComposer } from './SessionWorkspace';
-import { latestAiSessionMessage, sessionActivityText, type SessionDetailMode } from './SessionDetail';
+import type { SessionDetailMode } from './SessionDetail';
 import { getAiSessionViewPreferences, subscribeAiSessionViewPreferences, updateAiSessionViewPreferences } from './session-view-preferences';
 import { workspaceLabel } from './InboxModel';
 import { mobileAiSessionBusyKey } from './actions';
@@ -116,6 +118,7 @@ export function AiSessionDetailScreen({
   const instance = directories.controlPlaneId === controlPlaneId
     ? directories.state.instances.find((candidate) => candidate.id === instanceId)
     : undefined;
+  const miniApps = useInstanceThMiniApps(instanceId, `mentions:${sessionId}`, screenFocused && mobileThMiniAppsAvailable(instance?.capabilities));
   const triggers = useActiveTriggers();
   const sessionTriggersAvailable = triggers.available && directoryTriggerCapabilities(instance?.capabilities).sessionTriggers;
   const sessionTriggerActive = triggers.activeSessionTriggerKeys.has(sessionTriggerPresenceKey(instanceId, sessionId));
@@ -456,6 +459,7 @@ export function AiSessionDetailScreen({
     instanceName={instanceName}
     initialTurnId={initialTurnId}
     instanceCapabilities={instance?.capabilities}
+    miniApps={miniApps.snapshot?.apps}
     messages={messages}
     nodeId={instance?.nodeId}
     onLatestVisibilityChange={reportLatestVisibility}
@@ -495,23 +499,14 @@ export function AiSessionDetailScreen({
     timelines={sessionView.timelines}
     workspaceName={workspaceName}
   />;
-  const resourceActivity = session ? {
-    lastMessage: latestAiSessionMessage(session, messages),
-    running: session.status === 'running',
-    text: sessionActivityText(session, t),
-  } : undefined;
   return <View style={styles.root}>
     {embeddedHeader ? null : <Stack.Screen options={Platform.OS === 'ios'
       ? { ...(pane ? {} : { title }), unstable_headerRightItems: nativeHeaderRightItems, fullScreenGestureEnabled }
       : pane ? { headerRight: () => headerActions } : { title, headerRight: () => headerActions }} />}
     {embeddedHeader ? null : <PaneHeaderRestore pane={pane} />}
-    <SessionResourceLayout activity={resourceActivity?.text || resourceActivity?.lastMessage ? resourceActivity : undefined} topInset={sessionResourceTopInset(Platform.OS, headerHeight)} expanded={resourceExpanded} fraction={fraction} onClose={closeResources} onFractionChange={changeFraction}
+    <SessionResourceLayout dockKey={session ? contextKey : undefined} topInset={sessionResourceTopInset(Platform.OS, headerHeight)} expanded={resourceExpanded} fraction={fraction} onClose={closeResources} onFractionChange={changeFraction}
       panel={<SessionResourcePanel key={contextKey} contextKey={contextKey} controlPlaneId={controlPlaneId || ''} expanded={resourceExpanded}
-        onCompose={(input) => {
-          if (!mobileResourceWorkspaceStore.isCurrentContext(contextKey) || !repositoryComposer.current?.(input)) return false;
-          closeResources();
-          return true;
-        }}
+        onCompose={(input) => mobileResourceWorkspaceStore.isCurrentContext(contextKey) && Boolean(repositoryComposer.current?.(input))}
         instance={instance} instanceId={instanceId} sessionId={sessionId} session={session} syncReady={sessionView.syncPhase === 'ready'}
         onOpenRemoteDesktop={openRemoteDesktopDetails}
         onFractionChange={changeFraction} />}

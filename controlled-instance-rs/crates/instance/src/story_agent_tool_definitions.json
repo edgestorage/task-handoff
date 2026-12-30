@@ -624,6 +624,10 @@
               "policy": {
                 "type": "object",
                 "properties": {
+                  "sessionMode": {
+                    "type": "string",
+                    "enum": ["reuse", "new"]
+                  },
                   "cooldownMs": {
                     "type": "integer",
                     "minimum": 0,
@@ -980,6 +984,11 @@
         "policy": {
           "type": "object",
           "properties": {
+            "sessionMode": {
+              "type": "string",
+              "enum": ["reuse", "new"],
+              "description": "Reuse this Automation's Session, creating one if needed (default), or start a new Session for every run. Reuse runs serially."
+            },
             "cooldownMs": {
               "type": "integer",
               "minimum": 0,
@@ -1194,6 +1203,10 @@
         "policy": {
           "type": "object",
           "properties": {
+            "sessionMode": {
+              "type": "string",
+              "enum": ["reuse", "new"]
+            },
             "cooldownMs": {
               "type": "integer",
               "minimum": 0,
@@ -2680,7 +2693,7 @@
   },
   {
     "name": "th_mini_app_describe",
-    "description": "Inspect a TH App by appId without opening it. Returns the current revision and declared tools with exact names, inputSchema and annotations.readOnlyHint. Use these to prepare th_mini_app_call.",
+    "description": "Inspect a TH App by appId without opening it. Returns the current revision and declared tools with exact names, inputSchema and annotations.readOnlyHint. Use these to prepare call.",
     "inputSchema": {
       "$schema": "http://json-schema.org/draft-07/schema#",
       "type": "object",
@@ -2689,7 +2702,7 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 160,
-          "description": "App id from th_mini_app_list or th_mini_app_create."
+          "description": "App id from list or create."
         }
       },
       "required": [
@@ -2914,7 +2927,7 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 160,
-          "description": "App id from th_mini_app_list or th_mini_app_create."
+          "description": "App id from list or create."
         }
       },
       "required": [
@@ -2959,7 +2972,7 @@
   },
   {
     "name": "th_mini_app_call",
-    "description": "Run a TH App's declared frontend or backend tool. Pass the name and arguments from th_mini_app_describe. The host derives read/write mode from the current revision and shows the Widget when supported, even for reads. Check isError before using structuredContent.",
+    "description": "Run a TH App's declared frontend or backend tool. Pass the name and arguments from describe. The host derives read/write mode from the current revision and shows the Widget when supported, even for reads. Check isError before using structuredContent.",
     "inputSchema": {
       "$schema": "http://json-schema.org/draft-07/schema#",
       "type": "object",
@@ -2968,14 +2981,14 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 160,
-          "description": "App id from th_mini_app_list or th_mini_app_create."
+          "description": "App id from list or create."
         },
         "name": {
           "type": "string",
           "minLength": 1,
           "maxLength": 128,
           "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$",
-          "description": "Exact tool name from th_mini_app_describe."
+          "description": "Exact tool name from describe."
         },
         "arguments": {
           "default": {},
@@ -3086,7 +3099,7 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 4096,
-          "description": "Runtime directory with thapp.json, frontend/ and optional backend/. Relative to Session cwd unless absolute. Optional icon: frontend/assets/icon.png. Declare top-level tools with implementation frontend (Widget: window.thapp.tools.register) or backend (same-name backend.methods entry; export registerTools(tools) and call tools.register). window.thapp exposes app, backend, tools and session. Declare host.permissions for session.read, session.send and additionally session.steer for steering. Sending requires user confirmation."
+          "description": "Runtime directory with thapp.json, frontend/ and optional backend/. Relative to Session cwd unless absolute. Optional icon: frontend/assets/icon.png. Declare top-level tools with implementation frontend (Widget: window.thapp.tools.register) or backend (same-name backend.methods entry; export registerTools(tools) and call tools.register). window.thapp exposes app, backend, tools and session. Top-level permissionMode defaults to declarative; enforced checks declarations at call time. Declare backend.methods[].operations using storage, fs.read, fs.write, ai.read, ai.write, http only. host.permissions: session.read for summaries; session.write for user-triggered session.setInput({text, mode?, focus?, mentionSelf?}) draft edits, sending and steering. Sending requires user confirmation."
         },
         "storyId": {
           "description": "Omit to create without a Story binding.",
@@ -3225,7 +3238,7 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 4096,
-          "description": "Runtime directory with thapp.json, frontend/ and optional backend/. Relative to Session cwd unless absolute. Optional icon: frontend/assets/icon.png. Declare top-level tools with implementation frontend (Widget: window.thapp.tools.register) or backend (same-name backend.methods entry; export registerTools(tools) and call tools.register). window.thapp exposes app, backend, tools and session. Declare host.permissions for session.read, session.send and additionally session.steer for steering. Sending requires user confirmation."
+          "description": "Runtime directory with thapp.json, frontend/ and optional backend/. Relative to Session cwd unless absolute. Optional icon: frontend/assets/icon.png. Declare top-level tools with implementation frontend (Widget: window.thapp.tools.register) or backend (same-name backend.methods entry; export registerTools(tools) and call tools.register). window.thapp exposes app, backend, tools and session. Top-level permissionMode defaults to declarative; enforced checks declarations at call time. Declare backend.methods[].operations using storage, fs.read, fs.write, ai.read, ai.write, http only. host.permissions: session.read for summaries; session.write for user-triggered session.setInput({text, mode?, focus?, mentionSelf?}) draft edits, sending and steering. Sending requires user confirmation."
         },
         "storyId": {
           "description": "Omit to keep the binding, pass null to detach, or provide a Story id to bind.",
@@ -3480,7 +3493,7 @@
   },
   {
     "name": "th_mini_app_checkout",
-    "description": "Copy a managed project into a new directory under the session working directory. Edit the copy, then use th_mini_app_update.",
+    "description": "Copy a managed project into a new directory under the session working directory. Edit the copy, then use update.",
     "inputSchema": {
       "$schema": "http://json-schema.org/draft-07/schema#",
       "type": "object",

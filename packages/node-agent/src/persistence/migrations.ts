@@ -977,4 +977,7 @@ CREATE UNIQUE INDEX na_th_mini_apps_store_identity ON na_th_mini_apps(instance_i
   WHERE store_mini_app_id IS NOT NULL;
 DROP TABLE na_th_mini_app_store_origins;
 `),
+  migration("0047_story_document_list_limit", `
+ALTER TABLE na_stories ADD COLUMN max_visible_documents INTEGER NOT NULL DEFAULT 5 CHECK(max_visible_documents BETWEEN 1 AND 500);
+`),
 ] as const;

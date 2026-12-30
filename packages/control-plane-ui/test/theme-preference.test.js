@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { watchSyncEffect } from "vue";
-import { initializeThemePreference, saveColorTheme, saveThemePreference, useColorTheme, useSelectedThemePreference, useThemePreference } from "../src/utils/theme.ts";
+import { initializeThemePreference, saveColorTheme, saveInlineCodeStyle, saveThemePreference, useColorTheme, useInlineCodeStyle, useSelectedThemePreference, useThemePreference } from "../src/utils/theme.ts";
 
 test("theme consumers follow the resolved DOM theme on startup, settings changes, system changes, and window sync", (t) => {
   const previousWindow = globalThis.window;
@@ -38,7 +38,26 @@ test("theme consumers follow the resolved DOM theme on startup, settings changes
   const selectedTheme = useSelectedThemePreference();
   const theme = useThemePreference();
   const colorTheme = useColorTheme();
+  const inlineCodeStyle = useInlineCodeStyle();
+  const inlineCodeKey = "task-handoff.markdown-inline-code-style";
   initializeThemePreference();
+  assert.equal(inlineCodeStyle.value, "background");
+  assert.equal(document.documentElement.dataset.inlineCodeStyle, "background");
+  saveInlineCodeStyle("highlight");
+  saveInlineCodeStyle("");
+  assert.equal(storage.get(inlineCodeKey), "highlight");
+  assert.equal(inlineCodeStyle.value, "highlight");
+  assert.equal(document.documentElement.dataset.inlineCodeStyle, "highlight");
+  onStorage({ key: inlineCodeKey, newValue: null });
+  assert.equal(inlineCodeStyle.value, "background");
+  initializeThemePreference();
+  assert.equal(inlineCodeStyle.value, "highlight");
+  onStorage({ key: inlineCodeKey, newValue: "invalid" });
+  assert.equal(document.documentElement.dataset.inlineCodeStyle, "background");
+  onStorage({ key: inlineCodeKey, newValue: "highlight" });
+  assert.equal(inlineCodeStyle.value, "highlight");
+  saveInlineCodeStyle("background");
+  assert.equal(storage.get(inlineCodeKey), "background");
   assert.equal(selectedTheme.value, "light");
   assert.equal(theme.value, "light");
   assert.equal(colorTheme.value, "ink");

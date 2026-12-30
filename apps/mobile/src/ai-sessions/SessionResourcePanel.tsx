@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { RECENT_TH_MINI_APP_LIMIT, type ControlPlaneInstanceResourceEntry } from '@task-handoff/control-plane-client';
 import { directoryFileCapabilities, directoryRemoteDesktopCapabilities } from '@task-handoff/protocol/control-plane-directory';
@@ -22,6 +22,7 @@ import { RepositoryResourceView } from '../repository/RepositoryResourceView';
 import { mobileThMiniAppsAvailable, openThMiniApp, openThMiniAppCatalog } from '../th-mini-apps/launch';
 import { useInstanceThMiniApps } from '../th-mini-apps/use-instance-th-mini-apps';
 import type { RepositoryComposer } from './SessionWorkspace';
+import { ResourceDockContext } from './SessionResourceDock';
 import { mobileResourceWorkspaceStore, openRepositoryFileResource, openSessionResource, removeSessionResource, sessionResourceKey, type SessionResource } from './resource-workspace-model';
 
 export function SessionResourcePanel({ contextKey, controlPlaneId, expanded, instance, instanceId, onCompose, onFractionChange, onOpenRemoteDesktop, session, sessionId, syncReady }: {
@@ -38,6 +39,7 @@ export function SessionResourcePanel({ contextKey, controlPlaneId, expanded, ins
   syncReady: boolean;
 }) {
   const runtime = useMobileControlPlaneRuntime();
+  const dock = useContext(ResourceDockContext);
   const appSessions = useActiveAppSessions();
   const { colors } = useMobileTheme();
   const { t } = useI18n();
@@ -227,6 +229,7 @@ export function SessionResourcePanel({ contextKey, controlPlaneId, expanded, ins
           })}
         </View>
       </ScrollView> : <View style={styles.tabs} />}
+      {dock?.mode === 'minimized' ? actionButton(t('sessionResources.restoreDock'), 'chatbubble-outline', () => dock.setMode('composer')) : null}
       <MenuView actions={menuActions} onPressAction={({ nativeEvent }) => handleMenu(nativeEvent.event)} title={t('sessionResources.add')}>
         {actionButton(t('sessionResources.add'), 'add')}
       </MenuView>

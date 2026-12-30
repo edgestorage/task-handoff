@@ -615,6 +615,7 @@ const {
   loadTurn: loadSelectedCardTurn,
   refresh: loadSelectedCardSessionDetail,
   state: selectedCardSessionDetailState,
+  timelineState: selectedCardTimelineState,
   turnIndexKey: selectedCardTurnIndexKey,
 } = useAiSessionConversationProjection({
   consumer: "board-detail",
@@ -638,9 +639,8 @@ const {
 });
 const effectiveTimelineViewMode = computed(() => supportsAiSessionTimeline.value ? timelineViewMode.value : "compact");
 const selectedCardContentState = computed(() => {
-  if (selectedCardSessionDetailState.value !== "ready" || effectiveTimelineViewMode.value === "full") {
-    return selectedCardSessionDetailState.value;
-  }
+  if (effectiveTimelineViewMode.value === "full") return selectedCardTimelineState.value;
+  if (selectedCardSessionDetailState.value !== "ready") return selectedCardSessionDetailState.value;
   const card = selectedCard.value;
   const conversation = selectedCardConversationSession.value;
   if (!card || !conversation) return "loading";
@@ -1505,7 +1505,7 @@ useNotificationSessionView(() => {
   const card = selectedCard.value;
   if (!card || detailMode.value !== "expanded") return;
   return { nodeId: card.instance.nodeId, instanceId: card.instance.id, sessionId: card.session.id,
-    canRead: selectedCardShowsLatest.value && selectedCardContentState.value === "ready" };
+    canRead: selectedCardShowsLatest.value && selectedCardSessionDetailState.value === "ready" && selectedCardContentState.value === "ready" };
 });
 let markingReadSessionId = "";
 watch(() => ({

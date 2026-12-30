@@ -9,6 +9,7 @@ import {
   ThMiniAppProtocolError,
   compileThMiniAppJsonSchema,
   thMiniAppAgentToolDirectory,
+  thMiniAppEffectiveHostPermissions,
   type ThMiniAppCapability,
 } from "@task-handoff/th-mini-app-protocol";
 import type { ThMiniAppAiProvider, ThMiniAppHttpProvider, ThMiniAppRuntime, ThMiniAppRuntimeCapabilityOptions } from "@task-handoff/th-mini-app-runtime";
@@ -269,7 +270,7 @@ export class ThMiniAppBridgeController {
       frontendDigest: input.frontendDigest,
       ...(input.storyId ? { storyId: input.storyId } : {}),
       bridge: { invoke: Boolean(backend), cancel: true, catalog: true },
-      hostPermissions: manifest.host?.permissions,
+      hostPermissions: thMiniAppEffectiveHostPermissions(manifest),
       frontendTools: manifest.tools?.filter((tool) => tool.implementation === "frontend").map((tool) => tool.name),
       backend: backendStatus,
       expiresAt: new Date(this.now().getTime() + this.ttlMs).toISOString(),

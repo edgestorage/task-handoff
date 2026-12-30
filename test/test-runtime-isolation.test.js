@@ -3,6 +3,28 @@ const { spawnSync } = require("node:child_process");
 const path = require("node:path");
 const test = require("node:test");
 
+test("direct workspace tests cannot inherit a live node-agent registration", () => {
+  const result = spawnSync(process.execPath, ["--input-type=commonjs"], {
+    input: `
+      const assert = require('node:assert/strict');
+      require(${JSON.stringify(require.resolve("./workspace-require.js"))}).registerWorkspaceRequire();
+      for (const name of ['CONTROL_MODE', 'NODE_AGENT_URL', 'REGISTRATION_TOKEN', 'INSTANCE_ID']) {
+        assert.equal(process.env['TASK_HANDOFF_' + name], undefined, name);
+      }
+    `,
+    env: {
+      PATH: process.env.PATH,
+      NODE_TEST_CONTEXT: "child-v8",
+      TASK_HANDOFF_CONTROL_MODE: "controlled",
+      TASK_HANDOFF_NODE_AGENT_URL: "http://node.invalid",
+      TASK_HANDOFF_REGISTRATION_TOKEN: "fixture-only",
+      TASK_HANDOFF_INSTANCE_ID: "inst_fixture",
+    },
+    encoding: "utf8",
+  });
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+});
+
 test("test runtime strips inherited live instance state but preserves explicit test controls", () => {
   const setupPath = path.join(__dirname, "setup-isolated-runtime.mjs");
   const result = spawnSync(process.execPath, [

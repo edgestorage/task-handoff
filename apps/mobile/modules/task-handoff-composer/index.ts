@@ -1,13 +1,13 @@
 import { requireNativeView, requireOptionalNativeModule } from 'expo';
 import type { Ref } from 'react';
 import { Platform, type NativeSyntheticEvent, type ViewProps } from 'react-native';
-import type { AiSessionMentionSpan, AiSessionReference } from '@task-handoff/protocol/ai-sessions';
+import type { ComposerSpan, ComposerReference } from '@task-handoff/control-plane-client';
 
 export type NativeComposerSnapshot = {
   generation: number;
   revision: number;
   text: string;
-  mentions: AiSessionMentionSpan[];
+  mentions: ComposerSpan[];
   start: number;
   end: number;
   composing: boolean;
@@ -37,7 +37,7 @@ type NativeComposerProps = ViewProps & {
   onSnapshot(event: NativeSyntheticEvent<NativeComposerSnapshot>): void;
   onContentHeight(event: NativeSyntheticEvent<{ height: number }>): void;
   onFocusChange(event: NativeSyntheticEvent<{ focused: boolean }>): void;
-  onMentionPress(event: NativeSyntheticEvent<AiSessionReference>): void;
+  onMentionPress(event: NativeSyntheticEvent<ComposerReference>): void;
   onMenuKey(event: NativeSyntheticEvent<{ key: NativeComposerMenuKey }>): void;
 };
 

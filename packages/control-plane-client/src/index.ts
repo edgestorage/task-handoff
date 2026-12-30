@@ -40,6 +40,7 @@ export * from "./th-mini-apps.ts";
 export * from "./th-mini-app-launch.ts";
 export * from "./th-mini-app-cache.ts";
 export * from "./th-mini-app-bridge.ts";
+export * from "./th-mini-app-input.ts";
 export * from "./th-mini-app-navigation.ts";
 export * from "./agents.ts";
 export * from "./repository.ts";

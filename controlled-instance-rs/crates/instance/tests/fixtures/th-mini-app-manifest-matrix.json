@@ -67,8 +67,47 @@
       ]
     }
   },
+  "permissionCatalog": {
+    "host": ["session.read", "session.write"],
+    "backend": ["storage", "fs.read", "fs.write", "ai.read", "ai.write", "http"]
+  },
+  "permissionCalls": {
+    "storage": ["storage.get", "storage.set", "storage.delete", "storage.keys"],
+    "fs.read": ["fs.readFile", "fs.stat", "fs.readdir"],
+    "fs.write": ["fs.writeFile", "fs.remove", "fs.mkdir", "fs.rename"],
+    "ai.read": ["ai.sessions.list", "ai.sessions.read", "ai.sessions.turns.read"],
+    "ai.write": ["ai.sessions.create"],
+    "http": ["http.fetch"]
+  },
+  "methodCases": [
+    { "valid": true, "declarations": { "operations": ["storage", "fs.write", "ai.read", "http"] } },
+    { "valid": true, "declarations": { "operations": ["fs.read", "ai.write"] } },
+    { "valid": false, "declarations": { "operations": ["http.fetch"] } },
+    { "valid": false, "declarations": { "operations": ["http.read"] } },
+    { "valid": false, "declarations": { "operations": ["http.write"] } },
+    { "valid": false, "declarations": { "operations": ["ai.sessions.list"] } },
+    { "valid": false, "declarations": { "operations": ["fs.readFile"] } },
+    { "valid": false, "declarations": { "operations": ["storage.get"] } },
+    { "valid": false, "declarations": { "operations": ["storage.set"] } },
+    { "valid": false, "declarations": { "operations": ["storage.delete"] } },
+    { "valid": false, "declarations": { "operations": ["storage.keys"] } },
+    { "valid": true, "declarations": { "operations": [] } },
+    { "valid": false, "declarations": { "operations": null } },
+    { "valid": false, "declarations": { "operations": ["storage.*"] } },
+    { "valid": false, "declarations": { "operations": ["session.write"] } },
+    { "valid": false, "declarations": { "operations": ["fs.read", "fs.read"] } },
+    { "valid": false, "declarations": { "operations": ["storage"], "capabilities": ["storage"] } },
+    { "valid": false, "declarations": { "capabilities": ["custom"] } }
+  ],
   "cases": [
-    { "name": "host-session", "valid": true, "patch": { "host": { "permissions": ["session.read", "session.send", "session.steer"] } } },
+    { "name": "declarative", "valid": true, "patch": { "permissionMode": "declarative" } },
+    { "name": "enforced", "valid": true, "patch": { "permissionMode": "enforced" } },
+    { "name": "unknown-mode", "valid": false, "patch": { "permissionMode": "custom" } },
+    { "name": "null-mode", "valid": false, "patch": { "permissionMode": null } },
+    { "name": "v0.0.85-host-session", "valid": true, "patch": { "host": { "permissions": ["session.read", "session.send", "session.steer"] } } },
+    { "name": "host-session-write", "valid": true, "patch": { "host": { "permissions": ["session.write"] } } },
+    { "name": "host-session-input", "valid": false, "patch": { "host": { "permissions": ["session.input"] } } },
+    { "name": "host-session-legacy-with-mode", "valid": false, "patch": { "permissionMode": "enforced", "host": { "permissions": ["session.send"] } } },
     { "name": "unknown-host-permission", "valid": false, "patch": { "host": { "permissions": ["session.admin"] } } },
     { "name": "duplicate-host-permission", "valid": false, "patch": { "host": { "permissions": ["session.read", "session.read"] } } },
     { "name": "legacy-agent-wrapper", "valid": false, "patch": { "agent": { "tools": [] } } },

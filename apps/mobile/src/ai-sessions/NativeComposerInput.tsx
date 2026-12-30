@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, Pressable, ScrollView, StyleSheet, Text, View, type NativeSyntheticEvent, type ScrollViewProps, type StyleProp, type ViewStyle } from 'react-native';
 import { Boxes, File, Folder, Globe, LayoutGrid, MessagesSquare, Puzzle, SquareTerminal, Zap } from 'lucide-react-native';
-import { aiSessionMentionDescription, mentionCandidateKey, mentionTokenAt, type ComposerMentionCandidate } from '@task-handoff/control-plane-client';
+import { aiSessionMentionDescription, composerMentionToken, ComposerReferenceSchema, mentionCandidateKey, mentionTokenAt, readComposerSpans, sessionMentionSpans, type ComposerMentionCandidate, type ComposerSpan } from '@task-handoff/control-plane-client';
 import { supportsAiSessionMentionReferenceKind } from '@task-handoff/protocol/ai-session-provider-capabilities';
-import { AI_SESSION_MAX_MENTION_SPANS, AI_SESSION_MAX_REFERENCES, AiSessionReferenceSchema, aiSessionReferencesForMentions, readAiSessionMentionSpans, type AiSessionMentionSpan } from '@task-handoff/protocol/ai-sessions';
+import { AI_SESSION_MAX_MENTION_SPANS, AI_SESSION_MAX_REFERENCES, aiSessionReferencesForMentions } from '@task-handoff/protocol/ai-sessions';
 
 import { NativeComposer, type NativeComposerHandle, type NativeComposerMenuKey, type NativeComposerSnapshot } from '../../modules/task-handoff-composer';
 import { useI18n } from '../i18n';
@@ -15,6 +15,7 @@ const mentionIcons = {
   directory: Folder,
   skill: Zap,
   app: LayoutGrid,
+  'th-mini-app': LayoutGrid,
   plugin: Puzzle,
   terminal: SquareTerminal,
   instance: Boxes,
@@ -25,8 +26,8 @@ const mentionIcons = {
 export function useNativeComposerInput({ enabled, text, mentions, onChange }: {
   enabled: boolean;
   text: string;
-  mentions?: AiSessionMentionSpan[];
-  onChange(text: string, mentions?: AiSessionMentionSpan[]): void;
+  mentions?: ComposerSpan[];
+  onChange(text: string, mentions?: ComposerSpan[]): void;
 }) {
   const ref = useRef<NativeComposerHandle>(null);
   const registerInput = useCallback((input: NativeComposerHandle | null) => { ref.current = input; }, []);
@@ -46,7 +47,7 @@ export function useNativeComposerInput({ enabled, text, mentions, onChange }: {
   const onSnapshot = ({ nativeEvent }: NativeSyntheticEvent<NativeComposerSnapshot>) => {
     if (nativeEvent.generation !== revision.generation) return;
     setSnapshot(nativeEvent);
-    const spans = readAiSessionMentionSpans(nativeEvent.text, nativeEvent.mentions);
+    const spans = readComposerSpans(nativeEvent.text, nativeEvent.mentions);
     const next = JSON.stringify({ text: nativeEvent.text, mentions: spans ?? [] });
     if (next !== document) {
       setRevision((current) => ({ ...current, published: next }));
@@ -155,13 +156,13 @@ export function useComposerMentionPicker({ editor, enabled, context, trigger }: 
   const menu = useComposerMentions(context, openToken?.query);
   const select = (candidate: ComposerMentionCandidate) => {
     if (!openToken || !context || !trigger || !snapshot) return;
-    const bind = supportsAiSessionMentionReferenceKind(context.capabilities, candidate.kind);
-    const label = bind ? `${trigger}${candidate.name.trim().replace(/\s+/g, '-')}` : candidate.path;
+    const bind = candidate.kind === 'th-mini-app' || supportsAiSessionMentionReferenceKind(context.capabilities, candidate.kind);
+    const label = bind ? composerMentionToken(trigger, candidate) : candidate.path;
     const text = label + (/\s/.test(snapshot.text[openToken.end] ?? '') ? '' : ' ');
-    const reference = AiSessionReferenceSchema.safeParse({ kind: candidate.kind, name: candidate.name, path: candidate.path });
+    const reference = ComposerReferenceSchema.safeParse({ kind: candidate.kind, name: candidate.name, path: candidate.path });
     if (!reference.success) return;
     const mentions = bind ? [{ start: 0, end: label.length, reference: reference.data }] : [];
-    if (bind && (snapshot.mentions.length >= AI_SESSION_MAX_MENTION_SPANS || aiSessionReferencesForMentions([...snapshot.mentions, ...mentions]).length > AI_SESSION_MAX_REFERENCES)) {
+    if (bind && (snapshot.mentions.length >= AI_SESSION_MAX_MENTION_SPANS || aiSessionReferencesForMentions(sessionMentionSpans([...snapshot.mentions, ...mentions])).length > AI_SESSION_MAX_REFERENCES)) {
       Alert.alert(t('sessions.composer.mentionLimit'));
       return;
     }
