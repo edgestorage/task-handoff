@@ -37,6 +37,7 @@ test("create guides the user to each missing field and submits only the complete
       createModel: async (payload) => { calls.push(payload); return payload; },
     },
     "../../../api/queryInvalidation": { invalidateControlPlaneDomains: async () => {} },
+    "../useControlPlaneToasts": { showControlPlaneToast: () => {} },
     "../../../components/ui/dialog": {
       Dialog: { props: ["open"], setup: (props, { slots }) => () => props.open ? vue.h("aside", slots.default()) : null },
       DialogContent: "div", DialogHeader: "header", DialogTitle: "h2", DialogDescription: "p", DialogFooter: "footer",
