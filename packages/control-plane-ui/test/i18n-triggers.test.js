@@ -42,6 +42,9 @@ test("trigger view localizes presentation while preserving authoritative values 
   assert.match(source, /<PopoverContent class="trigger-summary-popover/);
   assert.match(source, /<ScrollArea v-if="trigger\.deployments\.length"/);
   assert.match(source, /<AlertDialog :open="Boolean\(pendingDelete\)"/);
+  assert.match(source, /<AlertDialogCancel :disabled="Boolean\(deletingHash\)">/);
+  assert.match(source, /<Button variant="destructive" size="sm" :disabled="Boolean\(deletingHash\)" @click="confirmDelete">/);
+  assert.doesNotMatch(source, /<AlertDialogAction[^>]*@click="confirmDelete"/);
   assert.match(source, /trigger\.config\.source\.type === sourceFilter\.value/);
   assert.doesNotMatch(source, /date\.toLocaleString\(\)/);
 });

@@ -39,8 +39,8 @@
       </DialogContent>
     </Dialog>
 
-    <AlertDialog :open="Boolean(archiveTarget)" @update:open="(open) => !open && (archiveTarget = undefined)">
-      <AlertDialogContent><AlertDialogHeader><AlertDialogTitle>{{ t("settings.userAccess.roles.archiveTitle", { name: archiveTarget?.name || '' }) }}</AlertDialogTitle><AlertDialogDescription>{{ t("settings.userAccess.roles.archiveDescription", { count: archiveTarget ? referenceCount(archiveTarget.id) : 0 }) }}</AlertDialogDescription></AlertDialogHeader><AlertDialogFooter><AlertDialogCancel>{{ t("common.actions.cancel") }}</AlertDialogCancel><AlertDialogAction :disabled="saving" @click="confirmArchive">{{ t("settings.userAccess.archive") }}</AlertDialogAction></AlertDialogFooter></AlertDialogContent>
+    <AlertDialog :open="Boolean(archiveTarget)" @update:open="(open) => !open && !saving && (archiveTarget = undefined)">
+      <AlertDialogContent><AlertDialogHeader><AlertDialogTitle>{{ t("settings.userAccess.roles.archiveTitle", { name: archiveTarget?.name || '' }) }}</AlertDialogTitle><AlertDialogDescription>{{ t("settings.userAccess.roles.archiveDescription", { count: archiveTarget ? referenceCount(archiveTarget.id) : 0 }) }}</AlertDialogDescription></AlertDialogHeader><AlertDialogFooter><AlertDialogCancel :disabled="saving">{{ t("common.actions.cancel") }}</AlertDialogCancel><Button variant="destructive" size="sm" :disabled="saving" @click="confirmArchive">{{ t("settings.userAccess.archive") }}</Button></AlertDialogFooter></AlertDialogContent>
     </AlertDialog>
   </div>
 </template>
@@ -51,7 +51,7 @@ import { useI18n } from "vue-i18n";
 import { Archive, Pencil, Plus } from "@lucide/vue";
 import type { ControlPlanePermissionDescriptor, ControlPlanePermissionId, ControlPlaneRoleSummary, ControlPlaneUserDetail } from "@task-handoff/protocol/control-plane-access";
 import { archiveControlPlaneRole, createControlPlaneRole, updateControlPlaneRole, usePermissionsQuery, useRolesQuery } from "../../../api/queries";
-import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "../../../components/ui/alert-dialog";
+import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "../../../components/ui/alert-dialog";
 import { Badge } from "../../../components/ui/badge";
 import { Button } from "../../../components/ui/button";
 import { Checkbox } from "../../../components/ui/checkbox";

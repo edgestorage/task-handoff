@@ -93,7 +93,7 @@
     </Tabs>
   </DialogContent></Dialog>
 
-  <AlertDialog :open="Boolean(confirmAction || unbindTargetId || revokeSessionTarget)" @update:open="clearConfirmation"><AlertDialogContent><AlertDialogHeader><AlertDialogTitle>{{ confirmationTitle }}</AlertDialogTitle><AlertDialogDescription>{{ t("settings.userAccess.confirmDescription") }}</AlertDialogDescription></AlertDialogHeader><AlertDialogFooter><AlertDialogCancel>{{ t("common.actions.cancel") }}</AlertDialogCancel><AlertDialogAction :disabled="busy" @click="executeConfirmation">{{ t("common.actions.confirm") }}</AlertDialogAction></AlertDialogFooter></AlertDialogContent></AlertDialog>
+  <AlertDialog :open="Boolean(confirmAction || unbindTargetId || revokeSessionTarget)" @update:open="clearConfirmation"><AlertDialogContent><AlertDialogHeader><AlertDialogTitle>{{ confirmationTitle }}</AlertDialogTitle><AlertDialogDescription>{{ t("settings.userAccess.confirmDescription") }}</AlertDialogDescription></AlertDialogHeader><AlertDialogFooter><AlertDialogCancel :disabled="busy">{{ t("common.actions.cancel") }}</AlertDialogCancel><Button :variant="confirmationDestructive ? 'destructive' : 'default'" size="sm" :disabled="busy" @click="executeConfirmation">{{ t("common.actions.confirm") }}</Button></AlertDialogFooter></AlertDialogContent></AlertDialog>
 </template>
 
 <script setup lang="ts">
@@ -103,7 +103,7 @@ import { KeyRound, RefreshCw, Search, Settings2, ShieldCheck, Unlink, UserPlus, 
 import type { ControlPlanePermissionDescriptor, ControlPlaneUserDetail, ControlPlaneUserSessionSummary } from "@task-handoff/protocol/control-plane-access";
 import type { InstanceBoardItem, Node } from "../../../api/types";
 import { createControlPlaneUser, getControlPlaneUserDetail, listControlPlaneUserSessions, resetControlPlaneUserPassword, revokeAllControlPlaneUserSessions, revokeControlPlaneUserSession, setControlPlaneUserAccess, unbindControlPlaneUserExternalIdentity, updateControlPlaneUser, useIdentityProvidersQuery, usePermissionsQuery, useRolesQuery, useUsersQuery } from "../../../api/queries";
-import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "../../../components/ui/alert-dialog";
+import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "../../../components/ui/alert-dialog";
 import { Button } from "../../../components/ui/button";
 import { Checkbox } from "../../../components/ui/checkbox";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "../../../components/ui/dialog";
@@ -163,6 +163,7 @@ const permissionResourceLabel = (resource: string) => te(`settings.userAccess.pe
 const roleSummary = (userId: string) => details[userId]?.accessGrant.roleIds.map((id) => roles.data.value?.find((role) => role.id === id)?.name || id).join(", ") || t("settings.userAccess.loadingAccess");
 const scopeSummary = (userId: string) => { const grant = details[userId]?.accessGrant; if (!grant) return ""; const nodes = grant.nodeScope.kind === "all" ? t("settings.userAccess.allNodes") : t("settings.userAccess.selectedNodes", { count: grant.nodeScope.nodeIds.length }); const instances = grant.instanceScope.kind === "inherit-node-scope" ? t("settings.userAccess.inheritNodeInstances") : t("settings.userAccess.selectedInstances", { count: grant.instanceScope.instanceIds.length }); return `${nodes} · ${instances}`; };
 const confirmationTitle = computed(() => unbindTargetId.value ? t("settings.userAccess.identities.unbindTitle") : revokeSessionTarget.value ? t("settings.userAccess.sessions.revokeTitle") : t(`settings.userAccess.confirm.${confirmAction.value || "archive"}`));
+const confirmationDestructive = computed(() => Boolean(unbindTargetId.value || revokeSessionTarget.value) || ["disable", "archive", "revoke-all"].includes(confirmAction.value));
 const formatDate = (value: string) => new Intl.DateTimeFormat(locale.value, { dateStyle: "medium", timeStyle: "short" }).format(new Date(value));
 
 async function loadDetails() { loadingDetails.value = true; try { const current = users.data.value || []; const loaded = await Promise.all(current.map((user) => getControlPlaneUserDetail(user.id))); for (const detail of loaded) details[detail.id] = detail; for (const id of Object.keys(details)) if (!current.some((user) => user.id === id)) delete details[id]; } catch (error) { showControlPlaneToast(errorText(error), "error"); } finally { loadingDetails.value = false; } }

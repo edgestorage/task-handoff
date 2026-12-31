@@ -4,6 +4,7 @@ const os = require("node:os");
 const path = require("node:path");
 const test = require("node:test");
 
+const { CONTROL_PLANE_PROTOCOL_VERSION } = require("../packages/protocol/src/control-plane.ts");
 const { nodeAgentStorePaths } = require("../packages/node-agent/src/persistence/paths.ts");
 const { dockerRunArgs } = require("../packages/node-agent/src/runtimes/docker.ts");
 const { NodeAgentState } = require("../packages/node-agent/src/state.ts");
@@ -132,6 +133,95 @@ test("template instance creation rejects missing, non-ready, cross-node, and non
     () => state.createInstance({ ...createInput("inst_local_runtime", localSource), runtimeId: localRuntimeId }),
     (error) => error.code === "ENVIRONMENT_TEMPLATE_RUNTIME_UNSUPPORTED",
   );
+});
+
+test("template instances register with their template image identity and process workspace report", (t) => {
+  const { dataDir, state } = fixture();
+  t.after(() => fs.rmSync(dataDir, { recursive: true, force: true }));
+  const instance = state.createInstance(createInput("inst_template_registration", { type: "managed" }));
+  const report = {
+    instanceId: instance.id,
+    protocolVersion: CONTROL_PLANE_PROTOCOL_VERSION,
+    appInventory: { items: [], observedAt: timestamp, issues: [] },
+    imageSelection: { imageId: instance.imageSnapshot.id, tag: instance.imageSnapshot.tag },
+    workspace: {
+      mode: "persistent-volume",
+      status: "ready",
+      path: "/workspace",
+      exists: true,
+      git: {},
+      storage: { dataDir: "/data/task-handoff", logDir: "/data/logs" },
+    },
+  };
+
+  const registered = state.registerInstance(instance.id, report, instance.registrationToken);
+  assert.equal(registered.id, instance.id);
+  assert.equal(registered.workspace.mode, "persistent-volume");
+  assert.equal(registered.workspace.path, "/workspace");
+  assert.equal(registered.workspace.status, "ready");
+  assert.equal(registered.workspace.exists, true);
+
+  const heartbeat = state.heartbeatInstance(instance.id, {
+    protocolVersion: CONTROL_PLANE_PROTOCOL_VERSION,
+    appInventory: report.appInventory,
+    status: "running",
+    health: "ok",
+    workspace: { ...report.workspace, exists: true },
+  }, instance.registrationToken);
+  assert.equal(heartbeat.workspace.status, "ready");
+  assert.equal(heartbeat.workspace.mode, "persistent-volume");
+  assert.equal(heartbeat.workspace.path, "/workspace");
+
+  assert.throws(
+    () => state.registerInstance(instance.id, {
+      ...report,
+      imageSelection: { imageId: "img_other" },
+    }, instance.registrationToken),
+    (error) => error.code === "INSTANCE_IMAGE_MISMATCH" && error.message.includes(instance.imageSnapshot.id),
+  );
+});
+
+test("managed Docker heartbeat replaces adapter pending state without losing node-owned workspace fields", (t) => {
+  const { dataDir, state } = fixture();
+  t.after(() => fs.rmSync(dataDir, { recursive: true, force: true }));
+  const instance = state.createInstance({
+    id: "inst_managed_heartbeat",
+    runtimeId: "runtime_local_docker",
+    imageSelection: { imageId: "img_managed" },
+    image: {
+      id: "img_managed",
+      origin: "custom",
+      name: "Managed",
+      repository: "example/managed",
+      tag: "latest",
+      requestedReference: "example/managed:latest",
+      pullPolicy: "if-not-present",
+      capabilities: [],
+      optionalApps: [],
+      defaultEnv: {},
+      labels: {},
+      createdAt: timestamp,
+      updatedAt: timestamp,
+    },
+    source: { type: "managed" },
+  });
+  const pending = state.controlledInstances.put({
+    ...instance,
+    workspace: { mode: "persistent-volume", status: "pending", path: "/workspace", gitProvisioning: instance.workspace.gitProvisioning },
+  });
+  assert.equal(pending.workspace.status, "pending");
+
+  const heartbeat = state.heartbeatInstance(instance.id, {
+    protocolVersion: CONTROL_PLANE_PROTOCOL_VERSION,
+    appInventory: { items: [], observedAt: timestamp, issues: [] },
+    status: "running",
+    health: "ok",
+    workspace: { status: "ready", exists: true, path: "/container/workspace" },
+  }, instance.registrationToken);
+  assert.equal(heartbeat.workspace.status, "ready");
+  assert.equal(heartbeat.workspace.exists, true);
+  assert.equal(heartbeat.workspace.mode, "persistent-volume");
+  assert.equal(heartbeat.workspace.path, "/workspace");
 });
 
 test("SQLite instance credentials rebuild a missing private config", (t) => {

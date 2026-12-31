@@ -174,6 +174,9 @@ test("pending claim recovery is outside the add-remote-node form and offers conf
   assert.match(settings, /cancelControlPlaneProxyClaim\(id, true\)/);
   assert.match(settings, /if \(!result\.deleted && pendingProxyClaims\.data\.value\?\.some\(\(claim\) => claim\.claimId === id\)\)/);
   assert.match(settings, /async function forceCancelProxyClaim\(\)[\s\S]*catch \(error\) \{\s*showControlPlaneToast\(translateApiError\(error, t\), "error"\);/);
+  assert.match(settings, /<AlertDialogCancel :disabled="pendingClaimAction === 'force-cancel'">/);
+  assert.match(settings, /<Button variant="destructive" size="sm" :disabled="pendingClaimAction === 'force-cancel'" @click="forceCancelProxyClaim">/);
+  assert.doesNotMatch(settings, /<AlertDialogAction[^>]*@click="forceCancelProxyClaim"/);
   assert.match(read("src/api/queries.ts"), /force \? "\?force=true"/);
 });
 
@@ -206,7 +209,8 @@ test("proxy dialogs preserve keyboard submit, cancel, focus, and destructive con
   assert.match(remoteDialog, /v-model="settingsNode.joinToken" type="password" autocomplete="off"/);
   assert.match(settings, /function setRemoteNodeDialogOpen[\s\S]*settingsNode.joinToken = ""/);
   assert.doesNotMatch(remoteDialog, /@(?:open|close)-auto-focus\.prevent/);
-  assert.match(management, /<AlertDialog[\s\S]*<AlertDialogCancel>[\s\S]*<AlertDialogAction/);
+  assert.match(management, /<AlertDialog[\s\S]*<AlertDialogCancel :disabled="revoking">[\s\S]*<Button variant="destructive" size="sm" :disabled="revoking" @click="confirmRevoke">/);
+  assert.doesNotMatch(management, /<AlertDialogAction[^>]*@click="confirmRevoke"/);
   assert.match(management, /size="icon-sm" :aria-label="t\('settings\.controlPlaneProxy\.revokeInvite'\)"/);
   assert.match(management, /size="icon-sm" :aria-label="t\('settings\.controlPlaneProxy\.revokeBinding'\)"/);
 });

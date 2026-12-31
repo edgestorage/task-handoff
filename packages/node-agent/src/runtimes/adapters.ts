@@ -101,7 +101,9 @@ export class DockerRuntimeAdapter implements RuntimeAdapter {
   }
 
   start(context: ExecutorContext) {
-    return this.executor.start(context);
+    return this.executor.start(context, {
+      beforeContainerCreate: (imageReference) => this.assertMountsAvailable(imageReference),
+    });
   }
 
   stop(context: ExecutorContext) {
@@ -129,13 +131,19 @@ export class DockerRuntimeAdapter implements RuntimeAdapter {
     }
   }
 
-  async assertCreateAvailable() {
+  async assertCreateAvailable(options: { deferWithoutLocalImage?: boolean } = {}) {
     await this.assertLocalEndpoint();
     const run = (args: string[]) => this.runCommand('docker', args, { timeoutMs: 10_000 });
     const image = (await run(['image', 'ls', '--no-trunc', '--quiet'])).stdout.split(/\s+/).find((id) => /^sha256:[a-f0-9]{64}$/.test(id));
-    if (!image || !this.mountRoots.length) throw Object.assign(new Error('Docker mount verification requires a local image. Pull an image first.'), {
+    if (!this.mountRoots.length || (!image && !options.deferWithoutLocalImage)) throw Object.assign(new Error('Docker mount verification requires a local image. Pull an image first.'), {
       code: 'DOCKER_MOUNT_PROBE_UNAVAILABLE', statusCode: 409,
     });
+    if (!image) return;
+    await this.assertMountsAvailable(image);
+  }
+
+  private async assertMountsAvailable(image: string) {
+    const run = (args: string[]) => this.runCommand('docker', args, { timeoutMs: 10_000 });
     const scratch = await fs.mkdtemp(path.join(os.tmpdir(), 'th-mount-'));
     const probes: string[] = [];
     try {

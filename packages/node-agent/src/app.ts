@@ -2473,7 +2473,9 @@ export async function createNodeAgentApp(options: CreateNodeAgentAppOptions = {}
     create: async (input) => {
       const runtime = state.requireRuntime(input.runtimeId);
       assertRuntimeOperation(runtime, "create");
-      await runtimeAdapters.forRuntime(runtime).assertCreateAvailable?.();
+      await runtimeAdapters.forRuntime(runtime).assertCreateAvailable?.({
+        deferWithoutLocalImage: input.environmentSource?.type !== "template",
+      });
       return input.environmentSource?.type === "template"
         ? environmentTemplates.runTemplateOperation(input.environmentSource.environmentTemplateId, () => state.createInstance(input, publicRuntime))
         : state.createInstance(input, publicRuntime);

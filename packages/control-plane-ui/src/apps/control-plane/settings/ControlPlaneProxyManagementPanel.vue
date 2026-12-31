@@ -95,15 +95,15 @@
       @close="generatedInvite = undefined"
     />
 
-    <AlertDialog :open="Boolean(revokeTarget)" @update:open="(open) => !open && (revokeTarget = undefined)">
+    <AlertDialog :open="Boolean(revokeTarget)" @update:open="(open) => !open && !revoking && (revokeTarget = undefined)">
       <AlertDialogContent>
         <AlertDialogHeader>
           <AlertDialogTitle>{{ t("settings.controlPlaneProxy.revokeTitle") }}</AlertDialogTitle>
           <AlertDialogDescription>{{ t(revokeTarget?.kind === 'binding' ? "settings.controlPlaneProxy.revokeBindingConfirm" : "settings.controlPlaneProxy.revokeInviteConfirm") }}</AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
-          <AlertDialogCancel>{{ t("common.actions.cancel") }}</AlertDialogCancel>
-          <AlertDialogAction :disabled="revoking" @click="confirmRevoke">{{ t("settings.controlPlaneProxy.revoke") }}</AlertDialogAction>
+          <AlertDialogCancel :disabled="revoking">{{ t("common.actions.cancel") }}</AlertDialogCancel>
+          <Button variant="destructive" size="sm" :disabled="revoking" @click="confirmRevoke">{{ t("settings.controlPlaneProxy.revoke") }}</Button>
         </AlertDialogFooter>
       </AlertDialogContent>
     </AlertDialog>
@@ -125,7 +125,7 @@ import {
 import type { CreateProxyInviteResult } from "../../../api/types";
 import { Badge } from "../../../components/ui/badge";
 import { Button } from "../../../components/ui/button";
-import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "../../../components/ui/alert-dialog";
+import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "../../../components/ui/alert-dialog";
 import { translateApiError } from "../../../i18n/apiError";
 import { showControlPlaneToast } from "../useControlPlaneToasts";
 import GeneratedTokenDialog from "./GeneratedTokenDialog.vue";

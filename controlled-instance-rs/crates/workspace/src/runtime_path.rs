@@ -175,7 +175,12 @@ fn normalize_windows_drive_alias(raw: &str) -> Option<String> {
 pub fn canonicalize_target(lexical: &Path, must_exist: bool) -> Result<PathBuf, RuntimePathError> {
     match lexical.canonicalize() {
         Ok(value) => Ok(value),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound && !must_exist => {
+        Err(error)
+            if matches!(
+                error.kind(),
+                std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+            ) && !must_exist =>
+        {
             let mut missing = Vec::new();
             let mut current = lexical.to_path_buf();
             loop {

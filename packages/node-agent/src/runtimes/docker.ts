@@ -38,6 +38,10 @@ export type DockerExecutorOptions = {
   portResolutionRetryDelaysMs?: readonly number[];
 };
 
+export type DockerStartOptions = {
+  beforeContainerCreate?: (imageReference: string) => Promise<void>;
+};
+
 type DockerRunOptions = Pick<DockerExecutorOptions, "publishHost" | "launcherAssetsDir" | "nodeAgentContainerIpcPath"> & {
   imageReference?: string;
 };
@@ -279,7 +283,7 @@ export class LocalDockerExecutor implements NodeRuntimeExecutor {
       : [0, 100, 250, 500, 1_000];
   }
 
-  async start(context: ExecutorContext): Promise<ExecutorStartResult> {
+  async start(context: ExecutorContext, options: DockerStartOptions = {}): Promise<ExecutorStartResult> {
     validateStartContext(context);
     const containerName = context.instance.runtime.containerName || containerNameForInstance(context.instance.id);
     const existing = await this.inspectContainerForStart(containerName);
@@ -303,6 +307,7 @@ export class LocalDockerExecutor implements NodeRuntimeExecutor {
       }
       return this.resumedContainerResult(context, containerName, existing.id, existing.labels);
     }
+    let imageReference: string;
     if (context.instance.environmentTemplateOrigin) {
       const inspected = await this.inspectEnvironmentTemplateImage(context.instance.environmentTemplateOrigin.imageId);
       if (inspected.imageId !== context.instance.environmentTemplateOrigin.imageId
@@ -313,9 +318,12 @@ export class LocalDockerExecutor implements NodeRuntimeExecutor {
           code: "ENVIRONMENT_TEMPLATE_IMAGE_IDENTITY_MISMATCH",
         });
       }
+      imageReference = context.instance.environmentTemplateOrigin.imageId;
     } else {
-      await this.images.ensure(context.image.resolvedReference || context.image.requestedReference!);
+      const resolved = await this.images.ensure(context.image.resolvedReference || context.image.requestedReference!);
+      imageReference = resolved.resolvedReference;
     }
+    await options.beforeContainerCreate?.(imageReference);
     await this.createPersistentVolumes(context);
     if (workspacePlan(context.project).initialization === "git") {
       const gitPhase = context.instance.workspace.gitProvisioning?.phase;

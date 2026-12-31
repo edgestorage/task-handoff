@@ -101,6 +101,21 @@ function workspacePolicyForSource(source: Project["source"]) {
   return WorkspacePolicySchema.parse({ mode: "git-clone", path: "/workspace", readOnly: false });
 }
 
+function mergeReportedWorkspace(
+  current: ControlledInstance["workspace"],
+  reported: ControlledInstance["workspace"] | undefined,
+  source: ControlledInstance["source"],
+) {
+  if (!reported) return current;
+  const mode = current.mode ?? reported.mode ?? (source.type === "local-folder" ? "local-bind" : "git-clone");
+  return {
+    ...reported,
+    mode,
+    ...(mode === "persistent-volume" && current.path ? { path: current.path } : {}),
+    ...(current.gitProvisioning ? { gitProvisioning: current.gitProvisioning } : {}),
+  };
+}
+
 function projectForInstance(instance: ControlledInstance): Project {
   const source = ProjectSourceSchema.parse(instance.source);
   const projectId = instance.runtime.kind === "local" ? `project_${instance.id}` :
@@ -1130,12 +1145,11 @@ export class NodeAgentState {
       capabilities: parsed.capabilities,
       appInventory: parsed.appInventory,
       // The Kubernetes init container prepares the workspace before the process
-      // starts. The adapter owns its observed path and status as well as Git state.
-      workspace: existing.runtime.kind === "kubernetes" || isManagedWorkspace(existing) ? existing.workspace : {
-        ...parsed.workspace,
-        mode: existing.workspace.mode ?? (existing.source.type === "local-folder" ? "local-bind" : "git-clone"),
-        ...(existing.workspace.gitProvisioning ? { gitProvisioning: existing.workspace.gitProvisioning } : {}),
-      },
+      // starts, so the adapter owns its observed status. Other runtimes consume
+      // the process report while preserving node-owned routing and Git state.
+      workspace: existing.runtime.kind === "kubernetes"
+        ? existing.workspace
+        : mergeReportedWorkspace(existing.workspace, parsed.workspace, existing.source),
       target: existing.target,
       registrationToken: existing.registrationToken || parsed.registrationToken,
       lastHeartbeatAt: timestamp,
@@ -1171,12 +1185,12 @@ export class NodeAgentState {
       ...current,
       ...heartbeat,
       // Kubernetes workspace observations belong to the adapter. Other runtimes
-      // retain the process report while preserving node-owned Git provisioning.
-      ...(current.runtime.kind === "kubernetes" || isManagedWorkspace(current)
+      // consume the process report while preserving node-owned routing and Git state.
+      ...(current.runtime.kind === "kubernetes"
         ? { workspace: current.workspace }
         : parsed.workspace
-        ? { workspace: { ...parsed.workspace, mode: current.workspace.mode ?? (current.source.type === "local-folder" ? "local-bind" : "git-clone"), gitProvisioning: current.workspace.gitProvisioning } }
-        : {}),
+          ? { workspace: mergeReportedWorkspace(current.workspace, parsed.workspace, current.source) }
+          : {}),
       target,
       ready: authoritativeReady,
       health: reportedHealth,
@@ -1204,8 +1218,13 @@ export class NodeAgentState {
     if (input.runtimeId && input.runtimeId !== existing.runtimeId) {
       throwForbidden("INSTANCE_RUNTIME_MISMATCH", `Instance ${existing.id} belongs to runtime ${existing.runtimeId}.`);
     }
-    if (input.imageSelection && input.imageSelection.imageId !== existing.imageSelection?.imageId) {
-      throwForbidden("INSTANCE_IMAGE_MISMATCH", `Instance ${existing.id} belongs to image ${existing.imageSelection?.imageId}.`);
+    const expectedImageIds = [
+      existing.imageSelection?.imageId,
+      existing.imageSnapshot?.id,
+      existing.environmentTemplateOrigin?.imageId,
+    ].filter((imageId): imageId is string => Boolean(imageId));
+    if (input.imageSelection && !expectedImageIds.includes(input.imageSelection.imageId)) {
+      throwForbidden("INSTANCE_IMAGE_MISMATCH", `Instance ${existing.id} belongs to image ${expectedImageIds[0] ?? "unknown"}.`);
     }
   }
 

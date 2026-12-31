@@ -113,6 +113,54 @@ test("instance-directory scope rejects outside targets and symlinked parents", (
   }
 });
 
+test("create recursively creates missing parent directories within the instance scope", () => {
+  const names = [
+    "TASK_HANDOFF_FILE_ACCESS_SCOPE_ENABLED",
+    "TASK_HANDOFF_INSTANCE_PRIVATE_CONFIG_PATH",
+    "TASK_HANDOFF_PRIVATE_FILE_ACCESS_SCOPE_JSON",
+    "TASK_HANDOFF_WORKSPACE",
+  ];
+  const previous = new Map(names.map((name) => [name, process.env[name]]));
+  const workspace = tempDirectory("task-handoff-runtime-files-nested-");
+  try {
+    process.env.TASK_HANDOFF_FILE_ACCESS_SCOPE_ENABLED = "1";
+    process.env.TASK_HANDOFF_PRIVATE_FILE_ACCESS_SCOPE_JSON = JSON.stringify({ mode: "instance-directory" });
+    delete process.env.TASK_HANDOFF_INSTANCE_PRIVATE_CONFIG_PATH;
+    process.env.TASK_HANDOFF_WORKSPACE = workspace;
+    const service = new RuntimeFileService(workspace);
+    const root = service.list(workspace);
+
+    const target = path.join(workspace, "nested", "deep", "new.txt");
+    const created = service.create({ path: target, content: "nested", expectedSnapshotId: root.snapshotId });
+    assert.equal(created.file?.path, target);
+    assert.equal(created.file?.content, "nested");
+    assert.equal(fs.readFileSync(target, "utf8"), "nested");
+    assert.equal(fs.statSync(path.dirname(target)).isDirectory(), true);
+    assert.equal(created.snapshotId, service.list(path.dirname(target)).snapshotId);
+
+    const parent = service.list(path.dirname(target));
+    assert.throws(
+      () => service.create({ path: target, content: "duplicate", expectedSnapshotId: parent.snapshotId }),
+      (error: any) => error.code === "RUNTIME_FILES_FILE_EXISTS",
+    );
+    assert.throws(
+      () => service.create({ path: path.join(workspace, "stale", "new.txt"), content: "", expectedSnapshotId: root.snapshotId }),
+      (error: any) => error.code === "RUNTIME_FILES_STATE_STALE",
+    );
+    assert.equal(fs.existsSync(path.join(workspace, "stale")), false);
+
+    fs.writeFileSync(path.join(workspace, "file.txt"), "existing");
+    const withFile = service.list(workspace);
+    assert.throws(
+      () => service.create({ path: path.join(workspace, "file.txt", "child.txt"), content: "", expectedSnapshotId: withFile.snapshotId }),
+      (error: any) => error.code === "RUNTIME_FILES_PARENT_MISSING",
+    );
+  } finally {
+    restoreEnvironment(names, previous);
+    fs.rmSync(workspace, { recursive: true, force: true });
+  }
+});
+
 test("the hidden gate ignores a stale restricted private config", () => {
   const names = ["TASK_HANDOFF_FILE_ACCESS_SCOPE_ENABLED", "TASK_HANDOFF_INSTANCE_PRIVATE_CONFIG_PATH", "TASK_HANDOFF_WORKSPACE"];
   const previous = new Map(names.map((name) => [name, process.env[name]]));

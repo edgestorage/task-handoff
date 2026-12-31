@@ -15,6 +15,9 @@ test("project settings reuse the compact directory and portal overlay patterns",
   assert.match(section, /:collision-padding="10"/);
   assert.match(section, /<DialogContent class="project-editor-dialog/);
   assert.match(section, /<AlertDialog :open="Boolean\(deleteTarget\)"/);
+  assert.match(section, /<AlertDialogCancel :disabled="Boolean\(deletingProjectId\)"/);
+  assert.match(section, /<Button variant="destructive" size="sm" :disabled="Boolean\(deletingProjectId\)" @click="confirmDelete">/);
+  assert.doesNotMatch(section, /<AlertDialogAction[^>]*@click="confirmDelete"/);
   assert.doesNotMatch(settings, /class="project-management-grid"/);
   assert.doesNotMatch(projectSettings, /window\.confirm/);
 });
