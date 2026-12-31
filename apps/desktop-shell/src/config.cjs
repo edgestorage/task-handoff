@@ -137,7 +137,7 @@ function resolveMarketCatalogPublicKey(env = process.env, options = {}) {
   return override || readBundledMarketCatalogPublicKey(options) || DEFAULT_MARKET_CATALOG_PUBLIC_KEY;
 }
 
-function readBundledCloudEnvironment(options = {}) {
+function readBundledDesktopEnvironment(options) {
   if (options.cloudEnvironmentModulePath === null) return {};
   const modulePath = path.resolve(options.cloudEnvironmentModulePath || path.join(repoRoot(), "build", "desktop-cloud-environment.cjs"));
 
@@ -155,6 +155,10 @@ function readBundledCloudEnvironment(options = {}) {
     throw new Error(`Bundled desktop cloud environment must export an object: ${modulePath}`);
   }
 
+  return parsed;
+}
+
+function bundledCloudVariables(parsed) {
   const environment = {};
   for (const name of Object.values(CLOUD_ENVIRONMENT_VARIABLES)) {
     const value = parsed[name];
@@ -166,6 +170,10 @@ function readBundledCloudEnvironment(options = {}) {
     if (trimmed) environment[name] = trimmed;
   }
   return configuredCloudEnvironmentVariables(environment);
+}
+
+function readBundledCloudEnvironment(options = {}) {
+  return bundledCloudVariables(readBundledDesktopEnvironment(options));
 }
 
 function resolveDesktopProcessCwd(env = process.env, options = {}) {
@@ -190,7 +198,13 @@ function buildDesktopChildProcessEnv(env = process.env, options = {}) {
   // Packaged cloud trust roots are build-time constants. Process environment
   // may configure an unpackaged development run, but it cannot replace the
   // trust boundary that shipped in the signed application.
-  const resolved = { ...env, ...readBundledCloudEnvironment(options) };
+  const bundled = readBundledDesktopEnvironment(options);
+  const resolved = { ...env, ...bundledCloudVariables(bundled) };
+  if (options.packaged && bundled.TASK_HANDOFF_TH_MINI_APPS_ENABLED !== undefined) {
+    const flag = bundled.TASK_HANDOFF_TH_MINI_APPS_ENABLED;
+    if (flag !== "0" && flag !== "1") throw new Error("Invalid bundled TASK_HANDOFF_TH_MINI_APPS_ENABLED");
+    resolved.TASK_HANDOFF_TH_MINI_APPS_ENABLED ??= flag;
+  }
   configuredCloudEnvironmentVariables(resolved);
   return {
     ...resolveDesktopProcessEnv(resolved, options),

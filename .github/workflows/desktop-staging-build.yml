@@ -24,6 +24,7 @@ concurrency:
 env:
   TASK_HANDOFF_OFFICIAL_ACCOUNT_ENABLED: ${{ vars.TASK_HANDOFF_OFFICIAL_ACCOUNT_ENABLED || vars.TASK_HANDOFF_CLOUD_RELAY_ENABLED || '1' }}
   TASK_HANDOFF_AGENT_RUNS_ENABLED: ${{ vars.TASK_HANDOFF_AGENT_RUNS_ENABLED || '0' }}
+  TASK_HANDOFF_TH_MINI_APPS_ENABLED: ${{ vars.TASK_HANDOFF_TH_MINI_APPS_ENABLED || '1' }}
   TASK_HANDOFF_BUILTIN_PROJECTS_ENABLED: ${{ vars.TASK_HANDOFF_BUILTIN_PROJECTS_ENABLED || '0' }}
   TASK_HANDOFF_MARKET_CATALOG_PUBLIC_KEY: ${{ vars.TASK_HANDOFF_MARKET_CATALOG_PUBLIC_KEY }}
   TASK_HANDOFF_CLOUD_ENV: staging
@@ -282,11 +283,18 @@ jobs:
           TASK_HANDOFF_VERSION: ${{ needs.controlled-instance-artifact.outputs.version }}
         run: pnpm desktop:prepare
 
-      - name: Verify baked staging cloud identity
+      - name: Verify baked staging cloud identity and TH Apps runtime default
         shell: bash
         run: |
           node - <<'NODE'
           const environment = require("./build/desktop-cloud-environment.cjs");
+          const { buildDesktopChildProcessEnv } = require("./apps/desktop-shell/src/config.cjs");
+          const { resolveFeatureFlags } = require("./shared/feature-flags.cjs");
+          const child = buildDesktopChildProcessEnv({}, { packaged: true });
+          const expectedThMiniApps = resolveFeatureFlags().thMiniApps ? "1" : "0";
+          if (child.TASK_HANDOFF_TH_MINI_APPS_ENABLED !== expectedThMiniApps) {
+            throw new Error("Packaged desktop services do not match the TH Apps build flag");
+          }
           const expected = {
             TASK_HANDOFF_CLOUD_ENV: "staging",
             TASK_HANDOFF_CLOUD_SERVICE_ORIGIN: "https://th.aaasu.com",

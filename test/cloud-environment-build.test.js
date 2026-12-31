@@ -4,6 +4,8 @@ const os = require("node:os");
 const path = require("node:path");
 const { spawnSync } = require("node:child_process");
 const test = require("node:test");
+const { buildDesktopChildProcessEnv } = require("../apps/desktop-shell/src/config.cjs");
+const { resolveFeatureFlags } = require("../shared/feature-flags.cjs");
 
 const root = path.resolve(__dirname, "..");
 const cloudEnvironmentModule = path.join(root, "shared", "cloud-environments.cjs");
@@ -26,21 +28,28 @@ test("Rollup cloud builds inline the validated build environment", async () => {
   assert.deepEqual(loaded.exports, bundledEnvironment);
 });
 
-test("desktop builds materialize the cloud environment as a CJS constant", () => {
+test("desktop builds materialize the cloud environment and TH Apps default for packaged services", (context) => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), "task-handoff-desktop-cloud-build-"));
-  const output = path.join(directory, "desktop-cloud-environment.cjs");
-  const environment = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith("TASK_HANDOFF_CLOUD_")));
-  const result = spawnSync(process.execPath, ["scripts/prepare-cloud-environment.mjs", "--out", output], {
-    cwd: root,
-    encoding: "utf8",
-    env: { ...environment, ...bundledEnvironment },
-  });
-  try {
+  context.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+  const environment = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith("TASK_HANDOFF_")));
+  const flag = "TASK_HANDOFF_TH_MINI_APPS_ENABLED";
+  for (const value of ["1", "0", undefined]) {
+    const output = path.join(directory, `desktop-cloud-environment-${value}.cjs`);
+    const buildEnv = { ...environment, ...bundledEnvironment, ...(value === undefined ? {} : { [flag]: value }) };
+    const expected = resolveFeatureFlags(buildEnv).thMiniApps ? "1" : "0";
+    const result = spawnSync(process.execPath, ["scripts/prepare-cloud-environment.mjs", "--out", output], {
+      cwd: root,
+      encoding: "utf8",
+      env: buildEnv,
+    });
     assert.equal(result.status, 0, result.stderr);
-    assert.deepEqual(require(output), bundledEnvironment);
+    assert.deepEqual(require(output), { ...bundledEnvironment, [flag]: expected });
     assert.match(fs.readFileSync(output, "utf8"), /^"use strict";\nmodule\.exports = Object\.freeze\(/);
-  } finally {
-    fs.rmSync(directory, { recursive: true, force: true });
+    const options = { packaged: true, platform: "win32", cloudEnvironmentModulePath: output };
+    assert.equal(buildDesktopChildProcessEnv({}, options)[flag], expected);
+    assert.equal(buildDesktopChildProcessEnv({}, { ...options, packaged: false })[flag], undefined);
+    const override = expected === "1" ? "0" : "1";
+    assert.equal(buildDesktopChildProcessEnv({ [flag]: override }, options)[flag], override);
   }
 });
 
