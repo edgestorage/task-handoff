@@ -87,6 +87,18 @@ test("access management UI covers user security, custom roles, providers, and ap
   assert.match(users, /t\('common\.actions\.close'\)/);
 });
 
+test("access and provider dangerous confirmations keep their targets until the request completes", () => {
+  assert.match(users, /<AlertDialogCancel :disabled="busy">/);
+  assert.match(users, /<Button :variant="confirmationDestructive \? 'destructive' : 'default'" size="sm" :disabled="busy" @click="executeConfirmation">/);
+  for (const component of [users, roles, providers]) {
+    assert.doesNotMatch(component, /<AlertDialogAction[^>]*@click=/);
+  }
+  assert.match(roles, /<AlertDialogCancel :disabled="saving">/);
+  assert.match(roles, /<Button variant="destructive" size="sm" :disabled="saving" @click="confirmArchive">/);
+  assert.match(providers, /<AlertDialogCancel :disabled="saving">/);
+  assert.match(providers, /<Button variant="destructive" size="sm" :disabled="saving" @click="confirmDangerous">/);
+});
+
 test("access management sub-navigation stays compact inside its grid layout", () => {
   assert.match(users, /\.access-tabs-list\{[^}]*justify-self:start[^}]*width:fit-content/);
 });

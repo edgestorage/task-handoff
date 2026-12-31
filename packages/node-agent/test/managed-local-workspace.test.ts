@@ -53,6 +53,7 @@ test("Docker execution endpoint gates all workspace choices including managed st
     endpoint = "unix:///var/run/docker.sock";
     assert.equal((await adapter.check(runtime)).status, "online");
     await assert.rejects(adapter.assertCreateAvailable(), { code: 'DOCKER_MOUNT_PROBE_UNAVAILABLE' });
+    await adapter.assertCreateAvailable({ deferWithoutLocalImage: true });
     imageAvailable = true;
     assert.equal(removals, 0);
     await adapter.assertCreateAvailable();

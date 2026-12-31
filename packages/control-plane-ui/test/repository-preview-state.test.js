@@ -439,6 +439,53 @@ test("rename and delete use server versions and deletion returns to the containi
   assert.equal(state.currentDirectoryPath.value, runtimePath("docs"));
 });
 
+test("creating a nested file falls back to the nearest existing ancestor snapshot", async (t) => {
+  const mutations = [];
+  const lookups = [];
+  const createdPath = runtimePath("nested/deep/new.txt");
+  const { state } = await workspace(t, {
+    async getRuntimeFileDirectory(_target, path) {
+      lookups.push(path);
+      if (path === runtimePath("nested/deep") || path === runtimePath("nested")) throw new ApiError("RUNTIME_PATH_NOT_FOUND");
+      return { path, snapshotId: `snapshot:${path}`, entries: [] };
+    },
+    async createRuntimeFile(_target, input) {
+      mutations.push(input);
+      return {
+        file: { path: input.path, content: "", version: "version", byteLength: 0, mode: {} },
+        snapshotId: `snapshot:${runtimePath("nested/deep")}`,
+      };
+    },
+  });
+  state.openNewFileDialog(runtimeRoot);
+  state.newFilePath.value = "nested/deep/new.txt";
+  await state.createFile();
+  assert.deepEqual(mutations, [{ path: createdPath, content: "", expectedSnapshotId: `snapshot:${runtimeRoot}` }]);
+  assert.equal(state.newFileDialogOpen.value, false);
+  assert.equal(state.activeTab.value.path, createdPath);
+  assert.deepEqual(lookups.filter((path) => path !== runtimeRoot), [runtimePath("nested/deep"), runtimePath("nested")]);
+});
+
+test("creating a file does not fall back for parent lookup errors other than not found", async (t) => {
+  const mutations = [];
+  const { state } = await workspace(t, {
+    async getRuntimeFileDirectory(_target, path) {
+      if (path === runtimePath("nested")) throw new ApiError("RUNTIME_FILES_PATH_INACCESSIBLE");
+      return { path, snapshotId: `snapshot:${path}`, entries: [] };
+    },
+    async createRuntimeFile(_target, input) {
+      mutations.push(input);
+      return { file: { path: input.path, content: "", version: "version", byteLength: 0, mode: {} } };
+    },
+  });
+  state.openNewFileDialog(runtimeRoot);
+  state.newFilePath.value = "nested/new.txt";
+  await state.createFile();
+  assert.deepEqual(mutations, []);
+  assert.equal(state.newFileError.value.code, "RUNTIME_FILES_PATH_INACCESSIBLE");
+  assert.equal(state.newFileDialogOpen.value, true);
+});
+
 test("runtime parent resolution keeps Windows drive and UNC share roots intact", () => {
   assert.equal(runtimeFiles.parentRuntimePath("C:\\"), "C:/");
   assert.equal(runtimeFiles.parentRuntimePath("C:\\file.txt"), "C:/");

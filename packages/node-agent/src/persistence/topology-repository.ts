@@ -19,7 +19,7 @@ type Row = Record<string, unknown>;
 const observationFields = [
   "health", "connectionStatus", "agentStatus", "targetStatus", "uiAccessStatus", "ready",
   "protocolVersion", "instanceVersion", "build", "runtimeVersion", "capabilities", "appInventory",
-  "target", "access", "apps", "aiSessions", "triggers", "runtime", "lastHeartbeatAt",
+  "target", "access", "apps", "aiSessions", "triggers", "runtime", "workspace", "lastHeartbeatAt",
 ] as const satisfies readonly (keyof ControlledInstance)[];
 
 function json(value: unknown) {

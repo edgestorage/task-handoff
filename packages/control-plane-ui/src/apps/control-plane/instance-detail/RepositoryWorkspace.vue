@@ -953,6 +953,20 @@ async function ensureDirectory(absolutePath: string) {
   }
 }
 
+async function ensureAncestorDirectoryForCreate(path: string) {
+  let directory = parentPath(path);
+  for (;;) {
+    try {
+      return await ensureDirectory(directory);
+    } catch (error) {
+      if (!(error instanceof ApiError && error.code === "RUNTIME_PATH_NOT_FOUND")) throw error;
+      const parent = parentPath(directory);
+      if (parent === directory) throw error;
+      directory = parent;
+    }
+  }
+}
+
 function directoryEntry(relativePath: string) {
   const parent = parentPath(relativePath);
   return directories.value.get(parent)?.entries.find((entry) => entry.path === relativePath);
@@ -1050,7 +1064,7 @@ async function createFile() {
   newFileError.value = undefined;
   try {
     const path = joinRuntimePath(newFileDirectory.value, input);
-    const listing = await ensureDirectory(parentPath(path));
+    const listing = await ensureAncestorDirectoryForCreate(path);
     const result = await createRuntimeFile(target.value, {
       path,
       content: "",

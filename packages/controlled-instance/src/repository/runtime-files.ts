@@ -121,10 +121,20 @@ export class RuntimeFileService {
 
   create(input: { path: string; content?: string; expectedSnapshotId: string }): RuntimeFileMutationResult {
     const absolute = this.resolve(input.path, false);
-    this.assertSnapshot(path.dirname(absolute), input.expectedSnapshotId);
+    const ancestor = nearestExistingAncestor(absolute);
+    this.assertSnapshot(ancestor, input.expectedSnapshotId);
     if (fs.existsSync(absolute)) throw new RuntimeFileError("RUNTIME_FILES_FILE_EXISTS", "File already exists.");
-    atomicWrite(absolute, textBuffer(input.content ?? "", this.maxFileBytes));
-    return { file: this.read(absolute), snapshotId: this.directorySnapshot(path.dirname(absolute)) };
+    const buffer = textBuffer(input.content ?? "", this.maxFileBytes);
+    const parent = path.dirname(absolute);
+    if (!fs.existsSync(parent)) {
+      try {
+        fs.mkdirSync(parent, { recursive: true });
+      } catch (error) {
+        throw runtimeFileErrorFromFs(error, "The parent directory could not be created.");
+      }
+    }
+    atomicWrite(absolute, buffer);
+    return { file: this.read(absolute), snapshotId: this.directorySnapshot(parent) };
   }
 
   write(input: { path: string; content: string; expectedVersion: string; expectedSnapshotId: string }): RuntimeFileMutationResult {
@@ -242,6 +252,26 @@ function atomicWrite(absolute: string, buffer: Buffer, mode = 0o600) {
     }
   } finally {
     try { fs.rmSync(temporary, { force: true }); } catch {}
+  }
+}
+
+function nearestExistingAncestor(absolute: string) {
+  let current = path.dirname(absolute);
+  for (;;) {
+    try {
+      const stat = fs.lstatSync(current);
+      if (!stat.isDirectory()) throw new RuntimeFileError("RUNTIME_FILES_PARENT_MISSING", "Parent directory does not exist.");
+      return current;
+    } catch (error) {
+      if (error instanceof RuntimeFileError) throw error;
+      const code = error && typeof error === "object" && "code" in error ? String(error.code) : "";
+      if (code !== "ENOENT" && code !== "ENOTDIR") {
+        throw runtimeFileErrorFromFs(error, "The parent directory could not be inspected.");
+      }
+      const parent = path.dirname(current);
+      if (parent === current) throw new RuntimeFileError("RUNTIME_FILES_PARENT_MISSING", "Parent directory does not exist.");
+      current = parent;
+    }
   }
 }
 

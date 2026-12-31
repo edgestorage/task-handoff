@@ -135,8 +135,8 @@
     <AlertDialogContent><AlertDialogHeader><AlertDialogTitle>{{ t("settings.projectRegistry.discardTitle") }}</AlertDialogTitle><AlertDialogDescription>{{ t("settings.projectRegistry.discardDescription") }}</AlertDialogDescription></AlertDialogHeader><AlertDialogFooter><AlertDialogCancel>{{ t("settings.projectRegistry.continueEditing") }}</AlertDialogCancel><AlertDialogAction @click="discardAndClose">{{ t("settings.projectRegistry.discard") }}</AlertDialogAction></AlertDialogFooter></AlertDialogContent>
   </AlertDialog>
 
-  <AlertDialog :open="Boolean(deleteTarget)" @update:open="(open) => { if (!open) deleteTarget = undefined; }">
-    <AlertDialogContent><AlertDialogHeader><AlertDialogTitle>{{ t("settings.projectRegistry.deleteTitle", { name: deleteTarget?.name || '' }) }}</AlertDialogTitle><AlertDialogDescription>{{ t("settings.projectRegistry.deleteDescription") }}</AlertDialogDescription></AlertDialogHeader><AlertDialogFooter><AlertDialogCancel>{{ t("common.actions.cancel") }}</AlertDialogCancel><AlertDialogAction :disabled="Boolean(deletingProjectId)" @click="confirmDelete">{{ deletingProjectId ? t("settings.projectRegistry.deleting") : t("common.actions.delete") }}</AlertDialogAction></AlertDialogFooter></AlertDialogContent>
+  <AlertDialog :open="Boolean(deleteTarget)" @update:open="(open) => { if (!open && !deletingProjectId) deleteTarget = undefined; }">
+    <AlertDialogContent><AlertDialogHeader><AlertDialogTitle>{{ t("settings.projectRegistry.deleteTitle", { name: deleteTarget?.name || '' }) }}</AlertDialogTitle><AlertDialogDescription>{{ t("settings.projectRegistry.deleteDescription") }}</AlertDialogDescription></AlertDialogHeader><AlertDialogFooter><AlertDialogCancel :disabled="Boolean(deletingProjectId)">{{ t("common.actions.cancel") }}</AlertDialogCancel><Button variant="destructive" size="sm" :disabled="Boolean(deletingProjectId)" @click="confirmDelete">{{ deletingProjectId ? t("settings.projectRegistry.deleting") : t("common.actions.delete") }}</Button></AlertDialogFooter></AlertDialogContent>
   </AlertDialog>
 </template>
 

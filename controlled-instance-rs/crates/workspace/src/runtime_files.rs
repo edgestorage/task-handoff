@@ -206,19 +206,20 @@ impl RuntimeFileService {
         input: &controlled_instance_protocol::RuntimeFileCreateRequest,
     ) -> Result<RuntimeFileMutationResult, RepositoryOperationError> {
         let absolute = self.resolve(&input.path, false)?;
-        let parent = absolute.parent().ok_or_else(parent_missing)?;
-        self.assert_snapshot(parent, &input.expected_snapshot_id)?;
+        let ancestor = nearest_existing_ancestor(&absolute)?;
+        self.assert_snapshot(&ancestor, &input.expected_snapshot_id)?;
         if absolute.exists() {
             return Err(RepositoryOperationError::new(
                 "RUNTIME_FILES_FILE_EXISTS",
                 "File already exists.",
             ));
         }
-        atomic_write(
-            &absolute,
-            &text_buffer(&input.content, self.max_file_bytes)?,
-            0o600,
-        )?;
+        let buffer = text_buffer(&input.content, self.max_file_bytes)?;
+        let parent = absolute.parent().ok_or_else(parent_missing)?;
+        if !parent.is_dir() {
+            fs::create_dir_all(parent).map_err(file_io_error)?;
+        }
+        atomic_write(&absolute, &buffer, 0o600)?;
         Ok(RuntimeFileMutationResult {
             file: Some(self.read(absolute.to_string_lossy().as_ref())?),
             snapshot_id: self.directory_snapshot(parent)?,
@@ -426,6 +427,35 @@ fn parent_missing() -> RepositoryOperationError {
         "RUNTIME_FILES_PARENT_MISSING",
         "Parent directory does not exist.",
     )
+}
+
+fn nearest_existing_ancestor(absolute: &Path) -> Result<PathBuf, RepositoryOperationError> {
+    let mut current = absolute.parent().ok_or_else(parent_missing)?.to_path_buf();
+    loop {
+        match fs::symlink_metadata(&current) {
+            Ok(metadata) => {
+                if !metadata.is_dir() {
+                    return Err(parent_missing());
+                }
+                return Ok(current);
+            }
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+                ) =>
+            {
+                let Some(parent) = current.parent().map(Path::to_path_buf) else {
+                    return Err(parent_missing());
+                };
+                if parent == current {
+                    return Err(parent_missing());
+                }
+                current = parent;
+            }
+            Err(error) => return Err(file_io_error(error)),
+        }
+    }
 }
 
 fn atomic_write(absolute: &Path, buffer: &[u8], mode: u32) -> Result<(), RepositoryOperationError> {
@@ -669,6 +699,70 @@ mod tests {
                 path: "/".to_string(),
             }]
         );
+    }
+
+    #[test]
+    fn create_recursively_creates_missing_parent_directories() {
+        let base = tempfile::tempdir().expect("base");
+        let service = RuntimeFileService::new(base.path()).expect("service");
+        let base_path = base.path().to_string_lossy().into_owned();
+        let root = service.list(&base_path).expect("root listing");
+
+        let target = base.path().join("nested").join("deep").join("new.txt");
+        let created = service
+            .create(&RuntimeFileCreateRequest {
+                path: target.to_string_lossy().into_owned(),
+                content: "nested".to_string(),
+                expected_snapshot_id: root.snapshot_id.clone(),
+            })
+            .expect("create nested");
+        assert_eq!(created.file.as_ref().expect("file").content, "nested");
+        assert_eq!(fs::read_to_string(&target).expect("read"), "nested");
+        let parent = target.parent().expect("parent");
+        let parent_listing = service
+            .list(parent.to_string_lossy().as_ref())
+            .expect("parent listing");
+        assert_eq!(created.snapshot_id, parent_listing.snapshot_id);
+
+        let duplicate = service
+            .create(&RuntimeFileCreateRequest {
+                path: target.to_string_lossy().into_owned(),
+                content: "duplicate".to_string(),
+                expected_snapshot_id: parent_listing.snapshot_id,
+            })
+            .expect_err("duplicate file");
+        assert_eq!(duplicate.code, "RUNTIME_FILES_FILE_EXISTS");
+
+        let stale = service
+            .create(&RuntimeFileCreateRequest {
+                path: base
+                    .path()
+                    .join("stale")
+                    .join("new.txt")
+                    .to_string_lossy()
+                    .into_owned(),
+                content: String::new(),
+                expected_snapshot_id: root.snapshot_id,
+            })
+            .expect_err("stale ancestor snapshot");
+        assert_eq!(stale.code, "RUNTIME_FILES_STATE_STALE");
+        assert!(!base.path().join("stale").exists());
+
+        fs::write(base.path().join("file.txt"), "existing").expect("existing file");
+        let with_file = service.list(&base_path).expect("listing with file");
+        let missing_parent = service
+            .create(&RuntimeFileCreateRequest {
+                path: base
+                    .path()
+                    .join("file.txt")
+                    .join("child.txt")
+                    .to_string_lossy()
+                    .into_owned(),
+                content: String::new(),
+                expected_snapshot_id: with_file.snapshot_id,
+            })
+            .expect_err("file ancestor is not a directory");
+        assert_eq!(missing_parent.code, "RUNTIME_FILES_PARENT_MISSING");
     }
 
     #[cfg(unix)]

@@ -472,17 +472,17 @@
         :version="nodeAgentInstallVersion"
         @close="nodeAgentInstallGuideOpen = false; nodeAgentInstallInvite = undefined"
       />
-      <AlertDialog :open="Boolean(pendingClaimForceId)" @update:open="(open) => !open && (pendingClaimForceId = '')">
+      <AlertDialog :open="Boolean(pendingClaimForceId)" @update:open="(open) => !open && pendingClaimAction !== 'force-cancel' && (pendingClaimForceId = '')">
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>{{ t("settings.controlPlaneProxy.forceCancelTitle") }}</AlertDialogTitle>
             <AlertDialogDescription>{{ t("settings.controlPlaneProxy.forceCancelConfirm") }}</AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel>{{ t("common.actions.cancel") }}</AlertDialogCancel>
-            <AlertDialogAction :disabled="pendingClaimAction === 'force-cancel'" @click="forceCancelProxyClaim">
+            <AlertDialogCancel :disabled="pendingClaimAction === 'force-cancel'">{{ t("common.actions.cancel") }}</AlertDialogCancel>
+            <Button variant="destructive" size="sm" :disabled="pendingClaimAction === 'force-cancel'" @click="forceCancelProxyClaim">
               {{ pendingClaimAction === 'force-cancel' ? t("settings.controlPlaneProxy.forceCancelling") : t("settings.controlPlaneProxy.forceCancel") }}
-            </AlertDialogAction>
+            </Button>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
@@ -503,7 +503,7 @@ import type { BuildInfo, ControlPlaneSettings, InstanceBoardItem, Node, NodeAgen
 import type { NodeAgentModelRelayConcurrency, UpdateNodeAgentModelRelay } from "../../../api/types";
 import { nodeSupportsModelRelay, nodeSupportsModelRelayConcurrency, nodeSupportsModelRelayImagePruning, nodeSupportsModelRelayUnknownModelPolicy } from "../../../api/nodeCapabilities";
 import { Badge } from "../../../components/ui/badge";
-import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "../../../components/ui/alert-dialog";
+import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "../../../components/ui/alert-dialog";
 import ConnectionStatusIcon from "../../../components/ConnectionStatusIcon.vue";
 import { Button } from "../../../components/ui/button";
 import { Checkbox } from "../../../components/ui/checkbox";
@@ -1302,6 +1302,7 @@ async function forceCancelProxyClaim() {
     await pendingProxyClaims.refetch();
     if (!result.deleted && pendingProxyClaims.data.value?.some((claim) => claim.claimId === id)) {
       pendingClaimError.value = t("settings.controlPlaneProxy.forceCancelFailed");
+      pendingClaimForceId.value = "";
       return;
     }
     pendingClaimForceId.value = "";

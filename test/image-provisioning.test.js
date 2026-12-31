@@ -10,7 +10,8 @@ const {
   sanitizeStoredImageProfile,
 } = require("../packages/protocol/src/control-plane.ts");
 const { DockerImageService } = require("../packages/node-agent/src/docker-images.ts");
-const createNodeAgentApp = require('./docker-mount-fixture.js').withDockerMountFixture(require('../packages/node-agent/src/app.ts').createNodeAgentApp);
+const nodeAgentApp = require("../packages/node-agent/src/app.ts");
+const createNodeAgentApp = require('./docker-mount-fixture.js').withDockerMountFixture(nodeAgentApp.createNodeAgentApp);
 const { agentRunRuntimeVolume } = require("../packages/node-agent/src/runtimes/docker.ts");
 const { defaultTerminalCommandRunner } = require("../packages/runtime-shared/src/process/terminal-command-runner.ts");
 
@@ -359,6 +360,93 @@ test("node-agent queues start while pulling and runs the container when the imag
   assert.deepEqual(imagePullEvents.map((event) => event.type), ["image.pull.terminal.output", "image.pull.terminal.finished"]);
   assert.equal(imagePullEvents[0].payload.data, "pulled");
   assert.equal(imagePullEvents[1].payload.outcome, "succeeded");
+});
+
+test("fresh Docker nodes create the first instance before pulling and verify mounts only after the image exists", async (t) => {
+  let releasePull;
+  let pullStartedResolve;
+  let available = false;
+  let pullImage;
+  let probeImage;
+  const pullStarted = new Promise((resolve) => { pullStartedResolve = resolve; });
+  const pullGate = new Promise((resolve) => { releasePull = resolve; });
+  const calls = [];
+  const probes = new Map();
+  const app = await nodeAgentApp.createNodeAgentApp({
+    nodeId: "node_image_test",
+    dataDir: tempDataDir("node-image-fresh-node"),
+    logger: false,
+    token: "agent-secret",
+    fetchImpl: async () => ({ ok: false }),
+    dockerCommandRunner: async (_command, args) => {
+      calls.push(args);
+      if (args[0] === "context" && args[1] === "inspect") return { stdout: "unix:///var/run/docker.sock", stderr: "" };
+      if (args[0] === "image" && args[1] === "ls") return { stdout: "", stderr: "" };
+      if (args[0] === "image" && args[1] === "inspect") {
+        if (!available) throw new Error("No such image");
+        return { stdout: JSON.stringify({ Id: digest("f"), RepoDigests: [`docker.io/example/controlled@${digest("f")}`] }), stderr: "" };
+      }
+      if (args[0] === "pull") {
+        pullImage = args.at(-1);
+        pullStartedResolve();
+        await pullGate;
+        available = true;
+        return { stdout: "pulled", stderr: "" };
+      }
+      if (args[0] === "create" && args.includes("--entrypoint=/unused")) {
+        probeImage = args.at(-1);
+        const id = require("node:crypto").randomBytes(32).toString("hex");
+        probes.set(id, args.filter((arg) => arg.startsWith("type=bind")).map((arg) => arg.split(",")[1].slice(4)));
+        return { stdout: id, stderr: "" };
+      }
+      if (args[0] === "cp" && probes.has(args[1].split(":")[0])) {
+        const sources = probes.get(args[1].split(":")[0]);
+        fs.copyFileSync(path.join(sources[Number(args[1].split("/").at(-2)) - 1], "check"), args[2]);
+        return { stdout: "", stderr: "" };
+      }
+      if (args[0] === "rm" && probes.delete(args.at(-1))) return { stdout: "", stderr: "" };
+      const volume = managedVolumeInspect(args, "inst_fresh_docker");
+      if (volume) return volume;
+      if (args[0] === "volume" && args[1] === "create") return { stdout: "", stderr: "" };
+      if (args[0] === "inspect") throw new Error("No such container");
+      if (args[0] === "run") return { stdout: "f".repeat(64), stderr: "" };
+      if (args[0] === "port") return { stdout: "127.0.0.1:18081", stderr: "" };
+      return { stdout: "", stderr: "" };
+    },
+  });
+  t.after(() => app.close());
+
+  const create = await app.inject({
+    method: "POST",
+    url: "/api/node-agent/instances",
+    headers: { authorization: "Bearer agent-secret" },
+    payload: {
+      id: "inst_fresh_docker",
+      runtimeId: "runtime_local_docker",
+      imageSelection: { imageId: "img_test" },
+      image: imageProfile(),
+      source: { type: "local-folder", path: "/tmp/project" },
+    },
+  });
+  assert.equal(create.statusCode, 201, create.body);
+  await pullStarted;
+
+  const start = await app.inject({
+    method: "POST",
+    url: "/api/node-agent/instances/inst_fresh_docker/start",
+    headers: { authorization: "Bearer agent-secret" },
+    payload: {},
+  });
+  assert.equal(start.statusCode, 200, start.body);
+  releasePull();
+  await waitFor(() => app.nodeAgentState.controlledInstances.get("inst_fresh_docker")?.runtime.containerId === "f".repeat(64), "fresh node container start");
+
+  const pullIndex = calls.findIndex((args) => args[0] === "pull");
+  const probeIndex = calls.findIndex((args) => args[0] === "create" && args.includes("--entrypoint=/unused"));
+  const runIndex = calls.findIndex((args) => args[0] === "run");
+  assert.equal(pullImage, "docker.io/example/controlled:v1");
+  assert.equal(probeImage, `docker.io/example/controlled@${digest("f")}`);
+  assert.ok(pullIndex >= 0 && probeIndex > pullIndex && runIndex > probeIndex);
 });
 
 test("node-agent streams Docker pull TTY output live and replays its bounded tail to a reconnected control plane", async (t) => {

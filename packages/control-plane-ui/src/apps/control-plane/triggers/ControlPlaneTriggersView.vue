@@ -486,15 +486,15 @@
       </DialogContent>
     </Dialog>
 
-    <AlertDialog :open="Boolean(pendingDelete)" @update:open="(open) => { if (!open) pendingDelete = undefined; }">
+    <AlertDialog :open="Boolean(pendingDelete)" @update:open="(open) => { if (!open && !deletingHash) pendingDelete = undefined; }">
       <AlertDialogContent class="w-[min(440px,calc(100vw-32px))] max-w-none">
         <AlertDialogHeader>
           <AlertDialogTitle>{{ t("triggers.actions.deleteConfirmTitle") }}</AlertDialogTitle>
           <AlertDialogDescription>{{ t("triggers.actions.deleteConfirmDescription", { name: pendingDelete?.config.name || '' }) }}</AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
-          <AlertDialogCancel>{{ t("common.actions.cancel") }}</AlertDialogCancel>
-          <AlertDialogAction :disabled="Boolean(deletingHash)" @click="confirmDelete">{{ t("triggers.actions.delete") }}</AlertDialogAction>
+          <AlertDialogCancel :disabled="Boolean(deletingHash)">{{ t("common.actions.cancel") }}</AlertDialogCancel>
+          <Button variant="destructive" size="sm" :disabled="Boolean(deletingHash)" @click="confirmDelete">{{ t("triggers.actions.delete") }}</Button>
         </AlertDialogFooter>
       </AlertDialogContent>
     </AlertDialog>
@@ -518,7 +518,7 @@ import { Activity, Bot, ChevronDown, CircleAlert, Clock3, FolderSync, History, M
 import { createControlPlaneTriggerTemplate, deleteControlPlaneTriggerTemplate, propagateControlPlaneTriggerTemplate, runControlledInstanceTrigger, unbindAiSessionTrigger, updateControlPlaneTriggerTemplate, useControlPlaneAiSessionsQuery, useControlPlaneTriggerTemplatesQuery, useControlPlaneTriggersQuery } from "../../../api/queries";
 import { controlPlaneQueryKeys } from "../../../api/queryKeys.ts";
 import type { ControlPlaneTrigger, InstanceBoardItem, TriggerRun, TriggerSource, TriggerTarget, TriggerTemplateSource } from "../../../api/types";
-import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "../../../components/ui/alert-dialog";
+import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "../../../components/ui/alert-dialog";
 import { Badge } from "../../../components/ui/badge";
 import { Button } from "../../../components/ui/button";
 import { Checkbox } from "../../../components/ui/checkbox";
