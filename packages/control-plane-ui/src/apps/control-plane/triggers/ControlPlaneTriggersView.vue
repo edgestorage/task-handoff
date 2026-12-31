@@ -181,7 +181,7 @@
                       </DropdownMenuContent>
                     </DropdownMenu>
                   </label>
-                  <label class="trigger-create-full-width">
+                  <div class="trigger-weekday-field" role="group" :aria-label="t('triggers.create.events')" :aria-invalid="sessionEventsMissing">
                     <span>{{ t("triggers.create.events") }}</span>
                     <div class="trigger-weekday-grid">
                       <label class="trigger-weekday-option">
@@ -193,7 +193,8 @@
                         <span>{{ t("triggers.sessionEvent.message") }}</span>
                       </label>
                     </div>
-                  </label>
+                    <p v-if="sessionEventsMissing" class="text-xs text-destructive" role="alert">{{ t("triggers.create.eventsRequired") }}</p>
+                  </div>
                 </div>
               </section>
 
@@ -249,7 +250,7 @@
               <DialogClose as-child>
                 <Button variant="outline" size="sm">{{ t("triggers.create.cancel") }}</Button>
               </DialogClose>
-              <Button size="sm" :disabled="saving" @click="saveTemplate">
+              <Button size="sm" :disabled="saving || sessionEventsMissing" @click="saveTemplate">
                 <Pencil v-if="editingHash" :size="14" />
                 <Plus v-else :size="14" />
                 <span>{{ saving ? t(editingHash ? "triggers.edit.saving" : "triggers.create.creating") : t(editingHash ? "triggers.edit.submit" : "triggers.create.submit") }}</span>
@@ -621,6 +622,7 @@ const intervalUnitMs: Record<IntervalUnit, number> = {
   week: 7 * 24 * 60 * 60 * 1000,
 };
 
+const sessionEventsMissing = computed(() => createForm.sourceType === "ai-session" && createForm.events.length === 0);
 const timezoneOptions = computed(() => buildTimezoneOptions(createForm.timezone));
 const legacyBusyPolicyInstances = computed(() => props.instances.filter((instance) => (
   !controlledInstanceTriggerCapabilities(instance.capabilities).sessionBusyPolicy
@@ -910,6 +912,7 @@ function beginEdit(trigger: TriggerBoardItem) {
 }
 
 async function saveTemplate() {
+  if (sessionEventsMissing.value) return;
   saving.value = true;
   try {
     const input = {
@@ -1112,7 +1115,7 @@ function sourceFromForm(): TriggerTemplateSource {
       agent: createForm.agent.trim() || undefined,
       statuses: createForm.statuses.length ? createForm.statuses : undefined,
       phases: createForm.phases.length ? createForm.phases : undefined,
-      events: createForm.events.length ? createForm.events : ["status"],
+      events: [...createForm.events],
     };
   }
   if (createForm.sourceType === "script") {
