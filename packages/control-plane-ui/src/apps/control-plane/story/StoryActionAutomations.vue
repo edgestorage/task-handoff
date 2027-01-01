@@ -209,7 +209,7 @@ import ControlPlaneTimePicker from "../shared/ControlPlaneTimePicker.vue";
 import ControlPlaneTimezonePicker from "../shared/ControlPlaneTimezonePicker.vue";
 import type { AiSessionCreationPresetDraft } from "../instance-detail/AiSessionPanel.vue";
 import StoryActionEditorContent from "./StoryActionEditorContent.vue";
-import { storyAutomationDayOfMonthLabel } from "./storyAutomationPresentation";
+import { isEditingAutomationMissing, storyAutomationDayOfMonthLabel } from "./storyAutomationPresentation";
 
 type AutomationView = StoryAutomationStatus & { recentRuns: StoryAutomationRun[] };
 type AutomationConfig = StoryAutomationWithActionInput["automation"];
@@ -283,7 +283,13 @@ const automationQuery = useQuery({
 const automations = computed(() => automationQuery.data.value || []);
 const loading = computed(() => automationQuery.isPending.value);
 const error = computed(() => mutationError.value || (automationQuery.error.value ? translateApiError(automationQuery.error.value, t, t("errors.unknown")) : ""));
-watch(automations, (entries) => emit("loaded", entries), { immediate: true });
+watch(automations, (entries) => {
+  emit("loaded", entries);
+  if (isEditingAutomationMissing(editingId.value, entries)) {
+    editorOpen.value = false;
+    resetEditor();
+  }
+}, { immediate: true });
 
 async function load() {
   await automationQuery.refetch();

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import test from "node:test";
 import { timezoneOffsetLabel } from "../src/lib/timezones.ts";
+import { isEditingAutomationMissing } from "../src/apps/control-plane/story/storyAutomationPresentation.ts";
 
 const source = fs.readFileSync(new URL("../src/apps/control-plane/story/StoryActionAutomations.vue", import.meta.url), "utf8");
 const storyViewSource = fs.readFileSync(new URL("../src/apps/control-plane/story/StoryView.vue", import.meta.url), "utf8");
@@ -19,6 +20,13 @@ test("Story Action automation UI uses authoritative API state without parameter 
   assert.match(source, /entry\.lastRun\?\.error/);
   assert.match(source, /controlPlaneQueryKeys\.stories/);
   assert.doesNotMatch(source, /parameterValues|\{\{parameter\}\}/);
+});
+
+test("a removed automation invalidates its open editor", () => {
+  assert.equal(isEditingAutomationMissing("automation-1", [{ automation: { id: "automation-1" } }]), false);
+  assert.equal(isEditingAutomationMissing("automation-1", [{ automation: { id: "automation-2" } }]), true);
+  assert.equal(isEditingAutomationMissing("", []), false);
+  assert.match(source, /if \(isEditingAutomationMissing\(editingId\.value, entries\)\) \{\s*editorOpen\.value = false;\s*resetEditor\(\);/);
 });
 
 test("Automation failures render localized API error text instead of the raw server message", () => {
