@@ -63,6 +63,7 @@ export const triggers = {
     statuses: "状态",
     phases: "阶段",
     events: "会话事件",
+    eventsRequired: "请至少选择一个会话事件。",
     anyStatus: "任意状态",
     anyPhase: "任意阶段",
     runPolicy: "运行策略",

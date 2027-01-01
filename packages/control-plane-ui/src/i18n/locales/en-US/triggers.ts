@@ -60,6 +60,7 @@ export const triggers = {
     statuses: "Statuses",
     phases: "Phases",
     events: "Session events",
+    eventsRequired: "Select at least one session event.",
     anyStatus: "Any status",
     anyPhase: "Any phase",
     runPolicy: "Run policy",
