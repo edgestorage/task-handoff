@@ -407,6 +407,7 @@ export function useModelSettings({ errorText, models, nodes, onModelDeleted, ref
         showControlPlaneToast(syncNotice, "info");
       } else {
         modelSaveSuccess.value = t("settings.modelRegistry.saved", { name: saved.name });
+        showControlPlaneToast(modelSaveSuccess.value, "success");
       }
       if (!refreshed) await refreshModels();
       return true;
